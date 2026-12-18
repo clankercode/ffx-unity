@@ -297,17 +297,74 @@ namespace FFXU.Tests
             Assert.That(t, Is.EqualTo(LookDesign.HoverOut));
         }
 
-        [Test]
-        public void SeamRouteEndsOnItsPlacesAndItsTubeFacesOut()
+        // a terraced island for the route tests: flat sea at 0, cards 0.5 high stepping up to 4 at the middle of the
+        // stage, every step a sharp edge (the paper look's cards; the drawn looks' relief is smoother than this)
+        private static float Terraces(Vector2 uv)
         {
-            // catches: a route drawn from the wrong corner (uv not mapped through the stage), a lift lost at the ends,
-            // a tube wound inward (culled from outside), dashes that do not leave gaps
+            float d = Vector2.Distance(uv, new Vector2(0.5f, 0.5f));
+            return Mathf.Floor(Mathf.Clamp01(1f - d / 0.3f) * 8f) * 0.5f;
+        }
+
+        // the lowest clearance of a path over the ground: each segment checked every 0.02 stage units, across its width
+        private static float Clearance(Vector3[] path, System.Func<Vector2, float> ground, float across)
+        {
+            float worst = float.MaxValue;
+            for (int i = 0; i + 1 < path.Length; i++)
+            {
+                Vector3 a = path[i], b = path[i + 1];
+                int n = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(a, b) / 0.02f));
+                Vector2 side = new Vector2(-(b.z - a.z), b.x - a.x);
+                side = side.sqrMagnitude > 1e-12f ? side.normalized * across : Vector2.zero;
+                for (int k = 0; k <= n; k++)
+                {
+                    Vector3 p = Vector3.Lerp(a, b, k / (float)n);
+                    Vector2 c = new Vector2(p.x, p.z);
+                    foreach (Vector2 q in new[] { c, c + side, c - side })
+                    {
+                        Vector2 uv = q / LookField.StageSize + new Vector2(0.5f, 0.5f);
+                        worst = Mathf.Min(worst, p.y - ground(uv));
+                    }
+                }
+            }
+            return worst;
+        }
+
+        [Test]
+        public void SeamRoutesNeverPassThroughTheLand()
+        {
+            // catches: a route sampled too sparsely (48 points over 60 units cut through the chart's terraces), a route
+            // that drapes the thread over every card (the paper's red line stepping up each terrace), an arc whose
+            // cap leaves it under the land, ends that leave their places
+            Vector2 from = new Vector2(0.12f, 0.2f), to = new Vector2(0.86f, 0.74f);
+            var flown = LookSeam.ArchedRoute(from, to, Terraces, 0.35f, 0.18f, 0.8f, 7f);
+            var laid = LookSeam.DrapedRoute(from, to, Terraces, 0.17f, 0.22f);
+            Assert.That(Clearance(flown, Terraces, 0.09f), Is.GreaterThan(0.3f), "the paper thread clears every card");
+            Assert.That(Clearance(laid, Terraces, 0.11f), Is.GreaterThan(0.12f), "the drawn line rides over the relief");
+            Assert.That(Vector3.Distance(flown[0], LookField.Stage(from.x, from.y, Terraces(from) + 0.35f)), Is.LessThan(1e-3f));
+            Assert.That(Vector3.Distance(flown[flown.Length - 1], LookField.Stage(to.x, to.y, Terraces(to) + 0.35f)), Is.LessThan(1e-3f));
+            Assert.That(Vector3.Distance(laid[laid.Length - 1], LookField.Stage(to.x, to.y, Terraces(to) + 0.17f)), Is.LessThan(1e-3f));
+
+            // the thread is one smooth arc: its height never turns up again after it starts down (no stepping)
+            int turns = 0;
+            for (int i = 1; i + 1 < flown.Length; i++)
+            {
+                float d0 = flown[i].y - flown[i - 1].y, d1 = flown[i + 1].y - flown[i].y;
+                if (d0 < -1e-4f && d1 > 1e-4f) turns++;
+            }
+            Assert.That(turns, Is.EqualTo(0), "the thread dips and rises again");
+
+            // a cap too low to clear the island: the thread rides over the cards there instead of through them
+            var capped = LookSeam.ArchedRoute(from, to, Terraces, 0.35f, 0.18f, 0.5f, 1f);
+            Assert.That(Clearance(capped, Terraces, 0.09f), Is.GreaterThan(0.3f), "a capped arc still clears the land");
+        }
+
+        [Test]
+        public void SeamRouteTubeFacesOutAndDashesLeaveGaps()
+        {
+            // catches: a tube wound inward (culled from outside), dashes that do not leave gaps
             Vector2 from = new Vector2(0.2f, 0.3f), to = new Vector2(0.8f, 0.6f);
-            var path = LookSeam.RoutePath(from, to, uv => 1f, 0.5f, 3f, 32);
-            Assert.That(path.Length, Is.EqualTo(33));
-            Assert.That(Vector3.Distance(path[0], LookField.Stage(from.x, from.y, 1.5f)), Is.LessThan(1e-4f));
-            Assert.That(Vector3.Distance(path[32], LookField.Stage(to.x, to.y, 1.5f)), Is.LessThan(1e-4f));
-            Assert.That(path[16].y, Is.EqualTo(4.5f).Within(1e-3f), "the arc peaks at its middle");
+            var path = LookSeam.ArchedRoute(from, to, uv => 1f, 0.5f, 0.2f, 3f, 3f);
+            Assert.That(path[path.Length / 2].y, Is.EqualTo(4.5f).Within(0.05f), "the arc peaks at its middle");
 
             var solid = new Mesh();
             var dashed = new Mesh();

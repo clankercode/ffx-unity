@@ -100,17 +100,95 @@ namespace FFXU.Runtime.AirshipMapLooks
             return h;
         }
 
-        /// <summary>A route's centre line from <paramref name="from"/> to <paramref name="to"/> (board uv): draped
-        /// <paramref name="lift"/> over the ground, raised in an arc of <paramref name="arc"/> at its middle.</summary>
-        internal static Vector3[] RoutePath(Vector2 from, Vector2 to, Func<Vector2, float> ground, float lift, float arc, int segments)
+        /// <summary>Stage units between the ground samples a route reads (half a field cell at 512).</summary>
+        internal const float RouteStep = 0.1f;
+
+        /// <summary>
+        /// The ground under a route, read every <see cref="RouteStep"/> along it and <paramref name="across"/> to each side
+        /// (the line's own width), made into a ceiling that never dips under it: a running max over 9 samples, then a
+        /// running mean of 5 of those maxima. Every maximum the mean at sample <c>i</c> takes holds samples
+        /// <c>i-2..i+2</c>, so the ceiling is at or above the ground there, and a straight line between the ceiling at
+        /// two samples two apart clears the sample between them (round 5: 48 samples over a 60-unit route cut through
+        /// the chart's terraces, and the thread rode every step of the paper's cards).
+        /// </summary>
+        internal static float[] RouteCeiling(Vector2 from, Vector2 to, Func<Vector2, float> ground, float across)
         {
-            segments = Math.Max(1, segments);
-            var p = new Vector3[segments + 1];
-            for (int i = 0; i <= segments; i++)
+            float length = (to - from).magnitude * LookField.StageSize;
+            int count = Math.Max(3, Mathf.CeilToInt(length / RouteStep) + 1);
+            Vector2 dir = to - from;
+            Vector2 side = dir.sqrMagnitude > 1e-12f
+                ? new Vector2(-dir.y, dir.x).normalized * (across / LookField.StageSize) : Vector2.zero;
+            var g = new float[count];
+            for (int i = 0; i < count; i++)
             {
-                float t = i / (float)segments;
+                Vector2 uv = Vector2.Lerp(from, to, i / (float)(count - 1));
+                g[i] = Mathf.Max(ground(uv), Mathf.Max(ground(uv + side), ground(uv - side)));
+            }
+            var m = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                float best = float.MinValue;
+                for (int j = Math.Max(0, i - 4); j <= Math.Min(count - 1, i + 4); j++) best = Mathf.Max(best, g[j]);
+                m[i] = best;
+            }
+            var e = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                float sum = 0f;
+                int n = 0;
+                for (int j = Math.Max(0, i - 2); j <= Math.Min(count - 1, i + 2); j++) { sum += m[j]; n++; }
+                e[i] = sum / n;
+            }
+            return e;
+        }
+
+        /// <summary>A route laid on the board: <paramref name="lift"/> over the ground's ceiling
+        /// (<see cref="RouteCeiling"/>), a point every second sample.</summary>
+        internal static Vector3[] DrapedRoute(Vector2 from, Vector2 to, Func<Vector2, float> ground, float lift, float across)
+        {
+            var e = RouteCeiling(from, to, ground, across);
+            int last = e.Length - 1;
+            int pts = (last + 1) / 2 + 1;
+            var p = new Vector3[pts];
+            for (int i = 0; i < pts; i++)
+            {
+                int s = i == pts - 1 ? last : i * 2;
+                Vector2 uv = Vector2.Lerp(from, to, s / (float)last);
+                p[i] = LookField.Stage(uv.x, uv.y, e[s] + lift);
+            }
+            return p;
+        }
+
+        /// <summary>
+        /// A route flown over the board: one smooth arc from end to end (the chord plus <c>A sin(pi t)</c>), its rise
+        /// <c>A</c> the least that keeps it <paramref name="lift"/> over the ground's ceiling through its middle 90%,
+        /// held between <paramref name="minArc"/> and <paramref name="maxArc"/>. Where the arc still meets the ground
+        /// (near an end, or past the cap) the route rides the ceiling instead, so it never passes through the land.
+        /// A point every second sample.
+        /// </summary>
+        internal static Vector3[] ArchedRoute(Vector2 from, Vector2 to, Func<Vector2, float> ground, float lift, float across,
+            float minArc, float maxArc)
+        {
+            var e = RouteCeiling(from, to, ground, across);
+            int last = e.Length - 1;
+            float y0 = e[0] + lift, y1 = e[last] + lift;
+            float need = 0f;
+            for (int i = 1; i < last; i++)
+            {
+                float t = i / (float)last;
+                float s = Mathf.Sin(t * Mathf.PI);
+                if (s < 0.156f) continue; // the outer 5% at each end: a rise forced there would be unbounded
+                need = Mathf.Max(need, (e[i] + lift - Mathf.Lerp(y0, y1, t)) / s);
+            }
+            float a = Mathf.Clamp(need + 0.05f, minArc, Mathf.Max(minArc, maxArc));
+            int pts = (last + 1) / 2 + 1;
+            var p = new Vector3[pts];
+            for (int i = 0; i < pts; i++)
+            {
+                int s = i == pts - 1 ? last : i * 2;
+                float t = s / (float)last;
                 Vector2 uv = Vector2.Lerp(from, to, t);
-                float y = ground(uv) + lift + arc * Mathf.Sin(t * Mathf.PI);
+                float y = Mathf.Max(Mathf.Lerp(y0, y1, t) + a * Mathf.Sin(t * Mathf.PI), e[s] + lift);
                 p[i] = LookField.Stage(uv.x, uv.y, y);
             }
             return p;
@@ -277,7 +355,7 @@ namespace FFXU.Runtime.AirshipMapLooks
     /// looks' dashed line in their accent laid on the sheet. One mesh, rebuilt only when the route changes.</summary>
     internal sealed class LookSeamRoutes : IAirshipMapRoutes
     {
-        private const int Segments = 48, Sides = 6;
+        private const int Sides = 6;
         private readonly LookSeamShared _s;
         private Mesh? _mesh;
         private GameObject? _go;
@@ -310,11 +388,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             _to = toUv;
             float length = (toUv - fromUv).magnitude * LookField.StageSize;
             if (length < 1f) { _go.SetActive(false); return; }
-            // paper: a thread pulled taut-ish between two points of the board, higher for a longer run
-            float lift = Paper ? 0.35f : 0.06f;
-            float arc = Paper ? Mathf.Clamp(length * 0.08f, 1.2f, 5f) : 0f;
+            // paper: a thread pulled taut-ish between two points of the board, one clean arc over the cards (a longer
+            // run rises a little more); the drawn looks: a dashed line laid on the sheet's relief
             float radius = Paper ? 0.09f : 0.11f;
-            var path = LookSeam.RoutePath(fromUv, toUv, d.GroundAt, lift, arc, Segments);
+            var path = Paper
+                ? LookSeam.ArchedRoute(fromUv, toUv, d.GroundAt, 0.35f, radius * 2f, Mathf.Clamp(length * 0.04f, 0.8f, 2.4f), 7f)
+                : LookSeam.DrapedRoute(fromUv, toUv, d.GroundAt, 0.06f + radius, radius * 2f);
             Tube(_mesh, path, radius, Paper ? 0f : 1.4f, Paper ? 0f : 0.9f);
             _go.SetActive(true);
         }
