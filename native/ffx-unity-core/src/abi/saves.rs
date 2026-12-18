@@ -281,20 +281,19 @@ struct SavePlace {
     save_screen: bool,
     name_entry: bool,
     blitz_match: bool,
-    title: bool,
 }
 
 /// Lane B546: a blocked field gives a cutscene (7) where a save can be made. The game's own save
 /// screen, name entry and a blitzball match are what the loader refuses (lane B148), so a save names
 /// them the same way (8, 9, 10). Anywhere else the field's own code stands: 1 free control, 3 a
-/// battle, 0 before the game runs, 2 the rest (a movie, a menu, a map jump, a fade, a mini-game);
-/// at the title (its attract demo) 4, the title's reason.
+/// battle, 0 before the game runs, 2 the rest (a movie, a menu, a map jump, a fade, a mini-game,
+/// the title before its menu). 4 is only the title with its menu idle, `eligibility`'s own code,
+/// which the headless title test waits for; the attract demo is never a scene (its map is refused).
 fn save_rule(p: SavePlace) -> i32 {
     match p.field {
         2 if p.save_screen => 8,
         2 if p.name_entry => 9,
         2 if p.blitz_match => 10,
-        2 if p.title => 4,
         2 if p.scene => SCENE,
         _ => p.field,
     }
@@ -309,7 +308,6 @@ fn blocked_place(exec: &Exec) -> SavePlace {
         save_screen: game_save_screen(&mem),
         name_entry: mem.read::<u32>(MENU_ACTIVE_MASK) & NAME_ENTRY_MASK != 0,
         blitz_match: mem.read::<u32>(CURRENT_MAP) == BLITZ_MATCH_MAP,
-        title: mem.read::<u32>(CURRENT_MAP) == TITLE,
     }
 }
 
@@ -1037,6 +1035,7 @@ mod tests {
         for room in NO_SCENE_ROOMS.into_iter().chain(OPENING_ROOMS) {
             assert!(!scene_rule(SceneFacts { map: room, ..f }), "room {room}");
         }
+        // the title's own map: its attract demo is never a scene to save in (4 is only its idle menu's code)
         assert!(!scene_rule(SceneFacts { map: TITLE, ..f }), "the title's own map");
         assert!(!scene_rule(SceneFacts { map: 0, ..f }), "no map");
         // a story scene in a room beside the list's (the stadium's own events, the bridge, Besaid)
@@ -1053,12 +1052,9 @@ mod tests {
             save_screen: false,
             name_entry: false,
             blitz_match: false,
-            title: false,
         };
         assert_eq!(save_rule(base), 7, "a cutscene: the save loads at the room's entrance");
         assert_eq!(save_rule(SavePlace { scene: false, ..base }), 2, "a movie, a menu, a map jump, a fade");
-        // the title wins whatever else reads true: its attract demo is never a scene to save in
-        assert_eq!(save_rule(SavePlace { title: true, ..base }), 4, "the title before its menu, its attract demo");
         assert_eq!(save_rule(SavePlace { save_screen: true, ..base }), 8, "the game's own save screen");
         assert_eq!(save_rule(SavePlace { name_entry: true, ..base }), 9, "name entry");
         assert_eq!(save_rule(SavePlace { blitz_match: true, ..base }), 10, "a blitzball match");
