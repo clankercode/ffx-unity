@@ -1,16 +1,19 @@
 """FFXU lane B550: maca05's icicle fringe under the right-hand rock lip (Blender 5, headless).
 
     blender -b --factory-startup -P tools/blender/macalania/icicle_fringe.py -- --out DIR [--seed N]
-        [--preview PNG --eye x,y,z --target x,y,z --fov DEG]
+        [--glaze on|off] [--name NAME] [--preview PNG --eye " x,y,z" --target " x,y,z" --fov DEG]
+
+(a leading space keeps a negative coordinate list from being read as a flag)
 
 Writes DIR/maca05-lip-icicles.txt (FloraHeroes' text mesh). The piece's origin is ORIGIN in maca05's scene units, so
 its placement line is `maca05 lip-icicles maca05-lip-icicles <ORIGIN> 0 0 0 1 ice ...`.
 
 What it is: the rock lip over the frozen ride is the one overhang in the room that a cold wind would hang with ice.
-Water that crept over the lip froze as a thin crust along its nose and, where it gathered at the lip's low points, ran
-down into icicles: a few curtains (the longest in the middle of each, the many short ones round it), gaps where the
-lip turns up, nothing on the stretch above the rider's head. The crust and the icicles are one piece, the icicles
-growing out of the crust, so the fringe reads as attached to the rock and not stuck on.
+Water that crept over the lip gathered at its low points and ran down into icicles: a few curtains (the longest in
+the middle of each, the many short ones round it), gaps where the lip turns up, nothing on the stretch above the
+rider's head. Each icicle grows out of a low skin of ice frozen onto the rock's lower face; the skins of neighbours
+run together into one scalloped fringe, so the curtain reads as grown on the rock and not stuck on. (A continuous
+band along the lip was tried first and read as a slot cut into the rock.)
 
 No game data is read: LIP holds the few numbers measured once from the room (where the lip's nose runs, how its lower
 face falls away behind the nose, and the lowest a tip may hang so the ride keeps its headroom). Everything else comes
@@ -108,7 +111,7 @@ def scene_point(x, zf, d, y):
 
 class Envelope:
     def __init__(self, seed):
-        self.noise = H.value_noise_1d(seed * 7 + 1)
+        self.seed = seed
 
     def curtain(self, x):
         best = (0.0, None)
@@ -120,9 +123,6 @@ class Envelope:
                 best = (v, c)
         return best
 
-    def crust(self, x):
-        v, _ = self.curtain(x)
-        return v * (0.72 + 0.28 * self.noise(x / 5.0))
 
 
 def bead(bm, colours, rng, centre, nrm_d, nrm_y, R, sink):
@@ -131,9 +131,9 @@ def bead(bm, colours, rng, centre, nrm_d, nrm_y, R, sink):
     centre: the root (Blender metres); (nrm_d, nrm_y): the rock's lower face's outward normal in the lip's profile."""
     res = bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=5, radius=1.0)
     verts = res["verts"]
-    ax = R * rng.uniform(1.7, 2.4)          # along the lip
-    an = R * rng.uniform(0.55, 0.8)         # out of the rock face
-    at = R * rng.uniform(1.0, 1.4)          # up the face, back under the overhang
+    ax = R * rng.uniform(2.2, 3.0)          # along the lip: long, so neighbours run together into one scallop
+    an = R * rng.uniform(0.22, 0.3)         # out of the rock face: a glaze, never a knob
+    at = R * rng.uniform(1.6, 2.2)          # up the face, back under the overhang
     # the lip's profile frame in Blender axes: the face's outward normal and its tangent (scene d is Blender +y)
     n = Vector((0.0, nrm_d, nrm_y)).normalized()
     t = Vector((0.0, nrm_y, -nrm_d)).normalized()
@@ -142,12 +142,14 @@ def bead(bm, colours, rng, centre, nrm_d, nrm_y, R, sink):
     xa = Vector((1.0, 0.0, 0.0))
     yaw = rng.uniform(-0.25, 0.25)
     xa = Vector((math.cos(yaw), math.sin(yaw) * 0.3, 0.0)).normalized()
-    c = centre - n * sink
+    # the glaze lies on the face above and behind the root (the icicle drops from its lower edge), mostly sunk
+    c = centre - n * sink + t * (at * 0.55)
     for v in verts:
         p = v.co.copy()
-        # flatter on the rock side, rounder on the outer side (ice hangs, it does not stand)
+        # flatter on the rock side, a low swell on the outer side that thins to nothing at its ends along the lip
+        # (ice that ran and froze, not a lump set on the rock)
         out = p.z
-        k = an * (1.0 if out > 0 else 0.55)
+        k = an * (1.0 if out > 0 else 0.55) * (1.0 - 0.6 * abs(p.x) ** 1.5)
         v.co = c + xa * (p.x * ax) + t * (p.y * at) + n * (out * k)
         colours[v] = ("bead", out, R)
     return verts
@@ -155,7 +157,7 @@ def bead(bm, colours, rng, centre, nrm_d, nrm_y, R, sink):
 
 def icicle(bm, colours, rng, root, length, radius, sides, lean, lift):
     """One icicle hanging from root (Blender metres): a slightly elliptic, twisting cone with a flared root, frozen drip
-    rings, a gentle kink and a rounded point. lift: how much of the root ring is buried in the crust (metres)."""
+    rings, a gentle kink and a rounded point. lift: how much of the root ring is buried in its root's ice skin (metres)."""
     L, R = length, radius
     rings = max(5, min(16, int(round(L / 0.11)) + 4))
     ell = rng.uniform(0.0, 0.2)
@@ -173,7 +175,7 @@ def icicle(bm, colours, rng, root, length, radius, sides, lean, lift):
         t = (i / rings) ** 1.12
         centre = root + Vector((0, 0, lift - t * (L + lift)))
         centre += lean_v * (t * t * L) + kink * H.smoothstep(kink_t - 0.15, kink_t + 0.15, t)
-        r = R * (1.0 - t) ** 0.88 * (1.0 + 0.45 * math.exp(-(t / 0.09) ** 2))
+        r = R * (1.0 - t) ** 0.88 * (1.0 + 0.22 * math.exp(-(t / 0.07) ** 2))
         r *= 1.0 + ripple * math.sin(2 * math.pi * freq * t + phase) * (1.0 - t) ** 0.6
         if i == rings:
             break
@@ -226,7 +228,7 @@ def place_icicles(bm, env, colours, rng):
             d = rng.uniform(0.45, 1.5)
             y, nrm = profile_at(nodes, d)
             # the root sits just off the rock's lower face (its bead swells round it)
-            off = 0.15
+            off = 0.06
             ry = y + nrm[1] * off
             rd = d + nrm[0] * off
             # length: long in the curtain's middle, a long tail of short ones; never below the ride's headroom
@@ -273,15 +275,16 @@ def colour_for(info):
     return (0.0, 0.3, 0.0)
 
 
-def build(seed):
+def build(seed, glaze=True):
     H.clear_scene()
     rng = random.Random(seed)
     env = Envelope(seed)
     bm = bmesh.new()
     info = {}
     count, roots = place_icicles(bm, env, info, rng)
-    for root, nrm, R in roots:
-        bead(bm, info, rng, root, nrm[0], nrm[1], R, sink=R * 0.35)
+    if glaze:
+        for root, nrm, R in roots:
+            bead(bm, info, rng, root, nrm[0], nrm[1], R, sink=R * 0.12)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     piece = H.Piece(NAME)
     keyed = {}
@@ -359,14 +362,14 @@ def preview(me, path, eye, target, fov):
 
 
 def main():
-    a = H.args({"out": "", "seed": 5, "preview": "", "eye": "-534.9,7.0,160.4", "target": "-624.4,16.1,203.9",
-                "fov": 33.4})
+    a = H.args({"out": "", "seed": 5, "glaze": True, "name": NAME, "preview": "", "eye": "-534.9,7.0,160.4",
+                "target": "-624.4,16.1,203.9", "fov": 33.4})
     if not a["out"]:
         raise SystemExit("--out DIR is required")
-    piece, count, me = build(a["seed"])
-    path = os.path.join(a["out"], NAME + ".txt")
-    H.write_mesh(piece, path, ["lane B550 icicle_fringe.py, seed %d: %d icicles in %d curtains under maca05's lip"
-                               % (a["seed"], count, len(CURTAINS)),
+    piece, count, me = build(a["seed"], a["glaze"])
+    path = os.path.join(a["out"], a["name"] + ".txt")
+    H.write_mesh(piece, path, ["lane B550 icicle_fringe.py, seed %d%s: %d icicles in %d curtains under maca05's lip"
+                               % (a["seed"], "" if a["glaze"] else ", no root glaze", count, len(CURTAINS)),
                                "origin (maca05 scene units): %g %g %g" % ORIGIN])
     H.report(piece, path)
     if a["preview"]:
