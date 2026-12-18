@@ -1681,6 +1681,39 @@ The census measures each texture's `sand_share` and `mean_lum` and each material
 - **Native tests (`tools/native.sh test`) and clippy (`tools/native.sh clippy`).** `test` runs `ffx-unity-core`, `ffx-import`, and `ffx-state-cs` tests with `FFX_GAME_DIR` (auto-discovered via `tools/find-game.sh` when unset; fails immediately if configured to a missing/invalid folder; `FFX_GAME_DIR=""` skips game-gated tests and prints `native test: N game-gated tests skipped: no game folder` at the end); pass `linux --test <name>` or `-p <crate>` to narrow the run. The test executables are compiled under the shared Cargo target lock and copied to a private temporary directory; the lock is released while the copies run, with each test's package directory as its working directory and the same arguments, environment and output as Cargo would use. Library doctests are compiled and run under the target lock before it is released; their output is replayed after the unit tests. `clippy` lints the same three crates in one Cargo call (`--all-targets -- -D warnings`).
 - **x-boss player hold queue (`tools/xleft.sh`, `tools/xboss-hold.sh`, lanes B308/B342).** While the newest `HOLDS`/`RELEASED` line in ffx-multiplayer's queue file (`/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md`) is `HOLDS`, at most one FFXU player runs on x-boss at a time. Outside a hold, no ticket is taken and each run holds `~/.ffxu-mp-hold.lock` (fd 7) shared (`flock -s`). Under a hold, a waiter takes a monotonic ticket in `~/.ffxu-mp-hold.q/` (`0-<seq>` when `FFXU_XBOSS_PRIORITY=release`, `1-<seq>` otherwise, recording its PID, `/proc` start time, `FFXU_XBOSS_NOTE` / lane name and optional `data_dir`/`player_pid` metadata under a short `.counter.lock` flock). The lowest live ticket takes `~/.ffxu-mp-hold.lock` exclusively (still waiting for any player that started before the hold), records itself as `.holder` and drops its ticket; dead/zombie entries or entries whose `tmc` instance or player PID exited past `FFXU_XBOSS_HOLD_GRACE` (default 15 s) are skipped and removed in the scan, and `EXIT`/`HUP`/`INT`/`TERM` traps remove the waiter's ticket and holder record and close fd 7. On x-boss, `tools/xleft.sh` closes fd 7 in the `tmc` child (`7>&-`), redirects `tmc` output to `$run/runner.{out,err}` while fd 7 is open, caps the held phase at `--timeout` + `FFXU_XBOSS_HOLD_MARGIN` (default 60 s, plus a watchdog), and calls `xboss_hold_release` right after `tmc` returns before replaying `runner.{out,err}` to the ssh pipe with a short flush cap (`FFXU_XBOSS_HOLD_FLUSH_TIMEOUT`, default 5 s). Waiting prints `ffx-multiplayer holds x-boss: one FFXU player at a time; you are <N>th in line (next: <note>)`. A `RELEASED` line ends the wait for every queued waiter (they drop their tickets and fall back to the shared lock). `tools/release.sh` sets `FFXU_XBOSS_PRIORITY=release` so release checks run ahead of lane waiters, FIFO among equal priority. Unit tests on scratch files: `bash tools/tests/test_xboss_hold_queue.sh`.
 
+### Building on x-left (lane B556)
+
+`FFXU_UNITY_HOST=x-left tools/unity.sh build linux64` (and `check`, `test EditMode <filter>`, `settings`, `csproj`)
+runs the Unity editor on x-left instead of here, so a lane's build does not wait for this machine's Unity slots.
+Unset, everything is exactly as before (local editor, mirror, quick check).
+
+- **What is sent.** The project (`unity/FFXUnity`, the same file set the mirror sync copies: `Assets/`, `Packages/`,
+  `ProjectSettings/`, including the native plug-in under `Assets/FFXU/Plugins/` — the `.so` built here; Rust is
+  never built on the host in this lane) is rsynced to the checkout's folder on the host:
+  `/data/shared/ffxu-runs/<checkout>/project/` (or `$FFXU_XLEFT_DIR` when set, the same folder `tools/xleft.sh`
+  uses). Its `Library/` stays there and warm between runs. `FFXU_UNITY_SOURCE=head` sends the committed project
+  at HEAD, with the working tree's plug-ins, as the mirror does.
+- **One editor on the host.** A background ssh holds an flock on `<folder>/unity-host.lock` for the run; the
+  editor command runs under it (a second flock on the same file would deadlock). This machine's build/Unity slots
+  still serialise this machine's callers, exactly as for a local build. Never touch another user's processes on
+  the host (Trackmania runs there).
+- **What comes home.** The player (`$FFXU_PLAYER_DIR/linux64`, fetched back with rsync after a build), the editor
+  log (`.scratch/unity-*.log`, judged exactly as locally) and the test results XML. Exit codes pass through.
+- **Differences.** There is no quick `dotnet` check on the host (no SDK there), so `check` means the editor on the
+  host. Player builds are always full (scripts-only patching compiles against the local generated projects).
+  `FFXU_BACKEND=il2cpp` is refused on a remote host (Mono there; IL2CPP here). `open` and `configure-splash` have
+  no remote form. Warnings the editor writes into the host's copy (`Assets/FFXU/Settings/*.asset`,
+  `ProjectSettings/*.asset`) never come home; the local tree is untouched by a remote run except `.scratch/` logs,
+  the fetched player and the build stamps.
+- **Release builds.** `FFXU_UNITY_HOST=x-left tools/release.sh NNN SLUG` runs the EditMode tests and the Linux
+  player on x-left (native stays here); the fetched player lands in `.build/release-NNN/linux64` as usual, so the
+  smoke syncs are unchanged. `--dry-run` prints the remote plan line.
+- **Fall back here** when the host has no editor/sign-in yet, the host lock queue is long, or a step needs the
+  local-only paths above: just unset `FFXU_UNITY_HOST`. The host's sign-in is the owner's step
+  (`unity auth login`, then `unity license activate --personal --accept-eula` on the host); never run those for
+  someone else, and never read the host's `~/.unity.txt`.
+- Unit tests (stubbed ssh/rsync, no box touched): `bash tools/tests/test_unity_remote.sh`.
+
 ## Progress builds (`tools/release.sh`)
 
 `tools/release.sh NNN SLUG` builds and checks a progress build from the checkout's HEAD; `tools/release.sh --publish
