@@ -869,7 +869,7 @@ developer save's cutscene (save code 7, at most `--cutscene-save-wait=60` second
 booted save first) and makes a save there three ways, loading it after each: F6; Esc › Saves (Quick save enabled, the
 new row's details and its Load, the load's question, the load through it); F12's Save now. Each load must reach the
 room with its story value and party and put it back at its entrance (the room comes up at the event frame it came up
-at the first time; the scene plays again), with no title frame and no black stall past B95's cap. A developer save
+at the first time; the scene plays again from where it began), with no title frame and no black stall past B95's cap. A developer save
 with no cutscene is named in the verdict and not saved in: 71 has none (free control as soon as its room is up; lane
 B148 uses it as a map change). With no cutscene anywhere the check fails. `--cutscene-save-ways=Key,Page,Now` picks
 the ways; `--cutscene-save-shots` writes stills `cutscene-save-<save>-<way>-<scene|toast|page|prompt|again>` to
