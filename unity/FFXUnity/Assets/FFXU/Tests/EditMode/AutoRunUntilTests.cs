@@ -1042,6 +1042,7 @@ ffxu.loop.stop()
             host.Click(w, toggle);
             Assert.That(host.LoopActive, Is.True);
             _state.ArenaCaptures[5] = 10;
+            _state.ArenaCaptures[6] = 10; // the region's two fiends, both at the max: "captured all"
             _state.ArenaVersion++;
             host.Fire(ModEvent.CapturesChanged);
             Assert.That(host.LoopActive, Is.False);
@@ -1050,6 +1051,7 @@ ffxu.loop.stop()
 
             // The Stop button's own plain stop, and a refused start, read as before
             _state.ArenaCaptures[5] = 0;
+            _state.ArenaCaptures[6] = 0;
             _state.ArenaVersion++;
             host.Click(w, toggle);
             Assert.That(host.LoopActive, Is.True);
