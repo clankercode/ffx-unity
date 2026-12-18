@@ -817,10 +817,9 @@ namespace FFXU.Modding
         // API 41 (lane B473): the arena fiends of the region the room lies in (ArenaRegion.cs)
         private readonly ArenaRegionTracker _region = new ArenaRegionTracker();
         private readonly ArenaRegionReader _regionReader = new ArenaRegionReader();
-        // Review B506 (over lane B535): the room the encounter lookup was asked for, and whether it was asked
-        // (once a room, at control — MapPrefetch's gate — so no per-frame native call).
-        private bool _regionChecked;
-        private int _regionRoom = -1;
+        // Review B506 (over lane B535): the room's encounter lookup (once a room, at control, so no per-frame native
+        // call) is the shared tracker's since lane B547 (EncounterMapTracker): the enemy editor's field list asks the
+        // same one, so a room is looked up once for both.
         private readonly FFXU.Runtime.UI.Arena.ArenaCapturesState _arenaList = new FFXU.Runtime.UI.Arena.ArenaCapturesState();
         private byte[] _arenaWire;
 
@@ -831,7 +830,7 @@ namespace FFXU.Modding
         /// </summary>
         private void RegionRead(FfxGame game)
         {
-            if (!ApiWanted(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; _regionChecked = false; _regionRoom = -1; return; }
+            if (!ApiWanted(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; return; }
             if (_state.ArenaKnown && !_state.ArenaMonstersKnown)
             {
                 _arenaWire ??= new byte[FfxGame.ArenaCapturesBytes];
@@ -843,14 +842,12 @@ namespace FFXU.Modding
             // controls the field. Before control the tracker settles from the level name (lane B506's stand-in);
             // once the jump map lands it replaces that answer. A room the lookup finds no field for settles
             // known and empty in the tracker.
-            if (_state.Map != _regionRoom) { _regionRoom = _state.Map; _regionChecked = false; _state.ArenaJumpMap = 0; }
-            if (!_regionChecked && _state.Control)
-            {
-                _regionChecked = true;
-                if (game.EncounterMaps() is { } encounters) _state.ArenaJumpMap = encounters.Map;
-            }
+            // The lookup itself is the shared tracker's (EncounterMapTracker, lane B547): whichever reader looks first
+            // asks, once a room at control, and the other takes the same answer.
+            _state.ArenaJumpMap = EncounterMapTracker.Shared.Step(game, _state.Map, _state.Control);
+            bool keyed = EncounterMapTracker.Shared.Asked;
             if (EditorReadContext(out string gameDir, out string lang))
-                _region.Read(_state, _regionReader, gameDir, Folder, lang, _state.ArenaJumpMap, _regionChecked);
+                _region.Read(_state, _regionReader, gameDir, Folder, lang, _state.ArenaJumpMap, keyed);
             else _region.Reset(_state);
         }
 
@@ -960,8 +957,6 @@ namespace FFXU.Modding
             _captures.Reset();
             _region.Reset(_state);
             _state.ArenaJumpMap = 0;
-            _regionChecked = false;
-            _regionRoom = -1;
             _wasPasswordEntry = false;
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
