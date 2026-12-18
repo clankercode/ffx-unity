@@ -18,9 +18,10 @@ namespace FFXU.Tests.EditMode
     public sealed class ClothBodyLastTests
     {
         private readonly List<GameObject> _made = new();
-        private Transform _thigh = null!;
+        private readonly List<Transform> _thighs = new();
+        private readonly List<Mesh> _meshes = new();
+        private Transform _thigh = null!;   // the first rig's
         private Matrix4x4[] _bind = null!;
-        private Mesh _skirtMesh = null!, _legMesh = null!;
         private float _radius;
         private bool _bodyLast = true;
 
@@ -33,15 +34,23 @@ namespace FFXU.Tests.EditMode
             ClothFallback.BodyLast = _bodyLast;
             foreach (var go in _made) if (go != null) UnityEngine.Object.DestroyImmediate(go);
             _made.Clear();
-            if (_skirtMesh) UnityEngine.Object.DestroyImmediate(_skirtMesh);
-            if (_legMesh) UnityEngine.Object.DestroyImmediate(_legMesh);
+            foreach (var mesh in _meshes) if (mesh) UnityEngine.Object.DestroyImmediate(mesh);
+            _meshes.Clear();
+            _thighs.Clear();
+            _thigh = null!;
             ClothFallback.ClearCaches();
+        }
+
+        /// <summary>Turns every rig's thigh.</summary>
+        private void Pose(Quaternion local)
+        {
+            foreach (var thigh in _thighs) thigh.localRotation = local;
         }
 
         /// <summary>
         /// The lane's rig: a skirt (a tube of 16 slots round and 6 deep, radius 2, its waist row pinned to the hips bone)
         /// as a cloth part of its own, and a leg (radius 0.8) as the model's other part on a thigh bone. Returns the skirt's
-        /// C# cloth, with one body capsule: the leg's.
+        /// C# cloth, with one body capsule: the leg's. A test may make more than one: they all pose together.
         /// </summary>
         private ClothFallback.State SkirtWithALeg()
         {
@@ -52,12 +61,16 @@ namespace FFXU.Tests.EditMode
             var thigh = new GameObject("thigh").transform;
             thigh.SetParent(hips, false);
             thigh.localPosition = new Vector3(0.9f, -1f, 0f);
-            _thigh = thigh;
+            if (_thighs.Count == 0) _thigh = thigh;
+            _thighs.Add(thigh);
             var bones = new[] { hips, thigh };
-            _bind = new[] { Matrix4x4.identity, thigh.worldToLocalMatrix * root.transform.localToWorldMatrix };
-            _skirtMesh = ClothFallbackTests.SkirtMesh(16, 6, 2f);
-            _skirtMesh.bindposes = _bind;
-            _legMesh = ClothFallbackTests.LegMesh(0.9f, 0.8f, -1.2f, -6f, _bind);
+            var bind = new[] { Matrix4x4.identity, thigh.worldToLocalMatrix * root.transform.localToWorldMatrix };
+            if (_thighs.Count == 1) _bind = bind;
+            var skirtMesh = ClothFallbackTests.SkirtMesh(16, 6, 2f);
+            skirtMesh.bindposes = bind;
+            var legMesh = ClothFallbackTests.LegMesh(0.9f, 0.8f, -1.2f, -6f, bind);
+            _meshes.Add(skirtMesh);
+            _meshes.Add(legMesh);
             SkinnedMeshRenderer Part(string name, Mesh mesh)
             {
                 var go = new GameObject(name);
@@ -67,14 +80,14 @@ namespace FFXU.Tests.EditMode
                 smr.bones = bones;
                 return smr;
             }
-            var skirt = Part("cloth part", _skirtMesh);
-            var body = Part("body part", _legMesh);
+            var skirt = Part("cloth part", skirtMesh);
+            var body = Part("body part", legMesh);
             var surface = new ClothView.Surface(0, 0, 0, 16 * 6, 2);
             var item = new ClothView.Binding { Renderer = skirt, Submesh = 0, Surface = surface };
             var parts = new List<ClassicLibrary.Part>
             {
-                new ClassicLibrary.Part(skirt, _skirtMesh, default, 0, 0, clothSubmeshes: new[] { true }),
-                new ClassicLibrary.Part(body, _legMesh, default, 1, 1),
+                new ClassicLibrary.Part(skirt, skirtMesh, default, 0, 0, clothSubmeshes: new[] { true }),
+                new ClassicLibrary.Part(body, legMesh, default, 1, 1),
             };
             var st = ClothFallback.Prepare(item, new List<ClothView.Binding> { item }, parts: parts);
             Assert.That(st, Is.Not.Null);
@@ -86,7 +99,7 @@ namespace FFXU.Tests.EditMode
 
         private void Stand(ClothFallback.State st, float dt, int frames = 60)
         {
-            for (int f = 0; f < frames; f++) { _thigh.localRotation = Quaternion.identity; ClothFallbackTests.JobStep(st, dt, snap: f == 0); }
+            for (int f = 0; f < frames; f++) { Pose(Quaternion.identity); ClothFallbackTests.JobStep(st, dt, snap: f == 0); }
         }
 
         /// <summary>How deep the skirt's deepest free slot is in the leg as posed now, in world units.</summary>
@@ -116,7 +129,7 @@ namespace FFXU.Tests.EditMode
             int frames = Mathf.RoundToInt(4f / dt);
             for (int f = 0; f < frames; f++)
             {
-                _thigh.localRotation = Quaternion.AngleAxis(35f * Mathf.Sin(f * dt * Mathf.PI), Vector3.right);
+                Pose(Quaternion.AngleAxis(35f * Mathf.Sin(f * dt * Mathf.PI), Vector3.right));
                 ClothFallbackTests.JobStep(st, dt);
                 float d = Depth(st);
                 if (f >= skip && d > worst) { worst = d; worstFrame = f; }
@@ -137,7 +150,7 @@ namespace FFXU.Tests.EditMode
             foreach (float swing in new[] { 35f, 60f })
             {
                 // the restart finds the thigh swung forward, through where the skirt hangs
-                _thigh.localRotation = Quaternion.AngleAxis(swing, Vector3.right);
+                Pose(Quaternion.AngleAxis(swing, Vector3.right));
                 ClothFallbackTests.JobStep(st, 1f / 60f, snap: true);
                 Assert.That(st.Snapped, Is.True, "the surface started again");
                 float depth = Depth(st);
@@ -188,11 +201,53 @@ namespace FFXU.Tests.EditMode
         {
             var st = SkirtWithALeg();
             Stand(st, 1f / 60f);
-            _thigh.localRotation = Quaternion.AngleAxis(50f, Vector3.right);
+            Pose(Quaternion.AngleAxis(50f, Vector3.right));
             for (int f = 0; f < 30; f++) ClothFallbackTests.JobStep(st, 1f / 60f);
             ClothFallbackJob.ReadState(st);
             float depth = ClothFallback.Deepest(st, ClothFallbackJob.CapsulesOf(st));
             Assert.That(ClothFallbackJob.Deepest(st), Is.EqualTo(depth).Within(1e-4f), "the same capsules and slots, nothing allocated");
+        }
+
+        /// <summary>
+        /// Review B534: a substep's speed is its end position against its start, so a push after the closing passes left a
+        /// slot at (depth / substep): a leg that arrives deep in a skirt (the first steps of a walk, a big step, a warp)
+        /// threw the skirt off it, and it took the cloth a second to come back. The push now moves the slot and takes its
+        /// speed along it. Two rigs step the same frame, the switch off (the lane's order) and on, one substep each.
+        /// </summary>
+        [Test]
+        public void TheBodysLastWordMovesASlotItDoesNotThrowIt()
+        {
+            var lane = SkirtWithALeg();
+            var last = SkirtWithALeg();
+            const float dt = 1f / 120f;   // one substep a frame: the frame ends where the body's last word left the slots
+            ClothFallback.BodyLast = false;
+            try { Stand(lane, dt); } finally { ClothFallback.BodyLast = true; }
+            Stand(last, dt);
+            // the leg arrives deep in the skirt between two frames: as one posed where a big step ends
+            Pose(Quaternion.AngleAxis(60f, Vector3.right));
+            ClothFallback.BodyLast = false;
+            try { ClothFallbackTests.JobStep(lane, dt); } finally { ClothFallback.BodyLast = true; }
+            ClothFallbackTests.JobStep(last, dt);
+            ClothFallbackJob.ReadState(lane);
+            ClothFallbackJob.ReadState(last);
+            Vector3[] a = (Vector3[])lane.X.Clone(), b = (Vector3[])last.X.Clone();
+            Vector3[] va = (Vector3[])lane.V.Clone(), vb = (Vector3[])last.V.Clone();
+            int pushed = 0;
+            float biggest = 0f, faster = 0f;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (lane.Topo!.Rep[i] < 0 || lane.Topo.Pinned[i]) continue;
+                float len = (b[i] - a[i]).magnitude;
+                if (len < 0.02f * _radius) continue;
+                pushed++;
+                biggest = Mathf.Max(biggest, len);
+                // the lane's order leaves the slot with its own speed; the body's last word may move it, not speed it up
+                faster = Mathf.Max(faster, vb[i].magnitude - va[i].magnitude);
+            }
+            TestContext.WriteLine($"throw: {pushed} slots pushed, the furthest {biggest:F3} units; the most a pushed slot is "
+                + $"faster than the lane's order {faster:F1} units/s (leg radius {_radius:F2})");
+            Assert.That(pushed, Is.GreaterThanOrEqualTo(4), "the leg arrived in the skirt: the body's last word pushed slots");
+            Assert.That(faster, Is.LessThan(0.01f), "a pushed slot is moved, not thrown: no faster than the lane's order leaves it");
         }
     }
 }
