@@ -1,32 +1,35 @@
 // FFXU (lane B463b round 2, airship-map-design): the round-2 pictures (--selftest-airship-ui). Boots a field save,
-// jumps to the NavMap room (382), and shoots the game's own screen, then the same view with the game's overlay off
-// (the "FfxuUiOverlay" pass of the room's 2D layers, which only ClassicPost's UI overlay pass draws) and its HELP line
-// (message window 1) hidden: the bare 3D world map our UI goes over. It logs where the four still places and the game's
-// route arrow (f176) project through the game's own camera and marks them on a third picture, so the projection is
-// checked by eye. Pictures go to --airship-ui-shots=DIR in the run's own folder; nothing read from the game is kept
-// anywhere else.
+// jumps to the NavMap room (382) and shoots the game's own screen, then holds the game's overlay and HELP line hidden
+// through the core's seams (MapLayers.SetUiOverlayHidden, MessageView.HideMessageWindow) and shoots the bare 3D map.
+// Then each take of our screen (AirshipUiScreen) is driven through the same moments on a stepped clock, so every take
+// is shot at the same scene, size and instant and only the design differs: idle, a place hovered with the pointer,
+// that place chosen, and a 60 fps clip of keys, pointer, click, back and wheel. --airship-ui-cost=N instead measures
+// the open screen's frame work against the bare map (main thread minus waits, render thread, GPU; mean, p95, p99).
+// Pictures go to --airship-ui-shots=DIR in the run's own folder; nothing read from the game is kept anywhere else.
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using FFXU.Runtime.AirshipMap;
 using FFXU.Runtime.UI;
+using Unity.Profiling;
 using UnityEngine;
-using UnityEngine.UIElements;
+using Overdrive = FFXU.Runtime.UI.Battle.Overdrive;
 
 namespace FFXU.Runtime.AirshipMapLooks
 {
     [DefaultExecutionOrder(1131)]
     internal sealed class AirshipUiSelfTest : MonoBehaviour
     {
-        /// <summary>The places every take shows: Besaid Falls, Sanubia Sands, Mi'ihen Ruins, Omega Ruins (bits).</summary>
-        internal static readonly int[] PlaceBits = { 7, 10, 8, 2 };
+        /// <summary>The place every take hovers and chooses in its pictures: Mi'ihen Ruins (index into the places).</summary>
+        internal const int ShowPlace = 2;
 
-        private bool _finished, _bare;
+        private bool _finished, _held;
         private string? _exception;
-        private PanelSettings? _settings;
-        private VisualElement? _marks;
+        private AirshipUiScreen? _screen;
+        private float _clock;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -44,7 +47,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void OnDestroy()
         {
             Application.logMessageReceived -= OnLog;
-            if (_settings != null) Destroy(_settings);
+            Hold(false);
+            if (_screen != null) Destroy(_screen.gameObject);
         }
 
         private void OnLog(string message, string stack, LogType type)
@@ -58,12 +62,28 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_exception != null && !_finished) Finish(false, "exception: " + _exception);
         }
 
-        // After Ui (100, which shows or hides the game's message windows) and the camera's pose (100-120): every frame
-        // the overlay stays off and window 1 hidden, whatever re-applied them this frame.
-        private void LateUpdate()
+        /// <summary>The game's NavMap overlay and its HELP line (window 1) held hidden through the seams, or let go.</summary>
+        private void Hold(bool on)
         {
-            if (_bare) ApplyBare(true);
+            if (_held == on) return;
+            _held = on;
+            MapLayers.SetUiOverlayHidden(this, on);
+            MessageView.HideMessageWindow(this, AirshipMapBoardHost.HelpWindow, on);
         }
+
+        /// <summary>The takes this run shows: --airship-ui-takes=glass,console,readout (all by default).</summary>
+        internal static List<AirshipUiTake> Takes(string? arg)
+        {
+            var all = (AirshipUiTake[])Enum.GetValues(typeof(AirshipUiTake));
+            var list = new List<AirshipUiTake>(all.Length);
+            if (string.IsNullOrWhiteSpace(arg)) { list.AddRange(all); return list; }
+            foreach (var part in arg!.Split(','))
+                foreach (var t in all)
+                    if (string.Equals(part.Trim(), Name(t), StringComparison.OrdinalIgnoreCase) && !list.Contains(t)) list.Add(t);
+            return list;
+        }
+
+        internal static string Name(AirshipUiTake take) => take.ToString().ToLowerInvariant();
 
         private static void Say(string what) => Debug.Log("ffx selftest airship-ui: " + what);
 
@@ -109,71 +129,250 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
 
             HideOverlays();
-            string? shots = GameSettings.Arg("airship-ui-shots") is { Length: > 0 } d
-                ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
             string size = Screen.width + "x" + Screen.height;
-            var view = StateView3D.Instance!;
-            Say("layers:\n" + view.MapLayersForChecks.DescribeLayers());
-            AirshipMapData.LogParts(view.MapParts);
-            LogMessages("game");
-            yield return Shot(shots, "game-" + size + ".png");
+            int costSeconds = GameSettings.Int("airship-ui-cost", 0);
+            var takes = Takes(GameSettings.Arg("airship-ui-takes"));
+            if (takes.Count == 0) { Finish(false, "no takes named in --airship-ui-takes"); yield break; }
 
-            _bare = true;
-            ApplyBare(true);
-            yield return null;
-            yield return null;
-            LogCamera("bare");
-            yield return Shot(shots, "bare-" + size + ".png");
-
-            // the game's camera orbits: two seconds later, the same view moved on
-            yield return Pause(2.0);
-            LogCamera("bare+2s");
-            yield return Shot(shots, "bare-later-" + size + ".png");
-
-            // where the places and the arrow project through the game's camera, marked on the bare map
-            BuildMarks();
-            yield return null;
-            PlaceMarks();
-            yield return null;
-            PlaceMarks();
-            yield return Shot(shots, "marks-" + size + ".png");
-
-            // the camera with the game paused: held (stills) or still turning (our own motion only)
-            if (GameHost.Instance is { } host)
+            if (costSeconds > 0)
             {
-                host.HoldPause(this, true);
-                yield return Pause(0.5);
-                LogCamera("paused");
-                yield return Pause(1.0);
-                LogCamera("paused+1s");
-                host.HoldPause(this, false);
+                Hold(true);
+                var lines = new List<string>();
+                yield return Cost(null, costSeconds, lines, false);
+                foreach (var take in takes)
+                {
+                    yield return Cost(take, costSeconds, lines, false);
+                    yield return Cost(take, costSeconds, lines, true);
+                }
+                Hold(false);
+                Finish(true, "cost at " + size + ":\n" + string.Join("\n", lines));
+                yield break;
             }
 
-            _bare = false;
-            ApplyBare(false);
-            Finish(true, "bare map drawn at " + size);
+            string? shots = GameSettings.Arg("airship-ui-shots") is { Length: > 0 } d
+                ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
+            LogCamera("game");
+            yield return Shot(shots, "game-" + size + ".png");
+
+            Hold(true);
+            yield return null;
+            yield return null;
+            yield return Shot(shots, "bare-" + size + ".png");
+
+            int clipSeconds = GameSettings.Int("airship-ui-clip", 6);
+            foreach (var take in takes)
+            {
+                string name = Name(take);
+                if (!Open(take)) yield break;
+                var s = _screen!;
+                yield return Steps(30);
+                if (!Check(s, name)) yield break;
+                yield return Shot(shots, name + "-idle-" + size + ".png");
+
+                Vector2 at = s.MarkAt(ShowPlace) + new Vector2(3f, 2f);
+                s.PointerMove(at + new Vector2(-40f, 30f));
+                yield return Steps(2);
+                s.PointerMove(at);
+                yield return Steps(60);
+                int row = s.Places[ShowPlace].Row;
+                if (s.Cursor.Index != row) { Finish(false, $"{name}: the pointer on {s.Places[ShowPlace].Name} left the cursor on row {s.Cursor.Index}, not {row}"); yield break; }
+                yield return Shot(shots, name + "-hover-" + size + ".png");
+
+                s.Click(at);
+                yield return Steps(60);
+                if (s.Cursor.Chosen != row) { Finish(false, $"{name}: the click chose row {s.Cursor.Chosen}, not {row}"); yield break; }
+                yield return Shot(shots, name + "-selected-" + size + ".png");
+                Close();
+
+                if (clipSeconds > 0 && shots != null)
+                {
+                    if (!Open(take)) yield break;
+                    bool ok = true;
+                    yield return Clip(_screen!, Path.Combine(shots, name + "-clip-" + size), clipSeconds, r => ok = r);
+                    Close();
+                    if (!ok) yield break;
+                }
+            }
+
+            Hold(false);
+            UiArt.Release();
+            Finish(true, takes.Count + " takes drawn at " + size);
         }
 
-        /// <summary>The game's NavMap overlay off (its layers' UI overlay pass) and its HELP line (window 1) hidden, or
-        /// both back.</summary>
-        private static void ApplyBare(bool bare)
+        private bool Open(AirshipUiTake take)
         {
-            var view = StateView3D.Instance;
-            if (view != null)
-                foreach (var m in view.MapLayersForChecks.LayerMaterials())
-                    if (m.GetShaderPassEnabled(ClassicMaterials.UiOverlayPassName) == bare)
-                        m.SetShaderPassEnabled(ClassicMaterials.UiOverlayPassName, !bare);
-            var root = Ui.Instance != null ? Ui.Instance.GetComponent<UIDocument>()?.rootVisualElement : null;
-            var help = root?.Q("message-1");
-            if (help != null) help.style.visibility = bare ? Visibility.Hidden : StyleKeyword.Null;
+            Close();
+            _screen = AirshipUiScreen.Create(take);
+            _screen.ReadDevices = false;
+            _screen.ShowPointer = true;
+            _clock = Time.unscaledTime;
+            _screen.Clock = () => _clock;
+            if (_screen.Rows.Length == 0) { Finish(false, Name(take) + ": no rows"); return false; }
+            return true;
         }
 
-        private static void LogMessages(string when)
+        private void Close()
         {
-            if (GameHost.Instance?.View.Current is not { } s) return;
-            foreach (var m in s.Messages)
-                Say(string.Format(CultureInfo.InvariantCulture, "{0}: message window {1} state {2} at ({3},{4}) mode 0x{5:x2}",
-                    when, m.Window, m.State, m.X, m.Y, m.Mode));
+            if (_screen == null) return;
+            Destroy(_screen.gameObject);
+            _screen = null;
+        }
+
+        /// <summary><paramref name="n"/> frames with the screen's clock stepped 1/60 s each.</summary>
+        private IEnumerator Steps(int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                _clock += 1f / 60f;
+                yield return null;
+            }
+        }
+
+        /// <summary>The take's geometry in the log, and its plates kept apart and on the screen.</summary>
+        private bool Check(AirshipUiScreen s, string name)
+        {
+            float panelW = 1080f * Screen.width / Mathf.Max(1, Screen.height);
+            var plates = new Rect[s.Places.Length];
+            for (int k = 0; k < s.Places.Length; k++)
+            {
+                plates[k] = s.PlateRect(k);
+                Vector2 at = s.MarkAt(k);
+                Say(string.Format(CultureInfo.InvariantCulture, "{0}: place {1} at ({2:F0},{3:F0}) plate ({4:F0},{5:F0} {6:F0}x{7:F0})",
+                    name, s.Places[k].Name, at.x, at.y, plates[k].x, plates[k].y, plates[k].width, plates[k].height));
+                if (plates[k].xMin < 0f || plates[k].yMin < 0f || plates[k].xMax > panelW || plates[k].yMax > 1080f)
+                {
+                    Finish(false, name + ": " + s.Places[k].Name + "'s plate leaves the screen");
+                    return false;
+                }
+                for (int j = 0; j < k; j++)
+                    if (plates[j].Overlaps(plates[k]))
+                    {
+                        Finish(false, name + ": the plates of " + s.Places[j].Name + " and " + s.Places[k].Name + " overlap");
+                        return false;
+                    }
+            }
+            return true;
+        }
+
+        /// <summary>A 60 fps clip of the one script every take plays: keys down four rows, the pointer glides to the
+        /// place and hovers it, a click chooses it, back un-chooses, the wheel goes three rows down. The screen's clock
+        /// steps 1/60 s per captured frame, so the clip shows the real timings whatever the capture costs.</summary>
+        private IEnumerator Clip(AirshipUiScreen s, string dir, int seconds, Action<bool> done)
+        {
+            var clip = new Overdrive.FrameClip(dir, seconds * 60 + 60);
+            int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            var end = new WaitForEndOfFrame();
+            var gaps = new List<double>(seconds * 60 + 60);
+            int frames = seconds * 60;
+            Vector2 at = s.MarkAt(ShowPlace) + new Vector2(3f, 2f);
+            Vector2 from = at + new Vector2(260f, -150f);
+            for (int f = 0; f < frames; f++)
+            {
+                if (f > 0) _clock += 1f / 60f;
+                switch (f)
+                {
+                    case 30: case 45: case 60: case 75: s.Step(1); break;
+                    case 180: s.Click(at); break;
+                    case 252: s.BackKey(); break;
+                    case 276: s.Wheel(1); break;
+                    case 288: s.Wheel(1); break;
+                    case 300: s.Wheel(1); break;
+                }
+                // the pointer comes in from open sea and slows onto the place (1.6 s .. 2.6 s)
+                if (f >= 96 && f <= 156)
+                {
+                    float t = (f - 96) / 60f;
+                    float e = 1f - (1f - t) * (1f - t) * (1f - t);
+                    s.PointerMove(Vector2.Lerp(from, at, e));
+                }
+                yield return end;
+                clip.Frame((uint)Time.frameCount);
+                gaps.Add(Time.unscaledDeltaTime * 1000.0);
+                double waitEnd = Now + 5.0;
+                while (clip.Pending > 8 && Now < waitEnd) yield return null;
+            }
+            double drainEnd = Now + 25.0;
+            while (clip.Pending > 0 && Now < drainEnd) yield return null;
+            clip.Close();
+            Application.targetFrameRate = wasRate;
+            QualitySettings.vSyncCount = wasVsync;
+            Say(string.Format(CultureInfo.InvariantCulture, "clip {0}: frames={1} skipped={2} refused={3} gap mean={4:F2}ms p99={5:F2}ms",
+                dir, clip.Frames, clip.Skipped, clip.Refused, Mean(gaps), Pct(gaps, 0.99)));
+            bool ok = clip.Frames >= frames && clip.Skipped == 0;
+            if (!ok) Finish(false, "the clip kept " + clip.Frames + " frames of " + frames + " (" + clip.Skipped + " skipped)");
+            done(ok);
+        }
+
+        /// <summary>One cost phase: the bare map (<paramref name="take"/> null) or that take open, settled or with the
+        /// cursor stepping a row every half second.</summary>
+        private IEnumerator Cost(AirshipUiTake? take, int seconds, List<string> lines, bool moving)
+        {
+            Close();
+            if (take is { } t)
+            {
+                _screen = AirshipUiScreen.Create(t);
+                _screen.ReadDevices = false;
+            }
+            int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            var main = new List<double>(8192);
+            var render = new List<double>(8192);
+            var gpu = new List<double>(8192);
+            yield return Pause(1.0);
+            int poses0 = _screen != null ? _screen.Poses : 0, dir = 1;
+            double start = Now, next = Now + 0.5;
+            while (Now - start < seconds)
+            {
+                if (moving && _screen != null && Now >= next)
+                {
+                    next = Now + 0.5;
+                    if (!_screen.Cursor.Step(dir)) { dir = -dir; _screen.Cursor.Step(dir); }
+                }
+                yield return null;
+                if (recMain.Valid && recMain.LastValue > 0)
+                {
+                    double waits = (recWaitPresent.Valid ? Math.Max(0L, recWaitPresent.LastValue) : 0L) * 1e-6
+                        + (recWaitFps.Valid ? Math.Max(0L, recWaitFps.LastValue) : 0L) * 1e-6;
+                    main.Add(Math.Max(0.0, recMain.LastValue * 1e-6 - waits));
+                }
+                if (recRender.Valid && recRender.LastValue > 0) render.Add(recRender.LastValue * 1e-6);
+                if (recGpu.Valid && recGpu.LastValue > 0) gpu.Add(recGpu.LastValue * 1e-6);
+            }
+            int poses = _screen != null ? _screen.Poses - poses0 : 0;
+            Close();
+            Application.targetFrameRate = wasRate;
+            QualitySettings.vSyncCount = wasVsync;
+            lines.Add(string.Format(CultureInfo.InvariantCulture,
+                "cost phase={0} frames={1} {2}x{3} main_work mean={4:F3}ms p95={5:F3}ms p99={6:F3}ms | "
+                + "render mean={7:F3}ms p99={8:F3}ms | gpu mean={9:F3}ms p95={10:F3}ms p99={11:F3}ms | poses={12}",
+                take == null ? "bare" : Name(take.Value) + (moving ? "-moving" : "-settled"), main.Count, Screen.width, Screen.height,
+                Mean(main), Pct(main, 0.95), Pct(main, 0.99), Mean(render), Pct(render, 0.99),
+                Mean(gpu), Pct(gpu, 0.95), Pct(gpu, 0.99), poses));
+            Say(lines[lines.Count - 1]);
+        }
+
+        private static double Mean(List<double> v)
+        {
+            if (v.Count == 0) return 0;
+            double sum = 0;
+            for (int i = 0; i < v.Count; i++) sum += v[i];
+            return sum / v.Count;
+        }
+
+        private static double Pct(List<double> v, double p)
+        {
+            if (v.Count == 0) return 0;
+            var copy = new List<double>(v);
+            copy.Sort();
+            return copy[Mathf.Clamp((int)Math.Ceiling(copy.Count * p) - 1, 0, copy.Count - 1)];
         }
 
         private static void LogCamera(string when)
@@ -182,105 +381,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (cam == null) { Say(when + ": no game camera"); return; }
             var t = cam.transform;
             Say(string.Format(CultureInfo.InvariantCulture,
-                "{0}: camera pos=({1:F2},{2:F2},{3:F2}) euler=({4:F2},{5:F2},{6:F2}) fov={7:F2} rect={8} pixels={9}x{10} target={11}",
+                "{0}: camera pos=({1:F2},{2:F2},{3:F2}) euler=({4:F2},{5:F2},{6:F2}) fov={7:F2} rect={8} pixels={9}x{10}",
                 when, t.position.x, t.position.y, t.position.z, t.eulerAngles.x, t.eulerAngles.y, t.eulerAngles.z,
-                cam.fieldOfView, cam.rect, cam.pixelWidth, cam.pixelHeight,
-                cam.targetTexture != null ? cam.targetTexture.width + "x" + cam.targetTexture.height : "screen"));
-        }
-
-        /// <summary>A world point's screen position (top-left origin, pixels) through the game's camera, from its
-        /// viewport point so an upscaler's smaller target maps to the whole screen.</summary>
-        internal static bool ToScreen(Camera cam, Vector3 world, out Vector2 screen)
-        {
-            Vector3 v = cam.WorldToViewportPoint(world);
-            Rect r = cam.targetTexture != null ? new Rect(0f, 0f, 1f, 1f) : cam.rect;
-            screen = new Vector2((r.x + v.x * r.width) * Screen.width, (1f - (r.y + v.y * r.height)) * Screen.height);
-            return v.z > 0f;
-        }
-
-        /// <summary>A board place's world point: the map's parts are in world space on the board frame (x 0..80,
-        /// z -80..0), the land between y 0 and about 2.</summary>
-        internal static Vector3 BoardPoint(Vector2 uv, float y) =>
-            new Vector3(uv.x * AirshipMapMath.BoardSize, y, uv.y * AirshipMapMath.BoardSize - AirshipMapMath.BoardSize);
-
-        private void BuildMarks()
-        {
-            _settings = ScriptableObject.CreateInstance<PanelSettings>();
-            _settings.hideFlags = HideFlags.DontSave;
-            _settings.scaleMode = PanelScaleMode.ConstantPixelSize;
-            _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-            _settings.sortingOrder = 12;
-            var doc = gameObject.AddComponent<UIDocument>();
-            doc.panelSettings = _settings;
-            var root = doc.rootVisualElement;
-            root.pickingMode = PickingMode.Ignore;
-            _marks = new VisualElement { name = "airship-ui-marks", pickingMode = PickingMode.Ignore };
-            _marks.style.position = Position.Absolute;
-            _marks.style.left = 0; _marks.style.top = 0; _marks.style.right = 0; _marks.style.bottom = 0;
-            root.Add(_marks);
-        }
-
-        private void PlaceMarks()
-        {
-            if (_marks == null) return;
-            _marks.Clear();
-            var cam = StateView3D.ClassicCamera;
-            if (cam == null) return;
-            foreach (int bit in PlaceBits)
-            {
-                foreach (var fact in AirshipMapData.Destinations)
-                {
-                    if (fact.Bit != bit || fact.IsPassword) continue;
-                    Vector2 uv = AirshipMapMath.SearchToUv(fact.SearchX, fact.SearchY);
-                    string name = AirshipMapData.NameForBit?.Invoke(bit) ?? fact.Id;
-                    ToScreen(cam, BoardPoint(uv, 0f), out Vector2 low);
-                    bool front = ToScreen(cam, BoardPoint(uv, 2f), out Vector2 high);
-                    Say(string.Format(CultureInfo.InvariantCulture,
-                        "place {0} ({1}) uv=({2:F3},{3:F3}) screen y0=({4:F0},{5:F0}) y2=({6:F0},{7:F0}) front={8}",
-                        fact.Id, name, uv.x, uv.y, low.x, low.y, high.x, high.y, front));
-                    Mark(low, new Color(1f, 0.3f, 0.2f), name + " (y0)");
-                    Mark(high, new Color(1f, 0.85f, 0.2f), "");
-                }
-            }
-            if (GameHost.Instance?.View.Current is { } s && AirshipMapArrowProbe.ArrowAt(s, out Vector3 at))
-            {
-                Vector3 w = GameStateView.FieldPoint(at);
-                ToScreen(cam, w, out Vector2 p);
-                Say(string.Format(CultureInfo.InvariantCulture,
-                    "arrow f176 field=({0:F1},{1:F1},{2:F1}) world=({3:F2},{4:F2},{5:F2}) screen=({6:F0},{7:F0}) uv=({8:F3},{9:F3})",
-                    at.x, at.y, at.z, w.x, w.y, w.z, p.x, p.y, w.x / AirshipMapMath.BoardSize, (w.z + AirshipMapMath.BoardSize) / AirshipMapMath.BoardSize));
-                Mark(p, new Color(0.2f, 0.9f, 1f), "arrow");
-            }
-            else Say("arrow f176: not in the snapshot");
-            // the board's corners, to see the frame on the picture
-            for (int i = 0; i < 4; i++)
-            {
-                var uv = new Vector2(i & 1, i >> 1);
-                ToScreen(cam, BoardPoint(uv, 0f), out Vector2 c);
-                Say(string.Format(CultureInfo.InvariantCulture, "board corner uv=({0},{1}) screen=({2:F0},{3:F0})", uv.x, uv.y, c.x, c.y));
-                Mark(c, Color.white, "uv " + uv.x + "," + uv.y);
-            }
-        }
-
-        private void Mark(Vector2 screen, Color colour, string text)
-        {
-            var dot = new VisualElement { pickingMode = PickingMode.Ignore };
-            dot.style.position = Position.Absolute;
-            dot.style.left = screen.x - 5f;
-            dot.style.top = screen.y - 5f;
-            dot.style.width = 10f;
-            dot.style.height = 10f;
-            dot.style.backgroundColor = colour;
-            _marks!.Add(dot);
-            if (text.Length == 0) return;
-            var label = new Label(text) { pickingMode = PickingMode.Ignore };
-            label.style.position = Position.Absolute;
-            label.style.left = screen.x + 9f;
-            label.style.top = screen.y - 11f;
-            label.style.fontSize = 18f;
-            label.style.color = colour;
-            label.style.backgroundColor = new Color(0f, 0f, 0f, 0.55f);
-            _marks.Add(label);
+                cam.fieldOfView, cam.rect, cam.pixelWidth, cam.pixelHeight));
         }
 
         /// <summary>The developer overlays (FPS, state, telemetry) would sit over the pictures: off for this run.</summary>
@@ -313,6 +416,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (_finished) return;
             _finished = true;
+            Hold(false);
             if (pass) Debug.Log("ffx selftest airship-ui PASS: " + detail);
             else Debug.LogError("ffx selftest airship-ui FAIL: " + detail);
 #if !UNITY_EDITOR
