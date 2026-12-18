@@ -253,7 +253,7 @@ namespace FFXU.Modding
                 var texts = mods.DrawnRows(ModId, CounterId);
                 string got = texts is { Count: > 0 } ? texts[texts.Count - 1] : null;
                 if (got != want)
-                { Finish(false, $"the counter's count reads '{got}' {where}, the completion rule says '{want}': {Describe(mods)}"); yield break; }
+                { Finish(false, $"the counter's drawn rows are [{string.Join(" | ", texts ?? new List<string>())}] {where}, the completion rule says '{want}': {Describe(mods)}"); yield break; }
             }
             Debug.Log($"ffx selftest arena-helper: counter {where}: {(drawn ?? "hidden")} "
                 + $"(area {st.ArenaRegionArea}, region known {st.ArenaRegionKnown}): {Describe(mods)}");

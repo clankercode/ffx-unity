@@ -2881,6 +2881,7 @@ namespace FFXU.Modding
                 if (v.Kinds[i] == ModItemKind.List)
                     for (int r = 0; r < v.Items[i].childCount; r++)
                         if (v.Items[i][r] is Button { } b) rows.Add(b.text);
+                else if (v.Items[i] is TextElement own) rows.Add(own.text); // a bare label item (a chip's count) is its own element
                 else
                     foreach (var t in v.Items[i].Query<TextElement>().ToList())
                         rows.Add(t.text);
