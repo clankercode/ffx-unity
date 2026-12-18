@@ -496,6 +496,25 @@ namespace FFXU.Interop
         /// <summary>The pre-check's answer until the game thread has read the field state for it (it reads only while
         /// asked, lane B66's review): not a refusal, just "ask again next frame".</summary>
         public const string MapJumpChecking = "checking the game's state";
+        /// <summary>The native pre-check's refusal while the game is paused (game.rs check_map_jump_with): it clears by
+        /// itself once the game runs again, so callers that wait for a room's opening may ask again.</summary>
+        public const string MapJumpPaused = "cannot warp while the game is paused";
+        /// <summary>Lane B539: the native live-gate refusals (map_jump.rs check_gate), each from the field's state right
+        /// now (a fade, a room change, a menu, a cutscene...), so each clears by itself; the target refusals (a bad room
+        /// or entrance, check_target) never do. MapFogTests pins this list to check_gate's texts.</summary>
+        public static readonly string[] MapJumpLiveRefusals =
+        {
+            "game has not loaded a field yet",
+            "cannot warp from the title or opening screen",
+            "cannot warp during a battle",
+            "a room change is already in progress",
+            "a screen fade is in progress",
+            "cannot warp while the field menu is open",
+            "cannot warp while paused or during a movie",
+            "cannot warp while a dialog or message window is open",
+            "cannot warp while an event effect is playing",
+            "cannot warp without field control (cutscene or event)",
+        };
         public string? MapJumpRefusal(int map, int entrance)
         {
             if (_game == IntPtr.Zero) return "game is not running";

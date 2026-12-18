@@ -48,9 +48,8 @@ Shader "Hidden/FFXU/Map/Composite"
                     min(dot(normal, MapOctDecode(n.xy)), dot(normal, MapOctDecode(s.xy))));
                 float shown = max(a.w, max(max(e.w, w.w), max(n.w, s.w)));
                 #ifdef FFXU_MAP_FOG
-                // lane B501: the fog volume paints the mist itself now (top + walls, aux w = negative mist
-                // strength), so the flat screen veil is gone; the ink fades out continuously with the mist
-                // standing in front, gone entirely under an opaque fog wall
+                // lane B501: a negative aux w marked the fog volume (off since lane B539, which writes w >= 0
+                // and caps unexplored ink through it), so this term is 0 unless the B501 volume is drawn again
                 float mist = saturate(-min(min(a.w, min(e.w, w.w)), min(n.w, s.w)));
                 float ink = saturate(max(smoothstep(_MapInk.y, _MapInk.y * 2.5, bend), smoothstep(.3, .8, turn) * .6)) * shown * (1 - mist);
                 #else
