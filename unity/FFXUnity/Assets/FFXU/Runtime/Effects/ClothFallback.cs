@@ -320,6 +320,34 @@ namespace FFXU.Runtime.Effects
             public Capsule(int bone, Vector3 a, Vector3 b, float radius) { Bone = bone; A = a; B = b; Radius = radius; }
         }
 
+        /// <summary>
+        /// Lane B551: a box collider in bind space, rigid with one bone: the bone's body vertices along their three
+        /// principal axes, between their 2nd and 98th percentiles. A slab (a chest, a pelvis, a head, a plate) that no
+        /// capsule fits still keeps the cloth off it.
+        /// </summary>
+        internal readonly struct Box
+        {
+            public readonly int Bone;
+            /// <summary>The fitted centre, in bind space.</summary>
+            public readonly Vector3 Center;
+            /// <summary>The unit axes, in bind space.</summary>
+            public readonly Vector3 U, V, W;
+            /// <summary>The half extents along <see cref="U"/>, <see cref="V"/> and <see cref="W"/>.</summary>
+            public readonly Vector3 Half;
+            public Box(int bone, Vector3 center, Vector3 u, Vector3 v, Vector3 w, Vector3 half)
+            {
+                Bone = bone; Center = center; U = u; V = v; W = w; Half = half;
+            }
+        }
+
+        /// <summary>The colliders fitted to one body: a capsule per tube bone, a box per slab bone.</summary>
+        internal readonly struct Body
+        {
+            public readonly Capsule[] Capsules;
+            public readonly Box[] Boxes;
+            public Body(Capsule[] capsules, Box[] boxes) { Capsules = capsules; Boxes = boxes; }
+        }
+
         /// <summary>One cloth surface's slots, edges and tethers (bind space).</summary>
         internal sealed class Topology
         {
@@ -661,13 +689,15 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Capsules fitted to the body's own vertices (those of <paramref name="body"/>), one per bone that dominates at
-        /// least <paramref name="minVerts"/> of them: the vertices' principal axis between its 8th and 92nd percentiles,
-        /// the median distance from it as the radius.
+        /// The colliders fitted to the body's own vertices (those of <paramref name="body"/>), one per bone that dominates
+        /// at least <paramref name="minVerts"/> of them. A tube (a limb: most of its vertices lie near the median distance
+        /// from their principal axis) takes a capsule: the axis between its 8th and 92nd percentiles, that median as the
+        /// radius. Any other bone takes a box (<see cref="FitBox"/>): lane B551, a chest, a pelvis or a head with no
+        /// capsule behind the cloth let it sink into the back.
         /// </summary>
-        internal static Capsule[] FitBody(IReadOnlyList<Vector3> verts, BoneWeight[] weights, bool[] body, int boneCount, int minVerts = 24)
+        internal static Body FitBody(IReadOnlyList<Vector3> verts, BoneWeight[] weights, bool[] body, int boneCount, int minVerts = 24)
         {
-            if (weights.Length != verts.Count || boneCount <= 0) return Array.Empty<Capsule>();
+            if (weights.Length != verts.Count || boneCount <= 0) return new Body(Array.Empty<Capsule>(), Array.Empty<Box>());
             var byBone = new List<int>?[boneCount];
             for (int v = 0; v < verts.Count; v++)
             {
@@ -683,6 +713,7 @@ namespace FFXU.Runtime.Effects
                 (byBone[bone] ??= new List<int>()).Add(v);
             }
             var result = new List<Capsule>();
+            var boxes = new List<Box>();
             var proj = new List<float>();
             var perp = new List<float>();
             for (int b = 0; b < boneCount; b++)
@@ -721,15 +752,88 @@ namespace FFXU.Runtime.Effects
                 float lo = proj[(int)(0.08f * (proj.Count - 1))], hi = proj[(int)(0.92f * (proj.Count - 1))];
                 float r = perp[perp.Count / 2];
                 if (!(r > 1e-3f) || !float.IsFinite(lo) || !float.IsFinite(hi)) continue;
-                // a limb is a tube: most of its vertices lie near the median radius. A bone that carries scattered parts
-                // (a root holding a belt and a hem) would make a capsule that swallows the cloth: none for it.
-                if (perp[(int)(0.85f * (perp.Count - 1))] > 1.6f * r) continue;
+                // a limb is a tube: most of its vertices lie near the median radius, and the capsule is that radius. Any
+                // other bone (a slab, a bone that carries scattered parts) would make a capsule that swallows the cloth:
+                // lane B551 gives it a box fitted to its vertices instead of nothing.
+                if (perp[(int)(0.85f * (perp.Count - 1))] > 1.6f * r)
+                {
+                    var box = FitBox(b, c, xx, xy, xz, yy, yz, zz, verts, list, proj);
+                    if (box.HasValue) boxes.Add(box.Value);
+                    continue;
+                }
                 // the capsule's caps reach the ends: shorten the segment by the radius (a sphere when too short)
                 float half = 0.5f * (hi - lo), mid = 0.5f * (hi + lo);
                 float seg = Mathf.Max(0f, half - r);
                 result.Add(new Capsule(b, c + axis * (mid - seg), c + axis * (mid + seg), r));
             }
-            return result.ToArray();
+            return new Body(result.ToArray(), boxes.ToArray());
+        }
+
+        /// <summary>
+        /// Lane B551: the box of a bone that is no tube: its body vertices along their three principal axes (Jacobi
+        /// rotations on their covariance), each axis between its 2nd and 98th percentile. Null when an extent is
+        /// degenerate (the vertices lie in a plane or on a line: nothing to keep the cloth off).
+        /// </summary>
+        private static Box? FitBox(int bone, Vector3 c, float xx, float xy, float xz, float yy, float yz, float zz,
+            IReadOnlyList<Vector3> verts, List<int> list, List<float> proj)
+        {
+            // the covariance's eigen-decomposition by cyclic Jacobi rotations (a 3x3 symmetric matrix: a few sweeps)
+            var a = new float[9] { xx, xy, xz, xy, yy, yz, xz, yz, zz };
+            var eig = new float[9] { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+            for (int sweep = 0; sweep < 16; sweep++)
+            {
+                for (int p = 0; p < 2; p++)
+                    for (int q = p + 1; q < 3; q++)
+                    {
+                        float apq = a[p * 3 + q];
+                        if (Mathf.Abs(apq) < 1e-12f) continue;
+                        float theta = (a[q * 3 + q] - a[p * 3 + p]) / (2f * apq);
+                        float t = (theta >= 0 ? 1f : -1f) / (Mathf.Abs(theta) + Mathf.Sqrt(theta * theta + 1f));
+                        float cs = 1f / Mathf.Sqrt(t * t + 1f), sn = t * cs;
+                        for (int k = 0; k < 3; k++)
+                        {
+                            float akp = a[k * 3 + p], akq = a[k * 3 + q];
+                            a[k * 3 + p] = cs * akp - sn * akq;
+                            a[k * 3 + q] = sn * akp + cs * akq;
+                        }
+                        for (int k = 0; k < 3; k++)
+                        {
+                            float apk = a[p * 3 + k], aqk = a[q * 3 + k];
+                            a[p * 3 + k] = cs * apk - sn * aqk;
+                            a[q * 3 + k] = sn * apk + cs * aqk;
+                        }
+                        for (int k = 0; k < 3; k++)
+                        {
+                            float vkp = eig[k * 3 + p], vkq = eig[k * 3 + q];
+                            eig[k * 3 + p] = cs * vkp - sn * vkq;
+                            eig[k * 3 + q] = sn * vkp + cs * vkq;
+                        }
+                    }
+            }
+            // the axes, widest spread first (a box has no first axis: the order only makes the three the same for every fit)
+            int i0 = 0, i1 = 1, i2 = 2;
+            if (a[i1 * 3 + i1] > a[i0 * 3 + i0]) (i0, i1) = (i1, i0);
+            if (a[i2 * 3 + i2] > a[i1 * 3 + i1]) (i1, i2) = (i2, i1);
+            if (a[i1 * 3 + i1] > a[i0 * 3 + i0]) (i0, i1) = (i1, i0);
+            Vector3 center = c;
+            Vector3 half = Vector3.zero, u = Vector3.right, v = Vector3.up, w = Vector3.forward;
+            for (int k = 0; k < 3; k++)
+            {
+                int axisIndex = k == 0 ? i0 : k == 1 ? i1 : i2;
+                Vector3 axis = new Vector3(eig[axisIndex], eig[3 + axisIndex], eig[6 + axisIndex]).normalized;
+                if (axis.sqrMagnitude < 0.5f) return null;
+                proj.Clear();
+                foreach (int i in list) proj.Add(Vector3.Dot(verts[i] - c, axis));
+                FloatSort.Sort(proj);
+                float lo = proj[(int)(0.02f * (proj.Count - 1))], hi = proj[(int)(0.98f * (proj.Count - 1))];
+                float h = 0.5f * (hi - lo);
+                if (!(h > 1e-3f) || !float.IsFinite(h)) return null;
+                center += axis * (0.5f * (hi + lo));
+                if (k == 0) { u = axis; half.x = h; }
+                else if (k == 1) { v = axis; half.y = h; }
+                else { w = axis; half.z = h; }
+            }
+            return new Box(bone, center, u, v, w, half);
         }
 
         // ---- state (per binding) -----------------------------------------------------------------------------------
@@ -744,6 +848,12 @@ namespace FFXU.Runtime.Effects
             public Capsule[] Capsules = Array.Empty<Capsule>();
             /// <summary>Per capsule, the radius this surface collides with (shrunk to clear its free slots' bind pose; 0: none).</summary>
             public float[] CapsuleRadius = Array.Empty<float>();
+            /// <summary>Lane B551: the boxes of the bones that are no tube (a chest, a pelvis, a head).</summary>
+            public Box[] Boxes = Array.Empty<Box>();
+            /// <summary>Lane B551: whether the surface was built with <see cref="BoxesEnabled"/> (a change rebuilds it).</summary>
+            public bool BoxesOn = true;
+            /// <summary>Per box, the centre and half extents this surface collides with (shrunk to clear its free slots' bind pose; zero: none).</summary>
+            public Vector3[] BoxCenter = Array.Empty<Vector3>(), BoxHalf = Array.Empty<Vector3>();
             /// <summary>Lane B208: per-surface simulation parameters from the game's PS2 <c>.chr</c> strand (or <see cref="ClothParams.Default"/>).</summary>
             public ClothParams Params = ClothParams.Default;
             /// <summary>
@@ -763,6 +873,10 @@ namespace FFXU.Runtime.Effects
             public Vector3[] CapA = Array.Empty<Vector3>(), CapB = Array.Empty<Vector3>();
             public float[] CapR = Array.Empty<float>();
             public int CapCount;
+            /// <summary>Lane B551: the boxes this frame, in world space (centre, unit axes, half extents).</summary>
+            public Vector3[] BoxC = Array.Empty<Vector3>(), BoxU = Array.Empty<Vector3>(), BoxV = Array.Empty<Vector3>(),
+                BoxW = Array.Empty<Vector3>(), BoxH = Array.Empty<Vector3>();
+            public int BoxCount;
             public float Scale = 1f;
             public bool Running, Broken, HasSkinPrev;
             /// <summary>Skipped last update: off screen (ClothView); the next stepped frame starts again.</summary>
@@ -878,7 +992,7 @@ namespace FFXU.Runtime.Effects
         // ---- the Unity side: topology from the renderer's mesh, skin from its bones ---------------------------------
 
         private static readonly Dictionary<(Mesh Mesh, int Submesh, int Uv, int First, int Count), Topology?> Topologies = new();
-        private static readonly Dictionary<(Mesh Mesh, ulong ClothMask), Capsule[]> Bodies = new();
+        private static readonly Dictionary<(Mesh Mesh, ulong ClothMask), Body> Bodies = new();
         private static readonly Dictionary<string, Dictionary<(int Model, int Strand), ClothParams>> ModelParams = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<Vector3> VertScratch = new();
         private static readonly List<Vector2> UvScratch = new();
@@ -930,7 +1044,7 @@ namespace FFXU.Runtime.Effects
             Mesh? mesh = MeshOf(renderer);
             var st = item.Fallback ??= new State();
             if (mesh == null) return null;
-            if (ReferenceEquals(st.Source, mesh) && st.Topo != null && !st.Broken)
+            if (ReferenceEquals(st.Source, mesh) && st.Topo != null && !st.Broken && st.BoxesOn == BoxesEnabled)
             {
                 if (game != null && !string.IsNullOrEmpty(paramModel))
                     st.Params = ResolveParams(game, paramModel, paramPs2Model >= 0 ? paramPs2Model : item.Surface.Model, paramPs2Piece >= 0 ? paramPs2Piece : item.Surface.Piece);
@@ -971,7 +1085,10 @@ namespace FFXU.Runtime.Effects
                 st.Bindposes = null;
                 st.Rigid = renderer.transform;
             }
-            st.Capsules = st.Bones != null ? BodyOf(mesh, renderer, modelCloth) : Array.Empty<Capsule>();
+            var body = st.Bones != null ? BodyOf(mesh, renderer, modelCloth) : new Body(Array.Empty<Capsule>(), Array.Empty<Box>());
+            st.Capsules = body.Capsules;
+            st.BoxesOn = BoxesEnabled;
+            st.Boxes = BoxesEnabled ? body.Boxes : Array.Empty<Box>();
             st.Frame = SharedFrame(st, renderer, modelCloth);
             Allocate(st);
             st.Broken = false;
@@ -990,6 +1107,12 @@ namespace FFXU.Runtime.Effects
             foreach (var m in WarnedUnreadable) if (m == null) deadW.Add(m);
             foreach (var m in deadW) WarnedUnreadable.Remove(m);
         }
+
+        /// <summary>
+        /// Lane B551: the box colliders of the bones that are no tube. On in the game; the self-test turns them off for a
+        /// picture of the cloth as it was before them (a surface is rebuilt when this changes).
+        /// </summary>
+        internal static bool BoxesEnabled = true;
 
         internal static (int Topologies, int Bodies, int Warned) CacheCounts() =>
             (Topologies.Count, Bodies.Count, WarnedUnreadable.Count);
@@ -1028,12 +1151,12 @@ namespace FFXU.Runtime.Effects
                 origins.Length != 0 ? origins : null);
         }
 
-        private static Capsule[] BodyOf(Mesh mesh, Renderer renderer, List<ClothView.Binding> modelCloth)
+        private static Body BodyOf(Mesh mesh, Renderer renderer, List<ClothView.Binding> modelCloth)
         {
             ulong mask = 0;
             foreach (var b in modelCloth)
                 if (b.Renderer == renderer && b.Submesh >= 0 && b.Submesh < 64) mask |= 1UL << b.Submesh;
-            if (Bodies.TryGetValue((mesh, mask), out var caps)) return caps;
+            if (Bodies.TryGetValue((mesh, mask), out var fitted)) return fitted;
             VertScratch.Clear();
             mesh.GetVertices(VertScratch);
             var weights = mesh.boneWeights;
@@ -1045,9 +1168,9 @@ namespace FFXU.Runtime.Effects
                 mesh.GetTriangles(TriScratch, sm);
                 foreach (int v in TriScratch) if (v < body.Length) body[v] = true;
             }
-            caps = FitBody(VertScratch, weights, body, mesh.bindposeCount);
-            Bodies[(mesh, mask)] = caps;
-            return caps;
+            fitted = FitBody(VertScratch, weights, body, mesh.bindposeCount);
+            Bodies[(mesh, mask)] = fitted;
+            return fitted;
         }
 
         internal static void Allocate(State st)
@@ -1062,6 +1185,7 @@ namespace FFXU.Runtime.Effects
             // the bones the slots and the capsules ride on
             var used = new HashSet<int>(t.Bones);
             foreach (var c in st.Capsules) used.Add(c.Bone);
+            foreach (var b in st.Boxes) used.Add(b.Bone);
             st.SkinBones = new int[used.Count];
             used.CopyTo(st.SkinBones);
             Array.Sort(st.SkinBones);
@@ -1071,6 +1195,12 @@ namespace FFXU.Runtime.Effects
             st.CapB = new Vector3[st.Capsules.Length];
             st.CapR = new float[st.Capsules.Length];
             st.CapsuleRadius = SurfaceRadii(t, st.Capsules);
+            st.BoxC = new Vector3[st.Boxes.Length];
+            st.BoxU = new Vector3[st.Boxes.Length];
+            st.BoxV = new Vector3[st.Boxes.Length];
+            st.BoxW = new Vector3[st.Boxes.Length];
+            st.BoxH = new Vector3[st.Boxes.Length];
+            (st.BoxCenter, st.BoxHalf) = SurfaceBoxes(t, st.Boxes);
         }
 
         /// <summary>
@@ -1092,6 +1222,62 @@ namespace FFXU.Runtime.Effects
                 r[c] = rad >= 0.2f * caps[c].Radius ? rad : 0f;
             }
             return r;
+        }
+
+        /// <summary>
+        /// Lane B551: each box's centre and half extents for this surface: every face that a free slot of the bind pose
+        /// lies inside comes in to 0.95 of that slot's distance from the centre (a hood modelled against the back is not
+        /// pushed off it, as a sleeve against its forearm is not); the box is dropped (zero half extents) when a half
+        /// extent would shrink below a fifth.
+        /// </summary>
+        internal static (Vector3[] Centers, Vector3[] Halves) SurfaceBoxes(Topology t, Box[] boxes)
+        {
+            var centers = new Vector3[boxes.Length];
+            var halves = new Vector3[boxes.Length];
+            for (int c = 0; c < boxes.Length; c++)
+            {
+                var box = boxes[c];
+                Vector3 lo = -box.Half, hi = box.Half;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Vector3 d = t.Rest[i] - box.Center;
+                    ShrinkFace(ref lo.x, ref hi.x, Vector3.Dot(d, box.U), box.Half.x);
+                    ShrinkFace(ref lo.y, ref hi.y, Vector3.Dot(d, box.V), box.Half.y);
+                    ShrinkFace(ref lo.z, ref hi.z, Vector3.Dot(d, box.W), box.Half.z);
+                }
+                Vector3 h = 0.5f * (hi - lo);
+                bool keep = h.x >= 0.2f * box.Half.x && h.y >= 0.2f * box.Half.y && h.z >= 0.2f * box.Half.z;
+                centers[c] = keep ? box.Center + box.U * (0.5f * (hi.x + lo.x)) + box.V * (0.5f * (hi.y + lo.y)) + box.W * (0.5f * (hi.z + lo.z)) : Vector3.zero;
+                halves[c] = keep ? h : Vector3.zero;
+            }
+            return (centers, halves);
+        }
+
+        /// <summary>One face of a box, <paramref name="x"/> a slot's coordinate along the axis: the face on the slot's side comes in to 0.95 of its distance from the centre when the slot is inside that face (with the capsule's slack).</summary>
+        private static void ShrinkFace(ref float lo, ref float hi, float x, float half)
+        {
+            float reach = 0.95f * Mathf.Abs(x);
+            if (reach >= half / 0.95f) return;
+            if (x >= 0f) hi = Mathf.Min(hi, reach);
+            else lo = Mathf.Max(lo, -reach);
+        }
+
+        /// <summary>Lane B551: places this surface's boxes where the bones as drawn this frame put them.</summary>
+        private static void PlaceBoxes(State st)
+        {
+            st.BoxCount = 0;
+            for (int c = 0; c < st.Boxes.Length; c++)
+            {
+                if (st.BoxHalf[c].x <= 0f) continue;
+                var m = st.SkinM[st.Boxes[c].Bone];
+                int n = st.BoxCount++;
+                st.BoxC[n] = m.MultiplyPoint3x4(st.BoxCenter[c]);
+                st.BoxU[n] = m.MultiplyVector(st.Boxes[c].U).normalized;
+                st.BoxV[n] = m.MultiplyVector(st.Boxes[c].V).normalized;
+                st.BoxW[n] = m.MultiplyVector(st.Boxes[c].W).normalized;
+                st.BoxH[n] = st.BoxHalf[c] * st.Scale;
+            }
         }
 
         /// <summary>
@@ -1278,6 +1464,7 @@ namespace FFXU.Runtime.Effects
                     st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
                     st.CapCount++;
                 }
+                PlaceBoxes(st);
             }
             else if (st.Rigid != null)
             {
@@ -1286,11 +1473,13 @@ namespace FFXU.Runtime.Effects
                 st.SkinM[0] = m;
                 st.Scale = new Vector3(m.m00, m.m10, m.m20).magnitude;
                 st.CapCount = 0;
+                st.BoxCount = 0;
             }
             else
             {
                 st.Scale = 0f;
                 st.CapCount = 0;
+                st.BoxCount = 0;
             }
         }
 
@@ -1339,6 +1528,7 @@ namespace FFXU.Runtime.Effects
                     st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
                     st.CapCount++;
                 }
+                PlaceBoxes(st);
             }
             else if (st.Rigid != null)
             {
@@ -1346,6 +1536,7 @@ namespace FFXU.Runtime.Effects
                 for (int i = 0; i < t.Count; i++) if (t.Rep[i] >= 0) st.Skin[i] = m.MultiplyPoint3x4(t.Rest[i]);
                 st.Scale = new Vector3(m.m00, m.m10, m.m20).magnitude;
                 st.CapCount = 0;
+                st.BoxCount = 0;
             }
             else return false;
             if (!(st.Scale > 1e-6f) || !float.IsFinite(st.Scale)) return false;
@@ -1555,9 +1746,33 @@ namespace FFXU.Runtime.Effects
 
         private static void Collide(State st)
         {
-            if (st.CapCount == 0) return;
+            if (st.CapCount == 0 && st.BoxCount == 0) return;
             var t = st.Topo!;
             float margin = CollisionMargin * st.Scale;
+            // lane B551: the boxes of the bones that are no tube: a slot inside one goes out through its nearest face
+            for (int c = 0; c < st.BoxCount; c++)
+            {
+                Vector3 centre = st.BoxC[c], u = st.BoxU[c], v = st.BoxV[c], w = st.BoxW[c];
+                Vector3 h = st.BoxH[c] + Vector3.one * margin;
+                // a quick box test against the box (its world bounds)
+                Vector3 ext = new Vector3(
+                    Mathf.Abs(u.x) * h.x + Mathf.Abs(v.x) * h.y + Mathf.Abs(w.x) * h.z,
+                    Mathf.Abs(u.y) * h.x + Mathf.Abs(v.y) * h.y + Mathf.Abs(w.y) * h.z,
+                    Mathf.Abs(u.z) * h.x + Mathf.Abs(v.z) * h.y + Mathf.Abs(w.z) * h.z);
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Vector3 d = st.P[i] - centre;
+                    if (Mathf.Abs(d.x) > ext.x || Mathf.Abs(d.y) > ext.y || Mathf.Abs(d.z) > ext.z) continue;
+                    float x = Vector3.Dot(d, u), y = Vector3.Dot(d, v), z = Vector3.Dot(d, w);
+                    float px = h.x - Mathf.Abs(x), py = h.y - Mathf.Abs(y), pz = h.z - Mathf.Abs(z);
+                    if (px <= 0f || py <= 0f || pz <= 0f) continue;
+                    if (px <= py && px <= pz) x = x >= 0f ? h.x : -h.x;
+                    else if (py <= pz) y = y >= 0f ? h.y : -h.y;
+                    else z = z >= 0f ? h.z : -h.z;
+                    st.P[i] = centre + u * x + v * y + w * z;
+                }
+            }
             for (int c = 0; c < st.CapCount; c++)
             {
                 Vector3 a = st.CapA[c], b = st.CapB[c];

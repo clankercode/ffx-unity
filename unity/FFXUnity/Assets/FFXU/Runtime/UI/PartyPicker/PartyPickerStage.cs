@@ -2524,7 +2524,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                     if (part.ClothSubmeshes != null && s < part.ClothSubmeshes.Length && part.ClothSubmeshes[s]) continue;
                     foreach (int v in mesh.GetTriangles(s)) if (v < body.Length) body[v] = true;
                 }
-                foreach (var cap in Effects.ClothFallback.FitBody(verts, weights, body, binds.Length))
+                // lane B551: FitBody also fits boxes to the bones that are no tube; the stage's chains keep out of capsules only
+                foreach (var cap in Effects.ClothFallback.FitBody(verts, weights, body, binds.Length).Capsules)
                     if (cap.Bone < bones.Length && bones[cap.Bone] != null)
                         result.Add(new BodyCapsule(bones[cap.Bone], binds[cap.Bone], cap.A, cap.B, cap.Radius));
             }
