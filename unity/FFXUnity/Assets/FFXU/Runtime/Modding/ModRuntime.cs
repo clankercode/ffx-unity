@@ -595,6 +595,7 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -1081,7 +1082,8 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.AutoBattle = s.Boosters.AutoBattle;
-            _state.Control = SceneHold.PlayerControl(w); // lane B444: a held scene (a recorded sphere) is the game's
+            _state.Control = SceneHold.PlayerControl(w); // lane B444:
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;

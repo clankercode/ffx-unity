@@ -5,7 +5,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Interop;
 using FFXU.Modding;
+using FFXU.Runtime.Field.ClickToMove;
+using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.Blitz;
@@ -236,6 +239,217 @@ ffxu.log('start:' .. tostring(ok) .. ':' .. tostring(why))
             var host = CreateHost(includeBundled: false, choice: _ => true);
             Assert.That(_services.Logs("looper")[0], Does.Contain("control"));
             Assert.That(host.LoopActive, Is.False);
+        }
+
+        [Test]
+        public void ScriptedSceneEndsLoopAtOnceWithCutsceneWhy()
+        {
+            _state.Update = 100;
+            WriteMod("watcher", 51, @"
+ffxu.loop.start()
+ffxu.log('paused0:' .. tostring(ffxu.loop.state().paused))
+ffxu.on('loop_changed', function(on, why) ffxu.log('ev:' .. tostring(on) .. ':' .. tostring(why)) end)
+function sab_test_retry_start()
+  local ok, why = ffxu.loop.start()
+  ffxu.log('again:' .. tostring(ok) .. ':' .. tostring(why))
+end
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(host.LoopActive, Is.True);
+            Assert.That(_services.Logs("watcher")[0], Is.EqualTo("paused0:false"));
+
+            _state.Scripted = true;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False, "a scripted scene (messages up) ends the run at once, not after any grace");
+            var logs = _services.Logs("watcher");
+            Assert.That(logs[logs.Count - 2], Is.EqualTo("ev:false:cutscene"), string.Join("|", logs));
+
+            var watcher = host.Find("watcher");
+            host.CallModForTest(watcher, "sab_test_retry_start", null);
+            logs = _services.Logs("watcher");
+            Assert.That(logs[logs.Count - 1], Does.Contain("cutscene"), "starting inside a scripted scene is refused as a cutscene");
+            Assert.That(host.LoopActive, Is.False);
+        }
+
+        [Test]
+        public void ShortLostControlJustPausesAndReportsPaused()
+        {
+            _state.Update = 100;
+            WriteMod("watcher", 51, @"
+ffxu.loop.start()
+ffxu.on('loop_changed', function(on, why) ffxu.log('ev:' .. tostring(on) .. ':' .. tostring(why)) end)
+function sab_test_probe()
+  local s = ffxu.loop.state()
+  ffxu.log('probe:' .. tostring(s.running) .. ':' .. tostring(s.paused))
+end
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            var watcher = host.Find("watcher");
+            Assert.That(host.LoopActive, Is.True);
+
+            _state.Control = false;
+            host.PollLoop();
+            _state.Update = 200; // 100 updates lost: past the 30-update report debounce, far inside the 900 grace
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True, "a short scripted beat pauses the run instead of ending it");
+            Assert.That(host.LoopPaused, Is.True);
+            host.CallModForTest(watcher, "sab_test_probe", null);
+            var logs = _services.Logs("watcher");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("probe:true:true"), string.Join("|", logs));
+            Assert.That(logs.Exists(l => l == "ev:true:paused"), Is.True, string.Join("|", logs));
+
+            _state.Control = true;
+            host.PollLoop();
+            Assert.That(host.LoopPaused, Is.False);
+            host.CallModForTest(watcher, "sab_test_probe", null);
+            logs = _services.Logs("watcher");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("probe:true:false"), string.Join("|", logs));
+            Assert.That(logs.Exists(l => l == "ev:true:resumed"), Is.True, string.Join("|", logs));
+        }
+
+        [Test]
+        public void GraceTimestampDoesNotCarryIntoTheNextRun()
+        {
+            _state.Update = 100;
+            WriteMod("watcher", 51, @"
+ffxu.loop.start()
+function sab_test_restart()
+  ffxu.loop.stop()
+  local ok, why = ffxu.loop.start()
+  ffxu.log('restart:' .. tostring(ok) .. ':' .. tostring(why))
+end
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            var watcher = host.Find("watcher");
+            Assert.That(host.LoopActive, Is.True);
+
+            // Arm the lost-control grace, then end the run by menu while it is armed.
+            _state.Control = false;
+            host.PollLoop();
+            _state.Menu = true;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False, "the menu ended the first run");
+
+            // A fresh run later: PollLoop with nothing running must not resurrect the old timestamp,
+            // and the new run gets its own full grace.
+            _state.Menu = false;
+            _state.Control = true;
+            _state.Update = 5000;
+            host.PollLoop();
+            host.CallModForTest(watcher, "sab_test_restart", null);
+            Assert.That(host.LoopActive, Is.True);
+            _state.Control = false;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True, "the new run's grace starts now, not at the previous run's loss");
+        }
+
+        [Test]
+        public void WindowShowsPausedWhileControlIsLost()
+        {
+            SeedRegion(0, 0);
+            _state.Update = 100;
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+            Assert.That(w, Is.Not.Null);
+            host.Click(w, FindItem(w, "ar-toggle"));
+            Assert.That(host.LoopActive, Is.True);
+
+            _state.Control = false;
+            host.PollLoop();
+            _state.Update = 200;
+            host.PollLoop();
+            var (_, status) = ItemText(w, "ar-status");
+            Assert.That(status, Does.Contain("Paused"), "the window says Paused, not Running, while steering is off");
+            Assert.That(ItemText(w, "ar-toggle").Label, Is.EqualTo("Stop"));
+
+            _state.Control = true;
+            host.PollLoop();
+            var (_, back) = ItemText(w, "ar-status");
+            Assert.That(back, Does.Contain("Running"), "the window says Running again when control returns");
+        }
+
+        // ---- the ring/leg planner on a synthetic walk mesh (no game data) ----------------------------------------------
+
+        private static WalkMesh GridMesh(int cols, int rows, float step)
+        {
+            int vx = cols + 1, vz = rows + 1;
+            var verts = new float[vx * vz * 3];
+            for (int r = 0; r < vz; r++)
+                for (int c = 0; c < vx; c++)
+                {
+                    int idx = (r * vx + c) * 3;
+                    verts[idx] = c * step; verts[idx + 1] = 0f; verts[idx + 2] = r * step;
+                }
+            var tris = new List<int>();
+            var cellA = new int[cols, rows]; var cellB = new int[cols, rows];
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < cols; c++)
+                {
+                    int v00 = r * vx + c, v10 = r * vx + c + 1, v11 = (r + 1) * vx + c + 1, v01 = (r + 1) * vx + c;
+                    cellA[c, r] = tris.Count / 7;
+                    tris.Add(v00); tris.Add(v10); tris.Add(v11); tris.Add(-1); tris.Add(-1); tris.Add(-1); tris.Add(0);
+                    cellB[c, r] = tris.Count / 7;
+                    tris.Add(v00); tris.Add(v11); tris.Add(v01); tris.Add(-1); tris.Add(-1); tris.Add(-1); tris.Add(0);
+                }
+            var edges = new Dictionary<(int, int), (int Tri, int Edge)>();
+            for (int t = 0; t < tris.Count / 7; t++)
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = tris[t * 7 + k], b = tris[t * 7 + (k + 1) % 3];
+                    var key = a < b ? (a, b) : (b, a);
+                    if (edges.TryGetValue(key, out var other))
+                    {
+                        tris[t * 7 + 3 + k] = other.Tri;
+                        tris[other.Tri * 7 + 3 + other.Edge] = t;
+                    }
+                    else edges[key] = (t, k);
+                }
+            return new WalkMesh { Vertices = verts, Triangles = tris.ToArray() };
+        }
+
+        private static float DistXZ(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x, dz = a.z - b.z;
+            return (float)Math.Sqrt(dx * dx + dz * dz);
+        }
+
+        [Test]
+        public void PlannerPlansARingOnOpenFloorClearOfExits()
+        {
+            var nav = new WalkMeshNav(GridMesh(30, 30, 10f));
+            var exits = new[] { new MapExit(new Vector3(-50f, 0f, 0f), new Vector3(350f, 0f, 0f), new[] { 1 }) };
+            var player = new Vector3(150f, 0f, 150f);
+            bool ok = FieldLoopPlanner.TryPlan(nav, exits, player, 60.0, out var ring, out bool isLeg, out float radius, out Vector3 centre);
+            Assert.That(ok, Is.True);
+            Assert.That(isLeg, Is.False, "open floor takes a ring, not the leg");
+            Assert.That(ring.Count, Is.EqualTo(12));
+            Assert.That(radius, Is.InRange(59f, 61f));
+            var path = new List<Vector3>();
+            for (int i = 0; i < ring.Count; i++)
+            {
+                Assert.That(DistXZ(ring[i], centre), Is.InRange(53f, 67f), $"ring point {i} stays a snapped radius from the centre");
+                Assert.That(DistXZ(ring[i], new Vector3(150f, 0f, 0f)), Is.GreaterThanOrEqualTo(25f - 0.01f), $"ring point {i} clear of the exit line");
+                Assert.That(nav.FindPath(ring[i], ring[(i + 1) % ring.Count], path), Is.True, $"consecutive ring points {i} join on the mesh");
+            }
+        }
+
+        [Test]
+        public void PlannerFallsBackToALegWhenNoRingFits()
+        {
+            // A 300x30 corridor: even the smallest ring puts points off the mesh, so the leg must serve.
+            var nav = new WalkMeshNav(GridMesh(30, 3, 10f));
+            var exits = new[] { new MapExit(new Vector3(290f, 0f, -100f), new Vector3(290f, 0f, 130f), new[] { 1 }) };
+            var player = new Vector3(150f, 0f, 15f);
+            bool ok = FieldLoopPlanner.TryPlan(nav, exits, player, 60.0, out var ring, out bool isLeg, out float radius, out Vector3 centre);
+            Assert.That(ok, Is.True, "the corridor still gets a there-and-back leg");
+            Assert.That(isLeg, Is.True);
+            Assert.That(ring.Count, Is.EqualTo(2));
+            Assert.That(radius, Is.InRange(40f, 240f));
+            var path = new List<Vector3>();
+            Assert.That(nav.FindPath(player, ring[1], path), Is.True, "the leg's far point is reachable on the mesh");
+            foreach (var p in path)
+                Assert.That(DistXZ(p, new Vector3(290f, 0f, p.z)), Is.GreaterThanOrEqualTo(25f - 0.01f), "the leg path stays clear of the exit line");
         }
 
         [Test]
