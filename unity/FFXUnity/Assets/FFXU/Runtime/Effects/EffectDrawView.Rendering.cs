@@ -1036,13 +1036,19 @@ namespace FFXU.Runtime.Effects
             return _materials[key] = m;
         }
 
-        private static void ApplyMaterialState(Material m, Look l, bool renderTarget)
+        internal static void ApplyMaterialState(Material m, Look l, bool renderTarget)
         {
             m.SetInt("_Form", l.Form); m.SetInt("_AddressU", l.U); m.SetInt("_AddressV", l.V);
             m.SetInt("_Cull", (int)l.Cull);
             m.SetFloat("_AlphaClip", l.AlphaClip);
             m.SetFloat(TexRenderTargetId, renderTarget ? 1f : 0f);
-            m.SetInt("_ZTest", (int)l.Test); m.SetInt("_ZWrite", l.Write ? 1 : 0); m.SetInt("_ColorMask", l.Mask);
+            // Lane B552: a depth-tested overlay that writes no depth (a lit card laid on a wall or door) is drawn
+            // nearer the camera, so that it wins the depth tie with the surface it lies on: sixteen depth-buffer
+            // steps, or a twentieth of a unit when the camera is close (see EffectOverlay).
+            m.SetInt("_ZTest", (int)EffectOverlay.TestFor(l)); m.SetInt("_ZWrite", EffectOverlay.WriteFor(l) ? 1 : 0); m.SetInt("_ColorMask", l.Mask);
+            m.SetFloat("_OverlayPull", EffectOverlay.PullFor(l));
+            m.SetFloat("_OverlayPullScale", EffectOverlay.ScaleFor(l));
+            m.SetFloat("_OverlayPullFloor", EffectOverlay.FloorFor(l));
             m.SetInt("_SrcBlend", (int)l.Src); m.SetInt("_DstBlend", (int)l.Dst); m.SetInt("_BlendOp", (int)l.Op);
             m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
         }
