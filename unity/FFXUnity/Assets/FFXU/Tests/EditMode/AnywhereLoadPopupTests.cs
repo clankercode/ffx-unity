@@ -489,7 +489,19 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void PopupNoteNeverExceedsMinOfHeadingAndButtonRowWidthAndKeyboardCentersOnList()
+        public void PopupNoteMaxWidthSizesToItsTextCappedByWindowAndKeyboardCentersOnList()
+        {
+            // lane B546 review: the cap was min(heading, buttons), so "Load Q-2?" squeezed a long note onto
+            // word-by-word lines. The note now sizes to its own widest run, up to a sane width and the window's room.
+            Assert.That(AnywhereLoadView.PopupNoteMaxWidth(500f, 200f, 1920f), Is.EqualTo(380f), "a long note caps at the sane width");
+            Assert.That(AnywhereLoadView.PopupNoteMaxWidth(300f, 200f, 1920f), Is.EqualTo(300f), "a shorter note keeps its own width");
+            Assert.That(AnywhereLoadView.PopupNoteMaxWidth(500f, 200f, 320f), Is.EqualTo(264f), "a small window: never wider than the card may be there (320 - margins - padding)");
+            Assert.That(AnywhereLoadView.PopupNoteMaxWidth(100f, 500f, 400f), Is.EqualTo(344f), "never narrower than the button row, clamped to the window's room");
+            Assert.That(AnywhereLoadView.PopupNoteMaxWidth(0f, 200f, 1920f), Is.EqualTo(200f), "no measured note yet: the button row's width");
+        }
+
+        [Test]
+        public void PopupNoteWiderThanShortHeadingStaysInsideCardAndKeyboardCentersOnList()
         {
             using var host = new LayoutHost();
             var page = new AnywhereLoadView();
@@ -515,9 +527,16 @@ namespace FFXU.Tests
             var card = page.Q<VisualElement>("save-confirm-card")!;
             var list = page.Q<ListView>()!;
 
-            float limit = Mathf.Min(heading.worldBound.width, buttons.worldBound.width);
-            Assert.That(note.worldBound.width, Is.LessThanOrEqualTo(limit + 1.5f),
-                $"note width {note.worldBound.width:F1} must be <= min(heading {heading.worldBound.width:F1}, buttons {buttons.worldBound.width:F1})");
+            // lane B546 review: the heading is short ("Load Q-2?") but the note is long; the card sizes to its
+            // text. On the old dialog the note was capped at the heading's width and wrapped word by word.
+            Assert.That(note.worldBound.width, Is.GreaterThan(heading.worldBound.width),
+                $"note width {note.worldBound.width:F1} must exceed the short heading's {heading.worldBound.width:F1}");
+            Assert.That(note.worldBound.height, Is.LessThan(60f),
+                $"note height {note.worldBound.height:F1} must be a few lines, not one word per line");
+            Assert.That(note.worldBound.width, Is.LessThanOrEqualTo(AnywhereLoadView.PopupNoteMaxWidthCap + 2f), "note within the sane width cap");
+            Assert.That(card.worldBound.width, Is.GreaterThanOrEqualTo(note.worldBound.width + 38f), "the card contains the note");
+            Assert.That(card.worldBound.width, Is.GreaterThanOrEqualTo(buttons.worldBound.width + 38f), "the card contains the button row");
+            Assert.That(card.worldBound.xMax, Is.LessThanOrEqualTo(host.Root.worldBound.xMax), "card inside the window");
             Assert.That(card.worldBound.center.x, Is.EqualTo(list.worldBound.center.x).Within(3f), "keyboard popup centred X on list");
             Assert.That(card.worldBound.center.y, Is.EqualTo(list.worldBound.center.y).Within(3f), "keyboard popup centred Y on list");
 

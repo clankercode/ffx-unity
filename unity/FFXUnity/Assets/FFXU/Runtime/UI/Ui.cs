@@ -996,7 +996,9 @@ namespace FFXU.Runtime.UI
                 else if (i.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
             };
-            Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { IsRunning: true } game && game.SaveAvailability == 1;
+            // lane B546: a cutscene takes a quick save too (it loads at the room's entrance)
+            Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { IsRunning: true } game
+                && SaveRules.CanSave(game.SaveAvailability, MovieOnScreen());
             // lane B418: "Quit to Start Screen", greyed with its reason where it cannot go
             Pause.TitleRefusal = () =>
             {
@@ -1020,7 +1022,8 @@ namespace FFXU.Runtime.UI
                 _saves.Operation(true, "Saving…");
                 StartQuickSave(game);
             };
-            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress, LoadLeaves());
+            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress, LoadLeaves(),
+                entry.MadeInScene);
             _saveController.NumberedSaved += () => _progress.Saved(_saveScreen == 2 ? "sphere save" : "save", -1);
             _saveController.LoadQueued += () =>
             {
@@ -1169,6 +1172,10 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>Lane B148: a movie's picture is on screen: what a load leaves, and (lane B546) why no save can be made
+        /// under it.</summary>
+        private static bool MovieOnScreen() => Media.MovieView.Instance is { PictureVisible: true };
+
         /// <summary>Lane B148: what a load from here leaves ("this battle", "this cutscene"), for its prompt; empty in
         /// free control and on the title.</summary>
         private string LoadLeaves()
@@ -1176,7 +1183,7 @@ namespace FFXU.Runtime.UI
             if (_stoppedSaves || GameHost.Instance is not { GameStopped: false, Game: { IsRunning: true } game } host) return "";
             var s = host.View.Current;
             bool menu = s != null && (s.Menus.MainMask != 0 || s.Menus.EscMenu);
-            return LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu);
+            return LoadRoute.Leaves(game.LoadAvailability, MovieOnScreen(), menu);
         }
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
@@ -1214,7 +1221,7 @@ namespace FFXU.Runtime.UI
         {
             if (!UserSettings.Current.AnywhereSaves || Pause.Blocking || _saveScreen != 0 || _saveController.Busy) return;
             if (game.SaveAvailability == 0) return; // before the game's first frame: nothing to say yet
-            string reason = gameMenu ? "Not while a menu is open" : SaveRules.SaveReason(game.SaveAvailability);
+            string reason = gameMenu ? "Not while a menu is open" : SaveRules.SaveReason(game.SaveAvailability, MovieOnScreen());
             if (reason.Length != 0) { SetSaveNotice(SaveRules.Refusal("Saving", reason)); return; }
             StartQuickSave(game);
         }
@@ -1234,7 +1241,7 @@ namespace FFXU.Runtime.UI
                 _saves.SetPlace("", GameStoppedRules.StoppedLabel, UserSettings.Current.AnywhereSaves, _lastSavedText);
                 return;
             }
-            _saves.SetPlace(SaveRules.LoadReason(game.LoadAvailability), SaveRules.SaveReason(game.SaveAvailability),
+            _saves.SetPlace(SaveRules.LoadReason(game.LoadAvailability), SaveRules.SaveReason(game.SaveAvailability, MovieOnScreen()),
                 UserSettings.Current.AnywhereSaves, _lastSavedText);
         }
 
@@ -1720,7 +1727,7 @@ namespace FFXU.Runtime.UI
             if (!UserSettings.Current.AnywhereSaves) { reason = "Anywhere saves are off"; return null; }
             if (_saveController.Busy) { reason = "another save or load was in progress"; return null; }
             if (game.SaveAvailability == 0) { reason = "the game had saved nothing yet"; return null; }
-            string refusal = SaveRules.SaveReason(game.SaveAvailability);
+            string refusal = SaveRules.SaveReason(game.SaveAvailability, MovieOnScreen());
             if (refusal.Length != 0) { reason = "the game allows no save here (" + refusal + ")"; return null; }
             var done = new System.Threading.Tasks.TaskCompletionSource<SaveEntry?>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             void Finished(SaveEntry? entry) { _saveController.QuickSaveDone -= Finished; done.TrySetResult(entry); }
