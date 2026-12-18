@@ -647,6 +647,44 @@ attribute difference); it costs the managed build again, so never measure with i
 between its Begin and End; the field self-test's `cost spans` line then shows them per frame after each span's
 times (`probe/smoke.build 0.225/0.283 0B`). Off by default, since it reads the counter twice a span.
 
+## Stills from a chosen camera (dev builds)
+
+`--selftest-view-shot=DIR` (lane B552, `Runtime/SelfTests/ViewShotSelfTest.cs`) takes one moment of a room from a
+chosen camera in both looks. With `--shot=FILE --hold-shot` it runs at the held update.
+`--view-pose=NAME,EX,EY,EZ,TX,TY,TZ[;NAME2,...]` gives free-camera poses (eye and look-at in scene coordinates)
+and `--view-fov=F` the free camera's vertical field of view (its own 60 degrees without it). Each pose writes
+`NAME-remastered.png` and, when the look can switch, `NAME-classic.png` into DIR. Without `--shot`,
+`--view-wait-camera=EX,EY,EZ,RADIUS` (and `--view-wait-seconds=N`, 90 without it) lets the game run until the game
+camera is within RADIUS of that point, holds the view there and takes `game-remastered.png` and
+`game-classic.png`. With neither it only logs the scene's cameras and takes no picture.
+
+To reach a moment the save does not start in: `--view-jump=MAP,ENTRANCE` (decimal or `0x..`) asks the game to jump
+to that map and entrance once the save is in the field and waits for that room (several jumps, one after the other:
+`MAP,ENTRANCE;MAP,ENTRANCE`), and
+`--view-wait-event=EVENT,FRAME` waits until that event runs at that frame or later (with `--view-wait-camera` both
+must hold; alone, only the event). `--view-wait-seconds=N` is 240 after a jump. `--view-pose` may be given with a
+wait: the poses are then taken at the held moment, after the game camera's pictures. `--view-draws=FILE` writes the
+effects capture's draws at the held moment (texture, flags, depth test, blend, position box) as a tab-separated file,
+and `--view-objects=FILE` the room's map objects (drawn, layer, morph, place, material).
+
+To reach a moment a jump does not start, such as a cutscene behind a trigger: `--view-walk=X,Z[;X,Z]` walks the
+leader through those field points with the game's stick (each passed within 1.5) once the game gives the player the
+control (it waits 20 s for it, and gives up walking after 90 s, `--view-walk-seconds=N`). The walk ends when the last
+point is reached or when the game takes the control; with `--view-after=UPDATES` the view is held that many game
+updates after the game took the control (0 without), so a cutscene that starts at the trigger is held a chosen time
+into it. `--view-walk-keys` holds the arrow keys a keyboard player would hold (eight directions) instead of the
+stick: some rooms (the Remiem temple door, lmyt00) do not move the leader for the synthetic stick.
+`--view-workers=FILE` writes the event's live script workers at the held moment.
+`--view-probe=FILE` measures every flat effect card against the room's own surfaces at a 9 x 9 grid of points on it,
+looked at from the camera's side: a positive distance is a surface behind the card (the card is drawn there), a
+negative one a surface in front of it (the card is cut there by the depth test). It reads geometry only, so it does
+not see what a shader does to the card's depth.
+`--view-depth` (dev builds) writes the depth buffer the effects draw into beside each picture, as `NAME-depth.f32`
+(32-bit floats, bottom row first on OpenGL) and `NAME-depth.txt` (size, screen, pixel rect, graphics device and
+whether the depth is reversed, the projection and view matrices), so that the rasterised depth can be compared with
+where the surfaces really are. `--view-depth-cards` adds that the overlays write depth, so the dump shows an
+overlay's own depth wherever it is in front of the surface under it; the effect passes write it out after each pass.
+
 ## Live look check
 
 F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
@@ -1231,6 +1269,21 @@ writing), as before B479, for the "before" of a one-frame flash check (kami04's 
 quad batches that cross-fade by pairs, such as the Bevelle waterfall-foot splashes. For those effects, use
 `--falling-water-probe` with `--falling-water-warp`, `-probe-ids`, `-probe-trace`, `-probe-dump` and `-probe-clip`
 (see `Runtime/Look/FallingWater/README.md`).
+`--fx-overlay-pull=off|always|SHARE` (lane B552) is for a lit overlay the game lays exactly on a wall or door (the
+emblems on the Remiem temple door). Such an overlay is depth-tested and writes no depth, and the game puts it on the
+surface under it, so the two rasterise to depths that differ only by interpolation noise and the overlay is cut off
+along a ragged edge. It is therefore drawn nearer the camera by the larger of 16 steps of a 24-bit depth buffer and
+0.05 world units, so that it wins the tie: the shader slides the vertex along its own line to the camera by that
+distance turned into a share of its own distance (`steps * dist / (2^23 * |P[2][3]|)` for the steps, 0.062 units at
+the 180 units of the Remiem door, 0.034 % of the distance; the floor takes over below about 160 units, where a depth
+step has shrunk to nothing and the door and the card are no longer the same surface), which leaves the card where it
+is on screen. A draw that writes depth, or one that is not depth-tested, is not moved.
+`off` draws the overlays where the game puts them (the behaviour before B552) and `always` draws them without a depth
+test (what an overlay that nothing hides looks like), which gives the "before" and the "whole" of a cut-off overlay
+check; `SHARE` (a number, such as `5e-4`) draws them that fixed share of their distance nearer in place of the
+shipped rule.
+`--view-depth --view-depth-cards` (above) show what the rasteriser really put in the depth buffer under the overlay
+and at the overlay.
 
 ## Master and Background volume
 
