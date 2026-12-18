@@ -2,9 +2,13 @@
 // auto-run circle a mod drives, the `loop_changed` event) and the bundled Smarter Autobattle
 // "Auto-run Until" field window (lib/autorun.lua): the window in the field while F4 is on, the
 // Start/Stop button, the None/Captured-all condition, and a stop when the region is fully captured.
+// Lane B553 (auto-run-after-battle) and its review: the pause through a battle and its results page, the
+// battle-map tail, the end's reason in the log, the toast and the window, and the rules as pure functions.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
+using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Runtime;
@@ -16,6 +20,7 @@ using FFXU.Runtime.UI.Blitz;
 using FFXU.Runtime.UI.FieldMenu;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests.EditMode
 {
@@ -764,6 +769,213 @@ ffxu.loop.stop()
                 "returning to the pre-battle room is not a room change");
             Assert.That(SceneHold.RoomAdvance("/map/bika/bika03/", 138, ref last, ref lastMap, false, false, false), Is.True,
                 "a genuine different field room still ends the run");
+        }
+
+        // ---- lane B553 review ------------------------------------------------------------------------------------------
+
+        /// <summary>a snapshot with the game's results screen open (<paramref name="mask"/> its menu bits); made-up values only.</summary>
+        private static Snapshot ResultsScreen(BattleEnd end, uint mask = SceneHold.BattleResultsMask)
+        {
+            var s = new Snapshot();
+            s.Menus.BattleEnd = end;
+            s.Menus.MainMask = mask;
+            return s;
+        }
+
+        [Test]
+        public void DriverStandsStillOnTheResultsPage()
+        {
+            // The results page is a battle's tail, so the driver must stand still through it as through the
+            // battle. The field facts of a live results page (devsave 64): the battle flag is off, control is
+            // back. A driver that steers there reads the Confirm the player presses on a waited-for page as
+            // "player took over" and ends the run, and its stick reaches a gear exchange's list.
+            Assert.That(SceneHold.LoopMaySteer(true, false, true, false, false, false, 1), Is.False,
+                "a results page (its windows are messages) is no frame to steer");
+            Assert.That(SceneHold.LoopMaySteer(true, false, true, false, false, false, 0), Is.False,
+                "nor a frame of it without a message window up");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 1), Is.False, "a message: a scripted beat");
+            Assert.That(SceneHold.LoopMaySteer(false, false, false, false, false, false, 0), Is.False, "no control");
+            Assert.That(SceneHold.LoopMaySteer(true, true, false, false, false, false, 0), Is.False, "the battle");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, true, false, false, 0), Is.False, "paused");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, true, false, 0), Is.False, "a map change");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, true, 0), Is.False, "a scene load");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 0), Is.True, "the open field");
+        }
+
+        [Test]
+        public void ResultsRuleCoversEveryBattleTailAndOnlyThose()
+        {
+            // The one rule every reader shares (SceneHold.BattleResultsOpen): the game's results screen is
+            // open and it is not the gear exchange.
+            var won = new BattleEnd { Open = true, State = 0x1a, GilWon = 120 };
+            won.Items.Add(new ItemStack { Id = 0x2000, Count = 1 });
+            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(won)), Is.True, "a won battle's results");
+
+            var flee = new BattleEnd { Open = true, State = 0x13 }; // the owner's Calm Lands flee (B402): three rows, nothing won
+            for (short c = 0; c < 3; c++) flee.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(flee)), Is.True, "a flee's results carry the party's rows");
+
+            var nothing = new BattleEnd { Open = true, State = 0x13 };
+            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(nothing)), Is.True,
+                "a results page that carries nothing (a boss that gives nothing, B461) is still a battle's tail, not a menu");
+
+            var chest = new BattleEnd { Open = true, State = 0x20, GearFull = true };
+            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(chest)), Is.False, "a chest's gear exchange: no battle behind it");
+            var bitOff = new BattleEnd { Open = true, State = 0x1a, GilWon = 120 };
+            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(bitOff, 0)), Is.False, "the screen's menu bit is off: the game's screen is not up");
+            var shut = new BattleEnd { State = 0x1a, GilWon = 120 };
+            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(shut)), Is.False, "the screen is closed");
+        }
+
+        [Test]
+        public void ModMenuRuleResultsIsNoMenuButTheEscMenuOverItIs()
+        {
+            Assert.That(SceneHold.ModMenu(false, false, true, true), Is.False, "the results page alone is no menu to mods");
+            Assert.That(SceneHold.ModMenu(false, false, true, false), Is.True, "a menu screen of the game's own");
+            Assert.That(SceneHold.ModMenu(false, true, true, true), Is.True, "the Esc menu over the results page is a menu");
+            Assert.That(SceneHold.ModMenu(true, false, true, true), Is.True, "the PC menu (a pause) over it");
+            Assert.That(SceneHold.ModMenu(false, false, false, true), Is.False, "nothing open");
+        }
+
+        [Test]
+        public void PauseAndResumeAreLoggedWithTheirReason()
+        {
+            // The brief: "Log each pause/resume/end with its reason". The lane logged the end only, so a run
+            // that came back from a battle left no line that said so. One line per pause, per change of what
+            // holds the run, and per resume.
+            _state.Update = 100;
+            WriteMod("watcher", 51, "ffxu.loop.start()");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx auto-run: paused \(battle\) update=100$"));
+            _state.Battle = true; _state.Control = false; _state.Scripted = true;
+            host.PollLoop();
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx auto-run: still paused \(results\) update=300$"));
+            _state.Battle = false; _state.Results = true;
+            _state.Update = 300;
+            host.PollLoop();
+            host.PollLoop(); // the same hold, the same facts: no third line
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx auto-run: resumed update=400 \(after battle, 300 updates\)$"));
+            _state.Results = false; _state.Scripted = false; _state.Control = true;
+            _state.Update = 400;
+            host.PollLoop();
+
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx auto-run: paused \(no player control\) update=470$"));
+            _state.Control = false;
+            _state.Update = 470;
+            host.PollLoop(); // arms the grace
+            _state.Update = 501;
+            host.PollLoop(); // 31 updates lost: past the report debounce; the line names where the loss began
+            Assert.That(host.LoopPaused, Is.True);
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx auto-run: resumed update=600 \(after no player control, 130 updates\)$"));
+            _state.Control = true;
+            _state.Update = 600;
+            host.PollLoop();
+            Assert.That(host.LoopPaused, Is.False);
+        }
+
+        [Test]
+        public void EndToastNamesTheModAndIsBuiltOnlyAtTheEnd()
+        {
+            // The host is every mod's: its toast names the mod whose loop ended ("<mod>: auto-run stopped
+            // (<why>)"), not one bundled mod's window. And nothing is built while the run runs or pauses.
+            SeedRegion(0, 0);
+            _state.Update = 100;
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+            host.Click(w, FindItem(w, "ar-toggle"));
+            Assert.That(host.LoopActive, Is.True);
+            host.PollLoop(); // the start's loop_changed lands here; its allocations are not the poll's own
+
+            long running = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 50; i++) { _state.Update++; host.PollLoop(); }
+                return AllocCounter.Since(before);
+            });
+            Assert.That(running, Is.EqualTo(0), "a running loop's poll allocates nothing");
+            _state.Battle = true; _state.Control = false; _state.Scripted = true;
+            host.PollLoop(); host.PollLoop(); // the pause is told once, on the first
+            long paused = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 50; i++) { _state.Update++; host.PollLoop(); }
+                return AllocCounter.Since(before);
+            });
+            Assert.That(paused, Is.EqualTo(0), "a paused loop's poll allocates nothing");
+            Assert.That(_services.Toasts, Is.Empty, "no toast before any end");
+
+            _state.Battle = false; _state.Scripted = false; _state.Menu = true;
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx auto-run: ended \(menu\) for smart-autobattle$"));
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False);
+            Assert.That(_services.Toasts, Has.Count.EqualTo(1), string.Join("|", _services.Toasts));
+            Assert.That(_services.Toasts[0], Does.StartWith("Smarter Autobattle"), "the toast names the mod: " + _services.Toasts[0]);
+            Assert.That(_services.Toasts[0], Does.Contain("auto-run stopped (menu)"), "and the reason: " + _services.Toasts[0]);
+            Assert.That(_services.Toasts[0], Does.Not.Contain("Auto-run Until"), "not one mod's window title");
+        }
+
+        [Test]
+        public void WindowSaysPlainStoppedBeforeAnyRun()
+        {
+            // The lead's finding (both live stills): the window read "Stopped: room change" before Start was
+            // ever pressed. The save's own room_enter at load stopped a run that never was.
+            SeedRegion(0, 0);
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped"));
+            host.Fire(ModEvent.RoomEnter, 139.0, "Sanubia Desert East");
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped"), "a room change with no run on is not news");
+            host.Fire(ModEvent.MenuOpen);
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped"), "nor a menu with no run on");
+        }
+
+        [Test]
+        public void ModStopsKeepTheirReasonAfterTheHostEcho()
+        {
+            // The mod stops the loop itself on menu_open, room_enter and its condition, noting why; the
+            // host's echo of that stop (loop_changed false, "stopped") then wrote "Stopped: stopped" over it
+            // — one frame later in the game, which is why no test saw it.
+            SeedRegion(0, 0);
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+            int toggle = FindItem(w, "ar-toggle");
+
+            host.Click(w, toggle);
+            Assert.That(host.LoopActive, Is.True);
+            host.Fire(ModEvent.MenuOpen);
+            Assert.That(host.LoopActive, Is.False);
+            host.PollLoop(); // the echo lands here, as it does in the game
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped: menu opened"));
+
+            host.Click(w, toggle);
+            Assert.That(host.LoopActive, Is.True);
+            host.Fire(ModEvent.RoomEnter, 139.0, "Sanubia Desert East");
+            Assert.That(host.LoopActive, Is.False);
+            host.PollLoop();
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped: room change"));
+
+            host.Click(w, FindItem(w, "ar-condition"), 2); // Captured all in this region
+            host.Click(w, toggle);
+            Assert.That(host.LoopActive, Is.True);
+            _state.ArenaCaptures[5] = 10;
+            _state.ArenaVersion++;
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.LoopActive, Is.False);
+            host.PollLoop();
+            Assert.That(ItemText(w, "ar-status").Text, Does.StartWith("Stopped: Captured all in this region"));
+
+            // The Stop button's own plain stop, and a refused start, read as before
+            _state.ArenaCaptures[5] = 0;
+            _state.ArenaVersion++;
+            host.Click(w, toggle);
+            Assert.That(host.LoopActive, Is.True);
+            host.Click(w, toggle);
+            host.PollLoop();
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped"));
         }
 
         // The SmartAutobattleTests fake, copied: this file's host drives the bundled mod, which uses

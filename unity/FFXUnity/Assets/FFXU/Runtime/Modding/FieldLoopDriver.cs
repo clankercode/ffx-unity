@@ -137,8 +137,8 @@ namespace FFXU.Modding
             // Lane B553: the battle results page is a battle's tail (its pages are message windows), so
             // it pauses steering like the battle does — the ring survives it either way.
             bool results = SceneHold.BattleResultsOpen(s);
-            bool control = SceneHold.PlayerControl(s.World) && !s.World.Battle && !s.World.Paused
-                && !s.World.MapChange && !s.World.SceneLoading && (s.Messages.Count == 0 || results);
+            bool control = SceneHold.LoopMaySteer(SceneHold.PlayerControl(s.World), s.World.Battle, results, s.World.Paused,
+                s.World.MapChange, s.World.SceneLoading, s.Messages.Count);
             var state = runtime.State;
             bool hardStop = state != null && (state.Menu || state.Movie);
             if ((hardStop || !control) && !_paused)
