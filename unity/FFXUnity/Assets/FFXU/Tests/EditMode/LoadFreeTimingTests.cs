@@ -25,6 +25,23 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ABlocksSetupIsOutsideItsTime()
+        {
+            // in order: the loop once to warm, then a block each of a setup, a reading, the work and a reading. The
+            // setup alone sleeps (lane B557: a fresh host a block)
+            var order = new System.Text.StringBuilder();
+            var least = LoadFreeTiming.Least(
+                () => { order.Append("P"); Thread.Sleep(250); },
+                () => order.Append("W"),
+                blocks: 3,
+                machineNow: () => { order.Append("M"); return 1.0; });
+            Assert.That(order.ToString(), Is.EqualTo("M" + "PMWM" + "PMWM" + "PMWM"),
+                "the setup of a block runs after the last block's readings and before its own");
+            Assert.That(least.WorkMs, Is.LessThan(125), "the setup's time is not counted as the work's");
+            Assert.That(least.MachineMs, Is.EqualTo(1));
+        }
+
+        [Test]
         public void TheMachineLoopMeasuresSomething()
         {
             double loop = LoadFreeTiming.MachineMs();
