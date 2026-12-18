@@ -86,6 +86,10 @@ namespace FFXU.Tests.EditMode
             var strong = FloraLake.ParseStrengths("strong");
             Assert.Less(subtle.x, 1f);
             Assert.Greater(strong.x, 1f);
+            Assert.IsTrue(FloraLake.IsMaskView(" Masks "), "the census mask view");
+            Assert.IsFalse(FloraLake.IsMaskView("strong"));
+            Assert.IsFalse(FloraLake.IsMaskView(null));
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("masks"), "the mask view keeps the default strengths");
         }
 
         [Test]
