@@ -909,13 +909,17 @@ namespace FFXU.Modding
 
         private static string WalkerChoice() => GameSettings.Arg("walk-choice") is { Length: > 0 } c ? c : "yuna-wedding";
 
-        /// <summary>True when the leader's slot is drawn as the walker: the decision and the instance on it agree.</summary>
+        /// <summary>
+        /// True when the leader's slot is drawn as the chosen walker (review B541: comparing the pool key against
+        /// <see cref="WalkModel.ShownModel"/> itself passed on a previous choice still loading, so the talk was
+        /// requested mid-load-in and its first frames counted as hand-backs).
+        /// </summary>
         private static bool WalkerDrawn()
         {
             var l = AnyLeader();
             if (l == null || StateView3D.Instance is not { } w) return false;
             return WalkModel.Status == WalkModel.StatusShown && w.WalkSlotForTest == l.Slot
-                && w.PoolKeyForTest(l.Slot) == WalkModel.PoolKey(l.Model, WalkModel.ShownModel);
+                && WalkerKey(l) != null && w.PoolKeyForTest(l.Slot) == WalkerKey(l);
         }
 
         /// <summary>The pool key the chosen walker has on <paramref name="l"/>'s model (null: no walker for it).</summary>
@@ -1062,7 +1066,8 @@ namespace FFXU.Modding
                     double now = Time.realtimeSinceStartupAsDouble;
                     log.Poll();
                     t.Count(s, host);
-                    if (!shotHold && (t.Window || t.GameMenu || t.NoControl > 60))
+                    if (!shotHold && (t.Window || t.GameMenu
+                        || (t.NoControl > 60 && !s.World.Fading && !s.World.MapChange)))
                     { shotHold = true; yield return Shot(shots + "-1-touch", scene: true); continue; }
                     if (!shotMenu && t.GameMenu) { shotMenu = true; yield return Shot(shots + "-2-menu", scene: true); continue; }
                     if (s.World.Battle) { if (DriveBattle(host, s)) nextTap = now + 0.6; if (_won) t.Won = true; }
