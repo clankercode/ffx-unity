@@ -31,6 +31,7 @@ namespace FFXU.Modding
 
         private string _folder = "", _bundled = "", _shotsDir = "";
         private bool _done;
+        private GameHost _host; // for a FAIL line: what its last read answered
         private SelfTestInput _input;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -45,7 +46,7 @@ namespace FFXU.Modding
             test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "selftest-save-editor-blitz-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             try { test.Prepare(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            catch (Exception e)
             {
                 test.Finish(false, "preparing the mod copies: " + e.Message);
                 return;
@@ -81,13 +82,21 @@ namespace FFXU.Modding
 
         private void Start()
         {
+            // Lane B543: anything thrown before the steps run would end the check with no verdict line: a FAIL line then.
+            try { Begin(); }
+            catch (Exception e) { Finish(false, "the check did not start: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        private void Begin()
+        {
             if (_done) return;
             _input = new SelfTestInput("SaveEditorBlitz");
             // developer saves only: the steps need one loaded at boot
             if (GameSettings.Arg("devsave") == null) { Finish(false, "pass --devsave=N: the steps run on a developer save"); return; }
             var host = GameHost.Instance;
+            _host = host;
             if (host == null) { Finish(false, "no GameHost"); return; }
-            StartCoroutine(Run(host));
+            SelfTestSteps.Start(this, Run(host), GameSettings.Int("selftest-timeout", 240), detail => Finish(false, detail));
         }
 
         private IEnumerator Run(GameHost host)
@@ -107,7 +116,9 @@ namespace FFXU.Modding
                 yield break;
             }
             var lua = mods.Host;
-            var b0 = Blitz(host);
+            JObject b0 = null;
+            yield return SaveEditorRead.Reading(host, "blitzball", 3.0, json => b0 = json);
+            if (b0 == null) { Finish(false, "the blitzball table did not read"); yield break; }
             var p0 = PlayerById(b0, Player);
             if (p0 == null) { Finish(false, "the save has no blitzball player 0 in its table (is blitzball unlocked on this developer save?)"); yield break; }
             int lvl0 = (int?)p0["level"] ?? -1;
@@ -302,9 +313,8 @@ namespace FFXU.Modding
             Finish(true, $"level +10 with its slots ({slots0} -> {slots1}), tech {tech} learned and equipped in slot 2, save+reload kept all of it");
         }
 
-        /// <summary>A save-editor section as JSON, or an empty object with no game.</summary>
-        private static JObject Read(GameHost host, string section) =>
-            host.Game.SaveEditorState(section, out string json) && !string.IsNullOrEmpty(json) ? JObject.Parse(json) : new JObject();
+        /// <summary>A save-editor section as JSON: empty while the read is not yet (<see cref="SaveEditorRead"/>; a FAIL line says why).</summary>
+        private static JObject Read(GameHost host, string section) => SaveEditorRead.Section(host, section) ?? new JObject();
 
         private static JObject Blitz(GameHost host) => Read(host, "blitzball");
 
@@ -454,6 +464,7 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _done = true;
+            if (!ok) detail += SaveEditorRead.Why(_host);
             _input?.Dispose();
             Debug.Log($"ffx selftest save-editor-blitz: {(ok ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(ok ? 0 : 1);
