@@ -1318,8 +1318,8 @@ and the body hides while folded. `collapsed = true` asks for it folded.
 
 Folded, the window is its **title bar alone** (lane B538, mod-window-collapse; the owner saw the Arena window's fold
 leave an empty frame in build 243). The frame closes under the title and the body's room goes with the body, whatever
-height the window asked for (`height`), was capped at (`max_height`) or was resized to (API 50): a bar is 53 px at the
-default UI scale, 44 in the Blitz style. The height is kept on the window and comes back when it expands, so the size
+height the window asked for (`height`), was capped at (`max_height`) or was resized to (API 50): a bar is about 50 px at
+the default UI scale (48, or 53 under a draggable title's border) and about 40 in the Blitz style. The height is kept on the window and comes back when it expands, so the size
 the player dragged it to is saved and restored as before. The width never changes with a fold.
 
 | Field | What it does |
@@ -1339,7 +1339,8 @@ ask that changed since wins. A window without `remember` opens as its `collapsed
 
 On the bar itself the title still drags a `draggable` window, its `[×]` still closes it, and a `resizable` window's grip
 stays at its lower right corner: a drag of the grip unfolds the window first (as a click on the title would: `on_fold`
-runs) and sizes it from there.
+runs) to the height it had, and sizes it from that height, so the size the player left is never replaced by the bar's
+(a window whose height is its content's has none to keep and is sized from the bar).
 
 The fold costs nothing per frame: the title's mark, the body's visibility and the height are written when the window is
 laid out and on the click. A `collapsible` window takes the mouse where it is drawn, as a window with a button does.
@@ -2815,8 +2816,8 @@ anchor grows both ways. Re-asking the window without `resizable` drops the playe
 spec's.
 
 A folded window ([`collapsible`](#api-version-24)) keeps its size (lane B538): folded, it is its title bar alone, and it
-expands to that size again at the same place. The grip stays on the folded bar; a drag of it unfolds the window and
-sizes it from there.
+expands to that size again at the same place. The grip stays on the folded bar; a drag of it unfolds the window to the
+size it had and sizes it from there (the bar's height is never stored).
 
 ```lua
 -- a fiend list the player can widen, at least 200 wide
