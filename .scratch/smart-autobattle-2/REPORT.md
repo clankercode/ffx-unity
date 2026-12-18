@@ -1,4 +1,4 @@
-ready 22ae33440
+ready de0327556
 
 # B523 smart-autobattle-2 — report
 
