@@ -127,9 +127,11 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B544: the host's toast for a mod it stopped (for the checks).</summary>
         internal ModStopToast ModStopToast => _modStopToast;
 
-        /// <summary>Lane B544: the host's toast for a mod it stopped, said where nothing covers it (<see cref="ModStopToast"/>).</summary>
-        internal void ModStopped(string text) =>
-            _modStopToast?.Show(text, FreeCamRowTaken(), Time.realtimeSinceStartupAsDouble);
+        /// <summary>Lane B544: a mod's toast, said once where it belongs (<see cref="ModStopToast.SayToast"/>): a running
+        /// mod's own is the pickup feed's row; the host's toast for a mod it stopped is its own box over the game.</summary>
+        internal void SayModToast(bool error, bool stopped, string row, string whole) =>
+            ModStopToast.SayToast(error, stopped, Pickups, _modStopToast, FreeCamRowTaken(), row, whole,
+                Time.realtimeSinceStartupAsDouble);
 
         private bool FreeCamRowTaken() =>
             _freeCamToast != null && _freeCamToast.Shown != FFXU.Runtime.Cameras.CameraModes.ToastNone;

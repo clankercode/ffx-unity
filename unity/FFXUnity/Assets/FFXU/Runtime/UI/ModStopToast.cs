@@ -51,6 +51,22 @@ namespace FFXU.Runtime.UI
         internal VisualElement Box => _box;
         /// <summary>Whether the box is moved off-screen (hidden by translate, as the look toast is).</summary>
         internal bool OffScreen => _box.style.translate.value.x.value != 0f;
+        /// <summary>The line's element, laid out in a panel: what the box shows (for the checks).</summary>
+        internal VisualElement TextElement => _text;
+
+        /// <summary>
+        /// Says a mod's toast, once (lane B544). A running mod's toast, and every other message about a mod, is the
+        /// pickup feed's row. The host's toast for a mod it stopped (<paramref name="stopped"/>) is its own box while
+        /// there is one (<paramref name="box"/>): whole, where nothing covers it, since a battle covers the feed and
+        /// the feed's row is one line, cut. Only while there is no box is a stop the feed's row, as it was before:
+        /// never both (the lead saw one stop said twice in this lane's first still, its row ending in an ellipsis).
+        /// </summary>
+        internal static void SayToast(bool error, bool stopped, PickupFeed? feed, ModStopToast? box, bool rowTaken,
+            string row, string whole, double now)
+        {
+            if (stopped && box != null) box.Show(whole, rowTaken, now);
+            else feed?.Add(error ? (byte)10 : (byte)1, 0, 1, row, now);
+        }
 
         /// <summary>Shows (or replaces) the toast for <see cref="DurationSeconds"/> seconds from <paramref name="now"/>.
         /// <paramref name="rowTaken"/>: the free camera's toast holds its row now.</summary>
