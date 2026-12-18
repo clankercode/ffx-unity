@@ -7,8 +7,8 @@
 // <list type="bullet">
 // <item><c>window</c>: turns "Arena window" on, warps to the Monster Arena (map 307 — the proven
 // hop of the <c>--selftest-arena</c> checks) and checks the resizable window: drawn at its
-// remembered place, resized through the host (460x420, then 220x120, which clamps to its 200x200
-// minimum with three full card rows inside), that a fold at a size the player left is the title bar alone
+// remembered place, resized through the host (460x420, then 220x120, which clamps to its 200x260
+// minimum, 200x320 while a card carries an "N unknown" line, with three full card rows inside), that a fold at a size the player left is the title bar alone
 // (it comes back folded from a close and expands to that size; lane B538), the Species and Creations tabs
 // switching (each Active after its click), and the first Regions card opening a fiend list. Pictures
 // <c>TAG-window-small</c>, <c>-large</c>, <c>-small2</c>, <c>-open</c>, <c>-collapsed</c>, <c>-reopened</c>,
@@ -245,6 +245,11 @@ namespace FFXU.Modding
             {
                 // Lane B537: the count under the name is the completion rule's, unknown fiends apart.
                 string want = CountText(st.AreaCompletion(area));
+                // the chip may have been created this very frame (the room's region was already read when the
+                // setting turned on): its rows are laid out on a later tick, so wait for them, briefly
+                double rowsBy = Time.realtimeSinceStartupAsDouble + 2;
+                while (mods.DrawnRows(ModId, CounterId) is not { Count: > 0 } && Time.realtimeSinceStartupAsDouble < rowsBy)
+                    yield return null;
                 var texts = mods.DrawnRows(ModId, CounterId);
                 string got = texts is { Count: > 0 } ? texts[texts.Count - 1] : null;
                 if (got != want)
@@ -586,6 +591,9 @@ namespace FFXU.Modding
                 yield break;
             }
             yield return null; // one frame for the layout to settle
+            // the picture first: a run that fails the count below leaves the smallest window to measure
+            yield return Shot(Tag + "-window-small2");
+            if (_finish) yield break;
             int rows = mods.VisibleCardRows(win, 1);
             if (rows < 3)
             {

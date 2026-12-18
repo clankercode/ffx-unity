@@ -692,9 +692,10 @@ namespace FFXU.Tests
         }
 
         // Lane B537: a card's "N unknown" line makes its row taller. While any card carries that line and nothing
-        // is unfolded under the list, the cards list's cap grows in proportion (the list shows as many region
-        // cards as it did without them); with a picked region's fiends under it the cap is the old 90, which
-        // leaves them the default-height window (lane B535), and so it is when no card carries the line.
+        // is unfolded under the list, the cards list's cap is three whole rows and the window's minimum grows
+        // with them (three still fit at the smallest); with a picked region's fiends under it the cap is the
+        // old 90, which leaves them the default-height window (lane B535), and both are the old ones when no
+        // card carries the line.
         [Test]
         public void ArenaHelperTheCardsListGrowsItsCapWithTheUnknownLine()
         {
@@ -723,8 +724,9 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"ArenaHelper cards: cap {cards.MaxHeight}, tallest row with its gap {tall:0.0}");
-            Assert.That(cards.MaxHeight, Is.EqualTo(135), "the cap grows while a card carries an unknown line");
+            Assert.That(cards.MaxHeight, Is.EqualTo(150), "the cap is three whole taller rows while a card carries an unknown line");
             Assert.That(cards.MaxHeight, Is.GreaterThanOrEqualTo(2 * tall), "two whole taller rows fit under the cap");
+            Assert.That(win.MinHeight, Is.EqualTo(320), "the minimum grows with them: three fit at the smallest");
 
             // a picked region's fiends unfold under the list (card 2 is Kilika, two fiends): the old cap leaves
             // them the window
@@ -744,6 +746,7 @@ namespace FFXU.Tests
             cards = win.Items[1];
             foreach (var card in cards.Cards) Assert.That(card.Sub, Is.Empty, card.Title);
             Assert.That(cards.MaxHeight, Is.EqualTo(90), "no taller rows: the old cap");
+            Assert.That(ArenaWindow(mod, "arena").MinHeight, Is.EqualTo(260), "and the old minimum");
             host.UnloadAll();
         }
 
