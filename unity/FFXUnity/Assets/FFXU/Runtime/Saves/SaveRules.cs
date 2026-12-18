@@ -30,7 +30,7 @@ namespace FFXU.Runtime.Saves
             4 => "Not on the title screen",
             0 => "Not available yet",
             2 when movie => "Not during a movie",
-            >= 8 => LoadRoute.Refusal(saveAvailability),
+            8 or 9 or 10 or 11 => LoadRoute.Refusal(saveAvailability),
             _ => "Not right now",
         };
 
