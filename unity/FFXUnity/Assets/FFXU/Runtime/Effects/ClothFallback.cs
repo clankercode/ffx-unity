@@ -1629,12 +1629,19 @@ namespace FFXU.Runtime.Effects
                 Collide(st);
                 Edges(st);
                 Tether(st, a);
-                if (BodyLast) Collide(st);   // lane B534: the body wins last (the job's twin does the same)
                 float invH = 1f / h;
+                if (BodyLast)
+                {
+                    // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
+                    // (the job's twin does the same). review B534: as a place, not a speed
+                    for (int i = 0; i < n; i++)
+                        if (t.Rep[i] >= 0 && !t.Pinned[i]) st.V[i] = (st.P[i] - st.X[i]) * invH;
+                    Collide(st, true);
+                }
                 for (int i = 0; i < n; i++)
                 {
                     if (t.Rep[i] < 0) continue;
-                    if (!t.Pinned[i]) st.V[i] = (st.P[i] - st.X[i]) * invH;
+                    if (!t.Pinned[i] && !BodyLast) st.V[i] = (st.P[i] - st.X[i]) * invH;
                     st.X[i] = st.P[i];
                 }
             }
@@ -1692,7 +1699,7 @@ namespace FFXU.Runtime.Effects
             }
         }
 
-        private static void Collide(State st)
+        private static void Collide(State st, bool slide = false)
         {
             if (st.CapCount == 0) return;
             var t = st.Topo!;
@@ -1716,7 +1723,14 @@ namespace FFXU.Runtime.Effects
                     float d2 = d.sqrMagnitude;
                     if (d2 >= r * r) continue;
                     float len = Mathf.Sqrt(d2);
-                    st.P[i] = len > 1e-6f ? q + d * (r / len) : q + Vector3.forward * r;
+                    Vector3 to = len > 1e-6f ? q + d * (r / len) : q + Vector3.forward * r;
+                    if (slide)
+                    {
+                        Vector3 push = to - p;
+                        float push2 = push.sqrMagnitude;
+                        if (push2 > 1e-12f) st.V[i] -= push * (Vector3.Dot(st.V[i], push) / push2);
+                    }
+                    st.P[i] = to;
                 }
             }
         }

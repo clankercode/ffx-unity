@@ -997,14 +997,22 @@ namespace FFXU.Runtime.Effects
                     Collide(t);
                     Edges(t);
                     Tether(t, a);
-                    if (t.BodyLast != 0)
-                        Collide(t);   // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
                     float invH = 1f / h;
+                    bool bodyLast = t.BodyLast != 0;
+                    if (bodyLast)
+                    {
+                        // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg.
+                        // review B534: as a place, not a speed: the slot's speed is taken before the push, and the push
+                        // takes what it has along it (Collide), or a leg arriving deep in a skirt throws the skirt off
+                        for (int i = 0; i < n; i++)
+                            if ((Flags[o + i] & 3) == 1) V[o + i] = (P[o + i] - X[o + i]) * invH;
+                        Collide(t, true);
+                    }
                     for (int i = 0; i < n; i++)
                     {
                         byte f = Flags[o + i];
                         if ((f & 1) == 0) continue;
-                        if ((f & 2) == 0) V[o + i] = (P[o + i] - X[o + i]) * invH;
+                        if ((f & 2) == 0 && !bodyLast) V[o + i] = (P[o + i] - X[o + i]) * invH;
                         X[o + i] = P[o + i];
                     }
                 }
@@ -1060,7 +1068,11 @@ namespace FFXU.Runtime.Effects
                 }
             }
 
-            private void Collide(Task t)
+            /// <summary>
+            /// Pushes the free slots out of the body's capsules. With <paramref name="slide"/> a pushed slot keeps no
+            /// speed along the push (its <see cref="V"/> is this substep's already): the cloth slides along the body.
+            /// </summary>
+            private void Collide(Task t, bool slide = false)
             {
                 if (t.CapCount == 0) return;
                 int o = t.Slot;
@@ -1083,7 +1095,14 @@ namespace FFXU.Runtime.Effects
                         float d2 = math.lengthsq(d);
                         if (d2 >= rad * rad) continue;
                         float len = math.sqrt(d2);
-                        P[o + i] = len > 1e-6f ? q + d * (rad / len) : q + new float3(0f, 0f, 1f) * rad;
+                        float3 to = len > 1e-6f ? q + d * (rad / len) : q + new float3(0f, 0f, 1f) * rad;
+                        if (slide)
+                        {
+                            float3 push = to - p;
+                            float push2 = math.lengthsq(push);
+                            if (push2 > 1e-12f) V[o + i] -= push * (math.dot(V[o + i], push) / push2);
+                        }
+                        P[o + i] = to;
                     }
                 }
             }
