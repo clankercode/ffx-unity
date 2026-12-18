@@ -1522,7 +1522,9 @@ them and how a pick is made.
 - **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
   the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
   the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
-  With the setting off nothing of the battle's cameras is read, written or drawn.
+  With the setting off nothing of the battle's cameras is read, written or drawn. The bar's Free button (and `F`, as
+  bound) turns the free camera on; the bar says "Camera · free" whenever the battle's camera is the player's, a Free
+  asked in the field and carried into a battle included, and Auto or a picked camera gives it back (lane B547).
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
   twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
   checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
