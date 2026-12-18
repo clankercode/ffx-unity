@@ -1,0 +1,1 @@
+AutoRunUntil|Modding|LuaApi|ModWindows|SmartAutobattle|CaptureFloat|AbilitiesUnlearn|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|StaticTablesGuard
