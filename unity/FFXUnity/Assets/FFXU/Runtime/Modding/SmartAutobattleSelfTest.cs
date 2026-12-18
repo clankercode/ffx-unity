@@ -228,10 +228,12 @@ namespace FFXU.Modding
             }
 
             // 4. Wait for battle to settle and first party command window to appear. BTL_WINDOW_OPEN
-            // (Menus.BattleWindow) can stay 0 through a live battle (lane B523 diagnosis: it never read
-            // non-zero on test-box in five runs, with and without --mods, while the battle ran, and the
-            // battle view's BattleActive stayed false too), so mirror BattleWinShortcut's fallback:
-            // accept a live battle once it has run 45 game updates, whatever the window flags say.
+            // (Menus.BattleWindow) read 0 through this wait in the test-box runs, with and without --mods
+            // (lane B523 diagnosis, five runs; the battle view's BattleActive stayed false too), yet the
+            // native turn_ready, which needs that same flag, reported a ready turn later in the run that
+            // passed: the flag opens after the battle's opening, later than this wait can rely on. So
+            // mirror BattleWinShortcut's fallback: accept a live battle once it has run 45 game updates,
+            // whatever the window flags say.
             double bSettle = -1;
             uint battleUpdates = 0, lastUpdate = 0;
             bool battleSeen = false;
@@ -376,7 +378,8 @@ namespace FFXU.Modding
             {
                 var ab = BattleData.Shared.AutoBattle;
                 turnReady = ab.Fetched && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0;
-                string diag = $"{abDiagPrefix} fetched={ab.Fetched} inBattle={ab.InBattle} auto={ab.AutoBattle} override={ab.OverrideActive} ready={ab.TurnReady} seq={ab.TurnSeq} actor={ab.Actor}";
+                var sv = host.View.Current;
+                string diag = $"{abDiagPrefix} fetched={ab.Fetched} inBattle={ab.InBattle} auto={ab.AutoBattle} override={ab.OverrideActive} ready={ab.TurnReady} seq={ab.TurnSeq} actor={ab.Actor} window={(sv?.Menus.BattleWindow ?? 0)}";
                 if (diag != lastAbDiag)
                 {
                     Debug.Log(diag);
@@ -391,18 +394,18 @@ namespace FFXU.Modding
             }
 
             rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
-            uint steppedSeq = BattleData.Shared.AutoBattle.TurnSeq;
             double stepDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
             double lastStepPress = Time.realtimeSinceStartupAsDouble;
             while (!Late() && Time.realtimeSinceStartupAsDouble < stepDeadline && actions.Count < 1)
             {
                 if (RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions)) break;
-                // The turn moved on without a recorded action: step the newly held ready turn.
+                // Nothing recorded while a turn is ready: either the press above came before the mod held
+                // this turn (it decides over a few frames, and Step only steps a held turn), or the turn
+                // moved on and the next one is held. Press again, 2 s apart, same turn or not.
                 var abNow = BattleData.Shared.AutoBattle;
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (abNow.Fetched && abNow.TurnReady && abNow.TurnSeq != 0 && abNow.TurnSeq != steppedSeq && now - lastStepPress > 2.0)
+                if (abNow.Fetched && abNow.TurnReady && abNow.TurnSeq != 0 && now - lastStepPress > 2.0)
                 {
-                    steppedSeq = abNow.TurnSeq;
                     lastStepPress = now;
                     rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
                 }
@@ -513,12 +516,24 @@ namespace FFXU.Modding
             yield return WaitFrames(8);
             if (rt.DrawnTitle("smart-autobattle", "flow") == null) { Finish(false, "flow window did not open"); yield break; }
 
-            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
-            yield return WaitFrames(12);
-            flow = null; foreach (var w in mod.OpenWindows) if (w.Id == "flow") flow = w;
+            // Step only steps a turn the mod has already held, so press again (2 s apart) until the route is lit.
             string[] path = Array.Empty<string>();
-            for (int i = 0; i < flow!.Count; i++)
-                if (flow.Items[i].Kind == ModItemKind.Flow) path = flow.Items[i].FlowPath;
+            double flowDeadline = Time.realtimeSinceStartupAsDouble + 12.0, flowPress = -1.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < flowDeadline)
+            {
+                if (Time.realtimeSinceStartupAsDouble - flowPress > 2.0)
+                {
+                    flowPress = Time.realtimeSinceStartupAsDouble;
+                    rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+                }
+                yield return WaitFrames(12);
+                flow = null; foreach (var w in mod.OpenWindows) if (w.Id == "flow") flow = w;
+                if (flow == null) { Finish(false, "the flow window closed while stepping a turn"); yield break; }
+                path = Array.Empty<string>();
+                for (int i = 0; i < flow!.Count; i++)
+                    if (flow.Items[i].Kind == ModItemKind.Flow) path = flow.Items[i].FlowPath;
+                if (path.Length >= 2 && path[0] == "start") break;
+            }
             if (path.Length < 2 || path[0] != "start")
             { Finish(false, "the chart did not light the stepped turn's route (path: " + string.Join(",", path) + ")"); yield break; }
             yield return CapturePng("editor_flow_rem.png");
