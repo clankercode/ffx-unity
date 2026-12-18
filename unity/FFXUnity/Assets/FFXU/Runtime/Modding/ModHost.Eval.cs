@@ -35,7 +35,6 @@ namespace FFXU.Modding
             public bool Write;          // until the queued memory write's outcome arrives
         }
 
-        /// <summary>
         /// <summary>The stop of a budget that tripped in a call that returned anyway: the budget's own, raised again.</summary>
         internal static ScriptRuntimeException BudgetStop(Mod m) => m.Budget.Stop();
 
