@@ -658,6 +658,33 @@ and `--view-fov=F` the free camera's vertical field of view (its own 60 degrees 
 camera is within RADIUS of that point, holds the view there and takes `game-remastered.png` and
 `game-classic.png`. With neither it only logs the scene's cameras and takes no picture.
 
+To reach a moment the save does not start in: `--view-jump=MAP,ENTRANCE` (decimal or `0x..`) asks the game to jump
+to that map and entrance once the save is in the field and waits for that room (several jumps, one after the other:
+`MAP,ENTRANCE;MAP,ENTRANCE`), and
+`--view-wait-event=EVENT,FRAME` waits until that event runs at that frame or later (with `--view-wait-camera` both
+must hold; alone, only the event). `--view-wait-seconds=N` is 240 after a jump. `--view-pose` may be given with a
+wait: the poses are then taken at the held moment, after the game camera's pictures. `--view-draws=FILE` writes the
+effects capture's draws at the held moment (texture, flags, depth test, blend, position box) as a tab-separated file,
+and `--view-objects=FILE` the room's map objects (drawn, layer, morph, place, material).
+
+To reach a moment a jump does not start, such as a cutscene behind a trigger: `--view-walk=X,Z[;X,Z]` walks the
+leader through those field points with the game's stick (each passed within 1.5) once the game gives the player the
+control (it waits 20 s for it, and gives up walking after 90 s, `--view-walk-seconds=N`). The walk ends when the last
+point is reached or when the game takes the control; with `--view-after=UPDATES` the view is held that many game
+updates after the game took the control (0 without), so a cutscene that starts at the trigger is held a chosen time
+into it. `--view-walk-keys` holds the arrow keys a keyboard player would hold (eight directions) instead of the
+stick: some rooms (the Remiem temple door, lmyt00) do not move the leader for the synthetic stick.
+`--view-workers=FILE` writes the event's live script workers at the held moment.
+`--view-probe=FILE` measures every flat effect card against the room's own surfaces at a 9 x 9 grid of points on it,
+looked at from the camera's side: a positive distance is a surface behind the card (the card is drawn there), a
+negative one a surface in front of it (the card is cut there by the depth test). It reads geometry only, so it does
+not see what a shader does to the card's depth.
+`--view-depth` (dev builds) writes the depth buffer the effects draw into beside each picture, as `NAME-depth.f32`
+(32-bit floats, bottom row first on OpenGL) and `NAME-depth.txt` (size, screen, pixel rect, graphics device and
+whether the depth is reversed, the projection and view matrices), so that the rasterised depth can be compared with
+where the surfaces really are. `--view-depth-cards` adds that the overlays write depth, so the dump shows an
+overlay's own depth wherever it is in front of the surface under it; the effect passes write it out after each pass.
+
 ## Live look check
 
 F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
