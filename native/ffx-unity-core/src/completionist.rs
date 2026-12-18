@@ -485,7 +485,8 @@ pub fn region_of_dest(dest_id: i32) -> &'static str {
         13 => "calm",
         14 => "gagazet",
         15 => "zanarkand",
-        16 | 18 => "bevelle",
+        16 => "sin",
+        18 => "bevelle",
         17 => "omega",
         _ => "",
     }

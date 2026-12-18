@@ -60,7 +60,25 @@ namespace FFXU.Runtime
         internal bool StartupPackPending => _startupPack != null || _startupPackResult != null;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
-        private void Awake() => BindSceneHost();
+        private void Awake()
+        {
+            // Lane B545, review B545: the host takes the game's answers through the shared drain, like every other
+            // caller, so it drains no other caller's (the --battle-win shortcut's, the developer panel's); its own
+            // answer is the developer save's, success and refusals alike, and only those close its wait.
+            RequestAnswers.Add(OnRequestAnswers, new[] { "developer save" });
+            BindSceneHost();
+        }
+
+        /// <summary>A frame's answers for the developer save the host asked for (<c>--devsave</c>).</summary>
+        private void OnRequestAnswers(string[] answers)
+        {
+            if (!_requestOpen) return;
+            foreach (var result in answers)
+            {
+                Debug.Log($"ffx: request: {result}");
+                _requestOpen = false;
+            }
+        }
 
         private void BindSceneHost()
         {
@@ -386,11 +404,7 @@ namespace FFXU.Runtime
                         _devsave = 0;
                     }
                     if (_requestOpen)
-                        foreach (var result in game.RequestResults())
-                        {
-                            Debug.Log($"ffx: request: {result}");
-                            _requestOpen = false;
-                        }
+                        RequestAnswers.Pump(game.RequestResults, Time.frameCount);
                     // The focus a key press proves is settled before anything reads the frame's keys, the PC menu's first.
                     SettleFocus();
                     FfxuKeys.TickBlocked();
@@ -825,6 +839,7 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
+            RequestAnswers.Remove(OnRequestAnswers);
             if (Instance == this)
             {
 #if UNITY_EDITOR

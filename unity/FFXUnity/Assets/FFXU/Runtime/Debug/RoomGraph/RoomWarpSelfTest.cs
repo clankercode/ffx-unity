@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Runtime.Looks.Foliage;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -70,7 +71,10 @@ namespace FFXU.Runtime.DebugTools
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
             && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
-            && Ui.Instance is { Pause: { Warm: true } };
+            && Ui.Instance is { Pause: { Warm: true } }
+            // Review B545: a room's foliage reveal holds the game paused while the field already reads ready; a warp
+            // asked then is refused ("cannot warp while the game is paused") before any request reaches the drain.
+            && FoliageRuntime.Instance is not { RevealHolding: true };
 
         private IEnumerator WaitForField(double deadline, int expectedMap = -1)
         {
@@ -169,14 +173,26 @@ namespace FFXU.Runtime.DebugTools
             double began = Time.realtimeSinceStartupAsDouble;
             uint lastUpdate = host.View.Current?.Update ?? 0;
             double lastUpdateAt = began;
-            while (Time.realtimeSinceStartupAsDouble - began < VisualSettleLimit)
+            // Review B545 (follow-up): the reveal hold can outlast VisualSettleLimit's window (bsvr00's 1727 ms hold
+            // plus the room's heavy first updates); while it holds, the budget is the load scale, not the settle one.
+            while (Time.realtimeSinceStartupAsDouble - began < VisualSettleLimit
+                || FoliageRuntime.Instance is { RevealHolding: true })
             {
                 var snap = host.View.Current;
                 if (snap != null)
                 {
                     if (snap.Update != lastUpdate) { lastUpdate = snap.Update; lastUpdateAt = Time.realtimeSinceStartupAsDouble; }
                     else if (Time.realtimeSinceStartupAsDouble - lastUpdateAt > 5.0) yield break;
-                    if (WarpWait.IsReady(host, expectedMap, requireControl: true))
+                    // Review B545 (follow-up): the landed room's foliage reveal hold pauses the game (updates stall, so
+                // the leader cannot walk) after the warp already reads landed with control; the stall break above
+                // then ends this wait early. Wait the hold out here at load scale instead: it releases once the
+                // room's foliage is ready, after which updates and walking resume.
+                if (FoliageRuntime.Instance is { RevealHolding: true })
+                {
+                    yield return null;
+                    continue;
+                }
+                if (WarpWait.IsReady(host, expectedMap, requireControl: true))
                     {
                         for (int i = 0; i < 12; i++) yield return null;
                         yield break;
@@ -195,6 +211,29 @@ namespace FFXU.Runtime.DebugTools
             while (graph.WarpReasonLabel != null && graph.WarpReasonLabel.text.StartsWith("Checking", StringComparison.Ordinal)
                 && Time.realtimeSinceStartupAsDouble - began < StepLimit)
                 yield return null;
+            // Review B545 (follow-up): the button's own verdict can predate the foliage reveal hold, which engages
+            // while the graph is opening (bsil00: held 1868 ms, released just after the first FAIL). Ready() already
+            // waited the hold out at the field gate, but the hold only engages once the room is shown, which the field
+            // gate can precede; wait out any still-held (or still-engaging) hold at load scale instead of failing on
+            // the paused refusal the button then reports. The button refreshes on selection, not per frame, so poll
+            // the hold and re-select (which re-asks the gate) until the button enables or the deadline passes; a
+            // refusal that survives a clear hold is a real failure, reported unchanged.
+            double gateWait = Time.realtimeSinceStartupAsDouble;
+            while (graph.WarpButton is { enabledSelf: false } && Time.realtimeSinceStartupAsDouble - gateWait < LoadLimit)
+            {
+                if (FoliageRuntime.Instance is { RevealHolding: true })
+                {
+                    yield return null;
+                    continue;
+                }
+                if (graph.WarpReasonLabel?.text.StartsWith("Checking", StringComparison.Ordinal) == true)
+                {
+                    yield return null;
+                    continue;
+                }
+                graph.SelectRoom(graph.SelectedMap);
+                yield return null;
+            }
         }
 
         private static Vector3? LeaderOrigin(GameHost host)
@@ -402,9 +441,10 @@ namespace FFXU.Runtime.DebugTools
                     if (_finished) yield break;
                 }
 
-                // Wait up to 4 s for native gate to clear (fade finished).
+                // Wait for the native gate to clear (a fade, or a foliage reveal hold finishing), at the load scale:
+                // a fixed few seconds refused real warps the hold outlasted (review B545).
                 double gateWait = Time.realtimeSinceStartupAsDouble;
-                while (host.Game!.MapJumpRefusal(target, 0) != null && Time.realtimeSinceStartupAsDouble - gateWait < 4.0)
+                while (host.Game!.MapJumpRefusal(target, 0) != null && Time.realtimeSinceStartupAsDouble - gateWait < LoadLimit)
                     yield return null;
 
                 string? refusal = host.Game!.MapJumpRefusal(target, 0);
@@ -487,7 +527,8 @@ namespace FFXU.Runtime.DebugTools
                 while (result == null && Time.realtimeSinceStartupAsDouble - began < StepLimit)
                 {
                     yield return null;
-                    foreach (string r in game.RequestResults()) result = r;
+                    // Review B545: only this jump's own answer settles it, never another kind's.
+                    foreach (string r in RequestAnswers.ForKind(RequestAnswers.Take(game.RequestResults), RoomGraphView.JumpKinds)) result = r;
                 }
             }
             yield return _input.WaitSeconds(0.35);
