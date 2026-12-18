@@ -13,6 +13,7 @@ local app = {
   override_enabled = ffxu.settings.override_vanilla ~= false,
   log_vanilla = ffxu.settings.log_vanilla == true,
   paused = ffxu.settings.start_paused == true,
+  auto_revive = ffxu.settings.auto_revive ~= false, -- lane B523: the panel checkbox (default on)
   profile_name = ffxu.store.profile or "default",
   rules = {},
   last_action = nil,
@@ -34,6 +35,7 @@ local app = {
   flow_version = -1,
   dirty = {},          -- the parts asked for and not built yet
   redrawing = false,   -- the redraw task is running or queued
+  panel_pending = false, -- a panel refresh asked for in a click; done in a task (lane B523)
   load_seq = 0,        -- up by one with every profile read started: one begun before is not adopted
   loading = nil,       -- the name of the profile being read, while one is
   load_kind = nil,     -- "pick", or "replace" when the profile in use no longer exists (see rules_changed)
@@ -180,8 +182,8 @@ end
 -- stays as it was, whole and of one profile. Before (B464 review) one click on a 50-rule profile redrew the
 -- Esc menu, the battle panel, the editor and the chart on the spot: 15 ms in the click, over an event's budget,
 -- and the mod was stopped.
-local ROWS_A_SLICE = 24       -- rules whose rows are built before a resume must end
-local FLOW_A_SLICE = 16       -- rules whose chart nodes are built before a resume must end
+local ROWS_A_SLICE = 12       -- rules whose rows are built before a resume must end
+local FLOW_A_SLICE = 8       -- rules whose chart nodes are built before a resume must end
 local SLICE_SECONDS = 0.0015  -- a resume yields once it has run this long (os.clock; where the clock is coarse
                               -- the counts above are the limit)
 local REDRAW_ORDER = { "rows", "flow", "menu" }
@@ -422,6 +424,7 @@ function app:reset_position()
   self.store.drag_x = 0
   self.store.drag_y = 0
   self.store.has_drag = false
+  -- Synchronous: an Esc-menu action, not per-turn work, and refresh_window draws nothing when the panel is closed.
   self.ui:refresh_window(true)
 end
 
@@ -468,7 +471,10 @@ end
 local function preview_memo()
   local m = app.chest_memo
   if not m then return nil end
-  return { chest_index = m.chest_index, chest_wait = m.chest_wait }
+  -- knows is shared, not copied: what a member was seen to have is a fact (learned from its own catalog),
+  -- not a turn count a preview must not commit (lane B523). decide_inner writes memo.knows, so seed it here.
+  if m.knows == nil then m.knows = {} end
+  return { chest_index = m.chest_index, chest_wait = m.chest_wait, knows = m.knows }
 end
 
 local function skipped_text(d)
@@ -510,10 +516,6 @@ function sab_test_decide(key)
   if app.editor then app.editor:refresh_flow() end
 end
 
--- A resume of a decision ends once it has run this long (os.clock), before the chart and the panel are shown:
--- they are the next resume's. A profile whose rules are decided before that is still decided in the first.
-local DECIDE_SECONDS = 0.0012
-
 -- Decides the open turn and submits it, or only shows what it would do (paused, and no Step pressed for this
 -- turn: the turn stays held). app:release_later starts it in a task: the walk through the rules yields every
 -- Rules.DECIDE_A_SLICE rules, so no one call of it grows with a profile, and none is near an event's budget.
@@ -534,12 +536,8 @@ function app:release_turn(turn_seq, actor, sliced)
     return done()
   end
   self.logger:observe_enemies(ab, ffxu.state.enemies)
-  local t0 = os.clock()
-  local cut = false -- the walk was cut: its last slice ran in this resume, and the chart is the next resume's
   local function pause()
     ffxu.yield()
-    t0 = os.clock()
-    cut = true
     return self.held_turn_seq == turn_seq -- false: the turn went meanwhile (the battle ended, F4 went off)
   end
   local function held_back()
@@ -549,11 +547,18 @@ function app:release_turn(turn_seq, actor, sliced)
   local aturn = (self.actor_turns[actor] or 0) + 1
   self.chest_memo = self.chest_memo or {}
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
-    preview_memo(), sliced and pause or nil)
+    preview_memo(), sliced and pause or nil, { auto_revive = self.auto_revive })
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's
-  -- The chart and the pick are their own resume when the walk was cut, or ran long. (A 119-rule profile's last
-  -- slice with the chart and the pick on top of it was 18,000 steps: most of an event's free step count.)
-  if sliced and (cut or os.clock() - t0 >= DECIDE_SECONDS) and not pause() then return done() end
+  -- In a task the walk and the tail (the submit, the log line and the panel) are two resumes, always, so no
+  -- resume carries both: a 119-rule profile's last slice with them on top of it was 18,000 steps, most of an
+  -- event's free step count, and on a loaded machine the tail alone took a task over its 4 ms budget and
+  -- stopped the mod (lane B523). The split first held only when the walk had been cut or had run long, so a
+  -- walk that ended in its first slice — a rule among the first Rules.DECIDE_A_SLICE matched, as the default
+  -- profile's auto-revive does on any turn with a member KO'd — still ran the tail on top of itself: one
+  -- resume of about 21,000 steps on an 8-enemy, 41-command turn, past the host's free step count, where
+  -- a loaded machine can stop the mod for its time (lane B523 review). pause() yields, and the task comes back
+  -- to this line with the decision made: nothing of the walk runs again.
+  if sliced and not pause() then return done() end
   -- Held: paused, and no Step pressed for this turn. Asked again after the walk, so a Pause pressed while a long
   -- profile was being walked holds the turn too.
   if held_back() then
@@ -623,10 +628,18 @@ function app:release_turn(turn_seq, actor, sliced)
         is_steal = is_steal,
       })
     end
-    self.ui:refresh_window(false)
   end
   -- not ok: both submits were refused; the turn stays where it is (held), for a Step or a Resume to try again
   done()
+  if ok then
+    -- The panel is its own resume when this is a task: the next frame's (lane B523 review). Drawn on top of the
+    -- submit, that resume was 21,000 steps on an 8-enemy, 41-command turn (the window's whole spec is charged
+    -- to the mod), past the host's free step count; after a cut walk the same tail alone was 7,450. The deciding
+    -- state ends above, before the yield, so a Step or a Pause in the frame between sees the turn as taken.
+    -- Without a task it is drawn here, in the turn's own call, as before.
+    if sliced then ffxu.yield() end
+    self:refresh_panel_now()
+  end
 end
 
 -- Hands the open turn to a task that decides it (app:release_turn). What a turn's own event, Resume and Step
@@ -649,12 +662,53 @@ function app:end_deciding(turn_seq)
   end
 end
 
+-- The Auto-revive checkbox (lane B523): a plain boolean; the routine (lib/std.lua) runs before the
+-- profile's rules while it is on. Turning it on while a turn is held re-decides that turn.
+function app:set_auto_revive(v)
+  self.auto_revive = v == true
+  -- ffxu.settings is the host's read-only table: a write here threw and stopped the mod (lane B523). The
+  -- checkbox's own state is this field; the declared auto_revive setting (Settings › Mods) persists the
+  -- player's choice across restarts, and its on_change lands here too.
+  self:refresh_panel_now()
+  if self.auto_revive and self.held_turn_seq ~= nil and not self.paused then self:release_later() end
+end
+
+-- Ask for the battle panel to be redrawn in a task, never in the click that changed it (lane B523): the
+-- refresh builds all the panel's items and calls ffxu.ui.window, a whole window rebuild under the click's
+-- event budget; on a loaded machine it alone took the call over 4 ms, the host stopped the mod and its
+-- windows went with it. One task, coalesced: further asks while it runs are already covered by its draw.
+-- Handlers that ARE the turn (the held preview in release_turn, the look change) draw on the spot instead:
+-- their caller is a task or an event whose budget is not the click's, and the panel must show the new state
+-- before the next frame reads it.
+function app:refresh_panel_later()
+  if self.panel_pending then return end
+  self.panel_pending = true
+  local function draw()
+    self.panel_pending = false
+    self.ui:refresh_window(true)
+  end
+  if ffxu.task(draw) == true then return end
+  self.panel_pending = false
+  draw()
+end
+
+-- The panel draw with the click's own change applied first (lane B523): toggle_pause, step_once and the
+-- Auto-revive checkbox toggle the field, then draw it here, synchronously, in the same call that changed it.
+-- The refresh itself is one window rebuild (a few hundred steps on the default panel), far inside the
+-- click's event budget; deferring it to a task left the panel reading the old state until the next resume
+-- (B464's tests and the Esc menu read the new label at once). The heavy work stays out of the click: the
+-- decide runs in its task, and the rows/chart rebuilds run in the redraw task.
+function app:refresh_panel_now()
+  self.panel_pending = false
+  self.ui:refresh_window(true)
+end
+
 function app:toggle_pause()
   self.paused = not self.paused
   sync_hold()
   self:redraw("menu")
   if not self.paused then self:release_later() end
-  self.ui:refresh_window(true)
+  self:refresh_panel_now()
 end
 
 -- One turn while paused: the turn that is open now is decided and taken (by a task, app:release_later); the
@@ -665,7 +719,7 @@ function app:step_once()
   sync_hold()
   self:redraw("menu")
   self:release_later()
-  self.ui:refresh_window(true)
+  self:refresh_panel_now()
 end
 
 local function sync_takeover()
@@ -688,7 +742,7 @@ ffxu.ui.settings({
     on_change = function(_, v)
       app.override_enabled = v == true
       sync_takeover()
-      app.ui:refresh_window(true)
+      app:refresh_panel_later()
     end,
   },
   {
@@ -711,6 +765,14 @@ ffxu.ui.settings({
       app:redraw("menu") -- the Esc menu's row reads Pause or Resume
       if not app.paused then app:release_later() end -- a turn held until now is the mod's to take
     end,
+  },
+  {
+    key = "auto_revive",
+    label = "Auto-revive KO'd allies",
+    kind = "bool",
+    default = true,
+    description = "Revive a KO'd ally before the profile's rules: Phoenix Down first, then Life only at 1 MP.",
+    on_change = function(_, v) app:set_auto_revive(v == true) end,
   },
 })
 
@@ -754,6 +816,7 @@ ffxu.on("autobattle_changed", function(on)
       app.battle_logging = true
       app.logger:start_battle(app.profile_name, not app.override_enabled)
     end
+    -- Synchronous: once per F4 toggle, not per turn, and the panel must exist the moment auto-battle is on.
     app.ui:refresh_window(true)
   end
 end)
@@ -793,6 +856,7 @@ ffxu.on("battle_start", function()
     app.battle_logging = true
     app.logger:start_battle(app.profile_name, not app.override_enabled)
   end
+  -- Synchronous: once per battle start, so the panel is already there when the first turn is read.
   app.ui:refresh_window(true)
 end)
 
