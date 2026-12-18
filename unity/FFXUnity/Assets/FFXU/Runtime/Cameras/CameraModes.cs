@@ -542,9 +542,9 @@ namespace FFXU.Runtime.Cameras
         /// asked in the field and still drawn when the game ran into the battle (lane B497: there the camera is the
         /// player's as well, and F leaves it, as in the field).
         /// </summary>
-        internal static bool BattleFreeNow => Instance is { } modes && BattleFreeNow(modes._battleFree, Asked);
+        internal static bool BattleFreeNow => Instance is { } modes && BattleCameraIsThePlayers(modes._battleFree, Asked);
         /// <summary>The rule behind <see cref="BattleFreeNow"/>: the battle's free camera, or Free asked.</summary>
-        internal static bool BattleFreeNow(bool battleFree, CameraMode asked) => battleFree || asked == CameraMode.Free;
+        internal static bool BattleCameraIsThePlayers(bool battleFree, CameraMode asked) => battleFree || asked == CameraMode.Free;
         /// <summary>The battle's free camera has the mouse and keys: the battle's menus take no pointer pick.</summary>
         internal static bool BattleInputTaken => Instance is { _battleControl: true };
 

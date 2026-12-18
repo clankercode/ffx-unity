@@ -462,11 +462,11 @@ namespace FFXU.Tests
         public void TheBarSaysFreeForAFieldFreeDrawnInABattleAndItsPickGivesItBack()
         {
             // the one rule the indicator, the Free button and the Auto button read
-            Assert.That(CameraModes.BattleFreeNow(battleFree: true, CameraMode.Game), Is.True, "the battle's free camera");
-            Assert.That(CameraModes.BattleFreeNow(battleFree: false, CameraMode.Free), Is.True, "the field's Free, drawn in a battle");
+            Assert.That(CameraModes.BattleCameraIsThePlayers(battleFree: true, CameraMode.Game), Is.True, "the battle's free camera");
+            Assert.That(CameraModes.BattleCameraIsThePlayers(battleFree: false, CameraMode.Free), Is.True, "the field's Free, drawn in a battle");
             foreach (var asked in new[] { CameraMode.Game, CameraMode.Third, CameraMode.First })
-                Assert.That(CameraModes.BattleFreeNow(battleFree: false, asked), Is.False, asked.ToString() + ": the game's camera");
-            Assert.That(BattleCameraBar.AutoOn(CameraModes.BattleFreeNow(false, CameraMode.Free), BattleCameraBar.Auto), Is.False,
+                Assert.That(CameraModes.BattleCameraIsThePlayers(battleFree: false, asked), Is.False, asked.ToString() + ": the game's camera");
+            Assert.That(BattleCameraBar.AutoOn(CameraModes.BattleCameraIsThePlayers(false, CameraMode.Free), BattleCameraBar.Auto), Is.False,
                 "the field's Free drawn in a battle is not Auto either");
 
             var (modes, host) = WiredModes();
