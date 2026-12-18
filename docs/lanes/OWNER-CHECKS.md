@@ -3439,6 +3439,41 @@ folded. Drag the grip at the bar's bottom-right corner: the window unfolds to th
 Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
 chevron. A restart of the game does not keep the fold (nor the place and size), as before.
 
+### 492. B539 map-fog-angles: the room map's fog of war reads right from every angle
+Build: the first build with B539. In Omega Ruins (or any room with unexplored parts), open the room map (M) and orbit it
+from the top down to a low angle. Unexplored parts stay as dim teal relief under a soft ground mist at every angle (no
+box lid or cell walls); explored ground keeps its texture and colour, and a mint band on the ground marks where explored
+ends. In Remastered the edge of the explored part is rounded, not a 40-unit staircase; Classic keeps crisp cells. Far or
+deep parts the map fades stay faded, not brighter than explored ones. Walk a few steps into new ground and watch the
+reveal: a cell mid-fade shows the mint band for about half a second. Say if that flash is unwanted.
+
+### 493. B523 smart-autobattle-2: the Smarter Autobattle panel and its default profile
+Build: the first build with B523. In battle, open the Smarter Autobattle panel: long rule labels wrap inside their list,
+and long button labels wrap in every mod window. Drag the panel onto the party panel: it is moved clear where you drop it,
+in both looks; at 720 px it scrolls in the room above the party panel. Fight a Malboro, Demonolith or Qactuar with the
+default profile: Provoke, Silence Buster and Hastega are used until the fiend has the status and not again, and the
+Provoke swap does not repeat each turn. With Auto-revive on, a KO'd Zombie is left alone and other KO'd members get a
+Phoenix Down (Life only when no Phoenix Down is usable). Question: did "Phoenix Down first, Life only at 1 MP" mean
+something else (for example, Life only when it is the cheaper choice)? It is a one-line change.
+
+### 494. B534 walk-model-physics-2: hair, sleeves, skirt and tail on the walking model
+Build: the first build with B534. Macalania (mcfr02), walking model on, Yuna then Kimahri, at x0.5 and x1: hair stays
+calm (no strands thrown or reset), sleeves hang along the arms and swing with them, the skirt stays outside the legs, and
+Kimahri's tail moves with him. Watch the first second of each walk and the stop: the skirt must not jump up and the
+sleeves must not stick out (at x0.5 the review saw the jump in 2 of 20 first runs; say if you see it).
+
+### 495. B554 completionist-regions: region cards say what is left
+Build: the first build with B554. On the airship's destination screen, put the cursor on Calm Lands: the card's third
+line wraps onto a second line ("· Monster Arena: Every Arena" / "Creation beaten") and nothing is cut, at any window
+size. Sin shows "Nothing left in this region."; Bevelle's to-dos are under Highbridge. In Korean, Esc › Mods › Checklist ›
+Celestial Weapons shows the game's own Korean weapon names, with no "{c:a}" in them.
+
+### 496. B541 walk-model-save-sphere: the walking model stays through a save sphere and other events
+Build: the first build with B541. Pick a walking model and touch a save sphere: the walker stays drawn through the sphere
+window and the save screen. Talks, chests, shops and signposts keep the walker too; a real story scene hands back to the
+game's model. Worth trying the Omega Ruins save sphere (the dev saves could not reach it), and a story scene that starts
+with no camera cut or fade: that one still keeps the walker (a known gap, in BACKLOG).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

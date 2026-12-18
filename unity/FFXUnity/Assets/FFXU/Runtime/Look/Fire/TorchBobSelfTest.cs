@@ -900,7 +900,7 @@ namespace FFXU.Runtime.Looks.Fire
             var census = new StringBuilder(16384);
             census.AppendLine(string.Format(CultureInfo.InvariantCulture, "battle={0} level={1} screen={2}x{3} pinned={4} shots={5} gap={6:F1}s",
                 _battleArg, host.View.Current!.World.Level, Screen.width, Screen.height, LiveLook.Pinned, _weaponShots, gap));
-            foreach (var line in game.RequestResults()) census.Append("request: ").AppendLine(line);
+            foreach (var line in RequestAnswers.Take(game.RequestResults)) census.Append("request: ").AppendLine(line);
             int flamesTotal = 0, flamesOutside = 0, fireDraws = 0, unsetVerts = 0;
             double attackAt = Time.realtimeSinceStartupAsDouble + 1.0;
             for (int shot = 0; shot < _weaponShots; shot++)

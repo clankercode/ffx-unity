@@ -139,29 +139,168 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.PoolKey("c001", "c001"), Is.Null);
         }
 
-        // Lane B525 (owner, 2026-12-17): the walker changed back to Tidus at chests, moving platforms and room
-        // changes, and never applied on the Thunder Plains. Live event numbers (devsave 6 chest/talk, bsil00):
-        // a talk or chest beat takes control, hides the leader (motion 0) and opens a message window — no camera
-        // cut — so the B483 "revert at the first cut" gate fired only for platform/room beats, while the
-        // leader-hidden beats reverted by losing the leader actor. The gate now ends the walker only for a
-        // scripted scene (IsScene): a present leader playing a non-field motion while a window is open.
+        // Lane B541 (owner, 2026-12-18: the walker changed back to Tidus at save spheres). A live census of talks,
+        // chests, a save sphere and a story scene (developer saves 6 and 71; bsil00, bsvr00, sins04, bvyt04) found
+        // every event alike frame by frame: control lost, the player flag cleared, the leader on its slot, a window,
+        // a motion outside the field table (talk and chest 0x1107e, idle 0x10b8, the sphere's touch 0x1129a). B525's
+        // window-and-motion rule read them all as scenes. Interactions never cut the camera or fade; a scene does.
         private static uint TidusMotion(int number) => 0x00010000u | (uint)number;
 
         [Test]
-        public void GateKeepsTheWalkerThroughATalkChestOrPlatformAndEndsItForAScriptedScene()
+        public void ATalkChestOrPlatformBeatKeepsTheWalker()
         {
             var g = new WalkModel.Gate();
             Assert.That(g.Step(false, false, false, "bsil00"), Is.False, "a room that opens on a cutscene starts on the story's leader");
             Assert.That(g.Step(true, false, false, "bsil00"), Is.True);
-            // a talk/chest beat: no control, leader hidden (motion 0), a window open — the walker stays
-            Assert.That(g.Step(false, false, false, "bsil00", messagesOpen: true), Is.True, "chest/talk beat");
+            // a talk or chest beat, a platform ride: no control, no cut, no fade, however long
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 4; i++)
+                Assert.That(g.Step(false, false, false, "bsil00"), Is.True, "talk/chest/platform beat");
             Assert.That(g.Step(true, false, false, "bsil00"), Is.True, "control back: the walker is back");
-            // a platform/lift ride: no control, leader present on field moves — the walker stays
-            Assert.That(g.Step(false, false, false, "bsil00"), Is.True, "platform ride");
-            // a scripted scene: the leader is present playing a non-field motion with a window open
-            Assert.That(g.Step(false, false, false, "bsil00", messagesOpen: true, leaderMotion: TidusMotion(0x10aa)), Is.False, "the scene's Tidus is back");
-            Assert.That(g.Step(false, false, false, "bsil00", messagesOpen: true, leaderMotion: TidusMotion(0x10aa)), Is.False);
-            Assert.That(g.Step(true, false, false, "bsil00"), Is.True, "control back: the walker is back");
+        }
+
+        [Test]
+        public void ASaveSphereKeepsTheWalkerThroughItsWindowAndItsSaveScreen()
+        {
+            var g = new WalkModel.Gate();
+            g.Step(true, false, false, "bsvr00");
+            // the touch: control lost, the player flag cleared, the sphere's choice window (census, bsvr00 worker 32)
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 4; i++)
+                Assert.That(g.Step(false, false, false, "bsvr00"), Is.True, "touching the sphere");
+            // the save screen (the game reports control with its menu up), closing it, control again
+            Assert.That(g.Step(true, false, false, "bsvr00"), Is.True, "the save screen");
+            Assert.That(g.Step(false, false, false, "bsvr00"), Is.True, "closing it");
+            Assert.That(g.Step(true, false, false, "bsvr00"), Is.True, "back in the field");
+        }
+
+        [Test]
+        public void AStorySceneHandsBackOnceItsCutOrItsFadeLasts()
+        {
+            var g = new WalkModel.Gate();
+            g.Step(true, false, false, "bvyt04");
+            // the census's story scene: control lost, a window, a scripted motion, then a fade
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks; i++)
+                Assert.That(g.Step(false, false, false, "bvyt04", fading: true), Is.True, $"scene frame {i}: the fade may give control back");
+            Assert.That(g.Step(false, false, false, "bvyt04", fading: true), Is.False, "the scene lasts: the story's Tidus is back");
+            Assert.That(g.Step(false, false, false, "bvyt04"), Is.False, "and stays through the scene");
+            Assert.That(g.Step(true, false, false, "bvyt04"), Is.True, "control back: the walker is back");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks; i++) g.Step(false, false, false, "bvyt04", cut: true);
+            Assert.That(g.Step(false, false, false, "bvyt04"), Is.False, "a camera cut, then a scene that lasts");
+        }
+
+        [Test]
+        public void AShortFadeOrAnotherRoomsFadeInIsNotAScene()
+        {
+            var g = new WalkModel.Gate();
+            g.Step(true, false, false, "bsil00");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks - 1; i++)
+                Assert.That(g.Step(false, false, false, "bsil00", fading: true), Is.True);
+            Assert.That(g.Step(true, false, false, "bsil00"), Is.True, "control back inside the fade: no scene, no flash of Tidus");
+            Assert.That(g.Step(false, false, false, "bsil00"), Is.True, "the next beat starts clean");
+            // a room change: the new room fades in before the player controls anything there
+            Assert.That(g.Step(false, false, true, "bsil00", fading: true), Is.True);
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 2; i++)
+                Assert.That(g.Step(false, false, false, "bsil01", fading: true), Is.True, "the new room's fade-in");
+            Assert.That(g.Step(true, false, false, "bsil01"), Is.True);
+            // after a battle the field fades in without control first
+            Assert.That(g.Step(false, true, false, "btl"), Is.False);
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 2; i++)
+                Assert.That(g.Step(false, false, false, "bsil01", fading: true), Is.True, "the field's fade-in after the battle");
+            Assert.That(g.Step(true, false, false, "bsil01"), Is.True);
+            // a cut or a fade under the player's control (walking between camera zones) is direction for nobody
+            Assert.That(g.Step(true, false, false, "bsil01", cut: true, fading: true), Is.True);
+        }
+
+        [Test]
+        public void AShortFadeTailAtTheStartOfATalkDoesNotHandBack()
+        {
+            // reviewer, x-left sphere run 20261218-154328: the player talks to the sphere on the room-entry
+            // fade's last update. Control is lost while the fade still runs for one update, then it ends:
+            // a beat of a talk, not a scene. The gate must not hand back 15 updates later.
+            var g = new WalkModel.Gate();
+            Assert.That(g.Step(true, false, false, "bsvr00", fading: true), Is.True, "the room's fade-in runs under control");
+            Assert.That(g.Step(false, false, false, "bsvr00", fading: true), Is.True, "one no-control update, the fade's tail");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 4; i++)
+                Assert.That(g.Step(false, false, false, "bsvr00"), Is.True,
+                    $"the talk runs on with no fade, tick {i}");
+            Assert.That(g.Step(true, false, false, "bsvr00"), Is.True, "control back");
+            // a fade that does last still hands back afterwards
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks; i++)
+                Assert.That(g.Step(false, false, false, "bsvr00", fading: true), Is.True, $"a sustained fade, tick {i}");
+            Assert.That(g.Step(false, false, false, "bsvr00", fading: true), Is.False, "and that one is a scene");
+        }
+
+        [Test]
+        public void ASceneIsACutOrAFadeWhileThePlayerHasNoControl()
+        {
+            Assert.That(WalkModel.IsScene(playerControl: false, cut: true, fading: false), Is.True);
+            Assert.That(WalkModel.IsScene(false, false, fading: true), Is.True);
+            Assert.That(WalkModel.IsScene(false, cut: false, fading: false), Is.False, "a talk, a chest, a save sphere, a platform ride");
+            Assert.That(WalkModel.IsScene(true, cut: true, fading: true), Is.False, "under control: never");
+        }
+
+        [Test]
+        public void AWalkedExitKeepsTheWalkerIntoTheNextRoom()
+        {
+            var g = new WalkModel.Gate();
+            g.Step(true, false, false, "bsil00");
+            // walking into an exit: control lost, the screen fades out for long enough to hand back
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks; i++)
+                Assert.That(g.Step(false, false, false, "bsil00", fading: true), Is.True, $"fade-out tick {i}");
+            Assert.That(g.Step(false, false, false, "bsil00", fading: true), Is.False, "a fade without control");
+            // ... until the map changes: that was an exit, not a scene
+            Assert.That(g.Step(false, false, true, "bsil00"), Is.False, "the update of the change itself");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 4; i++)
+                Assert.That(g.Step(false, false, false, "bsil01", fading: true), Is.True,
+                    $"the next room's fade-in, tick {i}");
+            Assert.That(g.Step(true, false, false, "bsil01"), Is.True);
+        }
+
+        [Test]
+        public void ACutsHandBackABattleOrATimeOutMakesTheFadeFinal()
+        {
+            var g = new WalkModel.Gate();
+            g.Step(true, false, false, "bsil00");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks; i++) g.Step(false, false, false, "bsil00", cut: true);
+            Assert.That(g.Step(false, false, false, "bsil00"), Is.False);
+            Assert.That(g.Step(false, false, true, "bsil00"), Is.False);
+            Assert.That(g.Step(false, false, false, "bsil01"), Is.False,
+                "a scene's cut is not undone by the room it ends in");
+            // a fade, then a battle before any room to walk into: the scene goes on without the walker
+            var h = new WalkModel.Gate();
+            h.Step(true, false, false, "sin010");
+            for (int i = 0; i <= WalkModel.Gate.ConfirmTicks; i++) h.Step(false, false, false, "sin010", fading: true);
+            Assert.That(h.Step(false, true, false, "btl"), Is.False);
+            Assert.That(h.Step(false, false, false, "sin010"), Is.False, "after the battle");
+            // a fade's hand-back nobody follows with a room change: final after ExitTicks
+            var k = new WalkModel.Gate();
+            k.Step(true, false, false, "bvyt04");
+            for (int i = 0; i <= WalkModel.Gate.ConfirmTicks; i++) k.Step(false, false, false, "bvyt04", fading: true);
+            for (int i = 0; i < WalkModel.Gate.ExitTicks; i++)
+                Assert.That(k.Step(false, false, false, "bvyt04"), Is.False, $"after the fade, tick {i}");
+            Assert.That(k.Step(false, false, false, "bvyt05"), Is.False, "too late to be an exit");
+        }
+
+        [Test]
+        public void TheGateCountsGameUpdatesNotDrawnFrames()
+        {
+            var g = new WalkModel.Gate();
+            const uint u = 100;
+            Assert.That(g.Step(true, false, false, "bvyt04", false, false, false, u), Is.True);
+            // between two updates the same one is drawn many times (a fast frame rate, a paused game): one tick
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 4; i++)
+                Assert.That(g.Step(false, false, false, "bvyt04", false, false, true, u), Is.True,
+                    "one update is one tick");
+            for (int t = 1; t <= WalkModel.Gate.ConfirmTicks; t++)
+                Assert.That(g.Step(false, false, false, "bvyt04", false, false, true, u + (uint)t), Is.True,
+                    $"update {t}");
+            Assert.That(g.Step(false, false, false, "bvyt04", false, false, true, u + (uint)WalkModel.Gate.ConfirmTicks + 1),
+                Is.False, "15 updates without control after the fade began");
+            // updates skipped between two drawn frames (a slow frame, a faster game) count as that many
+            var h = new WalkModel.Gate();
+            h.Step(true, false, false, "bvyt04", false, false, false, u);
+            h.Step(false, false, false, "bvyt04", false, false, true, u + 1);
+            Assert.That(h.Step(false, false, false, "bvyt04", false, false, true, u + 16), Is.False,
+                "15 updates, drawn once");
         }
 
         [Test]
@@ -177,20 +316,6 @@ namespace FFXU.Tests.EditMode
             Assert.That(g.Step(true, false, false, "bsil01"), Is.True);
             g.Reset();
             Assert.That(g.On, Is.False);
-        }
-
-        [Test]
-        public void SceneNeedsBothAWindowAndAScriptedMotionOnAPresentLeader()
-        {
-            Assert.That(WalkModel.IsScene(TidusMotion(0x1040), messagesOpen: true), Is.False, "standing in a talk pose is a field move");
-            Assert.That(WalkModel.IsScene(TidusMotion(0x1094), messagesOpen: true), Is.False, "walking");
-            Assert.That(WalkModel.IsScene(0, messagesOpen: true), Is.False, "the leader hidden at a chest/talk beat: no scene");
-            Assert.That(WalkModel.IsScene(TidusMotion(0x10aa), messagesOpen: false), Is.False, "a scripted motion with no window (a platform pose)");
-            Assert.That(WalkModel.IsScene(TidusMotion(0x10aa), messagesOpen: true), Is.True, "the script animates the leader by worker");
-            // the bsil00 idle motion the live log showed at every beat (0x10b8): not a field move by the table, but
-            // it idles under the player's control, so it must never read as a scene on its own
-            Assert.That(WalkModel.MoveOf(TidusMotion(0x10b8)), Is.EqualTo(WalkModel.Move.None));
-            Assert.That(WalkModel.IsScene(TidusMotion(0x10b8), messagesOpen: false), Is.False);
         }
 
         [Test]
