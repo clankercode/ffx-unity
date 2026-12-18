@@ -233,7 +233,12 @@ their own figure, with rules of their own. Both now build it through `Runtime/UI
 Parts: while the character's actor is in the room, a menu shows what the field shows (`StateView3D.LiveHiddenMask`:
 the character as drawn now answers before a second, hidden actor of the same model);
 outside the room it gets the game's rule for a menu character (`HiddenParts.MenuDefault`: `TkCh_Allocate` hides
-Auron's model 1 and shows Rikku's). Rikku's claw hides her forearm on top of either. The cut is the instance's state,
+Auron's model 1 and shows Rikku's). The parts that go with a pose set follow the idle the figure plays (lane B542,
+`HiddenParts.ForPose`): Auron has two right arms, model 1 free in the sleeve (his battle motions) and model 2 tucked
+in his coat (his field motions); in a battle the game hides 2 and shows 1, in the field and its menus the other way
+round. On his battle idle the chooser shows model 1; with the field's pair it drew the tucked hand stiff across his
+chest beside an empty sleeve (owner report hiku19). No other party model hides parts by pose. Rikku's claw hides her
+forearm on top of either. The cut is the instance's state,
 so it is written again when an instance is re-staged or gets new detail meshes.
 
 Chains step by the pose clock's game time: a pause holds them, a jump re-seeds them. The idle clock wraps at

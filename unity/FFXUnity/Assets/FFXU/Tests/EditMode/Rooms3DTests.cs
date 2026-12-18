@@ -356,6 +356,34 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        private struct ColourStub : RoomUnderFloor.IColourSize
+        {
+            public Vector2Int Size;
+            public bool Throws;
+            public Vector2Int Read()
+            {
+                // a back-buffer colour handle has no descriptor; the render graph throws, and URP drops the camera's frame
+                if (Throws) throw new System.ArgumentException("no descriptor (back buffer)");
+                return Size;
+            }
+        }
+
+        [Test]
+        public void TheUnderFloorTargetIsSizedWithoutReadingABackBuffer()
+        {
+            // Lane B463a: the airship map's stage camera draws straight to the back buffer; the under-floor pass,
+            // queued on every camera, read its colour descriptor and threw (985 render-graph exceptions in one live run,
+            // the stage never drawn). Red: reading the colour on a back-buffer camera.
+            var backBuffer = new ColourStub { Throws = true };
+            Assert.That(RoomUnderFloor.TargetSize(true, backBuffer, new Vector2Int(1280, 720)),
+                Is.EqualTo(new Vector2Int(1280, 720)), "a back-buffer camera is sized from its own target");
+            var offscreen = new ColourStub { Size = new Vector2Int(1920, 1080) };
+            Assert.That(RoomUnderFloor.TargetSize(false, offscreen, new Vector2Int(1280, 720)),
+                Is.EqualTo(new Vector2Int(1920, 1080)), "an intermediate target keeps its own (scaled) size");
+            Assert.That(RoomUnderFloor.TargetSize(true, backBuffer, Vector2Int.zero), Is.EqualTo(Vector2Int.one),
+                "never an empty texture");
+        }
+
         [Test]
         public void ARegisteredMeshDressesItsLayer()
         {

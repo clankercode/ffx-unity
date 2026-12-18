@@ -144,6 +144,9 @@ namespace FFXU.Modding
         public long Update = -1;
         public double GameTime, Speed = 1;
         public bool Paused, Battle, Movie, Menu, Control;
+        /// <summary>Lane B524 review: a scripted scene is on screen (the snapshot has messages): talk, a chest
+        /// dialogue or a cutscene beat. The field loop ends on it at once; it is not a lost-control flicker.</summary>
+        public bool Scripted;
         public readonly List<ModPartyMember> Party = new List<ModPartyMember>();
         public bool HasLeader;
         public float LeaderX, LeaderY, LeaderZ;

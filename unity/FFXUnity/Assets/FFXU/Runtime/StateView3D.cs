@@ -2195,9 +2195,12 @@ namespace FFXU.Runtime
                     _reserveHolderNodes.Add(a.Slot);
                     if (!_noHiddenParts)
                     {
-                        // lane B511: the reserve portrait's parts by the menus' one rule (its actor is always in the battle)
+                        // lane B511: the reserve portrait's parts by the menus' one rule (its actor is always in the battle),
+                        // lane B542: on the pose set of the idle it plays (a field idle the actor stood in takes the field's)
+                        _reserveClips.TryGetValue(a.Slot, out var rClip);
                         ulong rMask = UI.MenuFigure.PartsMask(_hidden.Mask(a.Slot), n.GameModel, n.Model,
-                            _reserveWeaponPlaced.Contains(a.Slot) && string.Equals(n.GameModel, "c007", StringComparison.OrdinalIgnoreCase));
+                            _reserveWeaponPlaced.Contains(a.Slot) && string.Equals(n.GameModel, "c007", StringComparison.OrdinalIgnoreCase),
+                            UI.MenuFigure.PoseOf(rClip));
                         n.HiddenApplied = _hidden.Apply(n.Instance!, rMask, n.HiddenApplied);
                     }
                     bool reserveStoneForce = n.StoneMeshSwaps != ClassicLibrary.MeshSwaps
