@@ -647,6 +647,17 @@ attribute difference); it costs the managed build again, so never measure with i
 between its Begin and End; the field self-test's `cost spans` line then shows them per frame after each span's
 times (`probe/smoke.build 0.225/0.283 0B`). Off by default, since it reads the counter twice a span.
 
+## Stills from a chosen camera (dev builds)
+
+`--selftest-view-shot=DIR` (lane B552, `Runtime/SelfTests/ViewShotSelfTest.cs`) takes one moment of a room from a
+chosen camera in both looks. With `--shot=FILE --hold-shot` it runs at the held update.
+`--view-pose=NAME,EX,EY,EZ,TX,TY,TZ[;NAME2,...]` gives free-camera poses (eye and look-at in scene coordinates)
+and `--view-fov=F` the free camera's vertical field of view (its own 60 degrees without it). Each pose writes
+`NAME-remastered.png` and, when the look can switch, `NAME-classic.png` into DIR. Without `--shot`,
+`--view-wait-camera=EX,EY,EZ,RADIUS` (and `--view-wait-seconds=N`, 90 without it) lets the game run until the game
+camera is within RADIUS of that point, holds the view there and takes `game-remastered.png` and
+`game-classic.png`. With neither it only logs the scene's cameras and takes no picture.
+
 ## Live look check
 
 F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
