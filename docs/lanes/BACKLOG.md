@@ -16,6 +16,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B555 cactuar-autosave: LANDED 891b202c9 (lane 215df8ae0)
+The autosave indicator shows an original chibi cactuar (drawn in code, Sprint look) in bika rooms and the chocobo
+everywhere else: same window, fade and 15 fps clock, sheet built once on a worker, no per-frame work, scales with the
+UI; the Look enum swaps the design in one line. Opus xhigh lane, Opus-medium review: land with follow-ups, 2 fixes
+(69f9ce0a2/5886c4ff0: the first desert show waited ~400 ms on the main thread for the pixel worker started at room
+entry; now it appears once ready, during the fade-in. ce4634228: a test measures the drawn limbs at 90 deg +-0.5 for all
+three looks, not just the pose numbers). EditMode 77/77; x-left Remastered devsave 82 PASS, cactuar at frame ~20 as in
+Classic. Batch 218. Owner check 499. Follow-ups: (a) share one CreateTexture with the chocobo painter (a copy today);
+(b) pin the art with a hash of the shipped sheet so a silent revert goes red; (c) optional: start the worker a room
+before the desert so it shows on the fade's first frames.
+
 ## B551 hd-tidus-shirt-back: LANDED f544b97cf (lane d089bff91)
 Every non-limb bone with at least 24 body vertices now gets a box collider for the C# cloth fallback (principal-axis
 fit, 2nd-98th percentile; per surface each face moves in so no bind-pose free slot starts inside; a box shrunk below a
