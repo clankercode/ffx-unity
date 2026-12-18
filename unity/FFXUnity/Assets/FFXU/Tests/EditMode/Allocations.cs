@@ -319,21 +319,24 @@ namespace FFXU.Tests
             other.Start();
             try
             {
-                long raw = 0, answered = 0;
-                const int windows = 50;
-                for (int i = 0; i < windows; i++)
+                long Wait()
                 {
-                    int window = i;
-                    answered += Allocations.LeastBytes(() =>
-                    {
-                        long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                        long target = Volatile.Read(ref made) + 500;
-                        while (Volatile.Read(ref made) < target) { }
-                        long bytes = FFXU.Runtime.Allocation.AllocCounter.Since(before);
-                        if (window == 0) raw = bytes;
-                        return bytes;
-                    });
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    long target = Volatile.Read(ref made) + 500;
+                    while (Volatile.Read(ref made) < target) { }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
                 }
+
+                long raw = 0;
+                // The first window after the other thread starts is no measurement (lane B543). In an editor where
+                // nothing has warmed this path (the test run on its own), the test's own first calls allocate on this
+                // thread inside it, and the judge is right to count them: run alone, the test failed on them, while
+                // the class's earlier tests warm the path when the class runs whole. So one call goes first whose
+                // answer is not counted; it still shows the editor's counter reading the other thread's allocations.
+                Allocations.LeastBytes(() => raw = Wait());
+                long answered = 0;
+                const int windows = 50;
+                for (int i = 0; i < windows; i++) answered += Allocations.LeastBytes(Wait);
                 Assert.That(raw, Is.GreaterThan(0), "the editor's counter does read the other thread's allocations inside a window");
                 Assert.That(answered, Is.EqualTo(0), windows + " windows beside a thread that allocates all the while");
             }
