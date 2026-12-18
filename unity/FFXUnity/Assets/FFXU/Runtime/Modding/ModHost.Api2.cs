@@ -133,7 +133,7 @@ namespace FFXU.Modding
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
-        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table", "flow" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
         private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
@@ -247,15 +247,49 @@ namespace FFXU.Modding
                     throw new ScriptRuntimeException("ffxu.ui.window: close_setting needs a [×]: a title and closable = true, on a window that is not bare");
                 closeSetting = closeSettingValue.String;
             }
+            // Lane B506 (API 50): a grip at the lower right corner resizes the window by drag; the size is remembered
+            // with the place. min_width/min_height/max_width gate the grip, max_height (API 28) stays the height's cap.
+            float minWidth = 0f, minHeight = 0f, maxWidth = 0f;
+            bool resizable = false;
+            if (m.Manifest.Api >= 50 && spec.Get("resizable").CastToBool())
+            {
+                if (bare || follow >= 0 || title.Length == 0)
+                    throw new ScriptRuntimeException("ffxu.ui.window: resizable needs a title, a window that is not bare and one that does not follow a battler");
+                minWidth = (float)Clamp(Number(spec, "min_width", 96), 16, 1600);
+                minHeight = (float)Clamp(Number(spec, "min_height", 64), 16, 1200);
+                maxWidth = (float)Clamp(Number(spec, "max_width", 1600), 0, 1600);
+                if (minWidth > maxWidth)
+                    throw new ScriptRuntimeException("ffxu.ui.window: min_width must not be over max_width");
+                if (maxHeight > 0f && minHeight > maxHeight) // max_height 0 (API 28) is "no cap", not a height of 0
+                    throw new ScriptRuntimeException("ffxu.ui.window: min_height must not be over max_height");
+                resizable = true;
+            }
+            // The mod's ask of the current size (like drag_x/drag_y): passed only when the mod wants one.
+            bool hasSizeAsked = false;
+            float sizeAskedW = 0f, sizeAskedH = 0f;
+            if (resizable)
+            {
+                var sw = spec.Get("size_w");
+                var sh = spec.Get("size_h");
+                if (sw.Type == DataType.Number && sh.Type == DataType.Number)
+                {
+                    hasSizeAsked = true;
+                    sizeAskedW = (float)Clamp(sw.Number, 0, 1600);
+                    sizeAskedH = (float)Clamp(sh.Number, 0, 1200);
+                }
+            }
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
                 || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable || w.MaxHeight != maxHeight
-                || w.Closable != closable)
+                || w.Closable != closable || w.Resizable != resizable
+                || (resizable && (w.MinWidth != minWidth || w.MinHeight != minHeight || w.MaxWidth != maxWidth)))
             {
                 bool bareChanged = w.Bare != bare || w.Style != style;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
                 w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Style = style; w.Title = title;
                 w.Collapsible = collapsible; w.Draggable = draggable; w.MaxHeight = maxHeight; w.Closable = closable;
+                w.Resizable = resizable;
+                if (resizable) { w.MinWidth = minWidth; w.MinHeight = minHeight; w.MaxWidth = maxWidth; }
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
@@ -294,12 +328,56 @@ namespace FFXU.Modding
                 w.DragY = dragAskedY;
                 w.LayoutDirty = true;
             }
-            if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }
-            else if (!w.CollapsedSeen || collapsed != w.CollapsedAsked)
+            // Lane B506 (API 50): the size, the same rules as the place: reopened where the player left it; a changed
+            // ask of the mod's wins over it.
+            if (!resizable)
+            {
+                if (w.HasSize) { w.HasSize = false; w.LayoutDirty = true; }
+                w.HasSizeAsked = false;
+            }
+            else if (added && remember && !hasSizeAsked && RememberedSize(m.Id, w.Id, out float rw, out float rh))
+            {
+                w.HasSize = true;
+                w.SizeW = rw;
+                w.SizeH = rh;
+                w.LayoutDirty = true;
+            }
+            else if (hasSizeAsked != w.HasSizeAsked || (hasSizeAsked && (Math.Abs(sizeAskedW - w.SizeAskedW) > 0.5f || Math.Abs(sizeAskedH - w.SizeAskedH) > 0.5f)))
+            {
+                w.HasSizeAsked = hasSizeAsked;
+                w.SizeAskedW = sizeAskedW;
+                w.SizeAskedH = sizeAskedH;
+                w.HasSize = hasSizeAsked;
+                w.SizeW = sizeAskedW;
+                w.SizeH = sizeAskedH;
+                w.LayoutDirty = true;
+            }
+            // Lane B538: a window that remembers comes back folded as the player left it (like its place and its size).
+            // The remembered fold keeps the ask it was made against: the same ask holds it (below, nothing changes); an
+            // ask of the mod's that changed wins, as it does for a place.
+            if (!collapsible)
+            {
+                if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; }
+                if (w.CollapsedSeen)
+                {
+                    // it was collapsible until now, so it unfolds here: a fold of its own no longer exists to come back
+                    if (w.Remember) ForgetFold(m.Id, w.Id);
+                    w.CollapsedSeen = false;
+                }
+            }
+            else if (added && remember && RememberedFold(m.Id, w.Id, out bool keptAsk, out bool keptFolded))
+            {
+                w.CollapsedSeen = true;
+                w.CollapsedAsked = keptAsk;
+                w.Collapsed = keptFolded;
+                w.LayoutDirty = true;
+            }
+            if (collapsible && (!w.CollapsedSeen || collapsed != w.CollapsedAsked))
             {
                 w.CollapsedSeen = true;
                 w.CollapsedAsked = collapsed;
                 if (w.Collapsed != collapsed) { w.Collapsed = collapsed; w.LayoutDirty = true; }
+                if (remember) RememberFold(m.Id, w.Id, collapsed, collapsed); // the mod's own ask is what a reopen compares with
             }
 
             var items = spec.Get("items");
@@ -317,7 +395,7 @@ namespace FFXU.Modding
                 ReadItem(m, w, item, it.Table, i + 1);
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List
                     || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards
-                    || item.Kind == ModItemKind.Table;
+                    || item.Kind == ModItemKind.Table || item.Kind == ModItemKind.Flow;
             }
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
             // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
@@ -342,6 +420,8 @@ namespace FFXU.Modding
             var kind = (ModItemKind)k;
             if (kind == ModItemKind.Table && m.Manifest.Api < 35)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
+            if (kind == ModItemKind.Flow && m.Manifest.Api < 48)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 48 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
@@ -405,6 +485,10 @@ namespace FFXU.Modding
                     break;
                 case ModItemKind.Table:
                     changed |= ReadTableItem(m, item, t, where);
+                    break;
+                case ModItemKind.Flow:
+                    changed |= ReadFlowItem(m, item, t, where);
+                    handler = item.Handler;
                     break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
@@ -538,6 +622,14 @@ namespace FFXU.Modding
                         break;
                     }
                     case ModItemKind.Table: changed = ReadTableRows(m, item, value, where, item.Columns.Count); break;
+                    case ModItemKind.Flow:
+                    {
+                        // API 48 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
+                        var holder = new Table(null);
+                        holder.Set(2, value);
+                        changed = ReadFlowItem(m, item, holder, where);
+                        break;
+                    }
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }
@@ -602,9 +694,11 @@ namespace FFXU.Modding
             if (count > 1) args[1] = b;
             if (count > 2) args[2] = c;
             int n = list.Count;
+            bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
             for (int h = 0; h < n && m.Running; h++)
                 if (list[h] is { } fn) Invoke(m, fn, args, EventBudgetMs, EventNames[index]);
-            if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                else emptied = true;
+            DropEmptied(m, list, emptied);
         }
 
         // ---- ffxu.keys.bind -----------------------------------------------------------------------------------------
@@ -624,7 +718,12 @@ namespace FFXU.Modding
             string refused = _services.BindKey(m.Id, m.Name, name, key, label);
             if (refused != null) return DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
             if (!m.Keys.Contains(name)) m.Keys.Add(name);
-            return DynValue.True;
+            // B464 review: and the key that was bound, by its Input System name (the name a window's on_key gets).
+            // The player's own key from settings.toml replaces the one asked for, so a mod with more than one
+            // choice for a key (the first is FFXU's) cannot know what it has unless the host says.
+            var bound = FFXU.Runtime.ModKeys.Parse(key);
+            return DynValue.NewTuple(DynValue.True,
+                DynValue.NewString(bound == UnityEngine.InputSystem.Key.None ? key : bound.ToString()));
         }
 
         // ---- ffxu.state, API 2 ----------------------------------------------------------------------------------------

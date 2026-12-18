@@ -12,6 +12,7 @@ using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Setup;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using NUnit.Framework;
@@ -236,8 +237,8 @@ namespace FFXU.Tests.EditMode
         [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
         public void TheStolenCardLeavesWholeHeldRowsAndStaysInsideThePanel(int width, int height)
         {
-            // lane B430's review, as lane B461 lays it out: the STOLEN card is one card of the spoils row, beside the
-            // held list, so the exchange's held list must still be whole rows that fit (lane B386)
+            // lane B430's review, as lane B461 lays it out; lane B536: the Stolen card is not part of the exchange,
+            // so in it the card hides (one rule, ExchangeCards) and the held list has the whole row to fit in
             using var host = new EditorPanelHost(width, height);
             BattleEndView.SuppressBackdrop = true;
             SpoilsModelStage.SuppressRender = true;
@@ -270,7 +271,9 @@ namespace FFXU.Tests.EditMode
 
                 string where = $"{width}x{height}";
                 var band = view.StolenElement;
-                Assert.That(band.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), $"{where}: the band shows");
+                // Lane B536: in the exchange the Stolen card is hidden with gil and items (it used to stand as a
+                // third column between the lists); its rows are still read, off-screen
+                Assert.That(band.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), $"{where}: the Stolen card hides in the exchange");
                 Assert.That(view.StolenRowsShown, Is.EqualTo(3), $"{where}: one row per steal");
                 Assert.That(view.StolenText, Is.EqualTo("0:0x2000 x3 | 1:0x2001 x1 | 2:1250 gil"));
 
@@ -291,15 +294,123 @@ namespace FFXU.Tests.EditMode
                     Assert.That(r.worldBound.yMax, Is.LessThanOrEqualTo(below.worldBound.yMin + 0.5f), $"{where}: above the less label");
                 }
                 Assert.That(below.worldBound.yMax, Is.LessThanOrEqualTo(heldCol.worldBound.yMax + 0.5f), $"{where}: labels inside the column");
-                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.SpoilsElement.worldBound.yMax + 0.5f), $"{where}: the stolen card is inside the spoils row");
-                Assert.That(band.worldBound.xMin, Is.GreaterThanOrEqualTo(heldCol.worldBound.xMax - 0.5f), $"{where}: beside the held list");
-                Assert.That(band.worldBound.xMax, Is.LessThanOrEqualTo(view.GearColumn.worldBound.xMin + 0.5f), $"{where}: before the equipment won");
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.SpoilsElement.worldBound.yMax + 0.5f), $"{where}: the hidden stolen card still lies inside the spoils row");
 
-                // and the card ends above the hint row, inside the panel
-                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), $"{where}: above the hint row");
-                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: inside the panel");
+                // and the exchange lists end above the hint row, inside the panel
+                Assert.That(heldCol.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), $"{where}: above the hint row");
+                Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: inside the panel");
                 Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: the hint row inside the panel");
                 Assert.That(view.HintElement.worldBound.height, Is.GreaterThan(20f), $"{where}: the hint row is not crushed");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [TestCase(1600, 900)]
+        [TestCase(2738, 1338)]
+        public void ExchangeHidesEveryCardThatIsNotPartOfTheExchange(int width, int height)
+        {
+            // Lane B536 (owner, build 236): in the exchange the gil and items go and the Stolen card stayed,
+            // a third column between the lists. One rule for every spoils card: only Equipment held and
+            // Equipment won show in the exchange; the others come back when the page leaves it.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1);
+                for (short c = 0; c < 3; c++) end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+                bv.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x2000, Count = 2 };
+                bv.StolenCount = 1;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[0x2000] = "Potion";
+                // the spoils page (not the exchange): the Stolen card shows, as before
+                end.State = 0x1a; end.GearFull = false;
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None),
+                    $"{width}x{height}: the spoils page shows the Stolen card");
+                Assert.That(view.SpoilsElement.worldBound.width, Is.GreaterThan(0f));
+
+                // into the exchange: every card that is not part of it hides, and the two exchange lists stay
+                end.State = 0x20; end.GearFull = true;
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+                foreach (var card in new[] { view.StolenElement, view.GilSectionElement, view.ItemsColumn })
+                    Assert.That(ExchangeCards.ShownInExchange(card), Is.False,
+                        $"{width}x{height}: {card.name} (classes: {string.Join(",", card.GetClasses())}) is not part of the exchange");
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None),
+                    $"{width}x{height}: the Stolen card hides in the exchange, like the gil and items (rect {view.StolenElement.worldBound})");
+                Assert.That(ExchangeCards.ShownInExchange(view.HeldColumnElement), Is.True, "Equipment held is part of the exchange");
+                Assert.That(ExchangeCards.ShownInExchange(view.GearColumn), Is.True, "Equipment won is part of the exchange");
+                Assert.That(view.HeldColumnElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None));
+                Assert.That(view.GearColumn.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None));
+                Assert.That(view.SpoilsFit, Is.True, $"{width}x{height}: the two exchange lists fit without the Stolen card");
+
+                // back out: the card comes back
+                end.State = 0x1a; end.GearFull = false;
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None),
+                    $"{width}x{height}: leaving the exchange brings the Stolen card back");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        // B536 review: the exchange badge/banner key on the game's exchange state, but the column swap keys on the
+        // held list existing. With no held rows read, the page must not sit in the normal spoils layout wearing the
+        // exchange's badge: the Stolen card hides with the other non-exchange cards either way.
+        [TestCase(1600, 900)]
+        [TestCase(2738, 1338)]
+        public void ExchangeStateWithNoHeldRowsStillHidesTheNonExchangeCards(int width, int height)
+        {
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 0, wonCount: 1);
+                for (short c = 0; c < 3; c++) end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+                bv.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x2000, Count = 2 };
+                bv.StolenCount = 1;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = null;
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[0x2000] = "Potion";
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+                Assert.That(view.ExchangeOpen, Is.True, $"{width}x{height}: the exchange state shows its badge");
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None),
+                    $"{width}x{height}: the Stolen card hides in the exchange even before the held list reads");
+                // normalCols never cross-faded either (no exchange columns to ride), so both its cards read at
+                // opacity 1: display is the same either way, opacity is what kept them visible on stage 08's still
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.GilSectionElement), Is.False,
+                    $"{width}x{height}: the gil card is not part of the exchange (one rule, ExchangeCards)");
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.ItemsColumn), Is.False,
+                    $"{width}x{height}: the items card is not part of the exchange (one rule, ExchangeCards)");
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.StolenElement), Is.False,
+                    $"{width}x{height}: the Stolen card is not part of the exchange (one rule, ExchangeCards)");
             }
             finally
             {
@@ -651,6 +762,8 @@ namespace FFXU.Tests.EditMode
                         for (int f = 0; f < 40; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
 
                         var band = view.StolenElement;
+                        // Lane B536: in the exchange the Stolen card is hidden like gil and items (it lists its
+                        // rows, it just asks for no height), so the band shows nothing here; its rows are still read
                         bool bandShown = band.resolvedStyle.display == DisplayStyle.Flex;
                         int bandRows = view.StolenRowsShown;
                         var heldColumn = view.HeldColumnElement.worldBound;
@@ -668,15 +781,12 @@ namespace FFXU.Tests.EditMode
                         Check(rows.Count == view.HeldNames.Count, $"{rows.Count} row(s) drawn for {view.HeldNames.Count} listed");
                         if (steals == 0) { Check(!bandShown, "no steal, no band"); continue; }
 
-                        // the band gives way to the held list before the list loses its rows
-                        Check(bandShown, "the band shows");
+                        // the band's rows are still read, and the card hides in the exchange; the held list
+                        // keeps the rows it had without the band, because the hidden card asks for no height
                         Check(bandRows >= 1 && bandRows <= steals, $"{bandRows} band row(s) for {steals} steal(s)");
-                        Check(withoutBand < 4 || view.HeldVisibleRows >= 2, $"only {view.HeldVisibleRows} held row(s) under the band, {withoutBand} without it");
-                        var spoilsRow = view.SpoilsElement.worldBound;
-                        Check(band.worldBound.yMax <= spoilsRow.yMax + 0.5f && band.worldBound.yMin >= spoilsRow.yMin - 0.5f,
-                            $"the stolen card {band.worldBound.yMin:0}-{band.worldBound.yMax:0} is inside the spoils row {spoilsRow.yMin:0}-{spoilsRow.yMax:0}");
-                        Check(band.worldBound.xMin >= view.HeldColumnElement.worldBound.xMax - 0.5f
-                            && band.worldBound.xMax <= view.GearColumn.worldBound.xMin + 0.5f, "the stolen card sits between the two lists");
+                        Check(!bandShown, "the stolen card hides in the exchange");
+                        Check(!ExchangeCards.ShownInExchange(band), "the stolen card is not part of the exchange");
+                        Check(view.HeldVisibleRows == withoutBand, $"the held list keeps {withoutBand} row(s) with or without a hidden stolen card");
                         Check(hint.height > 20f, $"the hint row is {hint.height:0} px");
                     }
                     finally
@@ -1577,7 +1687,10 @@ namespace FFXU.Tests.EditMode
                 for (short c = 0; c < 3; c++) end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
                 for (int f = 0; f < 30; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
                 Assert.That(view.StolenRowsShown, Is.EqualTo(1), "a battle's results list its steals");
-                Assert.That(view.StolenElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None));
+                // Lane B536: the exchange still stands here, so the Stolen card hides in it; it lists its row
+                // and asks for no height. (That it shows on the spoils page isExchangeHidesEveryCardThatIsNotPartOfTheExchange's job.)
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "hidden in the exchange, like gil and items");
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.StolenElement), Is.False);
                 Assert.That(view.ApSectionElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), "with its AP section");
                 Assert.That(view.TitleText, Is.EqualTo("Battle results"));
 

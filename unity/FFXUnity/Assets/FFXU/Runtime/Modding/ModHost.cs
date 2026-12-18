@@ -43,6 +43,8 @@ namespace FFXU.Modding
         ArenaRegionChanged,
         // API 46 (lane B516; 43-45 are other lanes')
         MagicUrn,
+        // API 51 (lane B524)
+        LoopChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -148,6 +150,7 @@ namespace FFXU.Modding
             "leader_changed",
             "arena_region_changed",
             "magic_urn",
+            "loop_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -177,6 +180,8 @@ namespace FFXU.Modding
         private const int FirstApi41Event = (int)ModEvent.ArenaRegionChanged;
         /// <summary>Lane B516: the first event of API 46 (magic_urn).</summary>
         private const int FirstApi46Event = (int)ModEvent.MagicUrn;
+        /// <summary>Lane B524: the first event of API 51 (loop_changed).</summary>
+        private const int FirstApi51Event = (int)ModEvent.LoopChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -298,6 +303,7 @@ end";
                 }
             }
             ids.Sort(StringComparer.Ordinal);
+            MigrateRegionWindow(ids);
             foreach (var id in ids) Load(id);
             Version++;
         }
@@ -403,6 +409,7 @@ end";
             catch (InterpreterException e) { return Fail(m, Message(e)); }
             Invoke(m, chunk, m.Args0, LoadBudgetMs, "loading");
             m.WarmCalls = WarmUpCalls; // the handlers' first calls, not the load, get the warm-up
+            DrainLoopEventAfterLoad(); // lane B524: a loop start/stop during this load fires its loop_changed now
             if (m.Running) _services.Log(id, $"loaded {m.Name} {m.Version} (mod API {m.Manifest.Api})", false);
             return m;
         }
@@ -629,6 +636,8 @@ end";
             if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
             // API 41 (lane B473): the arena list's monsters and the room's region, set into ffxu.state before it is wrapped
             if (m.Manifest.Api >= 41) Api41Tables(m);
+            // API 50 (lane B506): every list row's fiend name, set into ffxu.state.arena before it is wrapped
+            if (m.Manifest.Api >= 50) Api50Tables(m);
             // API 46 (lane B516): the Magic Urn battles' live pick and outcome (absent from older APIs)
             if (m.Manifest.Api >= 46)
             {
@@ -673,6 +682,10 @@ end";
             if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
             if (m.Manifest.Api >= 37) Api37(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
             if (m.Manifest.Api >= 38) Api38(m, ffxu); // lane B483 (walk-model-mod)
+            // API 48 (lane B464): the "flow" window item needs nothing registered here; it is gated where a
+            // window's items are read (ModHost.Api48.cs), as the table item (API 35) is.
+            if (m.Manifest.Api >= 49) Api49(m, ffxu); // lane B400 (completionist: 47 B518, 48 B464; 39-46 are other lanes')
+            if (m.Manifest.Api >= 51) Api51(m, ffxu); // lane B524 (auto-run-until: 50 is B506)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -876,6 +889,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi51Event && m.Manifest.Api < 51) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 51 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi46Event && m.Manifest.Api < 46) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 46 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi41Event && m.Manifest.Api < 41) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 41 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi38Event && m.Manifest.Api < 38) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 38 (mod.toml says api = {m.Manifest.Api})");
@@ -995,6 +1009,13 @@ end";
             return false;
         }
 
+        /// <summary>Whether one mod handles <paramref name="e"/> (the per-mod form of <see cref="Handles"/>).</summary>
+        public bool Handles(string modId, ModEvent e)
+        {
+            var m = Find(modId);
+            return m != null && m.Running && m.Handlers[(int)e] is { Count: > 0 };
+        }
+
         public void Fire(ModEvent e) => Fire(e, DynValue.Nil, DynValue.Nil, DynValue.Nil, 0);
         public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, DynValue.Nil, 1);
         public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), DynValue.Nil, 2);
@@ -1011,6 +1032,10 @@ end";
 
         private void Fire(ModEvent e, DynValue a, DynValue b, DynValue c, int count)
         {
+            // Lane B524: a loop transition owed from an earlier mod call (queued by ffxu.loop start/stop,
+            // which run inside a budgeted call) goes out first; DrainLoopEvent clears its own flag before
+            // re-entering here, so this cannot recurse.
+            if (e != ModEvent.LoopChanged) DrainLoopEvent();
             int index = (int)e;
             double budget = e == ModEvent.Frame ? FrameBudgetMs : EventBudgetMs;
             // Lane B478: the tail opens before any handler runs: a mod words the battle's last capture in battle_end,
@@ -1030,12 +1055,27 @@ end";
                 if (modCount > 1) args[1] = b;
                 if (modCount > 2) args[2] = c;
                 int n = list.Count; // handlers added during the dispatch run from the next one
+                bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, args, budget, what);
-                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                    else emptied = true;
+                DropEmptied(m, list, emptied);
             }
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
             EventFired?.Invoke(e);
+        }
+
+        /// <summary>
+        /// Drops the slots <c>ffxu.off</c> emptied in this event's handler list. A handler that removes itself does so
+        /// behind the dispatch loop (the mod's <c>HandlersDirty</c> flag says so). A handler of another event that
+        /// removes one of this event's handlers leaves a null the loop steps over: that is what
+        /// <paramref name="emptied"/> counts. (B522 review: the flag is the mod's, not the list's. The other event's
+        /// dispatch reset it while the null stayed, so the host went on answering <see cref="Handles"/> with true and
+        /// pushing the state to the mod on every update, with no handler to call.)
+        /// </summary>
+        private static void DropEmptied(Mod m, List<DynValue> list, bool emptied)
+        {
+            if (emptied || m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
@@ -1121,7 +1161,10 @@ end";
             StopApi35(m); // lane B422
             StopApi37(m); // lane B436
             StopApi38(m); // lane B483
+            StopApi49(m); // lane B400 (completionist)
             StopApi41(m); // lane B473
+            StopApi50(m); // lane B506
+            StopApi51(m); // lane B524
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1217,6 +1260,7 @@ end";
             if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 31) PushState31(m, all);
             if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
+            if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }

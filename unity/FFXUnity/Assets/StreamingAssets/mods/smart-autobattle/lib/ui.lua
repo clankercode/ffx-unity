@@ -2,6 +2,7 @@
 local M = {}
 
 local RULE_PRESETS = {
+    { id = "auto_revive", character = "any", when = "ally_ko", action = "auto_revive", target = "ko", label = "Auto-revive (Phoenix Down first)" },
   { id = "chest_steal",   character = "any",   when = "chest_stealable",                     action = "steal_chest", target = "chest",          label = "Chest: Steal" },
   { id = "chest_swap",    character = "any",   when = "chest_needs_thief",                   action = "swap:thief",  target = "default",        label = "Chest: Swap thief" },
   { id = "chest_protect", character = "any",   when = "chest_last_fiend",                    action = "defend",      target = "default",        label = "Chest: Protect last" },
@@ -12,12 +13,6 @@ local RULE_PRESETS = {
   { id = "heal_potion",   character = "any",   when = "ally_hp_below:35 + cmd_available:Potion", action = "cmd:Potion", target = "ally_lowest_hp", label = "Heal: Potion <35%" },
   { id = "heal_cure",     character = "yuna",  when = "ally_hp_below:45 + cmd_available:Cure",   action = "cmd:Cure",   target = "ally_lowest_hp", label = "Yuna: Cure <45%" },
 }
-
-local function format_rule_row(r)
-  local tag = r.enabled and "[ON] " or "[OFF] "
-  local who = (r.character == "any" or r.character == "") and "Any" or (r.character:sub(1, 1):upper() .. r.character:sub(2))
-  return tag .. who .. ": " .. r.action .. " (" .. r.id .. ")"
-end
 
 function M.new(app)
   return setmetatable({
@@ -44,6 +39,19 @@ local function skipped_suffix(app)
   return "   [skipped: " .. s .. "]"
 end
 
+-- " [T]" for the key bound to <name> (Settings › Controls lists the mod's keys), or nothing when none is: a
+-- key that was refused is not the mod's to name.
+function M.key_hint(app, name)
+  local key = app.keys and app.keys[name]
+  return key and (" [" .. key .. "]") or ""
+end
+
+-- The same for a sentence's end: " (key: T).", or a full stop alone.
+local function key_note(app, name)
+  local key = app.keys and app.keys[name]
+  return key and (" (key: " .. key .. ").") or "."
+end
+
 function M.refresh_window(self, force)
   local app = self.app
   local show = ffxu.state.battle and ffxu.state.auto_battle and app.override_enabled
@@ -52,13 +60,10 @@ function M.refresh_window(self, force)
     return
   end
 
-  local rule_rows = {}
-  local enabled_count = 0
-  for i = 1, #app.rules do
-    local r = app.rules[i]
-    if r.enabled then enabled_count = enabled_count + 1 end
-    rule_rows[i] = format_rule_row(r)
-  end
+  -- the rule rows are the app's (Rules.panel_row), built by app:redraw from the rules as they are now
+  if not app:ensure("rows") then return end
+  local rule_rows = app.panel_rows
+  local enabled_count = app.rules_enabled
 
   local state_text = app.paused and "Paused (Step ready)" or (enabled_count == 0 and "Running (Vanilla fallback)" or "Running")
   local state_color = app.paused and "gold" or "good"
@@ -68,7 +73,7 @@ function M.refresh_window(self, force)
 
   local sig = table.concat({
     title, state_text, last_text, next_text,
-    tostring(app.paused), tostring(app.store.folded or false),
+    tostring(app.paused), tostring(app.auto_revive), tostring(app.store.folded or false),
     tostring(app.store.drag_x or 0), tostring(app.store.drag_y or 0),
     table.concat(rule_rows, "|"),
   }, "\n")
@@ -79,12 +84,17 @@ function M.refresh_window(self, force)
     { "row", "State", state_text, id = "state", color = state_color, bold = true },
     { "row", "Last", last_text, id = "last" },
     { "row", "Next", next_text .. skipped_suffix(app), id = "next", color = "accent" },
-    { "button", app.paused and "Resume [P]" or "Pause [P]", color = app.paused and "good" or "gold",
-      on_click = function() app:toggle_pause() end },
-    { "button", "Step 1 Turn [O]", color = "accent",
+    { "button", (app.paused and "Resume" or "Pause") .. M.key_hint(app, "pause"), id = "pause",
+      color = app.paused and "good" or "gold", on_click = function() app:toggle_pause() end },
+    { "button", "Step 1 Turn" .. M.key_hint(app, "step"), id = "step", color = "accent",
       on_click = function() app:step_once() end },
+    { "button", (app.auto_revive and "Auto-revive: on" or "Auto-revive: off"), id = "auto_revive",
+      color = app.auto_revive and "good" or "muted",
+      on_click = function() app:set_auto_revive(not app.auto_revive) end },
     { "button", "Profile: " .. (app.profile_name or "default") .. " ▸",
       on_click = function() app:cycle_profile() end },
+    { "button", "Editor: Profiles, Rules & Flow", id = "editor", color = "good",
+      on_click = function() if app.editor then app.editor:open_manager() end end },
     { "text", "Quick rules (click or 1-9 to toggle):", size = 13, color = "muted" },
   }
 
@@ -119,9 +129,10 @@ function M.refresh_window(self, force)
       app.store.has_drag = true
     end,
     on_key = function(key)
-      if key == "Space" or key == "P" then
+      local bound = app.keys or {}
+      if key == "Space" or (bound.pause and key == bound.pause) then
         app:toggle_pause()
-      elseif key == "O" or key == "Enter" then
+      elseif key == "Enter" or (bound.step and key == bound.step) then
         app:step_once()
       else
         local d = key:match("^Digit([1-9])$") or key:match("^([1-9])$")
@@ -139,8 +150,14 @@ function M.refresh_window(self, force)
   self.window_open = true
 end
 
--- Rebuild Esc › Mods › Smarter Autobattle (controls, profiles, rule editor, battle stats, suggestions).
+-- Esc › Mods › Smarter Autobattle is rebuilt by the app's redraw task (app:redraw "menu"), a frame or so
+-- after the change that asked for it, not in the click.
 function M.refresh_menu(self)
+  self.app:redraw("menu")
+end
+
+-- Builds Esc › Mods › Smarter Autobattle (controls, profiles, rule editor, battle stats, suggestions).
+function M.build_menu(self)
   local app = self.app
   for i = 1, #self.menu_ids do
     ffxu.menu.remove(self.menu_ids[i])
@@ -152,8 +169,11 @@ function M.refresh_menu(self)
   ffxu.menu.section("sab-controls", "Controls", { collapsed = false, description = "Pause/step, window position, and quick resets (works with keys, mouse, and gamepad)." })
   track("sab-controls")
   ffxu.menu.row("sab-ctrl-run", "Execution", {
-    { id = "pause", label = app.paused and "Resume" or "Pause", fn = function() app:toggle_pause() end, description = "Hold or resume the next auto-battle pick." },
-    { id = "step", label = "Step 1 Turn", fn = function() app:step_once() end, description = "Run a single turn while paused." },
+    { id = "pause", label = app.paused and "Resume" or "Pause", fn = function() app:toggle_pause() end, description = "Hold or resume the next auto-battle pick" .. key_note(app, "pause") },
+    { id = "step", label = "Step 1 Turn", fn = function() app:step_once() end, description = "Run a single turn while paused" .. key_note(app, "step") },
+    { id = "auto_revive", label = app.auto_revive and "Auto-revive: on" or "Auto-revive: off",
+      fn = function() app:set_auto_revive(not app.auto_revive) end,
+      description = "Revive a KO'd ally first (Phoenix Down, then 1-MP Life); default on" },
     { id = "reset-pos", label = "Reset Window Pos", fn = function() app:reset_position() end, description = "Return the draggable window to top-right." },
   }, { section = "sab-controls" })
   track("sab-ctrl-run")
@@ -186,6 +206,12 @@ function M.refresh_menu(self)
   }
   ffxu.menu.row("sab-prof-pick", "Active Profile", prof_btns, { section = "sab-profiles" })
   track("sab-prof-pick")
+  ffxu.menu.row("sab-prof-editor", "Editor", {
+    { id = "manager", label = "Profile Manager", fn = function() if app.editor then app.editor:open_manager() end end, description = "Create, copy, rename, delete, export and import profiles (Import lists the .txt files in the mod's export folder)." },
+    { id = "rules", label = "Rule Editor", fn = function() if app.editor then app.editor:open_editor(app.profile_name) end end, description = "Change a rule's character, condition, action, target and order." },
+    { id = "chart", label = "Rule Flow Chart", fn = function() if app.editor then app.editor:open_flow(app.profile_name) end end, description = "The rules as a flowchart; a turn's route lights up." },
+  }, { section = "sab-profiles" })
+  track("sab-prof-editor")
 
   -- 3. Active Rules (editable in-game with keyboard/gamepad/mouse)
   ffxu.menu.section("sab-rules", "Rules (" .. #app.rules .. ")", { collapsed = false, description = "First matching rule wins; unmatched turns fall back to plain game auto-battle." })
@@ -195,7 +221,7 @@ function M.refresh_menu(self)
     local r = app.rules[i]
     local idx = i
     local row_id = "sab-rule-" .. i
-    ffxu.menu.row(row_id, string.format("%d. %s (%s)", i, r.id, r.character), {
+    ffxu.menu.row(row_id, i .. ". " .. r.id .. " (" .. r.character .. ")", {
       { id = "tog", label = r.enabled and "ON" or "OFF", fn = function() app:toggle_rule(idx) end, description = r.when .. " -> " .. r.action .. " [" .. r.target .. "]" },
       { id = "up", label = "Up", fn = function() app:move_rule(idx, -1) end, description = "Move rule higher priority." },
       { id = "dn", label = "Down", fn = function() app:move_rule(idx, 1) end, description = "Move rule lower priority." },

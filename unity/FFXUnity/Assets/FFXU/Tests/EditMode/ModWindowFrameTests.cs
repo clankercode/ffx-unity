@@ -25,6 +25,26 @@ namespace FFXU.Tests
             Assert.That(root.ClassListContains("ui-panel"), Is.True);
         }
 
+        // B464 sent back: stacked mod windows were see-through. Every framed style, in both looks, must be
+        // opaque, or the text of the window behind reads through the one in front. Bare windows have no frame
+        // and stay clear.
+        [Test]
+        public void FramedWindowsAreOpaqueInBothLooks()
+        {
+            foreach (bool classic in new[] { false, true })
+            foreach (var style in new[] { ModWindowStyle.Default, ModWindowStyle.Blitz })
+            {
+                var root = new VisualElement();
+                ModWindowFrame.Apply(root, bare: false, 0f, style, classic);
+                Assert.That(root.style.backgroundColor.value.a, Is.EqualTo(1f),
+                    $"{style}, classic={classic}: a framed window must not let the window behind show through");
+            }
+
+            var bare = new VisualElement();
+            ModWindowFrame.Apply(bare, bare: true, 0f);
+            Assert.That(bare.style.backgroundColor.value.a, Is.EqualTo(0f), "a bare window has no frame to make opaque");
+        }
+
         [Test]
         public void BareWindowCentresItsContentsAndSwitchingBackToPaddedUnsetsIt()
         {

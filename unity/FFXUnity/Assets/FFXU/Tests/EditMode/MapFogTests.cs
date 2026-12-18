@@ -2,12 +2,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
@@ -727,6 +729,496 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        // ---- Lane B501 (map-fog-walls): the fog volume's side walls ----
+
+        private static void RevealCell(byte[] bitmap, int cx, int cz)
+        {
+            int bit = cz * MapFog.GridSize + cx;
+            bitmap[bit >> 3] |= (byte)(1 << (bit & 7));
+        }
+
+        private static bool SamePoint(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < 1e-4f;
+
+        private static int CountWallsOnEdge(List<MapFog.FogWall> walls, float x1, float z1, float x2, float z2)
+        {
+            // One cell edge: a wall counts when its bottom endpoints are this edge's two corners (either order).
+            // Matching whole corners, not a line, is what keeps the perpendicular edge's wall out (a line through
+            // the edge's corner would count both).
+            int n = 0;
+            foreach (var w in walls)
+            {
+                bool ab = SamePoint(w.BottomA, new Vector3(x1, w.BottomA.y, z1)) && SamePoint(w.BottomB, new Vector3(x2, w.BottomB.y, z2));
+                bool ba = SamePoint(w.BottomA, new Vector3(x2, w.BottomA.y, z2)) && SamePoint(w.BottomB, new Vector3(x1, w.BottomB.y, z1));
+                if (ab || ba) n++;
+            }
+            return n;
+        }
+
+        [Test]
+        public void VolumeWallsSingleRevealedCellGetsFourWallsDownToRoomBottom()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            var walls = new List<MapFog.FogWall>();
+            int n = MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, -332f, 39.2f, walls);
+            Assert.That(n, Is.EqualTo(4));
+            // the cell spans x 120..160, z -240..-200; each of its four edges gets one wall
+            Assert.That(CountWallsOnEdge(walls, 120f, -240f, 120f, -200f), Is.EqualTo(1), "west edge");
+            Assert.That(CountWallsOnEdge(walls, 160f, -240f, 160f, -200f), Is.EqualTo(1), "east edge");
+            Assert.That(CountWallsOnEdge(walls, 120f, -240f, 160f, -240f), Is.EqualTo(1), "south edge");
+            Assert.That(CountWallsOnEdge(walls, 120f, -200f, 160f, -200f), Is.EqualTo(1), "north edge");
+            // walls reach the room's bottom and its top
+            foreach (var w in walls)
+            {
+                Assert.That(w.BottomA.y, Is.EqualTo(-332f).Within(1e-3f), "bottom vertex y");
+                Assert.That(w.TopA.y, Is.EqualTo(39.2f).Within(1e-3f), "top vertex y");
+            }
+        }
+
+        [Test]
+        public void VolumeWallsAdjacentRevealedCellsShareNoWallBetweenThem()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            RevealCell(bmp, 4, 5);
+            var walls = new List<MapFog.FogWall>();
+            int n = MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, -40f, 0f, walls);
+            // 2 cells x 4 edges - 1 shared edge = 6
+            Assert.That(n, Is.EqualTo(6));
+            Assert.That(CountWallsOnEdge(walls, 160f, -240f, 160f, -200f), Is.EqualTo(0), "shared inside edge must have no wall");
+            Assert.That(CountWallsOnEdge(walls, 120f, -240f, 120f, -200f), Is.EqualTo(1));
+            Assert.That(CountWallsOnEdge(walls, 200f, -240f, 200f, -200f), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void VolumeWallsAllUnrevealedAndAllRevealedOnlyPerimeter()
+        {
+            var none = new byte[MapFog.BitmapBytes];
+            var walls = new List<MapFog.FogWall>();
+            Assert.That(MapFog.BuildVolumeWalls(none, 0f, 0f, 40f, -40f, 0f, walls), Is.EqualTo(0),
+                "nothing revealed -> nothing to wall off; the top quad covers the room");
+
+            var all = new byte[MapFog.BitmapBytes];
+            for (int i = 0; i < MapFog.BitmapBytes; i++) all[i] = 0xff;
+            int n = MapFog.BuildVolumeWalls(all, 0f, 0f, 40f, -40f, 0f, walls);
+            Assert.That(n, Is.EqualTo(64 * 4), "the grid border counts as unrevealed outside");
+        }
+
+        [Test]
+        public void VolumeWallsCornerCellNormalsPointFromUnrevealedTowardRevealed()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 0, 0);
+            var walls = new List<MapFog.FogWall>();
+            MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, -40f, 0f, walls);
+            Assert.That(walls.Count, Is.EqualTo(4));
+            var normals = new List<Vector3>();
+            foreach (var w in walls) normals.Add(w.Normal);
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(1, 0, 0)), "east neighbour revealed -> east normal");
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(0, 0, 1)), "north neighbour revealed -> north normal");
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(-1, 0, 0)), "west grid border unrevealed -> west normal");
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(0, 0, -1)), "south grid border unrevealed -> south normal");
+        }
+
+        [Test]
+        public void VolumeWallsGuardsAndVolumeRange()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 1, 1);
+            var walls = new List<MapFog.FogWall>();
+            Assert.That(MapFog.BuildVolumeWalls(null, 0f, 0f, 40f, -40f, 0f, walls), Is.EqualTo(0));
+            Assert.That(MapFog.BuildVolumeWalls(bmp, 0f, 0f, 0f, -40f, 0f, walls), Is.EqualTo(0), "zero cell size");
+            Assert.That(MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, 0f, 0f, walls), Is.EqualTo(0), "empty height range");
+
+            var walk = new Bounds(new Vector3(10f, -20f, -30f), new Vector3(100f, 90f, 110f));
+            var shell = new Bounds(new Vector3(5f, 0f, -5f), new Vector3(200f, 30f, 220f));
+            Assert.That(MapFog.VolumeRange(walk, shell, out float bottom, out float top), Is.True);
+            Assert.That(bottom, Is.EqualTo(-65f).Within(1e-3f));
+            Assert.That(top, Is.EqualTo(25f).Within(1e-3f));
+
+            Assert.That(MapFog.VolumeRange(null, shell, out bottom, out top), Is.True);
+            Assert.That(bottom, Is.EqualTo(-15f).Within(1e-3f));
+            Assert.That(top, Is.EqualTo(15f).Within(1e-3f));
+
+            Assert.That(MapFog.VolumeRange(null, null, out _, out _), Is.False, "no bounds at all");
+        }
+
+        [Test]
+        public void FarClassWaterDrawsButDoesNotStretchShellOrFogRange()
+        {
+            // Lane B501: a far-class (DobjKind == 1) renderer that still maps a water material must keep drawing
+            // into the room's room pass, but neither stretch RoomShell nor the fog volume's height range —
+            // both follow the walk bounds and the non-far-class shell only. That is safe: an unrevealed
+            // fragment past the volume self-discards (fogVis < .01), so far-class geometry hides without the
+            // volume reaching it; the volume's vertical extent only governs where fog draws over revealed area.
+            var waterShader = Shader.Find("FFXU/Classic/Water") ?? throw new InvalidOperationException("FFXU/Classic/Water shader missing");
+            var seaMat = new Material(waterShader);
+            var seaGo = new GameObject("map-fog far sea");
+            var seaMesh = new Mesh();
+            seaMesh.SetVertices(new[] { new Vector3(-8000f, 5000f, -8000f), new Vector3(8000f, 5000f, 0f), new Vector3(0f, 5000f, 8000f) });
+            seaMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            seaMesh.RecalculateBounds();
+            try
+            {
+                Assert.That(MapSurfaces.IsWater(seaMat), Is.True);
+                seaGo.AddComponent<MeshFilter>().sharedMesh = seaMesh;
+                var seaRenderer = seaGo.AddComponent<MeshRenderer>();
+                seaRenderer.sharedMaterial = seaMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { seaRenderer }, new long?[] { 1 });
+                Assert.That(renderer.RoomParts, Is.EqualTo(1), "far-class water still maps a material and draws");
+                Assert.That(renderer.RoomShell is not { } shell || shell.size.x < 100f,
+                    "far-class bounds must not stretch RoomShell (it may be absent with only far-class parts)");
+
+                var before = new byte[MapFog.BitmapBytes];
+                RevealDiamond(before, 10, 10);
+                renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 10.0);
+                var range = renderer.FogRangeForChecks;
+                Assert.That(range.Top, Is.LessThan(100f),
+                    "the fog range follows walk/shell only; the far-class part hides by self-discard, not volume reach");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(seaGo);
+                UnityEngine.Object.DestroyImmediate(seaMesh);
+                UnityEngine.Object.DestroyImmediate(seaMat);
+            }
+        }
+
+        [Test]
+        public void FogCensusLeaksOnlyUnrevealedGeometryThePlayerCanSee()
+        {
+            // Lane B501 (sins04, 2 px at remastered pitch 88): the strict census counted a pixel as a leak when
+            // neither the mist nor nearer revealed geometry covered it — but the normal render showed nothing at
+            // all there (the unrevealed fragment self-discards at fogVis < .01, and the mist's grown footprint
+            // ends ~9 units short). The map's dark background showing is not unrevealed geometry: the census may
+            // only leak when the unrevealed fragment itself still drew at its own depth (faded but uncovered).
+            float tol(float d) => Mathf.Max(.5f, d * .003f);
+            float d0 = 2704f;
+            Assert.That(MapSelfTest.CensusLeaks(0.51f, d0 + .4f, d0), Is.True, "the unrevealed fragment drew at over half strength at its own depth, uncovered: a leak");
+            Assert.That(MapSelfTest.CensusLeaks(0.6f, d0 + 1f, d0), Is.True, "unrevealed geometry at over half strength at its own depth, no mist: a leak");
+            Assert.That(MapSelfTest.CensusLeaks(-1f, d0 - 200f, d0), Is.False, "the mist volume is nearest: hidden");
+            Assert.That(MapSelfTest.CensusLeaks(0.3f, d0 - tol(d0) - 1f, d0), Is.False, "revealed geometry is nearer: hidden");
+            Assert.That(MapSelfTest.CensusLeaks(0f, 99999f, d0), Is.False, "nothing drew (the map's background shows): not a leak");
+        }
+
+        [Test]
+        public void FogCensusRevealEdgeBlendIsNotALeak()
+        {
+            // Lane B501 (sins04, the same 2 px at remastered pitch 88, fogA 0.471/0.487): the strict census
+            // counted a pixel as a leak when the unrevealed fragment drew at its own depth — but the drawn
+            // alpha was below half strength. The census marks a fragment magenta when fogVis < .5, and the
+            // normal look legitimately draws exactly that fragment at fogVis (0.01..0.5) — the reveal's soft
+            // edge, the same blend every fogged room shows at its boundary. The aux alpha IS the pixel's
+            // surface visibility ((1-fade) * fogVis, the colour is lerp(fogBack, col, fogVis) faded by the
+            // same fade), so a drawn alpha below .5 is the census's own magenta band, not hidden geometry.
+            float d0 = 2704f;
+            Assert.That(MapSelfTest.CensusLeaks(0.471f, d0, d0), Is.False, "the reveal's soft edge drew at 47% strength: the census's own magenta band, not a leak");
+            Assert.That(MapSelfTest.CensusLeaks(0.487f, d0, d0), Is.False, "the reveal's soft edge drew at 49% strength: the census's own magenta band, not a leak");
+        }
+
+        [Test]
+        public void FogCensusRevealedFragmentsMustShowAtHalfStrength()
+        {
+            // Lane B501 round 2 (omeg00/omeg01, all tall-shell rooms): the leak-only census could not see that
+            // the fog volume's wall faces had painted OVER the revealed corridor — leaks stayed 0 while the
+            // corridor vanished. The opposite direction: a baseline fragment that is revealed (non-magenta,
+            // finite aux depth) must not be covered by the FOG at more than half strength. The aux w is the
+            // winning fragment's presence: the map surface writes its own visibility (≥ 0), the fog volume
+            // writes NEGATIVE mist strength (top -(1-fogVis)·.85, walls -1). Hidden ⇔ w < -.5 — so nearer
+            // room geometry over the corridor (a trench wall at an oblique pose, w ≥ 0) is legitimate depth,
+            // and the reveal's thin mist (≤ half strength) is the old veil's soft edge, not a burial. The
+            // first encoding (fog w = -1 unconditionally) failed this census itself: the top's sub-half-strength
+            // mist over revealed ground read as a burial on ~15-24k pixels per pose.
+            Assert.That(MapSelfTest.CensusShows(1f), Is.True, "the revealed fragment itself won: shown");
+            Assert.That(MapSelfTest.CensusShows(.5f), Is.True, "the map surface's half visibility: shown");
+            Assert.That(MapSelfTest.CensusShows(0f), Is.True, "nearer room geometry over the corridor is depth, not fog");
+            Assert.That(MapSelfTest.CensusShows(-.5f), Is.True, "mist at exactly half strength: the soft edge, shown");
+            Assert.That(MapSelfTest.CensusShows(-.51f), Is.False, "mist beyond half strength covers the corridor");
+            Assert.That(MapSelfTest.CensusShows(-1f), Is.False, "an opaque fog wall is nearest: the corridor is buried");
+        }
+
+        [Test]
+        public void FogCensusBurialNeedsRevealedGroundUnderThePixel()
+        {
+            // Lane B501 round 2 (omeg00/omeg01 masks + frame, per the lead's picture-over-count rule): after
+            // the strength encoding, rem@24 still counted 100% of revealed pixels hidden while the FRAME
+            // showed the corridor drawn with cloudy fog — the counted pixels were revealed trench-wall faces
+            // that a fog wall legitimately stands in front of (the wall's own ground xz is unrevealed). The
+            // census now unprojects each hidden pixel to its own ground and only counts a burial when that
+            // ground is revealed; CensusBuried is the verdict per pixel.
+            Assert.That(MapSelfTest.CensusBuried(-1f, 1f), Is.True, "an opaque fog wall over revealed ground: the corridor is buried");
+            Assert.That(MapSelfTest.CensusBuried(-.9f, .51f), Is.True, "fog beyond half strength over revealed ground: buried");
+            Assert.That(MapSelfTest.CensusBuried(-1f, .5f), Is.False, "fog over ground at exactly half reveal: the fog's own edge, legitimate");
+            Assert.That(MapSelfTest.CensusBuried(-1f, 0f), Is.False, "a fog wall over unrevealed ground hiding the geometry behind it: the fog doing its job");
+            Assert.That(MapSelfTest.CensusBuried(-.3f, 1f), Is.False, "thin mist over revealed ground: the reveal's own soft edge, shown");
+            Assert.That(MapSelfTest.CensusBuried(0f, 1f), Is.False, "nearer room geometry over revealed ground: depth, not fog");
+        }
+
+        [Test]
+        public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
+        {
+            // Lane B539: B501's box volume is off by default; switched on (for before/after pictures) it still builds
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            bool was = MapRenderer.DrawFogVolume;
+            MapRenderer.DrawFogVolume = true;
+            try
+            {
+                using var renderer = new MapRenderer();
+                Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true), Is.True);
+                Assert.That(renderer.FogVolumeWalls, Is.EqualTo(4), "one revealed cell -> 4 walls");
+                Assert.That(renderer.FogVolumeBottomY, Is.EqualTo(-40f).Within(1e-3f), "no walk/shell yet -> default bottom");
+                Assert.That(renderer.FogVolumeTopY, Is.EqualTo(0f).Within(1e-3f), "no walk/shell yet -> default top");
+
+                // revealing the neighbour grows the walls by exactly the two new edge walls
+                var more = (byte[])bmp;
+                RevealCell(more, 4, 5);
+                Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, more, true), Is.True);
+                Assert.That(renderer.FogVolumeWalls, Is.EqualTo(6));
+            }
+            finally { MapRenderer.DrawFogVolume = was; }
+        }
+
+        [Test]
+        public void FogVolumeIsOffAndNotBuiltByDefault()
+        {
+            // Lane B539 (owner, build 243 omeg00: "only looks okay from the top"): the box volume is gone from normal
+            // play. Off, SetFog builds no walls and a repeat call with the same bitmap is a no-op (no stale walls
+            // keep invalidating the room every poll).
+            Assert.That(MapRenderer.DrawFogVolume, Is.False, "the box volume is off in normal play");
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true, now: 1.0), Is.True);
+            Assert.That(renderer.FogVolumeWalls, Is.EqualTo(0), "no walls while the volume is off");
+            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, false, now: 1.0), Is.False,
+                "an unchanged bitmap is a no-op with the volume off");
+        }
+
+        [Test]
+        public void ShapePresenceKeepsUnexploredShapeFaintAndBelowHalf()
+        {
+            // Lane B539: unexplored geometry keeps its silhouette (ink presence > 0) but under half strength until
+            // the reveal's half-way point, so the census can tell a fogged shape from shown detail
+            Assert.That(MapFog.ShapePresence(0f), Is.EqualTo(.30f).Within(1e-5f));
+            Assert.That(MapFog.ShapePresence(1f), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(MapFog.ShapePresence(MapFog.WallClearVisibility), Is.LessThan(.5f));
+            Assert.That(MapFog.ShapePresence(-1f), Is.EqualTo(.30f).Within(1e-5f), "clamped");
+            for (float v = 0f; v < .5f; v += .05f)
+            {
+                Assert.That(MapFog.ShapePresence(v), Is.GreaterThan(.29f).And.LessThan(.5f), $"fogVis {v}");
+                // the census never counts an unexplored surface as a leak, with or without mist
+                Assert.That(MapSelfTest.CensusLeaks(MapFog.SurfacePresence(0f, v, 0f), 100f, 100f), Is.False, $"leak at fogVis {v}");
+                Assert.That(MapSelfTest.CensusShapeKept(MapFog.SurfacePresence(0f, v, 0f), 100f, 100f), Is.True, $"shape at fogVis {v}");
+                Assert.That(MapSelfTest.CensusShapeKept(MapFog.SurfacePresence(0f, v, 1f), 100f, 100f), Is.True, $"shape under full mist at fogVis {v}");
+            }
+            for (float v = 0f; v < 1f; v += .1f)
+                Assert.That(MapFog.ShapePresence(v + .1f), Is.GreaterThanOrEqualTo(MapFog.ShapePresence(v)), "monotonic");
+        }
+
+        [Test]
+        public void CensusShapeKeptNeedsTheFragmentItselfAtAFaintStrength()
+        {
+            // Lane B539: the census's third direction. B501's slab passed the leak test because something nearer
+            // (the volume) covered every unexplored pixel; the room's shape was gone. Shape kept = the census
+            // fragment itself drew at its own depth with faint ink (0 < w < .5).
+            float d0 = 2704f;
+            Assert.That(MapSelfTest.CensusShapeKept(.30f, d0, d0), Is.True, "faint relief at its own depth");
+            Assert.That(MapSelfTest.CensusShapeKept(.135f, d0 + 1f, d0), Is.True, "relief under thick mist");
+            Assert.That(MapSelfTest.CensusShapeKept(-1f, d0 - 200f, d0), Is.False, "a fog slab in front: shape lost");
+            Assert.That(MapSelfTest.CensusShapeKept(.6f, d0, d0), Is.False, "full strength: that is a leak, not a fogged shape");
+            Assert.That(MapSelfTest.CensusShapeKept(0f, 99999f, d0), Is.False, "nothing drew");
+            Assert.That(MapSelfTest.CensusShapeKept(.3f, d0 - 50f, d0), Is.False, "other geometry in front");
+        }
+
+        [Test]
+        public void CensusMarkedNeedsTheMagentaFragmentToOwnTheAux()
+        {
+            // Lane B539 (sins02 Classic@24, one pixel in every run before and after): a faint revealed layer over a
+            // census-marked fragment keeps the pixel magenta-ish but writes its own aux (w 1.0). That is revealed
+            // geometry at the layer's depth, not unrevealed geometry: never a census pixel, never a leak.
+            Assert.That(MapSelfTest.CensusMarked(255, 0, 255, 0f), Is.True, "the magenta fragment itself");
+            Assert.That(MapSelfTest.CensusMarked(240, 40, 230, 0f), Is.True, "magenta, lightly blended, still its aux");
+            Assert.That(MapSelfTest.CensusMarked(240, 40, 230, 1f), Is.False, "a revealed layer owns the aux");
+            Assert.That(MapSelfTest.CensusMarked(30, 60, 70, 0f), Is.False, "not magenta");
+        }
+
+        [Test]
+        public void GroundMistComesOnlyFromUnexploredGround()
+        {
+            // Lane B539: the mist is a layer MistHeight deep over the walkable floor. A revealed point seen across
+            // revealed ground carries none (nothing is ever drawn over explored space); unexplored surfaces carry at
+            // least the floor; a grazing view through unexplored ground gets thicker, never infinite
+            Assert.That(MapFog.Mist(0f, 0f, 1f, 1f), Is.EqualTo(0f), "explored, seen across explored ground");
+            Assert.That(MapFog.Mist(0f, 0f, .2f, 1f), Is.EqualTo(0f), "explored at a grazing angle");
+            Assert.That(MapFog.Mist(0f, 500f, 1f, 0f), Is.EqualTo(MapFog.MistFloor).Within(1e-5f), "tall unexplored wall: the floor");
+            float top = MapFog.Mist(1f, 0f, 1f, 0f), low = MapFog.Mist(1f, 0f, .2f, 0f), grazing = MapFog.Mist(1f, 0f, 0f, 0f);
+            Assert.That(low, Is.GreaterThan(top), "a low view crosses more mist");
+            Assert.That(grazing, Is.LessThanOrEqualTo(1f).And.GreaterThan(low - 1e-5f), "grazing is clamped by MistMinSine");
+            Assert.That(MapFog.Mist(1f, MapFog.MistHeight + 1f, 1f, .5f), Is.EqualTo(MapFog.MistFloor * .5f).Within(1e-5f),
+                "above the layer only the floor applies");
+            Assert.That(MapFog.Mist(.5f, 0f, 1f, 0f), Is.LessThan(top), "half-hidden ray, thinner mist");
+            // review: explored ground behind a full unexplored curtain keeps over half its presence (the census's
+            // hidden direction), at any angle
+            float curtain = MapFog.Mist(1f, 0f, 0f, 1f);
+            Assert.That(curtain, Is.LessThanOrEqualTo(MapFog.MistRevealedCap + 1e-5f), "mist over explored ground is capped");
+            Assert.That(MapFog.SurfacePresence(0f, 1f, curtain), Is.GreaterThan(.5f * MapFog.SurfacePresence(0f, 1f, 0f)),
+                "explored ground under the thickest curtain is never buried");
+        }
+
+        [Test]
+        public void CensusMistBuriedJudgesTheRevealedFragmentAgainstItsOwnMistFreePresence()
+        {
+            // Lane B539 review: the hidden direction must be able to fail now that nothing writes a negative w
+            Assert.That(MapSelfTest.CensusMistBuried(.40f, 100f, 1f, 100f), Is.True, "mist cut the explored fragment under half");
+            Assert.That(MapSelfTest.CensusMistBuried(.60f, 100f, 1f, 100f), Is.False, "over half: shown");
+            Assert.That(MapSelfTest.CensusMistBuried(.40f, 60f, 1f, 100f), Is.False, "a nearer fragment won: depth, not mist");
+            Assert.That(MapSelfTest.CensusMistBuried(0f, 100f, 0f, 100f), Is.False, "a fully faded fragment has nothing to bury");
+            Assert.That(MapSelfTest.CensusMistBuried(.04f, 100f, .1f, 100f), Is.True, "a faint fragment is judged against its own presence");
+        }
+
+        [Test]
+        public void MapJumpRetriesOnlyTemporaryRefusals()
+        {
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary(FFXU.Interop.FfxGame.MapJumpChecking), Is.True);
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary(FFXU.Interop.FfxGame.MapJumpPaused), Is.True);
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary(null), Is.False, "allowed: jump now");
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary("unknown map 0x999"), Is.False, "a real refusal fails at once");
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary("a screen fade is in progress"), Is.True, "the cost run's refusal");
+            // the paused text must match the native refusal word for word
+            var rs = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/game.rs"));
+            Assert.That(rs, Does.Contain($"\"{FFXU.Interop.FfxGame.MapJumpPaused}\""));
+            // every live-gate refusal (check_gate) waits; no target refusal (check_target) does
+            var mj = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/map_jump.rs"));
+            string Body(string fn)
+            {
+                int at = mj.IndexOf("pub fn " + fn + "(", System.StringComparison.Ordinal);
+                Assert.That(at, Is.GreaterThanOrEqualTo(0), $"map_jump.rs must have {fn}");
+                int end = mj.IndexOf("\n}\n", at, System.StringComparison.Ordinal);
+                return mj.Substring(at, end - at);
+            }
+            var gate = System.Text.RegularExpressions.Regex.Matches(Body("check_gate"), @"Err\(""([^""]+)""\)");
+            Assert.That(gate.Count, Is.GreaterThanOrEqualTo(8), "check_gate's refusals were not found");
+            foreach (System.Text.RegularExpressions.Match m in gate)
+                Assert.That(FFXU.Interop.FfxGame.MapJumpLiveRefusals, Does.Contain(m.Groups[1].Value), "a live-gate refusal the map self-test would not wait on");
+            Assert.That(FFXU.Interop.FfxGame.MapJumpLiveRefusals.Length, Is.EqualTo(gate.Count), "a listed refusal check_gate no longer makes");
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(Body("check_target"), @"""([^""{]+)"))
+                Assert.That(MapSelfTest.JumpRefusalIsTemporary(m.Groups[1].Value), Is.False, $"target refusal '{m.Groups[1].Value}' must fail at once");
+        }
+
+        [Test]
+        public void MistConstantsAreSharedWithTheShader()
+        {
+            // Lane B539: the C# twins pin the HLSL's numbers, so the census and tests judge the look the GPU draws
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            float Define(string name)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(hlsl, @"#define\s+" + name + @"\s+([0-9.]+)");
+                Assert.That(m.Success, Is.True, $"MapCommon.hlsl must #define {name}");
+                return float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            Assert.That(Define("MAP_FOG_MIST_HEIGHT"), Is.EqualTo(MapFog.MistHeight));
+            Assert.That(Define("MAP_FOG_MIST_DENSITY"), Is.EqualTo(MapFog.MistDensity));
+            Assert.That(Define("MAP_FOG_MIST_FLOOR"), Is.EqualTo(MapFog.MistFloor));
+            Assert.That(Define("MAP_FOG_MIST_REVEALED_CAP"), Is.EqualTo(MapFog.MistRevealedCap));
+            string code = System.Text.RegularExpressions.Regex.Replace(
+                System.Text.RegularExpressions.Regex.Replace(hlsl, @"//[^\n]*", ""), @"\s+", "");
+            Assert.That(code, Does.Contain("floatMapFogShapePresence(floatfogVis){returnlerp(.30,1,fogVis*fogVis);}"));
+            Assert.That(code, Does.Contain("max(abs(v.y),.14)"), "the shallowest sine is MistMinSine");
+        }
+
+        [Test]
+        public void MapSurfacesDrawUnexploredGeometryInsteadOfDiscardingIt()
+        {
+            // Lane B539: the room keeps its shape from every orbit angle, so the surface and slab shaders no longer
+            // discard unexplored fragments; they draw relief under mist with capped ink presence. The walk layer
+            // (grid, rim, gate) still shows only on explored ground.
+            string Code(string file)
+            {
+                var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources", file));
+                src = System.Text.RegularExpressions.Regex.Replace(src, @"//[^\n]*", "");
+                return System.Text.RegularExpressions.Regex.Replace(src, @"\s+", "");
+            }
+            foreach (var file in new[] { "MapSurface.shader", "MapSlab.shader" })
+            {
+                var code = Code(file);
+                Assert.That(code, Does.Not.Contain("if(fogVis<.01"), $"{file} must not discard unexplored fragments");
+                Assert.That(code, Does.Contain("MapFogRevealSoft(i.world.xz)"), $"{file} reads the rounded reveal");
+                Assert.That(code, Does.Contain("MapFogMist("), $"{file} draws the ground mist");
+                Assert.That(code, Does.Contain("MapFogShapePresence(fogVis)"), $"{file} caps unexplored ink presence");
+                Assert.That(code, Does.Contain("MapFogFrontier(i.world.xz,reveal)"), $"{file} lights the edge of explored ground");
+            }
+            // Classic's visibility is a step, so its frontier must come from its own bilinear mask, not from fogVis
+            var common = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            common = System.Text.RegularExpressions.Regex.Replace(common, @"\s+", "");
+            Assert.That(common, Does.Contain("floatMapFogFrontier(float2worldXZ,floatreveal)"));
+            Assert.That(common, Does.Contain("if(_MapFogStyle.x<.5){float2uv="), "Classic's frontier reads its own mask");
+            var walk = Code("MapWalk.shader");
+            Assert.That(walk, Does.Contain("if(fogVis<.01)discard;"), "the walk layer stays on explored ground only");
+            Assert.That(walk, Does.Contain("MapFogRevealSoft(i.world.xz)"), "the walk layer's edge matches the surfaces'");
+            Assert.That(walk, Does.Contain("MapFogMist(i.world,"), "the walk layer sits under the same mist");
+            foreach (var file in new[] { "MapSurface.shader", "MapSlab.shader" })
+                Assert.That(Code(file), Does.Contain("MapFogFrontierGround("), $"{file}: the frontier keeps to the ground");
+            Assert.That(Code("MapSurface.shader"), Does.Contain("MapFogMist(i.world,field.y,fogVis)*(1-fade)"),
+                "faded geometry takes its mist out with it");
+        }
+
+        [Test]
+        public void VolumeRimWallsOnlyOverUnrevealedBorderCellsOnExtendedSides()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 63, 31); // east grid border
+            RevealCell(bmp, 31, 63); // south grid border
+            var walls = new List<MapFog.FogWall>();
+            // the footprint extends past every side of the grid (origin 0,0, cell 40: x 0..2560, z -2560..0)
+            int n = MapFog.BuildVolumeRim(bmp, 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, -332f, 39.2f, walls);
+            Assert.That(n, Is.EqualTo(63 + 63 + 64 + 64), "one wall per unrevealed border cell per extended side");
+            Assert.That(CountWallsOnEdge(walls, -40f, -40f, -40f, 0f), Is.EqualTo(1), "west rim at x0, cell row 0");
+            Assert.That(CountWallsOnEdge(walls, -40f, -2520f, -40f, -2560f), Is.EqualTo(1), "west rim at x0, cell row 63");
+            Assert.That(CountWallsOnEdge(walls, 2600f, -1280f, 2600f, -1240f), Is.EqualTo(0), "east rim skips the revealed border cell (63, 31)");
+            Assert.That(CountWallsOnEdge(walls, 2600f, -1240f, 2600f, -1200f), Is.EqualTo(1), "east rim cell (63, 30)");
+            Assert.That(CountWallsOnEdge(walls, 1240f, -2600f, 1280f, -2600f), Is.EqualTo(0), "south rim skips the revealed border cell (31, 63)");
+            Assert.That(CountWallsOnEdge(walls, 1200f, -2600f, 1240f, -2600f), Is.EqualTo(1), "south rim cell (30, 63)");
+            Assert.That(CountWallsOnEdge(walls, 1200f, 40f, 1240f, 40f), Is.EqualTo(1), "north rim at z1");
+            // normals point outward (away from the grid)
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(-40f, w.BottomA.y, w.BottomA.z))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(-1, 0, 0)));
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(2600f, w.BottomA.y, w.BottomA.z))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(1, 0, 0)));
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(w.BottomA.x, w.BottomA.y, -2600f))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(0, 0, -1)));
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(w.BottomA.x, w.BottomA.y, 40f))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(0, 0, 1)));
+            foreach (var w in walls)
+            {
+                Assert.That(w.BottomA.y, Is.EqualTo(-332f).Within(1e-3f), "rim bottom y");
+                Assert.That(w.TopA.y, Is.EqualTo(39.2f).Within(1e-3f), "rim top y");
+            }
+        }
+
+        [Test]
+        public void VolumeRimNoWallsWhenFootprintInsideTheGrid()
+        {
+            var bmp = new byte[MapFog.BitmapBytes]; // nothing revealed at all
+            var walls = new List<MapFog.FogWall>();
+            // exactly the grid's own span: nothing extends past it, so no rim walls
+            Assert.That(MapFog.BuildVolumeRim(bmp, 0f, 0f, 40f, 0f, 2560f, -2560f, 0f, -40f, 0f, walls), Is.EqualTo(0));
+            Assert.That(walls, Is.Empty);
+        }
+
+        [Test]
+        public void VolumeRimGuards()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            var walls = new List<MapFog.FogWall>();
+            Assert.That(MapFog.BuildVolumeRim(null, 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, -40f, 0f, walls), Is.EqualTo(0), "null bitmap");
+            Assert.That(MapFog.BuildVolumeRim(new byte[8], 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, -40f, 0f, walls), Is.EqualTo(0), "short bitmap");
+            Assert.That(MapFog.BuildVolumeRim(bmp, 0f, 0f, 0f, -40f, 2600f, -2600f, 40f, -40f, 0f, walls), Is.EqualTo(0), "zero cell size");
+            Assert.That(MapFog.BuildVolumeRim(bmp, 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, 0f, 0f, walls), Is.EqualTo(0), "empty height range");
+        }
+
         private sealed class FakeMapServices : IModServices, IModMap
         {
             public readonly List<string> Logs = new();
@@ -802,6 +1294,257 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             {
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             }
+        }
+
+        [Test]
+        public void FogVolumeGroundNdcMatchesTheCensusPixelFormula()
+        {
+            // Lane B501 round 5: the volume derived its ground-point ndc from TransformWorldToHClip, but the
+            // offscreen pass sets the RAW projection as UNITY_MATRIX_VP while the rasterizer places pixels with
+            // the GPU projection — y-mirrored on render targets — so every wall sampled its MIRRORED pixel's
+            // ground and buried the revealed corridor at oblique poses (top-down hid the bug by symmetry).
+            // The shader must read its ndc from SV_POSITION and the shared _MapViewport, exactly the way
+            // MapSelfTest computes a census pixel's ndc; this render pins the two together, and it fails
+            // (y-mirrored) against the old TransformWorldToHClip ndc on this y-flip platform.
+            var shader = Shader.Find("Hidden/FFXU/Map/Fog") ?? throw new InvalidOperationException("Hidden/FFXU/Map/Fog shader missing");
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                Assert.Ignore("no graphics device (-nographics editor): the render needs real pixels; the " +
+                    "system-level fail-first evidence is the round-5 diag run, whose aux ndc was y-mirrored " +
+                    "against the census formula before the SV_POSITION fix");
+            const int w = 64, h = 48;
+            // a single colour target: -nographics gives this editor a null device that supports 1 render
+            // target, so diag mode 2 carries the ndc proof on the colour channels instead of the aux
+            var colour = new RenderTexture(w, h, 24, RenderTextureFormat.ARGBFloat) { name = "fogndc-colour" };
+            var readback = new Texture2D(w, h, TextureFormat.RGBAFloat, false);
+            var mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            mat.SetFloat("_Side", 1f);
+            var wall = new Mesh();
+            // a tall wall across the view at an oblique pitch, big enough that its rasterization spans dozens of pixels
+            wall.SetVertices(new[] { new Vector3(-400f, 0f, -60f), new Vector3(-400f, 400f, -60f), new Vector3(400f, 400f, -60f), new Vector3(400f, 0f, -60f) });
+            wall.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) });
+            wall.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+            wall.SetIndices(new[] { 0, 1, 2, 0, 2, 3 }, MeshTopology.Triangles, 0);
+            var mask = new Texture2D(1, 1, TextureFormat.R8, false);
+            mask.SetPixel(0, 0, new Color(0f, 0f, 0f, 1f));
+            mask.Apply();
+            try
+            {
+                var view = Matrix4x4.LookAt(new Vector3(0f, 220f, 340f), new Vector3(0f, 60f, -60f), Vector3.up);
+                var proj = Matrix4x4.Perspective(45f, (float)w / h, 1f, 4000f);
+                // production's exact pair: the fog volume's ground matrix is built from the GPU projection
+                var gpuVp = GL.GetGPUProjectionMatrix(proj, true) * view;
+                var vp = new Rect(0, 0, w, h);
+
+                var cmd = new CommandBuffer { name = "fog-ground-ndc test" };
+                cmd.SetRenderTarget(new RenderTargetIdentifier(colour));
+                cmd.ClearRenderTarget(true, true, new Color(0f, 0f, 0f, 0f));
+                cmd.SetViewport(vp);
+                cmd.SetViewProjectionMatrices(view, proj);
+                cmd.SetGlobalVector("_MapViewport", new Vector4(vp.x, vp.y, vp.width, vp.height));
+                cmd.SetGlobalMatrix("_MapFogClipToPlane", MapRenderer.PlaneToClip(gpuVp, 0f).inverse);
+                cmd.SetGlobalTexture("_MapFogTex", mask);
+                cmd.SetGlobalVector("_MapFogRect", new Vector4(-400f, 400f, 1f / 800f, 0f));
+                cmd.SetGlobalVector("_MapFogStyle", new Vector4(1f, 0f, 0f, 0f));
+                cmd.SetGlobalFloat("_MapFogDiag", 2f); // ndc proof on the colour target (no MRT under -nographics)
+                cmd.DrawMesh(wall, Matrix4x4.identity, mat);
+                Graphics.ExecuteCommandBuffer(cmd);
+
+                var tmp = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGBFloat);
+                Graphics.CopyTexture(colour, tmp);
+                var prevActive = RenderTexture.active;
+                RenderTexture.active = tmp;
+                readback.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                readback.Apply();
+                RenderTexture.active = prevActive;
+                RenderTexture.ReleaseTemporary(tmp);
+
+                var px = readback.GetPixels();
+                int covered = 0;
+                for (int y = 8; y < h - 8; y += 4)
+                {
+                    for (int x = 8; x < w - 8; x += 4)
+                    {
+                        int i = y * w + x;
+                        if (px[i].b <= 0f) continue; // not the wall (B = clip.w): skip
+                        covered++;
+                        float cnx = 2f * (x + .5f - vp.x) / vp.width - 1f;  // the census self-test's pixel formula
+                        float cny = 2f * (y + .5f - vp.y) / vp.height - 1f;
+                        Assert.That(px[i].r, Is.EqualTo(cnx).Within(0.02f),
+                            $"shader ground ndc.x at pixel ({x},{y}): {px[i].r:F4} vs census {cnx:F4}");
+                        Assert.That(px[i].g, Is.EqualTo(cny).Within(0.02f),
+                            $"shader ground ndc.y at pixel ({x},{y}): {px[i].g:F4} vs census {cny:F4} (a y-mirror here means the ground lookup is reading the mirrored pixel)");
+                    }
+                }
+                Assert.That(covered, Is.GreaterThanOrEqualTo(12), "the wall quad covered too few census pixels — test setup broken");
+            }
+            finally
+            {
+                RenderTexture.active = null;
+                UnityEngine.Object.DestroyImmediate(readback);
+                UnityEngine.Object.DestroyImmediate(mask);
+                UnityEngine.Object.DestroyImmediate(wall);
+                UnityEngine.Object.DestroyImmediate(mat);
+                colour.Release(); UnityEngine.Object.DestroyImmediate(colour);
+            }
+        }
+
+        [Test]
+        public void FogGroundMathContractHeadless()
+        {
+            // Lane B501: the headless half of the ndc fix — runs in every gate (unity.sh test is always
+            // -nographics), and it is RED against the old shader, which derived its ndc from
+            // TransformWorldToHClip: that ndc is y-mirrored against the pixel the rasterizer actually
+            // places (raw projection vs GPU projection on render targets), so the wall sampled its
+            // mirrored pixel's ground and buried the revealed corridor at oblique poses (round 5).
+            // FogVolumeGroundNdcMatchesTheCensusPixelFormula adds the on-GPU render where a graphics
+            // device exists; this test pins the same contract without one.
+
+            // 1. FogGroundNdc IS the census pixel formula, viewport-relative (not centred).
+            var vp = new Rect(12.5f, 7.25f, 4096f, 3072f);
+            for (int y = 0; y < 16; y += 5)
+                for (int x = 0; x < 16; x += 5)
+                {
+                    var n = MapRenderer.FogGroundNdc(x, y, vp);
+                    Assert.That(n.x, Is.EqualTo(2f * (x + .5f - vp.x) / vp.width - 1f).Within(1e-5f), $"ndc.x at ({x},{y})");
+                    Assert.That(n.y, Is.EqualTo(2f * (y + .5f - vp.y) / vp.height - 1f).Within(1e-5f), $"ndc.y at ({x},{y})");
+                }
+
+            // 2. FogGroundPoint mirrors the shader's per-pixel unprojection exactly, so through
+            //    PlaneToClip the pair is invertible: ground point -> pixel ndc -> same ground point.
+            var proj = Matrix4x4.Perspective(45f, 4f / 3f, 1f, 4000f);
+            var view = Matrix4x4.LookAt(new Vector3(0f, 220f, 340f), new Vector3(0f, 60f, -60f), Vector3.up);
+            var vpM = proj * view;
+            var clipToPlane = MapRenderer.PlaneToClip(vpM, 0f).inverse;
+            for (int y = 4; y < 44; y += 8)
+                for (int x = 4; x < 60; x += 8)
+                {
+                    var ndc = MapRenderer.FogGroundNdc(x, y, new Rect(0, 0, 64, 48));
+                    var p = MapRenderer.FogGroundPoint(ndc, clipToPlane);
+                    var back = vpM * new Vector4(p.x, 0f, p.y, 1f);
+                    Assert.That(back.x / back.w, Is.EqualTo(ndc.x).Within(1e-3f), $"ground->pixel round trip ndc.x at ({x},{y})");
+                    Assert.That(back.y / back.w, Is.EqualTo(ndc.y).Within(1e-3f), $"ground->pixel round trip ndc.y at ({x},{y})");
+                }
+
+            // 3. The y-mirror, the round-5 failure itself, as pure math. The GPU projection that
+            //    rasterizes pixels is the raw projection y-flipped on render targets (what
+            //    GL.GetGPUProjectionMatrix produces), so a ground fragment the GPU places at pixel
+            //    ndc g carries the RAW ndc (g.x, -g.y) — the only ndc a vertex shader ever sees.
+            //    The old shader fed that mirrored ndc to the unprojection and sampled a DIFFERENT
+            //    ground than the census pixel's, everywhere off the horizon.
+            var flip = Matrix4x4.identity;
+            flip.m11 = -1f;
+            var gpuVp = flip * vpM;
+            for (int y = 4; y < 44; y += 8)
+                for (int x = 4; x < 60; x += 8)
+                {
+                    var g = MapRenderer.FogGroundNdc(x, y, new Rect(0, 0, 64, 48));
+                    if (Mathf.Abs(g.y) < 0.2f) continue; // the mirror is invisible on the horizon line
+                    // what the old shader's TransformWorldToHClip produced at this pixel: the raw
+                    // ndc of the ground fragment, mirrored against the pixel's own formula ndc
+                    var oldNdc = new Vector2(g.x, -g.y);
+                    var s = MapRenderer.FogGroundPoint(oldNdc, clipToPlane);
+                    // the raw projection agrees that s sits at the mirrored ndc...
+                    var back = vpM * new Vector4(s.x, 0f, s.y, 1f);
+                    Assert.That(back.x / back.w, Is.EqualTo(oldNdc.x).Within(1e-3f), $"raw ndc.x of the pixel's fragment at ({x},{y})");
+                    Assert.That(back.y / back.w, Is.EqualTo(oldNdc.y).Within(1e-3f), $"raw ndc.y of the pixel's fragment at ({x},{y})");
+                    // ...while the GPU projection rasterizes s into exactly this pixel — so the
+                    // fragment under the pixel genuinely carries the mirrored raw ndc
+                    var placed = gpuVp * new Vector4(s.x, 0f, s.y, 1f);
+                    Assert.That(placed.x / placed.w, Is.EqualTo(g.x).Within(1e-3f), $"gpu placement ndc.x at ({x},{y})");
+                    Assert.That(placed.y / placed.w, Is.EqualTo(g.y).Within(1e-3f), $"gpu placement ndc.y at ({x},{y})");
+                    // yet the census ground for this pixel is unprojected from g, a DIFFERENT point
+                    var p = MapRenderer.FogGroundPoint(g, clipToPlane);
+                    Assert.That(Mathf.Abs(s.x - p.x) + Mathf.Abs(s.y - p.y), Is.GreaterThan(0.5f),
+                        $"the mirrored ndc must select a DIFFERENT ground point at ({x},{y}) (oblique view)");
+                }
+
+            // 4. The shader keeps the contract in its source: the ndc comes from SV_POSITION + the shared
+            //    viewport, never from a projection-derived varying (the old code wrote o.ndc, noperspective).
+            var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources/MapFog.shader"));
+            Assert.That(src, Does.Contain("i.clip.x - _MapViewport.x"),
+                "the fog shader must derive ndc.x from SV_POSITION + _MapViewport (the census formula)");
+            Assert.That(src, Does.Contain("i.clip.y - _MapViewport.y"),
+                "the fog shader must derive ndc.y from SV_POSITION + _MapViewport (the census formula)");
+            Assert.That(src, Does.Not.Contain("noperspective"),
+                "the fog shader must not carry a noperspective ndc varying (the round-3 approach: y-mirrored against the rasterized pixel)");
+            Assert.That(src, Does.Not.Contain("o.ndc"),
+                "the fog shader must not write an ndc varying — projection-derived ndcs are y-mirrored on render targets");
+        }
+
+        private static string FogShaderCode()
+        {
+            // the shader's code without comments or whitespace, so a pin on its formula survives reformatting
+            var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources/MapFog.shader"));
+            src = System.Text.RegularExpressions.Regex.Replace(src, @"//[^\n]*", "");
+            return System.Text.RegularExpressions.Regex.Replace(src, @"\s+", "");
+        }
+
+        [Test]
+        public void FogShaderNdcFormulaIsTheSharedOneWhateverTheLayout()
+        {
+            // Review (B501): the source pin is only as good as its tolerance. The ndc formula must be the one
+            // FogGroundNdc computes — (SV_POSITION - viewport origin) / viewport size * 2 - 1 on both axes — read
+            // off the shader with whitespace and comments removed, so a re-indent or a wrapped line keeps it green
+            // and only a real change of formula (a projection-derived ndc, a dropped viewport term, a y flip) fails.
+            var code = FogShaderCode();
+            Assert.That(code, Does.Contain("2*(i.clip.x-_MapViewport.x)/_MapViewport.z-1"),
+                "ndc.x must be FogGroundNdc's formula on SV_POSITION");
+            Assert.That(code, Does.Contain("2*(i.clip.y-_MapViewport.y)/_MapViewport.w-1"),
+                "ndc.y must be FogGroundNdc's formula on SV_POSITION, unflipped (the GPU projection already carries the flip)");
+            Assert.That(code, Does.Not.Contain("noperspective"));
+            Assert.That(code, Does.Not.Contain("o.ndc"));
+        }
+
+        [Test]
+        public void FogWallClearThresholdIsOneNamedConstantSharedByShaderAndCensus()
+        {
+            // Review (B501): a wall fragment is dropped where its ground is at least this visible, and the census
+            // judges a burial by the same number. Six rounds tuned it by hand; it is now one named constant on
+            // each side (C# MapFog.WallClearVisibility, HLSL MAP_FOG_WALL_CLEAR) and this pins them together.
+            Assert.That(MapFog.WallClearVisibility, Is.EqualTo(.5f));
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            var m = System.Text.RegularExpressions.Regex.Match(hlsl, @"#define\s+MAP_FOG_WALL_CLEAR\s+([0-9.]+)");
+            Assert.That(m.Success, Is.True, "MapCommon.hlsl must #define MAP_FOG_WALL_CLEAR");
+            Assert.That(float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture),
+                Is.EqualTo(MapFog.WallClearVisibility), "the shader's wall threshold and the census's must be one number");
+            Assert.That(FogShaderCode(), Does.Contain("if(fogVis>MAP_FOG_WALL_CLEAR)discard;"),
+                "the wall's discard must use the named threshold");
+            Assert.That(MapSelfTest.CensusBuried(-1f, MapFog.WallClearVisibility + .01f), Is.True);
+            Assert.That(MapSelfTest.CensusBuried(-1f, MapFog.WallClearVisibility), Is.False);
+        }
+
+        [Test]
+        public void FogStateRingStaysIdleOutsideTheCensus()
+        {
+            // Review (B501): the census's mask-state ring hashed the whole 16 KB smooth mask on every room draw
+            // and every reveal step in normal play. It records only while the --map-fog-walls self-test runs.
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            using var renderer = new MapRenderer();
+            int before = MapRenderer.FogStateNextForChecks;
+            var historyBefore = MapRenderer.FogStateHistoryForChecks;
+            renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true, now: 1.0);
+            var more = (byte[])bmp.Clone();
+            RevealCell(more, 4, 5);
+            renderer.SetFog(true, false, 0f, 0f, 40f, more, true, now: 2.0);
+            Assert.That(MapRenderer.FogStateNextForChecks, Is.EqualTo(before), "no ring entry outside the census");
+            Assert.That(MapRenderer.FogStateHistoryForChecks, Is.EqualTo(historyBefore));
+
+            renderer.FogCensus = true;
+            var third = (byte[])more.Clone();
+            RevealCell(third, 5, 5);
+            renderer.SetFog(true, false, 0f, 0f, 40f, third, true, now: 3.0);
+            Assert.That(MapRenderer.FogStateNextForChecks, Is.EqualTo(before), "the census flag alone does not record");
+
+            MapRenderer.FogStateRecording = true; // what --map-fog-walls sets for its whole run
+            try
+            {
+                var fourth = (byte[])third.Clone();
+                RevealCell(fourth, 6, 5);
+                renderer.SetFog(true, false, 0f, 0f, 40f, fourth, true, now: 4.0);
+                Assert.That(MapRenderer.FogStateNextForChecks, Is.Not.EqualTo(before), "the self-test still records its state");
+            }
+            finally { MapRenderer.FogStateRecording = false; }
         }
     }
 }

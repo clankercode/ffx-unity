@@ -52,7 +52,7 @@ Shader "Hidden/FFXU/Map/Walk"
             float4 Frag(Varyings i) : SV_Target
             {
                 #ifdef FFXU_MAP_FOG
-                float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
+                float fogVis = MapFogVisibility(MapFogRevealSoft(i.world.xz));
                 if (fogVis < .01) discard;
                 #endif
                 float4 c = _Colour;
@@ -76,10 +76,13 @@ Shader "Hidden/FFXU/Map/Walk"
                     c.rgb = lerp(_Colour.rgb, _Colour2.rgb, rise * rise);
                     c.a = _Colour.a * (pow(rise, 1.5) * .85 + step(i.uv.y, .08) * .15);
                 }
-                float behind = step(LOAD_TEXTURE2D(_MapAuxTex, int2(i.clip.xy)).z * 1.03 + 3, i.pixel.y);
+                float4 aux = LOAD_TEXTURE2D(_MapAuxTex, int2(i.clip.xy));
+                float behind = step(aux.z * 1.03 + 3, i.pixel.y);
                 c.a *= lerp(1, _Width.z, behind);
                 #ifdef FFXU_MAP_FOG
-                c.a *= fogVis;
+                // lane B539: the grid, rim and gates show only on explored ground, and sit under the same mist
+                // curtain as the surface they lie on (B501's fog-volume occlusion is gone with the volume)
+                c.a *= fogVis * (1 - .55 * MapFogMist(i.world, MapField(i.world).y, fogVis));
                 #endif
                 c.rgb = MapLinear(c.rgb);
                 return c;

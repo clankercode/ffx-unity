@@ -1,4 +1,306 @@
+## Flaky tests from release 244: not yet a lane
+Release 244 (2026-12-18) needed three tries. Each failure below passed when run alone; the build went out with
+save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flakes.txt`.
+- (a) `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations`: failed in the full run and on its rerun,
+  then 2 of 4 alone runs under load ~12 (answered 56-133 KB, not 0). B367's `LeastBytes` judge still lets another
+  thread's allocations through under load. Fix the judge or make the test's own windows robust, not a retry.
+- (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
+  "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
+  the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
+  Happened again in release 245 (same place, exit 124 after 314 s; passed alone; skipped again). B543
+  (flakes-244) has both logs.
+- (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
+  `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
+  ModdingTests one is the known timing flake).
 
+
+
+
+## B539 map-fog-angles: LANDED 8350a02fb (lane 21e6c9df1)
+The room map's fog of war reads right from every angle, for every room. The B501 box (lid + cell walls) is off;
+unexplored geometry is drawn as untextured teal relief under a 34-unit ground mist (3 taps along the view ray), with a
+mint frontier band on the ground in both looks and a rounded reveal in Remastered. Census judges leaks, hidden and
+shape kept per pixel at low/mid/top poses; matrix on x-left 0 leaks, 0 hidden, shapeShare .93-1.00; GPU mean
+-0.025..+0.028 ms. Opus-high lane, Opus-high read-only review: land with follow-ups (5 findings, all fixed by the lane
+in a859e2044). Batch 212 POSTLAND OK. Follow-ups: (a) delete the dead B501 fog-volume code in a later tidy; (b) MapSlab
+has no census branch, so slab-only fog rooms get no census; (c) the Remastered reveal flash (~0.5 s mint band on a
+cell mid-fade) is owner check 492.
+
+## B538 mod-window-collapse: LANDED 766fce93f (lane d45531fef)
+Collapsing any framed mod window folds it to its title bar (host fix in ModWindows.cs, so all 11 collapsible windows
+in 7 mods); expanded size comes back, a `remember` window keeps its fold with place and size, and a resized,
+never-dragged window no longer reopens at 0,0. glm54 lane, glm54 review: land with follow-ups, 1 fix (dd804a4af: a
+resize drag on a folded bar unfolded to the minimum height; now unfolds to the height it had) + an every-update test
+(0 layouts, 0 B/tick); revert check fails 13/19 fold cases. Batch 209 POSTLAND OK 478/479 (1 skip). Follow-ups: (a)
+keep a `remember` window's place, size and fold across a game restart (owner's call); (b) a census test walking
+StreamingAssets/mods that folds every collapsible window; (c) a self-test leg dragging a folded window's grip.
+
+## B547 small-leftovers: LANDED 31961b15e (lane 8901f531c)
+Five small follow-ups (B536 unnamed piece log, B506 row wording, B535 one encounter-map lookup, B526 under_minimap
+memory per room, B528 one battle free-camera state). glm54 lane, MiniMax-M4 review: land with follow-ups, 2 fixes
+(ecc21c720 a battle arena is not a room change; bd3003081 a failed field-list read waits 2 s, not every frame);
+614/616/0/2, revert check fails exactly the 4 new tests. Batch 208 POSTLAND OK. Follow-ups: (a) item-5 still not
+taken: needs a self-test step that asks Free in the field once the battle is on its way, then shoots the bar
+(`BattleFreeCameraSelfTest` has the in-battle shots); (b) F2's native failure path has no live check; (c) nits:
+`EncounterMapTracker.Reset()` test-only, `Step` counts a null game as asked, `MapPrefetch` keeps its own lookup, a
+redundant `[SetUp]` in BattleCamerasTests, one 162-character line in docs/modding.md.
+
+## B542 auron-menu-arm: LANDED 8729fc4f1 (lane 0047dbc99)
+Menu figures hide parts by the pose set they play (battle idle shows Auron's free arm, field idle the tucked arm);
+the game swaps only Auron's arm pair by motion set. Opus-high lane, Opus-medium review: land with follow-ups, no fixes;
+207/207, old rule fails 3/13 MenuFigure tests; StateView3D change only in the reserve-portrait branch. Batch 206
+POSTLAND OK. Follow-ups: (a) a reserve portrait's first frame cuts parts before its idle clip is known (not drawn
+until its first pose, so likely unseen); (b) a live battle run with Auron in reserve on his battle idle.
+
+## B540 ui-fixes-7: LANDED a19996693 (lane 46485d79d)
+Slider handle centred on the track with the fill ending at it (all eight sliders one style); the Sphere Grid dock is
+laid out from the footer's measured height. MiniMax-M4 trial lane, muse-ember review: land with follow-ups, 2 fixes
+(source scan catches qualified Slider constructions; footer reserve resets on close and the dock min is clamped).
+432/433 (1 skip), live slider + grid-stats PASS on x-boss. Batch 207 POSTLAND OK. Follow-ups: (a) a census against
+the game's own longest node strings if a node is ever taller than the stand-ins; (b) the footer's fixed strings
+("Unlocked by", hints) are English-only.
+
+## B463a airship-world-map: LANDED 42943e1e2 (lane 6a927ef2a)
+Tech half of B463: a 3D board of Spira on the airship (map 382) that drives the game's own destination list by taps
+(learned list, one tap in flight, never acts while the game's question is up), behind `--airship-map-board`.
+muse-wonder-full lane, muse-ember review: land with follow-ups, 4 fixes (Esc cancels a drive, no NavMap read while
+the list is shut, every search place checked against land within one cell, delegate-free label layout + hover only on
+selectable pins). 212/212, lockstep 9/9, sweep 3/3, open +1.70 ms main / +1.14 ms GPU; batch 205 POSTLAND OK.
+Follow-ups: (a) password places use stand-in uvs; (b) 19/20 vs bits 4/6 pairing unverified on a single-bit save;
+(c) default-on is a design call once B463b's Look lands; (d) profile the open cost if felt; (e) search_2 pin draws
+just off the sampled coastline (B463b).
+
+## B524 auto-run-until: LANDED 28f0b4eed (lane 99bf6a525)
+Owner request (build 231, bika03): "Auto-run Until" in Smarter Autobattle, run in circles until a condition. API 51
+`ffxu.loop` (one owner, host-driven FieldLoopDriver, ring/leg planner on the walk mesh), lib/autorun.lua window with
+None / Captured all. muse-ember lane, muse-ember-high review: land with follow-ups, 4 fixes (cutscene ends the run at
+once, paused state + loop_changed paused/resumed, grace timestamp reset across runs, FieldLoopPlanner extracted with
+tests, short refusals). EditMode 542/543 (1 skip), live devsave 62 x-boss + x-left PASS; batch 204 POSTLAND OK.
+Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/resume, leg fallback steering, owner room
+bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
+CurrentApi/mod.toml to 51+ when it lands.
+
+## B523 smart-autobattle-2: capture-weapon swap idea (later, low priority)
+Owner (2026-12-17 reports batch): when a fiend still needs capturing, swap in a member with a capture weapon equipped
+so the capture lands. Needs first: the mod API does not expose a reserve member's equipped weapon, so the host would
+have to report it (like the reserve Steal/Mug flags) before a rule can ask. B523's `swap_has:<command>` is the shape
+such a rule would take once the data exists.
+
+## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
+Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured
+all — stop when an item count exceeds a threshold (farming drops until stocks are full). B524 shipped None and
+Captured all; the owner said the item threshold is "best left for a separate ticket later", and the B524 brief
+made it a BACKLOG entry only. When picked up: a third list row in lib/autorun.lua plus a threshold control;
+counts come from the inventory reads the mod API already exposes; stop via the same captures_changed-style
+check on the inventory-changed event if one exists, else on battle_end loot.
+
+## B464 autobattle-editor: LANDED de42659ca (lane c79a02c20)
+Owner request (build 206): a profile manager, rule editor and live flow chart for Smarter Autobattle; round 3 the
+owner's build-235 report ([P] did nothing, Resume made the UI vanish). muse-wonder lane, glm54-high review over four
+rounds: land with follow-ups (W1-W7 host window fixes incl. the list clipped as a ScrollView and the over-HUD layer
+for framed windows, C1-C4 chart caps/rebuilds, T1-T2 turn hand-off and the T key, P1-P8 profile file handling).
+Union EditMode 514/515 (1 skip); batch 203 POSTLAND OK. Follow-ups: (a) node-graph editor (brief item 4) not
+started; (b) no text entry in the window API (rename = copy + delete); (c) chart capped at 240 nodes/edges, list at
+64 rows; (d) Rules.decide is O(rules) a turn, index by character; (e) mod keys share FFXU's key space, could be rows in
+Settings › Mods; (f) a budget stop shows no toast; (g) a mod can't choose the list/body share (45/55); (h) the party
+panel could give way under a window covering it (B349), and the mod's avoid_hud panel still runs under it at 720p;
+(i) the self-test on devsave 7 waits its whole timeout on a GAME OVER: fail at once and name the save's battle;
+(j) the mod's run drew 351 draws vs 380/383 without it, unexplained. Full list: the lane's REVIEW.md follow-ups 1-18.
+
+## B525 walk-model-keep: LANDED 6f43f3f8e (lane 674008c57)
+Owner reports: the chosen walking model fell back to Tidus after a chest, on Sin's platforms, after room changes and on
+the Thunder Plains. The B483 gate ("revert at the first camera cut after control loss") is replaced by: a scene needs a
+window open AND a present leader playing a non-field motion; the walker ends only without control, in the same room,
+in such a scene. IsMinigame no longer counts reason 10 (Thunder Plains dodging, set only by kami00/kami03). muse-ember
+lane, muse-ember-high review: land with follow-ups, harness/doc fixes only (encounter-tolerant walk legs, driven field
+waits, fail-soft event legs). EditMode 454/457 (3 skip), event devsave 6 PASS (58 transitions), cutscene devsave 71
+PASS, sweep 3/3 exact. Follow-ups: (a) sins04 chest/platform beats unexercised live (no devsave at map 204); (b) scene
+hand-back pinned by tests only (devsave 71 had 0 leader frames); (c) the kami03 walk harness dies on random encounters,
+not re-passed by the reviewer; (d) accepted trade-off: a hidden leader, or a field-table move with a window open, keeps
+the walker on Tidus's skeleton; watch devsave-71-class scenes.
+
+## B501 map-fog-walls: LANDED 67d506155 (lane 8bc81b369)
+Owner reports (builds 219+): the map's fog was a flat slab that hid the walked corridor at an angle. Root cause after six
+rounds: the fog volume's ground lookup took the pixel's NDC from the vertex shader (raw projection) while the rasterizer
+used the GPU-flipped one, so walls sampled the mirrored pixel's ground; the fragment now reads SV_POSITION through one
+formula shared by shader, census and tests. Opus-high review: land with follow-ups, 7 fixes (fog state ring recorded on
+every draw in normal play → census only; no alloc/log per wall rebuild; one named wall-clear constant; NDC source pin
+ignores layout; QuitCodes failing on a raw Application.Quit). 132/133 (1 skip); census 0/0 omeg00 + sins02 on Vulkan
+and OpenGL (first OpenGL run); fog +0.03-0.07 ms GPU at 1080p and 4K, main flat, 0 B. Six game-frame PNGs the lane
+committed were purged from its history before landing (the pre-purge backup ref was deleted after post-land).
+Follow-ups: omeg01 Classic pitch-88 6-texel sliver; the booster-tap change is a self-test
+timing workaround; devsave 105 sometimes loads the wrong room; one D3D census on a Windows build. Owner check 483.
+
+## B530 lua-eval: LANDED a02e205f5 (lane 3600a484d)
+Owner request 2026-12-18: run a throwaway Lua script in a running player with one command (`--lua-eval` dev builds
+only; compiled out of release builds; a normal mod never sees `ffxu.dev`). glm54-high review: land with follow-ups,
+fixes: a wait no longer holds the game's frame, a short memory read is an error (never zeros), a timeout names only its
+own wait's error, screenshots 0600. 396/396; native 1103/0/4; live x-boss: 20 round trips (median 2.5 ms), waits,
+pause/step, reads/writes, every refused script refused. Follow-ups: a real x-left run of the client's ssh path; shot
+pixels unchecked; writes while paused wait ~60 host frames; a 50 ms budget stops at ~65 ms; session copies truncate
+arrays past 64; BattleWinShortcut and StateOverlay still drain RequestResults() themselves. No owner check (dev tool).
+
+## B512 battle-entry-effect: LANDED 40a881247 (lane 200efad82)
+Owner reports (build 229, airship): the story-battle entry effect drew an inset white panel. BattleEntry decodes the
+game's opus_encount5 records (lines from the middle to the ring end, fade on the texture coordinate only, kinds 1-3),
+EntryPass is a zoom blur with a memory stepped per game update. muse-ember-high review: land with follow-ups, 2 fixes
+(decoded line floats bound-checked, red test first; a per-update blur trace print guarded). 86/86; x-boss probes PASS
+both looks + ×2 (white stage 35 updates at ×1 and ×2); sweep 3/3 exact; GPU +0.26 ms while playing, 0 when idle.
+Follow-ups: the game's radial line shader and HD blur shaders (flat colours now); the trail keeps moving through a load
+stall while the lines hold; ×4 live pace; native capture under --no-battle-entry still costs one call per update; a
+native test for swirl() record offsets. Owner check 482.
+
+## B536 exchange-stolen-autosale: LANDED 186499f80 (lane 873fc0843)
+Owner reports 2026-12-18 02:59/03:02 (bika03): the Stolen card stayed in the gear exchange, and auto battle results
+stopped at the exchange even with every won piece for sale. One rule (ExchangeCards.Shows) fades Stolen with gil/items;
+the skip uses the screen's own mark lookup (WonGearMark), taps the list state's Done once, and logs the pieces left
+behind. muse-ember lane, muse-ember review: land with follow-ups, 6 fix commits (bounds guard on partial won records,
+TapsExchange accepts list state 0x20, stage 08 stages a real exchange); 332/333 (1 skip); live x-boss runs 6/7 PASS both
+looks; batch 199. Follow-ups: the 16:9 openWhole panel-frame self-test check is flaky (0.0 px movement, no whole frame
+found before the exchange) — rerun on ffxu-dev, then fix the settle window; a legend-weapon spoil marked for sale stops
+at the game's notice (no wrong swap); an empty-name close log prints an empty suffix. Owner check 481.
+
+## B535 capture-region-rooms: LANDED 96ac0add6 (lane 0014e303a)
+URGENT owner report: the Arena helper's region window was empty in rooms whose event-map key differs from the
+encounter region. Census of all 96 region fields, lookup moved onto B506's tracker; an unknown region picks nothing;
+the unfolded heading and 10 fiends are drawn on screen at the default size (card cap 220→140, final 90/420), with a
+drawn-bounds test in EditMode and the live self-test. muse-ember lane, muse-ember review: land with follow-ups, 4 fix
+commits; 416/418 (known GC flake passes alone, 1 skip); batch 198. Follow-ups: EnemyEditorView LiveMapId uses the same
+key; at the 260 px minimum height the list still scrolls; ~3 cards at default size (a taller default window is the
+lever). Owner check 480.
+
+## B519 ko-body-stays: LANDED deedd6d93 (lane da203aa47)
+A KO'd member's body is held from the KO to the revive, through an aeon's summon and dismissal (KoBodyDraw +
+RagdollDirector hold; StateView3D gate). Opus-high lane, muse-ember review: land with follow-ups, fix 4894a14d2 (a fall
+outside the arena no longer lowers the shared floor); 163/163, one-KO run 7/7, two-KO run 8/9 (the kick check missed by
+geometry); body proven present at the dismissal (clip2 upd 3519/3531/3565); batch 198. Follow-ups: F7 back to
+Remastered while the aeon is out brings no body back; aeon KO, Escape and Change have no live legs; the HoldInView log
+never fires; per-body floors; `--assume-focus`. Owner check 479.
+
+## B510 voice-line-missing: LANDED 8354d9899 (lane 8ac720f06)
+At ×2 and above a voice line bound to a window that closed before it started is released instead of playing late
+under the next subtitle (native voice_cue guard on six host seams; --voice-log census). glm54 lane, muse-ember review:
+land with follow-ups, no fixes; native voice_cue 18/18, EditMode 37/37; hiku08 ×2 24 reads / 23 starts, Cid voiced
+once; ×1 read/start order identical line by line; batch 198. Follow-ups: root cause open (the window closes one tick
+after it opens at ×2+), so a released line is subtitle-only; devsave 52's late cues 0x1ffba504/0x2002e5cb are never
+bound by the guard; Brother's "Sin!" is never read at ×2/×4; AtelExecSoftWareReset asks every tick; only
+Native_VoiceStandby_End standbys are watched. Owner check 478.
+## B400 completionist: LANDED e4f17d38f (lane a3937489b)
+A bundled Completionist mod (API 49): an Esc › Mods checklist of seven groups (aeons, airship destinations, primers,
+celestial weapons, Dark Aeons, Jecht Spheres, arena captures) and a "what's left here" card on the airship
+destination screen, from a native reader per group. Began on DeepSeek-Flash, moved to glm-5.3-flash; glm54-high
+review: land with follow-ups, 20 fixes (aeons from the party save flags, airship ids from API 17, primers from B399's
+guide, a half-powered celestial counts as held, Jecht Spheres from B485, arena slots from B506, no save reads in
+plain play, stale notes, pad scroll); 418/418, live PASS; batch 197. Follow-ups: census the celestial and Dark Aeon
+rows from the event scripts (they come from ff33 notes now). Owner check 474.
+
+## B527 sin-water-load-flash: LANDED 751aeab50 (lane 18023776f)
+Sin's water (sins00) no longer flashes flat or missing on a load: its animated FXDR sequence landed an update late;
+it is now prefetched and decoded in step, with a reveal gate. muse-wonder lane; muse-ember-high review: land with
+follow-ups, 1 fix acbc06209 (shared 12 ms budget, the Update/LateUpdate gate lag, bounded families); 223/223;
+pendingTextures 31 → 0; batch 197. Follow-ups: F7 has no reveal hold; no live battle-return or plain room-change run;
+the gate hold logged 0 times on the sins00 warp, so its 8 s cap is code-checked only. Owner check 475.
+
+## B528 battle-free-cam: LANDED c388b3d1c (lane 7bff7d83d)
+F toggles the free camera in battle and the camera bar gets a Free button; a command confirm never toggles it;
+Controls off names the setting; the bar's label follows a rebind and clears the turn-order tags. muse-ember lane;
+glm54-medium review: land with follow-ups, 5 fixes (focus-less button, behaviour tests); 126/126, live PASS;
+batch 197. Follow-ups: no pad or keyboard-only path to Free; the setting dropped on some path (REVIEW.md); B497's
+indicator disagrees with the bar; no live shot of the refused toast. Owner check 476.
+
+## B533 fiend-plate-entry: LANDED 34bbe3d3a (lane cedefb481)
+Fiend plates (Boss Bars and badges) start above their fiend from the first frame: the spawn pose had poisoned the
+follow envelope in StepWorld, and plates off screen at entry are now held until placed. Fixed in the host, so every
+follow group gains. muse-ember lane; muse-ember-high review: land with follow-ups, no code fixes; 96/96, red 4/5,
+live 3 battles PASS; batch 197. Follow-up: the Flan shatter still swings the plate for about 4 frames.
+Owner check 477.
+
+## B506 arena-helper: LANDED ee13e1130 (lane 74dbacec9)
+A bundled Arena Helper mod: a draggable, resizable window that does the arena keeper's job (regions, species,
+creations, fiends with capture counts) and a field counter naming the room's region and its captures (API 45-50).
+Region from a majority vote over the game's encounter data, keyed by the game's jump map, from an all-rooms census;
+boss-only fields and maca01 hide. Capture Helper's old Region window migrates once. DeepSeek-Flash lane; muse-ember
+review: land with follow-ups, 3 fixes (region keyed by the jump map so rooms rolling a neighbour's field resolve,
+stale area names cleared, migration newline); 494/494 filtered, native 1085/0, x-boss counter + window legs PASS;
+batch 195 skipped it (filter missed CaptureFloat/AbilitiesUnlearn), batch 196. Follow-ups: B535 dedupes its own
+jump-map keying against this; window.lua "row N" fallback wording vs its docs; a folder settings.toml can override
+the migrated saved file. Owner check 473.
+
+## B511 menu-model-fixes: LANDED 347b53a1a (lane b225cd1d3)
+The party chooser draws the whole party on one scale and one camera distance (the tallest member sets the frame),
+Auron's two arms through the room's own submesh rule, and wedding Yuna's back feathers through the field's chain
+builder (moved to shared code). glm54 lane; glm54 review: land with follow-ups, fixes incl. a reserve portrait's
+chains moved twice and an idle loop seam taken for a cut; batch 195. Follow-ups (REVIEW.md 1-13): reserve chains live
+run + test; loop-seam pop measured on real models; `MenuFigure.Build` timing; census developer saves for the other
+mask branches; the chooser's 38-85 ms worst open frame is not the picker's own (≤5.9 ms), find whose; `shared.sh`
+line 135 slot wait (build-tools owner); F7 with the chooser open; `--picker-closeup` takes the Remastered model only;
+Classic wedding Yuna dark fragment at the hem from behind (lowest bones 9.96 below the soles); owner's call median
+vs tallest (owner check 472); swaps measured on their own model. Owner check 472.
+
+## B526 small-ui-fixes-6: LANDED 38e53f65d (lane 8b9dc0db8)
+Four owner items from build 231: the lightning-strike window sits under the minimap and the minimap hides while it
+or a held scene is up; Settings sliders ignore the mouse wheel; the Stolen card alone is wide enough for its name;
+a desert cactuar autosave mark in bika* rooms. muse-wonder lane finished by muse-ember; Opus review: land with
+follow-ups, 3 fixes (Stolen-only card width + name census, cactuar sheet off the main thread + level dedupe,
+minimap under held scenes / setting off); batch 195. Follow-ups: under-minimap memory not reset on a room change;
+slider wheel, Classic and resize reasoned not run live; live steal + gear in one battle (three columns) only by
+census; Remastered bika start-up flake (diagnostics in place). B536 builds on its spoils layout. Owner check 471.
+
+## B531 flora-near-shrink: LANDED a1f5d0d73 (lane 13c26401f)
+The B295/B404 view-share shrink is gone from every flora layer (grass, bush, cover, detail, joint plant, underwater,
+vine, crystal): drawn size varies only with the far fade; a piece at the lens dithers away in all three passes (no
+shrink, no pop). Clearance stays with placement. muse-ember lane; muse-ember review: land with follow-ups, no fixes,
+201/201, x-boss maca00 close-up series + klyt10 + bsyt00 PASS; crystals +0.31 ms GPU (pieces that used to shrink
+away). Follow-ups: crystal facets read coarse at very close range (owner's B532 call); `--flora-legacy-b295` no
+longer reproduces the old shrink. Owner check 470.
+
+## B522 urn-helper-2: LANDED ac98dcc3f (lane 2788ed01b)
+The Magic Urn helper lost the right urn after the first pick: the native `hit_mask` was read through the wrong worker
+of each urn (the latch lives in m202 worker1 / m255 worker0), so it started at 16 and one good urn was never badged.
+muse-ember lane; glm54-medium review: land with follow-ups, 3 fixes (hit_mask from the owning worker, red then green;
+`ffxu.off` frees a removed handler's slot in ModHost (B62 latent bug); the TARGET poll runs only in urn battles, was
+147 GC blocks per update in a fight). Native 1081/0/4, EditMode 395/395, x-boss urn-hit PASS; batch 194.
+Follow-ups: (1) a mod cursor event (`target_changed`) to make TARGET pure event (about 23 GC blocks per update in the
+fight today); (2) `ModHost.Handles` answers true for one dispatch after a cross-event `ffxu.off`; (3) owner's call: a
+`rolled` flag so the mod shows nothing before the urns are rolled; (4) urn-hit harness keeps its old target after a
+fight restart. Owner check 469.
+
+## B521 watermark-nits: LANDED 5154593a7 (lane daed27f9b)
+B494 watermark font prewarm review items 1-7: a re-attach after a mod reload rebuilds the layers, counts prepare their
+digits, the warm report logs only with `--watermark-probe`, suffix labels placed where drawn, warm-up patience capped
+(a word draws after 90 frames at any speed), warm flag drops when the font cache clears. glm54 lane; glm54-medium
+review: land with follow-ups, one fix commit per wrong item, red shown against the pre-lane runtime; batch 194.
+Follow-ups: `FindHudRoot` has no EditMode test; warm report/probe lines are live-only; the age>=90 gate keeps three
+frames at its cap; B494 review item 8 untouched; a count changing while hidden is re-prepared each change. No owner
+check (code only).
+
+## B499 save-editor-3: LANDED 9e9a31f53 (lane 72de90efe)
+The Save Editor's Equipment & Auto-Abilities page: each character's weapons and armour with their auto-abilities and
+slot counts; refuses an auto-ability the piece already holds and a slot count below the last filled slot (in native
+code); Close wins over a running redraw in all four Save Editor windows. Opus lane; Opus-high review: land with
+follow-ups, 8 fixes. Native 1093/0/4 clippy clean, EditMode 428/428, live gear self-test on devsave 108 PASS; batch
+192. Follow-ups in the lane's REVIEW.md (slot-count changes and clears live-only by tests; developer-save values before
+gear read as the bonus alone until the first in-game load). Owner check 468.
+
+## B488 underwater-ragdoll-cost: LANDED e71bf8a5f (lane 0e1115489)
+Underwater KO bodies: a settled body sleeps and is drawn swaying (hips root turns alone within its joint limits) instead
+of simulating each limb; falling 0.38 ms, lying 0.21 ms (was about 0.64), 0 B per frame on x-left. glm54 lane;
+muse-ember review: land with follow-ups, no fixes. 112/112; landed by hand after an OWNER-CHECKS conflict; batch 194.
+`--ragdoll-sway=sim` gives the old sway. Follow-ups: hips can still twist 5-9° past the joint limits (look decision).
+Owner check 467.
+
+## B520 free-cam-nits: LANDED eacfc97e8 (lane 071960ccb)
+Follow-ups to B497 free-cam-keys: in Free, nothing pressed reaches the game, P included (P pauses/runs the game with the
+camera still yours, toast says so); the pause take-back lives in GameHost.HoldPause, and a source-scan guard found and
+removed two hand-rolled copies (FoliageRuntime, ModRuntime); P can't hold a Gameplay action (Controls refuses it,
+Reset moves game actions off P); summaries say what Free does with input in battle; Controls note built once per
+Refresh. muse-ember lane; glm54-medium review: land with follow-ups, 4 fixes (wiring tests through Update + real
+GameInput.Poll tests, battle summaries, Controls note, take-back behaviour test). 97 filtered (96 + 1 inconclusive:
+owner's player), full EditMode 6026/6071 0 fail, live battle-free-camera devsave 7 PASS; batch 191 post-land 99/99.
+Follow-ups: (1) P in the very frame Free is first drawn can still reach the game (decide the camera mode before
+GameHost polls); (2) once, on load, move a pre-B520 Gameplay binding off P; (3) CameraSummaryGuard bans phrases, a
+rule-reading test would guard more; (4) tools/unity.sh: the reviewer's filtered run `UiOrderTests|RealDataIsolation`
+ran the full suite, cause not found.
 
 ## B529 autofill-sweep-legs: LANDED 5750cf211 (lane 5e23ffb5b)
 Owner reports (build 235): Auto-fill walked past side gains Move & Sweep would take, and with few S.Lv stopped at the

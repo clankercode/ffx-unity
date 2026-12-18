@@ -45,6 +45,10 @@ namespace FFXU.Runtime.RoomMap
             && (Instance._picture == null || (Instance._picture.style.display != DisplayStyle.None
                 && Instance._picture.resolvedStyle.display != DisplayStyle.None));
 
+        /// <summary>The player turned the minimap off in the settings (lane B526 review: a mod window under it must not keep
+        /// the place of a minimap that is not coming back). False while no map view exists.</summary>
+        internal static bool MinimapSettingOff => Instance != null && !Instance.Settings.Enabled;
+
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;
         private const float NearLift = 9, FarLift = 34;
@@ -103,6 +107,8 @@ namespace FFXU.Runtime.RoomMap
         internal uint FogGeneration => _fogGeneration;
         internal bool FogPassActive => _renderer?.FogPassActive ?? false;
         internal bool FogAnimating => _renderer?.FogAnimating ?? false;
+        /// <summary>Lane B501 census: the renderer behind this view, for <c>--map-fog-walls</c> read-backs.</summary>
+        internal MapRenderer? RendererForChecks => _renderer;
         internal bool IsFogRevealed(Vector3 world) => !_fogRoomActive || MapFog.IsWorldRevealed(_fogBitmap, world.x, world.z, _fogOriginX, _fogOriginZ, _fogCellSize);
         internal string FogSummary =>
             $"active={_fogRoomActive} enabled={FogOfWarEnabled} masking={FogMaskingNow} bits={_fogRevealedBits} walkable={_fogWalkableRevealed}/{_fogWalkableTotal} share={FogRevealedShare:F3} gen={_fogGeneration} origin=({_fogOriginX:F1},{_fogOriginZ:F1}) cell={_fogCellSize:F1}";
@@ -252,8 +258,12 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null || GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
-                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null || GameSettings.Arg("map-fog-clip") != null;
+            // lane B501: the install list lives in MapSelfTest.CheckArgs (a flag missing there used to hang the run
+            // silently); an unregistered --map- flag or a modifier with no check fails fast instead
+            bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null;
+            foreach (var flag in MapSelfTest.CheckArgs)
+                if (GameSettings.Arg(flag) != null) mapSelfTest = true;
+            if (MapSelfTest.UnknownArgError(args) is { } bad) { Debug.LogError(bad); SelfTestExit.Quit(1); }
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
@@ -326,7 +336,8 @@ namespace FFXU.Runtime.RoomMap
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
             // (lane B444: nor in a scene the game holds through a hidden walker, a recorded sphere's playback)
-            bool available = field && (SceneHold.PlayerControl(s.World) || _state.Active) && FindPlayer(actors!);
+            bool hasPlayer = field && FindPlayer(actors!);
+            bool available = field && (SceneHold.PlayerControl(s.World) || _state.Active) && hasPlayer;
             _available = available;
             _inputFree = FfxuKeys.HotkeysFree(host); // the map key's own rule: a click on the minimap counts as that key
 
@@ -349,7 +360,10 @@ namespace FFXU.Runtime.RoomMap
             _wasActive = _state.Active;
             Hold(game, menu);
 
-            bool wanted = available && (settings.Enabled || _state.Active);
+            // Lane B526: the passive picture follows ShowsMinimap (field + player + setting), not control:
+            // a field event that takes control (talks, lightning strikes) keeps the minimap where it was.
+            // Opening/clicking the room map still goes through `available` above.
+            bool wanted = ShowsMinimap(s, menu, hasPlayer, settings.Enabled, SceneHold.Holds) || _state.Active && available;
             _shown = Mathf.MoveTowards(_shown, wanted ? 1 : 0, dt / .18f);
             if (!available && !_state.Active) _snap = true;
             if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings, menu); return; }
@@ -449,6 +463,11 @@ namespace FFXU.Runtime.RoomMap
         /// sphere (Home's primer room, among others) the machine rests at 0x14, with no screen, until the next save or
         /// load, and the map stayed hidden in every room after it (lane B297).
         /// </summary>
+        /// <summary>Lane B526: whether the passive minimap picture shows this frame. Unlike opening the room
+        /// map, it needs no player control — only a field room, a player to centre on, and the setting.</summary>
+        internal static bool ShowsMinimap(Snapshot s, bool menu, bool hasPlayer, bool settingsOn, bool sceneHeld = false)
+            => FieldAllows(s, menu) && hasPlayer && settingsOn && !sceneHeld; // (review: a held scene hides the game's minimap on purpose)
+
         internal static bool FieldAllows(Snapshot s, bool menu)
         {
             var w = s.World;
@@ -786,6 +805,51 @@ namespace FFXU.Runtime.RoomMap
             return ApplyPolledFog(in info, loading, now);
         }
 
+        /// <summary>
+        /// Lane B539 checks (<c>--map-fog-paint=RADIUS</c>, developer builds only): marks every walkable fog cell
+        /// within RADIUS world units of the player revealed in this view's copy of the bitmap (never the game's), so
+        /// the look can be judged on a half-explored room without walking it first. Off (0) in normal play.
+        /// </summary>
+        internal static float FogPaintRadiusForChecks { get; set; }
+
+        internal int PaintFogForChecks()
+        {
+            int painted = PaintFogBits();
+            if (painted > 0 && _renderer != null)
+            {
+                _fogRevealedBits += painted;
+                if (_fogWalkableBuilt && _fogWalkableTotal > 0) _fogWalkableRevealed = MapFog.CountWalkableRevealed(_fogBitmap, _fogWalkableMask);
+                _renderer.SetFog(MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled), Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ,
+                    _fogCellSize, _fogBitmap, true, Time.realtimeSinceStartupAsDouble, snap: true);
+                FogUiRevision++;
+            }
+            return painted;
+        }
+
+        private int PaintFogBits()
+        {
+            float r = FogPaintRadiusForChecks;
+            if (r <= 0f || !_fogRoomActive || !_fogWalkableBuilt || !BuildFlavor.IsDev) return 0;
+            int painted = 0;
+            var p = _player;
+            for (int cz = 0; cz < MapFog.GridSize; cz++)
+            {
+                ulong row = _fogWalkableMask[cz];
+                if (row == 0) continue;
+                for (int cx = 0; cx < MapFog.GridSize; cx++)
+                {
+                    if ((row & (1UL << cx)) == 0) continue;
+                    float x = _fogOriginX + (cx + .5f) * _fogCellSize, z = _fogOriginZ - (cz + .5f) * _fogCellSize;
+                    if ((x - p.x) * (x - p.x) + (z - p.z) * (z - p.z) > r * r) continue;
+                    int bit = cz * MapFog.GridSize + cx;
+                    if ((_fogBitmap[bit >> 3] & (1 << (bit & 7))) != 0) continue;
+                    _fogBitmap[bit >> 3] |= (byte)(1 << (bit & 7));
+                    painted++;
+                }
+            }
+            return painted;
+        }
+
         internal bool ApplyPolledFog(in FfxGame.MapFogInfo info, bool loading, double now)
         {
             if (loading) _fogSnapNext = true;
@@ -824,6 +888,8 @@ namespace FFXU.Runtime.RoomMap
                     _fogWalkableTotal = MapFog.BuildWalkableCellMask(_walk, _fogOriginX, _fogOriginZ, _fogCellSize, _fogWalkableMask);
                     _fogWalkableBuilt = true;
                 }
+                // lane B539 checks: a fresh game bitmap would drop the painted cells, so paint again on each copy
+                if (bitmapChanged || originChanged) _fogRevealedBits += PaintFogBits();
                 _fogWalkableRevealed = _fogWalkableBuilt && _fogWalkableTotal > 0
                     ? MapFog.CountWalkableRevealed(_fogBitmap, _fogWalkableMask)
                     : 0;
@@ -1186,8 +1252,7 @@ namespace FFXU.Runtime.RoomMap
                     if (host != null)
                     {
                         host.HoldPause(PauseOwner, true, out refused);
-                        // a hold the game did not take is let go, so the map asks again next time it opens
-                        if (refused) host.HoldPause(PauseOwner, false);
+                        // lane B520 item 1: GameHost took a refused hold back itself, so the map asks again next time
                     }
                     if (refused && !_pauseRefused)
                     {

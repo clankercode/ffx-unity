@@ -25,18 +25,20 @@ namespace FFXU.Modding
         // - Every frame from the declaration it adds a few of the characters the watermark can draw to its font asset:
         //   the text as declared, then its upper- and lower-case forms (a mod may switch `uppercase`), then the digits
         //   and thousands comma of a count. Each character is tried once: the asset keeps it, or it is remembered as
-        //   one the asset cannot take (a fallback font draws it). So a warm text costs its characters' table lookups
-        //   per frame and allocates nothing. A draw that still finds a character missing (the watermark showed before
+        //   one the asset cannot take (a fallback font draws it). So a text is scanned, one table lookup per character, on each
+        //   frame until every character is ready; from then on its per-text flag ends the scan (lane B521), and nothing in it
+        //   allocates. A draw that still finds a character missing (the watermark showed before
         //   its warm-up ended) adds the text's missing characters at once, as before, and the boss-bars self-test
         //   prints how many (ModFontRegistry.WatermarkCharactersAddedOnDraw).
         // - Once the font is warm, it draws the watermark once, unseen (WatermarkPrepareOpacity), in the place and at
         //   the size it will have, on a quiet frame (WatermarkPrepareGate: the battle's first frames are long for the
         //   game's own reasons, and this frame is the label's first blurred draw). That frame makes the label, lays its nine texts out and draws the blur filter for the
         //   first time. The first real draw then takes that same label (PlaceLabel prefers the one prepared for the
-        //   word) and changes only its opacity. Once per font and text; a watermark that is drawn is never prepared.
-        // When a warm-up has gone quiet the view logs what it took, and the frame of a preparation and the frame of the
-        // label's first real draw are each timed for their own line (--no-watermark-prepare skips the preparations, to
-        // compare).
+        //   word) and changes only its opacity. Once per font, text and count; a watermark that is drawn is never prepared.
+        // - Diagnostics are off unless the player asks for them with --watermark-probe (lane B521). With it a warm-up
+        //   that has gone quiet logs what it took, and the frame of a preparation and the frame of the label's first real
+        //   draw are each timed for their own line. Without it no recorder is started and no line is written.
+        //   (--no-watermark-prepare skips the preparations, to compare.)
 
         /// <summary>
         /// Main-thread time one frame's warm-up may take after its first character; a frame with a character to add
@@ -61,6 +63,9 @@ namespace FFXU.Modding
         /// <summary>Characters this view's warm-up added to watermark font assets since the view was made.</summary>
         public int WatermarkWarmAdded { get; private set; }
 
+        /// <summary>Lane B521 (item 6): characters the warm-up scanned (one per table lookup) since the view was made.</summary>
+        public long WatermarkWarmScansForTest { get; private set; }
+
         /// <summary>Labels made for watermarks (lane B494: tests that a prepared one is all a word needs).</summary>
         public int WatermarkLabelsMade { get; private set; }
 
@@ -77,6 +82,11 @@ namespace FFXU.Modding
         // (it was drawn for real, or is gone) does not leave its wait behind for the next word
         private bool _gateAsked;
 
+        /// <summary>Lane B521 (item 3): --watermark-probe turns the preparation/first-draw probes and the watermark
+        /// log lines on; without it they are off, and nothing of them runs.</summary>
+        public const string WatermarkProbeFlag = "watermark-probe";
+        public static bool WatermarkProbeEnabled { get; } = GameSettings.Flag(WatermarkProbeFlag);
+
         /// <summary>The command-line switch that leaves every watermark's label to its first real draw.</summary>
         public const string NoWatermarkPrepareFlag = "no-watermark-prepare";
 
@@ -86,12 +96,13 @@ namespace FFXU.Modding
         /// </summary>
         public static bool WatermarkPrepareEnabled { get; } = !GameSettings.Flag(NoWatermarkPrepareFlag);
 
-        // A warm-up is under way from its first character or preparation until a frame finds nothing left to do; what it
-        // took is logged then, once per font.
+        // A warm-up is under way from its first character or preparation until a frame finds nothing left to do. What
+        // it took is logged then, once per font, with the probes only; the bookkeeping ends either way (lane B521).
         private bool _warmBusy, _warmQuiet;
         private readonly List<string> _warmFonts = new List<string>(2);
 
-        private PrepareProbe _probe;
+        /// <summary>Lane B521 (its review): fonts whose warm-up has not yet gone quiet (0 once it has).</summary>
+        public int WarmFontsHeldForTest => _warmFonts.Count;
 
         /// <summary>
         /// Lane B494: adds to each declared watermark's font asset the characters it can draw that the asset lacks,
@@ -103,7 +114,7 @@ namespace FFXU.Modding
             StepProbes();
             if (Application.isPlaying) _prepareGate.Note(Time.unscaledDeltaTime * 1000.0, _gateAsked); // the frame that just ended
             _gateAsked = false;
-            if (_warmBusy && _warmQuiet) LogWarmReport();
+            if (_warmBusy && _warmQuiet) EndWarmUp();
             _preparedThisTick = false;
 
             bool complete = true, added = false;
@@ -118,6 +129,12 @@ namespace FFXU.Modding
                     if (t == null || !t.Watermark || string.IsNullOrEmpty(t.Text) || !_texts.TryGetValue(t, out var ts)) continue;
                     var asset = ModFontRegistry.ResolveWatermarkAsset(t.Font);
                     if (asset == null || asset.atlasPopulationMode != AtlasPopulationMode.Dynamic) continue;
+                    // Lane B521 (item 6): a text warm for this cache generation is not scanned again.
+                    if (ts.WarmDone && ts.WarmGen == ModFontRegistry.WatermarkWarmGeneration
+                        && string.Equals(ts.WarmDoneFont, t.Font, StringComparison.Ordinal)
+                        && string.Equals(ts.WarmDoneText, t.Text, StringComparison.Ordinal)
+                        && ts.WarmDoneCount == t.UseCount) continue;
+                    bool textComplete = true;
                     string upper = CachedCase(t.Text, true, ref ts.WarmUpperSrc, ref ts.WarmUpper);
                     string lower = CachedCase(t.Text, false, ref ts.WarmLowerSrc, ref ts.WarmLower);
                     var table = asset.characterLookupTable;
@@ -127,14 +144,16 @@ namespace FFXU.Modding
                         if (v == 3 && !t.UseCount) break;
                         for (int k = 0; k < s.Length; k++)
                         {
+                            WatermarkWarmScansForTest++;
                             char c = s[k];
                             if (table.ContainsKey(c) || char.IsControl(c) || ModFontRegistry.WatermarkCharacterReady(t.Font, c)) continue;
+                            textComplete = false;
                             if (!timed)
                             {
                                 budgetEnd = WarmNow() + (long)(WatermarkWarmBudgetMs * Stopwatch.Frequency / 1000.0);
                                 timed = true;
                             }
-                            else if (WarmNow() > budgetEnd) { complete = false; break; } // the rest waits for the next frame
+                            else if (WarmNow() > budgetEnd) { complete = false; textComplete = false; break; } // the rest waits for the next frame
                             if (ModFontRegistry.AddWatermarkCharacter(t.Font, c))
                             {
                                 WatermarkWarmAdded++;
@@ -142,6 +161,14 @@ namespace FFXU.Modding
                                 NoteWarmFont(t.Font);
                             }
                         }
+                    }
+                    if (textComplete)
+                    {
+                        ts.WarmDone = true;
+                        ts.WarmGen = ModFontRegistry.WatermarkWarmGeneration;
+                        ts.WarmDoneFont = t.Font;
+                        ts.WarmDoneText = t.Text;
+                        ts.WarmDoneCount = t.UseCount;
                     }
                 }
             }
@@ -157,6 +184,15 @@ namespace FFXU.Modding
             _warmFonts.Add(font);
         }
 
+        // A warm-up has gone quiet. The report is a diagnostic and comes with the probes only (--watermark-probe); the
+        // fonts' names are let go either way, so a view keeps none for its life when they are off.
+        private void EndWarmUp()
+        {
+            if (WatermarkProbeEnabled) { LogWarmReport(); return; }
+            _warmFonts.Clear();
+            _warmBusy = false;
+        }
+
         private void LogWarmReport()
         {
             for (int i = 0; i < _warmFonts.Count; i++)
@@ -170,8 +206,8 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B494: draws the first watermark of a group just drawn that is declared, warm and not drawn this frame,
-        /// once and unseen, so that its first real draw finds its label made and laid out. At most one a frame; never
-        /// one that counts (use_count), which draws a number, not its text.
+        /// once and unseen, so that its first real draw finds its label made and laid out. At most one a frame. One that
+        /// counts (use_count) draws a number, never its text: its label is prepared for the number (lane B521, item 2).
         /// </summary>
         private void PrepareWatermarkLabel(GroupState gs)
         {
@@ -181,13 +217,16 @@ namespace FFXU.Modding
             {
                 var t = texts[i];
                 if (t == null || !t.Watermark || string.IsNullOrEmpty(t.Text) || !_texts.TryGetValue(t, out var ts)) continue;
-                // Lane B494 (its review): a count draws its number, never its text, so no label is prepared for the text
-                if (t.UseCount) continue;
                 if (ts.WmPlacedTick == _warmTick) continue; // drawn this frame
-                if (ts.PreparedUpper == t.Uppercase && string.Equals(ts.PreparedSrc, t.Text, StringComparison.Ordinal)
+                // Lane B521 (item 2): a count draws its number, so its label is prepared for the count, never its text.
+                int preparedCount = t.UseCount ? t.CountTarget : int.MinValue;
+                if (ts.PreparedCount == preparedCount && ts.PreparedUpper == t.Uppercase
+                    && string.Equals(ts.PreparedSrc, t.Text, StringComparison.Ordinal)
                     && string.Equals(ts.PreparedFont, t.Font, StringComparison.Ordinal))
-                    continue; // once per font and text
-                string text = t.Uppercase ? CachedUpper(t.Text, ref ts.CachedUpperSrc, ref ts.CachedUpper) : t.Text;
+                    continue; // once per font and text (and count)
+                string text = t.UseCount
+                    ? HudTextFormat.CachedNumber(t.CountTarget, ref ts.CachedCountVal, ref ts.CachedCountStr)
+                    : t.Uppercase ? CachedUpper(t.Text, ref ts.CachedUpperSrc, ref ts.CachedUpper) : t.Text;
                 if (!ModFontRegistry.WatermarkHasCharacters(t.Font, text)) continue; // its glyphs first
 
                 double ms = 0;
@@ -199,9 +238,10 @@ namespace FFXU.Modding
                     ts.PreparedSrc = t.Text;
                     ts.PreparedFont = t.Font;
                     ts.PreparedUpper = t.Uppercase;
+                    ts.PreparedCount = preparedCount;
                     ts.PreparedDrawn = false;
                     _preparedThisTick = true;
-                    BeginProbe(ProbePrepare, "not prepared (--" + NoWatermarkPrepareFlag + ")", text, -1, 0);
+                    if (WatermarkProbeEnabled) BeginProbe(ProbePrepare, "not prepared (--" + NoWatermarkPrepareFlag + ")", text, -1, 0);
                     return;
                 }
 
@@ -219,9 +259,19 @@ namespace FFXU.Modding
                 TextMetrics(t, gs, out float fontSize, out float ls, out bool isCinzel, out float x, out float y);
                 float textScale = ComputeTextScale(t, gs.DrawnRect, gs.Scale, text, fontSize, ls, isCinzel, out _);
                 float drawSize = fontSize * textScale;
+                // Lane B521 (item 4): a suffix draws left of itself; prepare where the real draw places it.
+                float drawX = x;
+                if (!string.IsNullOrEmpty(t.Suffix))
+                {
+                    float sSize = Mathf.Max(10f, t.SuffixSize * gs.Scale);
+                    float estSuf = EstimateTextWidth(t.Suffix, sSize, 0f);
+                    float suffixW = ts.SuffixMeasuredWidth > 1f && Mathf.Abs(ts.SuffixMeasuredWidth - estSuf) < estSuf * 0.6f
+                        ? ts.SuffixMeasuredWidth : estSuf;
+                    drawX = x - suffixW - 2f * gs.Scale;
+                }
                 long b0 = ModFontRegistry.ManagedBytesAllocated();
                 long t0 = Stopwatch.GetTimestamp();
-                PlaceLabel(text, t.Font, drawSize, ls * textScale, t.Color, WatermarkPrepareOpacity, x,
+                PlaceLabel(text, t.Font, drawSize, ls * textScale, t.Color, WatermarkPrepareOpacity, drawX,
                     y - drawSize * (isCinzel ? 0.97f : 0.94f), t.Align, t.Outline, true, 1f, 1f, 0f, underLayer: true, word: ts);
                 ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 long now = ModFontRegistry.ManagedBytesAllocated();
@@ -230,12 +280,13 @@ namespace FFXU.Modding
                 ts.PreparedSrc = t.Text;
                 ts.PreparedFont = t.Font;
                 ts.PreparedUpper = t.Uppercase;
+                ts.PreparedCount = preparedCount;
                 ts.PreparedDrawn = false;
                 WatermarkLabelsPrepared++;
                 _preparedThisTick = true;
                 _warmBusy = true;
                 _warmQuiet = false;
-                BeginProbe(ProbePrepare, "prepared", text, ms, bytes, waited);
+                if (WatermarkProbeEnabled) BeginProbe(ProbePrepare, "prepared", text, ms, bytes, waited);
                 return;
             }
         }
@@ -306,6 +357,7 @@ namespace FFXU.Modding
         // starts the second probe; the time from here to EndFirstDrawProbe is the HUD's own code of that draw.
         private long BeginFirstDrawProbe(TextState ts)
         {
+            if (!WatermarkProbeEnabled) return 0;
             if (ts.PreparedSrc == null || ts.PreparedDrawn) return 0;
             ts.PreparedDrawn = true;
             _firstDrawAlloc = ModFontRegistry.ManagedBytesAllocated();
@@ -324,6 +376,7 @@ namespace FFXU.Modding
 
         private void StepProbes()
         {
+            if (!WatermarkProbeEnabled) return;
             if (_probes[ProbePrepare].Ticks <= 0 && _probes[ProbeFirstDraw].Ticks <= 0) return;
             long alloc = ModFontRegistry.ManagedBytesAllocated();
             double frameMs = Time.unscaledDeltaTime * 1000.0;
@@ -411,7 +464,10 @@ namespace FFXU.Modding
     /// 10 ms however quiet the frame is, and the first frames of a battle are long for the game's own reasons (35-57 ms
     /// measured without a preparation), so a preparation waits for quiet frames: the last <see cref="QuietFrames"/>
     /// each at most <see cref="QuietFrameMs"/>. A game that never gets that quiet (a slow one) is not kept waiting
-    /// for ever: after <see cref="PatienceFrames"/> frames the label is prepared all the same.
+    /// for ever: after <see cref="PatienceFrames"/> frames the label is prepared all the same. Frames are rendered
+    /// frames, at any game speed; the count runs from the frame a word first asked, whether or not it asks on each one
+    /// (lane B521, item 5), and a word that has stopped asking for three frames in a row takes nothing of it along.
+    /// The gate holds no watermark back: one shown before its preparation is drawn for real, as before lane B494.
     /// </summary>
     public sealed class WatermarkPrepareGate
     {
@@ -426,6 +482,9 @@ namespace FFXU.Modding
 
         private readonly double[] _lengths = new double[QuietFrames];
         private int _noted, _next, _waiting = -1;
+        // Lane B521 (item 5): frames since a wait began, counted whether or not a word still asks on them; a word
+        // gone for a few frames (drawn for real, or removed) drops its age with its wait, as fix 2 dropped the count.
+        private int _age = -1, _offStreak;
 
         /// <summary>Frames since a preparation first found the frames too long (0 when none waits).</summary>
         public int Waited => _waiting < 0 ? 0 : _waiting;
@@ -437,6 +496,7 @@ namespace FFXU.Modding
             _next = (_next + 1) % QuietFrames;
             if (_noted < QuietFrames) _noted++;
             if (_waiting >= 0) _waiting++;
+            if (_age >= 0) _age++;
         }
 
         /// <summary>
@@ -447,18 +507,21 @@ namespace FFXU.Modding
         public void Note(double frameMs, bool waiting)
         {
             Note(frameMs);
-            if (!waiting) _waiting = -1;
+            if (!waiting) _waiting = -1; // the age keeps running while the word asks on and off (item 5)
+            if (waiting) _offStreak = 0;
+            else if (_age >= 0 && ++_offStreak >= 3) { _age = -1; _offStreak = 0; }
         }
 
         /// <summary>A watermark is warm and its label is ready: it waits from this frame on if the frames are long, for
         /// as long as it keeps asking (once a frame).</summary>
         public void Arm()
         {
+            if (_age < 0) _age = 0;
             if (_waiting < 0) _waiting = 0;
         }
 
         /// <summary>The label was prepared: the next one waits afresh.</summary>
-        public void Disarm() => _waiting = -1;
+        public void Disarm() { _waiting = -1; _age = -1; _offStreak = 0; }
 
         /// <summary>
         /// True once enough frames were noted to tell, when the last <see cref="QuietFrames"/> were each quiet, or when
@@ -468,6 +531,7 @@ namespace FFXU.Modding
         {
             get
             {
+                if (_age >= PatienceFrames) return true;
                 if (_waiting >= PatienceFrames) return true;
                 if (_noted < QuietFrames) return false;
                 for (int i = 0; i < QuietFrames; i++)

@@ -454,6 +454,28 @@ namespace FFXU.Runtime.AirshipMap
             return false;
         }
 
+        /// <summary>
+        /// The greybox stage's occlusion test (stage-local: <see cref="UvToWorld"/>/<see cref="WorldToUv"/> over
+        /// <paramref name="mapSize"/>, heights scaled by <paramref name="heightScale"/>): the same test as
+        /// <see cref="AnchorOccluded(AirshipMapWorld, Vector3, Vector3, System.Func{Vector3, Vector2}, System.Func{float, float})"/>
+        /// without the two per-frame delegates its callers used to allocate (one per label per frame).
+        /// </summary>
+        public static bool AnchorOccluded(AirshipMapWorld world, Vector3 cameraPos, Vector3 anchor,
+            float mapSize, float heightScale)
+        {
+            if (world == null) return false;
+            const int steps = 16;
+            for (int i = 1; i < steps; i++)
+            {
+                float t = i / (float)steps;
+                Vector3 p = Vector3.Lerp(cameraPos, anchor, t);
+                Vector2 uv = WorldToUv(p, mapSize);
+                if (uv.x < 0f || uv.x > 1f || uv.y < 0f || uv.y > 1f) continue;
+                if (p.y < world.HeightAt(uv.x, uv.y) * heightScale - 1e-3f) return true;
+            }
+            return false;
+        }
+
         /// <summary>Priority for overlap crowding; higher wins. Locked (not found) labels always yield.</summary>
         public static int Priority(AirshipLabelState state, bool found)
         {
@@ -468,34 +490,62 @@ namespace FFXU.Runtime.AirshipMap
         }
 
         /// <summary>
-        /// Moves lower-priority label rects down (screen y down) by the smallest offset that clears every
-        /// higher-priority rect, up to <paramref name="maxShift"/> px. Writes the chosen offsets into
-        /// <paramref name="yOffsets"/> and marks <paramref name="crowded"/> for labels still overlapping after
-        /// the shift budget. Deterministic; no allocation.
+        /// Places the label rects one at a time in rank order (higher priority first, then lower index): each moves down
+        /// (screen y down) by the smallest offset that clears every readable label placed before it, at that label's final
+        /// place, up to <paramref name="maxShift"/> px. A label still overlapping one of them after the budget is marked
+        /// <paramref name="crowded"/> (drawn faint) and is no obstacle for the labels after it. So every overlapping pair
+        /// left has a crowded label in it, at any priorities (step J: two Idle labels used to stay drawn over each other,
+        /// and a label checked against another's first place could be met by that one's later move). Deterministic; no
+        /// allocation (<paramref name="yOffsets"/> holds NaN for "not placed yet" while it runs).
         /// </summary>
         public static void ResolveOverlaps(Rect[] rects, int[] priorities, float[] yOffsets, bool[] crowded, float maxShift)
         {
             int n = rects.Length;
-            for (int i = 0; i < n; i++) { yOffsets[i] = 0f; crowded[i] = false; }
-            for (int i = 0; i < n; i++)
+            if (!(maxShift >= 0f)) maxShift = 0f;
+            for (int i = 0; i < n; i++) { yOffsets[i] = float.NaN; crowded[i] = false; }
+            for (int k = 0; k < n; k++)
             {
-                float shift = 0f;
+                int next = -1;
+                for (int i = 0; i < n; i++)
+                    if (float.IsNaN(yOffsets[i]) && (next < 0 || Outranks(i, next, priorities))) next = i;
+                Place(next, rects, yOffsets, crowded, maxShift);
+            }
+        }
+
+        /// <summary>Label <paramref name="a"/> is placed before <paramref name="b"/>: higher priority, then lower index.</summary>
+        private static bool Outranks(int a, int b, int[] priorities)
+            => priorities[a] > priorities[b] || (priorities[a] == priorities[b] && a < b);
+
+        /// <summary>Label <paramref name="j"/> is in the way of <paramref name="i"/>: placed already and readable.</summary>
+        private static bool Obstacle(int j, int i, float[] yOffsets, bool[] crowded)
+            => j != i && !float.IsNaN(yOffsets[j]) && !crowded[j];
+
+        private static void Place(int i, Rect[] rects, float[] yOffsets, bool[] crowded, float maxShift)
+        {
+            int n = rects.Length;
+            float shift = 0f;
+            bool moved = true;
+            // Each pass that meets an obstacle moves the label just under it; the shift only grows and takes one of at most
+            // n values (an obstacle's bottom), so this ends within n passes or at the budget.
+            while (moved && shift <= maxShift)
+            {
+                moved = false;
+                Rect mine = Offset(rects[i], shift);
                 for (int j = 0; j < n; j++)
                 {
-                    if (j == i || priorities[j] <= priorities[i]) continue;
+                    if (!Obstacle(j, i, yOffsets, crowded)) continue;
                     Rect other = Offset(rects[j], yOffsets[j]);
-                    Rect mine = Offset(rects[i], shift);
                     if (!mine.Overlaps(other)) continue;
-                    float needed = other.yMax - mine.yMin;
-                    if (needed > 0f) shift += needed;
+                    float needed = other.yMax - rects[i].y;
+                    if (needed > shift) { shift = needed; moved = true; break; }
                 }
-                yOffsets[i] = Mathf.Min(shift, maxShift);
-                Rect moved = Offset(rects[i], yOffsets[i]);
-                for (int j = 0; j < n; j++)
-                {
-                    if (j == i || priorities[j] <= priorities[i]) continue;
-                    if (moved.Overlaps(Offset(rects[j], yOffsets[j]))) { crowded[i] = true; break; }
-                }
+            }
+            yOffsets[i] = Mathf.Min(shift, maxShift);
+            Rect at = Offset(rects[i], yOffsets[i]);
+            for (int j = 0; j < n; j++)
+            {
+                if (!Obstacle(j, i, yOffsets, crowded)) continue;
+                if (at.Overlaps(Offset(rects[j], yOffsets[j]))) { crowded[i] = true; break; }
             }
         }
 

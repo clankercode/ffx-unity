@@ -3262,6 +3262,191 @@ switch character with S/D and the summary follows; activate a node and the count
 panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
 lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
 
+### 466. B520 free-cam-nits: nothing reaches the game in Free, P included
+Build: the first build with B520. Field: press F (game holds, camera yours: WASD, mouse, Q/E). Press P: the game runs
+on with the camera still yours and the toast says so; P again holds it; F gives the game's camera back. Nothing
+pressed in Free should reach the game. Battle (Battle camera controls on, Battle free camera on): F gives you the
+camera while the battle waits for a command; F again gives the menus back; P holds/runs the battle; after the battle
+nothing stays held. Settings › Controls: rebind Free camera to G and check the toast, the operations menu help line
+and the Battle free camera row say G; binding a Gameplay action to P is refused.
+
+### 467. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
+Build: the first build with B488. Underwater battle with a KO (any battle in the sea): the KO'd body still sways and
+turns in the current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
+about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the hips go on
+swaying and turning; the hips' root turns alone and stops where its joints hold it (before, each limb settled a little
+of its own). There should be no jump at that moment and none when it is shoved. `--ragdoll-sway=sim` gives the old
+simulated sway, to compare. On land nothing changes.
+
+### 468. B499 save-editor-3: the Save Editor's gear page (weapons, armour, auto-abilities)
+Build: the first build with B499. Esc › Mods › Save Editor › Equipment & Auto-Abilities: pick an equipped weapon with
+free ability slots and open an empty slot. An ability the piece already has shows as "Slot N", greyed, and pressing it
+says "already on the piece". Pick another ability, save in game and reload that save: the ability is still there and
+the wearer's stats look right. Clear slot 1 on a piece with two abilities: the list still names the second; the
+slot-count tabs refuse a count below that slot. Close each Save Editor window once: it closes on the first press.
+
+### 469. B522 urn-helper-2: the Magic Urn helper keeps the right urn after the first pick
+Build: the first build with B522. Settings › Mods: turn on "Allow cheat mods", then Magic Urn helper (1.1.0). In the
+Cavern of the Stolen Fayth urn fight a gold RIGHT badge sits over the urn to hit next and a light-blue TARGET badge
+over the urn under your cursor. Hit the badged urn: RIGHT moves to the next un-hit urn (the real urn first, then the
+lowest copy) and goes once only the trap is left. Leave the fight: nothing stays. In any other fight (Evrae's too) and
+on the field there is no badge from this mod. Switching the mod on mid-fight shows both badges at once.
+
+### 470. B531 flora-near-shrink: flora keeps its size as the camera comes close
+Build: the first build with B531. Lake Macalania Agency Front (maca00), Remastered, Free camera: dolly toward the
+crystal rock and ridge as in your five reports. The crystals keep their size and stay solid all the way in; only a
+crystal right at the lens (within about 2 m) speckles away instead of filling the screen. Grass and bushes elsewhere
+(Besaid, Kilika) behave the same: no shrinking as you walk up to them. The lake ice looks whole in Remastered and in
+Classic (F7). Nothing blocks paths, doors or walking.
+
+### 471. B526 small-ui-fixes-6: lightning window under the minimap, slider wheel, Stolen name, desert cactuar
+Build: the first build with B526. Win a battle with a steal and nothing else won: the Stolen card is wide and the
+name reads in full in both looks (e.g. "Sleeping Powder"). In the Sanubia desert rooms (bika*) the autosave mark is
+a small green cactuar with a pink flower instead of the chocobo, in the same corner. In a cutscene with the lightning
+strike window up, the minimap stays hidden and comes back after. The mouse wheel over a Settings slider no longer
+moves it (arrows and pad still do).
+
+### 472. B511 menu-model-fixes: one scale for the party chooser; Auron's arms; wedding Yuna's feathers
+Build: the first build with B511. Open the party chooser (triangle): everybody is drawn on one scale, feet on one
+line; Wakka and Rikku stand shorter than Auron and Kimahri. Yuna is drawn about 16 % smaller than in build 236,
+because the tallest member sets the frame for all; if you would rather keep her at build 236's size (Kimahri then
+16 % bigger), say so: it is a one-line change. Auron shows one sleeve and one bare arm in the chooser, as in the
+room, in both looks. With the wedding dress on Yuna (`--yuna-outfit=wedding` or a save that has it) she is whole,
+the feather fringes hang down both sides of the front slit, and through a whole idle turn they swing as in the
+field without a jump once per turn. In a battle, a reserve member's hair and cloth in the portrait move as smoothly
+as on the field.
+
+### 473. B506 arena-helper: an Arena window and a region counter in the field
+Build: the first build with B506. Settings › Mods › Arena Helper: turn on the Arena window and the Region counter.
+The window does the arena keeper's job (Regions, Species and Creations tabs, each fiend with its capture count); drag
+and resize it, it stays on screen in the field. The counter names the room's region and its captures (e.g.
+"Mi'ihen Highroad 0/8"). Walk Macalania Woods mcfr01 → mcfr04 and the lake agency: the region shows Macalania in
+mcfr01, mcfr02 and mcfr04, hides in mcfr03 (no random encounters there) and in the agency, and hides at the Monster
+Arena itself. If you had Capture Helper's old "Region window" on, it moves to the Arena window once on first start.
+
+### 474. B400 completionist: a Completionist checklist and the airship's "what's left" card
+Build: the first build with B400. Esc › Mods › Completionist: the checklist groups (Aeons, Airship, Primers,
+Celestial weapons, Dark Aeons, Jecht Spheres, Arena) with their counts and notes; scroll with the mouse wheel and the
+right stick. On the airship destination screen, the card lists what is left at each place. Aeons should read 8/8 on
+a save with every aeon. Tell us any row that is wrong for your save.
+
+### 475. B527 sin-water-load-flash: Sin's water shows from the first frame after a load
+Build: the first build with B527. In Remastered, load a save in sins00 (on Sin): the water shows from the first
+visible frame, with no flat or missing water first. Also try a room change into and out of sins00, mtgz03 and
+znkd12, a battle return there, and F7.
+
+### 476. B528 battle-free-cam: F and a Free button for the free camera in battle
+Build: the first build with B528. In a battle with Controls on, press F, or click Free on the camera bar: the free
+camera turns on and off. Confirming a command does not toggle it. With Controls off the refusal names the setting. A
+rebind of the key updates the bar's label. The bar sits clear of the turn-order tags.
+`--battle-free-camera=off` names itself in the message.
+
+### 477. B533 fiend-plate-entry: fiend name plates start at the fiend
+Build: the first build with B533. In the Macalania battle (Snow Wolf, Ice Flan, Mafdet) with Boss Bars on, each plate
+sits just above its fiend from the first frame, with no slide in from elsewhere. Also try a flying fiend (Evil Eye)
+and an ordinary battle.
+
+### 478. B510 voice-line-missing: Cid's line plays once, under his own subtitle, at ×2 and ×4
+Build: the first build with B510. On the airship bridge (hiku08) at ×2, then ×4: Cid's "Hey, how you plan on getting
+inside?" is voiced exactly once, under his own subtitle, and Lulu's "Well? Let's go!" doesn't play under it. Lulu's line
+may be subtitle-only at those speeds (the window still closes early; that cause is a follow-up). At ×1 everything
+sounds as before.
+
+### 479. B519 ko-body-stays: a KO'd member's body stays down until revived, through an aeon's summon and dismissal
+Build: the first build with B519. In a battle, let a member be KO'd, summon an aeon, dismiss it, then revive: the body
+stays where it fell the whole time and gets up only at the revive. Also try Change while the aeon is out. Known gap:
+pressing F7 back to Remastered while the aeon is out brings no body back (follow-up).
+
+### 480. B535 capture-region-rooms: the Arena window shows the region you're in, in every room with encounters
+Build: the first build with B535. Open the Arena window and walk Macalania Woods mcfr01 → mcfr02 → mcfr04: in each room
+the region heading and all 10 fiends show without clicking, and a room with no encounters picks nothing. At the default
+window size only about 3 capture cards show; scroll or make the window taller.
+
+### 481. B536 exchange-stolen-autosale: no Stolen card in the gear exchange; auto battle skips it when every won piece is for sale
+Build: the first build with B536. (1) Win a battle with steals while your equipment is full (Sanubia Desert, bika03): in
+the gear exchange only "Equipment held" and "Equipment won" stand; the Stolen card fades out like gil and items. (2) With
+auto battle results on and every won piece marked for sale (or auto-mark on and remembered), the exchange is skipped,
+nothing is swapped, held gear is unchanged, and one log line names the pieces left behind. A piece not marked keeps the
+exchange open as before.
+
+### 482. B512 battle-entry-effect: the swirl, the white and the fade-in when a story battle starts
+Build: the first build with B512. Start a story battle (for example one where the party is placed for you) in both
+looks, at ×1 and again at ×2: streaks swirl from the middle of the screen out to the edges, the whole screen goes white,
+then the battle fades in through thin streaks. No white panel inset with a live border (the old artefact). At ×2 the
+white lasts the same number of game updates, so half as long on the clock.
+
+### 483. B501 map-fog-walls: the map's fog of war stands as walls only at the edge of what you have seen
+Build: the first build with B501. Open the map in Omega Ruins (omeg00/omeg01) and in a walked multi-level room (Sin's
+sins02), in both looks, and tilt to the steepest view: the corridor you walked is clear with a dark band under YOU, no
+flat fog slab over it; fog walls stand only where revealed ground meets unrevealed; unrevealed areas look like cloudy
+fog, not a solid sheet. Known: in omeg01 Classic at the steepest tilt a 6-pixel sliver can leak.
+
+### 484. B525 walk-model-keep: the walking model stays through chests, platforms, room changes and the Thunder Plains
+Build: the first build with B525. Pick Auron or Yuna as the walking model. In Sin (sins04) open a chest, ride a moving
+platform, then change rooms: the custom model stays through all three. On the Thunder Plains walk and dodge lightning:
+the custom model stays. Then watch a story scene: it still shows the game's own leader, not your chosen model. Known:
+sins04's chest and platform beats were checked by code only (no developer save there).
+
+### 485. B464 autobattle-editor: Smarter Autobattle profile manager, rule editor and flow chart
+Build: the first build with B464. In a battle (Macalania, F4 on) pause the mod with its button or **T** (P is now the
+free camera's pause): the turn waits; **Resume** keeps the mod and its panel, and **Step 1 Turn** lets one turn
+through. Esc › Mods › Profiles: the manager, rule editor and flow chart open over the Esc menu, stepped 40 px apart,
+title bars on screen. Profiles: create, copy, export, import, delete (second press). With a long profile the editor's
+rule list is its own scrolling box (wheel, scrollbar, right stick) and the buttons below it stay whole; in battle the
+editor draws over the party panel. Known: the mod's own panel still sits under the party panel, so a long quick-rule
+list runs under it at 720p; the editor opens over the left part of that panel at 720p (drag it); no node-graph editor
+yet.
+
+### 486. B524 auto-run-until: Smarter Autobattle runs in circles in the field until a goal is met
+Build: the first build with B524. Bikanel desert (or any field room with encounters), F4 on: a small draggable
+**Auto-run Until** window shows. Pick **None (run forever)** or **Captured all in this region**, press **Start**: the
+lead runs loops on open ground and fights each battle with auto battle, then carries on. Open a menu, walk off with
+your own keys/stick, change room or turn F4 off: it stops and the window says why. Talk to someone or hit a scripted
+scene: it never steers through it ("Stopped: cutscene"); a short loss of control shows "Paused…" and resumes.
+Known: the item-count stop is a later ticket; battle pause/resume and Captured-all were proven in tests, not yet live.
+
+### 487. B463a airship-world-map: a 3D board of Spira for the airship's destination list (tech half, greybox)
+Build: the first build with B463a. Start the player with `--airship-map-board` (add it to the end of the line in
+`ffx.sh`). On the airship bridge open the destination list: a 3D board of Spira shows labelled places you have found.
+Pick one with mouse, keys or pad: the game's own "travel here?" question comes up for that place and you answer it
+yourself. Esc (or back) at any time, even while it is moving the cursor, gives the game's own list back. Known: the
+look is greybox (B463b is designing it); password places sit at stand-in spots; "Besaid - Ancient Road #2" draws just
+off the coast; the board is behind the flag until the design lands.
+
+### 488. B542 auron-menu-arm: Auron's free arm hangs out of his coat in the menus
+Build: the first build with B542. In the party chooser (Sphere Grid › Choose a member and the other triangle-menu
+pages) and in the battle reserve portraits, Auron's free arm hangs out of his coat sleeve with a relaxed hand, in both
+Remastered and Classic: no empty sleeve, no stiff hand across his chest. Walking in the field, the arm is still tucked
+in the coat, as in the game.
+
+### 489. B540 ui-fixes-7: slider handles on the track; Grid Stats clear of the footer
+Build: the first build with B540. In Settings › Audio and Interface, every slider handle sits centred on its track,
+the fill ends at the handle, and all eight move the same way (drag, click the track, keys, pad, wheel). In the Sphere
+Grid with Grid Stats open (T), the stats panel never covers the node-info footer, at 4:3 and wide, in both looks.
+
+### 490. B547 small-leftovers: "(no name)" in the exchange log, mod windows keep their place through a battle, Free carried into battle
+Build: the first build with B547. Win a battle whose gear-exchange results leave behind a piece with no name: the
+close log names it "(no name)" and never ends in an empty suffix. With an `under_minimap` mod window moved under the
+minimap, fight a battle and come back into the same room: the window is where it was; walk or load into another
+room: it starts at the top left until that room's minimap places it. Press the free-camera key (F) in the field and
+walk into a battle: the battle camera bar shows "Camera · free" with Free lit, and picking Auto gives the camera
+back; F pressed in battle shows the same, and F7 (look switch) changes neither.
+
+### 491. B538 mod-window-collapse: a collapsed mod window folds to its title bar
+Build: the first build with B538. Open the Monster Arena window and click the chevron: only the title bar stays
+(about 41 px at 720p); click again and the full height comes back. Drag the folded bar by its title: it moves and stays
+folded. Drag the grip at the bar's bottom-right corner: the window unfolds to the height it had and resizes from there.
+Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
+chevron. A restart of the game does not keep the fold (nor the place and size), as before.
+
+### 492. B539 map-fog-angles: the room map's fog of war reads right from every angle
+Build: the first build with B539. In Omega Ruins (or any room with unexplored parts), open the room map (M) and orbit it
+from the top down to a low angle. Unexplored parts stay as dim teal relief under a soft ground mist at every angle (no
+box lid or cell walls); explored ground keeps its texture and colour, and a mint band on the ground marks where explored
+ends. In Remastered the edge of the explored part is rounded, not a 40-unit staircase; Classic keeps crisp cells. Far or
+deep parts the map fades stay faded, not brighter than explored ones. Walk a few steps into new ground and watch the
+reveal: a cell mid-fade shows the mint band for about half a second. Say if that flash is unwanted.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

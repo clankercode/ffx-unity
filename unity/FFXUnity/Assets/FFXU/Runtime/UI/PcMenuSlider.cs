@@ -1,6 +1,7 @@
-// FFXU (lane B505 slider-control): one shared slider for every Settings slider (Audio rows, Interface scale, Subtitle
-// size). A click anywhere on the track sets the value there and starts a drag; the knob is 18 px wide with a hit area
-// the row's height (42 px) and the bar is half the knob's height (9 px); the filled part is drawn in the accent colour.
+// FFXU (lane B505 slider-control; lane B540, real sliders): one shared slider for every Settings slider (Audio rows,
+// Interface scale, Subtitle size). A click anywhere on the track sets the value there and starts a drag; the handle is
+// an 18 px round knob centred on a 10 px track, with a hit area the row's height (42 px); the filled part ends at the
+// handle's centre. The stylesheet (pc-menu.uss, .pc-slider*) draws it.
 // Ctrl+click (or Cmd+click) opens a small value field in place, as does a click on the row's value label; Enter applies
 // and Esc cancels (the row parses, clamps and snaps the text). Left/Right, the pad and the wheel stay the rows' own.
 using System;
@@ -19,10 +20,13 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class PcMenuSlider : VisualElement
     {
-        /// <summary>The knob's width and visible diameter; its hit area is the row's full height.</summary>
+        /// <summary>The handle's width and diameter; its hit area is the row's full height.</summary>
         internal const float KnobSize = 18f;
-        /// <summary>The bar's height: 50% of the knob's height.</summary>
-        internal const float TrackHeight = KnobSize * 0.5f;
+        /// <summary>The track's height (the stylesheet's <c>.pc-slider-track</c> height).</summary>
+        internal const float TrackHeight = 10f;
+        /// <summary>The track's border (the stylesheet's <c>.pc-slider-track</c> border-width): the fill is drawn
+        /// inside it, so it ends at the handle's centre.</summary>
+        internal const float TrackBorder = 1f;
 
         private readonly VisualElement _track;
         private readonly VisualElement _fill;
@@ -64,6 +68,8 @@ namespace FFXU.Runtime.UI
         internal TextField EntryForTest => _entry;
         internal VisualElement TrackForTest => _track;
         internal VisualElement KnobForTest => _knob;
+        internal VisualElement FillForTest => _fill;
+        internal VisualElement KnobDotForTest => _knobDot;
 
         internal PcMenuSlider()
         {
@@ -92,17 +98,19 @@ namespace FFXU.Runtime.UI
         internal void SetPosition(float position)
         {
             _position = float.IsNaN(position) ? 0f : Mathf.Clamp01(position);
-            _fill.style.width = Length.Percent(_position * 100f);
-            if (_travelPx < 0f) Layout();
-            else _knob.style.left = _position * _travelPx;
+            Layout();
         }
 
+        /// <summary>Places the handle and the fill from the laid-out width: the handle's centre travels from half a
+        /// handle in from the left edge to half a handle in from the right edge, and the fill (drawn inside the
+        /// track's border) ends exactly at that centre. Nothing to do until the slider has a width.</summary>
         private void Layout()
         {
             float w = layout.width;
             if (float.IsNaN(w) || w <= 0f) return;
             _travelPx = Mathf.Max(0f, w - KnobSize);
             _knob.style.left = _position * _travelPx;
+            _fill.style.width = Mathf.Max(0f, _position * _travelPx - TrackBorder);
         }
 
         // ---- the pointer ----
@@ -150,7 +158,7 @@ namespace FFXU.Runtime.UI
         {
             Rect r = worldBound;
             float knob = _knob.worldBound.width;
-            if (!(knob >= 0f) || knob >= r.width) knob = 0f;
+            if (!(knob >= 0f) || knob >= r.width) knob = KnobSize;
             if (!(r.width - knob > 1f)) return false;
             _pixelsPerUnit = ScreenPixelsPerUnit(this);
             _trackLeft = (r.xMin + knob / 2f) * _pixelsPerUnit;

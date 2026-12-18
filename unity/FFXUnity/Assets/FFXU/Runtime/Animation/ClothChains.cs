@@ -258,6 +258,29 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>
+        /// Lane B511: the chain driver of <paramref name="shownModel"/> retargeted onto <paramref name="gameModel"/>'s
+        /// skeleton, by the field's one rule (<c>StateView3D.AttachX2Canonical</c> and, through <c>UI.MenuFigure</c>, every
+        /// menu): the rig map's <c>Cloth.*</c> and <c>Hair.*</c> chains (<see cref="BuildSpecsFromRigMap"/>: cloth authored
+        /// hanging drapes, cloth authored standing out is an ornament that keeps its shape, hair springs), and on another
+        /// character's motions the cloth chains no map names (<see cref="UnmappedClothSpecs"/>). <paramref name="rigView"/>
+        /// answers the body bones they keep out of. Null without a chain of two bones or more.
+        /// </summary>
+        internal static ClothChainDriver? CreateRetargeted(StateView3D.BoneDriver driver, string gameModel, string shownModel,
+            RigMap shownMap, RetargetRig rig, IReadOnlyList<ClassicLibrary.Part> parts, IRigView? rigView)
+        {
+            bool foreign = WalkModel.IsCrossCharacter(gameModel, shownModel);
+            var chainSpecs = BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f, ownMotions: !foreign);
+            // Lane B483: on another member's motions, cloth on bones no rig-map chain names hangs too (Rikku's strips)
+            if (foreign)
+            {
+                var taken = new HashSet<int>();
+                foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
+                chainSpecs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken));
+            }
+            return Create(driver, rig, rigView, chainSpecs);
+        }
+
+        /// <summary>
         /// Discovers unmapped multi-bone helper chains on <paramref name="driver"/> (such as a ponytail, hair or cloth
         /// chain whose bones have <c>Slot &lt; 0</c> in <paramref name="rig"/>) and creates a driver for them.
         /// Single-bone end effectors (e.g. <c>HeadTop</c>, <c>LeftFingers</c>) stay rigidly under their mapped parent.
@@ -395,13 +418,22 @@ namespace FFXU.Runtime.Animation
                 string name = chain.Name;
                 bool isCloth = name.StartsWith("Cloth", StringComparison.OrdinalIgnoreCase);
                 bool isHair = name.StartsWith("Hair", StringComparison.OrdinalIgnoreCase);
-                if (!isCloth && !isHair) continue;
+                // Lane B534: a tail (Kimahri's nine bones) is posed by its member's own motions; on another member's (the
+                // walking model) nothing moves it, so it springs to its authored line and swings with the body
+                bool isTail = !ownMotions && name.StartsWith("Tail", StringComparison.OrdinalIgnoreCase);
+                if (!isCloth && !isHair && !isTail) continue;
                 var elems = chain.Elements;
                 if (elems == null || elems.Length < 2) continue;
                 childCount ??= ChildCounts(driver);
                 var bones = ChainBones(driver, rig, elemToBone, childCount, elems, out int missingAt);
                 // Lane B507: hair lying on the skull stays with the head (the chain starts where it leaves the skull).
                 if (isHair) DropSkullLinks(driver, rig, bones);
+                if (isTail)
+                {
+                    if (bones.Count < 2) continue;
+                    result.Add(TailSpec(name, bones.ToArray()));
+                    continue;
+                }
                 // Lane B507: the end element the model lacks becomes the chain's end, from the map's rest joints.
                 Vector3 endOffset = missingAt > 0 && bones.Count > 0
                     && driver.Descs[bones[bones.Count - 1]].Element == elems[missingAt - 1]
@@ -623,6 +655,29 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B442: hair spring settings for replacement models, in model units (FFX-2 Rikku is about 14 tall,
         /// like the party; her HD hair profile's back chain is 40 / .70 / 5.5).</summary>
         internal const float HairStiffness = 40f, HairDampingRatio = .6f, HairGravity = 5.5f, HairInertia = .3f;
+
+        /// <summary>
+        /// Lane B534: a tail on another member's motions. A heavy spring to its authored line (it never hangs straight
+        /// down like cloth) that lags the body (more inertia than hair) and swings at most 35 degrees from that line.
+        /// </summary>
+        internal static ClothChainSpec TailSpec(string name, int[] bones) => new ClothChainSpec
+        {
+            Name = name,
+            Bones = bones,
+            Mode = ClothMode.Physics,
+            Gravity = TailGravity,
+            Stiffness = TailStiffness,
+            Drag = 0.3f,
+            MaxAngleDeg = 35f,
+            HairSpring = true,
+            DampingRatio = TailDampingRatio,
+            Inertia = TailInertia,
+        };
+
+        /// <summary>Lane B534: the tail is held up by its own muscle, so gravity only sags it a little (with hair's
+        /// gravity the links' sag adds up and a five-link tail hangs half its length).</summary>
+        internal const float TailStiffness = 60f, TailDampingRatio = .8f, TailInertia = .6f,
+            TailGravity = 1.5f;
 
         /// <summary>Lane B438: a cloth chain whose authored links point on average more than this far from hanging
         /// straight down is an ornament (springs to its authored shape), not a drape.</summary>

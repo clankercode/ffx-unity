@@ -130,7 +130,7 @@
   - **Game**: the game's camera, as always.
   - **Free**: the game is held at its frame boundary and gets no input; WASD move, Q/E go down/up, the mouse looks, the wheel narrows or widens the field of view (20° to 100°, eased; lane B41; also the menu's "Free camera field of view" row; entering Free starts from the game's), Shift is ×4; on a pad the left stick moves, the right stick looks, the triggers go down/up and L3 is fast. Leaving Free lets the game go on from the update it was held at, with its own camera.
     - **F and P** (lane B497): F (Settings › Controls › "Free camera on / off") asks for Free, or from Free for the mode asked before it (Game, Third or First), through the same `CameraModes.Ask` as the menu's Mode row (the same line is said). Not while another screen holds the keys (the Esc menu, name entry, the room map, the operations menu) or a text field has the focus. P ("Pause game (free camera)", counted only while Free is drawn, in the field or a battle) lets the held game run on with the camera still free and the player's input still kept from it (`GameInput.HoldAll`), and holds it again. In the field F (or the menu) turning Free on pauses the game, the same as P (owner, 2026-12-17); in a battle F leaves it running. Leaving Free lets go of Free's own pause only: if P let the game run on, F off leaves it running. While it is held a toast stays under the F7 look toast, top centre: "[P] Game paused: P lets it run on", the key drawn as a key cap as bound now (`FreeCamToast`, allocation-free).
-    - **In a battle** (lane B497): Settings › Game › "Battle free camera" (Off by default; `--battle-free-camera=on|off`; counts only with "Battle camera controls" on, whose bar is the way back). F gives the battle's camera to the player, drawn as Free from the battle camera's pose: the mouse looks, WASD/QE/Shift move it, and those keys, the mouse and the pad stay from the battle and its menus (`GameInput.HoldAll`, the cursor locked, no body picking) while the battle runs on (F does not pause it; P pauses and resumes it as in the field). A toast says "[F] Battle free camera controls on: F to turn off". F again gives the menus back with the camera left where it is; the bar's indicator says "Camera · free", and a pick, Auto or the step key goes back to the battle's cameras. The battle's results, a game over or leaving the battle drops it. The effects follow it as they do Free's (the cull bypass and the drawn camera's matrix), and the KO framing leaves it alone. With the option off F does nothing in a battle, and a battle reads nothing more than before.
+    - **In a battle** (lanes B497/B528): with Settings › Game › "Battle camera controls" on (whose bar is the way back; there is no separate setting any more: lane B528 dropped B497's "Battle free camera", whose old field in a saved settings file is simply unread). `--battle-free-camera=on|off` still forces it for a run. F gives the battle's camera to the player, drawn as Free from the battle camera's pose: the mouse looks, WASD/QE/Shift move it, and those keys, the mouse and the pad stay from the battle and its menus (`GameInput.HoldAll`, the cursor locked, no body picking) while the battle runs on (F does not pause it; P pauses and resumes it as in the field). A toast says "[F] Battle free camera controls on: F to turn off". F again gives the menus back with the camera left where it is; the bar's indicator says "Camera · free", and a pick, Auto or the step key goes back to the battle's cameras. The battle's results, a game over or leaving the battle drops it. The effects follow it as they do Free's (the cull bypass and the drawn camera's matrix), and the KO framing leaves it alone. With the option off F does nothing in a battle, and a battle reads nothing more than before.
   - **Third person**: behind and above the party leader, 5.3 leader heights at 1× (lane B41: a third of the distance before; the leader's height now counts only the elements its skin follows, so 9.6 old heights are about 16 new ones), following with smoothing. The distance runs 0.45× to 10×: the wheel (×0.88 / ×1.14 a notch) and the menu's "Third-person distance" row (steps of 2^(1/5), about 15%, meeting 1×, 2×, 4× and 8×). The mouse or the right stick orbits. The boom keeps clear of the floor below it (the walk mesh), and "Boom stops at the floor's edge" stops it at the walkable floor's edge too.
     - **Scenery in the way** (menu row; lanes B41, B104, B115): **See through** (the default) leaves the boom whole and fades what stands between the camera and the leader: a screen-door fade in the room and character shaders (`Runtime/Shaders/SeeThrough.hlsl`, called from `ClassicSurface.hlsl`'s fragment and `FloraMossSurface.hlsl`'s depth pass). Pixels nearer the camera than the leader's chest (less a 0.45-leader-height margin so the leader stays whole) inside a soft-edged, pixel-round on-screen circle centred on the leader's chest (height-normalized basis `right/tanY`, `up/tanY`, round in pixels at every aspect ratio, sized in leader heights at the leader's depth and clamped on screen) are dropped in a 4×4 ordered pattern, keeping a quarter of what is in the way. Upward-facing ground near or below the leader's feet (oriented toward the camera, up-facing ramp 0.45..0.65, height ceiling 0.15 leader heights above the feet with a 0.25-height blend band) stays whole so the floor never dithers away while walls, trunks, pillars, roofs and overhangs fade. The **See-through size** row under it (`--see-through-size=small|normal|large`, mapping B104's "Half the view" to Normal) sets the circle's world diameter and upper screen-area clamp: **Small** (4 leader heights, max 6% of the view), **Normal** (6 leader heights, max 11%, default) or **Large** (9 leader heights, max 20% = B104's Small), with a lower radius floor of 8% of the shorter viewport edge so a wall right in front of the leader still fades at max zoom. The passes stay opaque, so nothing sorts differently and depth is still written. Rooms and water fade, in both looks (they share the Classic shaders); characters, NPCs and their cloth never do (the leader, the party and the people in front stay whole). It is set per camera as it renders (`SeeThroughFade`): only the world camera in Third person; Game mode, the room map, portraits and reflections see radius 0. **Pull the camera in** is the old way: the drawn room's own triangles stand as mesh colliders on layer 30 (baked off the main thread once a room, colliding with nothing else, removed when the mode ends), a sphere cast from the leader stops the boom at them, and it is let out again over about a third of a second.
   - **First person**: at the leader's eyes (the highest bone their drawn skin follows; the snapshot also sends elements no skin uses, which stood about a foot above Tidus's head), the leader's model and what they hold hidden; the mouse or right stick looks. Standing, the leader turns to face where the view looks (lane B39; Settings › Controls › "First person turns the leader", on by default; `--first-person-turn=on|off` for a run). FFXU asks for the view's heading each frame (`ffxu_set_player_heading`, `native/include/ffx_unity_heading.h`). At the frame boundary the native core writes it as the player's direction (`+0x168`, what `Ch_SetDir` sets). It writes only while the player has the control (the script context's control bit, as the snapshot's `PlayerControl`, and no battle), stands (speed 0) and has no stick or d-pad level up and no fixed direction. The game then turns the facing to it at its own standing rate (`Ch_MoveMotion`). Walking, the game's own steering sets the direction from the turned input, so he faces the walk: forward is the view, and a strafe faces the strafe until he stops. A suspended First person (a menu, a message, a scene, a battle) and every other mode ask nothing, so he keeps his heading. Entering First person starts the view where he faces.
@@ -443,7 +443,7 @@ tools/xleft.sh fetch <stamp>/data/r5
 - **Steps:** the fall, where it checks that the body rests on the floor inside the arena and each weapon stays in its hand. Then ragdolls off and on again while the body lies. For the fall that follows, the first fall's last weapon is treated as hidden by the game until the revive (drawing only; `--ragdoll-no-hidden-weapon` turns that off), so the revive takes it up on the way back. Then Yuna summons Valefor: the body must stay put and be pushed when Valefor lands. Then Valefor is dismissed and the party comes back. Then the revive: the body gets up where it lies and runs back. The weapons' switch to the game's pose of their parts and the hand-back's jump are measured, each weapon on its own; a weapon the game never shows on the way back must stay in the hand to the end (the game hides it at the hand-back); the hidden weapon must have followed the body and been judged at the hand-back; and the hand-back must come before Tidus's next command. Last, the battle goes on to its end with the boosters.
 - Once a second it logs the game's state (`game update ... time ... battlers ... order ... the game's positions`): the update, the game's clock, HP, CTB, the turn order and the game's positions. The switch checks compare the game's clock over 2 s before and after each switch. The update number is no measure of pace: on the real clock the game runs 10 to 30 updates a second at a steady 1.0 game-seconds a second. Each check prints `check ok:` or `check FAILED:`, and the run ends with `PASS` or `FAIL`.
 - `--ragdoll-clip=DIR` saves every drawn frame of the fall, the switch, the aeon's landing and the way back as JPEGs. The frame rate is capped at 60, so there is one picture per 16.7 ms of game time. Each frame's game time is in `DIR/frames.csv`; its first line says whether the rows were read bottom first (Vulkan: flip them). Encode a clip with `ffmpeg -framerate 60`.
-- `--ragdoll-cost=S` KOs all three fighters in the drawing instead. At 60 fps, where a frame carries one physics step, it measures the ragdolls' own time a frame and what they allocate. It splits that time into `Physics.Simulate`, the pushers and bounds, and the rest, first while the bodies fall and come to rest, then while they lie. The check fails at 0.4 ms or more (the brief's 0.3 ms budget; the owner accepted 0.316 ms as measured on 2026-12-04). It also logs the slowest frame and the first KO's first two physics steps: the session's first takes about 3 ms, a known one-off. Then, uncapped, it measures the frame time over S seconds with ragdolls on and S with them off. Use it on a GPU run. On x-left, `--size 1920x1080` alone gives a 1861×1024 window, so add Unity's own arguments: `tools/xleft.sh run --timeout 150 --size 1920x1080 -- -screen-width 1920 -screen-height 1080 -screen-fullscreen 1 ...`. The run's log gives the window's real size.
+- `--ragdoll-cost=S` KOs all three fighters in the drawing instead. At 60 fps, where a frame carries one physics step, it measures the ragdolls' own time a frame and what they allocate. It splits that time into `Physics.Simulate`, the pushers and bounds, and the rest, first while the bodies fall and come to rest, then while they lie. The check fails at 0.4 ms or more (the brief's 0.3 ms budget; the owner accepted 0.316 ms as measured on 2026-12-04; under water it was 0.7 ms from B462 to B488, and is 0.4 again). It also logs the slowest frame and the first KO's first two physics steps: the session's first takes about 3 ms, a known one-off. Then, uncapped, it measures the frame time over S seconds with ragdolls on and S with them off. Use it on a GPU run. On x-left, `--size 1920x1080` alone gives a 1861×1024 window, so add Unity's own arguments: `tools/xleft.sh run --timeout 150 --size 1920x1080 -- -screen-width 1920 -screen-height 1080 -screen-fullscreen 1 ...`. The run's log gives the window's real size.
 - `--ragdoll-census[=low]` (lane B345) KOs each of the party's fighters in the battle in turn, in the drawing only. With `=low` each is first brought under half its HP by the party's own Attacks (on the lowered fighter's own turn it hits the healthiest other party fighter instead, and a fiend only when none stands), smallest HP first, and measured at once, so its fall starts from the game's low-HP pose (a `census-bN-low-hp` picture); one the game KOs first is skipped and logged, and the run fails if fewer than half are measured. For each fall it takes 5 pictures 0.5 s apart from 0.1 s (`--ragdoll-shots=DIR`), waits for the body to rest (3 s; under water the drift's 9 s plus 1), then logs one `census:` line (how far the most bent joint is past its own limits about the rest pose, `RagdollRig.Over`: its twist about the joint's axis against the twist limit and the swing left against the swing limit; trunk, mean and most bend; spread; hips above the floor; lowest point; inside the arena; in the camera's view) and a "rest" picture, then revives it. It fails a rig made without the rest pose (it can't be judged) and a body still curled (a joint 10° or more past its limits); under water, one touching the floor, above 1.6 body sizes, out of view or out of the arena; in air, one not on the floor. With `--ragdoll-rest=fall` (the joints about the fall pose, as before B345) it only measures. `--ragdoll-medium=air|water` forces the medium (otherwise the battle's own underwater flag chooses it). Underwater battles: devsave 7 with `--battle=67,0,0` (mtgz07_a, Wakka's trial), and the others in `Look/Underwater/README.md`. Low HP with Rikku: `--devsave=58 --battle=8,0,0 --party=06010500020304ff` (Rikku, Yuna, Lulu; add `--x2-rikku --x2-yuna` on x-boss, which has the FFX-2 data). `--ragdoll-afloat` (lane B462) holds each census body 11 s after its rest line before the revive: under water it sways in the current with its eyes shut, and at 3 s the camera goes to Free and at 6.5 s back to Game (the overlay must not ease across either switch); with `--ragdoll-clip=DIR` the hold is recorded as `afloat-bN`. The `--ragdoll-cost` lines also give the drift's own time a frame (the floating bodies' current, tether and waves; mean and p99), part of the ragdolls' time. `--ragdoll-closeup` (B462 review) takes face stills from in front, about 0.6 m out at eye height, to check the KO eyes (lids shut, or the closed-eye frame): before each census fighter falls, five of it standing 0.1 s apart (`face-bN-alive-1..5`: eyes open, or a blink in one), and after its rest picture three of its KO'd body 0.5 s apart (`face-bN-ko-1..3`: shut in all three). Each still has a log line with the fighter's HP, the drawing-only KO bit, how far its lid bones are closed (and the KO part of that) and whether the closed-eye frame is drawn.
 - Lane B425: each census line also gives the lowest part and the highest part's bottom above the floor under them,
   whether the body sleeps, how often it was woken off the floor, whether every part is in the drawn frame, and the
@@ -460,6 +460,29 @@ tools/xleft.sh fetch <stamp>/data/r5
   12 to 14 units clear of it. For the same bodies the rule now steps back 16 to 38 units, unwidened, and leaves
   them 2.25 units clear (`KoFramingMarginTests` keeps a copy of the old rule for that comparison). A `census:`
   line's KO framing state (its `back`, `wider` and what it needs) tells how far the camera went for it.
+- `--selftest-aeon-ko=body` (lanes B502, B519) KOs a party member for real (the party's own Attack aimed at it; `--aeon-ko-body-victim=N`, default the first that is not Yuna; `--aeon-ko-body-two` KOs a second member that is not Yuna too, and checks that both bodies stay drawn and opaque through the aeon, both lie with their actors when the party is back, and the second still lies after the first is revived (Yuna cures herself on her turns under 60% while the two go down; run it on a stage whose formation places all three, such as `--battle=34,0,0`: on 9,1,0 the third member `--party` adds has no place and stands at the origin); `--aeon-ko-body-place=X,Z` then carries the settled body, lying, to that ground point, for a run that must cross Yuna's summon run: no stage's formation puts a body on it), heals Yuna, summons, lets the aeon Attack until a hit while it is out pushes the body, dismisses it, waits for the party, then revives the body with Item › Phoenix Down. It checks: the lying body drawn at full opacity on every frame from the summon to the revive (frames counted; the game's own hiding or fading of the fighter is counted beside it), a runner's kick, the aeon's landing push, a hit's push while the aeon is out, the body still with its actor after the party is back and where the aeon fight left it, and the revive getting up from there. Each check logs `check ok:` or `check FAILED:`; the run ends with `PASS` or `FAIL`. Stills go to `--aeon-ko-shots=DIR` (`aeon-ko-body-1-ko` to `-9-up`). `--aeon-ko-clip=DIR` keeps every frame from the summon to the revive as JPEGs at 60 fps (`DIR/frames.csv`, `ffmpeg -framerate 60`). `--aeon-ko-cost` logs the frames while the aeon is out: main-thread work less its waits for present, render thread, GPU (mean, p95, p99) and the ragdolls' own time and physics steps. `--aeon-ko-f7` switches to Classic and back while the aeon is out (the bodies go, then fall again). `--ragdoll-aeon=before` runs the ragdolls as before B519 (red run and cost baseline). Example: `--devsave=12 --battle=9,1,0 --party=01000405ff020306 --selftest-aeon-ko=body --aeon-ko-body-place=-11.7,-90 --aeon-ko-shots=b519` (on 9,1,0 Yuna runs from (-20, -120) to about (-4, -64)) (a water stage; `--battle=34,0,0` is Omega's dry one).
+- Lane B488, `--ragdoll-afloat`'s hold in numbers: every 0.25 s it logs where the body's hips are drawn and how far
+  they are turned from the start (`afloat trace <model> battler N: <s> s hips (x, y, z) turned <deg>° ..., asleep and
+  swaying` or `simulated`, then what kept a simulated body so: still settling, its joints' limits easing, a wave coming
+  for it, or a pusher's capsules within reach of its), a still every 2 s from 1 s (`afloat-bN-01s` to `afloat-bN-09s`,
+  then `afloat-bN-end`), and at the end one `afloat` line: the sway's size (the hips' way about their mean, level, rms,
+  in units and in body sizes), the farthest they are from where the hold began, their mean turn rate, for how much of
+  the hold the body was asleep and swaying, and of the rest what kept it simulated. `--ragdoll-sway=sim` keeps a settled
+  underwater body awake and simulated, as before B488, only to compare:
+  run the census with and without it and set the two `afloat` lines side by side (the sway's size is the same within 20%).
+  Every 2 s an `afloat joints <model> battler N` line gives the root's turn in each joint it has with a child of its
+  own (swing and twist from the rest pose against the joint's limits), as drawn and as the bodies are. Under
+  `--ragdoll-sway=sim` the census also keeps, beside each simulated body, three sways it would be drawn by had it fallen
+  asleep (by the share its own inertia gives, at 0.28 and at 0.6): every 0.25 s an `afloat shadow <model> battler N:
+  <s> s` line gives the root's turn from the step the body would have slept, simulated and drawn at each share, and at
+  the end one `afloat shadow <model> battler N: over N samples` line gives, for each share, the mean and most degrees
+  between the drawn root and the simulated one, where each ends, and the hips' sway and greatest distance beside the
+  simulated body's. Judge a drawn sway by these, in one run: two runs settle into different poses, so their `afloat`
+  lines differ by a few degrees before any change.
+  Under water a body now sleeps where it floats once it has been about its rest height for a second and nothing reaches
+  it, and is drawn swaying in the current (`Runtime/Battle/Ragdolls/README.md`); with every body asleep no physics step
+  is made. The `--ragdoll-cost` lines say for how many of the floating bodies' steps each was asleep and swaying, and of
+  the rest what kept each simulated.
 - `--ragdoll-verify` (lane B278) checks every ragdoll body, capsule, joint and the floor before each physics step and logs the first bad value with its owner (`ffx ragdolls: verify: <model>#<slot> body <n> (bone <name>): at (NaN, ...)`, at most 24 a session). Off, it costs nothing. The guard itself (`RagdollGuard`) is always on: a rig PhysX can't take is dropped and the fighter keeps the game's own pose (`ffx ragdolls: ... left to the game's own pose`). `--ragdoll-guard=off` turns it off, only to reproduce a crash with `--ragdoll-verify`.
 
 ## Shadows check
@@ -1078,6 +1101,21 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/xleft.sh fetch STAMP/data/bus-dump`.
 
+### Voice cues of a run (lane B510)
+
+- `--voice-log` writes the voice cues to the player log, one `ffx voice:` line each: every cue the script's sound side
+  queued (`read id=`, `start id=`, `stop id=` with the line's id) and `show:` when a speech window's text or state
+  changes (the speaker, the first page of the line, each window's state). A line starts with the update, the event
+  frame and the story flag, and ends with `mix=`, the RMS of the game's mix since the previous line. The flag also
+  switches on the native notes of the sound side (`ffx-unity: audio command`, `ffxu fmod trace`).
+- `--mute-pull` goes with it in a muted headless run: the mix is still pulled, so the sound engine's clock follows
+  the game's speed as in an audible run. `--mute` alone leaves it at x1, and a voice line's start and end hang on it.
+- A line that was read and never started was dropped; a start whose read lies long before it played under another
+  subtitle. The voice cue guard (native `voice_cue.rs`, lane B510) releases a line whose window closes before its
+  start: the next line is read instead of being ignored, and the released line's late start is refused (it played
+  under another's subtitle, and the line on standby started twice). With `--voice-log` the guard notes what it saw,
+  one `ffxu voice-cue:` line per standby, window, start, release and refused late start.
+
 ### Room holds keep the sound playing (lanes B190, B279)
 
 The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold (`FoliageRevealHold`) hold only the game's update
@@ -1333,6 +1371,7 @@ The game's message windows fade by the game's own opening and closing: the drawn
   `--albhed-test-mask=HEX` (with `--selftest-albhed` only) draws the text as if the letters in HEX were known (bit n the nth letter; `--albhed-test-switch=-1|0|1` sets the game's force switch too), read-only: the game's own letters are not changed. Known letters and names are drawn in colour 6 (pink), the others in the window's plain colour (lane B47).
 - `--selftest-swim-hint --devsave=104 --language=en --assume-focus [--swim-hint-seconds=S] [--swim-hint-dump] [--swim-hint-shots=DIR]`: lane B361. Swims on from a developer save in water (104: Baaj's hall, where the game's swim hint, Square: Surface and Cross: Dive, opens in its bottom-right window about 14 s on; developer save 1 showed none in two runs) and logs each message window (fields, frame, drawn rect, raw codes, plain text). Once a window whose text names buttons is open, it switches keyboard, Xbox and PlayStation (`ButtonGlyphs.UseForTest`), plus Classic look, logs the key block (badge and word rects, fill visibility and corner margins) and takes `swim-hint-<device>.png` plus `swim-hint-classic.png`. Passes when every device's badges are its keys, the block is left-aligned with a visible white `.message-fill` overlay and 20–40 pt bottom-right edge margins; fails when no such window opens in S seconds (60) or the hint closes before the pictures. `--swim-hint-dump` also logs the lower half's texts when they change and the scene (control, battle, place) every 2 s.
 - `--selftest-airship-helper=shot-only --airship-helper-primers --devsave=108 --mods --assume-focus [--airship-helper-shots=DIR] [--airship-helper-prefix=PREFIX]`: lane B399. Bundles Primer Helper beside Airship Helper and, on the NavMap (map 382), wants the Primer Helper window folded on arrival, clear of the Airship Helper window and of the game's destination list (its left edge right of 42% of the panel), folded and unfolded; pictures `-01b-primers-folded` and `-01c-primers-open`. Run it at 16:9 and 21:9 (`tools/xleft.sh run --headless --size 1680x720`) in both looks (`--look=classic|remastered`).
+- `--selftest-completionist --devsave=108 --mods --assume-focus [--completionist-shots=DIR] [--completionist-cost=S]`: lane B400. The bundled completionist mod as shipped (no folder overrides): its Esc › Mods action opens the checklist over the field (the folded title logged, then `01-checklist-folded`), a click unfolds the first group (`02-checklist-open`), a second press closes it again; with `--completionist-cost=S` it measures S seconds with the window open (main-thread work minus waits, render thread, GPU: mean/p95, the gap beside it). The NavMap window's pictures come from `--selftest-airship-lang --devsave=108 --airship-rows=N1,N2 --airship-shots=DIR` (the mod logs `nav <region> rows N: …` once per region change).
 - `--selftest-ability-curator --devsave=108 --mods --assume-focus [--curator-shots=DIR]`: lane B431. Runs the bundled Ability Curator (enabled on a copy) with cheat mods on: Triangle › Abilities greys the action on a refused row, offers it on an allowed one (pictures in both looks), needs a second press, unlearns, and the open list loses the row; then saves, loads (the game gives the bit back from the Sphere Grid, the kept list clears it again), lists the ability on Esc › Mods (both looks, then locked with cheats off), learns it again with "Learn again", and last starts a battle where an edit is refused as "not in battle" (the run ends there: FFXU.Modding may not ask for a battle win). Pictures `01`-`10` in `curator-shots/`.
 - `--selftest-room-flags --devsave=73 --mods --assume-focus [--room-flags-shots=DIR]`: lane B445. Runs the bundled Room Flags mod (enabled on a copy) with cheat mods on, on a developer save in the Via Purifico gate room (map 198, bvyt09; devsaves 73-75): checks `ffxu.save.room_flags` lists the gate flag save+0x1f8 (the game's own one-way flag: line sensor w65 sets it behind the player, gate in map group 8 closes, nothing in the room clears it), then on Esc › Mods clicks the gate row's "Set 1 & reload" (the room re-enters by the save's entrance, gate closed) and "Set 0 & reload" (gate open), checking the save byte and that map group 8 (the gate) moved between the two. Pictures `01`-`05` in `room-flags-shots/`, with `03b-*`/`05b-*` of the doorway from two fixed free-camera spots (one each side), and a check that the closed gate sits lower than the open one.
 - `--selftest-primer-helper --devsave=32 --language=en --mods --assume-focus [--primer-lines=K] [--primer-seconds=S] [--primer-shots=DIR] [--primer-prefix=PREFIX]`: lane B365. On a developer save that knows some primers it writes four saves made from the game's own packed save of it with other primer words (Anywhere slots 200 and 250, Classic slot 472 and the Classic autosave: beyond the game's own compilation-sphere list), scans through the mod API and logs the time, checks the bundled Primer Helper window (title, the rows of saves holding a missing primer), the cheat-mods-off refusal (one toast, the letters unchanged), **Learn all primers from my saves**, **Learn all 26** (the window then says all 26 are known), and that a quick save and reload keeps all 26. With `--primer-lines=K` it then plays the reloaded scene, confirming what the game waits on, and wants K Al Bhed lines drawn in full (`letters 0x3ffffff`, drawn as stored); without it that part is skipped. Pictures `primer-helper-01-window` .. `-05-albhed-N` go to `primer-helper-shots/` in the data folder; `-01g-guide-open` (lane B399) is the window with the guide's first region opened. It fails when a step does not hold or within its time limit (60 s to the field, 120 s for the reload). With `--primer-copies=N` (lane B396) it then writes N copies of the save (Anywhere slots 1000 and up), scans them from Esc › Mods and from the window (Primer Helper must keep running; at most 8 rows plus `... N more saves`), runs `slow-poke`, a test mod it writes into the mods folder, until its time budget stops it (the toast must read "Slow Poke took too long and was stopped; see Mods › Logs"), shows its error in Esc › Mods › Logs and turns it on again; pictures `-05-many-window` and `-06-logs`.
@@ -1392,10 +1431,10 @@ The game's message windows fade by the game's own opening and closing: the drawn
 
 ## Auto battle results
 
-Settings › Game › "Skip battle results in auto battle" (default On; lane B411) makes the battle results go on by themselves while auto battle (F4) is on: Confirm is tapped where the game's results controller reads it (the AP count, the AP and level-up page, the gil panel, the gil count and the closing wait), so the pages and counts pass at once and the room comes back without a press. Nothing the player must answer is taken for them: with the equipment full the gil count and the closing wait are left, so the equipment exchange and its choice are the player's, and the exchange itself is never tapped. A script page up at the time (a dialogue, a yes/no) stops the taps too: the game's message windows read Confirm themselves, so nothing is sent while one shows. Off, or with auto battle off, the results wait as before.
+Settings › Game › "Skip battle results in auto battle" (default On; lane B411) makes the battle results go on by themselves while auto battle (F4) is on: Confirm is tapped where the game's results controller reads it (the AP count, the AP and level-up page, the gil panel, the gil count and the closing wait), so the pages and counts pass at once and the room comes back without a press. Nothing the player must answer is taken for them: with the equipment full the gil count and the closing wait are left, so the equipment exchange and its choice are the player's, and the exchange itself is never tapped — with one exception (lane B536): when the equipment is full and every piece won is marked for sale (its own sale mark, or for sale by auto-mark), the skip goes past the exchange without swapping, by the game's own Select, leaving the pieces behind as the game does, and logs one line naming them. Any won piece not marked for sale (or no mark data) and the results stop at the exchange as before; that is the only case the exchange is skipped. In the exchange layout itself, every spoils card that is not Equipment held or Equipment won (gil, items, Stolen) hides, by the one rule in `ExchangeCards`. A script page up at the time (a dialogue, a yes/no) stops the taps too: the game's message windows read Confirm themselves, so nothing is sent while one shows. Off, or with auto battle off, the results wait as before.
 
 - `--auto-battle-results=on|off` overrides the row for one run. A run that ends itself or loads a developer save has it Off unless asked, like `--tutorial-skip`: checks that turn F4 on tap Confirm through the results themselves. With `--bench-auto-battle`, pass `--auto-battle-results=on` to see the skip.
-- Each results the skip goes through logs `ffx results: auto battle tapped Confirm at 0xc 0xe 0x18 0x1a; open for N game updates` when it closes. While the results are up the host logs `ffx input: FFXU's own input held by the auto-battle results skip`, then `let go by`: the skip's taps reach an unfocused window (lane B332).
+- Each results the skip goes through logs `ffx results: auto battle tapped Confirm at 0xc 0xe 0x18 0x1a; open for N game updates` when it closes; when it left the exchange (above) a second line follows: `ffx results: auto battle left the gear exchange (every won piece for sale); left behind: <pieces>`. While the results are up the host logs `ffx input: FFXU's own input held by the auto-battle results skip`, then `let go by`: the skip's taps reach an unfocused window (lane B332).
 - `--selftest-results-load-flash --rlf-mode=auto` (with `--auto-battle-results=on`) fights `--rlf-battles=N` battles with auto battle and never taps in the results: it fails if one stays open 15 s or reaches the equipment exchange with the gear not full. `--rlf-mode=autooff` (with `--auto-battle-results=off`) checks the results wait 6 s with no press, then taps on as a player would. Each battle's line adds `autoTaps=` (the skip's Confirm taps), `resS=` and `resUpdates=` (how long the results stayed), `items=`, `gear=`, `levelUp=` and `ok=`.
 
 ## Auto-mark gear for sale (lane B449)
@@ -1483,7 +1522,9 @@ them and how a pick is made.
 - **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
   the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
   the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
-  With the setting off nothing of the battle's cameras is read, written or drawn.
+  With the setting off nothing of the battle's cameras is read, written or drawn. The bar's Free button (and `F`, as
+  bound) turns the free camera on; the bar says "Camera · free" whenever the battle's camera is the player's, a Free
+  asked in the field and carried into a battle included, and Auto or a picked camera gives it back (lane B547).
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
   twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
   checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
@@ -1496,11 +1537,13 @@ them and how a pick is made.
   on with the bar open, off again), each SECONDS uncapped, logging per phase the main thread's work (its time less its
   waits), the render thread's and the GPU's, each as mean, p95 and p99 (`ffx camera-cost: ...`), then the toolbar's own
   code per update and per frame. Run it on x-left with `--exclusive` and cite the run's `GPU during the run` line.
-- `--selftest-battle-free-camera --devsave=7 --battle=6,0,0 --assume-focus` (lane B497; the flag turns the toolbar and
-  the battle free camera on) checks the battle's free camera once the battle waits for a command: F (on the check's own
+- `--selftest-battle-free-camera --devsave=7 --battle=6,0,0 --assume-focus` (lane B497; the flag turns the toolbar on,
+  and since lane B528 that is all the free camera in a battle needs) checks the battle's free camera once the battle waits for a command: F (on the check's own
   keyboard) turns its controls on (Free drawn from the battle's pose, the toast up, the input withheld, the battle's
   update counter still running, not paused), W moves it, P pauses it (the paused toast) and P again resumes it, F again turns the controls off (the camera stays, no toast, the bar says
-  "Camera · free"), confirm and cancel open and close the battle's menu, and Auto gives the camera back.
+  "Camera · free"), confirm and cancel open and close the battle's menu, Auto gives the camera back, and (lane B528)
+  the bar's Free button turns the controls on (lit) and off again the same way. With the controls off, or with
+  `--battle-free-camera=off`, F is refused and a short line low on the screen says why.
   `--camera-shots=DIR` saves `battle-free-{toast,moved,paused,controls-off,menu}-<look>.png`; `--free-camera-cost=SECONDS`
   first logs the main thread's work with the option off, on (controls off) and off again
   (`ffx selftest battle-free-camera: cost ...`).
@@ -2012,14 +2055,27 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   (`did: cleared 1 live word(s)`).
 - `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
   it (`ring` is the default).
-- Mode `region` (lane B473, mod API 41; no `--battle`): `--selftest-capture-helper=region --devsave=N --mods --assume-focus` writes the mod's
-  *Region window* setting on as Settings › Mods writes it; in the field the window **Captures here** must list the room's region's arena fiends
-  with captured/needed counts (the log line names them; picture `TAG.png`, default `region.png`), go with the setting off and come back with the
-  same rows, and the mod must hold no update or frame handler.
+- `capture-helper`'s `Region window` (lane B473, mod API 41) moved to FFXU's bundled `arena-helper` as its *Arena window* (lane B506, mod API 45):
+  the host turns the Arena window on once for a player who had the Region window on, and takes the dead key out of capture-helper's saved settings.
 - `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
   `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
   each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
   from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
+
+`--selftest-arena-helper=window|counter --devsave=82 --mods --assume-focus [--arena-shots=DIR]
+[--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
+(copied with `enabled = true`) on developer save 82 (the save B289's arena checks use; warps confirm through open arrival
+dialogs). `window`: turns *Arena window* on, warps to the Monster Arena (map 307), and checks the resizable window drawn,
+the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the fold at a size the player left (lane B538:
+at 380x520 the title's click leaves the title bar alone, under a quarter of the open height with no card row; it stays
+so for half a second of frames; its setting off and on brings the bar back; the next click expands it to the size and
+place the player left; pictures `window-open/-collapsed/-reopened/-expanded`), the Species and Creations tabs switching,
+and the first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
+turns *Region counter* on and checks the chip against the state's own region truth at each room — at the start room, at
+Mi'ihen Highroad (map 120, drawn with the region's keeper name and its captured/total), and hidden again at the Monster
+Arena (map 307, outside the regions) (pictures `counter-start/-region/-arena`). `--arena-cost=S` (either mode, after the
+first room's checks): S seconds each of the mode's setting off, on, off, on with the usual work/render/GPU stats. Both
+modes end with a PASS line naming the sizes and the counter's titles.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
@@ -2057,16 +2113,26 @@ and checks:
   +N`, the frame the HUD placed the word on; ten frames from that one, each `+k work <ms> gap <ms> alloc <B>` (a
   frame's gap and bytes are sampled in the row after its work); `watermark glyphs added by draws since the capture
   began N`, 0 when the HUD warmed the watermark's font first; then mean, p95, p99 and median of the settled 1x hold.
-  Whenever a mod declares a watermark, the HUD also logs `ffx mod-hud: frame N: watermark font warmed: ...` (the
-  characters and slices the warm-up took, their time, the font asset's time and bytes) and two probe lines:
-  `watermark label prepared: ...` for the frame that drew the label unseen and `watermark label first drawn after its
-  preparation: ...` for its first real draw, each with the HUD's own code time and bytes, the main-thread recorder's
-  next 14 rows, the lengths of that frame and the eight after it, and the managed bytes allocated over those nine
-  frames. A preparation waits for three quiet frames (each at most 20 ms; 90 frames at most), because its frame is the
-  label's first blurred draw and a battle's first frames are long for the game's own reasons; its line ends
-  `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the preparations (the font
-  is still warmed), so that the two frames can be compared without them; the first line then reads
-  `watermark label not prepared (--no-watermark-prepare)`.
+  With `--watermark-probe` on the command line (lane B521: off by default, then no recorder is started and none of
+  these lines is written), whenever a mod declares a watermark the HUD also logs `ffx mod-hud: frame N: watermark
+  font warmed: ...` (the characters and slices the warm-up took, their time, the font asset's time and bytes) and two
+  probe lines: `watermark label prepared: ...` for the frame that drew the label unseen and `watermark label first
+  drawn after its preparation: ...` for its first real draw, each with the HUD's own code time and bytes, the
+  main-thread recorder's next 14 rows, the lengths of that frame and the eight after it, and the managed bytes
+  allocated over those nine frames. A preparation waits for three quiet frames (each at most 20 ms), because its
+  frame is the label's first blurred draw and a battle's first frames are long for the game's own reasons; it waits
+  90 rendered frames at most, counted from the frame the word first asked whether or not it asks on each of them, and
+  its line ends `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the
+  preparations (the font is still warmed), so that the two frames can be compared without them; the first line then
+  reads `watermark label not prepared (--no-watermark-prepare)`.
+- `--selftest-fiend-plate-entry --devsave=N --battle=F,G,N --mods --assume-focus [--plate-entry-shots=DIR]
+  [--plate-entry-seconds=S]` (lane B533, `Runtime/Modding/FiendPlateEntrySelfTest.cs`): copies the bundled
+  `boss-bars` mod into its own folder, enters the battle, and from the battle's first frames logs for every enemy
+  battler: whether the mods' head point exists, its screen point, the battle view's head info, whether the actor's
+  model is posed/drawn, and the fiend plate's drawn rect when shown. PASS when every fiend's first drawn plate
+  bottom is within 6 px (panel) of `headY - gap` (gap = 8 x scale) and no plate starts at the top inset away from
+  its head. The report is written to `fiend-plate-entry.txt` in the data folder; stills of the first shown frames
+  go to the shots folder for the lead. Owner battle (Macalania, build 236): `--devsave=58 --battle=40,0,1`.
 - `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
   [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
   two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the
@@ -2083,7 +2149,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2115,6 +2181,30 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
+- `hair` (lane B534; e.g. developer save 54 with `--walk-jump=242,0`, Macalania woods, and `--camera=third`): for
+  each choice in `--walk-choices=A,B` (default `yuna,story`) and game speed in `--walk-speeds=` (default `0.5,1,2`),
+  walks 3 s and stands 1.5 s at 60 fps, then logs over the hanging hair strands per drawn frame the game time step, tip
+  travel (world), tip swing (from the strand's root: what the eye reads as the hair moving), head step, offset-chain
+  change, head tilt and offset from rest (mean, p95, max), with a picture mid-walk. `--walk-hair-max=U` fails a frame
+  whose swing is over U units (0 only measures). `--walk-probe=MODEL` measures, for `story`, a non-player actor drawn as
+  MODEL (developer save 73: real story Yuna, `c102`). `--walk-cam=behind|side` puts a close camera on the walker and
+  `--walk-clip=DIR` records a 60 fps clip with `trace.csv` (one row per frame) and `hair-CHOICE-xSPEED.rec` (the
+  probed strands' solver inputs and outputs per step, for offline replays). `--walk-stick=F` as for `wall`.
+  Review (B534): each C# cloth surface of the walker's hang from vertical is logged per window (`walk start`: the
+  first half second of game time, with the step off and the turn to the stick's way; `walk steady`; `stand`), with its
+  deepest slot's share of its body's radius. `--walk-trace=DIR` writes `hangs.csv` (one row per frame and surface)
+  without a clip's frames; `--walk-seconds=S` shortens the walk (3). `--no-cloth-body-last` ends the C# cloth's
+  starts with the tether pass instead of the body (a check).
+- `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
+  control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
+  the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
+  (worker 16), a battle (`--battle=F,G,N`, won through `--battle-win`), a look switch and a room change
+  (`--walk-jump`, default Besaid village 17,0): pictures `event-talk-end`, `event-chest-end`, `event-battle-return`,
+  `event-look` and `event-room-<map>.png`. Legs that cannot run (a chest already opened, a jump refused) are logged
+  and skipped, never a failure; the run fails only when a battle never starts. The numbers that settled the gate
+  (lane B525): at a talk or chest the game takes control, hides the leader (motion 0) and opens a window with no
+  camera cut; the idle motion 0x10b8 is not a field move, so the gate ends the walker only on a present leader
+  playing a scripted motion with a window open.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
@@ -2159,6 +2249,99 @@ reference) within `--follow-max-px` (default 2; the max is reported beside it) a
 tools/xleft.sh --host x-boss run --headless --fresh --timeout 200 -- --devsave=51 --mute \
   --selftest-follow-smooth --battle=34,0,4
 ```
+
+
+## Lua eval (lane B530): one throwaway script in a running player
+
+`tools/lua.sh` runs a temporary Lua chunk in a hidden dev player and prints one JSON object
+(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T}`, or `{"ok":false,"error":"...","traceback":"..."}`,
+exit 0/non-zero). It is not a mod: no folder, no Mods page row, no store, no toasts, and nothing is
+kept after the reply except one explicitly named session table (memory only). The chunk runs on
+the main thread in a fresh throwaway environment with the full current
+`ffxu.*` API (no new API number), plus eval-only `ffxu.dev.*` helpers; `print`/`ffxu.log` come back
+in `log` (500 lines at most, 4096 characters each: the rest is counted in the last line). A script
+may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
+`--timeout` (default 10000 ms, cap 120000); each slice has a `ModBudget` budget (default 200 ms,
+`--budget MS` up to the 2000 ms cap) and an over-budget script is killed with an error, never by
+stopping anything else. `frames` counts the slices a call used, one a frame: a script without a
+wait is 1 and `ffxu.dev.wait(30)` is 31. A waiting script never holds a frame (input, room loads
+and drawing go on under it, so a tap it queued is delivered before its next slice) and a wait
+never advances a paused game (`ffxu.dev.step(n)` does, on request).
+
+```
+tools/lua.sh start [--host x-boss|x-left] [--idle SEC] [--devsave N] [-- player-args...]
+tools/lua.sh [--host H] [--run DIR] [--budget MS] [--timeout MS] [--session NAME] 'code'
+tools/lua.sh -f probe.lua        # or: cat probe.lua | tools/lua.sh
+tools/lua.sh once [--host H] 'code'   # boot, eval, quit (one-off probes)
+tools/lua.sh stop                # quit request, then a wait on the recorded launcher PID
+```
+
+`start` syncs the player and launches it hidden through `tools/xleft.sh run --headless` with
+`--lua-eval [--lua-eval-idle=SEC]`, waiting for the run folder's `lua-eval/ready.json`; the session is
+recorded in `.scratch/lua-eval/client-session.json` (exact launcher PID, host, run dir). The player
+side is dev builds only: `LuaEvalServer` is not even installed without `--lua-eval` (0 ms a frame,
+no file channel), a release build compiles the install out under `FFXU_RELEASE` exactly as
+`--battle-win` (lane B310) does — a release player given `--lua-eval` logs that it is refused and
+does nothing — and the native memory path is fail-closed unless the one-shot `ffxu_enable_dev_eval`
+was armed at start in a dev build with the flag. The channel is a file pair in the run folder
+(`lua-eval/req.json` → `lua-eval/resp-<id>.json`, tmp+rename, mode 0600), reached locally on x-boss
+or over ssh on x-left; it carries no secrets and no paths outside the run folder. The folder is
+0700 and its files are 0600 from their first byte; a symlinked `req.json` is deleted unread, a
+reply's name is letters, digits, `-` and `_`, and replies nobody took are removed after 10 minutes.
+A request is taken the moment it is read, so it runs once whatever follows; one that cannot be
+removed after that stops the channel (a warning line in the player's log, nothing more is read),
+one without a valid id is dropped with a line in the same log (the other fields are read
+leniently: no code answers `null`), and a channel folder that is
+itself a symlink keeps the channel off. The client never writes over a request the player has not
+taken: an eval waits 30 s for it, then refuses and leaves it there; only `stop`'s quit request
+replaces one (after 5 s). It takes its reply and removes it on both hosts (on x-left a poll is one
+ssh call every 250 ms). On x-left the same write rules run in one `sh -c` script (`umask 077`,
+noclobber, a rename).
+
+A session is an automated run on a developer save (`--devsave N`, default 7; `0` is refused): mods,
+the bundled ones included, are off unless `start` gets
+`-- --mods`. `ffxu.dev.pause(true)` holds the pause across calls until `pause(false)` or exit; a
+`ffxu.request.pause(true)` lasts its call (a call ends as a stopped mod ends: what its script asked
+the host for is released). Eval scripts have no events: `ffxu.on`, `ffxu.off` and `ffxu.task`
+raise, and so does a `wait_until` that times out with an erroring condition (the message names the
+error). A chunk that returns nothing answers `value: null`. A chunk that raises answers `error` with
+its Lua position (`eval:(line,col): message`) and `traceback` with the call stack under it, one line
+a frame, innermost first, the chunk last. The innermost frame sits at the error; the interpreter
+keeps a position for a lower frame only sometimes (not after a call that is a whole statement),
+so such a frame is named without one (`in function 'f (local)'`, `in main chunk`); a host
+function's frame is under its Lua name (`in function 'error'`). Both strings are cut (4096 and
+16384 characters, 64 frames). A named session table is small data: its
+copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
+cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
+name past that is refused; a name in use still works).
+
+`ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
+native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
+mapped, or lies outside the game image, raises an error and nothing is read as zeros or written
+(a read that comes back short is an error the same way).
+`u8/u16/u32/i32/f32` and `bytes(addr, n)` read (≤4096 bytes), `dump` is a hex dump. A write
+(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's next frame boundary
+and the call waits for its outcome (usually one frame); the reply's `log` then holds
+`eval write: N bytes @0x... old=... new=...` (hex, the first 64 bytes of a side), or the script
+ends with the refusal. Shortcuts reuse the operations-menu/F12 code: `warp(map, entrance)`,
+`win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `shot("name.png")` into the run
+folder. `win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule
+applies to it too.
+
+Worked examples (no game-derived output shown):
+
+- Read the party's HP: `tools/lua.sh 'return ffxu.state.party'` (or `{hp = ffxu.state.party[1].hp, max_hp = ffxu.state.party[1].max_hp}`).
+- Read a memory range: `tools/lua.sh 'return ffxu.dev.dump(0x400000, 64)'` — or one typed word with
+  `ffxu.dev.u32(addr)`. A write like `ffxu.dev.write_u32(addr, 1)` puts `old=... new=...` in `log`.
+- Press, wait, read (one call): `tools/lua.sh 'ffxu.dev.tap("enter"); ffxu.dev.wait_until(function() return ffxu.state.update > 0 end); ffxu.dev.wait(30); return ffxu.state.room'`.
+
+Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
+in `docs/lanes/RULES.md` ("Probe with lua.sh").
+
+**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget, the wait shapes, the
+channel files, the caps), and the client's own `python3 -I tools/tests/test_lua_eval_client.py`
+(22 tests: the request and reply files, the x-left script under the local `sh`, start/stop/once
+with stand-in launchers; no player and no ssh).
 
 ## Atel scripts viewer & live debugger
 
@@ -2226,6 +2409,15 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 - `--picker-closeup=MODEL` (lane B247), with `--selftest-party-picker --picker-shots=DIR`: in the pictures that member's
   cell is drawn close on the hips (a garment and the legs it hangs over) instead of the whole body; the rest of the
   picker as the player sees it.
+  That close-up is 2.4x the whole body and crops the head and shoulders, so it shows a garment, not how the member
+  is sized beside the others.
+- `--picker-yaw=DEG` (review B511), with `--selftest-party-picker --picker-shots=DIR`: every member's cell camera is turned DEG
+  degrees more about its figure in the pictures (180: from behind, where a dress's train hangs). The player's picker has no
+  such turn: the stage draws every figure from the front.
+- The chooser's figures are on one frame (review B511, the owner's report of 12-18 02:35): one camera distance for every
+  member and one floor line for their feet, so a short character is drawn shorter than a tall one, not as tall.
+  `--picker-models` checks it with a `frame` line (`ffx picker models: <step>: frame N figures, ...`): every figure on
+  that distance, none over 1.3x the median height, none with its feet or head outside its cell; the run fails otherwise.
 - `--picker-hurt` (optional `--picker-battle=F,G,N`, lane B285), with `--selftest-party-picker`: runs a quick battle at 4×
   to hurt one ally below 50% HP (`picker-hp-low`) and one at or below 25% HP (`picker-hp-critical`), returns via the game's
   win, opens the Status picker, captures both looks, and verifies the live HP classes on the cards.
