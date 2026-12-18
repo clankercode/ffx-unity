@@ -786,7 +786,7 @@ namespace FFXU.Tests
                 var snap = new Snapshot();
                 views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
                 panel.Layout();
-                Assert.That(views.DrawnRows(chip), Is.EqualTo(new[] { "1/2 · 1 unknown" }), "the count the screen draws");
+                Assert.That(views.DrawnRowsForTest(chip), Is.EqualTo(new[] { "1/2 · 1 unknown" }), "the count the screen draws");
             }
             _state.ArenaCaptures[31] = 10;
             _state.ArenaVersion++;
