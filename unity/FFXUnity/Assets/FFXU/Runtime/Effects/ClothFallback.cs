@@ -1880,19 +1880,35 @@ namespace FFXU.Runtime.Effects
             if (t == null) return "";
             var cp = st.Params;
             float off = 0f, drop = 0f;
-            int free = 0;
+            int free = 0, pinned = 0;
+            Vector3 freeSum = Vector3.zero, pinSum = Vector3.zero;
             float inv = st.Scale > 1e-6f ? 1f / st.Scale : 0f;
             for (int i = 0; i < t.Count && i < st.X.Length && i < st.Skin.Length; i++)
             {
-                if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                if (t.Rep[i] < 0) continue;
+                if (t.Pinned[i]) { pinSum += st.X[i]; pinned++; continue; }
                 var d = st.X[i] - st.Skin[i];
                 off += d.magnitude * inv;
                 drop += -d.y * inv;
+                freeSum += st.X[i];
                 free++;
             }
             if (free > 0) { off /= free; drop /= free; }
+            // hang: the angle (degrees) from straight down of the free slots' centre seen from the pins' centre
+            float hang = free > 0 && pinned > 0 ? HangDegrees(pinSum / pinned, freeSum / free) : -1f;
             return FormattableString.Invariant(
-                $" free {t.Free} pins {t.Pins} auto {t.AutoPins} g {cp.TerminalGravity:0.0} damp {cp.FollowDamping:0.0} skinK {cp.SkinRetention:0.00} comp {cp.CompressStiffness:0.00} off {off:0.00} drop {drop:0.00}");
+                $" free {t.Free} pins {t.Pins} auto {t.AutoPins} g {cp.TerminalGravity:0.0} damp {cp.FollowDamping:0.0} skinK {cp.SkinRetention:0.00} comp {cp.CompressStiffness:0.00} off {off:0.00} drop {drop:0.00} hang {hang:0}");
+        }
+
+        /// <summary>
+        /// Lane B534 (diagnostics): degrees from straight down of <paramref name="hanging"/> seen from
+        /// <paramref name="pin"/> (0 hangs plumb, 90 sticks out level). The live cloth line and the sleeve test share it.
+        /// </summary>
+        internal static float HangDegrees(Vector3 pin, Vector3 hanging)
+        {
+            Vector3 d = hanging - pin;
+            float len = d.magnitude;
+            return len > 1e-6f ? Mathf.Acos(Mathf.Clamp(-d.y / len, -1f, 1f)) * Mathf.Rad2Deg : 0f;
         }
 
         /// <summary>Lane B534 (diagnostics): the capsules this surface collides with (radius above 0 after <see cref="SurfaceRadii"/>).</summary>
