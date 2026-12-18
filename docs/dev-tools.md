@@ -1522,7 +1522,9 @@ them and how a pick is made.
 - **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
   the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
   the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
-  With the setting off nothing of the battle's cameras is read, written or drawn.
+  With the setting off nothing of the battle's cameras is read, written or drawn. The bar's Free button (and `F`, as
+  bound) turns the free camera on; the bar says "Camera · free" whenever the battle's camera is the player's, a Free
+  asked in the field and carried into a battle included, and Auto or a picked camera gives it back (lane B547).
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
   twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
   checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
@@ -2064,8 +2066,11 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
 (copied with `enabled = true`) on developer save 82 (the save B289's arena checks use; warps confirm through open arrival
 dialogs). `window`: turns *Arena window* on, warps to the Monster Arena (map 307), and checks the resizable window drawn,
-the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the Species and Creations tabs switching, and the
-first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
+the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the fold at a size the player left (lane B538:
+at 380x520 the title's click leaves the title bar alone, under a quarter of the open height with no card row; it stays
+so for half a second of frames; its setting off and on brings the bar back; the next click expands it to the size and
+place the player left; pictures `window-open/-collapsed/-reopened/-expanded`), the Species and Creations tabs switching,
+and the first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
 turns *Region counter* on and checks the chip against the state's own region truth at each room — at the start room, at
 Mi'ihen Highroad (map 120, drawn with the region's keeper name and its captured/total), and hidden again at the Monster
 Arena (map 307, outside the regions) (pictures `counter-start/-region/-arena`). `--arena-cost=S` (either mode, after the
@@ -2144,7 +2149,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2176,6 +2181,20 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
+- `hair` (lane B534; e.g. developer save 54 with `--walk-jump=242,0`, Macalania woods, and `--camera=third`): for
+  each choice in `--walk-choices=A,B` (default `yuna,story`) and game speed in `--walk-speeds=` (default `0.5,1,2`),
+  walks 3 s and stands 1.5 s at 60 fps, then logs over the hanging hair strands per drawn frame the game time step, tip
+  travel (world), tip swing (from the strand's root: what the eye reads as the hair moving), head step, offset-chain
+  change, head tilt and offset from rest (mean, p95, max), with a picture mid-walk. `--walk-hair-max=U` fails a frame
+  whose swing is over U units (0 only measures). `--walk-probe=MODEL` measures, for `story`, a non-player actor drawn as
+  MODEL (developer save 73: real story Yuna, `c102`). `--walk-cam=behind|side` puts a close camera on the walker and
+  `--walk-clip=DIR` records a 60 fps clip with `trace.csv` (one row per frame) and `hair-CHOICE-xSPEED.rec` (the
+  probed strands' solver inputs and outputs per step, for offline replays). `--walk-stick=F` as for `wall`.
+  Review (B534): each C# cloth surface of the walker's hang from vertical is logged per window (`walk start`: the
+  first half second of game time, with the step off and the turn to the stick's way; `walk steady`; `stand`), with its
+  deepest slot's share of its body's radius. `--walk-trace=DIR` writes `hangs.csv` (one row per frame and surface)
+  without a clip's frames; `--walk-seconds=S` shortens the walk (3). `--no-cloth-body-last` ends the C# cloth's
+  starts with the tether pass instead of the body (a check).
 - `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
   control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
   the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest

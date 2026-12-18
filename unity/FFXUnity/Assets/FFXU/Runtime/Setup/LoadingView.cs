@@ -386,7 +386,8 @@ namespace FFXU.Runtime.Setup
             ApplyFrame(entry.SquareFrame);
             // lane B511: a staged party member gets the parts rule of every menu figure (UI.MenuFigure), before its
             // draws are collected
-            _aeonParts = _aeonIsParty ? MenuFigure.StageParts(_aeonHidden, entry.Instance, model, model) : 0UL;
+            // lane B542: on the pose set of the idle it plays (the battle idle: Auron's free arm in the sleeve)
+            _aeonParts = _aeonIsParty ? MenuFigure.StageParts(_aeonHidden, entry.Instance, model, model, MenuFigure.PoseOf(entry.Clip)) : 0UL;
             CollectAeonDraws();
             if (entry.Clip != null) entry.Bones.Play(entry.Clip, _aeonAge);
             HideFromWorld();

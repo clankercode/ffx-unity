@@ -452,6 +452,51 @@ namespace FFXU.Tests
             finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; CameraNotice.ResetForTest(); Unwire(); }
         }
 
+        /// <summary>
+        /// Lane B547 (review of lane B528, follow-up 4): a Free asked in the field and still drawn when the game runs
+        /// into a battle leaves the camera the player's, so the bar says what it says for the battle's own free camera:
+        /// its indicator "Camera · free", Free lit, Auto not lit. A camera of the battle's picked (Auto, the arrows,
+        /// the step key) gives it back, as F does.
+        /// </summary>
+        [Test]
+        public void TheBarSaysFreeForAFieldFreeDrawnInABattleAndItsPickGivesItBack()
+        {
+            // the one rule the indicator, the Free button and the Auto button read
+            Assert.That(CameraModes.BattleCameraIsThePlayers(battleFree: true, CameraMode.Game), Is.True, "the battle's free camera");
+            Assert.That(CameraModes.BattleCameraIsThePlayers(battleFree: false, CameraMode.Free), Is.True, "the field's Free, drawn in a battle");
+            foreach (var asked in new[] { CameraMode.Game, CameraMode.Third, CameraMode.First })
+                Assert.That(CameraModes.BattleCameraIsThePlayers(battleFree: false, asked), Is.False, asked.ToString() + ": the game's camera");
+            Assert.That(BattleCameraBar.AutoOn(CameraModes.BattleCameraIsThePlayers(false, CameraMode.Free), BattleCameraBar.Auto), Is.False,
+                "the field's Free drawn in a battle is not Auto either");
+
+            var (modes, host) = WiredModes();
+            // the bar's state reads the static Instance, which Awake sets in the game: a bare test object has no Awake,
+            // so it is pointed at this one (as the bar census does) and cleared after
+            var instance = typeof(CameraModes).GetProperty(nameof(CameraModes.Instance),
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            try
+            {
+                instance.SetValue(null, modes);
+                // the field's Free, as a random encounter finds it
+                modes.Ask(CameraMode.Free);
+                modes.LeaveForTest(host, CameraMode.Free);
+                Assert.That(modes.BattleFree, Is.False, "not the battle's free camera");
+                Assert.That(CameraModes.BattleFreeNow, Is.True, "and still the battle's camera is the player's");
+
+                // the bar's pick (what Step asks for): the field's Free is left, as F leaves it
+                CameraModes.DropBattleFree();
+                Assert.That(CameraModes.Asked, Is.EqualTo(CameraMode.Game), "Free is left: the mode asked before it");
+                Assert.That(CameraModes.BattleFreeNow, Is.False);
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "nothing of the battle's free camera is on");
+
+                // with no Free asked and nothing of the battle's on, a pick changes nothing
+                CameraModes.DropBattleFree();
+                Assert.That(CameraModes.Asked, Is.EqualTo(CameraMode.Game));
+                Assert.That(CameraModes.BattleFreeNow, Is.False);
+            }
+            finally { instance.SetValue(null, null); Unwire(); }
+        }
+
         // ---- the toast's text and cost ----
 
         [Test]
