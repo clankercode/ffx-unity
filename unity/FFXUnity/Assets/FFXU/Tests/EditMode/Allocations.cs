@@ -1,7 +1,9 @@
 // FFXU (lane R1, fx-remaster): counting a test's own allocations.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using NUnit.Framework;
@@ -20,10 +22,16 @@ namespace FFXU.Tests
     /// failed now and then for that reason alone (2 runs in 4 on a busy machine).
     /// </para>
     /// <para>
-    /// <see cref="OnThisThread"/> reads the count before that call. That removes nearly all of it, not all: beside
-    /// a thread that does nothing but allocate, an empty body still read 1 in 3 of 4500 measurements (why is not
-    /// known). So a test asks for <see cref="Least"/>: what the body allocates every time it runs. A stray count
-    /// does not come back three times in a row; the body's own allocation does.
+    /// <see cref="OnThisThread"/> reads the count before that call. That used to remove nearly all of it, not all:
+    /// beside a thread that does nothing but allocate, an empty body still read 1 in 3 of 4500 measurements. Lane
+    /// B543 found why (lane R1 wrote "not known"): the count is the collector's doing. The per-thread sampler let one
+    /// count of another thread's allocation through in 263 of 300,087 windows while this thread allocated nothing,
+    /// at a low load and under one alike. The strays came in bursts, and a burst follows a stall of the collector
+    /// (110 collections beside a thread allocating non-stop; which collection a stray belongs to was not captured).
+    /// Two in a row, when collections come in quick succession, were judged this thread's own: that is release 244's
+    /// <c>AllocationsTests</c> (56112 B) and boss-bar plate (117120 B) failures. So a measurement holds the editor's
+    /// collector off (<see cref="Collector"/>) and a window in which a collection ran anyway is no measurement:
+    /// held off, thousands of measurements beside such a thread under load read none (lane B543's after-run).
     /// </para>
     /// </summary>
     public static class Allocations
@@ -37,13 +45,16 @@ namespace FFXU.Tests
             recorder.FilterToCurrentThread();
             recorder.enabled = true;
             int count;
-            try { body(); }
-            finally
+            using (Collector.Held())
             {
-                recorder.enabled = false;
-                // read while it is still this thread's count, then leave the recorder as others expect it
-                count = recorder.sampleBlockCount;
-                recorder.CollectFromAllThreads();
+                try { body(); }
+                finally
+                {
+                    recorder.enabled = false;
+                    // read while it is still this thread's count, then leave the recorder as others expect it
+                    count = recorder.sampleBlockCount;
+                    recorder.CollectFromAllThreads();
+                }
             }
             return count;
         }
@@ -71,24 +82,39 @@ namespace FFXU.Tests
         /// thread-pool worker. <c>MessageViewBareTests.AMessageLineIsTheSameInBothLooksThroughF7</c> failed that way
         /// (1440 B).
         /// <para>
-        /// Up to <paramref name="attempts"/> windows are read, by <see cref="Judge"/>: a window that read 0 ends the
-        /// asking; a window in which the per-thread sampler (<see cref="OnThisThread"/>) saw this thread allocate is the
-        /// answer, as one window always was, and is not dropped because a later window was clean (a lazy path first used
-        /// inside the window allocates once); a window with bytes and nothing on this thread is another thread's and
-        /// does not count. The sampler missed no allocation of the test's thread in 75,000 measurements of the B367
-        /// review (one object to fifteen arrays, after 72 MB of garbage in the frame, beside a thread allocating
-        /// non-stop). A negative answer (the counter cannot be read) is passed on as it is.
+        /// Up to <paramref name="attempts"/> windows are read, by <see cref="Judge"/>, the collector held off while
+        /// they are (lane B543): a window that read 0 ends the asking; a window in which the per-thread sampler
+        /// (<see cref="OnThisThread"/>) saw this thread allocate is the answer, as one window always was, and is not
+        /// dropped because a later window was clean (a lazy path first used inside the window allocates once); a window
+        /// with bytes and nothing on this thread is another thread's and does not count. The sampler missed no
+        /// allocation of the test's thread in 75,000 measurements of the B367 review (one object to fifteen arrays,
+        /// after 72 MB of garbage in the frame, beside a thread allocating non-stop). A negative answer (the counter
+        /// cannot be read) is passed on as it is.
         /// </para>
         /// </summary>
-        public static long LeastBytes(Func<long> measureOnce, int attempts = 3) => Judge(() => OneWindow(measureOnce), attempts);
+        public static long LeastBytes(Func<long> measureOnce, int attempts = 3)
+        {
+            using (Collector.Held()) return Judge(() => OneWindow(measureOnce), attempts);
+        }
+
+        /// <summary>One window's read: the counter's bytes, the sampler's blocks on this thread, and whether a collection ran while it was open.</summary>
+        internal readonly struct Window
+        {
+            public readonly long Bytes;
+            public readonly int Mine;
+            public readonly bool Collected;
+
+            public Window(long bytes, int mine, bool collected) { Bytes = bytes; Mine = mine; Collected = collected; }
+        }
 
         /// <summary>
         /// One window: the counter's bytes (<paramref name="measureOnce"/> opens it, runs the code and answers
         /// <c>AllocCounter.Since</c>), and how many blocks the per-thread sampler counted on this thread meanwhile.
         /// The sampler's count is readable only once the recorder is disabled (measured in the B367 review).
         /// </summary>
-        private static (long bytes, int mine) OneWindow(Func<long> measureOnce)
+        private static Window OneWindow(Func<long> measureOnce)
         {
+            ulong before = Collector.Count;
             var recorder = Recorder.Get("GC.Alloc");
             recorder.enabled = false;
             recorder.FilterToCurrentThread();
@@ -102,39 +128,59 @@ namespace FFXU.Tests
                 mine = recorder.sampleBlockCount;
                 recorder.CollectFromAllThreads();
             }
-            return (bytes, mine);
+            return new Window(bytes, mine, Collector.Usable && Collector.Count != before);
         }
+
+        /// <summary>The most windows in a row that a collection ran in and that are asked again, none of them
+        /// judged.</summary>
+        internal const int MostUnjudged = 3;
 
         /// <summary>
         /// The rule behind <see cref="LeastBytes"/>, over <paramref name="attempts"/> windows read from
-        /// <paramref name="nextWindow"/> (each: the counter's bytes, and the sampler's blocks on this thread), and one
-        /// window more when this thread allocated in the last of them.
+        /// <paramref name="nextWindow"/> (each: the counter's bytes, the sampler's blocks on this thread, and whether a
+        /// collection ran in it), and one window more when this thread allocated in the last of them.
         /// <list type="bullet">
         /// <item><description>A window that read 0 ends the asking: nothing was allocated at all.</description></item>
+        /// <item><description>A window a collection ran in (<see cref="Window.Collected"/>) is no measurement, while
+        /// fewer than <see cref="MostUnjudged"/> were: its counts may be the collector's (lane B543), so it is asked
+        /// again and uses up no attempt. Should collections come with every window (an explicit <c>GC.Collect()</c>
+        /// each time), the windows after those are judged like any other: counts that come every time
+        /// stand.</description></item>
         /// <item><description>A window in which this thread allocated is the answer (the least of two in a row): one
         /// window always failed a test for it, and a later clean window must not hide a lazy path first used inside
         /// the window.</description></item>
         /// <item><description>A window with bytes and nothing on this thread is another thread's: it does not
         /// count.</description></item>
-        /// <item><description>The sampler lets one count of another thread's allocation through now and then while that
-        /// thread allocates (lane R1: 3 in 4500; the B367 review: 5 in 20,000 beside a thread allocating non-stop, 0 in
-        /// 20,000 in a quiet editor). So a single count is taken back when the window after it shows another thread's
-        /// allocation with nothing of this thread's; followed by a clean window, or by more of this thread's, it
+        /// <item><description>The sampler can still let one count of another thread's allocation through while that
+        /// thread allocates, in a window a collection ran in although the collector was held off (one that was on its
+        /// way, or another thread's explicit collect): the window is not judged. So the old rule for a single count
+        /// stays as the backstop: it is taken back when the window after it shows another thread's allocation with
+        /// nothing of this thread's; followed by a clean window, or by more of this thread's, it
         /// stands.</description></item>
         /// </list>
         /// </summary>
-        internal static long Judge(Func<(long bytes, int mine)> nextWindow, int attempts)
+        internal static long Judge(Func<Window> nextWindow, int attempts)
         {
             long pending = -1, others = 0;
-            int pendingMine = 0, otherWindows = 0, windows = 0;
-            for (int i = 0; i <= attempts; i++)
+            int pendingMine = 0, otherWindows = 0, windows = 0, unjudged = 0;
+            for (int i = 0; i <= attempts;)
             {
                 bool extra = i == attempts; // the one window after this thread's allocation in the last ordinary window
                 if (extra && pending < 0) break;
-                var (bytes, mine) = nextWindow();
+                Window window = nextWindow();
                 windows++;
-                if (bytes < 0) return bytes;
-                if (bytes == 0) break;
+                if (window.Bytes < 0) return window.Bytes;
+                if (window.Bytes == 0) break;
+                long bytes = window.Bytes;
+                int mine = window.Mine;
+                if (window.Collected && unjudged < MostUnjudged)
+                {
+                    unjudged++;
+                    TestContext.WriteLine("allocation window: " + bytes + " B while a collection ran (" + mine
+                        + " count(s) on this thread): no measurement, asked again");
+                    continue;
+                }
+                i++;
                 if (mine == 0)
                 {
                     others += bytes;
@@ -156,6 +202,59 @@ namespace FFXU.Tests
                 TestContext.WriteLine("allocation window: " + others + " B were allocated by other threads of the editor in "
                     + otherWindows + " of " + windows + " windows while this thread allocated nothing; not counted");
             return 0;
+        }
+
+        /// <summary>The editor's collector's switches are there (the Linux editor's Boehm library; elsewhere none).</summary>
+        internal static bool CollectorUsable => Collector.Usable;
+
+        /// <summary>How many collections the editor's collector ran (0 where it cannot be read).</summary>
+        internal static ulong Collections => Collector.Count;
+
+        /// <summary>Test seam: the collector held off for as long as the caller's scope lasts, as a measurement holds it.</summary>
+        internal static IDisposable CollectorHeld() => Collector.Held();
+
+        /// <summary>
+        /// The editor's collector (Boehm, <c>libmonobdwgc-2.0.so</c>), held off while a measurement is open (lane
+        /// B543). Its automatic collections are what put another thread's allocation into this thread's count (the
+        /// class's words), and nothing else of theirs is needed for the measurement's length: memory grows by what the
+        /// other threads allocate meanwhile and is collected at the next collection. A collection that runs while a
+        /// window is open anyway (one on its way, or an explicit <c>GC.Collect()</c> of another thread, should the hold
+        /// let it) marks the window (<see cref="Window.Collected"/>), and that window is not judged. Where the library
+        /// or its switches are not there (another editor platform) nothing is held and no window is marked.
+        /// </summary>
+        private static class Collector
+        {
+            [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_set_disable_automatic_collection")]
+            private static extern void SetAutomatic(int value);
+
+            [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_gc_no")]
+            private static extern ulong Number();
+
+            internal static readonly bool Usable = Probe();
+            private static int _holds;
+
+            internal static ulong Count => Usable ? Number() : 0;
+
+            private static bool Probe()
+            {
+                try { SetAutomatic(0); return true; }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { return false; }
+            }
+
+            internal static Hold Held()
+            {
+                if (Usable && _holds++ == 0) SetAutomatic(1);
+                return new Hold();
+            }
+
+            /// <summary>Gives the collector back when the scope that asked for it ends; measurements do not nest in practice.</summary>
+            internal readonly struct Hold : IDisposable
+            {
+                public void Dispose()
+                {
+                    if (Usable && --_holds == 0) SetAutomatic(0);
+                }
+            }
         }
 
         /// <summary>Runs <paramref name="body"/> once (the first call of a method may allocate), then requires it to allocate nothing.</summary>
@@ -243,6 +342,37 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AMeasurementHoldsTheCollectorOff()
+        {
+            // lane B543: the cause of the stray count. A thread that allocates non-stop brings a collection within
+            // seconds when the collector is left alone, and none in as long again while a measurement holds it.
+            Assert.That(Allocations.CollectorUsable, Is.True, "the Linux editor's collector is Boehm, whose switches this uses");
+            bool stop = false;
+            object sink = null;
+            var other = new Thread(() =>
+            {
+                while (!Volatile.Read(ref stop)) { sink = new byte[64]; }
+                GC.KeepAlive(sink);
+            }) { IsBackground = true };
+            other.Start();
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                ulong first = Allocations.Collections;
+                while (Allocations.Collections == first && watch.Elapsed.TotalSeconds < 3) { }
+                double alone = watch.Elapsed.TotalSeconds;
+                Assert.That(Allocations.Collections, Is.GreaterThan(first), "left alone, the collector ran within 3 s");
+                double held = Math.Min(alone, 0.3);
+                first = Allocations.Collections;
+                watch.Restart();
+                using (Allocations.CollectorHeld())
+                    while (watch.Elapsed.TotalSeconds < held) { }
+                Assert.That(Allocations.Collections, Is.EqualTo(first), held.ToString("0.00") + " s held, as long as the collection took to come");
+            }
+            finally { Volatile.Write(ref stop, true); other.Join(); }
+        }
+
+        [Test]
         public void AnotherThreadsAllocationsAreNotTheBodys()
         {
             bool stop = false;
@@ -302,13 +432,24 @@ namespace FFXU.Tests
         private static long JudgeOf(params (long bytes, int mine)[] windows)
         {
             int i = 0;
-            return Allocations.Judge(() => windows[Math.Min(i++, windows.Length - 1)], 3);
+            return Allocations.Judge(() => From(windows[Math.Min(i++, windows.Length - 1)]), 3);
         }
+
+        private static long JudgeOf(params (long bytes, int mine, bool collected)[] windows)
+        {
+            int i = 0;
+            return Allocations.Judge(() => From(windows[Math.Min(i++, windows.Length - 1)]), 3);
+        }
+
+        private static Allocations.Window From((long bytes, int mine) window) => new Allocations.Window(window.bytes, window.mine, false);
+
+        private static Allocations.Window From((long bytes, int mine, bool collected) window) =>
+            new Allocations.Window(window.bytes, window.mine, window.collected);
 
         [Test]
         public void TheRuleOnPaper()
         {
-            // bytes of the whole process, and the sampler's blocks on this thread, window by window
+            // bytes of the whole process, the sampler's blocks on this thread, and whether a collection ran in the window
             Assert.That(JudgeOf((0, 0)), Is.EqualTo(0), "a clean window");
             Assert.That(JudgeOf((1344, 0), (218624, 0), (60032, 0)), Is.EqualTo(0),
                 "another thread's bytes in every window");
@@ -331,6 +472,17 @@ namespace FFXU.Tests
             Assert.That(JudgeOf((1344, 0), (1344, 0), (218624, 1), (218624, 0)), Is.EqualTo(0),
                 "a stray count in the last window, judged by one more");
             Assert.That(JudgeOf((-1, 0)), Is.EqualTo(-1), "not measurable");
+
+            // a collection ran in the window (lane B543): the count in it may be the collector's
+            Assert.That(JudgeOf((218624, 1, true), (218624, 0, false)), Is.EqualTo(0),
+                "a count in a window a collection ran in is no measurement: the next window is another thread's");
+            Assert.That(JudgeOf((218624, 0, true), (0, 0, false)), Is.EqualTo(0), "nothing on this thread either way");
+            Assert.That(JudgeOf((1344, 0, false), (1344, 0, false), (4096, 5, true), (0, 0, false)), Is.EqualTo(0),
+                "the last ordinary window's allocation, when a collection ran in it too, is asked again: a clean window answers");
+            Assert.That(JudgeOf((60000, 1, true), (60000, 1, true), (60000, 1, true), (60000, 1, true)), Is.EqualTo(60000),
+                "a collection in every window: after three, the windows are judged like any other, and counts that come every time stand");
+            Assert.That(JudgeOf((60000, 1, true), (60000, 1, true), (60000, 1, true), (60000, 0, false)), Is.EqualTo(0),
+                "after three unjudged, one with nothing of this thread's is another thread's");
         }
     }
 
@@ -443,7 +595,7 @@ namespace FFXU.Tests
                 }
                 else if (c == '"')
                 {
-                    // the two characters before the quote say what kind of string opens here: @"..." or $"..."
+                    // the two characters before the quote say what kind of string opens here: @"..." or $"...
                     string kind = source.Substring(Math.Max(0, i - 2), Math.Min(2, i));
                     bool verbatim = kind.IndexOf('@') >= 0;
                     bool interpolated = kind.IndexOf('$') >= 0;
