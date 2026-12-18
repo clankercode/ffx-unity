@@ -12,6 +12,7 @@ using System.IO;
 using System.Text;
 using FFXU.Modding;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Tests.EditMode;
 using NUnit.Framework;
 
 namespace FFXU.Tests
@@ -23,16 +24,32 @@ namespace FFXU.Tests
         [Test]
         public void SmartAutobattle2ReviewDefaultProfileNoResumePassesTheFreeStepFloor()
         {
-            var services = new Sab2Services();
-            var host = SabHostOn(services, Path.Combine(_dir, "b523-review-budget-data"));
-            var mod = host.Find(Sab);
             // The lane's big battle: eight enemies, the three named fiends among them.
-            Sab2Seed(false,
-                (20, "Malboro", 5000), (21, "Demonolith", 4000), (22, "Qactuar", 300), (23, "Qactuar", 300),
-                (24, "Qactuar", 300), (25, "Dingo", 150), (26, "Condor", 120), (27, "Vouivre", 260));
-            for (int i = 0; i < 8; i++) Sab2Enemy(services, 20 + i, "x");
-            services.AbState.Enemies[6] = new AutoBattleEnemy { Index = 26, MonsterId = 0x1005, Traits = 1 }; // flying
-            services.AbState.Enemies[7] = new AutoBattleEnemy { Index = 27, MonsterId = 0x1005, Traits = 2 }; // armored
+            void Battle(Sab2Services s)
+            {
+                Sab2Seed(false,
+                    (20, "Malboro", 5000), (21, "Demonolith", 4000), (22, "Qactuar", 300), (23, "Qactuar", 300),
+                    (24, "Qactuar", 300), (25, "Dingo", 150), (26, "Condor", 120), (27, "Vouivre", 260));
+                for (int i = 0; i < 8; i++) Sab2Enemy(s, 20 + i, "x");
+                s.AbState.Enemies[6] = new AutoBattleEnemy { Index = 26, MonsterId = 0x1005, Traits = 1 }; // flying
+                s.AbState.Enemies[7] = new AutoBattleEnemy { Index = 27, MonsterId = 0x1005, Traits = 2 }; // armored
+            }
+
+            // What a turn finds on the battlers, a turn at a time: nothing on the fiends yet (the first); the Malboro
+            // provoked; the Demonolith silenced too; the party hasted too, so the walk runs to the profile's end. The
+            // last has a party member KO'd, where the default profile's first rule (auto-revive) decides in the
+            // walk's first slice.
+            void State(uint turn)
+            {
+                if (turn == 2) Sab2Status(20, BattleStatuses.BitProvoke);
+                if (turn == 3) Sab2Status(21, BattleStatuses.BitSilence);
+                if (turn == 4)
+                {
+                    foreach (int i in new[] { 0, 1, 2, 6 }) Sab2Status(i, BattleStatuses.BitHaste);
+                    Sab2Dead(6);
+                }
+            }
+
             // A 40-command catalog with every command the default profile names.
             var list = new List<(int, int, string, bool, byte, int)> { C(0x3000, 0, "Attack", damaging: true) };
             for (int i = 1; i < 36; i++) list.Add(C(0x3100 + i, 0, "Command" + i, damaging: true));
@@ -43,49 +60,93 @@ namespace FFXU.Tests
             list.Add(C(0x2a01, 0x2a00, "Phoenix Down", item: true));
             var cmds = list.ToArray();
 
-            long worstSteps = 0;
-            double worstMs = 0;
+            // The cost of the worst turn against the machine's speed at the moment (LoadFreeTiming, lane B557). A
+            // fixed 25 ms measured the box: one host in twelve read 58 ms while other lanes only used the box, and
+            // two in twelve with a busy loop pinned to every logical CPU. 1.3-1.6 of the machine loop the worst
+            // turn (the first) on an idle box (4-5 ms against 3.2 ms). 2.3x the idle figure is the limit, under the
+            // 3x of a busy loop planted in the turn (4.5).
+            const double TurnPerMachineMs = 3.5;
+            const uint Turns = 4;
+            const int Rounds = 5;
+            // Four Tidus turns, a block a round. A turn cannot be run twice as it is (the mod keeps what the turns
+            // before it taught it), so a block gets a host of its own, made ready outside the timed part (lane B557).
+            // Each round takes the four turns in turn, so a turn's blocks are spread over the whole measurement and
+            // never run one after another: under load a burst of 100-250 ms sat on all five blocks of the first turn
+            // at once, and the least of them read 3.8 against 3.5 (review of B557, one run in ten). Now a burst has
+            // to last the whole test to reach every block of a turn. What each block's turn came to is held for
+            // that block.
             var report = new StringBuilder();
-            // Four Tidus turns: nothing on the fiends yet; the Malboro provoked; the Demonolith silenced too; the
-            // party hasted too, so the walk runs to the profile's end. The last has a party member KO'd, where the
-            // default profile's first rule (auto-revive) decides in the walk's first slice.
-            for (uint turn = 1; turn <= 4; turn++)
-            {
-                if (turn == 2) Sab2Status(20, BattleStatuses.BitProvoke);
-                if (turn == 3) Sab2Status(21, BattleStatuses.BitSilence);
-                if (turn == 4)
+            var least = new double[Turns + 1];
+            var kept = new (double Ms, double Loop)[Turns + 1];
+            long worstSteps = 0;
+            var data = Path.Combine(_dir, "b523-review-budget-data");
+            for (int round = 0; round < Rounds; round++)
+                for (uint turn = 1; turn <= Turns; turn++)
                 {
-                    foreach (int i in new[] { 0, 1, 2, 6 }) Sab2Status(i, BattleStatuses.BitHaste);
-                    Sab2Dead(6);
+                    if (Directory.Exists(data)) Directory.Delete(data, true);
+                    var services = new Sab2Services();
+                    var host = SabHostOn(services, data);
+                    var mod = host.Find(Sab);
+                    Battle(services);
+                    for (uint t = 1; t < turn; t++)
+                    {
+                        State(t);
+                        services.FullTurn(t, 0, cmds);
+                        host.FireAutoBattleTurn(t, 0);
+                        SabSettle(host);
+                    }
+                    State(turn);
+                    // Every resume of the turn's task, one per frame in the game: the steps of each.
+                    var resumes = new List<long>();
+                    var block = LoadFreeTiming.Least(() =>
+                    {
+                        services.FullTurn(turn, 0, cmds);
+                        host.FireAutoBattleTurn(turn, 0);
+                        resumes.Add(mod.BudgetSteps);
+                        for (int i = 0; i < 400 && host.TasksRunning > 0; i++)
+                        {
+                            host.ResumeTasks();
+                            resumes.Add(mod.BudgetSteps);
+                        }
+                    }, blocks: 1);
+                    bool running = mod.Running, stopped = mod.StoppedForBudget;
+                    int tasks = host.TasksRunning, subs = services.Subs.Count;
+                    (int Mode, int CmdId, int Target) pick = default;
+                    if (subs > 0)
+                    {
+                        var last = services.Subs[subs - 1];
+                        pick = (last.Mode, last.CmdId, last.Target);
+                    }
+                    string errors = SabErrors();
+                    host.UnloadAll();
+                    Assert.That(running, Is.True, "turn " + turn + ": " + errors);
+                    Assert.That(stopped, Is.False, "turn " + turn + " is not stopped for its budget: " + errors);
+                    Assert.That(tasks, Is.EqualTo(0), "the turn's tasks end");
+                    Assert.That(subs, Is.EqualTo((int)turn), "turn " + turn + " is taken; " + errors);
+                    foreach (long steps in resumes) worstSteps = Math.Max(worstSteps, steps);
+                    if (round == 0)
+                        report.Append(" t").Append(turn).Append(' ').Append(pick.Mode).Append('/').Append(pick.CmdId)
+                            .Append('@').Append(pick.Target).Append(" [").Append(string.Join(",", resumes)).Append(']');
+                    if (round == 0 || block.Ratio < least[turn])
+                    {
+                        least[turn] = block.Ratio;
+                        kept[turn] = (block.WorkMs, block.MachineMs);
+                    }
                 }
-                var clock = Stopwatch.StartNew();
-                services.FullTurn(turn, 0, cmds);
-                host.FireAutoBattleTurn(turn, 0);
-                // Every resume of the turn's task, one per frame in the game: the steps of each.
-                var resumes = new List<long> { mod.BudgetSteps };
-                for (int i = 0; i < 400 && host.TasksRunning > 0; i++)
-                {
-                    host.ResumeTasks();
-                    resumes.Add(mod.BudgetSteps);
-                }
-                clock.Stop();
-                Assert.That(mod.Running, Is.True, mod.Error);
-                Assert.That(mod.StoppedForBudget, Is.False, "turn " + turn + " is not stopped for its budget");
-                Assert.That(host.TasksRunning, Is.EqualTo(0), "the turn's tasks end");
-                Assert.That(services.Subs.Count, Is.EqualTo((int)turn), "turn " + turn + " is taken; " + SabErrors());
-                var pick = services.Subs[services.Subs.Count - 1];
-                report.Append(" t").Append(turn).Append(' ').Append(pick.Mode).Append('/').Append(pick.CmdId)
-                    .Append('@').Append(pick.Target).Append(" [").Append(string.Join(",", resumes)).Append(']');
-                foreach (long steps in resumes) worstSteps = Math.Max(worstSteps, steps);
-                worstMs = Math.Max(worstMs, clock.Elapsed.TotalMilliseconds);
-            }
+            uint worst = 1;
+            for (uint turn = 2; turn <= Turns; turn++)
+                if (least[turn] > least[worst]) worst = turn;
+            string cost = $"{kept[worst].Ms:0.0} ms with the machine loop at {kept[worst].Loop:0.00} ms "
+                + $"({least[worst]:0.0} of it a turn; an idle box gives about 1.5, the limit {TurnPerMachineMs})";
             TestContext.Out.WriteLine(
                 $"B523 review default profile, 8 enemies, 41 commands: worst resume {worstSteps} steps of "
-                + $"{ModBudget.FreeSteps}, worst whole turn {worstMs:0.0} ms; per turn the pick, then the steps of each resume:{report}");
+                + $"{ModBudget.FreeSteps}, worst whole turn {cost}; per turn the pick, then the steps of each resume:"
+                + report);
             Assert.That(worstSteps, Is.LessThan(ModBudget.FreeSteps),
                 "no resume of a turn passes the free step floor, where a loaded machine can stop the mod for time"
                 + " (per turn the pick, then the steps of each resume:" + report + ")");
-            Assert.That(worstMs, Is.LessThan(25.0), "the whole of the default profile's worst turn, in ms on this machine");
+            Assert.That(least[worst], Is.LessThan(TurnPerMachineMs),
+                "the whole of the default profile's worst turn (turn " + worst + "): " + cost);
         }
 
         // ---- B523 post-land (FIX-POSTLAND): the worst profile's resumes, measured one by one -----------------

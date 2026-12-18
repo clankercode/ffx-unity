@@ -180,6 +180,7 @@ namespace FFXU.Runtime.Effects
 
         private static readonly int DepthSrcId = Shader.PropertyToID("_ffx_depth_src");
         private const int CopyDepthPassIndex = 4;
+        private const int DepthToColourPassIndex = 5;
 
         private sealed class GeometryPass : ScriptableRenderPass
         {
@@ -243,6 +244,48 @@ namespace FFXU.Runtime.Effects
                     // pass or frame where RenderGraph recycles it as activeColorTexture (Vulkan RADV DCC hazard).
                     if (p.Copy.IsValid())
                         ctx.cmd.SetGlobalTexture(CopyId, p.Black);
+                });
+                if (EffectOverlay.DepthDump && depth.IsValid() && _copyDepthMat != null && target.IsValid())
+                    DumpDepth(graph, depth, target, _copyDepthMat, _copyDepthBlock);
+            }
+
+            /// <summary>
+            /// Dev builds only (<c>--view-depth</c>): copies the depth buffer the effects draw into into a 32-bit
+            /// float texture (<see cref="EffectOverlay.DepthDumpTarget"/>) that the view-shot self-test reads back.
+            /// It is the depth attachment's own value, the way the rasteriser left it.
+            /// </summary>
+            private static void DumpDepth(
+                RenderGraph graph, TextureHandle depth, TextureHandle colour, Material mat, MaterialPropertyBlock block)
+            {
+                var desc = graph.GetTextureDesc(colour);
+                var target = EffectOverlay.DepthDumpTarget;
+                if (target == null || target.width != desc.width || target.height != desc.height)
+                {
+                    if (target != null) target.Release();
+                    EffectOverlay.DepthDumpHandle?.Release();
+                    target = new RenderTexture(desc.width, desc.height, 0, RenderTextureFormat.RFloat)
+                    {
+                        name = "FFX depth dump (dev)",
+                        filterMode = FilterMode.Point,
+                        wrapMode = TextureWrapMode.Clamp,
+                    };
+                    target.Create();
+                    EffectOverlay.DepthDumpTarget = target;
+                    EffectOverlay.DepthDumpHandle = RTHandles.Alloc(target);
+                }
+                var dump = graph.ImportTexture(EffectOverlay.DepthDumpHandle!);
+                using var builder = graph.AddRasterRenderPass<CopyDepthData>("FFX depth dump (dev)", out var pass);
+                pass.Src = depth;
+                pass.Mat = mat;
+                pass.Block = block;
+                builder.UseTexture(depth, AccessFlags.Read);
+                builder.SetRenderAttachment(dump, 0, AccessFlags.Write);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (CopyDepthData p, RasterGraphContext ctx) =>
+                {
+                    p.Block.Clear();
+                    p.Block.SetTexture(DepthSrcId, p.Src);
+                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Mat, DepthToColourPassIndex, MeshTopology.Triangles, 3, 1, p.Block);
                 });
             }
         }

@@ -245,7 +245,15 @@ float4 LakeFrag(Varyings v) : SV_Target
     }
     if (iceW + snowW <= .01) return colour;
 
-    float3 base = _ffx_linear_out > .5 ? LinearToSRGB(colour.rgb) : colour.rgb;
+#if FFX_PREMUL
+    // review: the game's premultiplied sheets (src One, dst OneMinusSrcAlpha; ClassicMaterials sets FFX_PREMUL): Frag's
+    // colour is premultiplied by its alpha. The lake works on the straight colour and premultiplies again at the end,
+    // so its sheen, sparkle and wind never brighten a sheet's clear fringe (an unpremultiplied add there is drawn whole)
+    float3 straight = colour.rgb / max(colour.a, 1e-4);
+#else
+    float3 straight = colour.rgb;
+#endif
+    float3 base = _ffx_linear_out > .5 ? LinearToSRGB(straight) : straight;
     float3 cam = GetCameraPositionWS();
     float3 V = normalize(cam - v.world);
     float3 L = normalize(_FoliageLight.xyz);
@@ -447,5 +455,9 @@ float4 LakeFrag(Varyings v) : SV_Target
     }
 
     result = saturate(result);
-    return float4(_ffx_linear_out > .5 ? SRGBToLinear(result) : result, colour.a);
+    float3 rgb = _ffx_linear_out > .5 ? SRGBToLinear(result) : result;
+#if FFX_PREMUL
+    rgb *= colour.a;
+#endif
+    return float4(rgb, colour.a);
 }
