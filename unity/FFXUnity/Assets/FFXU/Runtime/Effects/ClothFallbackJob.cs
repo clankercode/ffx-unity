@@ -63,7 +63,7 @@ namespace FFXU.Runtime.Effects
             /// that far ahead of the state, at the state's velocity (<see cref="ClothFallback.LagAt"/>). 0 on any step.
             /// </summary>
             public float Lag;
-            /// <summary>Lane B534: 1 when the body wins last (<see cref="ClothFallback.BodyLast"/>).</summary>
+            /// <summary>Lane B534: 1 when a start ends with the body (<see cref="ClothFallback.BodyLast"/>).</summary>
             public int BodyLast;
         }
 
@@ -998,21 +998,14 @@ namespace FFXU.Runtime.Effects
                     Edges(t);
                     Tether(t, a);
                     float invH = 1f / h;
-                    bool bodyLast = t.BodyLast != 0;
-                    if (bodyLast)
-                    {
-                        // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg.
-                        // review B534: as a place, not a speed: the slot's speed is taken before the push, and the push
-                        // takes what it has along it (Collide), or a leg arriving deep in a skirt throws the skirt off
-                        for (int i = 0; i < n; i++)
-                            if ((Flags[o + i] & 3) == 1) V[o + i] = (P[o + i] - X[o + i]) * invH;
-                        Collide(t, true);
-                    }
+                    // review B534: no Collide after the closing passes. With the push's speed (the substep's end against
+                    // its start) the cloth went above its pins for a second in 2 of 8 first runs at x0.5; with the push as
+                    // a place only the walker's sleeves rode up the arms (stand 54 deg against 17). The lane's order stays.
                     for (int i = 0; i < n; i++)
                     {
                         byte f = Flags[o + i];
                         if ((f & 1) == 0) continue;
-                        if ((f & 2) == 0 && !bodyLast) V[o + i] = (P[o + i] - X[o + i]) * invH;
+                        if ((f & 2) == 0) V[o + i] = (P[o + i] - X[o + i]) * invH;
                         X[o + i] = P[o + i];
                     }
                 }
@@ -1068,11 +1061,7 @@ namespace FFXU.Runtime.Effects
                 }
             }
 
-            /// <summary>
-            /// Pushes the free slots out of the body's capsules. With <paramref name="slide"/> a pushed slot keeps no
-            /// speed along the push (its <see cref="V"/> is this substep's already): the cloth slides along the body.
-            /// </summary>
-            private void Collide(Task t, bool slide = false)
+            private void Collide(Task t)
             {
                 if (t.CapCount == 0) return;
                 int o = t.Slot;
@@ -1095,14 +1084,7 @@ namespace FFXU.Runtime.Effects
                         float d2 = math.lengthsq(d);
                         if (d2 >= rad * rad) continue;
                         float len = math.sqrt(d2);
-                        float3 to = len > 1e-6f ? q + d * (rad / len) : q + new float3(0f, 0f, 1f) * rad;
-                        if (slide)
-                        {
-                            float3 push = to - p;
-                            float push2 = math.lengthsq(push);
-                            if (push2 > 1e-12f) V[o + i] -= push * (math.dot(V[o + i], push) / push2);
-                        }
-                        P[o + i] = to;
+                        P[o + i] = len > 1e-6f ? q + d * (rad / len) : q + new float3(0f, 0f, 1f) * rad;
                     }
                 }
             }

@@ -331,10 +331,11 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B534: whether the body wins last. Each substep ends with a <see cref="Collide"/> after the closing tether
-        /// pass, so that pass cannot pull a skirt back into a leg it was just pushed out of, and a start (a cut, a warp, a
-        /// load, a room change) ends that way too. <c>--no-cloth-body-last</c> ends with the tether pass instead (a check:
-        /// the cost of that pass, and the depth it hides). The job's twin reads the same switch; tests set it.
+        /// Lane B534: whether a start ends with the body. A start (a cut, a warp, a load, a room change) ends with a
+        /// <see cref="Collide"/> after its last tether pass, so the first frame after it is drawn outside the body; the
+        /// start gives every slot speed zero afterwards, so that push is a place, not a speed. The substeps end with the
+        /// tether pass. <c>--no-cloth-body-last</c> ends a start with the tether pass instead (a check). The job's twin
+        /// reads the same switch; tests set it.
         /// </summary>
         internal static bool BodyLast = !GameSettings.Flag("no-cloth-body-last");
 
@@ -1629,19 +1630,12 @@ namespace FFXU.Runtime.Effects
                 Collide(st);
                 Edges(st);
                 Tether(st, a);
+                // review B534: no Collide after the closing passes (the job's twin says why); a start still ends with it
                 float invH = 1f / h;
-                if (BodyLast)
-                {
-                    // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
-                    // (the job's twin does the same). review B534: as a place, not a speed
-                    for (int i = 0; i < n; i++)
-                        if (t.Rep[i] >= 0 && !t.Pinned[i]) st.V[i] = (st.P[i] - st.X[i]) * invH;
-                    Collide(st, true);
-                }
                 for (int i = 0; i < n; i++)
                 {
                     if (t.Rep[i] < 0) continue;
-                    if (!t.Pinned[i] && !BodyLast) st.V[i] = (st.P[i] - st.X[i]) * invH;
+                    if (!t.Pinned[i]) st.V[i] = (st.P[i] - st.X[i]) * invH;
                     st.X[i] = st.P[i];
                 }
             }
@@ -1699,7 +1693,7 @@ namespace FFXU.Runtime.Effects
             }
         }
 
-        private static void Collide(State st, bool slide = false)
+        private static void Collide(State st)
         {
             if (st.CapCount == 0) return;
             var t = st.Topo!;
@@ -1723,14 +1717,7 @@ namespace FFXU.Runtime.Effects
                     float d2 = d.sqrMagnitude;
                     if (d2 >= r * r) continue;
                     float len = Mathf.Sqrt(d2);
-                    Vector3 to = len > 1e-6f ? q + d * (r / len) : q + Vector3.forward * r;
-                    if (slide)
-                    {
-                        Vector3 push = to - p;
-                        float push2 = push.sqrMagnitude;
-                        if (push2 > 1e-12f) st.V[i] -= push * (Vector3.Dot(st.V[i], push) / push2);
-                    }
-                    st.P[i] = to;
+                    st.P[i] = len > 1e-6f ? q + d * (r / len) : q + Vector3.forward * r;
                 }
             }
         }
