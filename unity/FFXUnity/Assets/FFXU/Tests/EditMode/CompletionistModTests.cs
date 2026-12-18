@@ -5,6 +5,7 @@
 // shuts with the screen; and its bottom-right placement stays clear of Airship Helper's and Primer Helper's
 // top-right windows.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using FFXU.Modding;
@@ -21,8 +22,51 @@ namespace FFXU.Tests
         /// <summary>The completionist's game: the API 49 record plus place names in the player's language.</summary>
         private sealed class CompletionistServices : Api49Services, IModPlaces
         {
-            public string PlaceName(int index) => $"Place{index} - Room{index}";
-            public string PlaceLanguage => "us";
+            /// <summary>The player's language; another one changes the place names, so the mod's language stamp.</summary>
+            public string Language = "us";
+            public string PlaceName(int index) => Language == "us" ? $"Place{index} - Room{index}" : $"Ort{index} - Raum{index}";
+            public string PlaceLanguage => Language;
+        }
+
+        /// <summary>The card's lines, whatever item kind carries them: a list's rows, or one text item a line.</summary>
+        private static List<string> CardLines(ModWindow w)
+        {
+            var lines = new List<string>();
+            for (int i = 0; i < w.Count; i++)
+            {
+                if (w.Items[i].Kind == ModItemKind.List) lines.AddRange(w.Items[i].Rows);
+                else if (w.Items[i].Kind == ModItemKind.Text) lines.Add(w.Items[i].Text);
+            }
+            return lines;
+        }
+
+        /// <summary>Every drawn line of a window is whole inside it: a line that does not fit its own box must be
+        /// one that wraps, and a wrapping line's box must be inside the card and tall enough for its wrapped words.
+        /// A list row is a button that never wraps, so a row longer than the card is cut at the card's edge (the
+        /// lead's still: "· Monster Arena: Every Arena Creatic…" under Calm Lands).</summary>
+        private static void AssertNoTextIsCut(VisualElement root, string what)
+        {
+            var card = root.worldBound;
+            Assert.That(card.width, Is.GreaterThan(50f), $"{what}: the card is laid out");
+            foreach (var el in root.Query<TextElement>().ToList())
+            {
+                if (string.IsNullOrEmpty(el.text)) continue;
+                var box = el.worldBound;
+                float need = el.MeasureTextSize(el.text, 0f, VisualElement.MeasureMode.Undefined, 0f,
+                    VisualElement.MeasureMode.Undefined).x;
+                Assert.That(box.xMin, Is.GreaterThanOrEqualTo(card.xMin - 0.5f), $"{what}: '{el.text}' starts inside the card");
+                Assert.That(box.xMax, Is.LessThanOrEqualTo(card.xMax + 0.5f), $"{what}: '{el.text}' ends inside the card");
+                if (el.resolvedStyle.whiteSpace != WhiteSpace.Normal)
+                {
+                    Assert.That(need, Is.LessThanOrEqualTo(box.width + 0.5f),
+                        $"{what}: '{el.text}' is whole in its box (it does not wrap)");
+                    continue;
+                }
+                var wrapped = el.MeasureTextSize(el.text, box.width, VisualElement.MeasureMode.AtMost, 0f,
+                    VisualElement.MeasureMode.Undefined);
+                Assert.That(wrapped.y, Is.LessThanOrEqualTo(box.height + 0.5f),
+                    $"{what}: '{el.text}' has room for its wrapped lines");
+            }
         }
 
         /// <summary>A record like Api49Record's, in a service that also answers place names.</summary>
@@ -106,10 +150,12 @@ namespace FFXU.Tests
             Assert.That(win.Items[FindItemById(win, "m1-4")].Color, Is.Not.EqualTo(0xffe1aaff),
                 "a pickup that stays is an ordinary to-do");
 
-            // the celestials: Tidus held (full), Kimahri not
+            // the celestials (B554): the line says what is left, not only whose — Tidus held (full), Kimahri not.
+            // The fixture has no game text (no w_name record), so the weapon's own name falls back to the plain
+            // words; the owner reported "· Tribus" under Zanarkand Ruins and could not tell what was left for him.
             host.Click(win, groups, 2);
-            Assert.That(Texts(win), Does.Contain("✓ Tidus"));
-            Assert.That(Texts(win), Does.Contain("· Kimahri"));
+            Assert.That(Texts(win), Does.Contain("✓ Tidus: Celestial Weapon"));
+            Assert.That(Texts(win), Does.Contain("· Kimahri: Celestial Weapon"));
 
             // fold the primers again: their member rows go
             host.Click(win, groups, 1);
@@ -131,7 +177,7 @@ namespace FFXU.Tests
                 "the game's list label for the cursor's destination (the census table), not the region place name");
             Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
             string rows = Texts(win);
-            Assert.That(rows, Does.Contain("· Dark Ixion"), "an undone member of the Thunder Plains");
+            Assert.That(rows, Does.Contain("· Dark Ixion (Dark Aeon)"), "an undone member of the Thunder Plains");
             Assert.That(rows, Does.Not.Contain("✓ "), "only what is left");
             Assert.That(rows, Does.Not.Contain("Dark Valefor"), "not this region");
 
@@ -146,7 +192,7 @@ namespace FFXU.Tests
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Calm Lands"));
             rows = Texts(mod.OpenWindows[0]);
-            Assert.That(rows, Does.Contain("· Dark Yojimbo"), "the Calm Lands' undone member");
+            Assert.That(rows, Does.Contain("· Dark Yojimbo (Dark Aeon)"), "the Calm Lands' undone member");
             Assert.That(rows, Does.Not.Contain("Dark Ixion"));
 
             // up into another block: Highbridge (id 18, the Bevelle rows) entered from the Calm Lands is itself,
@@ -160,11 +206,11 @@ namespace FFXU.Tests
             svc.SetNav(12, 24, 6, 131);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Djose Highroad"));
-            var left = mod.OpenWindows[0].Items[0].Rows;
+            var left = CardLines(mod.OpenWindows[0]);
             Assert.That(left, Has.Count.EqualTo(3), "Djose Highroad's three to-dos, and nothing of another region");
             Assert.That(left[0], Is.EqualTo("· Primer XI"), "the primer the guide puts in Djose");
-            Assert.That(left[1], Does.EndWith("Ixion"), "the aeon of Djose Temple");
-            Assert.That(left[2], Is.EqualTo("· Djose Highroad"), "the cloister's chest");
+            Assert.That(left[1], Is.EqualTo("· Ixion (Aeon)"), "the aeon of Djose Temple");
+            Assert.That(left[2], Is.EqualTo("· Djose Highroad Cloister Treasure"), "the cloister's chest");
 
             // an id the name table does not know keeps a title and the region's members
             svc.SetNav(12, 24, 99, 0);
@@ -211,28 +257,98 @@ namespace FFXU.Tests
             svc.SetNav(15, 24, 9, 263);
             EnterNavMap(host);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Thunder Plains"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the weapon's row");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri: Celestial Weapon"), "the weapon's row");
 
             svc.SetNav(22, 24, 14, 278);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Mt. Gagazet"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the crest's row, through also");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri: Celestial Weapon"), "the crest's row, through also");
 
             // the desert (row 18): none of Kimahri's or Lulu's pieces, but Rikku's crest and sigil
             svc.SetNav(18, 24, 11, 216);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Bikanel Island"));
             Assert.That(Texts(mod.OpenWindows[0]), Does.Not.Contain("Kimahri"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Rikku"), "the crest's and the sigil's row");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Rikku: Celestial Weapon"), "the crest's and the sigil's row");
 
             // the storm plains again: Lulu's sigil's row, through also; her weapon's own row is Baaj (row 1)
             svc.SetNav(15, 24, 9, 263);
             host.Fire(ModEvent.Update);
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the sigil's row, through also");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu: Celestial Weapon"), "the sigil's row, through also");
             svc.SetNav(1, 24, 1, 321);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Baaj Temple"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the weapon's row");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu: Celestial Weapon"), "the weapon's row");
+        }
+
+        /// <summary>Every group's line says what is left, on the number-only fixture (no game text at all): a plain
+        /// word per class, not a bare number or a bare name. The owner met "· Tribus" under Zanarkand Ruins;
+        /// the class fix gives every member a wording a player can act on without opening a guide.</summary>
+        [Test]
+        public void CompletionistEveryGroupLineSaysWhatIsLeftOnNumberOnlyFixtures()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            int groups = FindItemById(win, "groups");
+            // Unfold one group at a time and fold it back: the host caps a window at 48 items, and all eleven
+            // unfolded at once (83 members) would stop the mod. The window object is reused across redraws.
+            var texts = "";
+            for (int gi = 1; gi <= 11; gi++)
+            {
+                host.Click(win, groups, gi);
+                Assert.That(mod.Running, Is.True, mod.Error);
+                texts += Texts(win) + "\n";
+                host.Click(win, groups, gi);
+            }
+            Assert.That(texts, Does.Contain("· Primer II"), "primers: the key-item name, else the numeral");
+            Assert.That(texts, Does.Contain("✓ Tidus: Celestial Weapon"), "celestials: whose, and what");
+            Assert.That(texts, Does.Contain("· Sphere 2 (Jecht Sphere)"), "jecht spheres are numbered in the game");
+            Assert.That(texts, Does.Contain("✓ Anima (Aeon)"), "aeons");
+            Assert.That(texts, Does.Contain("· Dark Shiva (Dark Aeon)"), "dark aeons");
+            Assert.That(texts, Does.Contain("· Djose Highroad Cloister Treasure"), "cloister treasures");
+            Assert.That(texts, Does.Contain("✓ Lightning Dodger: 200 bolts in a row"), "the lightning streak (this fixture's best is 210)");
+            Assert.That(texts, Does.Contain("· Chocobo race: Wobbly"), "chocobo courses");
+            Assert.That(texts, Does.Contain("· Monster Arena: Every fiend at ten"), "arena captures");
+            Assert.That(texts, Does.Not.Contain("· The village"), "the cactuar village is done in this fixture; its line is pinned by the NavMap test below");
+        }
+
+        /// <summary>The place → row rule (B554): a member sits under every NavMap row it is reached from, including
+        /// sub-places reached through another area. The Cavern of the Stolen Fayth (the guide's place 274, nagi05)
+        /// and Remiem Temple (place 276) are reached from the Calm Lands: Primer XXV, Primer XXIV, Yojimbo the aeon
+        /// and Dark Yojimbo all list under the Calm Lands row. Sin is its own region (destination 16): no member's
+        /// pieces lie there, so the card says nothing is left — and Bevelle's members list under Highbridge (18),
+        /// not under Sin.</summary>
+        [Test]
+        public void CompletionistNavWindowListsSubPlacesUnderTheirParentRow()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            svc.SetNav(20, 24, 13, 223); // Calm Lands
+            EnterNavMap(host);
+            string rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("· Primer XXV"), "the Cavern of the Stolen Fayth's primer (place 274, nagi05) under the Calm Lands row");
+            Assert.That(rows, Does.Contain("· Primer XXIV"), "Remiem Temple's primer (place 276) under the Calm Lands row");
+            Assert.That(rows, Does.Contain("· Yojimbo (Aeon)"), "Yojimbo waits in the cavern, reached from the Calm Lands");
+            Assert.That(rows, Does.Contain("· Dark Yojimbo (Dark Aeon)"), "Dark Yojimbo is fought in the cavern");
+
+            // Sin (destination 16, row 0): its own region, no member's pieces there — Bevelle's do not leak in.
+            svc.SetNav(0, 24, 16, 255);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Sin"));
+            rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("Nothing left in this region."), "no member lies in Sin");
+            Assert.That(rows, Does.Not.Contain("Bevelle"), "Bevelle's members list under Highbridge, not Sin");
+
+            // Highbridge (destination 18, row 19) is where a player picks the Bevelle rows: Bahamut, the Bevelle
+            // cloister treasure and Primer XXII list there.
+            svc.SetNav(19, 24, 18, 208);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Highbridge"));
+            rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("· Bahamut (Aeon)"), "Bahamut's fayth is in Bevelle Temple");
+            Assert.That(rows, Does.Contain("· Bevelle Cloister Treasure"), "the missable treasure");
+            Assert.That(rows, Does.Contain("· Primer XXII"), "the Bevelle primer");
         }
 
         /// <summary>The groups whose state is more than their members say it in a note row: Penance is the save's
@@ -256,7 +372,7 @@ namespace FFXU.Tests
             Assert.That(texts, Does.Contain("Penance is unlocked (the fight is not counted)"), "this record's unlock byte");
             Assert.That(texts, Does.Not.Contain("· Penance"), "the unlock byte is not a win");
             Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 1; Creations beaten 0 of 35"));
-            Assert.That(texts, Does.Contain("· Every Arena Creation beaten"), "the Creations are their own member");
+            Assert.That(texts, Does.Contain("· Monster Arena: Every Arena Creation beaten"), "the Creations are their own member");
             Assert.That(texts, Does.Contain("Best streak 210; 37 dodges in total"));
 
             // The save changes under the open checklist and no count moves: the notes still follow it. The lane's
@@ -372,6 +488,162 @@ namespace FFXU.Tests
                 if (pad.added) InputSystem.RemoveDevice(pad);
                 InputSystem.settings.backgroundBehavior = prevBg;
             }
+        }
+
+        /// <summary>The NavMap card wraps a line that is longer than the card instead of cutting it at the card's
+        /// edge (the lead's still, <c>live/airship-row20.png</c>: "· Monster Arena: Every Arena Creatic…"), at any
+        /// window size and in either language the fixture can speak. The line keeps its words and its size.</summary>
+        [Test]
+        public void CompletionistNavCardNeverCutsALineAtItsEdge()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            svc.SetNav(20, 24, 13, 223); // Calm Lands
+            EnterNavMap(host);
+            var win = mod.OpenWindows[0];
+            Assert.That(CardLines(win), Does.Contain("· Monster Arena: Every Arena Creation beaten"),
+                "the line the lead saw cut, whole in the model");
+            Assert.That(CardLines(win), Does.Contain("· Dark Yojimbo (Dark Aeon)"), "a short line beside it");
+
+            void Drawn(int w, int h, string what)
+            {
+                using var panel = new ToastPanel();
+                panel.Root.style.width = w;
+                panel.Root.style.height = h;
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new FFXU.Api.Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+                panel.Layout();
+                var root = views.RootOfForTest(win);
+                Assert.That(root, Is.Not.Null, $"{what}: the card is drawn");
+                AssertNoTextIsCut(root, what);
+                Assert.That(root.layout.height, Is.LessThanOrEqualTo(h - 24f + 0.5f), $"{what}: the card stands inside the window");
+            }
+
+            Drawn(1280, 720, "the Calm Lands card at 1280x720");
+            Drawn(1920, 1080, "the Calm Lands card at 1920x1080");
+            Drawn(1024, 640, "the Calm Lands card at 1024x640");
+
+            // another language: the game's own Korean text (with the charset's aliased space as {c:a}) in the lines
+            svc.KernelJson["w_name/0"] =
+                "{\"id\":0,\"text_0\":\"\uC54C\uD14C\uB9C8{c:a}\uC6E8\uD3F0\",\"text_1\":\"\uB2C8\uB974\uBC14\uB098\",\"text_2\":\"\uB9C8\uC0AC\uBB34\uB124\",\"text_3\":\"\uB871\uAE30\uB204\uC2A4\",\"text_4\":\"\uC6D4\uB4DC{c:a}\uCC55\uD53C\uC5B8\",\"text_5\":\"\uB098\uC774\uD2B8{c:a}\uC624\uBE0C{c:a}\uC5B4\uB2C8\uC5B8\",\"text_6\":\"\uAC13\uD578\uB4DC\"}";
+            svc.Language = "kr";
+            svc.SetNav(19, 24, 18, 208); // Highbridge: the cursor moves, so the card is drawn again
+            host.Fire(ModEvent.Update);
+            svc.SetNav(20, 24, 13, 223);
+            host.Fire(ModEvent.Update);
+            string korean = string.Join("\n", CardLines(mod.OpenWindows[0]));
+            Assert.That(korean, Does.Not.Contain("{"), "no control code is drawn as letters");
+            Drawn(1280, 720, "the Calm Lands card in Korean at 1280x720");
+            Drawn(1920, 1080, "the Calm Lands card in Korean at 1920x1080");
+        }
+
+        /// <summary>The card is one item a line, so it must never reach the host's 48-item cap (which stops the
+        /// mod). Nothing done in the save is the largest card every row can have; the test walks all 24 NavMap rows
+        /// and lays each card out, so no line of any region is cut at the card's edge.</summary>
+        [Test]
+        public void CompletionistNavCardOfEveryRowFitsTheHostAndTheWindow()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            Array.Clear(svc.Record, 0, svc.Record.Length); // nothing done
+            svc.NavActive = true;
+            int[] order = { 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15 };
+            svc.SetNav(0, 24, order[0], 0);
+            EnterNavMap(host);
+            using var panel = new ToastPanel();
+            panel.Root.style.width = 1280;
+            panel.Root.style.height = 720;
+            var views = new ModWindows(host);
+            views.AttachForTest(panel.Root);
+            var snap = new FFXU.Api.Snapshot();
+            int most = 0, tallest = 0;
+            string mostRow = "";
+            for (int row = 0; row < order.Length; row++)
+            {
+                svc.SetNav(row, 24, order[row], 0);
+                host.Fire(ModEvent.Update);
+                Assert.That(mod.Running, Is.True, $"row {row} (destination {order[row]}): {mod.Error}");
+                Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), $"row {row}: the card is up");
+                var win = mod.OpenWindows[0];
+                Assert.That(win.Count, Is.LessThanOrEqualTo(ModHost.MaxItems),
+                    $"row {row} ({win.Title}): {win.Count} lines is under the host's {ModHost.MaxItems}-item cap");
+                if (win.Count > most) { most = win.Count; mostRow = win.Title; }
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0 + row, paused: false);
+                panel.Layout();
+                var root = views.RootOfForTest(win);
+                Assert.That(root, Is.Not.Null, $"row {row}: the card is drawn");
+                AssertNoTextIsCut(root, $"{win.Title} (row {row})");
+                // max_height caps the card, and the host caps that again at the layer's room: a region with everything
+                // left never runs off the top of the window, it scrolls its body instead.
+                Assert.That(root.layout.height, Is.LessThanOrEqualTo(720f - 24f + 0.5f),
+                    $"{win.Title} (row {row}): the card is inside the 720 px window");
+                tallest = Math.Max(tallest, Mathf.RoundToInt(root.layout.height));
+            }
+            TestContext.WriteLine($"B554 review: most lines in one card {most} ({mostRow}); tallest card {tallest} px in a 720 px window");
+            Assert.That(most, Is.GreaterThan(1), "the walk really saw cards");
+        }
+
+        /// <summary>Each celestial line names its own weapon from the game's text (w_name record 0, one string a
+        /// character), read once a language and cached across redraws; a failed read falls back to the plain words
+        /// and is not tried again until the language changes.</summary>
+        [Test]
+        public void CompletionistCelestialLinesNameEachWeaponFromGameText()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.KernelJson["w_name/0"] =
+                "{\"id\":0,\"text_0\":\"Caladbolg\",\"text_1\":\"Nirvana\",\"text_2\":\"Masamune\",\"text_3\":\"Spirit Lance\",\"text_4\":\"World Champion\",\"text_5\":\"Onion Knight\",\"text_6\":\"Godhand\"}";
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            host.Click(win, FindItemById(win, "groups"), 2);
+            string texts = Texts(win);
+            foreach (string line in new[]
+            {
+                "Tidus: Caladbolg", "Yuna: Nirvana", "Rikku: Godhand", "Kimahri: Spirit Lance", "Auron: Masamune",
+                "Lulu: Onion Knight", "Wakka: World Champion",
+            })
+                Assert.That(texts, Does.Contain(line + " (Celestial Weapon)"), "each character's own weapon, by its own column");
+
+            int Reads() => svc.EditorReads.FindAll(r => r == "kernel w_name 0").Count;
+            Assert.That(Reads(), Is.EqualTo(1), "one read for all seven");
+            _state.Menu = true;
+            for (int i = 0; i < 5; i++)
+            {
+                svc.BumpFingerprint();
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(Reads(), Is.EqualTo(1), "redraws do not read again");
+
+            // the player changes language: the names come again, once, and no control code is drawn as letters
+            svc.Language = "kr";
+            svc.KernelJson["w_name/0"] =
+                "{\"id\":0,\"text_0\":\"\uC54C\uD14C\uB9C8{c:a}\uC6E8\uD3F0\",\"text_1\":\"\uB2C8\uB974\uBC14\uB098\",\"text_2\":\"\uB9C8\uC0AC\uBB34\uB124\",\"text_3\":\"\uB871\uAE30\uB204\uC2A4\",\"text_4\":\"\uC6D4\uB4DC{c:a}\uCC55\uD53C\uC5B8\",\"text_5\":\"\uB098\uC774\uD2B8{c:a}\uC624\uBE0C{c:a}\uC5B4\uB2C8\uC5B8\",\"text_6\":\"\uAC13\uD578\uB4DC\"}";
+            svc.BumpFingerprint();
+            host.Fire(ModEvent.Update);
+            texts = Texts(mod.OpenWindows[0]);
+            Assert.That(Reads(), Is.EqualTo(2), "the new language is read once");
+            Assert.That(texts, Does.Contain("Tidus: \uC54C\uD14C\uB9C8\uC6E8\uD3F0 (Celestial Weapon)"), "the Korean name");
+            Assert.That(texts, Does.Contain("Lulu: \uB098\uC774\uD2B8\uC624\uBE0C\uC5B4\uB2C8\uC5B8 (Celestial Weapon)"));
+            Assert.That(texts, Does.Not.Contain("{"), "the charset's aliased space is not drawn as a code");
+
+            // the read fails: the plain words, and no retry until the language changes again
+            svc.KernelJson.Remove("w_name/0");
+            svc.Language = "us";
+            svc.BumpFingerprint();
+            host.Fire(ModEvent.Update);
+            texts = Texts(mod.OpenWindows[0]);
+            Assert.That(Reads(), Is.EqualTo(3), "the failed read is cached too");
+            Assert.That(texts, Does.Contain("Tidus: Celestial Weapon"), "the fallback still says what is left");
+            Assert.That(texts, Does.Contain("Kimahri: Celestial Weapon"));
+            Assert.That(texts, Does.Not.Contain("Caladbolg"));
+            for (int i = 0; i < 5; i++)
+            {
+                svc.BumpFingerprint();
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(Reads(), Is.EqualTo(3), "no read every update");
         }
 
         /// <summary>The three helpers together on the NavMap: the completionist sits bottom right; the other two
