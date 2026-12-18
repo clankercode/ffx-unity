@@ -110,12 +110,13 @@ LakeEdgeHit LakeEdge(float2 q, float keep)
 }
 
 // Cracks wander, bend, kink and are jagged at hand scale, never grid-straight or smoothly curved: four octaves of
-// value-noise warp (about 9 m wander, 3 m bends, 1 m kinks, 18 cm jags).
+// value-noise warp (about 9 m wander, 3 m bends, 1 m kinks, 18 cm jags). The kinks stay small beside the bends so a
+// crack seen close reads as a wandering line, not a zigzag.
 float2 LakeWarp(float2 w)
 {
     w += (LakeNoise2(w * .011) - .5) * 40;
     w += (LakeNoise2(w * .032 + 1.7) - .5) * 15;
-    w += (LakeNoise2(w * .09 + 7.1) - .5) * 5;
+    w += (LakeNoise2(w * .09 + 7.1) - .5) * 2.8;
     w += (LakeNoise2(w * .55 + 3.3) - .5) * .5;
     return w;
 }
