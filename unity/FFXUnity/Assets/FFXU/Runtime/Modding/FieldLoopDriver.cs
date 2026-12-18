@@ -135,15 +135,17 @@ namespace FFXU.Modding
             // ends the run (after its grace) if the loss is real, and steering resumes if it was
             // a flicker. A message/cutscene message likewise only pauses.
             // Lane B553: the battle results page is a battle's tail (its pages are message windows), so
-            // it pauses steering like the battle does — the ring survives it either way.
+            // it pauses steering like the battle does — the ring survives it either way, and the stick
+            // stays still through it (review): the Confirm a waited-for page takes is the player's, not a
+            // takeover. Nor does the driver steer off the field (the battle map of the battle's tail).
             bool results = SceneHold.BattleResultsOpen(s);
             bool control = SceneHold.LoopMaySteer(SceneHold.PlayerControl(s.World), s.World.Battle, results, s.World.Paused,
-                s.World.MapChange, s.World.SceneLoading, s.Messages.Count);
+                s.World.MapChange, s.World.SceneLoading, s.Messages.Count, FieldRoom(s.World.Level));
             var state = runtime.State;
             bool hardStop = state != null && (state.Menu || state.Movie);
             if ((hardStop || !control) && !_paused)
             {
-                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} results={results} paused={s.World.Paused} pc={s.World.PlayerControl} menu={state?.Menu} movie={state?.Movie}");
+                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} results={results} paused={s.World.Paused} pc={s.World.PlayerControl} msgs={s.Messages.Count} level={s.World.Level} menu={state?.Menu} movie={state?.Movie}");
             }
             if (!control || hardStop)
             {
@@ -389,13 +391,16 @@ namespace FFXU.Modding
             mh.LoopDriverStopped(why);
         }
 
+        /// <summary>A field room's level ("/map/..."): the only levels the loop's walk meshes and steering are for.</summary>
+        private static bool FieldRoom(string level) => level.StartsWith("/map/", StringComparison.Ordinal);
+
         // ---- walk mesh (the click-to-move loader's shape: MapView's mesh, else a worker parse) ------------------------
 
         private void EnsureNav(FfxGame game, Snapshot s)
         {
             string level = s.World.Level;
             int map = s.World.Map;
-            if (!level.StartsWith("/map/", StringComparison.Ordinal)) return;
+            if (!FieldRoom(level)) return;
             if (_nav != null && _navLevel == level && _navMap == map) return;
 
             if (MapView.Instance is { RoomReady: true, RoomData: { } viewData } mv && mv.Level == level && viewData.Map == map)
