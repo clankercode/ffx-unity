@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
