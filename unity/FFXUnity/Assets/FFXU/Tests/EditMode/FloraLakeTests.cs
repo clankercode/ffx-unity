@@ -107,7 +107,10 @@ namespace FFXU.Tests.EditMode
         {
             Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundIce, BlueIce));
             Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundCrystal, BlueIce), "the far frozen floor");
-            Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.GroundIce, LilacSnow), "snowy ground: sparkle and wind, no cracks");
+            // the lake's big ground sheets paint snow and ice in one texture (grey on average, blue by vertex colour):
+            // they may carry cracks, and the shader keeps them to the ice's own texels
+            Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundIce, LilacSnow), "mixed snow-and-ice ground: cracks on its ice texels");
+            Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.GroundIce, WarmWood), "warm ground: no cracks");
             Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.Mound, BlueIce), "banks and mounds: no cracks");
             Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.Wall, BlueIce), "walls: no cracks");
         }
