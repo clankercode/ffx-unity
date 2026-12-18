@@ -50,6 +50,19 @@ kept=$main/.scratch/landed/keep-lane
 [[ ! -e $kept/old-lane && ! -e $kept/unity-mirror && ! -e $kept/keep-lane ]]
 grep -q "^Evidence: $lane/.scratch/keep-lane -> $kept" "$tmp/rm.out"
 
+# a lane whose run lives under another slug (B548: worktree macalania-crystal-look, run .scratch/macalania-lake/):
+# that folder is kept too, and the earlier lane's tracked copy (old-lane, with a REPORT.md) is still not
+( cd "$main" && tools/wt.sh new other-slug >/dev/null 2>&1 )
+o=$tmp/main-wt/other-slug
+mkdir -p "$o/.scratch/run-slug/logs"
+printf 'brief\n' > "$o/.scratch/run-slug/PROMPT.md"
+printf 'log\n' > "$o/.scratch/run-slug/logs/a.log"
+( cd "$main" && tools/wt.sh rm other-slug > "$tmp/rm-other.out" 2>&1 ) || { cat "$tmp/rm-other.out"; exit 1; }
+[[ ! -e $o ]]
+[[ -f $main/.scratch/landed/run-slug/PROMPT.md && -f $main/.scratch/landed/run-slug/logs/a.log ]]
+[[ ! -e $main/.scratch/landed/old-lane && ! -e $main/.scratch/landed/other-slug ]]
+grep -q "^Evidence: $o/.scratch/run-slug -> $main/.scratch/landed/run-slug" "$tmp/rm-other.out"
+
 # a lane with no run folder: removed, nothing kept
 ( cd "$main" && tools/wt.sh new bare-lane >/dev/null 2>&1 )
 ( cd "$main" && tools/wt.sh rm bare-lane > "$tmp/rm-bare.out" 2>&1 ) || { cat "$tmp/rm-bare.out"; exit 1; }
