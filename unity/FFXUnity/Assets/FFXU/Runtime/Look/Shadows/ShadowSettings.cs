@@ -400,7 +400,8 @@ namespace FFXU.Runtime.Looks
 
         internal static bool IsMapShader(string name) =>
             name == "FFXU/Classic/Map"
-            || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap" || name == "FFXU/Flora/PathMap"));
+            || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap" || name == "FFXU/Flora/PathMap"
+                || name == "FFXU/Flora/LakeMap"));
 
         /// <summary>Dev builds: <c>--shadows-keep-cards</c> lets flat cards cast as before lane B165 (before pictures).</summary>
         private static readonly bool KeepCards = BuildFlavor.IsDev && GameSettings.Flag("shadows-keep-cards");

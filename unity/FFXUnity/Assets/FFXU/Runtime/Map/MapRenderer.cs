@@ -114,8 +114,10 @@ namespace FFXU.Runtime.RoomMap
         {
             string family = material.shader != null ? material.shader.name : "";
             if (family == "FFXU/Classic/Water") return SurfaceKind.Solid;
-            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9/R12: Remastered map surfaces use FFXU/Flora/MossMap & FFXU/Flora/PathMap
-            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" && family != "FFXU/Flora/PathMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
+            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9/R12: Remastered map surfaces use FFXU/Flora/MossMap & FFXU/Flora/PathMap;
+            // lane B548: Macalania's frozen lake uses FFXU/Flora/LakeMap
+            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" && family != "FFXU/Flora/PathMap"
+                && family != "FFXU/Flora/LakeMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
             return Of((BlendMode)(int)material.GetFloat("_SrcBlend"), (BlendMode)(int)material.GetFloat("_DstBlend"),
                 (BlendOp)(int)material.GetFloat("_BlendOp"), material.GetFloat("_ZWrite") > .5f);
         }

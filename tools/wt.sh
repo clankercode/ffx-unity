@@ -76,14 +76,35 @@ seed_project_files() {
 # every earlier lane's tracked REPORT/REVIEW copies, the Unity Library seed and build caches, which copying
 # the whole .scratch duplicated into six landed folders (2026-12-07). Files already kept are not overwritten.
 keep_evidence() {
-    local src="$dir/.scratch/$lane" dst="$main/.scratch/landed/$lane"
-    [[ -d $src ]] || { printf 'Evidence: no %s; nothing kept.\n' "$src"; return 0; }
+    local name kept=0
+    # a lane may keep its run under another slug (B548: worktree macalania-crystal-look, run folder
+    # .scratch/macalania-lake/, lost on rm 2026-12-18): also keep any other run folder (it holds a PROMPT.md or
+    # REPORT.md) that has files git does not track, i.e. this worktree's own work, not an earlier lane's copies.
+    for name in "$lane" $(other_run_folders); do
+        keep_one "$name" && kept=1
+    done
+    (( kept )) || printf 'Evidence: no %s; nothing kept.\n' "$dir/.scratch/$lane"
+}
+
+other_run_folders() {
+    local d name
+    for d in "$dir"/.scratch/*/; do
+        name=$(basename -- "$d")
+        [[ $name == "$lane" ]] && continue
+        [[ -f $d/PROMPT.md || -f $d/REPORT.md ]] || continue
+        [[ -n $(git -C "$dir" ls-files --others -- ".scratch/$name" | head -1) ]] && printf '%s\n' "$name"
+    done
+}
+
+keep_one() {
+    local name=$1 src="$dir/.scratch/$1" dst="$main/.scratch/landed/$1"
+    [[ -d $src ]] || return 1
     mkdir -p -- "$dst"
     rsync -a --ignore-existing -- "$src/" "$dst/" \
         || { printf 'Evidence: copying %s failed; the worktree is kept.\n' "$src" >&2; exit 1; }
     printf 'Evidence: %s -> %s (%s)\n' "$src" "$dst" "$(du -sh -- "$dst" | cut -f1)"
     # the lane's text (prompts, reports, reviews) also goes into the durable ticket log; a failure only warns
-    "$main/tools/ticket-log.sh" sync "$lane" || printf 'Ticket log: sync of %s failed; run tools/ticket-log.sh sync %s\n' "$lane" "$lane" >&2
+    "$main/tools/ticket-log.sh" sync "$name" || printf 'Ticket log: sync of %s failed; run tools/ticket-log.sh sync %s\n' "$name" "$name" >&2
 }
 
 case ${1:-} in
