@@ -3,6 +3,7 @@
 // share (steps, scrolling, wheel, hover, confirm, click, back), held-key repeats, the list's rows and marked places,
 // the compass bearing and the self-test's take names. Each test names the broken variant it catches.
 using System.Collections.Generic;
+using FFXU.Runtime.AirshipMap;
 using FFXU.Runtime.AirshipMapLooks;
 using NUnit.Framework;
 using UnityEngine;
@@ -275,6 +276,114 @@ namespace FFXU.Tests
             Assert.That(places[0].Name, Is.EqualTo("LIVE"));
             Assert.That(rows[places[0].Row].Name, Is.EqualTo("LIVE"));
             Assert.That(places[1].Name, Is.Not.EqualTo("LIVE"));
+        }
+
+        [Test]
+        public void TheGamesOwnListGivesTheRowsAndOnlyItsPlacesAreMarked()
+        {
+            // catches: rows built from the full catalog when the save lists fewer (a pick the game cannot take), a place
+            // marked whose row is not in the list, or a mark pointing at another row once the list is shorter
+            int ruins = NavMapDestinations.IdOfBit(AirshipUiModel.PlaceBits[2]);
+            int second = NavMapDestinations.IdOfBit(AirshipUiModel.PlaceBits[1]);
+            var ids = new List<int> { 16, 1, second, 19, 0, ruins, 99, 2 };
+            AirshipUiModel.Build(ids, ids.Count, null, out var rows, out var places);
+            Assert.That(rows.Length, Is.EqualTo(6), "ids naming no destination (0, 99) are skipped");
+            Assert.That(rows[0].DestId, Is.EqualTo(16));
+            Assert.That(rows[2].DestId, Is.EqualTo(second));
+            Assert.That(rows[4].DestId, Is.EqualTo(ruins));
+            Assert.That(places.Length, Is.EqualTo(2), "only the places in this list");
+            for (int k = 0; k < places.Length; k++)
+            {
+                Assert.That(rows[places[k].Row].Mark, Is.EqualTo(k));
+                Assert.That(rows[places[k].Row].DestId, Is.EqualTo(NavMapDestinations.IdOfBit(places[k].Bit)));
+            }
+            int marked = 0;
+            foreach (var r in rows) if (r.Mark >= 0) marked++;
+            Assert.That(marked, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AShortCountReadsOnlyThatManyIds()
+        {
+            // catches: a count past the list's end read as rows, or a negative count throwing
+            var ids = new List<int> { 16, 1, 2 };
+            AirshipUiModel.Build(ids, 2, null, out var rows, out _);
+            Assert.That(rows.Length, Is.EqualTo(2));
+            AirshipUiModel.Build(ids, 9, null, out rows, out _);
+            Assert.That(rows.Length, Is.EqualTo(3));
+            AirshipUiModel.Build(ids, -1, null, out rows, out var places);
+            Assert.That(rows.Length, Is.EqualTo(0));
+            Assert.That(places.Length, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void PlacePutsTheCursorOnARowWithNothingChosen()
+        {
+            // catches: the screen opening on the top row while the game's cursor is further down, a choice left over
+            // from the last open, or a far row left out of view
+            var c = new AirshipUiCursor(24, 10);
+            c.Confirm(3);
+            int v = c.Version;
+            Assert.That(c.Place(20), Is.True);
+            Assert.That(c.Index, Is.EqualTo(20));
+            Assert.That(c.Chosen, Is.EqualTo(-1));
+            Assert.That(c.Index, Is.InRange(c.Top, c.Top + c.Visible - 1), "the row is in view");
+            Assert.That(c.Version, Is.GreaterThan(v));
+            Assert.That(c.Place(24), Is.False, "past the end");
+            Assert.That(c.Place(-1), Is.False);
+            Assert.That(c.Index, Is.EqualTo(20));
+        }
+
+        // ---------- on the board's seam ----------
+
+        [Test]
+        public void TheBoardScreenNamesItsTake()
+        {
+            // catches: a misspelt --airship-ui quietly running the core's view, or a padded or cased name refused
+            Assert.That(AirshipUiBoardScreen.TryTake("glass", out var t), Is.True);
+            Assert.That(t, Is.EqualTo(AirshipUiTake.Glass));
+            Assert.That(AirshipUiBoardScreen.TryTake(" Readout ", out t), Is.True);
+            Assert.That(t, Is.EqualTo(AirshipUiTake.Readout));
+            Assert.That(AirshipUiBoardScreen.TryTake("nope", out _), Is.False);
+            Assert.That(AirshipUiBoardScreen.TryTake(null, out _), Is.False);
+            Assert.That(AirshipUiBoardScreen.TryTake("", out _), Is.False);
+        }
+
+        [Test]
+        public void TheBoardsPlacesAreTheRowsWithTheirDestinations()
+        {
+            // catches: PlaceConfirmed's index (a row) looking up another place than the row the player flew to, which
+            // would drive the game's cursor to the wrong destination
+            var ids = new List<int> { 16, 1, 2, 19, 20 };
+            AirshipUiModel.Build(ids, ids.Count, null, out var rows, out _);
+            var world = AirshipUiBoardScreen.WorldOf(rows);
+            Assert.That(world.Places.Length, Is.EqualTo(rows.Length));
+            for (int i = 0; i < rows.Length; i++)
+            {
+                Assert.That(world.Places[i].DestId, Is.EqualTo(rows[i].DestId), "place " + i);
+                Assert.That(world.Places[i].Row, Is.EqualTo(i));
+                Assert.That(world.Places[i].Found, Is.True);
+            }
+            Assert.That(AirshipUiBoardScreen.RowOfDest(rows, 19), Is.EqualTo(3));
+            Assert.That(AirshipUiBoardScreen.RowOfDest(rows, 7), Is.EqualTo(-1), "not in the list");
+            Assert.That(AirshipUiBoardScreen.RowOfDest(rows, 0), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void TheListReadTakesOnlyWhatTheReaderGave()
+        {
+            // catches: a reader's bad count (negative, past the buffer) read as rows, or a stale id from the last read
+            var buffer = new byte[8];
+            var ids = new int[8];
+            Assert.That(AirshipUiBoardScreen.ReadList(null, buffer, ids), Is.EqualTo(0));
+            Assert.That(AirshipUiBoardScreen.ReadList(b => { b[0] = 16; b[1] = 2; return 2; }, buffer, ids), Is.EqualTo(2));
+            Assert.That(ids[0], Is.EqualTo(16));
+            Assert.That(ids[1], Is.EqualTo(2));
+            Assert.That(AirshipUiBoardScreen.ReadList(b => 9, buffer, ids), Is.EqualTo(0), "more than the buffer");
+            Assert.That(AirshipUiBoardScreen.ReadList(b => -1, buffer, ids), Is.EqualTo(0));
+            int seen = -1;
+            AirshipUiBoardScreen.ReadList(b => { seen = b[0]; return 0; }, buffer, ids);
+            Assert.That(seen, Is.EqualTo(0), "the buffer is cleared before each read");
         }
 
         [Test]
