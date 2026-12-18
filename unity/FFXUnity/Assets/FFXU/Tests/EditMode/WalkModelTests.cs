@@ -2,6 +2,7 @@
 // outfit in both looks, which leaders are swapped, the cut-revert gate, pool keys and the choice's validation.
 #nullable enable
 using FFXU.Runtime;
+using FFXU.Modding;
 using NUnit.Framework;
 
 namespace FFXU.Tests.EditMode
@@ -327,5 +328,17 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.FadeWeight(0.3, 0.2f), Is.EqualTo(1f));
             Assert.That(WalkModel.FadeWeight(0.1, 0f), Is.EqualTo(1f));
         }
+        [Test]
+        public void TheHairSelfTestsHangWindowsSplitTheWalksStartFromItsSteadyPart()
+        {
+            // review B534: a turn's swing is not the walk's hang, so the hair self-test logs each window apart
+            Assert.That(WalkModel.HangWindow("walk", 0f), Is.EqualTo(0));
+            Assert.That(WalkModel.HangWindow("walk", 0.49f), Is.EqualTo(0));
+            Assert.That(WalkModel.HangWindow("walk", 0.5f), Is.EqualTo(1));
+            Assert.That(WalkModel.HangWindow("walk", 2.9f), Is.EqualTo(1));
+            Assert.That(WalkModel.HangWindow("stand", 0f), Is.EqualTo(2));
+            Assert.That(WalkModel.HangWindows, Has.Length.EqualTo(3));
+        }
+
     }
 }

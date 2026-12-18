@@ -20,6 +20,54 @@ namespace FFXU.Runtime.RoomMap
         /// the census counts a burial by the same number. HLSL twin: MAP_FOG_WALL_CLEAR in MapCommon.hlsl.</summary>
         public const float WallClearVisibility = .5f;
         public const float DefaultCellSize = 40f;
+        /// <summary>Lane B539 (map-fog-angles): depth of the ground mist over the nearest walkable floor, world units.
+        /// HLSL twin: MAP_FOG_MIST_HEIGHT in MapCommon.hlsl.</summary>
+        public const float MistHeight = 34f;
+        /// <summary>Lane B539: the ground mist's extinction per world unit of unexplored path. HLSL twin: MAP_FOG_MIST_DENSITY.</summary>
+        public const float MistDensity = .028f;
+        /// <summary>Lane B539: the least mist an unexplored surface carries, whatever its height. HLSL twin: MAP_FOG_MIST_FLOOR.</summary>
+        public const float MistFloor = .30f;
+        /// <summary>Lane B539 review: the most of the mist that may lie over fully explored ground (a curtain of
+        /// unexplored mist in front of it), so explored ground always keeps over half its presence.
+        /// HLSL twin: MAP_FOG_MIST_REVEALED_CAP.</summary>
+        public const float MistRevealedCap = .80f;
+        /// <summary>Lane B539: the shallowest sight line the mist path uses (sine of the elevation), so a grazing view's
+        /// path stays finite. HLSL twin: the .14 in MapFogMist.</summary>
+        public const float MistMinSine = .14f;
+
+        /// <summary>
+        /// Lane B539: how much ink (silhouette lines) an unexplored surface keeps, by its visibility: .30 at 0, 1 when
+        /// revealed. Below the reveal's half-way point it stays under .5, which is what lets the census tell a fogged
+        /// shape (drawn on purpose, faint) from shown detail. HLSL twin: MapFogShapePresence.
+        /// </summary>
+        public static float ShapePresence(float fogVis)
+        {
+            float v = Mathf.Clamp01(fogVis);
+            return Mathf.Lerp(.30f, 1f, v * v);
+        }
+
+        /// <summary>
+        /// Lane B539: the ground mist in front of a surface point (0 clear, 1 thick), the C# twin of MapFogMist without
+        /// the drift noise (drift = 1). <paramref name="hiddenAlongRay"/> is the unexplored share (1 - visibility) of the
+        /// ground the sight line crosses inside the mist layer; <paramref name="heightAboveFloor"/> is the point's height
+        /// over its nearest walkable floor; <paramref name="sinElevation"/> the sight line's |sine| toward the eye.
+        /// The mist comes only from unexplored ground along the ray (and the floor on unexplored surfaces), so a revealed
+        /// point seen across revealed ground is never misted: nothing is drawn over explored space.
+        /// </summary>
+        public static float Mist(float hiddenAlongRay, float heightAboveFloor, float sinElevation, float fogVis)
+        {
+            float sinE = Mathf.Max(Mathf.Abs(sinElevation), MistMinSine);
+            float rise = Mathf.Clamp(MistHeight - Mathf.Max(heightAboveFloor, 0f), 0f, MistHeight);
+            float path = rise / sinE;
+            float mist = 1f - Mathf.Exp(-MistDensity * path * Mathf.Clamp01(hiddenAlongRay));
+            mist *= Mathf.Lerp(1f, MistRevealedCap, Mathf.Clamp01(fogVis));
+            return Mathf.Clamp01(Mathf.Max(mist, MistFloor * (1f - Mathf.Clamp01(fogVis))));
+        }
+
+        /// <summary>Lane B539: the ink presence a surface writes to the aux target (the census reads it).
+        /// HLSL twin: the aux w in MapSurface/MapSlab, (1 - fade) · ShapePresence(fogVis) · (1 - .55 · mist).</summary>
+        public static float SurfacePresence(float fade, float fogVis, float mist)
+            => (1f - Mathf.Clamp01(fade)) * ShapePresence(fogVis) * (1f - .55f * Mathf.Clamp01(mist));
         /// <summary>Resolution of the smoothed Remastered fog mask texture (2x the 64x64 native grid).</summary>
         public const int SmoothSize = 128;
 

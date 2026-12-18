@@ -133,6 +133,7 @@ namespace FFXU.Tests
         private ModHost SabHostOn(Services services, string data)
         {
             _sabData = data;
+            _services = services; // lane B523: SabErrors/SabToasts read _services; the host logs to `services`
             Directory.CreateDirectory(data);
             var host = new ModHost(services, _state, id => id == Sab ? true : (bool?)false, () => 0) { DataFolder = data };
             host.LoadAll(_dir, Path.Combine(Application.streamingAssetsPath, "mods"));

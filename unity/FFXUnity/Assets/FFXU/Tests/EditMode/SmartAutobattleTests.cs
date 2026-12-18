@@ -348,8 +348,9 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
         // Runs the bundled rules engine on its own (its source, then `scenario`) in a throwaway API 31 mod.
         private string RunRules(string scenario)
         {
+            string std = File.ReadAllText(Path.Combine(BundledModRoot, "smart-autobattle", "lib", "std.lua"));
             string rules = File.ReadAllText(Path.Combine(BundledModRoot, "smart-autobattle", "lib", "rules.lua"));
-            WriteMod("z-rules", 31, "local rules = (function()\n" + rules + "\nend)()\n" + scenario);
+            WriteMod("z-rules", 31, "local std_lib = (function()\n" + std + "\nend)()\nlocal rules = (function()\n" + rules.Replace("require(\"lib.std\")", "std_lib") + "\nend)()\n" + scenario);
             var host = CreateHost(includeBundled: false, choice: _ => true);
             Assert.That(host.Find("z-rules").Running, Is.True, host.Find("z-rules").Error);
             return string.Join("\n", _services.Logs("z-rules"));
