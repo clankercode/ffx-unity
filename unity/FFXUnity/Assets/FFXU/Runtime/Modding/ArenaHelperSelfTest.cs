@@ -8,10 +8,11 @@
 // <item><c>window</c>: turns "Arena window" on, warps to the Monster Arena (map 307 — the proven
 // hop of the <c>--selftest-arena</c> checks) and checks the resizable window: drawn at its
 // remembered place, resized through the host (460x420, then 220x120, which clamps to its 200x200
-// minimum with three full card rows inside), the Species and Creations tabs switching (each Active
-// after its click), and the first Regions card opening a fiend list. Pictures
-// <c>TAG-window-small</c>, <c>-large</c>, <c>-small2</c>, <c>-species</c>, <c>-creations</c>,
-// <c>-region</c>.</item>
+// minimum with three full card rows inside), that a fold at a size the player left is the title bar alone
+// (it comes back folded from a close and expands to that size; lane B538), the Species and Creations tabs
+// switching (each Active after its click), and the first Regions card opening a fiend list. Pictures
+// <c>TAG-window-small</c>, <c>-large</c>, <c>-small2</c>, <c>-open</c>, <c>-collapsed</c>, <c>-reopened</c>,
+// <c>-expanded</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
 // <item><c>counter</c>: turns "Region counter" on and checks the chip against the C# truth at each
 // room — hidden where the room lies outside the Area Conquest regions, else drawn with the
 // region's game name (keeper screens or room census) and its count by the completion rule
@@ -397,6 +398,16 @@ namespace FFXU.Modding
             yield return Shot(Tag + "-window-small2");
             if (_finish) yield break;
 
+            // Lane B538 (the owner, build 243): a window with a height of its own (the spec's 420, or a size the player
+            // dragged it to) kept that height with its body hidden when folded: an empty frame. Folded, it is its title
+            // bar alone, it stays so while the mod runs, it comes back folded from a close, and it expands to the size
+            // the player left.
+            yield return FoldLeg(mods, 380, 520);
+            if (_finish) yield break;
+            // back at the minimum for the tab shots below
+            yield return ResizeClamped(mods, 220, 120);
+            if (_finish) yield break;
+
             // Tab switches (host clicks, like Settings › Mods rows): Species, then Creations.
             win = mods.Window(ModId, WindowId);
             if (win == null || win.Count < 1 || win.Items[0].Kind != ModItemKind.Tabs)
@@ -432,7 +443,125 @@ namespace FFXU.Modding
             var winMin = mods.Window(ModId, WindowId);
             Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → clamped 220x120 at ({x0:F0},{y0:F0}), "
                 + $"{minRows} card rows fit at the minimum {winMin?.MinWidth:F0}x{winMin?.MinHeight:F0}, "
-                + $"tabs species+creations active, first region card {fiends} fiend rows");
+                + $"tabs species+creations active, first region card {fiends} fiend rows; {foldNote}");
+        }
+
+        private string foldNote = "fold not checked";
+
+        /// <summary>
+        /// Lane B538 (the owner's report on build 243): at a size the player left (380x520 here), the title's fold is
+        /// the title bar alone — no card row shows, the drawn height is a fraction of the open one, and the window does
+        /// not move — and it stays so for half a second of frames while the mod runs (nothing re-asserts the height).
+        /// The window closed by its setting (what its [×] turns off) and turned on again comes back the bar the player
+        /// left; the player's click then expands it to the size and place it had. Pictures <c>TAG-window-open</c>,
+        /// <c>-collapsed</c>, <c>-reopened</c>, <c>-expanded</c>.
+        /// </summary>
+        private IEnumerator FoldLeg(ModRuntime mods, float tw, float th)
+        {
+            yield return Resize(mods, tw, th);
+            if (_finish) yield break;
+            var win = mods.Window(ModId, WindowId);
+            if (win == null || win.Collapsed)
+            { Finish(false, $"the window is not drawn unfolded before the fold: {Describe(mods)}"); yield break; }
+            if (mods.DrawnWorldBound(ModId, WindowId) is not { } openBound || openBound.height < 1f)
+            { Finish(false, $"the window has no drawn height before the fold: {Describe(mods)}"); yield break; }
+            Rect open = openBound;
+            yield return Shot(Tag + "-window-open");
+            if (_finish) yield break;
+
+            // the player's click on the title, through the host's own path
+            mods.Host.ToggleFold(win);
+            yield return WaitDrawn(mods, h => h < open.height * 0.25f, 2, "the fold did not make the window its title bar");
+            if (_finish) yield break;
+            win = mods.Window(ModId, WindowId);
+            int rows = mods.VisibleCardRows(win, 1);
+            if (rows != 0) { Finish(false, $"{rows} card rows still show on the folded window: {Describe(mods)}"); yield break; }
+            if (mods.DrawnFold(ModId, WindowId) != false)
+            { Finish(false, "the fold mark does not show the window folded: " + Describe(mods)); yield break; }
+            Rect bar = mods.DrawnWorldBound(ModId, WindowId) ?? default;
+            if (Mathf.Abs(bar.width - open.width) > 0.5f || Mathf.Abs(bar.xMax - open.xMax) > 0.5f || Mathf.Abs(bar.yMin - open.yMin) > 0.5f)
+            { Finish(false, $"the fold moved or resized the window: open {open}, folded {bar}: {Describe(mods)}"); yield break; }
+            string px = ScreenPixels(mods, bar.height);
+            Debug.Log($"ffx selftest arena-helper: folded at {tw:F0}x{th:F0}: drawn {bar.width:F0}x{bar.height:F0} panel units "
+                + $"({px}) of the open {open.width:F0}x{open.height:F0} panel units ({ScreenPixels(mods, open.height)}), 0 card rows, "
+                + $"size kept {win.CurrentWidth:F0}x{win.CurrentHeight:F0}");
+            // ...and it stays that bar while the game runs on
+            double until = Time.realtimeSinceStartupAsDouble + 0.5;
+            int frames = 0;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                yield return null;
+                if (mods.DrawnWorldBound(ModId, WindowId) is not { } now || Mathf.Abs(now.height - bar.height) > 0.5f)
+                { Finish(false, $"the folded window did not stay its title bar (frame {frames}): {Describe(mods)}"); yield break; }
+                frames++;
+            }
+            yield return Shot(Tag + "-window-collapsed");
+            if (_finish) yield break;
+
+            // what the [×] does to this window (its setting off), then on again from Settings: the bar the player left
+            if (!mods.Host.SetModSettingValue(ModId, "window", false))
+            { Finish(false, "the window's setting did not turn off: " + Describe(mods)); yield break; }
+            double goneBy = Time.realtimeSinceStartupAsDouble + 2;
+            while (mods.DrawnWorldBound(ModId, WindowId) != null)
+            {
+                if (Time.realtimeSinceStartupAsDouble > goneBy)
+                { Finish(false, "the window did not close with its setting: " + Describe(mods)); yield break; }
+                yield return null;
+            }
+            if (!mods.Host.SetModSettingValue(ModId, "window", true))
+            { Finish(false, "the window's setting did not turn back on: " + Describe(mods)); yield break; }
+            yield return WaitDrawn(mods, h => Mathf.Abs(h - bar.height) <= 0.5f, 5, "opened again, the window did not come back the folded bar");
+            if (_finish) yield break;
+            win = mods.Window(ModId, WindowId);
+            if (win == null || !win.Collapsed) { Finish(false, "opened again, the window is not folded: " + Describe(mods)); yield break; }
+            if (mods.VisibleCardRows(win, 1) != 0) { Finish(false, "opened again folded, card rows show: " + Describe(mods)); yield break; }
+            Rect again = mods.DrawnWorldBound(ModId, WindowId) ?? default;
+            if (Mathf.Abs(again.height - bar.height) > 0.5f || Mathf.Abs(again.xMax - bar.xMax) > 0.5f || Mathf.Abs(again.yMin - bar.yMin) > 0.5f)
+            { Finish(false, $"opened again, the bar is not where it was: {bar} then {again}: {Describe(mods)}"); yield break; }
+            yield return Shot(Tag + "-window-reopened");
+            if (_finish) yield break;
+
+            // the player's click again: the size and the place they left
+            mods.Host.ToggleFold(win);
+            yield return WaitDrawn(mods, h => Mathf.Abs(h - open.height) <= 0.5f, 2, "expanded, the window is not the height the player left");
+            if (_finish) yield break;
+            win = mods.Window(ModId, WindowId);
+            Rect back = mods.DrawnWorldBound(ModId, WindowId) ?? default;
+            if (Mathf.Abs(back.width - open.width) > 0.5f || Mathf.Abs(back.xMax - open.xMax) > 0.5f || Mathf.Abs(back.yMin - open.yMin) > 0.5f)
+            { Finish(false, $"expanded, the window is not where it was: open {open}, expanded {back}: {Describe(mods)}"); yield break; }
+            int backRows = mods.VisibleCardRows(win, 1);
+            if (backRows < 3) { Finish(false, $"expanded, only {backRows} card rows show: {Describe(mods)}"); yield break; }
+            foldNote = $"folded at {tw:F0}x{th:F0} to its title bar ({bar.height:F0} panel units, {px}; 0 card rows; {frames} frames), "
+                + $"back folded after a close, expanded to {back.width:F0}x{back.height:F0} panel units with {backRows} card rows";
+            Debug.Log("ffx selftest arena-helper: " + foldNote);
+            yield return Shot(Tag + "-window-expanded");
+        }
+
+        /// <summary>Waits for the window's drawn height (panel units) to meet <paramref name="ok"/>, for
+        /// <paramref name="seconds"/> at most; then <see cref="Finish"/>(false) names what it drew instead.</summary>
+        private IEnumerator WaitDrawn(ModRuntime mods, Func<float, bool> ok, double seconds, string what)
+        {
+            Rect? last = mods.DrawnWorldBound(ModId, WindowId);
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                if (last is { } got && got.height > 0f && ok(got.height)) yield break;
+                yield return null;
+                last = mods.DrawnWorldBound(ModId, WindowId);
+            }
+            if (last is { } done && done.height > 0f && ok(done.height)) yield break;
+            Finish(false, $"{what}: drawn {last?.width.ToString("F0", CultureInfo.InvariantCulture) ?? "no"}x"
+                + $"{last?.height.ToString("F0", CultureInfo.InvariantCulture) ?? "thing"} panel units: {Describe(mods)}");
+        }
+
+        /// <summary>A drawn height in panel units as screen pixels (the panel maps onto the screen with a scale
+        /// factor: its visible height in panel units is the screen's height).</summary>
+        private string ScreenPixels(ModRuntime mods, float panelUnits)
+        {
+            var vis = mods.DrawnVisibleBound(ModId, WindowId);
+            return vis is { } v && v.height > 1f && Screen.height > 0
+                ? (panelUnits * Screen.height / v.height).ToString("F0", CultureInfo.InvariantCulture) + " px"
+                : "? px";
         }
 
         /// <summary>Resizes below the minimum through the host's grip path: the size must land on the
