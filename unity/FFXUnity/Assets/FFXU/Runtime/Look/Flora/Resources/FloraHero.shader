@@ -114,9 +114,13 @@ Shader "Hidden/FFXU/Look/FloraHero"
         // at unit brightness, so the piece keeps the room's blue and grain), more saturated in the thick core, at the
         // level of the room's sky rather than its rock (the rock is far darker than ice): about two thirds of the sky's
         // brightness in the core, rising to the sky's where the ice thins, and paling toward the sky's own colour there
-        // (_Core 0: no deeper, more saturated core)
+        // (_Core 0: no deeper, more saturated core). The hue is mostly the texture's mean colour lit by the room, which
+        // is steady; a texel adds a little of its own, and a dark texel (whose colour is mostly noise) almost none.
         float roomLum = max(dot(roomLit, lumW), .02);
-        float3 hueN = roomLit / roomLum;
+        float3 meanLit = saturate(Curve(_SkinMean.rgb * (1 + _Emissiveness.rgb) * _SkinLight.rgb * _Tint
+            * _ffx_colour_scale));
+        float3 meanHue = meanLit / max(dot(meanLit, lumW), .02);
+        float3 hueN = lerp(meanHue, roomLit / roomLum, .3 * saturate(roomLum / .08));
         float meanLum = max(dot(_SkinMean.rgb / max(_MaterialColour.rgb, .03), lumW), .03);
         float grain = _Textured > .5 ? clamp(dot(texel, lumW) / meanLum, .7, 1.3) : 1;
         float skyLum = dot(sky, lumW);
