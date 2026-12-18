@@ -1,30 +1,94 @@
-review small-leftovers: land
-22834a4f
+land with follow-ups
+reviewed head 7e29bd77b
 
-# B207 small-leftovers review
+# B547 small-leftovers: review
 
-## Findings and fixes
+Independent review of lane/small-leftovers. The lane head I read was c323808a4 (ready 072d98d87, merge 00b18b4dc); my two
+fixes and a late ffxu-dev merge (77fcdd979: briefs B551-B555 and a 4-line SelfTestRatesTests fix, no conflicts) are on top
+of it. The checks below ran on 7e29bd77b.
 
-1. **Medium — stale `_ffxu_see_from` restore at `context.Submit()` (`SeeThroughFade.cs:66-79`, `OffscreenRoomClip.cs:27-39`) — fixed (`f7afb865`).**
-   `beginContextRendering` stages (`SpoilsModelStage`, `PartyPickerStage`, `BattlePortraits`, `EnemyModelPreview`) captured `_ffxu_see_from` before `SeeThroughFade`'s `beginCameraRendering` ran; at `context.Submit()`, their buffered `OffscreenRoomClip.End` ran after `SeeThroughFade`'s immediate `Shader.SetGlobalVector` and overwrote `_ffxu_see_from` with a stale/zero vector. `SeeThroughFade` now also records `_ffxu_see_from` on `ScriptableRenderContext` with a reused `CommandBuffer` (0 B/frame) while keeping the immediate global current for `WaterRuntime.RecordRenderGraph`. Added `SeeThroughFadeRecordedOnContextOverridesStaleStageRestore` + zero-alloc checks (`OffscreenStageTests.cs:160-239`); tightened the stage census (`OffscreenStageTests.cs:67,90`) to require `SetRenderTarget(`.
-2. **Medium — incomplete paused-skip invalidation (`PyreSmoke.cs:831,864,1032-1068,1334`) — fixed (`c9b1e760`).**
-   `CameraChanged` missed custom `projectionMatrix` squeeze/shift (`m00`/`m02`/`m12`), `farClipPlane` (used by placed-fly frustum culling), and `scaledPixelWidth/Height` (render scale); placed-fly `TickInner` and `Enqueue` did not check `_builtByJobs != UseJobs`; burst expiry did not clear `_builtValid`. Fixed all three and added `PausedSkipRebuildsOnCustomProjectionFarClipUseJobsAndClearPlaced` (`PyreSmokeTests.cs:1058-1152`).
-3. **Minor — cost log context omitted in `REPORT.md` (verified clean).**
-   Both before/after logs had quiet GPU/CPU (`others 0.9%/0.8%`, `shader 800-800 MHz`, `box CPU 11%/9%`).
+## Findings
 
-## Checks (after fixes, `22834a4f`)
+**F1 (item 4, a real defect, fixed).** The room key was the map number and the level name, and a battle arena's level
+(`/btlmap/...`) is another level name. So every battle made every `under_minimap` window forget its place, and returning
+into the room the battle was fought in forgot it again. The brief asks for "not on a battle return into the same room";
+the lane's test covered a map change and a level change, not a battle. Evidence that the level is the arena's in battle:
+`LoadingWaitRule.IsBattleLevel` and `ShouldWait` (LoadingModel.cs 349, 386), `ModelDetailSettings.IsBattleLevel`.
 
-- `tools/unity.sh check`: `FFXU compile ok`.
-- `tools/unity.sh test EditMode "Pyre|PyreSmoke|Spoils|PartyPicker|Portrait|LoadingView|EnemyModel|SeeThrough|OffscreenStage"`: **222/222 passed** (before fixes: 220/220).
-- `tools/unity.sh build linux64`: `Succeeded (0 errors)`.
-- `tools/xleft.sh sweep 7 15 27`: **3/3 PASS** (`7: mean=9.349`, `15: mean=6.895`, `27: mean=6.68`; median/worst `6.895 / 9.349`, 3 exact matches).
-- Live paused check on x-left (`--selftest-fx-pyreflies --devsave=7 --battle=3,0,0 --fx-pause-check`, added in `22834a4f`, log `.scratch/xleft/20261210-111601-2376555.log`, shots `.scratch/small-leftovers/review-pause-shots/`): **PASS** (`held(showing=1,idx=18,builds=+0,skips=+9) resize(1861x1024->1024x576,builds=+1,holdBuilds=+0,holdSkips=+8) x2(builds=+0,skips=+7,drift=0) f7Classic(classic=True,showing=0) f7Back(classic=False,builds=+1,holdBuilds=+0,holdSkips=+6)`), 0 exceptions; GPU during run: `others 0.6% avg, 1.1% max, shader 800 MHz, box CPU 36% avg`.
-- `python3 -I tools/check-privacy.py`: `privacy: clean`.
+**F2 (item 3, minor, fixed).** `ReloadFields` recorded the key only after a successful native read. A read that threw
+was asked again on every frame the editor was open: one native call and one status string per frame.
+
+**Items 1, 2, 3 and 5 do what the brief asks.**
+- Item 1: an unnamed piece is logged "(no name)" per piece; with no namer the line ends after its first clause
+  (`ExchangeLeftLog`, `LeftBehind`, and the one call in `BattleEndView`).
+- Item 2: wording only, and it matches the code: `window.lua` builds `"row " .. r` over `arena.areas` with `arena.names[r]`,
+  the API 41 fallback is `"m" + id` (ArenaRegion.cs 449/533/628), and `mod.toml` and `docs/modding.md` say the same.
+- Item 3: the tracker asks once a room, at control (`ShouldAsk` gates the native call), never per frame; it resets on a
+  map change and on the title (`Enter` with room <= 0). No per-frame allocation was added. The editor re-reads the list
+  when the key changes, so after a load into another room it shows that room's fields (keyed by the jump map, as
+  `ArenaRegion.cs:587` reads them).
+- Item 5: the bar reads one `free` per update for its indicator, its Free button and Auto. Auto gives the camera back
+  (`Step` -> `DropBattleFree` -> `ToggleFree` when Free was asked). Battle end and the look switch do not split the
+  state: the bar is drawn in battle only, `Asked` is a session value, and `Render` reads it again each update.
+
+**Tests.** With the product behaviour of items 1, 3, 4 and 5 reverted (new members kept so it compiles) the lane's four
+new tests fail and nothing else does. They test the real classes (`EmptyResultsSkip`, `EnemyEditorView`, `ModWindows`,
+`CameraModes` with `BattleCameraBar`), not stand-ins. The tracker's rule test is new code and cannot be red on old code.
+
+**Nits, not fixed.** `EncounterMapTracker.Reset()` is called only by its test; `Step` counts a null game as asked (map
+0); `MapPrefetch` keeps its own once-a-room `EncounterMaps()` call; `BattleCamerasTests` has a `[SetUp]` that
+`RealDataIsolation` already does; one 162-character line was added to `docs/modding.md`.
+
+## Fixes
+
+- **ecc21c720** (F1): `UnderMinimapRoom` returns while `World.Battle` or `LoadingWaitRule.IsBattleLevel(level)`. A battle
+  into the same room keeps the place; a battle that ends in another room forgets it. Red first: the new
+  `AnUnderMinimapWindowKeepsItsPlaceThroughABattleIntoTheSameRoom` failed on the lane code ("the same room keeps it
+  through a battle") and passes with the fix.
+- **bd3003081** (F2): a key whose read failed waits 2 s before it is asked again, or is asked at once when the key is
+  another one (`FieldsReadWanted`). The rule has a unit test; the native failure path needs a running game and was not
+  exercised, so there is no red test for it.
+
+## Checks
+
+- Revert check, filter `AutoBattleResultsSkip|EnemyEditor|FreeCam|ModdingTests`: 479 tests, 473 passed, **4 failed**,
+  2 skipped. The four are the lane's new tests, one per item 1, 3, 4, 5.
+- F1 red: 1 test, 0 passed, 1 failed. F1 green, filter `ModdingTests`: 409 tests, 408 passed, 0 failed, 1 skipped.
+- `tools/unity.sh check` on 7e29bd77b: `FFXU compile ok`, exit 0.
+- `check-test-filter.py --base ffxu-dev`: ok, selects all 5 changed classes (AutoBattleResultsSkipTests,
+  BattleCamerasTests, EnemyEditorTests, FreeCameraKeysTests, ModdingTests). The prompt's filter needed RULES' guard
+  words added (`QuitCodes|SelfTestRetapGuard|FloatSortGuard`).
+- `tools/unity.sh test EditMode` with the filter in `.scratch/small-leftovers/filter.txt` on 7e29bd77b: 616 tests,
+  614 passed, 0 failed, 2 skipped ("when the game is there"), exit 0.
+- `git diff --name-only ffxu-dev...HEAD` lists no picture, frame, clip or dump. `check-privacy.py`: clean on both commits.
+- Run folders: nothing on x-boss or x-left at `/data/shared/ffxu-runs/small-leftovers`; no player was run by the review.
+
+## Implementer quality (glm-5.4)
+
+All five items are done to the brief in small single-purpose commits, with tests on the real classes and a report that
+says plainly what is not verified. Two misses, both in the "every case, not only the one in the test" direction: the
+battle arena as a room (F1, the brief's own sentence) and the per-frame retry after a failed read (F2). The report's
+reason for not taking the item-5 still is right: Free asked at launch parks the game before the battle starts. The
+`.scratch` REVIEW.md was B207's, as the prompt said.
+
+## Follow-ups
+
+1. **Item 5 still: not taken.** It needs a new self-test step (ask Free in the field once the battle is on its way, then
+   shoot the bar), a build and a hidden x-boss run. With the build slots as busy as they were during this review that is
+   more than 30 minutes. `BattleFreeCameraSelfTest` already takes `bar-free-lit` / `bar-free-unlit` shots for Free asked
+   in battle; the carried case is the one step it lacks.
+2. F2's native failure path has no live check.
+3. The nits above.
 
 ## Owner check
 
-Win a battle in a 21:9 2D room on Remastered and open results/party picker: 3D spoils, portraits and party models render whole without edge clipping, and third-person see-through stays active while a stage draws. Pause during a battle with pyreflies rising, then resize the window, switch ×1/×2/×4 and press F7: flies stay frozen while paused and redraw cleanly after resize or F7.
+In a build with these commits: **item 1**, win a battle whose gear-exchange results leave behind a piece with no name:
+the close log names it "(no name)" and never ends in an empty suffix. **Item 4**, with an `under_minimap` mod window
+moved under the minimap, fight a battle and come back into the same room: the window is where it was; walk or load into
+another room: it starts at the top left until that room's minimap places it. **Item 5**, press the free-camera key (F)
+in the field and walk into a battle: the battle camera bar shows "Camera · free" with Free lit, and picking Auto gives
+the camera back; F pressed in battle shows the same, and F7 (look switch) changes neither.
 
-## Follow-ups
+## New stills
 
 None.
