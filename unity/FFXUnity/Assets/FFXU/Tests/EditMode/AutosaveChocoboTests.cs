@@ -414,6 +414,33 @@ namespace FFXU.Tests.EditMode
             finally { UnityEngine.Object.DestroyImmediate(tex); }
         }
 
+        // Lane B555: in a desert room the cactuar runs through a whole autosave window with 0 B allocated per frame, as
+        // the chocobo does (the sheet is drawn once, on a worker, when the room is entered).
+        [Test]
+        public void ZeroGcPerFrameWhileTheCactuarIsShown()
+        {
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            indicator.SetLevel("/map/bika/bika02/");
+            indicator.Tick(1.0, 4.0);
+            indicator.Tick(1.25, 4.0);
+            indicator.Tick(3.9, 4.0);
+            indicator.Tick(4.0, 4.0);
+            Assert.That(indicator.SheetForTest!.name, Does.Contain("Cactuar"));
+
+            indicator.Tick(50.0, 53.0);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 1; i <= 185; i++)
+            {
+                indicator.SetLevel("/map/bika/bika02/");
+                indicator.Tick(50.0 + i * (1.0 / 60.0), 53.0);
+            }
+            long shown = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(shown, Is.EqualTo(0L), "shown cactuar indicator must allocate 0 B per frame");
+        }
+
         // Lane B555 (owner: "the distinctive bent limbs (90deg joints)"): every elbow and knee of every look is a right
         // angle on every frame, and the two steps hold different poses (the swap is the run).
         [TestCase(0)]
