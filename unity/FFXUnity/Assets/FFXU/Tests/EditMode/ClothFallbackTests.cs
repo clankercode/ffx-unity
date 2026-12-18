@@ -1028,6 +1028,68 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>
+        /// Lane B534 round 3 (the lead: "sleeves still stand out ~45° like a wing"): a long sleeve of another character's
+        /// model, modelled sticking out from a hanging arm, with the live walker's parameters (sub 10: g 9.0, damp 15.3,
+        /// compression 0.76, the borrowed skin retention 1). Through <see cref="ClothFallback.Foreign"/> it hangs within
+        /// 20° of vertical, standing and while the arm walks forward at the walk's ×1 speed.
+        /// </summary>
+        [Test]
+        public void AForeignSleeveHangsWithinTwentyDegreesOfVertical()
+        {
+            int w = 4, h = 6;   // c: down the arm, r: out from it
+            var verts = new List<Vector3>();
+            var u = new List<float>();
+            var red = new List<float>();
+            var weights = new BoneWeight[w * h];
+            for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+            {
+                verts.Add(new Vector3(0f, -c, r));
+                u.Add(10 + r * w + c);
+                red.Add(r == 0 ? 0.2f : 1f);
+                weights[r * w + c] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < h; r++)
+            for (int c = 0; c + 1 < w; c++)
+            {
+                int a = r * w + c, b = a + 1, d = a + w, e = d + 1;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, w * h, null);
+            Assert.IsNotNull(t);
+            var live = new ClothFallback.ClothParams
+            {
+                FollowDamping = 15.3f, TerminalGravity = 9.0f, AirDamping = ClothFallback.AirDamping,
+                CompressStiffness = 0.76f, SkinRetention = 1f,
+            };
+            var st = Rig(t!, out var bone);
+            st.Params = ClothFallback.Foreign(live);
+
+            float Angle()
+            {
+                // the free edge's mean against the pinned edge's mean: degrees from straight down
+                Vector3 top = Vector3.zero, tip = Vector3.zero;
+                for (int c = 0; c < w; c++) { top += st.X[c]; tip += st.X[(h - 1) * w + c]; }
+                Vector3 d = (tip - top) / w;
+                return Mathf.Atan2(new Vector2(d.x, d.z).magnitude, -d.y) * Mathf.Rad2Deg;
+            }
+            for (int f = 0; f < 180; f++) Step(st, 1f / 60f);
+            float standing = Angle();
+            float walking = 0f;
+            for (int f = 0; f < 180; f++)
+            {
+                bone.position += new Vector3(1.5f / 60f, 0f, 0f);   // forward, across the sleeve's plane
+                Step(st, 1f / 60f);
+                if (f >= 60) walking = Mathf.Max(walking, Angle());
+            }
+            TestContext.WriteLine($"sleeve from vertical: standing {standing:F1}°, walking at most {walking:F1}°");
+            Assert.That(standing, Is.LessThan(20f), "a foreign sleeve hangs, standing");
+            Assert.That(walking, Is.LessThan(20f), "a foreign sleeve hangs while walking");
+        }
+
+        /// <summary>
         /// Lane B534, the census: every cloth surface of the party models (c001..c008, c101..c108) gets body capsules
         /// from the model's other parts, and Yuna's skirt (c102 submeshes 2 and 16) has live capsules within reach of
         /// its free slots (the legs inside it). Reports, per surface, its free slots, capsules and live capsules. Before the fix every
