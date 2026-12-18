@@ -3474,6 +3474,14 @@ window and the save screen. Talks, chests, shops and signposts keep the walker t
 game's model. Worth trying the Omega Ruins save sphere (the dev saves could not reach it), and a story scene that starts
 with no camera cut or fade: that one still keeps the walker (a known gap, in BACKLOG).
 
+### 497. B546 save-in-cutscene: save during an in-engine cutscene
+Build: the first build with B546. During an in-engine cutscene (a character walking into a room, for example) press F6,
+or use Esc › Saves › Quick save, or F12 Save now. The toast reads "Quick saved: Q-n · The save resumes at the room's
+entrance." Load that save: the question reads "Load Q-n? Leaves this cutscene; progress since your last save is lost.
+The save resumes at the room's entrance." on two lines (not a narrow column), and the room comes back at its entrance
+with the scene playing again from the start, with the same party and story. A save made during a movie still behaves
+as before (title-screen treatment).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
