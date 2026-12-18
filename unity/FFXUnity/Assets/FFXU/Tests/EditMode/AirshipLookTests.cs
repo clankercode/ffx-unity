@@ -409,6 +409,57 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ALabelKeepsAClearPoseAndGoesHomeOnlyWithRoomToSpare()
+        {
+            // catches: a label that flickers between two poses on a slowly moving view, or never goes back home
+            var screen = new Rect(12f, 12f, 1896f, 1056f);
+            var home = new LabelPose(105f, 96f, 1);
+            var size = new Vector2(150f, 30f);
+            var avoid = new List<Rect>();
+            var at = new Vector2(900f, 600f);
+            Assert.That(AirshipUiLabels.Choose(at, size, home, AirshipUiLabels.None, screen, avoid, 0), Is.EqualTo(AirshipUiLabels.Designed),
+                "an open map: the designed pose");
+            // something sits just inside twice the margin from home's plate: a label away from home stays where it is,
+            // one already home stays home
+            var plate = home.Plate(at, size);
+            avoid.Add(new Rect(plate.xMax + AirshipUiLabels.Margin + 2f, plate.y, 40f, plate.height));
+            Assert.That(AirshipUiLabels.Choose(at, size, home, 0, screen, avoid, 1), Is.EqualTo(0), "kept away from home");
+            Assert.That(AirshipUiLabels.Choose(at, size, home, AirshipUiLabels.Designed, screen, avoid, 1),
+                Is.EqualTo(AirshipUiLabels.Designed), "kept at home");
+            avoid.Clear();
+            Assert.That(AirshipUiLabels.Choose(at, size, home, 0, screen, avoid, 0), Is.EqualTo(AirshipUiLabels.Designed),
+                "home again once it is clear by twice the margin");
+        }
+
+        [Test]
+        public void ALabelLeavesTheScreensEdgeAndThePanels()
+        {
+            // catches: Besaid Falls' name running off the top of the screen, Omega Ruins' out from under the list's glass
+            var screen = new Rect(12f, 12f, 1896f, 1056f);
+            var home = new LabelPose(105f, 96f, 1);
+            var size = new Vector2(150f, 30f);
+            var avoid = new List<Rect>();
+            var top = new Vector2(900f, 60f);
+            int pick = AirshipUiLabels.Choose(top, size, home, AirshipUiLabels.Designed, screen, avoid, 0);
+            Assert.That(pick, Is.Not.EqualTo(AirshipUiLabels.Designed), "home runs off the top");
+            var plate = AirshipUiLabels.PoseOf(pick, home).Plate(top, size);
+            Assert.That(screen.Contains(plate.min) && screen.Contains(plate.max), Is.True, "the pick is on screen: " + plate);
+
+            // a panel over home and every pose to the right: the label hangs to the left, clear of it
+            var at = new Vector2(500f, 600f);
+            avoid.Add(new Rect(470f, 300f, 600f, 600f));
+            pick = AirshipUiLabels.Choose(at, size, home, AirshipUiLabels.None, screen, avoid, 1);
+            plate = AirshipUiLabels.PoseOf(pick, home).Plate(at, size);
+            Assert.That(plate.Overlaps(avoid[0]), Is.False, "clear of the panel: " + plate);
+            Assert.That(AirshipUiLabels.PoseOf(pick, home).Side, Is.EqualTo(-1));
+
+            // nowhere clear: the least covered pose, never an exception
+            avoid[0] = new Rect(0f, 0f, 1920f, 1080f);
+            pick = AirshipUiLabels.Choose(at, size, home, AirshipUiLabels.None, screen, avoid, 1);
+            Assert.That(pick == AirshipUiLabels.Designed || (pick >= 0 && pick < AirshipUiLabels.Around.Length), Is.True);
+        }
+
+        [Test]
         public void TheSelfTestNamesItsTakes()
         {
             // catches: a misspelt --airship-ui-takes silently showing every take, or a take shown twice

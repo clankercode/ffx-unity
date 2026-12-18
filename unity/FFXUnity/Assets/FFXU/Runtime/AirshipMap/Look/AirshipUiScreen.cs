@@ -109,23 +109,48 @@ namespace FFXU.Runtime.AirshipMapLooks
             public VisualElement? Lit, Chosen, Glow, Lamp;
             public Label Name = null!;
             public Color Text, TextLit, TextChosen;
-            public float LeaderIdle = 0.7f;
-            public LookTween Deco, Sel;
+            public float LeaderIdle = 0.7f, DiamondR;
+            public LookTween Deco, Sel, Vis, Swap;
             public Vector2 At;
-            public bool Front;
+            /// <summary>In front of the camera; Clear: and not under one of the take's panels (drawn and clickable).</summary>
+            public bool Front, Clear;
+            /// <summary>The label pose drawn (<see cref="Shown"/>) and the one wanted (<see cref="Want"/>); a change
+            /// cross-fades (<see cref="Swap"/>) and moves the geometry at the fade's midpoint.</summary>
+            public LabelPose Home;
+            public int Shown = AirshipUiLabels.None, Want = AirshipUiLabels.None;
+            public bool Swapping;
+            /// <summary>The leader's three points (from the place), read by its painter.</summary>
+            public Vector2 LeaderA, LeaderB, LeaderC;
+            /// <summary>The take's side-dependent plate styling (a tab on the leader's side, padding).</summary>
+            public Action<bool>? Sided;
         }
+
+        /// <summary>A label switching poses fades out, moves and fades back in over this long (seconds).</summary>
+        internal const float LabelSwap = 0.36f;
+        /// <summary>The leader's drawing box, each way from the place (longer than any pose's leader and run).</summary>
+        private const float LeaderBox = 128f;
+        /// <summary>Labels keep this far from the screen's edges (on top of the chooser's margin).</summary>
+        private const float EdgeInset = 12f;
 
         private Mark[] _marks = Array.Empty<Mark>();
         private VisualElement?[] _pips = Array.Empty<VisualElement?>();
         private Vector2[] _rowAt = Array.Empty<Vector2>();
-        private bool[] _rowFront = Array.Empty<bool>();
+        // a row's point is in front of the camera; and clear of the take's panels (drawn, clickable, aimed at)
+        private bool[] _rowFront = Array.Empty<bool>(), _rowClear = Array.Empty<bool>();
+        // what the take's panels cover (panel units; a right-anchored area keeps its x as the gap to the right edge)
+        private readonly List<(Rect r, bool right)> _covers = new List<(Rect, bool)>();
+        // the areas a label keeps clear of, filled in place each placement (no allocation per frame)
+        private Rect[] _avoid = Array.Empty<Rect>();
+        private bool _labelsPending = true;
+        private Camera? _cam;
         private VisualElement? _reticle;
         private readonly VisualElement?[] _corners = new VisualElement?[4];
         private float _retClosed = 12f, _retOpen = 10f;
         private VisualElement? _pointerMark;
 
         // ---- motion ----
-        private LookTween _cursorY, _scrollY, _retX, _retY, _retTravel, _retAlpha, _bearing, _readFade, _chosen, _up, _down, _shown;
+        // the reticle travels on the board (_retU, _retV), so it stays on its place while the game's camera moves
+        private LookTween _cursorY, _scrollY, _retU, _retV, _retTravel, _retAlpha, _bearing, _readFade, _chosen, _up, _down, _shown;
         private float _bearingTarget;
         private int _seenVersion = -1, _shownRow = -1, _shownChosen = -2;
         private bool _dirty = true;
@@ -208,9 +233,11 @@ namespace FFXU.Runtime.AirshipMapLooks
             _down.Snap(Rows.Length > _visible ? 1f : 0f);
             _bearing.Snap(0f);
             _shown.Snap(1f);
-            foreach (var m in _marks) { m.Deco.Snap(0f); m.Sel.Snap(0f); }
+            foreach (var m in _marks) { m.Deco.Snap(0f); m.Sel.Snap(0f); m.Vis.Snap(0f); m.Swap.Snap(1f); }
+            _avoid = new Rect[_covers.Count + 2 * _marks.Length];
             PlaceOnMap(force: true);
             Retarget(now, snap: true);
+            foreach (var m in _marks) m.Vis.Snap(m.Clear ? 1f : 0f);
         }
 
         private void OnDestroy()
@@ -343,14 +370,16 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             foreach (var m in _marks)
             {
-                if (!m.Front || m.Place.Row < 0) continue;
+                if (!m.Clear || m.Place.Row < 0) continue;
                 if ((p - m.At).sqrMagnitude <= 22f * 22f || m.Plate.worldBound.Contains(p)) return m.Place.Row;
             }
+            // nothing under a panel is picked through it
+            if (UnderCover(p, 0f)) return -1;
             int best = -1;
             float bestSq = 16f * 16f;
             for (int i = 0; i < _rowAt.Length; i++)
             {
-                if (!_rowFront[i]) continue;
+                if (!_rowClear[i]) continue;
                 float sq = (_rowAt[i] - p).sqrMagnitude;
                 if (sq <= bestSq) { bestSq = sq; best = i; }
             }
@@ -360,7 +389,58 @@ namespace FFXU.Runtime.AirshipMapLooks
         // ================================================================== queries (self-tests)
 
         internal Vector2 MarkAt(int place) => _marks[place].At;
+        /// <summary>The place's mark is drawn and can be pointed at: in front of the camera, on the screen and clear of
+        /// the take's panels.</summary>
+        internal bool MarkClear(int place) => _marks[place].Clear;
         internal Rect PlateRect(int place) => _marks[place].Plate.worldBound;
+        /// <summary>The label pose the place shows: <see cref="AirshipUiLabels.Designed"/> or an index into
+        /// <see cref="AirshipUiLabels.Around"/>.</summary>
+        internal int LabelPoseOf(int place) => _marks[place].Shown;
+        internal int CoverCount => _covers.Count;
+        internal Rect CoverRect(int i) => CoverAt(i, PanelSize);
+
+        /// <summary>
+        /// Every shown label on the screen, clear of the take's panels and of the other labels (the plates at their
+        /// unscaled size, as placed); false and why for the first that is not. A label mid-swap is skipped.
+        /// </summary>
+        internal bool LabelsClear(out string why)
+        {
+            var panel = PanelSize;
+            var screen = new Rect(0f, 0f, panel.x, panel.y);
+            for (int k = 0; k < _marks.Length; k++)
+            {
+                var m = _marks[k];
+                if (!m.Clear || m.Swapping || m.Shown == AirshipUiLabels.None) continue;
+                Rect a = PlateNow(m);
+                if (!(a.width > 0f)) continue;
+                if (a.xMin < 0f || a.yMin < 0f || a.xMax > screen.xMax || a.yMax > screen.yMax)
+                {
+                    why = m.Place.Name + "'s label leaves the screen at " + a;
+                    return false;
+                }
+                for (int c = 0; c < _covers.Count; c++)
+                    if (CoverAt(c, panel).Overlaps(a))
+                    {
+                        why = m.Place.Name + "'s label is under panel " + c + " (" + CoverAt(c, panel) + ") at " + a;
+                        return false;
+                    }
+                for (int j = 0; j < k; j++)
+                {
+                    var o = _marks[j];
+                    if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None) continue;
+                    if (PlateNow(o).Overlaps(a))
+                    {
+                        why = "the labels of " + o.Place.Name + " and " + m.Place.Name + " overlap";
+                        return false;
+                    }
+                }
+            }
+            why = "";
+            return true;
+        }
+
+        private static Rect PlateNow(Mark m) =>
+            AirshipUiLabels.PoseOf(m.Shown, m.Home).Plate(m.At, m.Plate.layout.size);
         internal Vector2 RowCentre(int row) => new Vector2(_listRect.center.x, _listRect.y + (row + 0.5f) * _rowH - _scrollY.Value(Now));
         internal bool Settled => !_dirty && !Moving(Now);
 
@@ -376,8 +456,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_dirty || Moving(now)) Pose(now);
         }
 
-        /// <summary>Where each destination stands on screen, through the game's camera: again only when the camera or the
-        /// screen changed (the NavMap's camera holds still).</summary>
+        /// <summary>
+        /// Where each destination stands on screen, through the game's camera, and where each place's name hangs: again
+        /// only when the camera or the screen changed, or a label still waits for its size. The game's camera follows
+        /// its own cursor and eases after a question, so this runs every frame of a move; nothing here snaps the
+        /// cursor's eased values (the reticle travels on the board and is projected as it is posed).
+        /// </summary>
         private void PlaceOnMap(bool force)
         {
             var cam = StateView3D.ClassicCamera;
@@ -388,18 +472,27 @@ namespace FFXU.Runtime.AirshipMapLooks
                 return;
             }
             var t = cam.transform;
-            if (!force && screen == _lastScreen && t.position == _lastCamPos && t.rotation == _lastCamRot
-                && Mathf.Approximately(cam.fieldOfView, _lastCamFov)) return;
+            if (!force && !_labelsPending && cam == _cam && screen == _lastScreen && t.position == _lastCamPos
+                && t.rotation == _lastCamRot && Mathf.Approximately(cam.fieldOfView, _lastCamFov)) return;
+            _cam = cam;
             _lastScreen = screen;
             _lastCamPos = t.position;
             _lastCamRot = t.rotation;
             _lastCamFov = cam.fieldOfView;
             _mapLayer.style.display = DisplayStyle.Flex;
+            float now = Now;
+            var panel = PanelSize;
 
-            if (_rowAt.Length != Rows.Length) { _rowAt = new Vector2[Rows.Length]; _rowFront = new bool[Rows.Length]; }
+            if (_rowAt.Length != Rows.Length)
+            {
+                _rowAt = new Vector2[Rows.Length];
+                _rowFront = new bool[Rows.Length];
+                _rowClear = new bool[Rows.Length];
+            }
             for (int i = 0; i < Rows.Length; i++)
             {
                 _rowFront[i] = Rows[i].HasUv && ToPanel(cam, Rows[i].Uv, out _rowAt[i]);
+                _rowClear[i] = _rowFront[i] && OnScreen(_rowAt[i], panel, 8f) && !UnderCover(_rowAt[i], 6f);
                 var pip = i < _pips.Length ? _pips[i] : null;
                 if (pip != null)
                 {
@@ -410,11 +503,120 @@ namespace FFXU.Runtime.AirshipMapLooks
             foreach (var m in _marks)
             {
                 m.Front = ToPanel(cam, m.Place.Uv, out m.At);
+                bool clear = m.Front && OnScreen(m.At, panel, m.DiamondR + 6f) && !UnderCover(m.At, m.DiamondR + 4f);
+                if (clear != m.Clear) To(ref m.Vis, clear ? 1f : 0f, now, clear ? HoverIn : HoverOut, LookCurve.OutCubic, snap: false);
+                m.Clear = clear;
                 m.Root.style.translate = new Translate(m.At.x, m.At.y);
                 m.Root.style.display = m.Front ? DisplayStyle.Flex : DisplayStyle.None;
             }
+            PlaceLabels(now, panel);
+
+            // the cursor's place went under a panel (or came out): the reticle fades, never jumps
+            int row = Cursor.Index;
+            bool has = RowClear(row);
+            if (has && _retAlpha.Target < 0.5f)
+            {
+                _retU.Snap(Rows[row].Uv.x);
+                _retV.Snap(Rows[row].Uv.y);
+                _retTravel.Snap(1f);
+            }
+            if (_seenVersion >= 0) To(ref _retAlpha, has ? 1f : 0f, now, 0.2f, LookCurve.OutCubic, snap: false);
             _dirty = true;
-            if (_seenVersion >= 0) Retarget(Now, snap: true);
+        }
+
+        private bool RowClear(int row) =>
+            (uint)row < (uint)Rows.Length && Rows[row].HasUv && row < _rowClear.Length && _rowClear[row];
+
+        private static bool OnScreen(Vector2 p, Vector2 panel, float inset) =>
+            p.x >= inset && p.y >= inset && p.x <= panel.x - inset && p.y <= panel.y - inset;
+
+        /// <summary>A take's panel covers this area (panel units, from the top left).</summary>
+        private void Cover(float x, float y, float w, float h) => _covers.Add((new Rect(x, y, w, h), false));
+
+        /// <summary>A take's panel anchored to the bottom right covers this area: <paramref name="right"/> and
+        /// <paramref name="bottom"/> are its gaps to the screen's edges, so it follows a wider screen.</summary>
+        private void CoverRight(float right, float bottom, float w, float h) => _covers.Add((new Rect(right, bottom, w, h), true));
+
+        private Rect CoverAt(int i, Vector2 panel)
+        {
+            var (r, right) = _covers[i];
+            return right ? new Rect(panel.x - r.x - r.width, panel.y - r.y - r.height, r.width, r.height) : r;
+        }
+
+        private bool UnderCover(Vector2 p, float pad)
+        {
+            var panel = PanelSize;
+            for (int i = 0; i < _covers.Count; i++)
+            {
+                var c = CoverAt(i, panel);
+                if (p.x >= c.xMin - pad && p.x <= c.xMax + pad && p.y >= c.yMin - pad && p.y <= c.yMax + pad) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Each shown place's label pose for where its place is now: clear of the screen's edges, the take's panels, the
+        /// other places' diamonds and the labels already placed (in the places' order). A new pose cross-fades in (the
+        /// pose's geometry moves at the fade's middle, <see cref="Pose"/>); a label with no size yet waits a frame.
+        /// </summary>
+        private void PlaceLabels(float now, Vector2 panel)
+        {
+            if (_marks.Length == 0) { _labelsPending = false; return; }
+            var screen = new Rect(EdgeInset, EdgeInset, panel.x - 2f * EdgeInset, panel.y - 2f * EdgeInset);
+            int n = 0;
+            for (int i = 0; i < _covers.Count; i++) _avoid[n++] = CoverAt(i, panel);
+            int diamonds = n;
+            foreach (var o in _marks)
+                if (o.Clear) _avoid[n++] = new Rect(o.At.x - 12f, o.At.y - 12f, 24f, 24f);
+            bool pending = false;
+            for (int k = 0; k < _marks.Length; k++)
+            {
+                var m = _marks[k];
+                if (!m.Clear) continue;
+                Vector2 size = m.Plate.layout.size;
+                if (!(size.x > 1f) || !(size.y > 1f)) { pending = true; continue; }
+                // its own diamond is not in its way
+                int count = n;
+                Rect own = new Rect(m.At.x - 12f, m.At.y - 12f, 24f, 24f);
+                for (int i = diamonds; i < count; i++)
+                    if (_avoid[i] == own) { _avoid[i] = _avoid[count - 1]; _avoid[count - 1] = own; count--; break; }
+                int want = AirshipUiLabels.Choose(m.At, size, m.Home, m.Want, screen, _avoid, count);
+                if (m.Shown == AirshipUiLabels.None)
+                {
+                    m.Shown = m.Want = want;
+                    ApplyPose(m);
+                }
+                else if (want != m.Want)
+                {
+                    m.Want = want;
+                    if (!m.Swapping && want != m.Shown) StartSwap(m, now);
+                }
+                _avoid[n++] = AirshipUiLabels.PoseOf(m.Want, m.Home).Plate(m.At, size);
+            }
+            _labelsPending = pending;
+        }
+
+        private static void StartSwap(Mark m, float now)
+        {
+            m.Swapping = true;
+            m.Swap.Snap(0f);
+            m.Swap.To(1f, now, LabelSwap, LookCurve.InOutQuad);
+        }
+
+        /// <summary>The shown pose onto the mark: its leader's points and where its plate hangs.</summary>
+        private static void ApplyPose(Mark m)
+        {
+            var pose = AirshipUiLabels.PoseOf(m.Shown, m.Home);
+            m.LeaderA = pose.Dir * (m.DiamondR + 4f);
+            m.LeaderB = pose.End;
+            m.LeaderC = pose.Elbow;
+            m.Leader.MarkDirtyRepaint();
+            bool left = pose.Side < 0;
+            m.Plate.style.left = m.LeaderC.x;
+            m.Plate.style.top = m.LeaderC.y;
+            m.Plate.style.translate = new Translate(left ? Length.Percent(-100) : Length.Percent(0), Length.Percent(-50));
+            m.Plate.style.transformOrigin = new TransformOrigin(left ? Length.Percent(100) : Length.Percent(0), Length.Percent(50));
+            m.Sided?.Invoke(left);
         }
 
         private static Vector2 PanelSize => new Vector2(1080f * Screen.width / Mathf.Max(1, Screen.height), 1080f);
@@ -442,17 +644,18 @@ namespace FFXU.Runtime.AirshipMapLooks
             To(ref _down, Cursor.Top + Cursor.Visible < Cursor.Count ? 1f : 0f, now, 0.2f, LookCurve.OutCubic, snap);
             To(ref _chosen, chosen >= 0 ? 1f : 0f, now, chosen >= 0 ? ChooseIn : ChooseOut, LookCurve.OutCubic, snap);
 
-            bool has = (uint)row < (uint)_rowAt.Length && _rowFront[row];
+            bool has = RowClear(row);
             if (row != _shownRow || snap)
             {
                 if (has)
                 {
-                    Vector2 at = _rowAt[row];
-                    if (_retAlpha.Target < 0.5f || snap) { _retX.Snap(at.x); _retY.Snap(at.y); _retTravel.Snap(1f); }
+                    // on the board, so a moving camera carries the reticle with its place
+                    Vector2 uv = Rows[row].Uv;
+                    if (_retAlpha.Target < 0.5f || snap) { _retU.Snap(uv.x); _retV.Snap(uv.y); _retTravel.Snap(1f); }
                     else
                     {
-                        _retX.To(at.x, now, ReticleMove, LookCurve.OutCubic);
-                        _retY.To(at.y, now, ReticleMove, LookCurve.OutCubic);
+                        _retU.To(uv.x, now, ReticleMove, LookCurve.OutCubic);
+                        _retV.To(uv.y, now, ReticleMove, LookCurve.OutCubic);
                         _retTravel.Snap(0f);
                         _retTravel.To(1f, now, ReticleMove, LookCurve.InOutQuad);
                     }
@@ -493,10 +696,11 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         private bool Moving(float now)
         {
-            if (!_cursorY.Settled(now) || !_scrollY.Settled(now) || !_retX.Settled(now) || !_retY.Settled(now)
+            if (!_cursorY.Settled(now) || !_scrollY.Settled(now) || !_retU.Settled(now) || !_retV.Settled(now)
                 || !_retTravel.Settled(now) || !_retAlpha.Settled(now) || !_bearing.Settled(now) || !_readFade.Settled(now)
                 || !_chosen.Settled(now) || !_up.Settled(now) || !_down.Settled(now) || !_shown.Settled(now)) return true;
-            foreach (var m in _marks) if (!m.Deco.Settled(now) || !m.Sel.Settled(now)) return true;
+            foreach (var m in _marks)
+                if (!m.Deco.Settled(now) || !m.Sel.Settled(now) || !m.Vis.Settled(now) || m.Swapping) return true;
             return false;
         }
 
@@ -608,8 +812,11 @@ namespace FFXU.Runtime.AirshipMapLooks
                 // closed on a place, a little wider on a plain destination point; open while it travels
                 bool marked = Cursor.Index >= 0 && Cursor.Index < Rows.Length && Rows[Cursor.Index].Mark >= 0;
                 float s = (marked ? _retClosed : _retClosed - 2f) + _retOpen * bump - 2.5f * chosen;
-                _reticle.style.translate = new Translate(_retX.Value(now), _retY.Value(now));
-                _reticle.style.opacity = _retAlpha.Value(now);
+                // projected as posed: the reticle rides its place while the game's camera moves
+                Vector2 at = default;
+                bool seen = _cam != null && ToPanel(_cam, new Vector2(_retU.Value(now), _retV.Value(now)), out at);
+                if (seen) _reticle.style.translate = new Translate(at.x, at.y);
+                _reticle.style.opacity = seen ? _retAlpha.Value(now) : 0f;
                 Corner(0, -s, -s);
                 Corner(1, s, -s);
                 Corner(2, s, s);
@@ -618,6 +825,22 @@ namespace FFXU.Runtime.AirshipMapLooks
 
             foreach (var m in _marks)
             {
+                m.Root.style.opacity = Mathf.Clamp01(m.Vis.Value(now));
+                // a label changing pose fades out, moves at the middle and fades in where it now hangs
+                // a label not yet placed (its plate's size waits for layout) is not drawn
+                float label = m.Shown == AirshipUiLabels.None ? 0f : 1f;
+                if (m.Swapping)
+                {
+                    float t = m.Swap.Value(now);
+                    if (t >= 0.5f && m.Shown != m.Want) { m.Shown = m.Want; ApplyPose(m); }
+                    label = Mathf.Abs(1f - 2f * t);
+                    if (m.Swap.Settled(now))
+                    {
+                        if (m.Shown != m.Want) StartSwap(m, now); // it moved on again while fading in
+                        else { m.Swapping = false; label = 1f; }
+                    }
+                }
+                m.Plate.style.opacity = label;
                 float deco = Mathf.Clamp01(m.Deco.Value(now)), selRaw = m.Sel.Value(now), sel = Mathf.Clamp01(selRaw);
                 if (m.Lit != null) m.Lit.style.opacity = deco * (1f - sel);
                 if (m.Chosen != null) m.Chosen.style.opacity = sel;
@@ -626,7 +849,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 m.Fill.style.opacity = Mathf.Max(sel, 0.35f * deco);
                 float grow = 1f + 0.18f * deco + 0.12f * (selRaw - sel) * 4f + 0.08f * sel;
                 m.Fill.style.scale = new Scale(new Vector2(grow, grow));
-                m.Leader.style.opacity = m.LeaderIdle + (1f - m.LeaderIdle) * Mathf.Max(deco, sel);
+                m.Leader.style.opacity = label * (m.LeaderIdle + (1f - m.LeaderIdle) * Mathf.Max(deco, sel));
                 m.Name.style.color = Color.Lerp(Color.Lerp(m.Text, m.TextLit, deco), m.TextChosen, sel);
                 float lift = 1f + 0.04f * deco + 0.03f * (selRaw - sel) * 6f;
                 m.Plate.style.scale = new Scale(new Vector2(lift, lift));
@@ -723,14 +946,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             return e;
         }
 
-        /// <summary>A line from <paramref name="a"/> through <paramref name="b"/> to <paramref name="c"/> (an elbow:
-        /// the leader and its short run to the plate), in its parent's units, with a darker line under it so it reads on
-        /// land and sea alike.</summary>
-        private static UiPaint Elbow(Vector2 a, Vector2 b, Vector2 c, float width, Color colour, Color under, float underWidth)
+        /// <summary>The mark's leader: a line from its <see cref="Mark.LeaderA"/> through <see cref="Mark.LeaderB"/> to
+        /// <see cref="Mark.LeaderC"/> (an elbow: the leader and its short run to the plate), read as it is drawn so a
+        /// new pose only repaints it, with a darker line under it so it reads on land and sea alike. It draws in a fixed
+        /// box <see cref="LeaderBox"/> each way from the place.</summary>
+        private static UiPaint Elbow(Mark m, float width, Color colour, Color under, float underWidth)
         {
-            float minX = Mathf.Min(a.x, Mathf.Min(b.x, c.x)) - 6f, minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y)) - 6f;
-            float maxX = Mathf.Max(a.x, Mathf.Max(b.x, c.x)) + 6f, maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y)) + 6f;
-            var o = new Vector2(minX, minY);
+            var o = new Vector2(-LeaderBox, -LeaderBox);
             var e = new UiPaint((p, r) =>
             {
                 p.lineJoin = LineJoin.Round;
@@ -739,13 +961,14 @@ namespace FFXU.Runtime.AirshipMapLooks
                 {
                     p.strokeColor = under;
                     p.lineWidth = underWidth;
-                    p.BeginPath(); p.MoveTo(a - o); p.LineTo(b - o); p.LineTo(c - o); p.Stroke();
+                    p.BeginPath(); p.MoveTo(m.LeaderA - o); p.LineTo(m.LeaderB - o); p.LineTo(m.LeaderC - o); p.Stroke();
                 }
                 p.strokeColor = colour;
                 p.lineWidth = width;
-                p.BeginPath(); p.MoveTo(a - o); p.LineTo(b - o); p.LineTo(c - o); p.Stroke();
+                p.BeginPath(); p.MoveTo(m.LeaderA - o); p.LineTo(m.LeaderB - o); p.LineTo(m.LeaderC - o); p.Stroke();
             });
-            UiArt.At(e, minX, minY, maxX - minX, maxY - minY);
+            UiArt.At(e, -LeaderBox, -LeaderBox, 2f * LeaderBox, 2f * LeaderBox);
+            e.pickingMode = PickingMode.Ignore;
             return e;
         }
 
@@ -809,14 +1032,21 @@ namespace FFXU.Runtime.AirshipMapLooks
         private Mark BuildMark(AirshipUiPlace place, float diamondR, Color diamondEdge, Color diamondFill, Color fillChosen,
             float leaderWidth, Color leader, Color leaderUnder, Action<Mark, bool> dress)
         {
-            var m = new Mark { Place = place };
+            var m = new Mark
+            {
+                Place = place,
+                DiamondR = diamondR,
+                Home = new LabelPose(place.LeaderAngle, place.LeaderLength, place.Side),
+            };
             m.Root = UiArt.Box("mark-" + place.Bit);
             UiArt.At(m.Root, 0f, 0f, 0f, 0f);
 
-            float a = place.LeaderAngle * Mathf.Deg2Rad;
-            var dir = new Vector2(Mathf.Cos(a), -Mathf.Sin(a));
-            Vector2 start = dir * (diamondR + 4f), end = dir * place.LeaderLength, elbow = end + new Vector2(10f * place.Side, 0f);
-            m.Leader = Elbow(start, end, elbow, leaderWidth, leader, leaderUnder, leaderWidth + 2.5f);
+            // the designed pose until the first placement picks one (the plate's size is known only after layout)
+            m.LeaderA = m.Home.Dir * (diamondR + 4f);
+            m.LeaderB = m.Home.End;
+            m.LeaderC = m.Home.Elbow;
+            Vector2 elbow = m.LeaderC;
+            m.Leader = Elbow(m, leaderWidth, leader, leaderUnder, leaderWidth + 2.5f);
             m.Root.Add(m.Leader);
 
             var halo = UiArt.Glow(UiArt.A(UiArt.Night, 0.45f), 10f);

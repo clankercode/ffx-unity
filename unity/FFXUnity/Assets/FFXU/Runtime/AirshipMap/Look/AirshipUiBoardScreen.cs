@@ -20,9 +20,13 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         /// <summary>
         /// Reads the game's own list into the buffer (destination ids in the list's order) and answers how many; 0 for
-        /// none (no game, the list shut, or a native library without the read). Null: every destination is listed.
+        /// none (no game, the list shut, or a native library without the read). By default the board host's read
+        /// (<see cref="AirshipMapBoardHost.NavMapListReader"/>, asked at open so a test's swap there reaches us too).
+        /// Null, or a read of 0: every destination is listed, and the board refuses any the game's list lacks.
         /// </summary>
-        internal static Func<byte[], int>? ListReader;
+        internal static Func<byte[], int>? ListReader = HostList;
+
+        private static int HostList(byte[] ids) => AirshipMapBoardHost.NavMapListReader?.Invoke(ids) ?? 0;
 
         internal static AirshipUiBoardScreen? Instance { get; private set; }
 
@@ -40,12 +44,18 @@ namespace FFXU.Runtime.AirshipMapLooks
         private Func<IAirshipMapScreen?>? _previous;
 
         public bool IsOpen => _open;
+        /// <summary>The take this screen draws (--airship-ui).</summary>
+        internal AirshipUiTake Take => _take;
         public AirshipMapWorld? World { get; private set; }
         public event Action<int>? PlaceConfirmed;
         public Action? CancelRequested { get; set; }
 
         /// <summary>The screen shown (null until the first open). Self-tests drive it.</summary>
         internal AirshipUiScreen? Screen => _screen;
+
+        /// <summary>The screen reads the keyboard, pad and mouse (false: a self-test drives it), and draws a pointer
+        /// mark where the self-test points (the system cursor is not in a capture). Set before the first open.</summary>
+        internal bool ReadDevices = true, ShowPointer;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -89,6 +99,8 @@ namespace FFXU.Runtime.AirshipMapLooks
                     ? AirshipUiScreen.Create(_take, _ids, count)
                     : AirshipUiScreen.Create(_take);
                 _screen.transform.SetParent(transform, false);
+                _screen.ReadDevices = ReadDevices;
+                _screen.ShowPointer = ShowPointer;
                 _screen.Show(false, snap: true); // made hidden: the open below fades it in
                 _screen.Flown += OnFlown;
                 _screen.BackedOut += OnBackedOut;

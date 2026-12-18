@@ -39,6 +39,105 @@ namespace FFXU.Runtime.AirshipMapLooks
         public int Side = 1;
     }
 
+    /// <summary>How a place's name hangs off it: the leader's angle (degrees, counter-clockwise from east, the screen's up
+    /// as north) and length (1080-line panel units), and the side of the leader's end the name sits on (+1 right).</summary>
+    internal readonly struct LabelPose
+    {
+        public readonly float Angle, Length;
+        public readonly int Side;
+
+        public LabelPose(float angle, float length, int side)
+        {
+            Angle = angle;
+            Length = length;
+            Side = side < 0 ? -1 : 1;
+        }
+
+        public Vector2 Dir => new Vector2(Mathf.Cos(Angle * Mathf.Deg2Rad), -Mathf.Sin(Angle * Mathf.Deg2Rad));
+        /// <summary>The leader's end, from the place.</summary>
+        public Vector2 End => Dir * Length;
+        /// <summary>Where the plate hangs: the leader's end and a short run towards the name's side.</summary>
+        public Vector2 Elbow => End + new Vector2(10f * Side, 0f);
+
+        /// <summary>The plate of <paramref name="size"/> for a place at <paramref name="at"/> (panel units).</summary>
+        public Rect Plate(Vector2 at, Vector2 size)
+        {
+            Vector2 e = at + Elbow;
+            return new Rect(Side > 0 ? e.x : e.x - size.x, e.y - size.y * 0.5f, size.x, size.y);
+        }
+    }
+
+    /// <summary>
+    /// Where each place's name hangs on the live map. The game's camera follows its cursor and eases after a question,
+    /// so a pose measured on one view runs off the screen or under a panel on another (Besaid Falls off the top, Omega
+    /// Ruins out from under the list). A label keeps the pose it has while that stays clear; else it goes home to its
+    /// designed pose, then to the first clear pose round the place, else the least covered one.
+    /// </summary>
+    internal static class AirshipUiLabels
+    {
+        /// <summary>The poses tried round a place after its designed one, in order: diagonals first (they leave the
+        /// place itself in view), then level, then straight up and down.</summary>
+        internal static readonly LabelPose[] Around =
+        {
+            new LabelPose(45f, 64f, 1), new LabelPose(135f, 64f, -1), new LabelPose(315f, 60f, 1), new LabelPose(225f, 60f, -1),
+            new LabelPose(10f, 44f, 1), new LabelPose(170f, 44f, -1), new LabelPose(90f, 76f, 1), new LabelPose(270f, 64f, 1),
+        };
+
+        /// <summary>The designed pose's index (the place's own leader).</summary>
+        internal const int Designed = -1;
+        /// <summary>No pose yet.</summary>
+        internal const int None = int.MinValue;
+        /// <summary>The room a plate keeps from panels, edges and other labels (it also covers a lit plate's lift).</summary>
+        internal const float Margin = 6f;
+
+        internal static LabelPose PoseOf(int index, LabelPose designed) =>
+            index >= 0 && index < Around.Length ? Around[index] : designed;
+
+        /// <summary>The part of <paramref name="plate"/>, grown by <paramref name="margin"/>, that is off
+        /// <paramref name="screen"/> or over the first <paramref name="count"/> of <paramref name="avoid"/> (area).</summary>
+        internal static float Cost(Rect plate, float margin, Rect screen, IReadOnlyList<Rect> avoid, int count)
+        {
+            var r = new Rect(plate.x - margin, plate.y - margin, plate.width + 2f * margin, plate.height + 2f * margin);
+            float cost = r.width * r.height - Overlap(r, screen);
+            for (int i = 0; i < count; i++) cost += Overlap(r, avoid[i]);
+            return cost;
+        }
+
+        /// <summary>
+        /// The pose for a place at <paramref name="at"/> with a plate of <paramref name="size"/>: <see cref="Designed"/>
+        /// or an index into <see cref="Around"/>. <paramref name="current"/> (the pose it has, or <see cref="None"/>)
+        /// is kept while clear, and a label away from home goes back only when home is clear by twice the margin, so a
+        /// label never flickers between two poses on a slowly moving view.
+        /// </summary>
+        internal static int Choose(Vector2 at, Vector2 size, LabelPose designed, int current, Rect screen,
+            IReadOnlyList<Rect> avoid, int count)
+        {
+            // a half-pixel tolerance: the off-screen part is the plate's area less its overlap with the screen, and
+            // float rounding leaves a sliver on a plate fully inside
+            bool Clear(int i, float margin) => Cost(PoseOf(i, designed).Plate(at, size), margin, screen, avoid, count) < 0.5f;
+            if (current == Designed && Clear(Designed, Margin)) return Designed;
+            if (current != Designed && Clear(Designed, 2f * Margin)) return Designed;
+            if (current != None && current != Designed && Clear(current, Margin)) return current;
+            if (Clear(Designed, Margin)) return Designed;
+            for (int i = 0; i < Around.Length; i++) if (Clear(i, Margin)) return i;
+            int best = Designed;
+            float bestCost = Cost(designed.Plate(at, size), Margin, screen, avoid, count);
+            for (int i = 0; i < Around.Length; i++)
+            {
+                float c = Cost(Around[i].Plate(at, size), Margin, screen, avoid, count);
+                if (c < bestCost - 0.5f) { bestCost = c; best = i; }
+            }
+            return best;
+        }
+
+        private static float Overlap(Rect a, Rect b)
+        {
+            float w = Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin);
+            float h = Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin);
+            return w > 0f && h > 0f ? w * h : 0f;
+        }
+    }
+
     internal static class AirshipUiModel
     {
         /// <summary>The game's list order (destination ids, as its script fills the list on a late save).</summary>

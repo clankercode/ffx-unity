@@ -1,0 +1,455 @@
+// FFXU (lane B463b round 2, airship-map-design): the live board run of our airship screen (--selftest-airship-ui-board
+// with --airship-map-board --airship-ui=<take>). Boots a field save, jumps to the NavMap room (382) and opens the game's
+// own destination list; the board host takes it over and runs our screen (AirshipUiBoardScreen) in the core view's
+// place. Checks, against the running game: the screen's rows are the game's own list in its order, and it opens on the
+// row the game's cursor is on; a pick made on it (the keys for list rows, the pointer for a marked place) brings the
+// game's own cursor to that destination and the game asks its own question (answered No each time, so nothing
+// travels); while the board drives the game's cursor the screen holds still on the pick; after No the screen opens again
+// on the game's row with nothing chosen; Back un-chooses a choice, and with nothing chosen leaves the game's list.
+// --airship-ui-shots=DIR takes stills and a 60 fps clip (a key pick and a pointer pick, each to the game's question) into the run's
+// own folder; nothing read from the game is kept anywhere else.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime.AirshipMap;
+using UnityEngine;
+using Overdrive = FFXU.Runtime.UI.Battle.Overdrive;
+
+namespace FFXU.Runtime.AirshipMapLooks
+{
+    [DefaultExecutionOrder(1132)]
+    internal sealed class AirshipUiBoardSelfTest : MonoBehaviour
+    {
+        /// <summary>The longest any one step waits (the game's list to open, a question to go).</summary>
+        private const double StepLimit = 25.0;
+        /// <summary>Seconds between key steps, as a held key repeats: the clip shows the cursor travel.</summary>
+        private const double KeyGap = 0.12;
+        /// <summary>The longest clip (frames at 60 fps).</summary>
+        private const int ClipMax = 900;
+
+        private bool _finished, _clipOn;
+        private string? _exception;
+        private string _size = "";
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-airship-ui-board"))
+                new GameObject("Airship UI board self-test").AddComponent<AirshipUiBoardSelfTest>();
+        }
+
+        private void Start()
+        {
+            Application.logMessageReceived += OnLog;
+            StartCoroutine(Run());
+        }
+
+        private void OnDestroy() => Application.logMessageReceived -= OnLog;
+
+        private void OnLog(string message, string stack, LogType type)
+        {
+            if (_finished || _exception != null || type != LogType.Exception) return;
+            if (stack.Contains("AirshipUi") || stack.Contains("AirshipMap")) _exception = message;
+        }
+
+        private void Update()
+        {
+            if (_exception != null && !_finished) Finish(false, "exception: " + _exception);
+        }
+
+        private static void Say(string what) => Debug.Log("ffx selftest airship-ui-board: " + what);
+
+        private static double Now => Time.realtimeSinceStartupAsDouble;
+
+        private static bool Ready() =>
+            GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
+            && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange;
+
+        private static Snapshot? Cur() => GameHost.Instance?.View.Current;
+
+        private static BoardFacts Facts() => AirshipMapBoardHost.FactsOf(Cur(), AirshipMapBoardHost.NavMapReader);
+
+        private static NavMapRead Read() => AirshipMapBoardHost.NavMapReader?.Invoke() ?? default;
+
+        private IEnumerator Pause(double seconds)
+        {
+            double until = Now + seconds;
+            while (Now < until) yield return null;
+        }
+
+        private IEnumerator Run()
+        {
+            double deadline = Now + GameSettings.Int("selftest-timeout", 150);
+            double readySince = -1;
+            while (true)
+            {
+                if (Now > deadline) { Finish(false, "the field with player control never came"); yield break; }
+                if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, "the game failed: " + error); yield break; }
+                if (Ready()) { if (readySince < 0) readySince = Now; } else readySince = -1;
+                if (readySince >= 0 && Now - readySince > 1.2) break;
+                yield return null;
+            }
+            var board = AirshipMapBoardHost.Instance;
+            var ours = AirshipUiBoardScreen.Instance;
+            if (board == null) { Finish(false, "--selftest-airship-ui-board needs --airship-map-board"); yield break; }
+            if (ours == null) { Finish(false, "--selftest-airship-ui-board needs --airship-ui=glass|console|readout"); yield break; }
+            if (!ReferenceEquals(AirshipMapBoardHost.Screen(), ours)) { Finish(false, "the board does not run our screen"); yield break; }
+            ours.ReadDevices = false;
+            ours.ShowPointer = true;
+
+            int map = AirshipMapData.NavMapRoom;
+            var host = GameHost.Instance!;
+            var game = host.Game!;
+            if (!game.RequestMapJump(map, 0)) { Finish(false, $"jump to {map} refused: {game.LastError}"); yield break; }
+            double settledSince = -1, warpDeadline = Now + 60.0;
+            while (true)
+            {
+                if (Now > warpDeadline) { Finish(false, $"map {map} never settled after the jump"); yield break; }
+                var cur = host.View.Current;
+                var stage = StateView3D.Instance;
+                bool there = cur != null && cur.World.Map == map && !cur.World.MapChange && !cur.World.SceneLoading
+                    && stage != null && stage.MapLevel == cur.World.Level && stage.ModelsPending == 0;
+                if (there) { if (settledSince < 0) settledSince = Now; } else settledSince = -1;
+                if (settledSince >= 0 && Now - settledSince > 2.0) break;
+                yield return null;
+            }
+            AirshipUiSelfTest.HideOverlays();
+            _size = Screen.width + "x" + Screen.height;
+            string take = AirshipUiSelfTest.Name(ours.Take);
+            string? shots = GameSettings.Arg("airship-ui-shots") is { Length: > 0 } d
+                ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
+            var flow = board.Flow;
+
+            // The NavMap's main screen first (its window 1 up), as the game shows it after the jump.
+            double until = Now + 20.0;
+            while (!WindowOneUp(Cur()) && Now < until) yield return null;
+            yield return Pause(0.7);
+
+            if (shots != null) StartCoroutine(Clip(Path.Combine(shots, $"{take}-board-clip-{_size}")));
+            yield return OpenBoard(host, ours, flow, "the first time");
+            if (_finished) yield break;
+            var s = ours.Screen!;
+
+            // 1. The rows are the game's own list, in its order.
+            var buffer = new byte[AirshipMapBoardHost.ListMax];
+            int listed = AirshipMapBoardHost.NavMapListReader?.Invoke(buffer) ?? 0;
+            if (listed <= 0) { Finish(false, "the game's list read gave no rows (a native library without ffxu_completion_navmap_list?)"); yield break; }
+            var ids = new List<int>(listed);
+            for (int i = 0; i < listed; i++) if (buffer[i] >= 1 && buffer[i] <= NavMapDestinations.Count) ids.Add(buffer[i]);
+            if (s.Rows.Length != ids.Count) { Finish(false, $"the screen lists {s.Rows.Length} rows, the game's list {ids.Count}"); yield break; }
+            for (int i = 0; i < ids.Count; i++)
+                if (s.Rows[i].DestId != ids[i]) { Finish(false, $"row {i} is destination {s.Rows[i].DestId}, the game's list has {ids[i]}"); yield break; }
+            Say($"{take}: rows = the game's list ({ids.Count}: {string.Join(",", ids)}); marked places {s.Places.Length}");
+
+            // 2. It opens on the game's own row, with nothing chosen.
+            if (!OnGameRow(s, "the first open")) yield break;
+            yield return Pause(0.5);
+            if (!s.LabelsClear(out string openWhy)) { Finish(false, "the first open: " + openWhy); yield break; }
+            yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-open-{_size}.png");
+
+            // 3. Picks: every marked place with the pointer, the first and last rows with the keys.
+            var picks = new List<(int row, int place)>();
+            for (int k = 0; k < s.Places.Length; k++) picks.Add((s.Places[k].Row, k));
+            if (!picks.Exists(p => p.row == 0)) picks.Insert(0, (0, -1));
+            int last = s.Rows.Length - 1;
+            if (!picks.Exists(p => p.row == last)) picks.Add((last, -1));
+            // the clip shows the keys first (the pick furthest from the game's row: the list scrolls), then a pointer pick
+            int startRow = s.Cursor.Index, keyFirst = -1;
+            for (int i = 0; i < picks.Count; i++)
+                if (picks[i].place < 0 && (keyFirst < 0 || Math.Abs(picks[i].row - startRow) > Math.Abs(picks[keyFirst].row - startRow)))
+                    keyFirst = i;
+            if (keyFirst > 0) { var p0 = picks[keyFirst]; picks.RemoveAt(keyFirst); picks.Insert(0, p0); }
+            int pointerFirst = picks.FindIndex(p => p.place >= 0);
+            if (pointerFirst > 1) { var p1 = picks[pointerFirst]; picks.RemoveAt(pointerFirst); picks.Insert(1, p1); }
+
+            int asked = 0, lockedSeen = 0, markPicks = 0, listPicks = 0;
+            bool shotAsk = false, shotChosen = false;
+            var first = Read();
+            foreach (var (row, place) in picks)
+            {
+                if (flow.Phase != BoardPhase.Board || !ours.IsOpen)
+                {
+                    yield return OpenBoard(host, ours, flow, "before row " + row);
+                    if (_finished) yield break;
+                }
+                s = ours.Screen!;
+                if (row >= s.Rows.Length) continue;
+                int dest = s.Rows[row].DestId;
+                string name = s.Rows[row].Name;
+                yield return Pause(0.35); // the open's fade
+
+                if (place >= 0)
+                {
+                    // The marks ride the game's 3D map, and its camera follows the game's cursor (after a question it
+                    // is framed on the last pick): wait until the mark holds still. A mark in the open is pointed at
+                    // and clicked; one the camera left under a panel (marks are drawn under the panels) or off screen
+                    // is picked as a player would, on its row in the list (the wheel first if the row is scrolled
+                    // away). Either way: come in from elsewhere (following the target), click to choose, click again
+                    // to fly.
+                    yield return MarkSettles(s, place);
+                    // the camera has settled: every label has found a pose clear of the edges, panels and each other
+                    yield return Pause(AirshipUiScreen.LabelSwap + 0.1);
+                    if (!s.LabelsClear(out string why)) { Finish(false, $"before {name}: {why}"); yield break; }
+                    var aim = new Vector2(3f, 2f);
+                    bool onMark = s.MarkClear(place) && s.RowAt(s.MarkAt(place) + aim) == row;
+                    if (!onMark)
+                    {
+                        for (int guard = 0; guard < 64 && (row < s.Cursor.Top || row >= s.Cursor.Top + s.Cursor.Visible); guard++)
+                        {
+                            s.Wheel(row < s.Cursor.Top ? -1 : 1);
+                            yield return Pause(KeyGap);
+                        }
+                        yield return Pause(0.3); // the list's scroll eases
+                    }
+                    Vector2 Target() => onMark ? s.MarkAt(place) + aim : s.RowCentre(row) + new Vector2(-60f, 1f);
+                    Vector2 from = Target() + (onMark ? new Vector2(260f, -150f) : new Vector2(320f, 90f));
+                    for (int f = 0; f <= 30; f++)
+                    {
+                        float t = f / 30f, e = 1f - (1f - t) * (1f - t) * (1f - t);
+                        s.PointerMove(Vector2.Lerp(from, Target(), e));
+                        yield return null;
+                    }
+                    double hold = Now + 0.3;
+                    while (Now < hold) { s.PointerMove(Target()); yield return null; }
+                    string where = onMark ? "mark" : "row in the list";
+                    if (s.Cursor.Index != row) { Finish(false, $"the pointer on {name}'s {where} left the cursor on row {s.Cursor.Index}, not {row}"); yield break; }
+                    Vector2 at = Target();
+                    int under = s.RowAt(at);
+                    s.Click(at);
+                    yield return Pause(0.45);
+                    if (s.Cursor.Chosen != row)
+                    {
+                        Finish(false, string.Format(CultureInfo.InvariantCulture,
+                            "the click on {0}'s {1} at ({2:F0},{3:F0}) chose row {4}, not {5} (row under the click {6})",
+                            name, where, at.x, at.y, s.Cursor.Chosen, row, under));
+                        yield break;
+                    }
+                    if (onMark) markPicks++; else listPicks++;
+                    if (!shotChosen && onMark) { shotChosen = true; yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-chosen-{_size}.png"); }
+                    s.Click(Target());
+                }
+                else
+                {
+                    // the keys: step to the row as a held key does, confirm to choose, confirm again to fly
+                    while (s.Cursor.Index != row)
+                    {
+                        int before = s.Cursor.Index;
+                        s.Step(row > before ? 1 : -1);
+                        if (s.Cursor.Index == before) { Finish(false, $"the keys stuck on row {before} on the way to {row}"); yield break; }
+                        yield return Pause(KeyGap);
+                    }
+                    yield return Pause(0.25);
+                    s.ConfirmKey();
+                    yield return Pause(0.45);
+                    if (s.Cursor.Chosen != row) { Finish(false, $"confirm on row {row} chose {s.Cursor.Chosen}"); yield break; }
+                    s.ConfirmKey();
+                }
+                double picked = Now;
+                if (flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks)
+                {
+                    Finish(false, $"the board refused the pick of {name} (dest {dest}): phase={flow.Phase} {flow.LastRefusal}");
+                    yield break;
+                }
+                if (flow.TargetDest != dest) { Finish(false, $"the board drives to destination {flow.TargetDest}, the pick was {dest}"); yield break; }
+
+                // the drive: the screen holds still on the pick (a step does nothing), and the game asks about that row
+                double limit = Now + NavMapBoardFlow.DriveBoundSeconds(first.LastRow) + NavMapBoardFlow.AskWaitSeconds + 3.0;
+                NavMapRead listRead = Read();
+                bool lockChecked = false;
+                while (Now < limit && !(flow.Phase == BoardPhase.GameAsks && Facts().AskShown)
+                       && !(flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks))
+                {
+                    yield return null;
+                    if (!lockChecked && flow.Phase == BoardPhase.Driving && ours.IsOpen)
+                    {
+                        lockChecked = true;
+                        if (!s.Locked) { Finish(false, "the screen takes input while the board drives the game's cursor"); yield break; }
+                        s.Step(row > 0 ? -1 : 1);
+                        if (s.Cursor.Index != row || s.Cursor.Chosen != row) { Finish(false, "a key step moved the pick while the board drove"); yield break; }
+                        lockedSeen++;
+                    }
+                    if (!Facts().AskShown && Read() is { Active: true } r && r.LastRow == first.LastRow) listRead = r;
+                }
+                if (!(flow.Phase == BoardPhase.GameAsks && Facts().AskShown))
+                {
+                    Finish(false, $"{name} (dest {dest}): the game never asked; phase={flow.Phase} refusal='{flow.LastRefusal}' "
+                        + $"list row={listRead.Row} dest={listRead.DestId}");
+                    yield break;
+                }
+                if (listRead.DestId != dest) { Finish(false, $"{name}: Confirm went in on destination {listRead.DestId}, the pick was {dest}"); yield break; }
+                if (ours.IsOpen) { Finish(false, "our screen stayed open over the game's question"); yield break; }
+                Say(string.Format(CultureInfo.InvariantCulture, "{0}: {1} (row {2}, dest {3}, {4}) asked after {5:F2}s",
+                    take, name, row, dest, place >= 0 ? "pointer" : "keys", Now - picked));
+                asked++;
+                if (!shotAsk)
+                {
+                    shotAsk = true;
+                    yield return Pause(0.4);
+                    yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-asks-{_size}.png");
+                }
+                else if (asked == 2)
+                {
+                    yield return Pause(0.6);
+                    _clipOn = false; // the clip: a key pick and a pointer pick, each to the game's question
+                }
+
+                // No: Cancel until the question goes; the board takes the list back and our screen opens on that row
+                double askUntil = Now + 6.0, nextTap = Now;
+                while (Facts().AskShown)
+                {
+                    if (Now > askUntil) { Finish(false, "the game's question did not go after Cancel"); yield break; }
+                    if (Now >= nextTap && SelfTestInput.TapIfIdle(host, NavMapBoardFlow.CancelScan, 2)) nextTap = Now + 0.65;
+                    yield return null;
+                }
+                double reopen = Now + 8.0;
+                while (!(flow.Phase == BoardPhase.Board && ours.IsOpen) && Now < reopen) yield return null;
+                if (flow.Phase == BoardPhase.Board && ours.IsOpen)
+                {
+                    s = ours.Screen!;
+                    if (!OnGameRow(s, "the open after No")) yield break;
+                    if (s.Rows[s.Cursor.Index].DestId != dest) { Finish(false, $"after No the screen opened on row {s.Cursor.Index}, not {name}'s"); yield break; }
+                }
+            }
+
+            // 4. Back: un-chooses a choice and stays; with nothing chosen it leaves the game's list.
+            if (flow.Phase != BoardPhase.Board || !ours.IsOpen)
+            {
+                yield return OpenBoard(host, ours, flow, "before Back");
+                if (_finished) yield break;
+            }
+            s = ours.Screen!;
+            yield return Pause(0.35);
+            s.ConfirmKey();
+            yield return null;
+            if (s.Cursor.Chosen < 0) { Finish(false, "confirm chose nothing before the Back check"); yield break; }
+            s.BackKey();
+            yield return Pause(0.3);
+            if (s.Cursor.Chosen >= 0 || flow.Phase != BoardPhase.Board || !ours.IsOpen)
+            { Finish(false, $"Back on a choice did not just un-choose it: chosen={s.Cursor.Chosen} phase={flow.Phase} open={ours.IsOpen}"); yield break; }
+            s.BackKey();
+            double leave = Now + 6.0;
+            while ((flow.Phase != BoardPhase.Off || ours.IsOpen || Facts().ListShown) && Now < leave) yield return null;
+            if (flow.Phase != BoardPhase.Off || ours.IsOpen || Facts().ListShown)
+            { Finish(false, $"Back with nothing chosen did not leave the game's list: phase={flow.Phase} open={ours.IsOpen} list={Facts().ListShown}"); yield break; }
+            yield return Pause(0.5);
+            yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-left-{_size}.png");
+
+            Finish(true, $"{take}: rows = the game's list ({ids.Count}); {asked} of {picks.Count} picks brought the game's own cursor "
+                + $"to their destination (each asked, each answered No; held still while driven {lockedSeen}x; pointer picks {markPicks} on map marks, "
+                + $"{listPicks} on list rows); Back un-chose, then left the list");
+        }
+
+        /// <summary>Waits (at most 4 s) until place <paramref name="place"/>'s mark has moved under half a panel unit
+        /// for 12 frames running: the game's camera has finished easing.</summary>
+        private static IEnumerator MarkSettles(AirshipUiScreen s, int place)
+        {
+            double until = Now + 4.0;
+            Vector2 was = s.MarkAt(place);
+            int still = 0;
+            while (still < 12 && Now < until)
+            {
+                yield return null;
+                Vector2 at = s.MarkAt(place);
+                still = (at - was).sqrMagnitude < 0.25f ? still + 1 : 0;
+                was = at;
+            }
+        }
+
+        /// <summary>The cursor is on the row the game's own cursor is on, nothing chosen.</summary>
+        private bool OnGameRow(AirshipUiScreen s, string when)
+        {
+            var read = Read();
+            int want = AirshipUiBoardScreen.RowOfDest(s.Rows, read.DestId);
+            if (want < 0) { Finish(false, $"{when}: the game's cursor is on destination {read.DestId}, which the screen does not list"); return false; }
+            if (s.Cursor.Index != want || s.Cursor.Chosen >= 0)
+            {
+                Finish(false, $"{when}: the screen's cursor is on row {s.Cursor.Index} (chosen {s.Cursor.Chosen}), the game's on row {want}");
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>Taps the game's Confirm (spaced, never while its list or question is up) until the board has the list
+        /// and our screen is open.</summary>
+        private IEnumerator OpenBoard(GameHost host, AirshipUiBoardScreen ours, NavMapBoardFlow flow, string when)
+        {
+            double until = Now + StepLimit, nextTap = Now;
+            while (!(flow.Phase == BoardPhase.Board && ours.IsOpen))
+            {
+                var f = Facts();
+                if (Now > until)
+                {
+                    var r = Read();
+                    Finish(false, $"the board never took the game's list ({when}): list={f.ListShown} ask={f.AskShown} "
+                        + $"phase={flow.Phase} open={ours.IsOpen} read active={r.Active} row={r.Row} dest={r.DestId}");
+                    yield break;
+                }
+                if (f.AskShown)
+                {
+                    if (Now >= nextTap && SelfTestInput.TapIfIdle(host, NavMapBoardFlow.CancelScan, 2)) nextTap = Now + 0.65;
+                }
+                else if (!f.ListShown && Now >= nextTap && SelfTestInput.TapIfIdle(host, NavMapBoardFlow.ConfirmScan, 2))
+                    nextTap = Now + 0.65;
+                yield return null;
+            }
+        }
+
+        /// <summary>A 60 fps clip from the list opening until the first question has been shot (or <see cref="ClipMax"/>).</summary>
+        private IEnumerator Clip(string dir)
+        {
+            _clipOn = true;
+            var clip = new Overdrive.FrameClip(dir, ClipMax);
+            int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            var end = new WaitForEndOfFrame();
+            while (_clipOn && !_finished && clip.Frames < ClipMax)
+            {
+                yield return end;
+                clip.Frame((uint)Time.frameCount);
+                double waitEnd = Now + 5.0;
+                while (clip.Pending > 8 && Now < waitEnd) yield return null;
+            }
+            double drainEnd = Now + 25.0;
+            while (clip.Pending > 0 && Now < drainEnd) yield return null;
+            clip.Close();
+            Application.targetFrameRate = wasRate;
+            QualitySettings.vSyncCount = wasVsync;
+            Say($"clip {dir}: frames={clip.Frames} skipped={clip.Skipped} refused={clip.Refused}");
+        }
+
+        private static bool WindowOneUp(Snapshot? s)
+        {
+            if (s == null) return false;
+            foreach (var m in s.Messages)
+                if (m.State == 2 && m.Window == 1 && m.Text.Length > 0) return true;
+            return false;
+        }
+
+        private void Finish(bool pass, string detail)
+        {
+            if (_finished) return;
+            _finished = true;
+            _clipOn = false;
+            if (pass) Debug.Log("ffx selftest airship-ui-board PASS: " + detail);
+            else Debug.LogError("ffx selftest airship-ui-board FAIL: " + detail);
+#if !UNITY_EDITOR
+            StartCoroutine(QuitAfterClip(pass));
+#endif
+        }
+
+#if !UNITY_EDITOR
+        // the clip's last frames are still being written: give them a moment before the player quits
+        private IEnumerator QuitAfterClip(bool pass)
+        {
+            double until = Now + 3.0;
+            while (Now < until) yield return null;
+            SelfTestExit.Quit(pass ? 0 : 1);
+        }
+#endif
+    }
+}
