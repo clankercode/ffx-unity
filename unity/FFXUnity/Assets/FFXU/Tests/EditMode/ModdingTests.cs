@@ -1083,6 +1083,99 @@ end)", Toml("lt", 9));
                 "no field room, no minimap");
         }
 
+        /// <summary>
+        /// Lane B547 (B526): the place an <c>under_minimap</c> window remembers is its room's. A new room (another map
+        /// number, or another level name) starts over: the window takes the top left corner until the new room's minimap
+        /// gives a place, instead of standing where the old room's minimap was. The same room keeps it.
+        /// </summary>
+        [Test]
+        public void AnUnderMinimapWindowForgetsItsPlaceOnARoomChange()
+        {
+            Write("um", "ffxu.ui.window('w', { anchor = 'under_minimap', width = 190, items = { {'row', 'Dodged', '4'} } })", Toml("um", 9));
+            var host = Load();
+            var w = Window(host, "um", "w");
+            Assert.That(w, Is.Not.Null);
+            var layer = new UnityEngine.UIElements.VisualElement();
+            var views = new ModWindows(host);
+            views.AttachForTest(layer);
+            var snap = new FFXU.Api.Snapshot();
+            snap.World.Map = 62;
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+            var root = views.RootOfForTest(w);
+            Assert.That(root, Is.Not.Null);
+            views.PlaceUnderMinimapForTest(w, 100f, 40f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the room's minimap place");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f));
+
+            // the same room, a later frame (the minimap not drawn this frame): the place is kept
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.2, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the same room keeps it");
+
+            // a new room by its map number, its minimap not drawn yet: the old room's place is not this room's
+            snap.World.Map = 82;
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.3, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "a new room: top left, until its minimap speaks");
+            Assert.That(root.style.top.value.value, Is.EqualTo(16f).Within(0.01f));
+
+            // the new room's minimap gives its own place; another level name is another room, the same map number or not
+            views.PlaceUnderMinimapForTest(w, 200f, 60f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.4, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(200f).Within(0.01f));
+            snap.World.Level = "besaid1000";
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.5, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "another level name is another room");
+        }
+
+        /// <summary>
+        /// Lane B547 review: a battle arena is not a room. A window under the minimap keeps its place through a battle
+        /// that returns into the room it was fought in, and forgets it when the battle ends in another room.
+        /// </summary>
+        [Test]
+        public void AnUnderMinimapWindowKeepsItsPlaceThroughABattleIntoTheSameRoom()
+        {
+            Write("um", "ffxu.ui.window('w', { anchor = 'under_minimap', width = 190, items = { {'row', 'Dodged', '4'} } })", Toml("um", 9));
+            var host = Load();
+            var w = Window(host, "um", "w");
+            Assert.That(w, Is.Not.Null);
+            var layer = new UnityEngine.UIElements.VisualElement();
+            var views = new ModWindows(host);
+            views.AttachForTest(layer);
+            var snap = new FFXU.Api.Snapshot();
+            snap.World.Map = 62;
+            snap.World.Level = "/map/besaid";
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+            var root = views.RootOfForTest(w);
+            Assert.That(root, Is.Not.Null);
+            views.PlaceUnderMinimapForTest(w, 100f, 40f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the room's minimap place");
+
+            // the arena is loaded before the battle starts (the level name says so, the snapshot does not yet)
+            snap.World.Level = "/btlmap/besaid_btl";
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.2, paused: false);
+            // and the battle runs (the snapshot says so)
+            snap.World.Battle = true;
+            views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now: 1.3, paused: false);
+
+            // victory: back in the room the battle was fought in
+            snap.World.Battle = false;
+            snap.World.Level = "/map/besaid";
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.4, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the same room keeps it through a battle");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f));
+
+            // a battle that ends in another room: the new room's top left, until its minimap speaks
+            snap.World.Level = "/btlmap/other_btl";
+            snap.World.Battle = true;
+            views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now: 1.5, paused: false);
+            snap.World.Battle = false;
+            snap.World.Map = 83;
+            snap.World.Level = "/map/other";
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.6, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "another room after the battle");
+        }
+
         /// <summary>Lane B526: an <c>under_minimap</c> window keeps the last minimap place when the minimap is briefly
         /// gone (a lightning strike takes control), instead of jumping to the top-left corner.</summary>
         [Test]
@@ -1613,8 +1706,8 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(50),
-                "50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473); 40 is mod-authors (B487); 39 is save-editor-2 (B484); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(51),
+                "51 B524 (auto-run-until); 50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473); 40 is mod-authors (B487); 39 is save-editor-2 (B484); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
                 " 34 room-flags (B445); 33 auto-sale-marks (B449); 32 capture-float (B412);" +
                 " 31 smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
         }
