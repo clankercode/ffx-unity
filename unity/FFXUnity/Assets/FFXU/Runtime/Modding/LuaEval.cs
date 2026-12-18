@@ -30,6 +30,14 @@ namespace FFXU.Modding
         public readonly List<string> Log = new List<string>();
         public int Frames;
         public double Ms;
+        /// <summary>
+        /// Lane B545: how far past its budget, in milliseconds, a slice ran before the budget check stopped it: 0 when
+        /// no slice was stopped. The reply's <c>over_ms</c>. (<see cref="Ms"/> is the whole call: the sandbox built
+        /// around the script and dropped again are outside the budget.)
+        /// </summary>
+        public double OverMs;
+        /// <summary>Lane B545: the wall time of the script's own slices (waits between them not counted), for the tests.</summary>
+        public double SliceMs;
     }
 
     /// <summary>
@@ -135,16 +143,20 @@ namespace FFXU.Modding
         }
 
         /// <summary>The reply object <c>tools/lua.sh</c> prints for a finished call.</summary>
-        public static string WrapValue(string valueJson, IReadOnlyList<string> log, int frames, double ms) =>
+        public static string WrapValue(string valueJson, IReadOnlyList<string> log, int frames, double ms, double overMs = 0) =>
             "{\"ok\":true,\"value\":" + valueJson + ",\"log\":" + ArrayJson(log) +
             ",\"frames\":" + frames.ToString(CultureInfo.InvariantCulture) +
-            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + "}";
+            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + OverJson(overMs) + "}";
 
-        public static string WrapError(string error, string traceback, IReadOnlyList<string> log, int frames, double ms) =>
+        public static string WrapError(string error, string traceback, IReadOnlyList<string> log, int frames, double ms, double overMs = 0) =>
             "{\"ok\":false,\"error\":" + StringJson(error ?? "") + ",\"traceback\":" + StringJson(traceback ?? "") +
             ",\"log\":" + ArrayJson(log) +
             ",\"frames\":" + frames.ToString(CultureInfo.InvariantCulture) +
-            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + "}";
+            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + OverJson(overMs) + "}";
+
+        /// <summary>Lane B545: <c>over_ms</c>, how far past its budget a slice ran before the budget check stopped it.</summary>
+        private static string OverJson(double overMs) =>
+            ",\"over_ms\":" + (overMs > 0 ? overMs : 0).ToString("0.###", CultureInfo.InvariantCulture);
 
         private static string ArrayJson(IReadOnlyList<string> lines)
         {

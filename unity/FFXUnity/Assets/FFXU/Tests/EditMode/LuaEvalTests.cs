@@ -482,9 +482,11 @@ namespace FFXU.Tests
             var syntax = session.Run("return 1 +", 200, 1000);
             Assert.That(syntax.Ok, Is.False);
             StringAssert.Contains("eval", syntax.Error);
-            string json = EvalJson.WrapError(boom.Error, boom.Traceback, boom.Log, boom.Frames, boom.Ms);
+            string json = EvalJson.WrapError(boom.Error, boom.Traceback, boom.Log, boom.Frames, boom.Ms, boom.OverMs);
             StringAssert.StartsWith("{\"ok\":false,\"error\":", json);
             StringAssert.Contains("\"traceback\":", json);
+            StringAssert.Contains("\"ms\":", json);
+            StringAssert.Contains("\"over_ms\":0}", json, "lane B545: how far past its budget a slice ran (here: no slice was stopped)");
 
             // The traceback is the Lua call stack the error was raised on (as debug.traceback prints it),
             // not the message twice: one line a frame, innermost first, the chunk included. A frame's line is
@@ -655,6 +657,74 @@ namespace FFXU.Tests
             var again = many.Run("return 'again'", 2000, 5000, sessionName: "s0");
             Assert.That(again.Ok, Is.True, again.Error);
         }
+
+        // ---- lane B545: the budget's stop, the instruction limit, the session copy's byte cap -------------------------------
+
+        [Test]
+        public void TheBudgetStopsWithinFiveMsOfItsLimit()
+        {
+            // Whatever the script does (plain Lua, allocation, a host call each turn), the budget check must stop it
+            // within 5 ms of its limit (EvalResult.OverMs, the reply's over_ms). Best of three a script and a
+            // budget: a loaded box can hold any one run's clock. A host call gets no host credit in eval.
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => new byte[64]));
+            string[] loops =
+            {
+                "while true do end",
+                "local t = {}\nwhile true do t[#t + 1] = 1 end",
+                "local t = {}\nwhile true do t[#t + 1] = {} end",
+                "while true do ffxu.dev.dump(0x1000, 64) end",
+                "while true do local _ = ffxu.state.map end",
+            };
+            foreach (string loop in loops)
+            foreach (int budget in new[] { 20, 50 })
+            {
+                double best = double.MaxValue;
+                for (int run = 0; run < 3; run++)
+                {
+                    var r = session.Run(loop, budget, 5000);
+                    Assert.That(r.Ok, Is.False, "the loop is stopped\n" + loop);
+                    StringAssert.Contains("ran longer than its", r.Error, "stopped for its time, not for its limit\n" + loop);
+                    Assert.That(r.Frames, Is.EqualTo(1), "stopped in the first slice");
+                    Assert.That(r.SliceMs, Is.GreaterThanOrEqualTo(budget), "the slice ran its budget's time\n" + loop);
+                    Assert.That(r.Ms, Is.GreaterThanOrEqualTo(r.SliceMs), "the call's time holds the slices'");
+                    Assert.That(r.OverMs, Is.GreaterThanOrEqualTo(0));
+                    if (r.OverMs < best) best = r.OverMs;
+                }
+                Assert.That(best, Is.LessThanOrEqualTo(5), "the stop came within 5 ms of the limit\n" + loop + " @" + budget + " ms");
+            }
+        }
+
+        [Test]
+        public void AnInstructionLimitStopSaysWhichLimitStoppedIt()
+        {
+            // Lane B545: an eval budget could run out of its instruction limit first (a tight loop reaches a mod's
+            // limit in about 0.7 s) and then said it had run out of time. The stop names its limit now.
+            var budget = new ModBudget();
+            var script = new Script();
+            script.AttachDebugger(budget);
+            budget.Begin(60_000, 2_000);
+            var byLimit = Assert.Throws<ScriptRuntimeException>(() => script.DoString("while true do end"));
+            Assert.That(byLimit, Is.Not.Null);
+            StringAssert.Contains("2,000-instruction limit", byLimit.Message);
+            StringAssert.Contains("60000 ms budget", byLimit.Message);
+            Assert.That(budget.Tripped && budget.TrippedByLimit, Is.True);
+            Assert.That(budget.OverrunMs, Is.EqualTo(0), "no time was over: the limit stopped it");
+            Assert.That(budget.Stop().Message, Is.EqualTo(byLimit.Message), "the same stop again");
+
+            budget.Begin(0, ModHost.EvalMostInstructions);
+            Assert.That(budget.Tripped || budget.TrippedByLimit, Is.False, "a new call starts clean");
+            var byTime = Assert.Throws<ScriptRuntimeException>(() => script.DoString("local n = 0\nwhile true do n = n + 1 end"));
+            Assert.That(byTime, Is.Not.Null);
+            StringAssert.Contains("ran longer than its 0 ms budget", byTime.Message);
+            Assert.That(budget.Tripped, Is.True);
+            Assert.That(budget.TrippedByLimit, Is.False);
+            Assert.That(budget.OverrunMs, Is.GreaterThan(0), "the lateness is measured");
+            budget.End();
+
+            // Eval's limit is a mod's, higher: its budgets run to 2000 ms (ModHost.EvalMaxBudgetMs).
+            Assert.That(ModHost.EvalMostInstructions, Is.GreaterThan(ModBudget.MostInstructions));
+        }
+
     }
 
     /// <summary>Minimal IModServices stub: records log lines, refuses nothing.</summary>

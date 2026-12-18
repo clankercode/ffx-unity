@@ -17,6 +17,12 @@ namespace FFXU.Modding
     {
         /// <summary>Budgets for eval: a slice may hold a frame this long; a multi-frame call lasts at most this long.</summary>
         public const double EvalDefaultBudgetMs = 200, EvalMaxBudgetMs = 2000;
+        /// <summary>
+        /// Lane B545: the instruction limit of an eval call, in case its clock does not move. A mod's
+        /// (<see cref="ModBudget.MostInstructions"/>) is what a tight Lua loop runs in about 0.7 s, under an eval call's
+        /// biggest budget (2000 ms), so without this a long eval budget was cut early by the limit, with the time's message.
+        /// </summary>
+        public const long EvalMostInstructions = 8 * ModBudget.MostInstructions;
         public const double EvalDefaultTimeoutMs = 10000, EvalMaxTimeoutMs = 120000;
 
         internal const string EvalModId = "lua-eval";
@@ -30,6 +36,10 @@ namespace FFXU.Modding
         }
 
         /// <summary>
+        /// <summary>The stop of a budget that tripped in a call that returned anyway: the budget's own, raised again.</summary>
+        internal static ScriptRuntimeException BudgetStop(Mod m) => m.Budget.Stop();
+
+        /// <summary>
         /// Resumes <paramref name="co"/> once under a fresh slice budget. Returns the last
         /// resume's value, or null when the call waits (then <paramref name="wait"/> says for
         /// what). Throws ScriptRuntimeException on a Lua error; the budget sets
@@ -38,14 +48,14 @@ namespace FFXU.Modding
         internal DynValue EvalResume(Mod m, DynValue co, double budgetMs, ref bool budgetTripped, ref EvalWait wait)
         {
             budgetTripped = false;
-            m.Budget.Begin(budgetMs);
+            m.Budget.Begin(budgetMs, EvalMostInstructions);
             try
             {
                 var ret = co.Coroutine.Resume();
                 if (m.Budget.Tripped)
                 {
                     budgetTripped = true;
-                    throw new ScriptRuntimeException("eval: over its " + budgetMs.ToString("0.#") + " ms budget");
+                    throw BudgetStop(m); // lane B545: the budget's own stop (its time or its limit), not a second message
                 }
                 // A yield comes back as a tuple of the yielded values, or (from a CLR
                 // callback) as the YieldRequest itself; only the coroutine's state
@@ -90,11 +100,15 @@ namespace FFXU.Modding
         /// </summary>
         internal bool EvalCondition(Mod m, DynValue fn, double budgetMs, ref string error)
         {
-            m.Budget.Begin(budgetMs);
+            m.Budget.Begin(budgetMs, EvalMostInstructions);
             try
             {
                 var r = m.Script.Call(fn);
-                if (m.Budget.Tripped) { error = "its last run went over the budget"; return false; }
+                if (m.Budget.Tripped)
+                {
+                    error = m.Budget.TrippedByLimit ? "its last run went past the instruction limit" : "its last run went over the budget";
+                    return false;
+                }
                 error = null;
                 if (r.Type == DataType.Boolean) return r.Boolean;
                 return r.Type != DataType.Nil;
@@ -126,6 +140,9 @@ namespace FFXU.Modding
                 Settings = new Dictionary<string, object>(StringComparer.Ordinal),
             };
             Sandbox(m, new Dictionary<string, object>(StringComparer.Ordinal));
+            // Lane B545: no host credit in eval. A mod's call gets FFXU's own work inside it back (lane B396); a script
+            // that loops on a host call here asks for that work itself, and used to run up to 50 ms past its budget.
+            m.Budget.HostCreditLimitMs = 0;
 
             // print and ffxu.log belong to the reply, not the Mods log: replace Sandbox's
             // ModLog callbacks (they share ModHost.Join for the same formatting/round-trip).
@@ -308,9 +325,11 @@ namespace FFXU.Modding
                 int n = a[1].Type == DataType.Number ? (int)a[1].Number : 64;
                 return DynValue.NewString(EvalMemory.Dump(Addr(a, 0), mem.ReadBytes(Addr(a, 0), Math.Min(n, 256))));
             }, "dump"));
-            // A write goes to the game thread's next frame boundary. With a native memory the
-            // call yields until the outcome is back (a later slice logs it, or ends the call
-            // with the refusal); with a synchronous memory it is over when the call returns.
+            // A write goes to the game thread's frame boundary: while the game is paused, onto the
+            // frame where it parks (no update runs for it, lane B545); otherwise the next update
+            // runs it. With a native memory the call yields until the outcome is back (a later slice
+            // logs it, or ends the call with the refusal); with a synchronous memory it is over
+            // when the call returns.
             DynValue Write(string name, Action<ScriptExecutionContext, CallbackArguments> raw)
             {
                 return DynValue.NewCallback((c, a) =>
@@ -473,7 +492,11 @@ namespace FFXU.Modding
                     }
                     else if (call.Wait.Condition != null)
                     {
-                        if (!_host.EvalCondition(call.Mod, call.Wait.Condition, call.Budget, ref call.LastConditionError))
+                        bool met;
+                        var conditionClock = Stopwatch.StartNew();
+                        try { met = _host.EvalCondition(call.Mod, call.Wait.Condition, call.Budget, ref call.LastConditionError); }
+                        finally { Timed(call, conditionClock); }
+                        if (!met)
                         {
                             NotYet(call, "in ffxu.dev.wait_until" + (call.LastConditionError == null ? "" : " (its last error: " + call.LastConditionError + ")"));
                             return;
@@ -489,9 +512,14 @@ namespace FFXU.Modding
                 }
                 bool tripped = false;
                 DynValue ret;
+                var clock = Stopwatch.StartNew();
                 _memory.AtBoundary = true;
                 try { ret = _host.EvalResume(call.Mod, call.Co, call.Budget, ref tripped, ref call.Wait); }
-                finally { _memory.AtBoundary = false; }
+                finally
+                {
+                    _memory.AtBoundary = false;
+                    Timed(call, clock); // after a stop too: the slice that was stopped is the one to account
+                }
                 if (ret != null)
                 {
                     // A chunk that returns nothing answers null: MoonSharp's void (and an empty
@@ -514,6 +542,15 @@ namespace FFXU.Modding
             }
             catch (InterpreterException e) { Fail(call, Message(e), Trace(call.Mod?.Script, e)); }
             catch (Exception e) { Fail(call, e.GetType().Name + ": " + e.Message, e.ToString()); }
+        }
+
+        /// <summary>Lane B545: accounts a slice as it ended: its wall time, and how far past its budget the budget check
+        /// stopped it (0 when it did not).</summary>
+        private static void Timed(EvalCall call, Stopwatch clock)
+        {
+            call.Result.SliceMs += clock.Elapsed.TotalMilliseconds;
+            double over = call.Mod.Budget.OverrunMs;
+            if (over > call.Result.OverMs) call.Result.OverMs = over;
         }
 
         /// <summary>Still waiting after this slice: the wall-clock timeout is the only way out of an endless wait.</summary>
