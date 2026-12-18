@@ -299,6 +299,7 @@ namespace FFXU.Runtime.Looks.Foliage
             host.HoldPause(this, true);
             GameStateView.Frozen = true;
             for (int i = 0; i < 4; i++) yield return null;
+            LogCamera(host, name);
             foliage.Apply(false, false, false);
             yield return null;
             Texture2D? classic = null, look = null, beforeR12 = null, pathOnly = null;
@@ -350,6 +351,26 @@ namespace FFXU.Runtime.Looks.Foliage
             host.HoldPause(this, false);
             if (turn != null && modes != null) modes.Ask(Cameras.CameraMode.Game);
             for (int i = 0; i < 10; i++) yield return null;
+        }
+
+        /// <summary>
+        /// Lane B550: the camera the pictures are taken from, in the report and the log, so a custom view
+        /// (<c>--foliage-cam</c>) can match the game's shot: the drawn camera in scene space (its eye, a point 100 units
+        /// ahead, its vertical field of view; the form <c>--foliage-cam</c> takes) and the game's camera channel in field space.
+        /// </summary>
+        private void LogCamera(GameHost host, string name)
+        {
+            var drawn = StateView3D.ClassicCamera;
+            if (drawn == null) return;
+            var t = drawn.transform;
+            var at = t.position + t.forward * 100f;
+            string line = FormattableString.Invariant(
+                $"  {name}: camera {t.position.x:F1},{t.position.y:F1},{t.position.z:F1},{at.x:F1},{at.y:F1},{at.z:F1},{drawn.fieldOfView:F1}");
+            if (host.View.Current?.Camera is { } cam)
+                line += FormattableString.Invariant(
+                    $" (game channel eye {cam.Eye.x:F1},{cam.Eye.y:F1},{cam.Eye.z:F1} target {cam.Target.x:F1},{cam.Target.y:F1},{cam.Target.z:F1} fov {cam.FovY * Mathf.Rad2Deg:F1})");
+            _report.AppendLine(line);
+            Debug.Log("ffx foliage check:" + line);
         }
 
         private static long DiffPixels(Texture2D? first, Texture2D? second)
