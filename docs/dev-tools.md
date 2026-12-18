@@ -1681,6 +1681,9 @@ Lane B404: in a room with a region set (Macalania's crystal pieces), `--foliage-
 the set is off in every phase before it, so `+crystal` minus `+detail` is the set's own cost. `--flora-crystal=off`
 (the set off), `--flora-set=default` (the general flora in a region that has its own set) and `--flora-set-log` (one
 `ffx flora set:` line per material: kind, facts, pieces) are in `Runtime/Look/Foliage/README.md`.
+Lane B550: in a room with hero pieces (`Resources/Heroes/placements.txt`), `--foliage-cost` adds a last `+heroes` phase:
+the pieces are off in every phase before it, so `+heroes` minus the phase before is their own cost.
+`--heroes=off|a,b` and `--hero-dir=DIR` are in `Runtime/Look/Foliage/README.md`.
 The cover is the game's room fade (screen filter slot 4); a room the game entered under it keeps the black until FFXU
 shows the room and its foliage is ready. `--foliage-distance-ab=S` compares the 1x and 2x fade distances in each room:
 `dist-1x`/`dist-2x` pictures (also per `--foliage-cam` view) and S s of each, two rounds, with main-thread work,
