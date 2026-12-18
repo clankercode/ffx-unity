@@ -94,30 +94,37 @@ namespace FFXU.Tests
                 var text = toast.TextElement;
                 toast.Show(line, rowTaken: false, now: 100.0);
                 panel.Layout();
+                float screen = panel.Root.layout.width;
+                Rect box = toast.Box.worldBound, words = text.worldBound;
+
+                // the same words given all the room they ask for, in the look toast's style: how tall one row is and
+                // how wide they are before any of them wraps
+                var room = new VisualElement();
+                room.style.position = Position.Absolute;
+                room.style.width = 4000f;
+                room.style.height = 200f;
+                panel.Root.Add(room);
+                var probe = Ui.Label(room, "look-toast-text");
+                probe.style.alignSelf = Align.FlexStart;
+                probe.text = line;
+                panel.Layout();
+                float oneRow = probe.layout.height, onOneRow = probe.layout.width;
+                Assert.That(oneRow, Is.GreaterThan(0f), "a row of it is laid out");
+                Assert.That(onOneRow, Is.GreaterThan(0.9f * screen), "the sentence is longer than the box may be wide");
+                int rows = (int)Math.Ceiling(onOneRow / text.layout.width);
+                Assert.That(rows, Is.GreaterThanOrEqualTo(2), "so it takes more than one row");
+                Assert.That(text.layout.height, Is.GreaterThanOrEqualTo(rows * oneRow - 1f),
+                    "a row for every line of it: none is cut away");
+
                 var style = text.resolvedStyle;
                 Assert.That(style.whiteSpace, Is.EqualTo(WhiteSpace.Normal), "the stop's sentence wraps");
                 Assert.That(style.textOverflow, Is.Not.EqualTo(TextOverflow.Ellipsis), "never cut with an ellipsis");
                 Assert.That(style.overflow, Is.Not.EqualTo(Overflow.Hidden), "and nothing of it hidden");
-                float screen = panel.Root.layout.width;
-                Rect box = toast.Box.worldBound, words = text.worldBound;
                 Assert.That(box.width, Is.GreaterThan(0f), "the box is laid out");
                 Assert.That(box.width, Is.LessThanOrEqualTo(0.9f * screen + 1f), "the box keeps within 90% of the screen");
                 Assert.That(words.xMin, Is.GreaterThanOrEqualTo(box.xMin - 0.5f), "the first row starts in the box");
                 Assert.That(words.xMax, Is.LessThanOrEqualTo(box.xMax + 0.5f), "no row runs past the box");
                 Assert.That(words.yMax, Is.LessThanOrEqualTo(box.yMax + 0.5f), "the last row ends in the box");
-
-                // the same words on one row, in the look toast's style: wider than the box may be, so they need rows
-                var probe = Ui.Label(panel.Root, "look-toast-text");
-                probe.style.position = Position.Absolute;
-                probe.style.width = 4000;
-                probe.text = line;
-                panel.Layout();
-                float oneRow = probe.layout.height, unwrapped = probe.layout.width;
-                Assert.That(unwrapped, Is.GreaterThan(0.9f * screen), "the sentence is longer than the box may be wide");
-                int rows = (int)Math.Ceiling(unwrapped / text.layout.width);
-                Assert.That(rows, Is.GreaterThanOrEqualTo(2), "so it takes more than one row");
-                Assert.That(text.layout.height, Is.GreaterThanOrEqualTo(rows * oneRow - 1f),
-                    "a row for every line of it: none is cut away");
             }
         }
     }
