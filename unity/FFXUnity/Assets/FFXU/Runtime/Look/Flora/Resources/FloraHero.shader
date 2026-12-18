@@ -2,11 +2,13 @@
 // growth round a root), drawn in the FloraCrystal family. The piece wears one of the room's own textures (the draw's _Tex,
 // the source material's colour, UV scroll and emissiveness), mapped in world space over three axes so a mesh of our own
 // takes the room's grain at the room's scale, lit by the light the room bakes into that material's own surfaces.
-// Ice takes the B548 crystals' palette: the thick core the texture's hue made deeper and more saturated, rising to the
-// texture's brightest colour where the ice thins. Over that, in the seen colour (as the lake adds its sky), the room's sky
-// light: a bright rim where the eye grazes a thin edge, light through the thin ice (most when looking toward the room's
-// light), a gloss on the lit side, and a pale tip. Each pulls toward the sky's colour and never past it; all fade with the
-// room's fog and follow the light where the piece hangs. Pass the room's light and colours only: no fixed tint.
+// Ice takes the B548 crystals' rule for its colour, but from the room's sky (as the B548 lake's ice takes it), since the
+// room's rock is far darker than ice: the thick core the sky's hue made deeper and more saturated, rising to the sky's own
+// colour where the ice thins, with the room's texture as grain and the room's light as its level (_Ice 0: the room's own
+// lit material instead). Over that, in the seen colour, the room's sky light: a bright rim where the eye grazes a thin
+// edge, light through the thin ice (most when looking toward the room's light), a gloss and a broad lift on the lit side,
+// and a pale tip. Each pulls toward the sky's colour and never past it; all fade with the room's fog and follow the light
+// where the piece hangs. Pass the room's light and colours only: no fixed tint.
 // One non-instanced draw per piece; the vertex shader places it by _HeroToWorld (the draw itself uses an identity matrix).
 Shader "Hidden/FFXU/Look/FloraHero"
 {
@@ -25,6 +27,7 @@ Shader "Hidden/FFXU/Look/FloraHero"
         _Glint("Light through the ice and gloss", Float) = 1
         _Pale("Pale tips", Float) = 1
         _Core("Deep core", Float) = 1
+        _Ice("Ice colour share", Float) = 1
         _FogEffect("Fog", Float) = 1
     }
     HLSLINCLUDE
@@ -33,7 +36,7 @@ Shader "Hidden/FFXU/Look/FloraHero"
 
     float4x4 _HeroToWorld;
     float4 _SkinMean, _SkinGlow, _SkinLight;
-    float _Textured, _TexScale, _Tint, _Rim, _Glint, _Pale, _Core;
+    float _Textured, _TexScale, _Tint, _Rim, _Glint, _Pale, _Core, _Ice;
 
     struct HeroAttributes { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR; };
     struct HeroVaryings
@@ -89,37 +92,50 @@ Shader "Hidden/FFXU/Look/FloraHero"
         float3 lumW = float3(.299, .587, .114);
         float thin = i.colour.r, open = i.colour.g;
 
-        // the body, as the B548 crystals colour theirs: the texture's hue made deeper and more saturated in the thick
-        // core, rising to the texture's brightest colour where the ice thins (_Core 0: no deeper core)
-        float3 hue = texel * _MaterialColour.rgb * (1 + _Emissiveness.rgb);
-        float3 glowHue = max(lerp(dot(_SkinGlow.rgb, lumW).xxx, _SkinGlow.rgb, 1.6), 0);
-        float3 tipColour = lerp(hue, max(glowHue, hue), .6);
-        float3 deep = max(lerp(dot(hue, lumW).xxx, hue, 2.0), 0) * .5;
         float rise = smoothstep(.1, 1.0, thin);
-        float3 body = lerp(lerp(tipColour, deep, saturate(_Core)), tipColour, rise);
-        // lit by the room's light as the material's own surfaces take it, a little less where the piece closes in on
-        // itself, and only a soft turn to the room's light (the room bakes its light almost flat)
         float softFacing = saturate(dot(n, L) * .3 + .7);
-        float3 c = body * _SkinLight.rgb * _Tint * lerp(.8, 1.0, open) * softFacing;
-        c *= FfxuMapShadow(c, i.world, n);
-        c = Fog(c, depth);
-        c = saturate(Curve(c * _ffx_colour_scale));
+        float shadeK = lerp(.8, 1.0, open) * softFacing;
 
-        // the room's sky light on the ice, in the seen colour (as the B548 lake adds its sky): each term pulls the colour
-        // toward the sky's and never past it, fades with the room's fog, and follows the light where the piece hangs
-        float3 sky = lerp(float3(.82, .87, .98), saturate(Curve(_ffx_fog_colour * _ffx_colour_scale)), .3);
+        // the room's own lit material on the piece (its grain, its light), as the room's surfaces draw it
+        float3 room = texel * _MaterialColour.rgb * (1 + _Emissiveness.rgb) * _SkinLight.rgb * _Tint * shadeK;
+        room *= FfxuMapShadow(room, i.world, n);
+        float3 roomSeen = saturate(Curve(Fog(room, depth) * _ffx_colour_scale));
+
+        // the room's sky in the seen colour (as the B548 lake takes it), the fog over it, and the light where the piece
+        // hangs (each added light follows it, so a piece in a dark hollow glows as little as its rock)
+        float3 fogSeen = saturate(Curve(_ffx_fog_colour * _ffx_colour_scale));
+        float3 sky = lerp(float3(.82, .87, .98), fogSeen, .3);
         float fogT = saturate((depth - _ffx_fog.x) / max(_ffx_fog.y - _ffx_fog.x, .01));
-        float vis = 1 - min(pow(fogT, max(_ffx_fog.z, .001)), _ffx_fog.w) * _FogEffect;
+        float fogK = min(pow(fogT, max(_ffx_fog.z, .001)), _ffx_fog.w) * _FogEffect;
+        float vis = 1 - fogK;
         float here = saturate(dot(_SkinLight.rgb, lumW) * _Tint * 2.4) * saturate(_FoliageLight.w + .35);
+
+        // ice takes its colour from its depth, as the B548 crystals take theirs, but from the room's sky (the room's
+        // rock is far darker than ice): the thick core the sky's hue made deeper and more saturated, rising to the sky's
+        // own colour where the ice thins (_Core 0: no deeper core). The room's texture gives it grain (its brightness
+        // about the texture's mean) and the room's light its level.
+        float skyLum = dot(sky, lumW);
+        float3 deep = max(lerp(skyLum.xxx, sky, 2.0), 0) * .5;
+        float3 ice = lerp(lerp(sky * .78, deep, saturate(_Core)), sky * .9, rise);
+        float meanLum = max(dot(_SkinMean.rgb / max(_MaterialColour.rgb, .03), lumW), .03);
+        float grain = _Textured > .5 ? clamp(dot(texel, lumW) / meanLum, .7, 1.3) : 1;
+        ice *= lerp(1, grain, .45) * shadeK * lerp(.62, 1.0, here);
+        ice *= FfxuMapShadow((ice + .04) / 2.1, i.world, n);
+        ice = lerp(ice, fogSeen, fogK);
+        float3 c = lerp(roomSeen, saturate(ice), saturate(_Ice));
+
+        // the room's sky light on the ice: each term pulls the colour toward the sky's and never past it, fades with
+        // the room's fog, and follows the light where the piece hangs
         // |dot| of two unit vectors can round past 1, and pow of a negative is NaN (review B404)
         float edge = pow(saturate(1 - abs(dot(n, eye))), 2.4);   // the eye grazing a rod's or a sheet's thin edge
         float3 H = normalize(L - eye);
-        float gloss = pow(saturate(dot(n, H)), 36.0);              // the lit side's gloss
+        float gloss = pow(saturate(dot(n, H)), 36.0);              // the lit side's gloss: a streak down each rod
+        float lit = saturate(dot(n, L));                           // the lit side, broad
         float back = pow(saturate(dot(eye, L)), 2.0);              // looking toward the room's light, through the ice
         float rimK = edge * (.4 + .6 * thin) * open * _Rim;
         float throughK = thin * thin * (.3 + .7 * back) * _Glint;
-        float glossK = gloss * (.5 + .5 * thin) * _Glint;
-        float k = saturate((rimK * .6 + throughK * .35 + glossK * .9) * here * bright) * vis;
+        float glossK = (gloss * .9 + lit * lit * .22) * (.5 + .5 * thin) * _Glint;
+        float k = saturate((rimK * .6 + throughK * .35 + glossK) * here * bright) * vis;
         c += (sky - c) * k;
         // the thin tips pale toward the sky's colour
         c = lerp(c, sky, saturate(smoothstep(.72, 1.0, thin) * _Pale * .55 * here) * vis);

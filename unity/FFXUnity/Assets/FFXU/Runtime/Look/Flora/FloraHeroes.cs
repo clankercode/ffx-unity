@@ -51,6 +51,8 @@ namespace FFXU.Runtime.Looks.Flora
             public float Pale = 1f;
             /// <summary>How much deeper the thick core is than the thin ice (0 none, 1 as the B548 crystals).</summary>
             public float Core = 1f;
+            /// <summary>How much the piece takes the ice colour from the room's sky (1) rather than its lit texture (0).</summary>
+            public float Ice = 1f;
             /// <summary>Metres the piece keeps clear of the walked floor below head height; a piece closer is not drawn.</summary>
             public float Clear = 2f;
             public int Line;
@@ -60,7 +62,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         /// <summary>
         /// Reads a placements file. One piece a line:
-        /// <c>room name mesh x y z pitch yaw roll scale skin [texscale=M] [tint=F] [rim=F] [glint=F] [pale=F] [core=F] [clear=M]</c>
+        /// <c>room name mesh x y z pitch yaw roll scale skin [texscale=M] [tint=F] [rim=F] [glint=F] [pale=F] [core=F] [ice=F] [clear=M]</c>
         /// (room a map key such as <c>maca03</c>; position in Unity world units; skin ice, snow, crystal or wall).
         /// '#' starts a comment. Bad lines are reported in <paramref name="errors"/> and skipped.
         /// </summary>
@@ -101,6 +103,7 @@ namespace FFXU.Runtime.Looks.Flora
                         case "glint": p.Glint = Mathf.Clamp(v, 0f, 4f); break;
                         case "pale": p.Pale = Mathf.Clamp(v, 0f, 2f); break;
                         case "core": p.Core = Mathf.Clamp01(v); break;
+                        case "ice": p.Ice = Mathf.Clamp01(v); break;
                         case "clear": p.Clear = Mathf.Max(0f, v); break;
                         default: errors?.Add($"line {ln + 1}: unknown key '{f[i]}'"); ok = false; break;
                     }
@@ -517,6 +520,7 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int GlintId = Shader.PropertyToID("_Glint");
         private static readonly int PaleId = Shader.PropertyToID("_Pale");
         private static readonly int CoreId = Shader.PropertyToID("_Core");
+        private static readonly int IceId = Shader.PropertyToID("_Ice");
 
         private sealed class Draw
         {
@@ -594,6 +598,7 @@ namespace FFXU.Runtime.Looks.Flora
                 b.SetFloat(GlintId, piece.Placement.Glint);
                 b.SetFloat(PaleId, piece.Placement.Pale);
                 b.SetFloat(CoreId, piece.Placement.Core);
+                b.SetFloat(IceId, piece.Placement.Ice);
                 _draws.Add(d);
                 Triangles += piece.Mesh.TriangleCount;
                 if (names.Length > 0) names.Append(',');
