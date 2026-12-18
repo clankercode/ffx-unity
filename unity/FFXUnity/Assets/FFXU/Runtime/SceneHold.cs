@@ -27,8 +27,14 @@ namespace FFXU.Runtime
     /// </summary>
     internal static class SceneHold
     {
-        /// <summary>The save availability that says the game refuses its menu and saves here (<c>ffxu_save_availability</c>).</summary>
+        /// <summary>The save availability that says the game refuses its menu and saves here (<c>ffxu_save_availability</c>).
+        /// Lane B546 review: a cutscene now answers 7, which carries the same refusal (no free control, the menu still
+        /// enabled); a hidden walker with control on answers 2, as before.</summary>
         internal const int SaveBlocked = 2;
+
+        /// <summary>Lane B546: the save availability of a cutscene in a playable room (<c>ffxu_save_availability</c> 7):
+        /// the player has no control and the menu is enabled, so a held scene here is never the field.</summary>
+        internal const int SaveScene = 7;
 
         /// <summary>
         /// Updates the rule must hold before the scene counts as held (1 s at 30 updates a second): a room's first
@@ -54,7 +60,8 @@ namespace FFXU.Runtime
         /// <summary>The rule on one update's facts (see the class).</summary>
         internal static bool Rule(bool playerControl, bool battle, bool mapChange, bool gameMenu, int saveAvailability,
             bool leaderSeen) =>
-            playerControl && !battle && !mapChange && !gameMenu && saveAvailability == SaveBlocked && !leaderSeen;
+            playerControl && !battle && !mapChange && !gameMenu
+            && (saveAvailability == SaveBlocked || saveAvailability == SaveScene) && !leaderSeen;
 
         /// <summary>A game menu is open (the main menu, a save screen, the sphere grid): its cursor reads the directions.</summary>
         internal static bool GameMenu(Snapshot s) =>
@@ -192,7 +199,7 @@ namespace FFXU.Runtime
             }
             // once a room: why a room with control and no leader drawn is not held (the facts the rule reads)
             if (!_told && !_leaderSeen && w.PlayerControl && !w.Battle && !w.MapChange && s.Update - _roomFirst >= SettleUpdates
-                && (saveAvailability != SaveBlocked || GameMenu(s)))
+                && ((saveAvailability != SaveBlocked && saveAvailability != SaveScene) || GameMenu(s)))
             {
                 _told = true;
                 Debug.Log($"ffx scene hold: map {w.Map} ({w.Event}): control with no leader drawn, not held: save availability {saveAvailability}, game menu {GameMenu(s)}");

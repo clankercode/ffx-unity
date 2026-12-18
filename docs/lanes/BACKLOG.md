@@ -16,6 +16,43 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B555 cactuar-autosave: LANDED 891b202c9 (lane 215df8ae0)
+The autosave indicator shows an original chibi cactuar (drawn in code, Sprint look) in bika rooms and the chocobo
+everywhere else: same window, fade and 15 fps clock, sheet built once on a worker, no per-frame work, scales with the
+UI; the Look enum swaps the design in one line. Opus xhigh lane, Opus-medium review: land with follow-ups, 2 fixes
+(69f9ce0a2/5886c4ff0: the first desert show waited ~400 ms on the main thread for the pixel worker started at room
+entry; now it appears once ready, during the fade-in. ce4634228: a test measures the drawn limbs at 90 deg +-0.5 for all
+three looks, not just the pose numbers). EditMode 77/77; x-left Remastered devsave 82 PASS, cactuar at frame ~20 as in
+Classic. Batch 218. Owner check 499. Follow-ups: (a) share one CreateTexture with the chocobo painter (a copy today);
+(b) pin the art with a hash of the shipped sheet so a silent revert goes red; (c) optional: start the worker a room
+before the desert so it shows on the fade's first frames.
+
+## B551 hd-tidus-shirt-back: LANDED f544b97cf (lane d089bff91)
+Every non-limb bone with at least 24 body vertices now gets a box collider for the C# cloth fallback (principal-axis
+fit, 2nd-98th percentile; per surface each face moves in so no bind-pose free slot starts inside; a box shrunk below a
+fifth is dropped for that part). Census over 16 party models: 178 cloth-carrying bones, 146 capsule, 32 box, 0 without,
+2 parts dropped (c005 m0p4 bone 35, c008 m0p9 bone 70, both modelled inside the bone's volume). The owner's clipping
+did not reproduce on ffxu-dev in the rooms a developer save reaches (bsil00, kino07); landed for the guarantee.
+MiniMax-M4 lane, muse-ember review: land with follow-ups, no fixes (Jacobi fit fuzzed 300 clouds, shrink fuzzed 10,000
+cases order-independent). EditMode 447/417/0/30; the 5 census-gated failures are identical on ffxu-dev. Batch 217.
+Owner check 498. Follow-ups: (a) x2 hood crease in the C# cloth (both modes): up to 8 substeps at x2 re-derive
+V=(P-X)/h after the push; try a substep cap by game dt, keeping the pre-collide velocity, or hood compress stiffness,
+with a red sheet-against-box test at dt=2/60; (b) PartyPickerStage keeps capsules only (deliberate; add boxes if menu
+figures get surface fallback); (c) HdSleeves accuracy self-test fails by ~0.01 at x1/x2/x4 on ffxu-dev too; (d) bjyt12
+never run live (no developer save reaches it); (e) the 5 census failures: missing x2_c001.glb, rig-map format 2 vs 3,
+three garment-hang checks against a stale cache.
+
+## B546 save-in-cutscene: LANDED 306820e7b (lane 07c10fa18)
+An Anywhere save made during an in-engine cutscene (save code 7) loads back to the same room, story and party at the
+room's entrance, where the scene replays once; F6, F12 Save now, Esc › Saves, the Quit page and mods' quick save all
+say so. glm54 lane, muse-ember review: land with follow-ups, 5 fixes (1dbceeead confirm dialog sizes to its note up
+to 380 px for every caller; 392926286 mods' quick save passes the movie test; 3b1fdbddd unknown codes answer "Not
+right now"; ce8e303c3 SceneHold holds code 7; e50bbc161 native rule tests for menus, airship, battle). Native
+1145/0/4, EditMode 168/168, x-left devsaves 6 and 22 PASS (3 ways each, scene replays, 0 s black). Batch 216.
+Owner check 497. Follow-ups: (a) F12 Save now asks the native pack directly with no C# SaveReason check: route it
+through the shared answer or reword docs/dev-tools.md's "same rule"; (b) the sphere return point, movies, blitzball
+and name entry are rule-tested only, never live; (c) a third live room (devsave 71 has no cutscene).
+
 ## B541 walk-model-save-sphere: LANDED e61090e8a (lane b7021e24e, hand merge)
 The walking model stays the walker through every event that takes control and is not a real scene (talks, chests, save
 spheres, shops, signposts, battles won) and hands back in real story scenes: the leader is found by its last slot when
