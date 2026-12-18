@@ -64,7 +64,7 @@ namespace FFXU.Modding
             { 3, (19, "Left in Besaid Ruins 1", null) },
             { 4, (20, "Left in Besaid Ruins 2", null) },
             { 5, (22, "Left in Besaid Falls", null) },
-            { 6, (3, "Left in Kilika Port", "· Sphere 6") },
+            { 6, (3, "Left in Kilika Port", "· Sphere 6 (Jecht Sphere)") },
             { 7, (4, "Left in Luca", null) },
             { 8, (5, "Left in Mi'ihen Highroad", null) },
             { 9, (23, "Left in Mi'ihen Ruins", null) },

@@ -552,6 +552,17 @@ function app:release_turn(turn_seq, actor, sliced)
   local bturn = self.battle_turn + 1
   local aturn = (self.actor_turns[actor] or 0) + 1
   self.chest_memo = self.chest_memo or {}
+  -- Post-land fix (B523): the decide's gathering (enemy/command facts, the chest scan and the auto-revive
+  -- routine) runs before its first slice yields, so on a 120-rule profile with a big battle it shared one
+  -- resume with that slice and reached 20,501 steps -- past the host's free-work floor, where a loaded
+  -- machine stops the mod for its 4 ms budget. The walk's own slices were already 3,496 steps; the gathered
+  -- facts are the turn's setup, not the walk, so they get a resume of their own: yield here, before them.
+  -- The gathering measured about 17,000 steps by itself, so decide also slices it at <pause> checkpoints
+  -- between its scans (see decide_inner); no resume carries gathering and walk together.
+  -- Nothing is re-read after the yield: <ab> and the arguments below are locals, and self.rules is whatever
+  -- profile is in use when the walk resumes -- an edit in between bumps rules_version and is picked up by
+  -- that walk whole, as an edit before meant.
+  if sliced and not pause() then return done() end
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
     preview_memo(), sliced and pause or nil, { auto_revive = self.auto_revive })
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's

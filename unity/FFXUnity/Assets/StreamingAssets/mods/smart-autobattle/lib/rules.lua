@@ -185,10 +185,10 @@ function M.find_command(commands, want, by_name, by_id)
   if not commands or not want then return nil end
   local num = tonumber(want)
   if num and by_id then return by_id[num] end
-  if by_name then
-    local c = by_name[lower(tostring(want))]
-    if c then return c end
-  end
+  -- The maps hold usable commands only, exactly what the scan below matches, so a miss in a supplied map
+  -- is definitive: return it instead of rescanning the whole catalog (lower-casing every name) for a
+  -- command that is not there. With no maps at all (callers outside a decide) the scan is unchanged.
+  if by_name then return by_name[lower(tostring(want))] end
   local want_l = lower(tostring(want))
   for i = 1, #commands do
     local c = commands[i]
@@ -411,10 +411,33 @@ function M.chest_guard_scan(rules)
 end
 
 -- Whether a rule that is on protects a chest. With the index the rules it wrote down that may be are asked again,
--- and the rest in order, as before; the answer is the same (lane B544).
+-- and the rest in order, as before; the answer is the same (lane B544). Without one every rule is asked, in order.
 function M.chest_guard_enabled(rules)
-  if Index then return Index.chest_guard(M, rules) end
-  return M.chest_guard_scan(rules)
+  -- Post-land fix (B523): the answer depends only on this rules table's text. Cache it keyed by the table
+  -- itself plus a fingerprint of every rule's when, enabled and target -- the three fields the scan reads --
+  -- so an in-place editor edit (flip, retype, retarget) invalidates it, and a profile load (a new table)
+  -- misses by identity. The scan runs once per distinct profile text, then a decide asks in one table read:
+  -- a 120-rule profile no longer pays a full-profile string scan inside the first resume of each turn.
+  local key = M._guard_key
+  if key and key.rules == rules then
+    local stamp = #rules
+    if key.stamp == stamp then
+      local same = true
+      for i = 1, #rules do
+        if key.rows[i] ~= rules[i].when or key.flags[i] ~= rules[i].enabled or key.tgts[i] ~= rules[i].target then same = false break end
+      end
+      if same then return key.value end
+  local rows, flags, tgts = {}, {}, {}
+  for i = 1, #rules do
+    local r = rules[i]
+    rows[i] = r.when
+    flags[i] = r.enabled
+    tgts[i] = r.target
+  end
+  local value
+  if Index then value = Index.chest_guard(M, rules) else value = M.chest_guard_scan(rules) end
+  M._guard_key = { rules = rules, stamp = #rules, rows = rows, flags = flags, tgts = tgts, value = value }
+  return value
 end
 
 local function count_chest_state(enemies)
@@ -689,7 +712,13 @@ M.MAX_SKIPPED = 2
 -- rules whose `when`s read the host's tables under load came too close to twenty thousand steps in one resume
 -- for comfort, the host's free-work floor past which a busy machine can stop the mod for its budget. The walk is
 -- only ever cheaper for it, and a decided turn is still decided in a handful of resumes.
-M.DECIDE_A_SLICE = 3
+-- Post-land fix (B523): the worst turn's clock is all resumes, so the slice is now one rule. A 3-rule slice
+-- cost 3,496 MoonSharp steps but about 0.8 ms of wall under load (host table reads are native calls, not
+-- instructions), and a 120-rule non-matching walk is forty of them: 38 ms clean, over the 50 ms budget alone
+-- whenever the box was busy. One ruled slice keeps every resume a few hundred steps and brings the whole
+-- decision back under the clock; a deciding walk still ends on its first matching rule, so short profiles
+-- lose nothing but a resume or two.
+M.DECIDE_A_SLICE = 1
 
 function M.chest_wait_exhausted(memo, stealable_chest)
   if not memo or not stealable_chest then return false end
@@ -854,6 +883,12 @@ end
 local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause, opts)
   local actor = ab_state.actor
   local commands = ab_state.commands or {}
+  -- Post-land fix (B523): gathering this turn's facts reads the host's read-only tables field by field;
+  -- on a big battle (8 enemies, a 40-command catalog) it is most of a resume by itself (about 17,000
+  -- steps measured, before the walk's first slice of DECIDE_A_SLICE rules added its 3,496). Slice the
+  -- gathering at the same checkpoints as the walk: <pause> yields between the battler scan and the
+  -- command maps, so no one resume carries both halves. A pause that says stop ends the decide with nil,
+  -- as a walk slice does; nothing of the turn counts.
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
   -- Lane B544: the walk steps with the index (lib/ruleindex.lua): among the rules it has written down it looks
@@ -863,6 +898,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   local looked = 0 -- rules looked at so far: a slice (DECIDE_A_SLICE) is so many of them
   if Index then advance = Index.advancer(M, rules, actor) end
   local protect_chest = M.chest_guard_enabled(rules) and not M.chest_wait_exhausted(memo, stealable_chest)
+  if pause and not pause() then return nil end
 
   local cmd_by_name, cmd_by_id = M.command_maps(commands)
   -- The turn's enemy facts, gathered once (lane B523): whether a flyer/armored/stealable fiend is up, and each
@@ -888,6 +924,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     if b.statuses then statuses[b.index] = b end
   end
 
+  if pause and not pause() then return nil end
   local ctx = {
     actor = actor,
     actor_str = ab_state.actor_str or 30,
@@ -918,6 +955,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   -- ctx.knows is memo.knows itself when the memo carries one (preview_memo shares it): learning is a fact
   -- about the party, not a turn count, so it is kept either way. Only a memo with none gets the new table.
   if memo and memo.knows == nil then memo.knows = ctx.knows end
+  if pause and not pause() then return nil end
   Std.learn(ctx, actor, commands)
 
   -- The Auto-revive checkbox (lane B523): when on, the standard revive routine runs before the profile's
