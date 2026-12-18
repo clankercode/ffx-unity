@@ -2064,8 +2064,11 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
 (copied with `enabled = true`) on developer save 82 (the save B289's arena checks use; warps confirm through open arrival
 dialogs). `window`: turns *Arena window* on, warps to the Monster Arena (map 307), and checks the resizable window drawn,
-the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the Species and Creations tabs switching, and the
-first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
+the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the fold at a size the player left (lane B538:
+at 380x520 the title's click leaves the title bar alone, under a quarter of the open height with no card row; it stays
+so for half a second of frames; its setting off and on brings the bar back; the next click expands it to the size and
+place the player left; pictures `window-open/-collapsed/-reopened/-expanded`), the Species and Creations tabs switching,
+and the first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
 turns *Region counter* on and checks the chip against the state's own region truth at each room — at the start room, at
 Mi'ihen Highroad (map 120, drawn with the region's keeper name and its captured/total), and hidden again at the Monster
 Arena (map 307, outside the regions) (pictures `counter-start/-region/-arena`). `--arena-cost=S` (either mode, after the
