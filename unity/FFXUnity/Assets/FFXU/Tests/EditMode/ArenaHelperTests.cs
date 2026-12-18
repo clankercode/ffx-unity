@@ -691,17 +691,21 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        // Lane B537: a card's "N unknown" line makes its row taller, so the cards list's cap grows in proportion
-        // while any card carries that line (and is the old 90 when none does): the list shows as many region
-        // cards as before. Laid out for real, the cap holds two whole taller rows at the least.
+        // Lane B537: a card's "N unknown" line makes its row taller. While any card carries that line and nothing
+        // is unfolded under the list, the cards list's cap grows in proportion (the list shows as many region
+        // cards as it did without them); with a picked region's fiends under it the cap is the old 90, which
+        // leaves them the default-height window (lane B535), and so it is when no card carries the line.
         [Test]
         public void ArenaHelperTheCardsListGrowsItsCapWithTheUnknownLine()
         {
             _state = ArenaHelperState();
+            _state.ArenaRegionArea = 0; // a room outside the regions: no card is picked, nothing is unfolded
             var host = LoadArenaHelper(true);
             var mod = host.Find(ArenaHelper);
             host.Fire(ModEvent.ArenaRegionChanged);
-            var cards = ArenaWindow(mod, "arena").Items[1];
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win.Items.Count, Is.EqualTo(2), "the tabs and the cards, nothing unfolded");
+            var cards = win.Items[1];
             Assert.That(cards.Cards[4].Sub, Is.EqualTo("11 unknown"));
             float tall = 0f;
             using (var panel = new ToastPanel())
@@ -722,12 +726,22 @@ namespace FFXU.Tests
             Assert.That(cards.MaxHeight, Is.EqualTo(135), "the cap grows while a card carries an unknown line");
             Assert.That(cards.MaxHeight, Is.GreaterThanOrEqualTo(2 * tall), "two whole taller rows fit under the cap");
 
-            // every fiend met: no card carries the line, and the cap is the old one
+            // a picked region's fiends unfold under the list (card 2 is Kilika, two fiends): the old cap leaves
+            // them the window
+            host.ClickCard(win, 1, 2);
+            win = ArenaWindow(mod, "arena");
+            Assert.That(win.Items.Count, Is.EqualTo(5), "the picked region's heading and two fiends are under the list");
+            Assert.That(win.Items[1].MaxHeight, Is.EqualTo(90), "room for the opened fiends (lane B535)");
+
+            // every fiend met: no card carries the line; the list folded away, the cap is the old one
             for (int i = 0; i < _state.ArenaCaptures.Length; i++)
                 if (_state.ArenaCaptures[i] < 1) _state.ArenaCaptures[i] = 1;
             _state.ArenaVersion++;
             host.Fire(ModEvent.CapturesChanged);
-            cards = ArenaWindow(mod, "arena").Items[1];
+            host.ClickCard(win, 1, 2); // picking the same card again folds the list away
+            win = ArenaWindow(mod, "arena");
+            Assert.That(win.Items.Count, Is.EqualTo(2), "folded: the tabs and the cards");
+            cards = win.Items[1];
             foreach (var card in cards.Cards) Assert.That(card.Sub, Is.Empty, card.Title);
             Assert.That(cards.MaxHeight, Is.EqualTo(90), "no taller rows: the old cap");
             host.UnloadAll();
