@@ -1,7 +1,8 @@
 // FFXU (lane B463a, airship-world-map): the game's 26 airship destinations (METHOD.md step 3). Facts only, from the
 // NavMap script (hiku2100): the destination id the script keeps per list row (v18[], 1..26), each id's landing map
-// and region, and for the 9 discoverable ids the save bit that unlocks them (B355). No game text: names are read at
-// run time (the game's place dictionary, via NameForPlace) and the list's own row art is never copied.
+// and region, for the 9 discoverable ids the save bit that unlocks them (B355), and (lane B463b) where the list-route
+// arrow stands for each row. No game text: names are read at run time (the game's place dictionary, via NameForPlace)
+// and the list's own row art is never copied.
 #nullable enable
 
 namespace FFXU.Runtime.AirshipMap
@@ -39,6 +40,55 @@ namespace FFXU.Runtime.AirshipMap
             { 0, 49, 19, 98, 123, 171, 131, 235, 243, 263, 215, 129, 0, 223, 259, 313, 255, 258, 208, 21, 21, 92, 22, 58, 254, 137, 392 };
 
         public static int Map(int id) => (uint)id < (uint)MapOf.Length ? MapOf[id] : 0;
+
+        /// <summary>
+        /// Where the list-route arrow stands for each destination id on the game's world-map board: field x and z, two
+        /// per id (index <c>id * 2</c>). From worker 9 of <c>hiku2100</c> (labels l131..l166): per id
+        /// <c>MapPartSetFrame(9, n)</c>, then v43, v44, v45 = x, y, z. NaN: no point (0 unused, 12 not in the list).
+        /// </summary>
+        private static readonly float[] ArrowOf =
+        {
+            float.NaN, float.NaN,
+            14.314746f, -59.8434f, // 1
+            30.580002f, -74.61525f, // 2
+            33.67453f, -71.94566f, // 3
+            35.640106f, -65.451035f, // 4
+            36.88851f, -58.531464f, // 5
+            43.741558f, -58.10641f, // 6
+            46.58395f, -47.68097f, // 7
+            41.311264f, -43.869217f, // 8
+            45.986237f, -37.480904f, // 9
+            39.823647f, -33.655838f, // 10
+            16.532734f, -41.302902f, // 11
+            float.NaN, float.NaN, // 12: not in the list
+            35.400864f, -24.717535f, // 13
+            36.888336f, -15.858917f, // 14
+            41.164856f, -9.802664f, // 15
+            37.865562f, -23.142889f, // 16
+            72.03627f, -36.379234f, // 17
+            35.41427f, -32.7927f, // 18
+            29.735146f, -75.44226f, // 19
+            29.735146f, -75.44226f, // 20
+            37.884193f, -56.351776f, // 21
+            30.580002f, -74.61525f, // 22
+            35.086815f, -57.518692f, // 23
+            41.496635f, -58.68921f, // 24
+            14.204242f, -42.899776f, // 25
+            37.865562f, -23.142889f, // 26
+        };
+
+        /// <summary>The list-route arrow's world point (x, z on the board frame; y 0) for destination id 1..26, read from
+        /// hiku2100's worker 9 (model f176: per id <c>MapPartSetFrame(9, n)</c>, then v43/v45; labels l131..l166). Ids
+        /// with no point return false.</summary>
+        public static bool ArrowAnchor(int id, out UnityEngine.Vector2 xz)
+        {
+            xz = default;
+            if ((uint)id >= (uint)(ArrowOf.Length >> 1)) return false;
+            float x = ArrowOf[id * 2], z = ArrowOf[id * 2 + 1];
+            if (float.IsNaN(x) || float.IsNaN(z)) return false;
+            xz = new UnityEngine.Vector2(x, z);
+            return true;
+        }
 
         public static NavMapRegion RegionOf(int id)
         {

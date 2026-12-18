@@ -7,6 +7,8 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
   directional picking) and the style seam (`AirshipMapLook`, `IAirshipMapTerrain/Pins/Routes`).
 - `AirshipMapData.cs` — the game seam: places/names/mask at run time, Spira's shape sampled from the
   world-map meshes the game draws under map 382 (never stored), procedural fallback when the read fails.
+  Each place stands where the game puts its list-route arrow for the row (`PlaceAnchor`); only a bit
+  without one falls back to its Search trigger's centre or a stand-in.
 - `AirshipMapScene.cs` — the greybox stage (own layer 29, own URP base camera) and greybox geometry.
 - `AirshipMapView.cs` — the host view: screen-space labels, camera, pad/keys/mouse input.
 - `AirshipMapSelfTest.cs` — `--selftest-airship-map` (stills in `--airship-map-shots=DIR`;
@@ -20,8 +22,9 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
   clear, then the unlock), so developer save 108 also gives the some-found still;
   `--airship-map-clip=S` keeps S seconds of 60 fps frames in `<shots>/clip/` (the runtime's shared
   `FrameClip`; its `frames.csv` says whether to flip) while the active place steps each second).
-- `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, and the
-  discoverable bit of each (the two password rows share map 21 and have a bit each).
+- `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, the
+  discoverable bit of each (the two password rows share map 21 and have a bit each), and where the
+  list-route arrow stands for each row (`ArrowAnchor`, from the script's worker 9).
 - `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
   cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks). The game's Yes/No
   question reuses the list's cursor variables (row 0..1 of last row 1), and its read changes a few
@@ -40,6 +43,12 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
   With `--selftest-airship-map --airship-map-board --airship-map-lockstep --airship-map-warp=382`
   the self-test opens the game's list, picks each found place on the board and checks the game asks
   about that destination (each question answered No, so nothing travels).
+- `AirshipMapScreen.cs` — the board screen seam (lane B463b): `IAirshipMapScreen`, which
+  `AirshipMapView` is, and `AirshipMapScreens.Factory`, where the design lane gives another screen.
+  While the board's flow is not Off the host holds the game's own screen hidden through the core's
+  seams: the 2D overlay (`MapLayers.SetUiOverlayHidden`; in GameAsks all but layer 29) and the HELP
+  line (`MessageView.HideMessageWindow`, window 1). Both are owner-held: several owners, each releases
+  its own.
 - `AirshipMapArrowProbe.cs` — with `--airship-map-probe` on map 382 it logs the room's actors once
   and the game's red route arrow (`f176`) each time it settles, to measure where each list row points.
 

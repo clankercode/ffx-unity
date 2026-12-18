@@ -32,9 +32,9 @@ namespace FFXU.Runtime.UI
         internal MenuList Choices { get; private set; }
         internal MenuList TitleChoices => _titleRows;
         internal string Body { get; private set; } = "";
-        /// <summary>For the checks: the opacity window <paramref name="id"/> is drawn at (-1 when not shown).</summary>
+        /// <summary>For the checks: the opacity window <paramref name="id"/> is drawn at (-1 when not drawn).</summary>
         internal float OpacityForTest(int id) =>
-            _windows.TryGetValue(id, out var w) && w.Shown ? w.Panel.resolvedStyle.opacity : -1;
+            _windows.TryGetValue(id, out var w) && w.Draws ? w.Panel.resolvedStyle.opacity : -1;
         /// <summary>
         /// For the checks (lane B154): each shown bare window's text box in screen pixels (top-left origin).
         /// </summary>
@@ -219,6 +219,72 @@ namespace FFXU.Runtime.UI
             foreach (var w in _windows.Values)
                 if (w.Shown) w.PlaceAndSync();
         }
+
+        // lane B463b (airship-map-design): the owners holding game message windows hidden, each with its held windows
+        // as bits (window N: 1 << N). Static: a hold placed before its window is made holds it when it is.
+        private static readonly Dictionary<object, uint> HiddenWindowHolds = new();
+
+        /// <summary>
+        /// Lane B463b (airship-map-design): <paramref name="owner"/> holds game message window
+        /// <paramref name="window"/> (0..31, the <c>message-N</c> panel) hidden; <paramref name="hide"/> false releases
+        /// its hold. E.g. the Airship NavMap's HELP line under FFXU's own screen. The window is not drawn while any
+        /// owner holds it, its layout kept, so the game's showing it again is no relayout. The game's own show/hide
+        /// (the panel's <c>display</c>) stays as it is.
+        /// </summary>
+        internal static void HideMessageWindow(object owner, int window, bool hide)
+        {
+            if (owner == null || (uint)window >= 32u) return;
+            uint bit = 1u << window;
+            HiddenWindowHolds.TryGetValue(owner, out uint mask);
+            uint next = hide ? mask | bit : mask & ~bit;
+            if (next == mask) return;
+            if (next != 0) HiddenWindowHolds[owner] = next;
+            else HiddenWindowHolds.Remove(owner);
+            Ui.Instance?.Messages?.SyncWindowHold(window);
+        }
+
+        /// <summary>
+        /// Lane B463b: true while any owner holds game message window <paramref name="window"/> hidden
+        /// (<see cref="HideMessageWindow"/>).
+        /// </summary>
+        internal static bool WindowHiddenByOwner(int window)
+        {
+            if ((uint)window >= 32u) return false;
+            uint bit = 1u << window;
+            foreach (uint mask in HiddenWindowHolds.Values)
+                if ((mask & bit) != 0) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B463b: whether a game message window draws: the game has it shown and no owner holds it hidden.
+        /// </summary>
+        internal static bool ShouldDrawMessageWindow(bool shown, bool hiddenByOwner) => shown && !hiddenByOwner;
+
+        /// <summary>
+        /// Lane B463b: an owner's hold on one window's plate (<paramref name="panel"/>): hidden is not drawn, but
+        /// keeps its layout and its <c>display</c>, the game's own show/hide. Written only when it changes.
+        /// </summary>
+        internal static void ApplyOwnerHide(VisualElement panel, bool hiddenByOwner)
+        {
+            if (hiddenByOwner)
+            {
+                if (panel.style.visibility.value != Visibility.Hidden) panel.style.visibility = Visibility.Hidden;
+            }
+            else if (panel.style.visibility.value == Visibility.Hidden) panel.style.visibility = StyleKeyword.Null;
+        }
+
+        /// <summary>
+        /// Lane B463b: window <paramref name="window"/>'s plate takes the owners' hold as it stands, if the window is
+        /// made.
+        /// </summary>
+        internal void SyncWindowHold(int window)
+        {
+            if (_windows.TryGetValue(window, out var w)) w.SyncOwnerHide();
+        }
+
+        /// <summary>Tests (lane B463b): no owner holds a game message window hidden.</summary>
+        internal static void ClearHiddenMessageWindowsForTest() => HiddenWindowHolds.Clear();
 
         /// <summary>
         /// Lane B154: every window's band shown or hidden for the "Subtitle background" setting
@@ -1917,7 +1983,10 @@ namespace FFXU.Runtime.UI
                 // always draw (their rows are what the player picks from).
                 if ((m.Flags >> 8) == 0 && !more && IsBlank(Clean(decoded))) continue;
                 if (!_windows.TryGetValue(m.Window, out var w))
+                {
                     _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect, _skipFmvRect);
+                    w.SyncOwnerHide(); // lane B463b: a hold placed before the window was made
+                }
                 w.Seen = true;
                 var view = _root.layout.size;
                 bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
@@ -2095,7 +2164,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal string DrawnForTest(int id)
         {
-            if (!_windows.TryGetValue(id, out var w) || !w.Shown) return "no";
+            if (!_windows.TryGetValue(id, out var w) || !w.Draws) return "no";
             string body = w.Body.text ?? "";
             if (w.PitchTag.Length > 0 && body.StartsWith(w.PitchTag, StringComparison.Ordinal))
                 body = body.Substring(w.PitchTag.Length);
@@ -2373,6 +2442,24 @@ namespace FFXU.Runtime.UI
             /// </summary>
             internal int PointAnchor = -1;
             internal bool Seen, Shown;
+            /// <summary>
+            /// Lane B463b: true while an owner holds this window hidden (<see cref="HideMessageWindow"/>).
+            /// </summary>
+            internal bool HiddenByOwner { get; private set; }
+            /// <summary>Lane B463b: drawn now: the game shows it and no owner holds it hidden.</summary>
+            internal bool Draws => ShouldDrawMessageWindow(Shown, HiddenByOwner);
+            /// <summary>
+            /// Lane B463b: takes the owners' hold as it stands (<see cref="HideMessageWindow"/>); nothing while the
+            /// hold did not change. Run when a hold moves and as the window is made, so a hold placed before its
+            /// window exists holds then.
+            /// </summary>
+            internal void SyncOwnerHide()
+            {
+                bool hidden = WindowHiddenByOwner(Id);
+                if (hidden == HiddenByOwner) return;
+                HiddenByOwner = hidden;
+                ApplyOwnerHide(Panel, hidden);
+            }
             internal OnePick Pick;
             internal int Scope => (Id << 20) ^ (Pick.Opening & 0xFFFFF);
             internal void TrackOpening(int state, string text, uint update) =>

@@ -116,6 +116,43 @@ namespace FFXU.Runtime
         {
             UiOverlayActive = active; UiOverlayScaleX = scaleX; UiOverlayHasSidebar = sidebar; UiOverlayWholeScreen = wholeScreen;
         }
+
+        // lane B463b (airship-map-design): the owners holding the layers of UI prerender overlays hidden, each with the
+        // predicate keeping layers on (null: none). Static: a hold outlives the MapLayers instance that reads it.
+        private static readonly Dictionary<object, Predicate<int>?> OverlayHolds = new();
+
+        /// <summary>Lane B463b: true while any owner holds the layers of UI prerender overlays hidden (<see cref="SetUiOverlayHidden"/>).</summary>
+        internal static bool UiOverlayHidden => OverlayHolds.Count > 0;
+
+        /// <summary>
+        /// Lane B463b (airship-map-design): <paramref name="owner"/> holds the 2D layers of UI prerender overlay rooms hidden
+        /// (<paramref name="hidden"/> false releases its hold): e.g. the Airship NavMap's sidebar, buttons and list give way
+        /// to the 3D scene they are drawn over. Only a layer whose id <paramref name="keepLayerId"/> keeps draws meanwhile.
+        /// Several owners may hold at once, and their keeps are combined strictly: a layer draws only while every holder
+        /// keeps it (a holder without a predicate keeps nothing), so no owner gets a layer it asked to hide. A room without
+        /// an overlay is never touched, and the 3D scene under an overlay is not a layer: it stays.
+        /// </summary>
+        internal static void SetUiOverlayHidden(object owner, bool hidden, Predicate<int>? keepLayerId = null)
+        {
+            if (owner == null) return;
+            if (hidden) OverlayHolds[owner] = keepLayerId;
+            else OverlayHolds.Remove(owner);
+        }
+
+        /// <summary>
+        /// Lane B463b: whether overlay layer <paramref name="layerId"/> is one every holder keeps on
+        /// (<see cref="SetUiOverlayHidden"/>). True while nothing is held: nothing is hidden then.
+        /// </summary>
+        internal static bool UiOverlayLayerKept(int layerId)
+        {
+            foreach (var keep in OverlayHolds.Values)
+                if (keep == null || !keep(layerId)) return false;
+            return true;
+        }
+
+        /// <summary>Tests (lane B463b): no owner holds the overlay hidden.</summary>
+        internal static void ClearUiOverlayHoldsForTest() => OverlayHolds.Clear();
+
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
         internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
         /// <summary>Lane R13: the rebuild of the shown room (null: none, Classic-only, or not a 2D room).</summary>
@@ -219,6 +256,19 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool ShouldHideRebuilt(bool uiOverlay, bool hasCamera, bool rebuiltDrawing, bool layersDrawn) =>
             (uiOverlay || !hasCamera) && rebuiltDrawing && (uiOverlay || !layersDrawn);
+        /// <summary>
+        /// Lane B463b: whether a 2D layer draws past the owners' hold (<see cref="SetUiOverlayHidden"/>). A room without an
+        /// overlay (<paramref name="uiOverlay"/>) is never touched. While an overlay is held hidden (<paramref name="hidden"/>),
+        /// only a layer every holder keeps (<paramref name="kept"/>) draws.
+        /// </summary>
+        internal static bool ShouldDrawOverlayLayer(bool uiOverlay, bool hidden, bool kept) =>
+            !uiOverlay || !hidden || kept;
+        /// <summary>
+        /// Lane B463b: <see cref="UiOverlayActive"/> from the frame: the room is a UI prerender overlay and at least one of
+        /// its layers is on. With every layer off (all hidden by owners, or none shown by the game) it is false, and
+        /// ClassicPost then enqueues no overlay pass: a hidden overlay costs nothing.
+        /// </summary>
+        internal static bool OverlayActive(bool uiOverlay, int visibleCount) => uiOverlay && visibleCount > 0;
         /// <summary>The painting's horizontal clip-space edges (-scaleX + shiftX, +scaleX + shiftX).</summary>
         internal static (float LeftX, float RightX) PaintingBoundsNdcFromScale(float scaleX, float shiftX) =>
             (-scaleX + shiftX, scaleX + shiftX);
@@ -587,6 +637,9 @@ namespace FFXU.Runtime
             else if (_rebuilt != null && ShouldHideRebuilt(uiOverlay, camera != null, _rebuilt.Drawing, layersDrawn))
                 _rebuilt.Hide(uiOverlay ? "UI overlay" : "2D layers hidden");
             _visible.Clear();
+            // lane B463b: an owner's hold (SetUiOverlayHidden) keeps the layers of a UI prerender overlay off but those
+            // every holder keeps; the hold is read once a frame here, its predicates only while one stands
+            bool overlayHeld = uiOverlay && UiOverlayHidden;
             bool blockProbe = BenchProbe.On;
             foreach (var l in _layers)
             {
@@ -595,7 +648,8 @@ namespace FFXU.Runtime
                 bool shown = true;
                 if (live != null)
                     foreach (var e in live.Entries) if (e.Scene == scene && e.Id == id) shown = e.Shown;
-                bool on = shown && scene == (live?.Scene ?? 0) && layersDrawn;
+                bool on = shown && scene == (live?.Scene ?? 0) && layersDrawn
+                    && ShouldDrawOverlayLayer(uiOverlay, overlayHeld, overlayHeld && UiOverlayLayerKept(id));
                 bool turnsOn = on && l.Enabled != 1;
                 if (l.Enabled != (on ? 1 : 0)) { r.enabled = on; l.Enabled = on ? 1 : 0; }
                 // lane B214: a block only for a state the renderer was not given (the material's own is the identity at
@@ -655,7 +709,7 @@ namespace FFXU.Runtime
             {
                 _sideFill?.SetInactive();
                 SetSceneryBounds(Vector4.zero);
-                UiOverlayActive = uiOverlay && _visible.Count > 0;
+                UiOverlayActive = OverlayActive(uiOverlay, _visible.Count);
                 UiOverlayLeftDocked = UiOverlayActive && _hasLeftSidebar && scaleX < 1f - 1e-4f;
                 UiOverlayHasSidebar = UiOverlayActive && _hasLeftSidebar;
             }
