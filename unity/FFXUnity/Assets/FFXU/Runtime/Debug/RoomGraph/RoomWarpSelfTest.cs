@@ -199,6 +199,29 @@ namespace FFXU.Runtime.DebugTools
             while (graph.WarpReasonLabel != null && graph.WarpReasonLabel.text.StartsWith("Checking", StringComparison.Ordinal)
                 && Time.realtimeSinceStartupAsDouble - began < StepLimit)
                 yield return null;
+            // Review B545 (follow-up): the button's own verdict can predate the foliage reveal hold, which engages
+            // while the graph is opening (bsil00: held 1868 ms, released just after the first FAIL). Ready() already
+            // waited the hold out at the field gate, but the hold only engages once the room is shown, which the field
+            // gate can precede; wait out any still-held (or still-engaging) hold at load scale instead of failing on
+            // the paused refusal the button then reports. The button refreshes on selection, not per frame, so poll
+            // the hold and re-select (which re-asks the gate) until the button enables or the deadline passes; a
+            // refusal that survives a clear hold is a real failure, reported unchanged.
+            double gateWait = Time.realtimeSinceStartupAsDouble;
+            while (graph.WarpButton is { enabledSelf: false } && Time.realtimeSinceStartupAsDouble - gateWait < LoadLimit)
+            {
+                if (FoliageRuntime.Instance is { RevealHolding: true })
+                {
+                    yield return null;
+                    continue;
+                }
+                if (graph.WarpReasonLabel?.text.StartsWith("Checking", StringComparison.Ordinal) == true)
+                {
+                    yield return null;
+                    continue;
+                }
+                graph.SelectRoom(graph.SelectedMap);
+                yield return null;
+            }
         }
 
         private static Vector3? LeaderOrigin(GameHost host)
