@@ -90,11 +90,18 @@ namespace FFXU.Runtime
         internal static bool BattleResultsOpen(Snapshot s) =>
             ResultsScreenOpen(s) && UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd);
 
-        /// <summary>Review seam (lane B553): the field loop driver's control test (FieldLoopDriver.LateUpdate),
-        /// as the lane wrote it, so a test can read it without a game.</summary>
+        /// <summary>
+        /// Lane B553 review: whether the field loop driver may steer this frame (FieldLoopDriver.LateUpdate). The
+        /// player has the control (the game's flag, outside a scene hold), the level is a field room (the battle
+        /// map of a battle's tail is not), nothing is in flight (a battle, the battle results page, a pause, a
+        /// map change, a scene load) and no message window is up. The results page is a battle's tail, so the
+        /// driver stands still through it as through the battle: with results-skip off the player presses Confirm
+        /// there, and a driver that steered read that press as "player took over" and ended the run (its stick
+        /// would also have reached a gear exchange's list).
+        /// </summary>
         internal static bool LoopMaySteer(bool playerControl, bool battle, bool results, bool paused, bool mapChange,
-            bool sceneLoading, int messages) =>
-            playerControl && !battle && !paused && !mapChange && !sceneLoading && (messages == 0 || results);
+            bool sceneLoading, int messages, bool fieldRoom) =>
+            playerControl && fieldRoom && !battle && !results && !paused && !mapChange && !sceneLoading && messages == 0;
 
         /// <summary>Review seam (lane B553): whether a menu is open for mods (<c>ModState.Menu</c>), the Tick's
         /// form of the rule as the lane wrote it at its two sites.</summary>

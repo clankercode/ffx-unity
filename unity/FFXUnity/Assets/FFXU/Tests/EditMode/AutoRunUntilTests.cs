@@ -788,18 +788,21 @@ ffxu.loop.stop()
             // The results page is a battle's tail, so the driver must stand still through it as through the
             // battle. The field facts of a live results page (devsave 64): the battle flag is off, control is
             // back. A driver that steers there reads the Confirm the player presses on a waited-for page as
-            // "player took over" and ends the run, and its stick reaches a gear exchange's list.
-            Assert.That(SceneHold.LoopMaySteer(true, false, true, false, false, false, 1), Is.False,
+            // "player took over" and ends the run, and its stick reaches a gear exchange's list. The last
+            // argument says the level is a field room.
+            Assert.That(SceneHold.LoopMaySteer(true, false, true, false, false, false, 1, true), Is.False,
                 "a results page (its windows are messages) is no frame to steer");
-            Assert.That(SceneHold.LoopMaySteer(true, false, true, false, false, false, 0), Is.False,
+            Assert.That(SceneHold.LoopMaySteer(true, false, true, false, false, false, 0, true), Is.False,
                 "nor a frame of it without a message window up");
-            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 1), Is.False, "a message: a scripted beat");
-            Assert.That(SceneHold.LoopMaySteer(false, false, false, false, false, false, 0), Is.False, "no control");
-            Assert.That(SceneHold.LoopMaySteer(true, true, false, false, false, false, 0), Is.False, "the battle");
-            Assert.That(SceneHold.LoopMaySteer(true, false, false, true, false, false, 0), Is.False, "paused");
-            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, true, false, 0), Is.False, "a map change");
-            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, true, 0), Is.False, "a scene load");
-            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 0), Is.True, "the open field");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 1, true), Is.False, "a message: a scripted beat");
+            Assert.That(SceneHold.LoopMaySteer(false, false, false, false, false, false, 0, true), Is.False, "no control");
+            Assert.That(SceneHold.LoopMaySteer(true, true, false, false, false, false, 0, true), Is.False, "the battle");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, true, false, false, 0, true), Is.False, "paused");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, true, false, 0, true), Is.False, "a map change");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, true, 0, true), Is.False, "a scene load");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 0, true), Is.True, "the open field");
+            Assert.That(SceneHold.LoopMaySteer(true, false, false, false, false, false, 0, false), Is.False,
+                "the battle map of the battle's tail (the flag is off, the field is not back yet)");
         }
 
         [Test]
