@@ -1,5 +1,61 @@
+## Flaky tests from release 244: not yet a lane
+Release 244 (2026-12-18) needed three tries. Each failure below passed when run alone; the build went out with
+save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flakes.txt`.
+- (a) `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations`: failed in the full run and on its rerun,
+  then 2 of 4 alone runs under load ~12 (answered 56-133 KB, not 0). B367's `LeastBytes` judge still lets another
+  thread's allocations through under load. Fix the judge or make the test's own windows robust, not a retry.
+- (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
+  "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
+  the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
+  Happened again in release 245 (same place, exit 124 after 314 s; passed alone; skipped again). B543
+  (flakes-244) has both logs.
+- (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
+  `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
+  ModdingTests one is the known timing flake).
 
 
+
+
+## B463a airship-world-map: LANDED 42943e1e2 (lane 6a927ef2a)
+Tech half of B463: a 3D board of Spira on the airship (map 382) that drives the game's own destination list by taps
+(learned list, one tap in flight, never acts while the game's question is up), behind `--airship-map-board`.
+muse-wonder-full lane, muse-ember review: land with follow-ups, 4 fixes (Esc cancels a drive, no NavMap read while
+the list is shut, every search place checked against land within one cell, delegate-free label layout + hover only on
+selectable pins). 212/212, lockstep 9/9, sweep 3/3, open +1.70 ms main / +1.14 ms GPU; batch 205 POSTLAND OK.
+Follow-ups: (a) password places use stand-in uvs; (b) 19/20 vs bits 4/6 pairing unverified on a single-bit save;
+(c) default-on is a design call once B463b's Look lands; (d) profile the open cost if felt; (e) search_2 pin draws
+just off the sampled coastline (B463b).
+
+## B524 auto-run-until: LANDED 28f0b4eed (lane 99bf6a525)
+Owner request (build 231, bika03): "Auto-run Until" in Smarter Autobattle, run in circles until a condition. API 51
+`ffxu.loop` (one owner, host-driven FieldLoopDriver, ring/leg planner on the walk mesh), lib/autorun.lua window with
+None / Captured all. muse-ember lane, muse-ember-high review: land with follow-ups, 4 fixes (cutscene ends the run at
+once, paused state + loop_changed paused/resumed, grace timestamp reset across runs, FieldLoopPlanner extracted with
+tests, short refusals). EditMode 542/543 (1 skip), live devsave 62 x-boss + x-left PASS; batch 204 POSTLAND OK.
+Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/resume, leg fallback steering, owner room
+bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
+CurrentApi/mod.toml to 51+ when it lands.
+
+## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
+Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured
+all — stop when an item count exceeds a threshold (farming drops until stocks are full). B524 shipped None and
+Captured all; the owner said the item threshold is "best left for a separate ticket later", and the B524 brief
+made it a BACKLOG entry only. When picked up: a third list row in lib/autorun.lua plus a threshold control;
+counts come from the inventory reads the mod API already exposes; stop via the same captures_changed-style
+check on the inventory-changed event if one exists, else on battle_end loot.
+
+## B464 autobattle-editor: LANDED de42659ca (lane c79a02c20)
+Owner request (build 206): a profile manager, rule editor and live flow chart for Smarter Autobattle; round 3 the
+owner's build-235 report ([P] did nothing, Resume made the UI vanish). muse-wonder lane, glm54-high review over four
+rounds: land with follow-ups (W1-W7 host window fixes incl. the list clipped as a ScrollView and the over-HUD layer
+for framed windows, C1-C4 chart caps/rebuilds, T1-T2 turn hand-off and the T key, P1-P8 profile file handling).
+Union EditMode 514/515 (1 skip); batch 203 POSTLAND OK. Follow-ups: (a) node-graph editor (brief item 4) not
+started; (b) no text entry in the window API (rename = copy + delete); (c) chart capped at 240 nodes/edges, list at
+64 rows; (d) Rules.decide is O(rules) a turn, index by character; (e) mod keys share FFXU's key space, could be rows in
+Settings › Mods; (f) a budget stop shows no toast; (g) a mod can't choose the list/body share (45/55); (h) the party
+panel could give way under a window covering it (B349), and the mod's avoid_hud panel still runs under it at 720p;
+(i) the self-test on devsave 7 waits its whole timeout on a GAME OVER: fail at once and name the save's battle;
+(j) the mod's run drew 351 draws vs 380/383 without it, unexplained. Full list: the lane's REVIEW.md follow-ups 1-18.
 
 ## B525 walk-model-keep: LANDED 6f43f3f8e (lane 674008c57)
 Owner reports: the chosen walking model fell back to Tidus after a chest, on Sin's platforms, after room changes and on

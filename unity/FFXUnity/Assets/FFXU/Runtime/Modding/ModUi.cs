@@ -10,7 +10,7 @@ namespace FFXU.Modding
     public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
-    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table }
+    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table, Flow }
 
     /// <summary>API 28 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
     public struct ModTabEntry
@@ -132,6 +132,11 @@ namespace FFXU.Modding
         /// <summary>API 35 (lane B422): Table columns and rows (Size is its font size, 0 for 13; MaxHeight scrolls it).</summary>
         public readonly List<ModTableColumn> Columns = new List<ModTableColumn>(4);
         public readonly List<ModTableRow> Table = new List<ModTableRow>(8);
+        /// <summary>API 48 (lane B464): the flow graph and its canvas size; <see cref="FlowPath"/> is the live route
+        /// through it (node ids, in order). Null until a flow item is read.</summary>
+        public FlowGraph Flow;
+        public int FlowWidth, FlowHeight;
+        public string[] FlowPath = Array.Empty<string>();
         /// <summary>Button: on_click. List/Cards: on_select(i). Tabs: on_click(id). Section: on_toggle(collapsed).</summary>
         internal DynValue Handler;
         /// <summary>Changed since the view last drew it.</summary>
@@ -142,6 +147,7 @@ namespace FFXU.Modding
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
             ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Columns.Clear(); Table.Clear(); Handler = null; Dirty = true;
+            Flow = null; FlowWidth = 0; FlowHeight = 0; FlowPath = Array.Empty<string>();
         }
     }
 

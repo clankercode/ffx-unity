@@ -188,7 +188,7 @@ windows, its keys and its pause.
 | `ffxu.ui.window(id, spec)` | opens or updates the mod's window `id` (below); the same spec again changes nothing |
 | `ffxu.ui.set(window, item, value)` | changes one element (by its `id`) without the rest of the spec; false if there's none |
 | `ffxu.ui.close(id)` | removes a window; false if it wasn't open |
-| `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name` |
+| `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name`; answers `true` and the key bound, or `false` and who holds it |
 | `ffxu.store` | a plain table kept across live reloads (and restarts with `keep_store = true`) |
 | `ffxu.state.enemies`, `.turn` | the battle's enemies alone (`enemies[i]`), and whose turn it is (a battler index, nil when none; `battlers` is API 1, below) |
 | `ffxu.state.story`, `.gil`, `.play_time` | the story progress, the party's gil, the play time in seconds |
@@ -215,13 +215,21 @@ ffxu.ui.window("counter", {
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
+                             -- a second window on an anchor that already has one open steps aside (40 px toward
+                             -- the free side of the screen, again for each further window) so the window behind
+                             -- still shows its title and its [×]; the step is clamped so the window stays on
+                             -- screen, and a step the screen's edge took back is no step: when the window would
+                             -- cover the title bar of one behind it, it walks along x (40 px at a time, toward
+                             -- the free side first) to where those title bars are on show, 8 px clear of the
+                             -- window. A dragged window stays. A framed window is opaque in both looks, so a
+                             -- window behind one never shows through it (a bare window has no frame, and stays clear).
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
   on_fold = function(folded) end, -- (API 27) the player folded (true) or unfolded (false) it by its title
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
-    {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
+    {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right (a long value wraps inside the window)
     {"bar", 0.75, label = "HP", value = "390/520", color = "hp", height = 5},
     {"image", "icon.png", height = 32},                      -- a PNG in the mod's folder, 1 MiB and 1024 px at most
     {"button", "Reset", on_click = function() ... end},
@@ -233,11 +241,24 @@ ffxu.ui.set("counter", "battles", 4)
 ```
 
 Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`, `title`, `accent`, `gold`, `hp`,
-`mp`, `low`, `bad`, `good`, `muted`, `white`, `black`. Text is clipped at 200 characters, a list at 64 rows.
+`mp`, `low`, `bad`, `good`, `muted`, `white`, `black`. Text is clipped at 200 characters, a list at 64 rows. A list is
+its own scroll area, never a box its rows paint out of. Where its window runs out of room it takes the height that
+leaves what follows it its first screen (about three rows at the least; more than one long list share it), clips the
+rest and scrolls (mouse wheel, scrollbar, gamepad Right Stick Y), and brings a newly selected row into view. What
+follows the list is shown whole while it asks for no more than 55% of that screen; a taller rest is cut there, the
+window's body scrolls for it, and the list keeps its share (45%). The pad's stick scrolls a list that has at least as
+much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
+gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
+window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
+fits is as tall as its rows, 80 px at the least.
 
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
-screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
-or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
+screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
+something to click in it (a button, a list with `on_select`, a tab) draws over the battle HUD too, still under Scan and
+every FFXU screen; one without (a counter, a bar) stays under the game's UI there, and out of battle every window does.
+One that sets `avoid_hud = true` has said the HUD comes first: it stays under the battle HUD too, buttons or not.
+A window with a button, a list or `on_key` takes the mouse where it is drawn: a click on it never walks the party
+(click-to-move) or reaches the game.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
 chevron left of the title points down while open and right while folded, the body hides, and a left click on the title
 folds or unfolds it at once.
@@ -259,9 +280,12 @@ stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn
 ### Keys
 
 `ffxu.keys.bind("toggle", "H", "Show the counter")` takes H for the mod while nobody else uses it: not one of FFXU's keys
-(any mode, fixed or rebound), not one the game reads, not a modifier, not another mod's. It answers `true`, or `false`
-and who holds the key. A press (outside menus and text fields) raises the mod's `key` event with the name. The player
-picks another key in the mod's `settings.toml`:
+(any mode, fixed or rebound), not one the game reads, not a modifier, not another mod's. It answers `true` and the key
+it bound, by its Input System name (the player's own from `settings.toml` when there is one), or `false` and who holds
+the key. A refused bind is also a line in the log: `ffx mods: <mod>: key H for 'toggle' not bound: ...`. So a mod
+with a preferred key tries its next choice when the first is refused, and names the key it has, not the one it asked
+for (the bundled Smarter Autobattle mod does: P is the free camera's, so its pause key is T). A press (outside menus
+and text fields) raises the mod's `key` event with the name. The player picks another key in the mod's `settings.toml`:
 
 ```toml
 [keys]
@@ -1432,9 +1456,9 @@ the API 28 additions.
 
 - Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
   while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
-  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (the window never grows
-  past the visible panel — capped against it by the drawn top edge — and the body scrolls inside the cap with the
-  mouse wheel or the pad's right stick; windows without `max_height` are unchanged).
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (the window's most, frame
+  included: never more than its layer leaves, nor past the visible panel's edge below the window's drawn top; the body
+  scrolls inside the cap with the mouse wheel or the pad's right stick). A longer window scrolls inside it.
 - Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
   (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
   up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
@@ -2631,6 +2655,69 @@ its answers, refusal toasts, the bundled mod's blitzball window and clicks) and 
 the developers' saves). Live: `--selftest-save-editor-blitz --devsave=108 --mods` raises Tidus's level, learns and
 equips a tech, saves in game, reloads and checks that every edit stayed.
 
+## API version 48
+
+`api = 48` in `mod.toml` (lane B464, autobattle-editor: the flow window item). Everything in API 1 to 47
+stays; a mod at `api = 47` or lower sees none of the API 48 additions.
+
+Lane B464 (autobattle-editor): a `flow` window item — a flowchart built from plain data, drawn by FFXU, that lights
+the route a decision took, and the Smarter Autobattle mod's own profile manager, rule editor and live chart on top of
+it. A window item at `{ 'flow', graph, id = 'chart' }`, where `graph` is:
+
+```lua
+{
+  width = 400, height = 0,           -- height 0 (or left out) takes what the layout needs
+  nodes = {                            -- at most 240
+    { id = 'start', label = 'Turn starts', shape = 'start', w = 104, h = 26 },
+    { id = 'r1?', label = 'When: flying?', shape = 'diamond', w = 190, h = 44, muted = false },
+    { id = 'r1a', label = 'Attack -> flyer', shape = 'box', w = 150, h = 30, color = '#84c8ba' },
+    { id = 'end', label = 'Fallback', shape = 'end', w = 130, h = 26 },
+  },
+  edges = {                            -- at most 240; both ends must name a node of the graph
+    { from = 'start', to = 'r1?', label = '', tone = 'plain' },   -- tone: plain | good | bad | gold
+    { from = 'r1?', to = 'r1a', label = 'yes', tone = 'good' },
+  },
+  path = { 'start', 'r1?', 'r1a' },    -- node ids of the taken route, lit on the chart (a step may skip a box)
+  on_click = function(id) end,         -- a click on a node, with its id
+}
+```
+
+The host lays the graph out top-down by itself (a node's row is its longest path from a root; children sit under
+their parents; the drawing is centred in its width) and scrolls it when the window's `max_height` caps it. Shapes:
+`start` and `end` (round ends), `box`, `diamond` (rounded corners — UI Toolkit has no true diamond; the pointed
+edges are drawn in attitude only). A node at most 400×80 px, a label one line of text. `ffxu.ui.set` with the item's
+id and a fresh graph table updates it in place. An identical graph and path change nothing: the canvas is built
+once per graph, a path change restyles the kept boxes (no layout, no new elements), and a frame where nothing
+changed does nothing at all — zero allocation while idle, measured by the view's redraw counter in EditMode. A
+graph sent again with the same nodes and edges in the same width is that graph: it is neither laid out nor built
+again, so a mod that sends its whole chart with every turn's route keeps its boxes (only a changed graph is laid
+out, and a changed graph or path marks the item changed). A graph past 240 nodes or 240 edges is cut to its first
+of each (an edge to a node that was cut goes with it) and the
+chart ends with a note saying how many more are not shown; the mod runs on. A flow item makes its window
+interactive; below API 48 it stops the mod (`'flow' is mod API 48`).
+
+The bundled **Smarter Autobattle** mod (now `api = 48`) uses it: the battle panel's [Editor] button (and Esc ›
+Mods › Smarter Autobattle › Profiles › Editor) opens a profile manager — click a profile to make it the battle
+profile; New/Copy/Rename/Delete (two presses)/Export/Import act on the window's selection, all through
+`ffxu.files` in the mod's sandbox (`profiles/*.txt`, `export/*.txt`); the editor cycles a rule's character, when,
+action and target, moves it up or down, toggles and deletes it, and adds a rule — saving the profile file on every
+change; and the flow chart draws the active profile's rules in order, lighting the last turn's route (a decision
+reports the 1-based index of the rule that won it; a click on a rule opens the editor on it). The chart sits in
+scroll because the default profile's chart is taller than a settings window. The editor's windows show over the
+Esc menu too, as they open from it. Import lists the profile files in the mod's `export/` folder: a profile from
+anywhere is imported by putting its `.txt` there, under its own name or the next free one. A bundled profile the
+player deleted or renamed stays gone (the mod's store remembers it). A profile with a line the game could not
+read (a hand-edited file with a typo) is played as far as it reads and said in a toast (the lines are in the
+log), and is not edited: the editor says so, and nothing is saved over the file until it is fixed by hand and
+picked again. Deleting the profile in use makes its neighbour the battle profile and says so. Nothing that grows
+with a profile is done in a click: a picked profile is read, and the rule lists, the chart and the Esc menu's rows
+are built, a slice a frame by a `ffxu.task`, and each window is shown as soon as its own part is built (the profile
+in use stays, whole, until the new one is read), so a long profile never stops the mod for an event's budget. A turn
+is decided the same way: the turn's event, Resume, Step and the pause key only hand the open turn to a task, which
+walks the rules 12 at a time (a slice a resume) and then lights the chart and takes the pick in its own resume; the
+turn is held until then, and a Pause pressed meanwhile holds it. Nothing a click, a key or an event runs grows with
+a profile, and a long one costs a few frames a turn where it stopped the mod before.
+
 ## API version 49
 
 Mod API 49 (lane B400, the completionist mod) adds one read-only table, `ffxu.progress`. Nothing writes to the game;
@@ -2769,6 +2856,55 @@ window's `[×]` turns its setting off (`close_setting`); its size is saved with 
 start (the host migrates the setting; the player's own arena-helper choice wins, and capture-helper's dead
 `window` key is dropped from its file so the migration runs at most once).
 
+## API version 51
+
+`api = 51` in `mod.toml` (lane B524, auto-run-until). Everything in API 1 to 50 stays; a mod at `api = 50` or lower sees
+none of the API 51 additions.
+
+### `ffxu.loop`: a field circle one mod drives
+
+One mod at a time may ask the host to run the leader around a small circle in the field, on the room's walk mesh. The
+host owns the single run (which mod, which radius) and its gates; the driver plans a ring of waypoints that stays on
+open floor and clear of every exit, and steers the leader around it. The mod decides when to stop for its own reasons
+(a condition it watches, a setting the player turned off); the host ends the run when the field itself makes it
+impossible.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
+| `ffxu.loop.stop()` | ends your circle. Returns `true` (also when nothing runs); `false, why` when another mod's circle runs: `"<owner> has the loop"`. |
+| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle or a lost control holds the run still). |
+| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle or a lost control holds it still (past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
+
+A battle **pauses** a run (the ring is kept; steering resumes after it). Losing player control also pauses it — a
+trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for
+about 900 game updates (~30 s). A scripted scene (messages up: talk, a chest dialogue, a cutscene beat), a menu or a room change **ends** it at once — the driver never steers through one. The driver also ends the run when no circle stays on the walk mesh clear of the exits here,
+when the leader is stuck twice running, or when the player takes the stick, keys or pad back; a click-to-move walk
+keeps the feet until it finishes, then the circle resumes. Stopping the owning mod releases its run silently (no
+event: the mod is going away). Events are queued and delivered outside any mod call — once a frame from the host tick,
+or at the end of a load — so a start or stop from inside a handler never resets that handler's budget.
+
+```lua
+-- run in circles until the region is fully captured
+ffxu.on('captures_changed', function()
+  local r, a = ffxu.state.arena_region, ffxu.state.arena
+  if ffxu.loop.state().running and r.known and a.known then
+    local max, all = a.max or 10, #r.fiends > 0
+    for _, f in ipairs(r.fiends) do if (a.captures[f.row + 1] or 0) < max then all = false end end
+    if all then ffxu.loop.stop() end
+  end
+end)
+local ok, why = ffxu.loop.start()
+if not ok then ffxu.ui.toast("Auto-run Until: " .. why) end
+```
+
+### The bundled mod: Smarter Autobattle's Auto-run Until
+
+With auto-battle on in the field, Smarter Autobattle shows a small draggable *Auto-run Until* window: state and region
+rows, a Start/Stop button, and the stop condition — *None* (run forever) or *Captured all in this region* (every
+capturable fiend of the room's region at the capture max). Any menu, a room change or F4 off stops it; the condition is
+checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
+idle rule stands): the host drives the walking, and the mod hears only events.
 
 ## Live reload
 
@@ -2862,6 +2998,32 @@ end)
   `save_editor::blitz` tests: exact bytes for level + slot count, tech bits set/clear preserving other bits, equipped
   slot write, refusals (unlearned tech, slot past the count, duplicate tech), the blitzball game gate, and the
   developers' saves' invariants. Live: `--selftest-save-editor-blitz --devsave=108 --mods`.
+- EditMode `ModdingTests` (`ModdingApi47Tests.cs`) (API 48, lane B464): a `flow` item lays out, lights a path and
+  reports a node click; an API 47 mod is refused (`'flow' is mod API 48`); a row wider than the canvas stays inside
+  it; an unchanged graph does not rebuild. The bundled Smarter Autobattle mod (`api = 48`): profile manager, rule
+  editor and live chart. A second window on a taken anchor steps aside instead of covering the first. Live:
+  `--selftest-smart-autobattle=editor`.
+- EditMode `ModdingTests` (`ModdingB464ReviewTests.cs`) (review of lane B464), each one red before its fix: the
+  chart holds a 50-rule profile and a graph past the caps is cut and says so; the editor's windows open over the
+  Esc menu; a deleted or renamed bundled profile stays gone across a restart; Import takes what is in the export
+  folder; names the sandbox refuses are not offered; a profile with an unreadable line is refused (editor and
+  battle panel) and edited again once fixed; a refused write is told as one; deleting the profile in use says
+  which one took over; a window hidden with its cascade step is back on its anchor; the editor's stack stays
+  inside 1280×720, 1920×1080 and 2738×1338 with every title bar on show and does not drift over twelve
+  close-and-open rounds; FFXU's own panels and the blitz cards keep their glass; an idle frame with the editor
+  open allocates nothing; a 50-rule profile is picked and edited (cycle, toggle, move, delete) without stopping the
+  mod, and every window shows the same rules; a 119-rule profile's turn is decided by a task, a slice a resume, and
+  its chart keeps its boxes when only the route changes; Resume, Step and the pause key decide nothing in the click
+  or the press (the owner's report of 2026-12-18), and the mod is not stopped under the smallest event budget; the
+  mod's pause and step keys take their next free choice and the panel names them; `ffxu.keys.bind` answers with the
+  key it bound; a pick
+  leaves the profile in use whole until the new one is read (a second pick supersedes, an edit keeps it, nothing is
+  saved under a deleted name); a save writes the profile text it always did; a `max_height` window fits its
+  layer with its frame in both looks (read as layout plus translate, after a live still); a 63-rule list is its own
+  clipped scroll area and the rule's buttons keep their place; in battle a window the player works in draws over the
+  battle HUD and out of it every window is back under the game's UI (`UiOrderTests` pins the layer's place); a window
+  that asks `avoid_hud` stays under the battle HUD, buttons or not; and a window that changes size after its first
+  layout stays on its anchor.
 - EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
   42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
   developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37

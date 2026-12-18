@@ -3387,6 +3387,32 @@ platform, then change rooms: the custom model stays through all three. On the Th
 the custom model stays. Then watch a story scene: it still shows the game's own leader, not your chosen model. Known:
 sins04's chest and platform beats were checked by code only (no developer save there).
 
+### 485. B464 autobattle-editor: Smarter Autobattle profile manager, rule editor and flow chart
+Build: the first build with B464. In a battle (Macalania, F4 on) pause the mod with its button or **T** (P is now the
+free camera's pause): the turn waits; **Resume** keeps the mod and its panel, and **Step 1 Turn** lets one turn
+through. Esc › Mods › Profiles: the manager, rule editor and flow chart open over the Esc menu, stepped 40 px apart,
+title bars on screen. Profiles: create, copy, export, import, delete (second press). With a long profile the editor's
+rule list is its own scrolling box (wheel, scrollbar, right stick) and the buttons below it stay whole; in battle the
+editor draws over the party panel. Known: the mod's own panel still sits under the party panel, so a long quick-rule
+list runs under it at 720p; the editor opens over the left part of that panel at 720p (drag it); no node-graph editor
+yet.
+
+### 486. B524 auto-run-until: Smarter Autobattle runs in circles in the field until a goal is met
+Build: the first build with B524. Bikanel desert (or any field room with encounters), F4 on: a small draggable
+**Auto-run Until** window shows. Pick **None (run forever)** or **Captured all in this region**, press **Start**: the
+lead runs loops on open ground and fights each battle with auto battle, then carries on. Open a menu, walk off with
+your own keys/stick, change room or turn F4 off: it stops and the window says why. Talk to someone or hit a scripted
+scene: it never steers through it ("Stopped: cutscene"); a short loss of control shows "Paused…" and resumes.
+Known: the item-count stop is a later ticket; battle pause/resume and Captured-all were proven in tests, not yet live.
+
+### 487. B463a airship-world-map: a 3D board of Spira for the airship's destination list (tech half, greybox)
+Build: the first build with B463a. Start the player with `--airship-map-board` (add it to the end of the line in
+`ffx.sh`). On the airship bridge open the destination list: a 3D board of Spira shows labelled places you have found.
+Pick one with mouse, keys or pad: the game's own "travel here?" question comes up for that place and you answer it
+yourself. Esc (or back) at any time, even while it is moving the cursor, gives the game's own list back. Known: the
+look is greybox (B463b is designing it); password places sit at stand-in spots; "Besaid - Ancient Road #2" draws just
+off the coast; the board is behind the flag until the design lands.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
