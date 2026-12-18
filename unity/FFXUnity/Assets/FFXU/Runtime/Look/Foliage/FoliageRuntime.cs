@@ -1342,6 +1342,7 @@ namespace FFXU.Runtime.Looks.Foliage
                             .Append(" -> ").Append(kinds[mi]).Append(" (").Append(allTris[mi]).Append(" tris, foliage ").Append(output.MatKinds[mi])
                             .Append(", hue ").Append(SceneClassifier.Hue(output.MatMeasures[mi]).ToString("F0", System.Globalization.CultureInfo.InvariantCulture))
                             .Append(", sat ").Append(output.MatMeasures[mi].Saturation.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
+                            .Append(", lum ").Append(output.MatMeasures[mi].MeanLum.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
                             .Append(", up ").Append(output.MatMeasures[mi].UprightShare.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
                             .Append(", aw ").Append(Median(aboveWalk[mi]).ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
                             .Append(", fw ").Append(Median(fromWalk[mi]).ToString("F1", System.Globalization.CultureInfo.InvariantCulture))

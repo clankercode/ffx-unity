@@ -85,8 +85,9 @@ Shader "Hidden/FFXU/Look/FloraHero"
         float thin = i.colour.r, open = i.colour.g;
 
         // the room's light as the material's own surfaces take it, a little darker where the piece closes in on itself,
-        // and a soft turn to the room's light so the form reads (never a hard lit/unlit split: the room has none)
-        float softFacing = saturate(dot(n, L) * .3 + .7);
+        // and only a slight turn to the room's light: the room bakes its light almost flat (a rock lip's underside is as
+        // light as its face), so a piece's underside darker than the rock round it reads as a hole, not as ice
+        float softFacing = saturate(dot(n, L) * .1 + .9);
         float3 light = _SkinLight.rgb * _Tint * lerp(.72, 1.0, open) * softFacing;
         // ice colour from its depth: the thick core a deeper, more saturated hue of the texture, the thin parts its own
         float3 deep = max(lerp(dot(texel, lumW).xxx, texel, 1.6), 0) * .78;
