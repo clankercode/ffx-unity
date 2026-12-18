@@ -9,10 +9,10 @@ on chest_swap     | any   | chest_needs_thief                   | swap:thief  | 
 on chest_protect  | any   | chest_last_fiend                    | defend      | default
 on rikku_mug      | rikku | cmd_available:Mug + enemy_stealable | cmd:Mug     | stealable
 on rikku_mug_any  | rikku | cmd_available:Mug                   | cmd:Mug     | first
-on malboro_swap     | any   | enemy:malboro                                 | swap_has:Provoke   | default
-on malboro_provoke  | any   | enemy:malboro + cmd_available:Provoke         | cmd:Provoke        | enemy:malboro
-on demonolith_sil   | any   | enemy:demonolith + cmd_available:Silence Buster | cmd:Silence Buster | enemy:demonolith
-on qactuar_hastega  | any   | enemy:qactuar+3 + cmd_available:Hastega       | cmd:Hastega        | default
+on malboro_swap     | any   | enemy:malboro + enemy_not_status:malboro:provoke                                 | swap_has:Provoke   | default
+on malboro_provoke  | any   | enemy_not_status:malboro:provoke + cmd_available:Provoke         | cmd:Provoke        | enemy:malboro
+on demonolith_sil   | any   | enemy_not_status:demonolith:silence + cmd_available:Silence Buster | cmd:Silence Buster | enemy:demonolith
+on qactuar_hastega  | any   | enemy:qactuar+3 + ally_not_status:haste + cmd_available:Hastega       | cmd:Hastega        | default
 on qactuar_mug      | any   | enemy:qactuar + cmd_available:Mug             | cmd:Mug            | enemy:qactuar
 on wakka_flyer    | wakka | enemy_flying                        | cmd:Attack  | flyer
 on auron_armored  | auron | enemy_armored                       | cmd:Attack  | armored

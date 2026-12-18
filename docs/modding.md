@@ -1669,6 +1669,17 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   KO'd. The `ko` target names the first KO'd ally. The default profile uses them for the owner rules: Malboro →
   swap in who has Provoke, then Provoke it; Demonolith → Silence Buster before any physical attack (it answers
   Pharaoh's Curse); Qactuar → Mug before attacking, and Hastega when three or more are up.
+- **Status conditions** (lane B523 review): `<id>` is a status as the host names it in `ffxu.state.battlers[].statuses`
+  (`provoke`, `silence`, `haste`, `zombie`, ...). `enemy_status:<id>[+N]` is true while at least N living enemies have
+  it (1 without `+N`); `enemy_status:<name>:<id>[+N]` counts only the enemies `enemy:<name>` counts.
+  `enemy_not_status:` takes the same forms and is true while at least N such enemies do not have it, so a rule on a
+  named fiend stays on until every one of them carries the status. `ally_status:<id>` is true while some living party
+  member has it, `ally_not_status:<id>` while some lacks it. A rule whose `when` has `enemy_not_status:<name>:<id>`
+  and whose target is `enemy:<name>` picks a matching enemy without the status first. The default profile's rules
+  use them to stop once the job is done: Provoke and Silence Buster go to the Malboro or Demonolith that is not
+  provoked or silenced yet and are not used when all are, the Provoke swap waits while every Malboro is provoked,
+  and Hastega is not cast while the party is hasted. The names are the game's displayed enemy names, so a rule on
+  one reads them as the set language shows them.
 - **Decide cost** (lane B523): a rule's `when` is compiled once and the turn's command/enemy facts are gathered once,
   so a rule evaluation is a few table reads; a 120-rule profile on an 8-enemy, 40-command turn stays inside the 4 ms
   event budget (timed in `SmartAutobattle2Tests`).
