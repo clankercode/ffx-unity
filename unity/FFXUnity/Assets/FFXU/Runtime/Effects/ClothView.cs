@@ -2651,6 +2651,24 @@ namespace FFXU.Runtime.Effects
                 sb.Append(']');
             }
         }
+        /// <summary>
+        /// Lane B534 (self-test): adds each C# cloth surface's hang angle now (<see cref="ClothFallback.Hang"/>) to
+        /// <paramref name="into"/>, keyed by submesh. Waits for the step in flight, so only self-tests call it.
+        /// </summary>
+        internal void SampleHangs(ClassicLibrary.Instance model, IDictionary<int, List<float>> into)
+        {
+            foreach (var e in _entries)
+            {
+                // only a surface stepping now: a stopped one (culled, or not started) keeps stale positions
+                if (e.Model != model || e.Source != Source.Fallback || e.Item.Fallback is not { Running: true } st) continue;
+                CompleteStep();
+                ClothFallbackJob.ReadState(st, skin: false);
+                float hang = ClothFallback.Hang(st);
+                if (hang < 0f) continue;
+                if (!into.TryGetValue(e.Item.Submesh, out var list)) into[e.Item.Submesh] = list = new List<float>(256);
+                list.Add(hang);
+            }
+        }
         public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); _entries.Clear(); _keys.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }
     }
 }
