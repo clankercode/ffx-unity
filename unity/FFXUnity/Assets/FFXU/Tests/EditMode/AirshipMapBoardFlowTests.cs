@@ -400,6 +400,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BackAbortsADriveWithOneCancelAndNoConfirm()
+        {
+            // Review: the board claims Esc while Driving (the host's claim covers Board and Driving), but Cancel()
+            // used to do nothing outside Board, so no back control could stop a drive: the player waited out the
+            // stall or the move cap, with input held. Back during a drive abandons it with one Cancel (the game's
+            // list closes as the board's own Cancel does) and never touches Confirm.
+            var flow = new NavMapBoardFlow();
+            int row = 0;
+            double t = 0;
+            flow.Tick(List(row), t);
+            Assert.That(flow.Choose(22), Is.True);
+            // one Down into the drive
+            var a = flow.Tick(List(row), t += 1.0 / 60);
+            if (a.TapScan == NavMapLockStep.DownScan) row++;
+            flow.Cancel();
+            var cancels = 0;
+            for (int f = 0; f < 10; f++)
+            {
+                a = flow.Tick(List(row), t += 1.0 / 60);
+                Assert.That(a.TapScan, Is.Not.EqualTo(NavMapBoardFlow.ConfirmScan), "never confirms after backing out");
+                if (a.TapScan == NavMapBoardFlow.CancelScan) cancels++;
+            }
+            Assert.That(cancels, Is.EqualTo(1), "the abandoned drive sends exactly one Cancel");
+            a = flow.Tick(new BoardFacts(true, false, false, default), t + 0.3); // the game left its list
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Off));
+            Assert.That(a.HoldInput, Is.False, "input goes back to the player on the main buttons");
+        }
+
+        [Test]
         public void ChooseIsRefusedOffTheBoard()
         {
             var flow = new NavMapBoardFlow();

@@ -108,10 +108,12 @@ namespace FFXU.Runtime.AirshipMap
             return true;
         }
 
-        /// <summary>The player backed out of the board: the game gets one Cancel and leaves its list.</summary>
+        /// <summary>The player backed out of the board: the game gets one Cancel and leaves its list. During a drive
+        /// it abandons the pick the same way (one Cancel, no Confirm): the board claims Esc in Board and Driving, so
+        /// backing out must work in both, or the player is held until the drive stalls or hits its move cap.</summary>
         public void Cancel()
         {
-            if (Phase == BoardPhase.Board) _cancelPending = true;
+            if (Phase == BoardPhase.Board || Phase == BoardPhase.Driving) _cancelPending = true;
         }
 
         public BoardAction Tick(in BoardFacts f, double now)
@@ -141,6 +143,13 @@ namespace FFXU.Runtime.AirshipMap
                 case BoardPhase.Driving:
                 {
                     if (!f.ListShown) { Enter(BoardPhase.Off, now); return default; }
+                    if (_cancelPending)
+                    {
+                        _cancelPending = false;
+                        _target = 0;
+                        Enter(BoardPhase.Board, now);
+                        return new BoardAction(true, true, CancelScan);
+                    }
                     var state = _step.Step(f.Read, _target, now, out int tap, f.KeysFree);
                     if (state == NavMapStepState.OnTarget)
                     {
