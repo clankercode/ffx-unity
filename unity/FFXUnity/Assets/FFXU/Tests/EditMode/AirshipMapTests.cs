@@ -401,6 +401,36 @@ namespace FFXU.Tests
             Assert.That(AirshipMapData.SearchPlacesOnLand(sea, out _), Is.Zero);
         }
 
+        [Test]
+        public void ACoastalPlaceReadsLandWithinOneCell()
+        {
+            // Review: search_2 (X 72, Y 36) sits in the open sea on the live board while the other five Search
+            // places read land, and the count alone passed the self-test. HeightAt at the exact uv is a bilinear
+            // blend of the four surrounding cells, so a place on a coast diagonal reads sea though its own cell
+            // or a neighbour is land. OnLand (one cell of slack, every place checked) is the class rule; the
+            // exact-height read still judges placement (the census's HeightAt seam).
+            const int n = 64;
+            var h = new float[n * n];
+            // Coast diagonal: uv (0.89, 0.55) -> grid (56.07, 34.65); the one land cell (57, 35) carries only
+            // weight 0.07*0.65 of the bilinear blend, so the exact point reads sea though land is one cell away.
+            h[35 * n + 57] = 1f;
+            var world = new AirshipMapWorld { GridN = n, SeaLevel = 0.1f, Heights = h };
+            Vector2 uv = new Vector2(0.89f, 0.55f);
+            Assert.That(world.HeightAt(uv.x, uv.y), Is.LessThanOrEqualTo(world.SeaLevel),
+                "the exact point blends to sea at the coast diagonal");
+            Assert.That(AirshipMapData.OnLand(world, uv), Is.True, "land within one cell counts as on land");
+
+            var open = new AirshipMapWorld { GridN = n, SeaLevel = 0.1f, Heights = new float[n * n] };
+            Assert.That(AirshipMapData.OnLand(open, uv), Is.False, "open sea is not land");
+
+            // the census: every one of the six measured places is checked, each by name
+            var places = AirshipMapData.BuildPlaces(0x07f5, null);
+            var coast = new AirshipMapWorld { GridN = 2, SeaLevel = 0.1f, Heights = new[] { 1f, 1f, 1f, 1f }, Places = places };
+            Assert.That(AirshipMapData.SearchPlacesOnLand(coast, out _), Is.EqualTo(6));
+            var wet = new AirshipMapWorld { GridN = 2, SeaLevel = 0.1f, Heights = new float[4], Places = places };
+            Assert.That(AirshipMapData.SearchPlacesOnLand(wet, out _), Is.Zero);
+        }
+
         // ---------- mouse hover ----------
 
         [Test]

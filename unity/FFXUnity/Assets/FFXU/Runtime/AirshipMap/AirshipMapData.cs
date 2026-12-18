@@ -167,6 +167,7 @@ namespace FFXU.Runtime.AirshipMap
                 world.FromGame = false;
             }
             int onLand = SearchPlacesOnLand(world, out int searched);
+            var wet = WetSearchPlaces(world);
             Debug.Log("ffx airship-map: terrain source=" + (world.FromGame ? "game" : "procedural-fallback")
                 + " room=" + room + " parts=" + (parts?.Count ?? 0) + " terrain-parts=" + used + " points=" + points
                 + " triangles=" + triangles
@@ -174,6 +175,7 @@ namespace FFXU.Runtime.AirshipMap
                 + " sea=" + world.SeaLevel.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                 + " land-cells=" + LandShare(world).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                 + " frame=board x 0..80 z -80..0 search-places-on-land=" + onLand + "/" + searched
+                + " wet=" + (wet.Length == 0 ? "none" : string.Join(",", wet))
                 + " places=" + places.Length + " mask=0x" + mask.ToString("x3"));
             return world;
         }
@@ -188,9 +190,46 @@ namespace FFXU.Runtime.AirshipMap
         }
 
         /// <summary>
+        /// True when land lies at <paramref name="uv"/> or within one heightfield cell of it. The exact point's
+        /// bilinear height blends its four surrounding cells, so a place on a coast diagonal reads sea though its
+        /// own cell is shore (live: search_2, X 72 Y 36, the only Search place off land, 5/6 in every live run;
+        /// its trigger box is the game's own, and the other five places share the same mapping). One cell of
+        /// slack is the class rule for every place, checked by name in <see cref="WetSearchPlaces"/>.
+        /// </summary>
+        internal static bool OnLand(AirshipMapWorld world, Vector2 uv)
+        {
+            if (world.HeightAt(uv.x, uv.y) > world.SeaLevel) return true;
+            int n = world.GridN;
+            if (n < 2 || world.Heights.Length < n * n) return false;
+            int cx = Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(uv.x) * (n - 1)), 0, n - 1);
+            int cy = Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(uv.y) * (n - 1)), 0, n - 1);
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int x = cx + dx, y = cy + dy;
+                if ((uint)x < (uint)n && (uint)y < (uint)n && world.Heights[y * n + x] > world.SeaLevel) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Every Search place (the ones with a measured position) that is not on land, by id; empty when all
+        /// six sit on land. The live census names them instead of passing a 5/6 count.</summary>
+        internal static string[] WetSearchPlaces(AirshipMapWorld world)
+        {
+            var wet = new List<string>();
+            var places = world.Places;
+            for (int i = 0; i < Destinations.Length && places != null && i < places.Length; i++)
+            {
+                if (Destinations[i].IsPassword) continue;
+                if (!OnLand(world, places[i].Uv)) wet.Add(Destinations[i].Id);
+            }
+            return wet.ToArray();
+        }
+
+        /// <summary>
         /// How many of the Search places (the ones with a measured position; the password rows have stand-ins) sit
-        /// above the sea on this world's heights. On the game's terrain it shows that places and land share a frame:
-        /// a mirrored or shifted frame drops them into the sea.
+        /// on land on this world's heights (<see cref="OnLand"/>: at the point or within one cell). On the game's
+        /// terrain it shows that places and land share a frame: a mirrored or shifted frame drops them into the sea.
         /// </summary>
         internal static int SearchPlacesOnLand(AirshipMapWorld world, out int searched)
         {
@@ -201,8 +240,7 @@ namespace FFXU.Runtime.AirshipMap
             {
                 if (Destinations[i].IsPassword) continue;
                 searched++;
-                Vector2 uv = places[i].Uv;
-                if (world.HeightAt(uv.x, uv.y) > world.SeaLevel) onLand++;
+                if (OnLand(world, places[i].Uv)) onLand++;
             }
             return onLand;
         }
