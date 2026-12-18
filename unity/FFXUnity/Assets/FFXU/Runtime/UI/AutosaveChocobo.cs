@@ -947,6 +947,10 @@ namespace FFXU.Runtime.UI
             bool waited = _pixels is { IsCompleted: false };
             if (_desert)
             {
+                // review B555: the worker starts on entering the room, the moment the room-change autosave fires, so
+                // it has no head start: never wait on it here. Until it is done the quad keeps no texture (the fade-in
+                // starts at 0) and the next tick tries again; a done task is one bool read, no allocation.
+                if (_desertPixels is { IsCompleted: false }) return;
                 var drawn = _desertPixels?.Result ?? AutosaveCactuarSprite.BuildPixels();
                 _desertPixels = null;
                 _desertSheet = AutosaveCactuarSprite.CreateTexture(drawn);
