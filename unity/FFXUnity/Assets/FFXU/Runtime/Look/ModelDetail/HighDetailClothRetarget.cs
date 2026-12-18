@@ -1128,6 +1128,54 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return result;
         }
 
+        /// <summary>
+        /// Lane B551 (the census): a GLB's vertices and weights, which of them are body (not a cloth primitive), and how
+        /// many bones its skin has, as <see cref="ClothFallback.FitBody"/> takes them.
+        /// </summary>
+        internal static (Vector3[] Verts, BoneWeight[] Weights, bool[] Body, int BoneCount) CensusBody(string glbPath)
+        {
+            var verts = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            var body = new List<bool>();
+            int boneCount = 0;
+            ReadGlb(glbPath, out var root, out var bin);
+            if (root["nodes"] is not JArray nodes || root["meshes"] is not JArray meshes)
+                return (Array.Empty<Vector3>(), Array.Empty<BoneWeight>(), Array.Empty<bool>(), 0);
+            var skins = root["skins"] as JArray;
+            for (int ni = 0; ni < nodes.Count; ni++)
+            {
+                if (nodes[ni] is not JObject nd) continue;
+                int meshIdx = GltfExtras.Integer(nd["mesh"], -1);
+                if (meshIdx < 0 || meshIdx >= meshes.Count || meshes[meshIdx]?["primitives"] is not JArray prims) continue;
+                int skinIdx = GltfExtras.Integer(nd["skin"], -1);
+                if (skins != null && skinIdx >= 0 && skinIdx < skins.Count
+                    && GltfExtras.Integer(skins[skinIdx]?["inverseBindMatrices"], -1) is int ibm && ibm >= 0)
+                    boneCount = Math.Max(boneCount, ReadBindOrigins(root, bin, ibm)?.Length ?? 0);
+                for (int pi = 0; pi < prims.Count; pi++)
+                {
+                    if (prims[pi] is not JObject prim || prim["attributes"] is not JObject attrs) continue;
+                    bool cloth = prim["extras"]?["ffx_cloth"] is JArray c && c.Count >= 5;
+                    var pos = ReadVec3(root, bin, GltfExtras.Integer(attrs["POSITION"], -1));
+                    int jAcc = GltfExtras.Integer(attrs["JOINTS_0"], -1), wAcc = GltfExtras.Integer(attrs["WEIGHTS_0"], -1);
+                    if (pos.Length == 0 || jAcc < 0 || wAcc < 0) continue;
+                    var j = ReadJoints4(root, bin, jAcc);
+                    var w = ReadVec4(root, bin, wAcc);
+                    if (j.Length != 4 * pos.Length || w.Length != pos.Length) continue;
+                    for (int i = 0; i < pos.Length; i++)
+                    {
+                        verts.Add(pos[i]);
+                        weights.Add(new BoneWeight
+                        {
+                            boneIndex0 = j[4 * i], boneIndex1 = j[4 * i + 1], boneIndex2 = j[4 * i + 2], boneIndex3 = j[4 * i + 3],
+                            weight0 = w[i].x, weight1 = w[i].y, weight2 = w[i].z, weight3 = w[i].w,
+                        });
+                        body.Add(!cloth);
+                    }
+                }
+            }
+            return (verts.ToArray(), weights.ToArray(), body.ToArray(), boneCount);
+        }
+
         private static float[]? ReadColourRed(JObject root, byte[] bin, int accIdx, int expect)
         {
             if (accIdx < 0 || !GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || count != expect)

@@ -62,7 +62,8 @@ namespace FFXU.Tests.EditMode
             return t!;
         }
 
-        private ClothFallback.State Rig(ClothFallback.Topology t, out Transform bone, ClothFallback.Capsule[]? caps = null)
+        private ClothFallback.State Rig(ClothFallback.Topology t, out Transform bone, ClothFallback.Capsule[]? caps = null,
+            ClothFallback.Box[]? boxes = null)
         {
             var go = new GameObject("cloth-bone");
             _made.Add(go);
@@ -73,6 +74,7 @@ namespace FFXU.Tests.EditMode
                 Bones = new[] { bone },
                 Bindposes = new[] { Matrix4x4.identity },
                 Capsules = caps ?? Array.Empty<ClothFallback.Capsule>(),
+                Boxes = boxes ?? Array.Empty<ClothFallback.Box>(),
             };
             ClothFallback.Allocate(st);
             return st;
@@ -170,6 +172,184 @@ namespace FFXU.Tests.EditMode
             var r = ClothFallback.SurfaceRadii(t, caps);
             Assert.That(r[0], Is.LessThan(0.5f).And.GreaterThan(0.4f), "shrunk to clear the slots");
             Assert.AreEqual(0f, r[1], "a capsule through the cloth is dropped");
+        }
+
+        /// <summary>
+        /// Lane B551: a body bone that is no tube (a slab: a chest, a pelvis, a head) gets a box fitted to its vertices,
+        /// and a sheet that falls against it stays outside it. Before the boxes such a bone had no collider at all
+        /// (Tidus's hood and collar ride on his chest), and the sheet sank into the slab: the second half of this test
+        /// is that same sheet on the same slab with no collider, and it is inside.
+        /// </summary>
+        [Test]
+        public void ASlabBoneGetsABoxThatKeepsTheClothOutOfIt()
+        {
+            // a slab of body vertices on bone 0 behind the sheet: 9 wide (x), 7 tall (y), 1 thick (z). It is a slab, not a
+            // tube: its vertices lie far from any one axis (85th percentile 1.69 x the median), so it takes a box.
+            var verts = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            var body = new List<bool>();
+            for (int ix = 0; ix <= 36; ix++)
+            for (int iy = 0; iy <= 28; iy++)
+            for (int iz = 0; iz <= 4; iz++)
+            {
+                verts.Add(new Vector3(-1f + ix * 0.25f, -6f + iy * 0.25f, -1.5f + iz * 0.25f));
+                weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1f });
+                body.Add(true);
+            }
+            var fitted = ClothFallback.FitBody(verts, weights.ToArray(), body.ToArray(), 1);
+            Assert.AreEqual(0, fitted.Capsules.Length, "a slab is no tube: no capsule");
+            Assert.AreEqual(1, fitted.Boxes.Length, "the slab gets a box");
+            var box = fitted.Boxes[0];
+            var halves = new[] { box.Half.x, box.Half.y, box.Half.z };
+            Array.Sort(halves);
+            Assert.That(halves[2], Is.EqualTo(4.5f).Within(0.2f), "the box is as wide as the slab");
+            Assert.That(halves[1], Is.EqualTo(3.5f).Within(0.2f), "... as deep");
+            Assert.That(halves[0], Is.EqualTo(0.5f).Within(0.05f), "... and as thick");
+
+            // the sheet's bind pose sticks out in front of the slab (the pins at z 0, the slab's front face at z -0.5);
+            // under gravity it swings down and back against that face
+            var t = Sheet(5, 6);
+            var st = Rig(t, out var bone, fitted.Capsules, fitted.Boxes);
+            Assert.That(st.BoxHalf[0].x, Is.GreaterThan(0f), "the bind pose is clear of the box: it is kept");
+            // the same sheet on the same slab with no collider at all (the bug)
+            var plain = Rig(t, out var bone2);
+            int inside = 0, insidePlain = 0;
+            float deepest = float.MinValue;
+            for (int f = 0; f < 240; f++)
+            {
+                Vector3 at = new Vector3(0f, 0f, 0.5f * Mathf.Sin(f * 0.1f));
+                bone.position = at;
+                Step(st, 1f / 60f);
+                bone2.position = at;
+                Step(plain, 1f / 60f);
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Pinned[i]) continue;
+                    if (Inside(st, i, 0.05f)) inside++;
+                    if (InBox(plain.X[i] - at - box.Center, box, 0.05f)) insidePlain++;
+                    Vector3 d = st.X[i] - st.BoxC[0];
+                    float depth = Mathf.Min(st.BoxH[0].x - Mathf.Abs(Vector3.Dot(d, st.BoxU[0])),
+                        Mathf.Min(st.BoxH[0].y - Mathf.Abs(Vector3.Dot(d, st.BoxV[0])), st.BoxH[0].z - Mathf.Abs(Vector3.Dot(d, st.BoxW[0]))));
+                    deepest = Mathf.Max(deepest, depth);
+                }
+            }
+            TestContext.WriteLine($"box centre {box.Center}, axes {box.U} {box.V} {box.W}, halves {box.Half}");
+            TestContext.WriteLine($"free slots inside the slab over 240 frames: with the box {inside}, without a collider {insidePlain}; "
+                + $"the deepest a free slot with the box gets is {deepest:F3} inside it");
+            Assert.AreEqual(0, inside, "the cloth stays out of the slab");
+            Assert.That(insidePlain, Is.GreaterThan(0), "without a collider the cloth sinks into the slab");
+        }
+
+        /// <summary>
+        /// Lane B551: the box a slot collides with is its faces plus the collision margin. A sheet modelled a hair
+        /// outside a face (inside the margin, as Tidus's hood is modelled against his back) must not be pushed off
+        /// the body on its first step: the face comes in to 0.95 of the slot's distance from the centre less the
+        /// margin, so the slot is outside the box it collides with.
+        /// </summary>
+        [Test]
+        public void ASheetModelledAWhiskerOutsideASlabFaceIsNotPushedOffIt()
+        {
+            // a vertical sheet hanging 0.03 in front of a slab's front face (z -0.5): inside the 0.08 margin
+            int w = 5, h = 6;
+            var verts = new List<Vector3>();
+            var u = new List<float>();
+            var red = new List<float>();
+            var weights = new BoneWeight[w * h];
+            for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+            {
+                verts.Add(new Vector3(c, -r, -0.47f));
+                u.Add(10 + r * w + c);
+                red.Add(r == 0 ? 0.2f : 1f);
+                weights[r * w + c] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < h; r++)
+            for (int c = 0; c + 1 < w; c++)
+            {
+                int a = r * w + c, b = a + 1, d = a + w, e = d + 1;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, w * h);
+            Assert.IsNotNull(t);
+            var box = new ClothFallback.Box(0, new Vector3(2f, -3f, -1f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(4.5f, 3.5f, 0.5f));
+            var st = Rig(t!, out _, null, new[] { box });
+            float face = st.BoxCenter[0].z + st.BoxHalf[0].z;
+            TestContext.WriteLine($"front face at z {face:F4} (the slab's own is at -0.5), the sheet at -0.47, the margin {ClothFallback.CollisionMargin}");
+            Assert.That(face + ClothFallback.CollisionMargin, Is.LessThan(-0.47f), "the face plus the margin is under the sheet");
+            // gravity stretches the hanging sheet a little down its own plane (y); the box would push it off the
+            // face (z), and nothing else moves it in z
+            float off = 0f, sag = 0f;
+            for (int f = 0; f < 120; f++)
+            {
+                Step(st, 1f / 60f);
+                for (int i = 0; i < t!.Count; i++)
+                {
+                    off = Mathf.Max(off, Mathf.Abs(st.X[i].z - t.Rest[i].z));
+                    sag = Mathf.Max(sag, t.Rest[i].y - st.X[i].y);
+                }
+            }
+            TestContext.WriteLine($"after 120 still frames the furthest any slot is off the face (z): {off:F4}; the sheet sags {sag:F4} down its own plane");
+            Assert.That(off, Is.LessThan(0.01f), "no slot is pushed off the face");
+        }
+
+        /// <summary>True when slot <paramref name="i"/> is inside the surface's first box by more than <paramref name="slack"/> on every axis.</summary>
+        private static bool Inside(ClothFallback.State st, int i, float slack)
+        {
+            Vector3 d = st.X[i] - st.BoxC[0];
+            return Mathf.Abs(Vector3.Dot(d, st.BoxU[0])) < st.BoxH[0].x - slack
+                && Mathf.Abs(Vector3.Dot(d, st.BoxV[0])) < st.BoxH[0].y - slack
+                && Mathf.Abs(Vector3.Dot(d, st.BoxW[0])) < st.BoxH[0].z - slack;
+        }
+
+        /// <summary>True when a point in the box's bone space is inside <paramref name="box"/> by more than <paramref name="slack"/> on every axis.</summary>
+        private static bool InBox(Vector3 d, ClothFallback.Box box, float slack)
+        {
+            return Mathf.Abs(Vector3.Dot(d, box.U)) < box.Half.x - slack
+                && Mathf.Abs(Vector3.Dot(d, box.V)) < box.Half.y - slack
+                && Mathf.Abs(Vector3.Dot(d, box.W)) < box.Half.z - slack;
+        }
+
+        /// <summary>
+        /// Lane B551: a box that a free slot of the bind pose lies inside (its faces plus the collision margin)
+        /// shrinks for that surface, as a capsule does: the slot leaves through the face it is nearest to, and that
+        /// face comes in to 0.95 of its distance from the centre less the margin, so no slot of the bind pose is
+        /// inside the box it collides with. The other faces stay. A box that would shrink below a fifth on an axis,
+        /// or whose face would cross the centre, is dropped.
+        /// </summary>
+        [Test]
+        public void ABoxTheBindPoseSitsInsideShrinksForThatSurface()
+        {
+            var t = Sheet(5, 6); // free slots at x 0..4, y 0, z 1..5
+            var boxes = new[]
+            {
+                // under the sheet's plane and wide: every free slot is inside it and nearest to its top face
+                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 2.5f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+                // the same box moved back: the far rows are nearest to the front face, the near rows to the top
+                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 0f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+                // a box the whole part's middle lies in: both side faces come in to the slots, and it is dropped
+                new ClothFallback.Box(0, new Vector3(2f, 0f, 3f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+            };
+            var (centers, halves) = ClothFallback.SurfaceBoxes(t, boxes);
+            Assert.That(halves[0].x, Is.GreaterThan(0f), "the first box is kept");
+            // the top face is 0.95 of the slots' height above the centre less the margin: just under the sheet; nothing else moved
+            Assert.That(centers[0].y + halves[0].y, Is.EqualTo(-0.3f + 0.95f * 0.3f - ClothFallback.CollisionMargin).Within(1e-4f), "the top face came in to the slots");
+            Assert.That(centers[0].y - halves[0].y, Is.EqualTo(-1.3f).Within(1e-4f), "the bottom face did not move");
+            Assert.That(centers[0].x + halves[0].x, Is.EqualTo(12f).Within(1e-4f), "nor the sides");
+            Assert.That(centers[0].z - halves[0].z, Is.EqualTo(-7.5f).Within(1e-4f));
+            // the second box: its front face came in to the nearest row that is nearer to it than to the top (z = 4)
+            Assert.That(centers[1].z + halves[1].z, Is.EqualTo(0.95f * 4f - ClothFallback.CollisionMargin).Within(1e-4f), "the front face came in to the far rows");
+            Assert.That(centers[1].z - halves[1].z, Is.EqualTo(-10f).Within(1e-4f), "the back face did not move");
+            Assert.That(centers[1].y + halves[1].y, Is.EqualTo(-0.3f + 0.95f * 0.3f - ClothFallback.CollisionMargin).Within(1e-4f), "the top face came in to the near rows");
+            for (int b = 0; b < 2; b++)
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Assert.IsFalse(InBox(t.Rest[i] - centers[b], new ClothFallback.Box(0, centers[b], Vector3.right, Vector3.up, Vector3.forward, halves[b]), -ClothFallback.CollisionMargin),
+                        $"slot {i} of the bind pose is outside box {b} and its margin");
+                }
+            Assert.AreEqual(0f, halves[2].x, "a box the part's middle lies in is dropped");
         }
 
         /// <summary>
@@ -625,8 +805,11 @@ namespace FFXU.Tests.EditMode
         {
             var t = Sheet(5, 6);
             var cap = new ClothFallback.Capsule(0, new Vector3(-2f, -4f, 1.0f), new Vector3(6f, -4f, 1.0f), 1.2f);
-            var a = Rig(t, out var boneA, new[] { cap });
-            var b = Rig(t, out var boneB, new[] { cap });
+            // lane B551: a slab beside it, turned off the axes: the sheet falls between the two
+            var box = new ClothFallback.Box(0, new Vector3(2f, -2.5f, -0.6f),
+                new Vector3(0.8f, 0f, 0.6f), Vector3.up, new Vector3(-0.6f, 0f, 0.8f), new Vector3(2.5f, 1.5f, 0.4f));
+            var a = Rig(t, out var boneA, new[] { cap }, new[] { box });
+            var b = Rig(t, out var boneB, new[] { cap }, new[] { box });
             float most = 0f;
             for (int f = 0; f < 240; f++)
             {
@@ -1171,6 +1354,119 @@ namespace FFXU.Tests.EditMode
                 TestContext.WriteLine(report.ToString());
             }
             Assert.IsEmpty(problems, string.Join("\n", problems));
+        }
+
+        /// <summary>
+        /// Lane B551: every bone that carries free slots of a cloth part and has body vertices of its own has a collider
+        /// behind that part (a capsule or a box), so that no cloth hangs against a body with nothing to keep it out.
+        /// Tidus's hood and collar ride on a chest that had none (owner report, build 176, bjyt12); the same layout is
+        /// on the other party members (Yuna's sash and sleeves, Auron's coat, Lulu's dress and belts, Rikku's). And the
+        /// rule a box follows: no free slot of the bind pose is inside the box it collides with (its faces plus the
+        /// margin), so no part is pushed off the body it was modelled against. Needs FFXU_HD_CENSUS_DIR.
+        /// </summary>
+        [Test]
+        public void EveryClothBoneWithBodyVertsHasACollider()
+        {
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache's chr folder holding c001..c008 and c101..c108");
+            int checkedBones = 0, boxed = 0, capsuled = 0, missing = 0, dropped = 0, boxesChecked = 0, inside = 0;
+            for (int k = 1; k <= 8; k++)
+            {
+                foreach (string model in new[] { "c00" + k, "c10" + k })
+                {
+                    string path = Path.Combine(dir!, model + ".glb");
+                    var (verts, weights, body, boneCount) = HighDetailClothRetarget.CensusBody(path);
+                    Assert.That(verts.Length, Is.GreaterThan(0), $"{model}: vertices");
+                    var fitted = ClothFallback.FitBody(verts, weights, body, boneCount);
+                    // the body vertices each bone dominates (as FitBody counts them)
+                    var own = new int[boneCount];
+                    for (int v = 0; v < verts.Length; v++)
+                    {
+                        if (!body[v]) continue;
+                        int bone = Dominant(weights[v], out float best);
+                        if (best >= 0.6f && bone >= 0 && bone < boneCount) own[bone]++;
+                    }
+                    foreach (var (mesh, prim, surface, topo) in HighDetailClothRetarget.FallbackTopologies(path))
+                    {
+                        if (topo == null) continue;
+                        // the guarantee, over every box of the body against this part
+                        foreach (var box in fitted.Boxes)
+                        {
+                            var (centres, halves) = ClothFallback.SurfaceBoxes(topo, new[] { box });
+                            if (halves[0].x <= 0f) continue;
+                            boxesChecked++;
+                            for (int i = 0; i < topo.Count; i++)
+                            {
+                                if (topo.Rep[i] < 0 || topo.Pinned[i]) continue;
+                                Vector3 d = topo.Rest[i] - centres[0];
+                                if (Mathf.Abs(Vector3.Dot(d, box.U)) < halves[0].x + ClothFallback.CollisionMargin
+                                    && Mathf.Abs(Vector3.Dot(d, box.V)) < halves[0].y + ClothFallback.CollisionMargin
+                                    && Mathf.Abs(Vector3.Dot(d, box.W)) < halves[0].z + ClothFallback.CollisionMargin)
+                                {
+                                    inside++;
+                                    TestContext.WriteLine($"  {model} m{mesh}p{prim}: slot {i} of the bind pose is inside the box of bone {box.Bone}");
+                                }
+                            }
+                        }
+                        var riding = new Dictionary<int, int>();
+                        for (int i = 0; i < topo.Count; i++)
+                        {
+                            if (topo.Rep[i] < 0 || topo.Pinned[i]) continue;
+                            int bone = Dominant(topo.Weights[i], out _);
+                            riding[bone] = riding.TryGetValue(bone, out int n) ? n + 1 : 1;
+                        }
+                        foreach (var kv in riding)
+                        {
+                            // a cloth chain bone, or one with too few vertices of its own, has nothing to fit
+                            if (kv.Key < 0 || kv.Key >= boneCount || own[kv.Key] < 24) continue;
+                            checkedBones++;
+                            bool isCapsule = false, isBox = false, live = false;
+                            for (int c = 0; c < fitted.Capsules.Length; c++)
+                                if (fitted.Capsules[c].Bone == kv.Key)
+                                {
+                                    isCapsule = true;
+                                    live |= ClothFallback.SurfaceRadii(topo, new[] { fitted.Capsules[c] })[0] > 0f;
+                                }
+                            for (int c = 0; c < fitted.Boxes.Length; c++)
+                                if (fitted.Boxes[c].Bone == kv.Key)
+                                {
+                                    isBox = true;
+                                    live |= ClothFallback.SurfaceBoxes(topo, new[] { fitted.Boxes[c] }).Halves[0].x > 0f;
+                                }
+                            if (isCapsule) capsuled++;
+                            if (isBox) boxed++;
+                            if (!isCapsule && !isBox)
+                            {
+                                missing++;
+                                TestContext.WriteLine($"  {model} m{mesh}p{prim}: bone {kv.Key} carries {kv.Value} free slots and {own[kv.Key]} body verts, no collider");
+                            }
+                            else if (!live)
+                            {
+                                dropped++;
+                                TestContext.WriteLine($"  {model} m{mesh}p{prim}: bone {kv.Key} ({kv.Value} free slots): the collider is dropped for this part (its bind pose is inside it)");
+                            }
+                        }
+                    }
+                    TestContext.WriteLine($"{model}: {fitted.Capsules.Length} capsules, {fitted.Boxes.Length} boxes");
+                }
+            }
+            TestContext.WriteLine($"collider census: {checkedBones} cloth-carrying bones with body vertices, {capsuled} on a capsule, {boxed} on a box, {missing} without, {dropped} dropped for their part");
+            TestContext.WriteLine($"box rule: {boxesChecked} box-and-part pairs, {inside} free slots of a bind pose inside the box they collide with");
+            Assert.That(checkedBones, Is.GreaterThan(0));
+            Assert.AreEqual(0, missing, "every bone that carries cloth and has body vertices has a collider");
+            Assert.AreEqual(0, inside, "no free slot of a bind pose is inside the box it collides with");
+        }
+
+        /// <summary>The bone a weight carries most (the weights are not sorted).</summary>
+        private static int Dominant(BoneWeight w, out float best)
+        {
+            int bone = w.boneIndex0;
+            best = w.weight0;
+            if (w.weight1 > best) { best = w.weight1; bone = w.boneIndex1; }
+            if (w.weight2 > best) { best = w.weight2; bone = w.boneIndex2; }
+            if (w.weight3 > best) { best = w.weight3; bone = w.boneIndex3; }
+            return bone;
         }
 
         [Test]
