@@ -132,8 +132,14 @@ per-frame callback.
 
 Position-based cloth on the drawn game clock (paused with the game, ×1/×2/×4 alike, substeps ≤ 1/60 s, at most 8 a
 frame). The surface's pinned slots (vertex colour red ≤ 0.3) follow the skin; the rest fall under gravity, keep their
-bind-pose edge lengths, stay within their path length of the nearest pin (a tether), and are pushed out of capsules
-fitted to the body's own vertices (`CollisionMargin` 0.08). Per-part damping, gravity, anchors and compress stiffness come
+bind-pose edge lengths, stay within their path length of the nearest pin (a tether), and are pushed out of the body's
+colliders (`CollisionMargin` 0.08): one per bone with at least 24 body vertices of its own. A tube (a limb: most of
+its vertices lie near the median distance from their principal axis) takes a capsule, that median as its radius. Any
+other bone takes a box (B551): its vertices along their three principal axes, between their 2nd and 98th percentiles.
+Before B551 such a bone (Tidus's chest under his hood and collar, a pelvis, a head) had no collider at all and the
+cloth sank into it. Per surface, a capsule shrinks to clear the bind pose of the part's free slots, and each box face
+a free slot lies inside comes in to 0.95 of that slot's distance from the centre; a collider that would shrink below
+a fifth is dropped for that part. Per-part damping, gravity, anchors and compress stiffness come
 from the game's `.chr` cloth-strand data (`(model, piece % 100)`, B208). `StitchSeams` welds UV and normal seam splits.
 The start settle (36 steps) runs in the Burst job. Off with `--no-cloth-fallback`; force for a model with
 `--cloth-fallback-force=c001,c005`.
