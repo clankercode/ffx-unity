@@ -113,11 +113,13 @@ namespace FFXU.Modding
             FireLoopChanged(false, why);
             // Lane B553: an end is never silent — the owner's toast names the reason (its status line
             // follows from the loop_changed event). A plain Stop press needs no toast (the status says
-            // so); every host- or driver-ended run gets one.
+            // so); every host- or driver-ended run gets one. Review: the host is every mod's, so the
+            // toast is the host's own form (AnswerToast: the mod's name, then what happened, cut to the
+            // feed's one row), not one bundled mod's window title.
             if (!string.Equals(why, "stopped", StringComparison.Ordinal))
             {
                 var m = Find(owner);
-                if (m != null) Toast(m, $"Auto-run Until: stopped ({why})", false);
+                if (m != null) AnswerToast(m, true, $"auto-run stopped ({why})", null);
                 Debug.Log($"ffx auto-run: ended ({why}) for {owner}");
             }
         }
