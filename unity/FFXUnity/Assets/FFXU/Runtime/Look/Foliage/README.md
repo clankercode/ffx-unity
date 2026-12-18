@@ -153,6 +153,27 @@ Dev flags: `--flora-crystal=off` (the set off for a before picture), `--flora-se
 in a region that has its own set; `auto` or nothing follows the region), `--flora-set-log` (one log line per
 material: kind, facts, pieces). `--foliage-cost` adds a last `+crystal` phase in a room with a region set.
 
+### Macalania's hero pieces (`Look/Flora/FloraHeroes.cs`, `FloraHero.shader`)
+
+Lane B550. A few large authored pieces, each placed by hand where it composes its room's shot: an icicle fringe under
+maca05's rock lip and a frozen seep down maca03's gorge wall. The meshes are generated in Blender by
+`tools/blender/macalania/*.py` (our own shapes, no game data) and ship as text in `Resources/Heroes/` (`v x y z nx ny nz
+r g b` in metres on Unity's axes, `t a b c`), with one line per piece in `placements.txt` (room, name, mesh, position in
+scene units, angles, scale, skin, optional `texscale=`, `tint=`, `rim=`, `glint=`, `pale=`, `core=`, `ice=`,
+`clear=`). Each piece wears one of the room's own materials (ice, snow, crystal or wall, picked by how they look) in
+world space, lit by the light the room bakes into that material; a wall piece wears only the room's wall. Ice takes
+the B548 crystals' rule: the hue of the room's own material (mostly its texture's lit mean, which is steady, plus a
+little of each texel's), at the level of the room's sky rather than its rock, about two thirds of the sky's brightness
+in the deep core, rising to the sky's where the mesh's vertex colour says the ice thins. Over it, the room's sky
+light: `rim=` on thin edges the eye grazes, `glint=` for light through thin ice and a gloss on the lit side, `pale=`
+for pale tips, `core=` for the deeper, more saturated core (each 1 by default, 0 off); `ice=0` draws the room's own
+lit material instead. Remastered only and visual only: no collider, walk mesh or camera change. A piece nearer the
+walked floor than its `clear=` distance is not drawn.
+
+Dev flags: `--heroes=off` (none), `--heroes=a,b` (only those), `--hero-dir=DIR` (a folder of placements and meshes
+that replaces the build's, for trying a piece without a build). `--foliage-cost` adds a last `+heroes` phase in a room
+with pieces.
+
 ### Macalania's frozen lake (`Look/Flora/FloraLake.cs`, `FloraLakeMap.shader`, `FloraLakeSurface.hlsl`)
 
 Lane B548 (owner pick L3 "deep ice + wind", and "enhance the snow too"). A frozen-lake room is one of Macalania's set
