@@ -1,4 +1,4 @@
-ready 23d44cac3
+ready 072d98d87
 
 # B547 small-leftovers: report
 
@@ -24,7 +24,7 @@ Docs 6fe097303; test fix bf871f268.
 - tools/unity.sh check: ok (first run CS0102, fixed in 8fdf03b04).
 - tools/unity.sh test EditMode "<filter>" on 0aae0fee0: 607 tests, 605 passed, 0 failed, 2 skipped ("when the game is
   there").
-- ffxu-dev merged twice (0aae0fee0, 23d44cac3: other lanes' files only); tests not rerun after the second.
+- ffxu-dev merged three times (tests ran on 0aae0fee0; later merges brought other lanes' files only: not rerun).
 - tools/unity.sh build linux64, tools/xleft.sh --host x-boss sync: ok.
 - Still for item 5: not taken. The hidden run (--camera=free --devsave=7 --battle=6,0,0) hit its 120 s limit on the
   title: Free asked at launch is the field's Free, whose hold parks the game before the battle starts. A still needs a

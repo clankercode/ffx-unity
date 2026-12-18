@@ -16,6 +16,21 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B542 auron-menu-arm: LANDED 8729fc4f1 (lane 0047dbc99)
+Menu figures hide parts by the pose set they play (battle idle shows Auron's free arm, field idle the tucked arm);
+the game swaps only Auron's arm pair by motion set. Opus-high lane, Opus-medium review: land with follow-ups, no fixes;
+207/207, old rule fails 3/13 MenuFigure tests; StateView3D change only in the reserve-portrait branch. Batch 206
+POSTLAND OK. Follow-ups: (a) a reserve portrait's first frame cuts parts before its idle clip is known (not drawn
+until its first pose, so likely unseen); (b) a live battle run with Auron in reserve on his battle idle.
+
+## B540 ui-fixes-7: LANDED a19996693 (lane 46485d79d)
+Slider handle centred on the track with the fill ending at it (all eight sliders one style); the Sphere Grid dock is
+laid out from the footer's measured height. MiniMax-M4 trial lane, muse-ember review: land with follow-ups, 2 fixes
+(source scan catches qualified Slider constructions; footer reserve resets on close and the dock min is clamped).
+432/433 (1 skip), live slider + grid-stats PASS on x-boss. Batch 207 POSTLAND OK. Follow-ups: (a) a census against
+the game's own longest node strings if a node is ever taller than the stand-ins; (b) the footer's fixed strings
+("Unlocked by", hints) are English-only.
+
 ## B463a airship-world-map: LANDED 42943e1e2 (lane 6a927ef2a)
 Tech half of B463: a 3D board of Spira on the airship (map 382) that drives the game's own destination list by taps
 (learned list, one tap in flight, never acts while the game's question is up), behind `--airship-map-board`.
