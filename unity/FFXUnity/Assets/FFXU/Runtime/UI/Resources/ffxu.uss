@@ -307,6 +307,10 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 /* Lane B497 (free-cam-keys): the free camera's persistent toasts (game paused in Free, battle free camera controls),
    the look toast's box one row under it, clear of the battle camera bar (top 2 px) and the look toast (top 28 px). */
 .free-cam-toast-host { top: 70px; }
+/* Lane B544 (autobattle-editor-followups): the host's toast for a mod it stopped (its budget, an error): the look toast's
+   box in the free camera's row while that toast is not shown, one row under it (112 px, set inline) while it is. */
+.mod-stop-toast-host { top: 70px; }
+.mod-stop-toast { border-left-color: #e28a76; }
 /* Lane B323 (intro-skip-hint): bottom-right skip hint on non-skip input during intro / FMV, clear of Skip FMV (bottom-left) and subtitles (bottom-centre). */
 .intro-skip-hint { position: absolute; right: 28px; bottom: 28px; flex-direction: row; align-items: center; max-width: 90%; padding: 7px 15px 7px 13px; background-color: rgba(13, 36, 45, 0.90); border-width: 1px; border-color: #4c777a; border-left-width: 3px; border-left-color: #84c8ba; border-radius: 4px; }
 .intro-skip-key { margin: 0 7px; padding: 2px 8px; font-size: 15px; -unity-font-style: bold; color: #ffe1aa; background-color: rgba(9, 26, 33, 0.92); border-width: 1px; border-color: #84c8ba; border-radius: 3px; white-space: nowrap; flex-shrink: 0; }

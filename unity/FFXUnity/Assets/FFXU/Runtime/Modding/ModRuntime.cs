@@ -1928,6 +1928,16 @@ namespace FFXU.Modding
             if (Toasts.Count > 64) Toasts.RemoveAt(0);
             if (Ui.Instance?.Pickups is { } feed)
                 feed.Add(error ? (byte)10 : (byte)1, 0, 1, text, Time.realtimeSinceStartupAsDouble);
+            // lane B544: the host's toast for a mod it stopped is the one said after the stop (ModHost.Fail stops it
+            // first), so the mod is not running now. The feed's row is covered in a battle and the mod's windows went
+            // with it: this one is said once more, whole, where nothing covers it.
+            if (error && _host?.Find(modId) is { Running: false })
+            {
+                string whole = _host.ToastWhole(modId);
+                string said = whole.Length > 0 ? whole : text;
+                Ui.Instance?.ModStopped(said);
+                Debug.Log($"ffxu mods: {modId} is stopped; said over the game: {said}");
+            }
             // lane B290: the Esc menu covers the toasts; its Mods page shows the last one under its list, as it was said
             // before the pickup feed's one row cut it (lane B379: the note has the room)
             if (Ui.Instance is { Pause: { Blocking: true } })
