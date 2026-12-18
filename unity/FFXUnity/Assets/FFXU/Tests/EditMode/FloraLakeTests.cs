@@ -116,6 +116,32 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void DeepCracksKeepToTheFloorsHeight()
+        {
+            // the lake's level ice is the floor walked on: whole cracks there and below it
+            Assert.AreEqual(1f, FloraLake.DeepFloorFade(0f));
+            Assert.AreEqual(1f, FloraLake.DeepFloorFade(-40f), "ice below the floor (a sunken shelf) keeps its cracks");
+            Assert.AreEqual(1f, FloraLake.DeepFloorFade(FloraLake.DeepFullAboveFloor), "a drift or ledge a little above the floor");
+            // ground rising well above the floor (a snow mountain's faces, a far ridge) carries none
+            Assert.AreEqual(0f, FloraLake.DeepFloorFade(FloraLake.DeepNoneAboveFloor));
+            Assert.AreEqual(0f, FloraLake.DeepFloorFade(600f), "a mountain face 60 m up");
+            float mid = FloraLake.DeepFloorFade((FloraLake.DeepFullAboveFloor + FloraLake.DeepNoneAboveFloor) * .5f);
+            Assert.That(mid, Is.InRange(.4f, .6f), "a soft fade between, never a cut line along a contour");
+            Assert.AreEqual(1f, FloraLake.DeepFloorFade(float.NaN), "no floor height: cracks as the material allows");
+            for (float h = -10f; h < 120f; h += 5f)
+                Assert.LessOrEqual(FloraLake.DeepFloorFade(h + 5f), FloraLake.DeepFloorFade(h), "fades only upward");
+
+            // the shader draws the same rule from the room's walk-mesh floor field
+            string surface = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "FloraLakeSurface.hlsl"));
+            float Define(string name) => float.Parse(Regex.Match(surface, "#define " + name + @"\s+([\d.]+)").Groups[1].Value,
+                System.Globalization.CultureInfo.InvariantCulture);
+            Assert.AreEqual(FloraLake.DeepFullAboveFloor, Define("LAKE_DEEP_ABOVE_FULL"));
+            Assert.AreEqual(FloraLake.DeepNoneAboveFloor, Define("LAKE_DEEP_ABOVE_NONE"));
+            StringAssert.Contains("crackable *= LakeFloorFade(v.world);", surface, "deep cracks fade by the floor's height");
+            StringAssert.Contains("float deepK = iceK * crackable;", surface);
+        }
+
+        [Test]
         public void StrengthsAreReadFromTheArgument()
         {
             Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths(null));

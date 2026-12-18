@@ -164,10 +164,13 @@ opaque ice, snow, bank, wall and cool-textured block materials are swapped for `
 `ClassicSurface.hlsl` untouched and changes only texels whose lit colour is the lake's: ice (saturated cool blue) or
 snow (pale, low saturation, cool), so soil, roots and wood in the same texture keep the game's colour.
 
-- **Deep ice** (materials of level ice whose texture is the lake's saturated blue, `IsDeepIce`): two world-space
-  fracture networks (115- and 30-unit jittered cells) traced as vertical planes hanging into the ice; each crack is a
-  thin bright line with a blue-green curtain seen down into it by a refracted ray (parallax), frost feathering along
-  it, and a sky sheen at grazing angles. Faded on slopes (by the normal) and with distance.
+- **Deep ice** (cool ice or crystal ground, `IsDeepIce`; per texel only the lake's dark saturated blue): a broken
+  world-space fracture network (80-unit warped cells, long cracks on their own turned 190-unit axes, 26-unit small
+  plates) traced as vertical planes hanging into the ice; each crack is a thin bright line with a blue-green curtain
+  seen down into it by a refracted ray (parallax), frost fronds in stretches along it, and a sky sheen at grazing
+  angles. Faded on slopes (by the normal), with distance, and by height above the nearest walk floor (the moss's
+  walk-mesh field, uploaded for lake rooms too: whole to 2.5 m, none from 8 m, `FloraLake.DeepFloorFade`), so a
+  snow mountain's faces and far ridges keep sheen and sparkle but no cracks.
 - **Snow**: grazing sparkle grains, a cold lift in the shade, a wind-scoured drift ratio (sastrugi) along the wind,
   never a new palette.
 - **Wind**: thin streaks of snow snaking low along the room's wind direction (`_FoliageWind`) in gusts, and a light
