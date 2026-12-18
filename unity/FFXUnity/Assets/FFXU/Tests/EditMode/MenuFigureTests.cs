@@ -244,6 +244,74 @@ namespace FFXU.Tests.MenuModels
             finally { TearDown(stage, root, mesh); }
         }
 
+        private static FFXU.Runtime.ReserveIdle.Clip Idle(int kind) =>
+            new FFXU.Runtime.ReserveIdle.Clip(1, 1, 30f, new float[FFXU.Runtime.ReserveIdle.Clip.Stride]) { Kind = kind };
+
+        [Test]
+        public void AnAuronFigureOnHisBattleIdleShowsTheArmInTheSleeve()
+        {
+            // Owner report hiku19 (build 243, B542): the chooser plays Auron's battle idle, on which his right arm hangs in
+            // the sleeve (model 1); with the menu rule it drew the tucked arm (model 2) stiff across his chest beside an
+            // empty sleeve. In a battle the game hides model 2 and shows model 1 (--selftest-pose: c003 0x31001 hidden 2).
+            var stage = new FFXU.Runtime.UI.PartyPicker.PartyPickerStage();
+            var (root, inst, mesh) = Figure("c003_battle");
+            try
+            {
+                stage.StageMemberForTest("c003", inst, Idle(0));
+                Assert.That(stage.HiddenAppliedOf(0), Is.EqualTo(1UL << 2), "the battle idle hides model 2");
+                Assert.IsTrue(Cut(inst, 2), "the tucked arm is cut away");
+                Assert.IsFalse(Cut(inst, 1), "the free arm in the sleeve shows");
+                Assert.IsFalse(Cut(inst, 0));
+                string differ = stage.PartsCensus(null, out int figures, out int agree, out _);
+                Assert.That((figures, agree), Is.EqualTo((1, 1)), differ);
+                // the field idle takes the field's pair again
+                stage.StageMemberForTest("c003", inst, Idle(1));
+                Assert.That(stage.HiddenAppliedOf(0), Is.EqualTo(1UL << 1), "the field idle hides model 1");
+                Assert.IsTrue(Cut(inst, 1));
+                Assert.IsFalse(Cut(inst, 2), "the arm tucked in the coat shows");
+            }
+            finally { TearDown(stage, root, mesh); }
+        }
+
+        [Test]
+        public void EveryPartyFigureShowsTheGamesSubmeshesForThePoseItPlays()
+        {
+            // B542: the visible submesh set of each party model on each pose set equals the game's for its character there,
+            // as --selftest-pose logged it (battle 34 and the field of devsave 82): in a battle c003 hides model 2, in the
+            // field and its menus model 1; c001, c002 and c004-c008 hide none in either. No pose (the rest pose) keeps the
+            // game's state. A part the room hides beyond the pose pair stays hidden on either pose.
+            string[] party = { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008" };
+            foreach (string model in party)
+            {
+                bool auron = model == "c003";
+                ulong battle = auron ? 1UL << 2 : 0UL, field = auron ? 1UL << 1 : 0UL;
+                Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(null, model, model, false, true), Is.EqualTo(battle), model + " battle idle");
+                Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(null, model, model, false, false), Is.EqualTo(field), model + " field idle");
+                Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(null, model, model, false, null), Is.EqualTo(field), model + " rest pose");
+                // in the room: the field's state with the pose pair as the pose has it
+                Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(field, model, model, false, true), Is.EqualTo(battle), model + " in the room, battle idle");
+                Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(field | 1UL << 5, model, model, false, true), Is.EqualTo(battle | 1UL << 5),
+                    model + " another hidden part stays");
+                Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(field, model, model, false, null), Is.EqualTo(field), model + " in the room, rest");
+                // the census: a figure cut as its pose's rule agrees with the field, one cut as the field on a battle idle not
+                Assert.IsTrue(FFXU.Runtime.UI.MenuFigure.PartsAgree(field, model, model, false, battle, battle, true, field, 0b111UL, true),
+                    model + " battle figure beside the field");
+                Assert.IsTrue(FFXU.Runtime.UI.MenuFigure.PartsAgree(field, model, model, false, field, field, true, field, 0b111UL, false),
+                    model + " field figure beside the field");
+                if (auron)
+                {
+                    Assert.IsFalse(FFXU.Runtime.UI.MenuFigure.PartsAgree(field, model, model, false, field, field, true, field, 0b111UL, true),
+                        "Auron on his battle idle with the field's arms (the hiku19 figure)");
+                    Assert.IsFalse(FFXU.Runtime.UI.MenuFigure.PartsAgree(field, model, model, false, battle, 0UL, true, field, 0b111UL, true),
+                        "Auron's battle figure that cuts neither arm");
+                }
+            }
+            // an outfit has its own ids: its rule is all or nothing and the pose pair does not reach it
+            Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(null, "c003", "c103", false, true), Is.EqualTo(0UL));
+            // Rikku's claw on top of either pose
+            Assert.That(FFXU.Runtime.UI.MenuFigure.PartsMask(null, "c007", "c007", true, true), Is.EqualTo(1UL << 1));
+        }
+
         [Test]
         public void ThePartsRuleAllocatesNothing()
         {
@@ -251,16 +319,18 @@ namespace FFXU.Tests.MenuModels
             // because a member's hidden parts can change while the menu is open. It may not allocate.
             const ulong Low = 1UL << 0 | 1UL << 4;
             ulong lowBody = FFXU.Runtime.UI.MenuFigure.PartsMask(Low, "c001", "c101", false);
-            var masks = new ulong[5];
+            var masks = new ulong[7];
             FFXU.Tests.Allocations.None("the parts rule", () =>
             {
+                masks[5] = FFXU.Runtime.UI.MenuFigure.PartsMask(null, "c003", "c003", false, true);
+                masks[6] = FFXU.Runtime.UI.MenuFigure.PartsMask(1UL << 1, "c003", "c003", false, false);
                 masks[0] = FFXU.Runtime.UI.MenuFigure.PartsMask(null, "c003", "c003", false);
                 masks[1] = FFXU.Runtime.UI.MenuFigure.PartsMask(1UL << 2, "c003", "c003", false);
                 masks[2] = FFXU.Runtime.UI.MenuFigure.PartsMask(1UL << 1, "c002", "c121", false);
                 masks[3] = FFXU.Runtime.UI.MenuFigure.PartsMask(0UL, "c007", "x2_c026", true);
                 masks[4] = FFXU.Runtime.UI.MenuFigure.PartsMask(Low, "c001", "c101", false);
             });
-            Assert.That(masks, Is.EqualTo(new[] { 1UL << 1, 1UL << 2, 0UL, 0UL, lowBody }), "the rule still answers");
+            Assert.That(masks, Is.EqualTo(new[] { 1UL << 1, 1UL << 2, 0UL, 0UL, lowBody, 1UL << 2, 1UL << 1 }), "the rule still answers");
         }
 
     }

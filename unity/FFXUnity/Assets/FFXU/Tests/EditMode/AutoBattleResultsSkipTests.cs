@@ -209,6 +209,51 @@ namespace FFXU.Tests.EditMode
             Assert.That(AutoBattleResultsSkip.Taps(0x18, true, own, true, heldRecords, 1), Is.True);
         }
 
+        /// <summary>
+        /// Lane B547 (B536): a won piece the results gave no name is still a piece left behind: the close log counts it
+        /// as "(no name)", alone or among named ones. With no namer at all nothing is claimed, and the line never ends
+        /// in "left behind: " with nothing after it.
+        /// </summary>
+        [Test]
+        public void AnUnnamedPieceLeftBehindIsLoggedAsNoNameNeverAsAnEmptySuffix()
+        {
+            var store = new EquipmentMarksStore();
+            var named = WonRecord(0x7000, 100, 4);
+            var unnamed = WonRecord(0x7001, 101, 4);
+            store.Remember(GearIdentity.FingerprintOfWonGear(in named));
+            store.Remember(GearIdentity.FingerprintOfWonGear(in unnamed));
+            var records = Records(named, unnamed);
+            var e = new BattleEnd { Open = true, State = 0x1c, GearFull = true, Ap = new byte[72] };
+            e.GearSpoils.Add(new GearSpoil { Used = true, Id = 0x7000, NameId = 100, Character = 4 });
+            const string left = "ffx results: auto battle left the gear exchange (every won piece for sale)";
+
+            // both pieces left without a name: the exchange is left the same way, and both are counted
+            var blank = new EmptyResultsSkip();
+            for (int frame = 0; frame < 3; frame++)
+                blank.Step(e, true, 100u + (uint)frame, 0, _ => true, true, store, true, records, 2, (index, _) => "");
+            Assert.That(blank.ExchangeSkipped, Is.True);
+            Assert.That(blank.LeftBehindText, Is.EqualTo(EmptyResultsSkip.NoName + ", " + EmptyResultsSkip.NoName));
+            Assert.That(EmptyResultsSkip.ExchangeLeftLog(blank.LeftBehindText),
+                Is.EqualTo(left + "; left behind: (no name), (no name)"));
+
+            // one named, one not: the named one keeps its name, the other is counted
+            var mixed = new EmptyResultsSkip();
+            for (int frame = 0; frame < 3; frame++)
+                mixed.Step(e, true, 200u + (uint)frame, 0, _ => true, true, store, true, records, 2,
+                    (index, _) => index == 0 ? "Won Piece 100" : null);
+            Assert.That(mixed.ExchangeSkipped, Is.True);
+            Assert.That(mixed.LeftBehindText, Is.EqualTo("Won Piece 100, " + EmptyResultsSkip.NoName));
+
+            // no namer (the results not read): the exchange is left, and the line ends after its first clause
+            var noNamer = new EmptyResultsSkip();
+            for (int frame = 0; frame < 3; frame++)
+                noNamer.Step(e, true, 300u + (uint)frame, 0, _ => true, true, store, true, records, 2);
+            Assert.That(noNamer.ExchangeSkipped, Is.True);
+            Assert.That(noNamer.LeftBehindText, Is.Null);
+            Assert.That(EmptyResultsSkip.ExchangeLeftLog(noNamer.LeftBehindText), Is.EqualTo(left));
+            Assert.That(EmptyResultsSkip.ExchangeLeftLog(""), Is.EqualTo(left), "an empty text ends the line the same way");
+        }
+
         [Test]
         public void LeavingTheExchangeSendsSelectOnceAndLogsThePiecesLeft()
         {

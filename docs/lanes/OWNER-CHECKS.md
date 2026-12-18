@@ -3405,6 +3405,48 @@ your own keys/stick, change room or turn F4 off: it stops and the window says wh
 scene: it never steers through it ("Stopped: cutscene"); a short loss of control shows "Paused…" and resumes.
 Known: the item-count stop is a later ticket; battle pause/resume and Captured-all were proven in tests, not yet live.
 
+### 487. B463a airship-world-map: a 3D board of Spira for the airship's destination list (tech half, greybox)
+Build: the first build with B463a. Start the player with `--airship-map-board` (add it to the end of the line in
+`ffx.sh`). On the airship bridge open the destination list: a 3D board of Spira shows labelled places you have found.
+Pick one with mouse, keys or pad: the game's own "travel here?" question comes up for that place and you answer it
+yourself. Esc (or back) at any time, even while it is moving the cursor, gives the game's own list back. Known: the
+look is greybox (B463b is designing it); password places sit at stand-in spots; "Besaid - Ancient Road #2" draws just
+off the coast; the board is behind the flag until the design lands.
+
+### 488. B542 auron-menu-arm: Auron's free arm hangs out of his coat in the menus
+Build: the first build with B542. In the party chooser (Sphere Grid › Choose a member and the other triangle-menu
+pages) and in the battle reserve portraits, Auron's free arm hangs out of his coat sleeve with a relaxed hand, in both
+Remastered and Classic: no empty sleeve, no stiff hand across his chest. Walking in the field, the arm is still tucked
+in the coat, as in the game.
+
+### 489. B540 ui-fixes-7: slider handles on the track; Grid Stats clear of the footer
+Build: the first build with B540. In Settings › Audio and Interface, every slider handle sits centred on its track,
+the fill ends at the handle, and all eight move the same way (drag, click the track, keys, pad, wheel). In the Sphere
+Grid with Grid Stats open (T), the stats panel never covers the node-info footer, at 4:3 and wide, in both looks.
+
+### 490. B547 small-leftovers: "(no name)" in the exchange log, mod windows keep their place through a battle, Free carried into battle
+Build: the first build with B547. Win a battle whose gear-exchange results leave behind a piece with no name: the
+close log names it "(no name)" and never ends in an empty suffix. With an `under_minimap` mod window moved under the
+minimap, fight a battle and come back into the same room: the window is where it was; walk or load into another
+room: it starts at the top left until that room's minimap places it. Press the free-camera key (F) in the field and
+walk into a battle: the battle camera bar shows "Camera · free" with Free lit, and picking Auto gives the camera
+back; F pressed in battle shows the same, and F7 (look switch) changes neither.
+
+### 491. B538 mod-window-collapse: a collapsed mod window folds to its title bar
+Build: the first build with B538. Open the Monster Arena window and click the chevron: only the title bar stays
+(about 41 px at 720p); click again and the full height comes back. Drag the folded bar by its title: it moves and stays
+folded. Drag the grip at the bar's bottom-right corner: the window unfolds to the height it had and resizes from there.
+Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
+chevron. A restart of the game does not keep the fold (nor the place and size), as before.
+
+### 492. B539 map-fog-angles: the room map's fog of war reads right from every angle
+Build: the first build with B539. In Omega Ruins (or any room with unexplored parts), open the room map (M) and orbit it
+from the top down to a low angle. Unexplored parts stay as dim teal relief under a soft ground mist at every angle (no
+box lid or cell walls); explored ground keeps its texture and colour, and a mint band on the ground marks where explored
+ends. In Remastered the edge of the explored part is rounded, not a 40-unit staircase; Classic keeps crisp cells. Far or
+deep parts the map fades stay faded, not brighter than explored ones. Walk a few steps into new ground and watch the
+reveal: a cell mid-fade shows the mint band for about half a second. Say if that flash is unwanted.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

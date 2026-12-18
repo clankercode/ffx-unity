@@ -1,0 +1,54 @@
+# Airship world map (B463)
+
+The 3D overworld destination-selection screen that replaces the airship NavMap list (map 382).
+Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log.
+
+- `AirshipMapCore.cs` — pure mechanics (places, world heightfield, label state/fade/scale/overlap,
+  directional picking) and the style seam (`AirshipMapLook`, `IAirshipMapTerrain/Pins/Routes`).
+- `AirshipMapData.cs` — the game seam: places/names/mask at run time, Spira's shape sampled from the
+  world-map meshes the game draws under map 382 (never stored), procedural fallback when the read fails.
+- `AirshipMapScene.cs` — the greybox stage (own layer 29, own URP base camera) and greybox geometry.
+- `AirshipMapView.cs` — the host view: screen-space labels, camera, pad/keys/mouse input.
+- `AirshipMapSelfTest.cs` — `--selftest-airship-map` (stills in `--airship-map-shots=DIR`;
+  `--airship-map-offline` opens the synthetic world; `--airship-map-preview` opens the view alone;
+  `--airship-map-warp=MAP[,ENT]` jumps first, e.g. 382 so the live terrain read sees Spira;
+  `--airship-map-probe` logs every stage part: readable, enabled, vertex count, world bounds;
+  `--airship-map-cost=S` times the screen closed against open, S seconds each: main-thread work less
+  its waits, render thread, GPU, mean/p95/p99; `--airship-map-unlock-all` finds all 9 discoverable
+  places in this run's memory first, with the airship helper's cheat call, nothing saved;
+  `--airship-map-mask=0xNNN` instead leaves exactly those discoverable places found (the developer-only
+  clear, then the unlock), so developer save 108 also gives the some-found still;
+  `--airship-map-clip=S` keeps S seconds of 60 fps frames in `<shots>/clip/` (the runtime's shared
+  `FrameClip`; its `frames.csv` says whether to flip) while the active place steps each second).
+- `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, and the
+  discoverable bit of each (the two password rows share map 21 and have a bit each).
+- `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
+  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks). The game's Yes/No
+  question reuses the list's cursor variables (row 0..1 of last row 1), and its read changes a few
+  frames before layer 29 shows: the lock-step only learns from and acts on reads of the list's own
+  length, and after the question the board comes back only on the list's own read. Taps go at the
+  input's pace: no Up/Down is asked for while one is still queued, held or in its release gap
+  (`BoardFacts.KeysFree`), so no tap is refused and no retap wait starts. A drive ends only when the
+  cursor stops moving for `DriveStallSeconds` (3 s) or moves more rows than down and back up the
+  list, never on a fixed time, so a long list on a slow game is still driven to its row.
+- `AirshipMapBoardHost.cs` — `--airship-map-board`: on map 382 it shows the board while the game's
+  list (layers 10-12) is up, holds the game's input (`GameHost.Capture`), claims Esc, and taps the
+  game's list to the picked row; the game's own Yes/No (layer 29) stays the game's. The NavMap read
+  (`NavMapReader`, by default `ReadGame`) is B400's one native read, `FfxGame.CompletionNavMap`
+  (`ffxu_completion_navmap`), parsed by `NavMapRead.Parse`; no game, a shut NavMap or an older library
+  read inactive, and then the board never shows and the game's list is untouched.
+  With `--selftest-airship-map --airship-map-board --airship-map-lockstep --airship-map-warp=382`
+  the self-test opens the game's list, picks each found place on the board and checks the game asks
+  about that destination (each question answered No, so nothing travels).
+- `AirshipMapArrowProbe.cs` — with `--airship-map-probe` on map 382 it logs the room's actors once
+  and the game's red route arrow (`f176`) each time it settles, to measure where each list row points.
+
+Spira's terrain is read only while the shown room is the NavMap (382); anywhere else the procedural
+fallback is used, so another room's meshes can never be taken for the world map.
+
+The game's script keeps running underneath: the board view (step 3, `NavMapBoard`/lock-step) drives
+the game's own list cursor with the same scan-code taps the list already takes, so the game always
+gets the selection its own list would give.
+
+Every visual choice beyond the greybox belongs to the design lane (`Runtime/AirshipMap/Look/`),
+which supplies its own `AirshipMapLook` without touching the core files above.
