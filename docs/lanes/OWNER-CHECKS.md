@@ -3510,6 +3510,28 @@ Build: the first build with B544. When a mod takes too long and is stopped, one 
 feed; it goes after about 6 s. Worth trying at 4:3, at UI 150% and in Classic (only the default look was seen live).
 Smarter Autobattle with a long profile should feel the same as before (same choices, fewer pauses per turn).
 
+### 502. B537 arena-region-counts: Arena Helper's regions show true progress and real names
+Build: the first build with B537. Open Arena Helper › Regions at the default size and again at 380x820: the list
+fills the panel under the tabs and scrolls inside it (no clipped last row). A region counts as done only when every
+fiend in it is at 10/10: Macalania with fiends at 9 and 8 shows its true fraction and is not dimmed; fiends not yet
+caught show as "N unknown". The last three regions read Mt. Gagazet, Inside Sin and Omega Dungeon (area 14 uses the
+game's own grid wording, not "Omega Ruins"). Also glance at the Mix Tracker and Save Editor lists: their heights should
+be unchanged.
+
+### 503. B552 remiem-door-emblems: the lit emblems on the Remiem Temple door are whole
+Build: the first build with B552. At the Remiem Temple door once the emblems are lit (the moment in your earlier
+report), at your usual size (2574x1347) on OpenGL Core and in both looks: all three emblems (top, lower left, lower
+right) are whole, with no ragged cut-out edges and no missing fragments, from the normal camera and up close. Also
+glance at a few other field and battle effects (fires, ground glows, spell cards): nothing should show through a wall
+or a character standing in front of it.
+
+### 504. B548 macalania-lake: deep ice, wind and snow on Lake Macalania
+Build: the first build with B548. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size: the lake's
+ice shows cracks you can see down into, near floor height and on level ice only (shore ice keeps its own look); snow
+blows low across the ice in gusts with a light haze; the snow sparkles and has a soft cold sheen. The old crystal
+pieces are gone from the lake rooms (the forest keeps its own). Classic should look as before. If you prefer the old
+look, `--crystal-look=current` brings it back; say which you want.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

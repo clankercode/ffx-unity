@@ -204,6 +204,12 @@ namespace FFXU.Tests.EditMode
             StringAssert.Contains("multi_compile_local _ FFX_ALPHA_TEST", depthPass, "alpha-cut sheets cut their depth");
             StringAssert.Contains("float4 colour = Frag(v);", surface, "the game's colour first, the lake on top");
             StringAssert.Contains("if (master <= .001) return colour;", surface, "off draws the game's surface exactly");
+            // the lake accepts blended ground of any source factor: a premultiplied sheet (src One) is worked on straight
+            // and premultiplied again, so the lake's added light keeps to the sheet's alpha
+            StringAssert.IsMatch(@"#if FFX_PREMUL\s+//[^#]*float3 straight = colour\.rgb / max\(colour\.a, 1e-4\);", surface,
+                "a premultiplied sheet is unpremultiplied first");
+            StringAssert.IsMatch(@"#if FFX_PREMUL\s+rgb \*= colour\.a;\s+#endif\s+return float4\(rgb, colour\.a\);", surface,
+                "and premultiplied again last");
         }
 
         [Test]
