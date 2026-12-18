@@ -10,6 +10,7 @@ using System.Linq;
 using System.Text;
 using FFXU.Modding;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Tests.EditMode;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -116,41 +117,80 @@ namespace FFXU.Tests
         [Test]
         public void B523WorstProfileOnABigBattleStaysWithinBudgetAndIsFast()
         {
-            var services = new Sab2Services();
-            var host = SabHostOn(services, Path.Combine(_dir, "b523-budget-data"));
-            var mod = host.Find(Sab);
             // A 120-rule profile (the chart's most) where nothing matches: the walk is the ceiling.
             var text = new StringBuilder();
             for (int i = 1; i <= 120; i++)
                 text.Append("on never").Append(i).Append(" | any | turn == 999 + enemy_weak:fire + cmd_available:Imaginary | cmd:Imaginary | first\n");
-            SabWriteProfile("worst", text.ToString());
-            SabOpenManager(host);
-            SabSelect(host, "profiles", "worst");
             // A big battle: 8 enemies (the game's most kinds at once), 40 commands on the actor.
-            Sab2Seed(false,
-                (20, "Malboro", 5000), (21, "Demonolith", 4000), (22, "Qactuar", 300), (23, "Qactuar", 300),
-                (24, "Qactuar", 300), (25, "Dingo", 150), (26, "Condor", 120), (27, "Vouivre", 260));
-            for (int i = 0; i < 8; i++) Sab2Enemy(services, 20 + i, "x");
             var cmds = new List<(int, int, string, bool, byte, int)>
             {
                 C(0x3000, 0, "Attack", damaging: true),
             };
             for (int i = 1; i < 40; i++) cmds.Add(C(0x3100 + i, 0, "Command" + i, damaging: true));
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            services.FullTurn(1, 0, cmds.ToArray());
-            host.FireAutoBattleTurn(1, 0);
-            long eventSteps = mod.BudgetSteps;
-            SabSettle(host);
-            clock.Stop();
-            Assert.That(mod.Running, Is.True, mod.Error);
-            Assert.That(mod.StoppedForBudget, Is.False, "no call of the turn stops the mod for its budget");
-            Assert.That(services.Subs.Count, Is.EqualTo(1), "the turn is taken (fallback): " + SabErrors());
-            Assert.That(services.Subs[0].Mode, Is.EqualTo(AutoBattleState.ModeFallback));
-            // Each resume within the event budget's free steps, and the whole turn (all resumes) quick.
-            Assert.That(mod.BudgetSteps, Is.LessThan(ModBudget.FreeSteps), "no one resume runs near the free step count");
-            TestContext.Out.WriteLine($"B523 worst turn: event {eventSteps} steps, total {clock.Elapsed.TotalMilliseconds:0.0} ms");
-            Assert.That(clock.Elapsed.TotalMilliseconds, Is.LessThan(50.0),
-                "the whole decision for a 120-rule profile on 8 enemies and 40 commands, in ms on this machine");
+            var commands = cmds.ToArray();
+
+            // The whole turn against the machine's speed at the moment (LoadFreeTiming, lane B557). A fixed 50 ms
+            // measured the box: a turn is 35-45 ms here, and one turn in six read 88-154 ms while other lanes only
+            // used the box (the old test read 122); with a busy loop pinned to every logical CPU, 30 turns of 30
+            // were over it (66-540 ms). 11-12 of the machine loop a turn on an idle box (35-38 ms against 3.2 ms),
+            // and 16-18 under that load (63-72 ms against 4.0: the loop fits in a time slice and the turn does
+            // not). 2.5x the idle figure is the limit, under the 3x of a busy loop planted in the turn (34).
+            const double TurnPerMachineMs = 27.5;
+            const int Blocks = 5;
+            // A turn changes the host it ran on (the mod keeps what it has seen of the battle), so it is not run
+            // twice as it is: a block gets a host of its own, the profile picked and the battle seeded, all outside
+            // the timed part. What each block's turn came to is kept, and held for every block.
+            var data = Path.Combine(_dir, "b523-budget-data");
+            ModHost host = null;
+            Sab2Services services = null;
+            ModHost.Mod mod = null;
+            long eventSteps = 0;
+            var turns = new List<(bool Running, bool Stopped, int Subs, int Mode, long Steps, long Event,
+                string Errors)>();
+            Action note = () => turns.Add((mod.Running, mod.StoppedForBudget, services.Subs.Count,
+                services.Subs.Count > 0 ? services.Subs[0].Mode : -1, mod.BudgetSteps, eventSteps, SabErrors()));
+            var least = LoadFreeTiming.Least(
+                () =>
+                {
+                    if (host != null) { note(); host.UnloadAll(); }
+                    if (Directory.Exists(data)) Directory.Delete(data, true);
+                    services = new Sab2Services();
+                    host = SabHostOn(services, data);
+                    mod = host.Find(Sab);
+                    SabWriteProfile("worst", text.ToString());
+                    SabOpenManager(host);
+                    SabSelect(host, "profiles", "worst");
+                    Sab2Seed(false,
+                        (20, "Malboro", 5000), (21, "Demonolith", 4000), (22, "Qactuar", 300), (23, "Qactuar", 300),
+                        (24, "Qactuar", 300), (25, "Dingo", 150), (26, "Condor", 120), (27, "Vouivre", 260));
+                    for (int i = 0; i < 8; i++) Sab2Enemy(services, 20 + i, "x");
+                },
+                () =>
+                {
+                    services.FullTurn(1, 0, commands);
+                    host.FireAutoBattleTurn(1, 0);
+                    eventSteps = mod.BudgetSteps;
+                    SabSettle(host);
+                },
+                Blocks);
+            note();
+            host.UnloadAll();
+            Assert.That(turns.Count, Is.EqualTo(Blocks), "a turn a block");
+            foreach (var t in turns)
+            {
+                Assert.That(t.Running, Is.True, t.Errors);
+                Assert.That(t.Stopped, Is.False, "no call of the turn stops the mod for its budget: " + t.Errors);
+                Assert.That(t.Subs, Is.EqualTo(1), "the turn is taken (fallback): " + t.Errors);
+                Assert.That(t.Mode, Is.EqualTo(AutoBattleState.ModeFallback));
+                // Each resume within the event budget's free steps.
+                Assert.That(t.Steps, Is.LessThan(ModBudget.FreeSteps), "no one resume runs near the free step count");
+            }
+            // The whole turn (all resumes) quick.
+            string cost = $"{least.WorkMs:0.0} ms with the machine loop at {least.MachineMs:0.00} ms "
+                + $"({least.Ratio:0.0} of it a turn; an idle box gives about 11, the limit {TurnPerMachineMs})";
+            TestContext.Out.WriteLine($"B523 worst turn: event {turns[turns.Count - 1].Event} steps, {cost}");
+            Assert.That(least.Ratio, Is.LessThan(TurnPerMachineMs),
+                "the whole decision for a 120-rule profile on 8 enemies and 40 commands: " + cost);
         }
 
         // ---- Auto-revive: Phoenix Down first, then Life; off means never --------------------------------

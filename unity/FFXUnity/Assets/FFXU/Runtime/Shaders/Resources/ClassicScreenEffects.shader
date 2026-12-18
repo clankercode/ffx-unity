@@ -42,6 +42,10 @@ Shader "FFXU/Classic/ScreenEffects"
         float CopyDepthFrag(float4 p:SV_POSITION):SV_Depth {
             return LOAD_TEXTURE2D_X(_ffx_depth_src, uint2(p.xy)).r;
         }
+        // Lane B552 (dev depth dump): the same value as colour, into a 32-bit float target.
+        float4 DepthToColourFrag(float4 p:SV_POSITION):SV_Target {
+            return LOAD_TEXTURE2D_X(_ffx_depth_src, uint2(p.xy)).r;
+        }
         ENDHLSL
         Pass {
             HLSLPROGRAM
@@ -79,6 +83,16 @@ Shader "FFXU/Classic/ScreenEffects"
             #pragma target 3.5
             #pragma vertex Quad
             #pragma fragment CopyDepthFrag
+            ENDHLSL
+        }
+        Pass {
+            Name "DepthToColour"
+            ZTest Always
+            ZWrite Off
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Quad
+            #pragma fragment DepthToColourFrag
             ENDHLSL
         }
     }
