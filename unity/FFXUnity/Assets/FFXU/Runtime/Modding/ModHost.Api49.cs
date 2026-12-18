@@ -67,11 +67,14 @@ namespace FFXU.Modding
         /// 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15). Id 6 is Djose Highroad (room
         /// 131) and 21 Mushroom Rock (the password destination): the lane had 6 under Mushroom Rock, so the card
         /// titled the Djose row "Battle Site" and never listed the Djose primer. Same keys as the native
-        /// <c>region_of_dest</c>; both tables are pinned to one list by their tests.</summary>
+        /// <c>region_of_dest</c>; both tables are pinned to one list by their tests. Lane B554: id 16 (Sin) is
+        /// its own region "sin", no longer sharing "bevelle" with id 18 (Highbridge): the two rows listed
+        /// Bevelle's members under both, and no member's pieces lie in Sin, so the Sin card now says nothing is
+        /// left there while Bevelle's members stay under Highbridge — the row a player picks for Bevelle.</summary>
         private static readonly string[] DestRegion =
         {
             "", "baaj", "besaid", "kilika", "luca", "miihen", "djose", "moonflow", "guadosalam", "thunder",
-            "macalania", "bikanel", "", "calm", "gagazet", "zanarkand", "bevelle", "omega", "bevelle",
+            "macalania", "bikanel", "", "calm", "gagazet", "zanarkand", "sin", "omega", "bevelle",
             "besaid", "besaid", "mushroom", "besaid", "miihen", "mushroom", "bikanel", "besaid",
         };
 

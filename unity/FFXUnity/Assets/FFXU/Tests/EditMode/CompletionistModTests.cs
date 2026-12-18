@@ -320,7 +320,7 @@ namespace FFXU.Tests
             Assert.That(texts, Does.Contain("Penance is unlocked (the fight is not counted)"), "this record's unlock byte");
             Assert.That(texts, Does.Not.Contain("· Penance"), "the unlock byte is not a win");
             Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 1; Creations beaten 0 of 35"));
-            Assert.That(texts, Does.Contain("· Every Arena Creation beaten"), "the Creations are their own member");
+            Assert.That(texts, Does.Contain("· Monster Arena: Every Arena Creation beaten"), "the Creations are their own member");
             Assert.That(texts, Does.Contain("Best streak 210; 37 dodges in total"));
 
             // The save changes under the open checklist and no count moves: the notes still follow it. The lane's

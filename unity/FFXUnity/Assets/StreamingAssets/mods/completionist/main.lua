@@ -44,6 +44,20 @@ local ROMAN = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI
 local CHOCOBO = { "Wobbly", "Dodger", "Hyper Dodger", "Catcher" }
 local ARENA = { "First capture", "Every fiend at ten", "Every Arena Creation beaten" }
 
+-- Lane B554: every member line says what is left, not only whose. The owner's "· Tribus" under Zanarkand Ruins
+-- said nothing: it was Tidus's celestial weapon (Caladbolg, whose crest lies in the Dome) still to do. So each
+-- group's label names the thing as well as the owner: "<Name>: <Weapon> (Celestial Weapon)" (the game's own
+-- weapon name from the w_name kernel table where readable), "<Name> (Aeon)", "<Name> (Dark Aeon)", "<Place>
+-- Cloister Treasure", "Sphere N (Jecht Sphere)" (the game numbers them), "Chocobo race: <course>", "Cactuar
+-- Village" (open it), "Lightning Dodger: 200 bolts in a row", "Monster Arena: <step>", and the airship rows keep
+-- the destination's own name. One kernel read serves all seven weapons: w_name record 0 is each character's
+-- strongest weapon, string = character (0 Tidus, 1 Yuna, 2 Auron, 3 Kimahri, 4 Wakka, 5 Lulu, 6 Rikku; the
+-- ffx-kernel schema's text_0..6, and native weapon_name's rule). CEL_OF_CHARACTER maps the celestials group's
+-- order (tidus, yuna, rikku, kimahri, auron, lulu, wakka) onto it. The read is cached per language with the
+-- labels, and refused reads fall back to the plain words, so a fixture without game text still says what is left.
+local CEL_OF_CHARACTER = { 0, 1, 6, 3, 2, 5, 4 }
+local weapons_for, weapons -- weapons_for: the language stamp; weapons[c] -> char c's celestial weapon name (or false)
+
 -- Which party row names which member (ffxu.save.party): the seven members Tidus..Rikku, the aeons Valefor..Mindy.
 local PARTY_OF_CELESTIAL = { 1, 2, 6, 5, 4, 7, 3 } -- tidus, yuna, rikku, kimahri, auron, lulu, wakka
 local PARTY_OF_AEON = { 1, 2, 3, 4, 5, 6, 7, 10 } -- valefor..yojimbo, the Sisters' Mindy
@@ -65,6 +79,22 @@ local function stamp_name()
   local ok, name = pcall(function() return ffxu.places.name(37) end)
   if not ok then return "" end
   return name or ""
+end
+
+-- One w_name read a language, through the same stamp the labels use; nil/false fields stay false.
+local function celestial_weapon(c)
+  local stamp = stamp_name()
+  if weapons_for ~= stamp then
+    weapons_for, weapons = stamp, {}
+    local ok, rec = pcall(function() return ffxu.data.kernel("w_name", 0) end)
+    if ok and type(rec) == "table" then
+      for ch = 0, 6 do
+        local name = rec["text_" .. ch]
+        if type(name) == "string" and name ~= "" then weapons[ch] = name end
+      end
+    end
+  end
+  return weapons[c] or false
 end
 
 -- The NavMap list's row names by the API's destination id, in the game's order. The list text is drawn art (no
@@ -140,31 +170,36 @@ local function label_for(gi, n, m)
   elseif key == "celestials" then
     local p = party_names()
     local row = p and p.members and p.members[PARTY_OF_CELESTIAL[n]]
-    if row and type(row.name) == "string" and row.name ~= "" then return row.name end
-    return (m.id:gsub("^%l", string.upper))
+    local who = (row and type(row.name) == "string" and row.name ~= "") and row.name
+      or (m.id:gsub("^%l", string.upper))
+    local weapon = celestial_weapon(CEL_OF_CHARACTER[n])
+    if weapon then return who .. ": " .. weapon .. " (Celestial Weapon)" end
+    return who .. ": Celestial Weapon"
   elseif key == "jecht" then
-    return "Sphere " .. n
+    return "Sphere " .. n .. " (Jecht Sphere)"
   elseif key == "aeons" then
     local p = party_names()
     local row = p and p.aeons and p.aeons[PARTY_OF_AEON[n]]
-    if row and type(row.name) == "string" and row.name ~= "" then return row.name end
-    return (m.id:gsub("_", " "):gsub("^%l", string.upper))
+    local who = (row and type(row.name) == "string" and row.name ~= "") and row.name
+      or (m.id:gsub("_", " "):gsub("^%l", string.upper))
+    return who .. " (Aeon)"
   elseif key == "dark_aeons" then -- the eight Dark Aeons; Penance is the group's note row, not a member
     local p = party_names()
     local slot = PARTY_OF_DARK[n]
     local row = slot > 0 and p and p.aeons and p.aeons[slot]
-    if row and type(row.name) == "string" and row.name ~= "" then return "Dark " .. row.name end
-    return ("Dark " .. m.id:gsub("^dark_", ""):gsub("_", " "):gsub("^%l", string.upper))
+    local who = (row and type(row.name) == "string" and row.name ~= "") and row.name
+      or (m.id:gsub("^dark_", ""):gsub("_", " "):gsub("^%l", string.upper))
+    return "Dark " .. who .. " (Dark Aeon)"
   elseif key == "cloister" then
-    return region_name(m.region)
+    return region_name(m.region) .. " Cloister Treasure"
   elseif key == "lightning" then
-    return "200 bolts in a row"
+    return "Lightning Dodger: 200 bolts in a row"
   elseif key == "chocobo" then
-    return CHOCOBO[n]
+    return "Chocobo race: " .. CHOCOBO[n]
   elseif key == "cactuar" then
-    return "The village"
+    return "Cactuar Village"
   elseif key == "arena" then
-    return ARENA[n]
+    return "Monster Arena: " .. ARENA[n]
   elseif key == "airship" then
     return destination_name(m.bit) or region_name(m.region)
   end
