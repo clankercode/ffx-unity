@@ -252,7 +252,7 @@ namespace FFXU.Tests
             host.Click(editor, ItemIndex(editor, "f-character"));
             SabSettle(host);
             var modNow = host.Find(Sab);
-            string saved = B544FirstRule("b544") ?? "(no file)";
+            string saved = B544RuleLines(host, "b544", l => l.Length > 0 && l[0].Contains("| wakka ")).FirstOrDefault() ?? "(no file)";
             Assert.That(saved, Does.Contain("| wakka "), "the first rule is Wakka's now (running " + modNow.Running + ", budget "
                 + modNow.StoppedForBudget + ", error " + modNow.Error + "; title " + EditorText(null) + "; button "
                 + EditorText("f-character") + "; toasts " + string.Join(" | ", SabToasts()) + "; errors " + SabErrors() + ")");
@@ -282,7 +282,8 @@ namespace FFXU.Tests
             Assert.That(SabQuickList(), Is.GreaterThanOrEqualTo(0), "the panel lists its quick rules");
             host.Click(panel, SabQuickList(), 1);
             SabSettle(host);
-            Assert.That(B544FirstRule("b544"), Does.StartWith("off "), "the first rule is off");
+            Assert.That(B544RuleLines(host, "b544", l => l.Length > 0 && l[0].StartsWith("off ", StringComparison.Ordinal)).FirstOrDefault(),
+                Does.StartWith("off "), "the first rule is off");
             WithTinyEventBudget(() =>
             {
                 B544Turn(host, services, 8, 4);
@@ -299,7 +300,8 @@ namespace FFXU.Tests
             editor = B544Window(host, "editor");
             host.Click(editor, ItemIndex(editor, "r-down"));
             SabSettle(host);
-            string[] on = File.ReadAllLines(ProfileFile("b544")).Where(l => l.StartsWith("on ", StringComparison.Ordinal)).ToArray();
+            string[] on = B544RuleLines(host, "b544", l => l.Length == 119 && l[1].Contains("| wakka "))
+                .Where(l => l.StartsWith("on ", StringComparison.Ordinal)).ToArray();
             Assert.That(on, Has.Length.EqualTo(119));
             Assert.That(on[1], Does.Contain("| wakka "), "the rule is the second now: " + on[1]);
             WithTinyEventBudget(() =>
@@ -314,12 +316,26 @@ namespace FFXU.Tests
             Assert.That(SabErrors(), Is.Empty);
         }
 
-        /// <summary>The first rule line of the profile <paramref name="profile"/> (its file begins with a comment
-        /// line), or null when the file has none.</summary>
-        private string B544FirstRule(string profile)
+        /// <summary>The profile <paramref name="profile"/>'s rule lines (those that start "on " or "off "; its file
+        /// begins with a comment line) once <paramref name="ok"/> holds for them. The app saves a profile a moment
+        /// after a change, not in the click's own slice, and later on a loaded machine: the mod's tasks are let run
+        /// while this waits (a few seconds at most).</summary>
+        private string[] B544RuleLines(ModHost host, string profile, Func<string[], bool> ok)
+        {
+            string[] lines = B544RuleLinesOf(profile);
+            for (int i = 0; i < 300 && !ok(lines); i++)
+            {
+                for (int r = 0; r < 50 && host.TasksRunning > 0; r++) host.ResumeTasks();
+                System.Threading.Thread.Sleep(10);
+                lines = B544RuleLinesOf(profile);
+            }
+            return lines;
+        }
+
+        private string[] B544RuleLinesOf(string profile)
         {
             string file = ProfileFile(profile);
-            return File.Exists(file) ? File.ReadAllLines(file).FirstOrDefault(B544IsRule) : null;
+            return File.Exists(file) ? File.ReadAllLines(file).Where(B544IsRule).ToArray() : new string[0];
         }
 
         private static bool B544IsRule(string line)
