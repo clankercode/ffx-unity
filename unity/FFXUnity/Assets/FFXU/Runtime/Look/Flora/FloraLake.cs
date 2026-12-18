@@ -91,6 +91,25 @@ namespace FFXU.Runtime.Looks.Flora
         public static bool IsDeepIce(SceneKind kind, in FoliageMeasures m) =>
             (kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal) && IsCool(m);
 
+        /// <summary>Deep cracks are whole up to this height above the nearest walk floor (world units, 10 = 1 m).</summary>
+        internal const float DeepFullAboveFloor = 25f;
+
+        /// <summary>No deep cracks from this height above the nearest walk floor (world units).</summary>
+        internal const float DeepNoneAboveFloor = 80f;
+
+        /// <summary>
+        /// How much of the deep cracks a texel of deep ice may carry by its height above the nearest walk floor (the
+        /// shader's <c>LakeFloorFade</c>, from the room's walk-mesh floor field): the lake's cracks lie in its own ice,
+        /// level with the floor walked on, so ice and snow ground rising well above it (a mountain's faces, a far ridge,
+        /// a raised bank) keeps the sheen, sparkle and wind but no cracks. Ice below the floor keeps them.
+        /// </summary>
+        public static float DeepFloorFade(float aboveFloor)
+        {
+            if (float.IsNaN(aboveFloor)) return 1f;
+            float t = Mathf.Clamp01((aboveFloor - DeepFullAboveFloor) / (DeepNoneAboveFloor - DeepFullAboveFloor));
+            return 1f - t * t * (3f - 2f * t);
+        }
+
         /// <summary>The lake's strengths for a value of <c>--flora-lake=</c> (deep ice, wind, snow; each 0..2).</summary>
         public static Vector3 ParseStrengths(string? value)
         {
@@ -138,13 +157,17 @@ namespace FFXU.Runtime.Looks.Flora
             return copy;
         }
 
-        /// <summary>The lake's globals: master strength by the foliage quality (0 while off), then deep ice, wind and snow.</summary>
-        public void UpdateGlobals(bool enabled, FoliageQuality quality)
+        /// <summary>
+        /// The lake's globals: master strength by the foliage quality (0 while off), then deep ice, wind and snow; and
+        /// whether the room's walk-mesh floor field is uploaded (<paramref name="hasFloorField"/>: the moss's
+        /// <c>_FloraWalkField</c>, which lake rooms upload too), so deep cracks keep to the floor's height.
+        /// </summary>
+        public void UpdateGlobals(bool enabled, FoliageQuality quality, bool hasFloorField)
         {
             float master = !enabled || quality == FoliageQuality.Off || MaterialCount == 0 ? 0f : (quality == FoliageQuality.High ? 1f : .8f);
             var s = Strengths;
             Shader.SetGlobalVector(ParamsId, new Vector4(master, s.x, s.y, s.z));
-            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, 0f, 0f, 0f));
+            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, hasFloorField ? 1f : 0f, 0f, 0f));
         }
 
         public void Clear()

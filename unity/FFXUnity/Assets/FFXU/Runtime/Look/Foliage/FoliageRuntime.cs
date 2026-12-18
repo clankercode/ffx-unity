@@ -679,7 +679,7 @@ namespace FFXU.Runtime.Looks.Foliage
             // all foliage copies, meshes, RTs, and GPU buffers stay alive (zero draws while parked).
             Apply(false, false, false);
             _moss?.UpdateGlobals(false, _applied);
-            _lake?.UpdateGlobals(false, _applied);
+            _lake?.UpdateGlobals(false, _applied, false);
             _pathDetail?.UpdateGlobals(false);
             _parkedRoom = _room;
             _parkedPartsRef = _partsRef;
@@ -1429,7 +1429,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (_parkedForBattle)
             {
                 _moss?.UpdateGlobals(false, _applied);
-                _lake?.UpdateGlobals(false, _applied);
+                _lake?.UpdateGlobals(false, _applied, false);
                 _pathDetail?.UpdateGlobals(false);
                 return;
             }
@@ -1437,7 +1437,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (!Ready || (!_shown && !_pathShown && !_vinesShown))
             {
                 _moss?.UpdateGlobals(false, _applied);
-                _lake?.UpdateGlobals(false, _applied);
+                _lake?.UpdateGlobals(false, _applied, false);
                 _pathDetail?.UpdateGlobals(false);
                 return;
             }
@@ -1475,7 +1475,7 @@ namespace FFXU.Runtime.Looks.Foliage
             Shader.SetGlobalFloat(GrassDebugId, GrassDebug ? 1 : 0);
             if (_on || _pathActive) FollowTextures();
             _moss?.UpdateGlobals(_on && MossOn, _applied);
-            _lake?.UpdateGlobals(_on && LakeOn, _applied);
+            _lake?.UpdateGlobals(_on && LakeOn, _applied, _moss?.HasWalkField ?? false);
             _pathDetail?.UpdateGlobals(_pathActive);
             DrawPlantShadows();
             if (StateView3D.ClassicCamera is { } camera)
@@ -3449,7 +3449,8 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 case 0:
                     setup.LastAssetTag = "Assets:walkField";
-                    if (_moss != null && _moss.MaterialCount > 0) _moss.SetWalkField(setup.Floor);
+                    // the moss keeps paths bare by it; the lake keeps its deep cracks to the floor's height by it
+                    if (_moss != null && (_moss.MaterialCount > 0 || (_lake?.MaterialCount ?? 0) > 0)) _moss.SetWalkField(setup.Floor);
                     break;
                 case 1:
                     setup.LastAssetTag = "Assets:underwater";
