@@ -2629,7 +2629,20 @@ namespace FFXU.Runtime.Effects
             {
                 if (e.Model != model) continue;
                 sb.Append(" [sub ").Append(e.Item.Submesh).Append(' ').Append(e.Item.Surface.Piece).Append("x").Append(e.Item.Surface.Count)
-                  .Append(' ').Append(e.Source).Append(" base ").Append(e.Base).Append(']');
+                  .Append(' ').Append(e.Source).Append(" base ").Append(e.Base);
+                // lane B534: for a C# cloth surface, the body it collides with and how deep its free slots are in it now
+                if (e.Source == Source.Fallback && e.Item.Fallback is { } st)
+                {
+                    CompleteStep();
+                    ClothFallbackJob.ReadState(st, skin: true);
+                    var caps = ClothFallbackJob.CapsulesOf(st);
+                    sb.Append(" caps ").Append(ClothFallback.ActiveCapsules(st)).Append('/').Append(st.Capsules.Length)
+                      .Append(" live ").Append(caps.Length)
+                      .Append(st.Running ? " run" : " stop")
+                      .Append(" deep ").Append(ClothFallback.Deepest(st, caps).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
+                      .Append(ClothFallback.Describe(st));
+                }
+                sb.Append(']');
             }
         }
         public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); _entries.Clear(); _keys.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }

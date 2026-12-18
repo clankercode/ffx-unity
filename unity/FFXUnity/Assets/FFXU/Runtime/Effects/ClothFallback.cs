@@ -1814,6 +1814,61 @@ namespace FFXU.Runtime.Effects
             return Vector3.Distance(p, a + ab * u);
         }
 
+        /// <summary>
+        /// Lane B534 (diagnostics): how deep the surface's deepest free slot is inside one of its body capsules as posed
+        /// this frame, as a share of that capsule's radius (0: none inside; 1: on its axis).
+        /// </summary>
+        internal static float Deepest(State st, (Vector3 A, Vector3 B, float R)[] caps)
+        {
+            var t = st.Topo;
+            if (t == null || st.X.Length < t.Count) return 0f;
+            float worst = 0f;
+            foreach (var (a, b, r) in caps)
+            {
+                if (!(r > 1e-6f)) continue;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    float d = (r - DistanceToSegment(st.X[i], a, b)) / r;
+                    if (d > worst) worst = d;
+                }
+            }
+            return worst;
+        }
+
+        /// <summary>
+        /// Lane B534 (diagnostics): the surface's pins and parameters, and how its free slots sit against their skin now:
+        /// mean distance from the skin and mean drop below it (bind units; the skin is the pose the mesh is skinned to).
+        /// </summary>
+        internal static string Describe(State st)
+        {
+            var t = st.Topo;
+            if (t == null) return "";
+            var cp = st.Params;
+            float off = 0f, drop = 0f;
+            int free = 0;
+            float inv = st.Scale > 1e-6f ? 1f / st.Scale : 0f;
+            for (int i = 0; i < t.Count && i < st.X.Length && i < st.Skin.Length; i++)
+            {
+                if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                var d = st.X[i] - st.Skin[i];
+                off += d.magnitude * inv;
+                drop += -d.y * inv;
+                free++;
+            }
+            if (free > 0) { off /= free; drop /= free; }
+            return FormattableString.Invariant(
+                $" free {t.Free} pins {t.Pins} auto {t.AutoPins} g {cp.TerminalGravity:0.0} damp {cp.FollowDamping:0.0} skinK {cp.SkinRetention:0.00} comp {cp.CompressStiffness:0.00} off {off:0.00} drop {drop:0.00}");
+        }
+
+        /// <summary>Lane B534 (diagnostics): the capsules this surface collides with (radius above 0 after <see cref="SurfaceRadii"/>).</summary>
+        internal static int ActiveCapsules(State st)
+        {
+            int n = 0;
+            foreach (float r in st.CapsuleRadius) if (r > 0f) n++;
+            return n;
+        }
+
         private static bool Finite(Vector3 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
         private static bool Finite(Vector4 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z) && float.IsFinite(p.w);
     }

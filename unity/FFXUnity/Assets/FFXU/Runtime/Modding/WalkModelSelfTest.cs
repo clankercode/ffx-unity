@@ -634,6 +634,8 @@ namespace FFXU.Modding
                                 if (!shot && phase == "walk" && end - Time.realtimeSinceStartupAsDouble < 1.5)
                                 {
                                     shot = true;
+                                    // lane B534: what drives each cloth surface of the walker mid-walk (C# cloth: its body capsules, depth)
+                                    Debug.Log($"ffx selftest walk-model: hair {choice} x{speed.ToString(CultureInfo.InvariantCulture)} cloth:" + ClothSources());
                                     yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}");
                                 }
                             }
