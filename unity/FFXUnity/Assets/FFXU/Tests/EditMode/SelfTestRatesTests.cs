@@ -280,7 +280,9 @@ namespace FFXU.Tests.EditMode
                 int open = code.IndexOf('{', at), semi = code.IndexOf(';', at);
                 if (open < 0 && semi < 0) yield break;
                 int end;
-                if (semi >= 0 && semi < open) end = semi;
+                // Expression-bodied (to the semicolon) when no brace follows at all, or the semicolon comes first: the last
+                // hook in AirshipMapNames.cs has no '{' after it, and open = -1 used to index code[-1].
+                if (semi >= 0 && (open < 0 || semi < open)) end = semi;
                 else
                 {
                     int depth = 0;
