@@ -235,28 +235,29 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
         }
 
-        /// <summary>The take's geometry in the log, and its plates kept apart and on the screen.</summary>
+        /// <summary>The take's geometry in the log, and every shown label on the screen, clear of the take's panels and
+        /// of the other labels (a place under a panel or off screen is faded out and not checked).</summary>
         private bool Check(AirshipUiScreen s, string name)
         {
-            float panelW = 1080f * Screen.width / Mathf.Max(1, Screen.height);
-            var plates = new Rect[s.Places.Length];
             for (int k = 0; k < s.Places.Length; k++)
             {
-                plates[k] = s.PlateRect(k);
+                Rect plate = s.PlateRect(k);
                 Vector2 at = s.MarkAt(k);
-                Say(string.Format(CultureInfo.InvariantCulture, "{0}: place {1} at ({2:F0},{3:F0}) plate ({4:F0},{5:F0} {6:F0}x{7:F0})",
-                    name, s.Places[k].Name, at.x, at.y, plates[k].x, plates[k].y, plates[k].width, plates[k].height));
-                if (plates[k].xMin < 0f || plates[k].yMin < 0f || plates[k].xMax > panelW || plates[k].yMax > 1080f)
-                {
-                    Finish(false, name + ": " + s.Places[k].Name + "'s plate leaves the screen");
-                    return false;
-                }
-                for (int j = 0; j < k; j++)
-                    if (plates[j].Overlaps(plates[k]))
-                    {
-                        Finish(false, name + ": the plates of " + s.Places[j].Name + " and " + s.Places[k].Name + " overlap");
-                        return false;
-                    }
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "{0}: place {1} at ({2:F0},{3:F0}) {4} pose {5} plate ({6:F0},{7:F0} {8:F0}x{9:F0})",
+                    name, s.Places[k].Name, at.x, at.y, s.MarkClear(k) ? "shown" : "hidden", s.LabelPoseOf(k),
+                    plate.x, plate.y, plate.width, plate.height));
+            }
+            for (int c = 0; c < s.CoverCount; c++)
+            {
+                Rect r = s.CoverRect(c);
+                Say(string.Format(CultureInfo.InvariantCulture, "{0}: panel {1} covers ({2:F0},{3:F0} {4:F0}x{5:F0})",
+                    name, c, r.x, r.y, r.width, r.height));
+            }
+            if (!s.LabelsClear(out string why))
+            {
+                Finish(false, name + ": " + why);
+                return false;
             }
             return true;
         }
@@ -420,7 +421,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         }
 
         /// <summary>The developer overlays (FPS, state, telemetry) would sit over the pictures: off for this run.</summary>
-        private static void HideOverlays()
+        internal static void HideOverlays()
         {
             foreach (var c in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) c.enabled = false;
             foreach (var c in FindObjectsByType<FpsHud>(FindObjectsSortMode.None)) c.enabled = false;
@@ -428,7 +429,10 @@ namespace FFXU.Runtime.AirshipMapLooks
             foreach (var c in FindObjectsByType<FrameTelemetryView>(FindObjectsSortMode.None)) c.enabled = false;
         }
 
-        private IEnumerator Shot(string? dir, string name)
+        private IEnumerator Shot(string? dir, string name) => ShotTo(dir, name);
+
+        /// <summary>A PNG of the next drawn frame into <paramref name="dir"/> (nothing when null).</summary>
+        internal static IEnumerator ShotTo(string? dir, string name)
         {
             if (dir == null) yield break;
             Directory.CreateDirectory(dir);
@@ -440,8 +444,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             rgb.Apply();
             string file = Path.Combine(dir, name);
             File.WriteAllBytes(file, rgb.EncodeToPNG());
-            Destroy(rgb);
-            Destroy(rgba);
+            UnityEngine.Object.Destroy(rgb);
+            UnityEngine.Object.Destroy(rgba);
             Say($"picture {file} ({w}x{h})");
         }
 

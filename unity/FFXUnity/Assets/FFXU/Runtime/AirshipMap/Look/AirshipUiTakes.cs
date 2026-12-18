@@ -160,6 +160,10 @@ namespace FFXU.Runtime.AirshipMapLooks
             UiArt.At(_heading, 236f, 123f, 0f, 0f);
             read.Add(_heading);
 
+            // what the panels cover: the title, list and hints column, and the readout (brackets stand 4 px out)
+            Cover(40f, 38f, 420f, py + rowH * visible + 2f * pad + 54f - 38f);
+            CoverRight(44f, 42f, rw + 8f, rh + 8f);
+
             // --- the map ---
             BuildPips(UiArt.A(UiArt.Silver, 0.85f), UiArt.A(UiArt.Night, 0.75f), 3.5f);
             _marks = new Mark[Places.Length];
@@ -208,7 +212,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             var tab = UiArt.Box();
             tab.style.position = Position.Absolute;
             tab.style.top = 4f; tab.style.bottom = 4f; tab.style.width = 3f;
-            if (left) tab.style.right = 3f; else tab.style.left = 3f;
+            // the brass tab sits on the leader's side; a label that changes sides moves it
+            m.Sided = l =>
+            {
+                tab.style.left = l ? StyleKeyword.Auto : 3f;
+                tab.style.right = l ? 3f : StyleKeyword.Auto;
+            };
+            m.Sided(left);
             UiArt.Sheet(tab, UiArt.Gradient(true, UiArt.BrassLight, UiArt.Brass, UiArt.BrassDark));
             m.Chosen.Add(tab);
             m.Chosen.style.opacity = 0f;
@@ -525,6 +535,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             UiArt.AtPoint(hints, 30f, 968f);
             strip.Add(hints);
 
+            // what the strip covers, with its shadow on the map
+            Cover(0f, 0f, sw + 24f, 1080f);
+
             // --- the map ---
             BuildPips(UiArt.A(UiArt.Amber, 0.8f), UiArt.A(UiArt.Night, 0.75f), 3.5f);
             _marks = new Mark[Places.Length];
@@ -554,7 +567,6 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void DressConsole(Mark m, bool left)
         {
             var plate = m.Plate;
-            plate.style.paddingLeft = left ? 10f : 14f; plate.style.paddingRight = left ? 14f : 10f;
             plate.style.paddingTop = 4f; plate.style.paddingBottom = 5f;
             var shadow = UiArt.Box();
             UiArt.Fill(shadow, 2f);
@@ -570,9 +582,17 @@ namespace FFXU.Runtime.AirshipMapLooks
             var tab = UiArt.Box();
             tab.style.position = Position.Absolute;
             tab.style.top = 0f; tab.style.bottom = 0f; tab.style.width = 3f;
-            if (left) tab.style.right = 0f; else tab.style.left = 0f;
             tab.style.backgroundColor = UiArt.Amber;
             plate.Add(tab);
+            // the amber tab (and the wider padding by it) sit on the leader's side; a label that changes sides moves them
+            m.Sided = l =>
+            {
+                plate.style.paddingLeft = l ? 10f : 14f;
+                plate.style.paddingRight = l ? 14f : 10f;
+                tab.style.left = l ? StyleKeyword.Auto : 0f;
+                tab.style.right = l ? 0f : StyleKeyword.Auto;
+            };
+            m.Sided(left);
             m.Glow = UiArt.Box();
             UiArt.Fill(m.Glow);
             m.Glow.Add(UiArt.Glow(UiArt.A(UiArt.Amber, 0.32f), 10f));
@@ -752,6 +772,11 @@ namespace FFXU.Runtime.AirshipMapLooks
             UiArt.Shadow(_readAlt, 5f, 0.8f);
             UiArt.At(_readAlt, 0f, 80f, 0f, 0f);
             _readBody.Add(_readAlt);
+
+            // what the type covers: the title, help and list column, the hints, the readout corner
+            Cover(36f, 50f, lw + 12f, ly + rowH * visible + 24f - 50f);
+            Cover(56f, 1080f - 76f, 420f, 48f);
+            CoverRight(0f, 0f, 474f, 186f);
 
             // --- the map ---
             BuildPips(UiArt.A(UiArt.White, 0.8f), UiArt.A(UiArt.Night, 0.7f), 3f);
