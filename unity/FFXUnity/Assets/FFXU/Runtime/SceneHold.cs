@@ -135,8 +135,12 @@ namespace FFXU.Runtime
             bool sceneLoading, int messages, bool fieldRoom) =>
             playerControl && fieldRoom && !battle && !results && !paused && !mapChange && !sceneLoading && messages == 0;
 
-        /// <summary>Review seam (lane B553): whether a menu is open for mods (<c>ModState.Menu</c>), the Tick's
-        /// form of the rule as the lane wrote it at its two sites.</summary>
+        /// <summary>
+        /// Whether a menu is open for mods (<c>ModState.Menu</c>; ModRuntime's Tick and Read both call it). The PC
+        /// menu and the Esc menu always count, over a battle's results page too. A menu screen of the game's own
+        /// counts unless it is only that page: the page is a battle's tail (lane B553). Lane B553 review: the lane
+        /// had the rule in two forms, and the on-demand read dropped the two menus over the page.
+        /// </summary>
         internal static bool ModMenu(bool pcMenu, bool escMenu, bool mainScreen, bool results) =>
             pcMenu || escMenu || (mainScreen && !results);
 
