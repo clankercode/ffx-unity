@@ -25,6 +25,7 @@ Shader "FFXU/Classic/Effect"
         _OverlayPull("Overlay depth pull (share of the distance to the camera)", Float) = 0
         _OverlayPullScale("Overlay depth pull (steps of a 24-bit depth buffer)", Float) = 0
         _OverlayPullFloor("Overlay depth pull floor (world units)", Float) = 0
+        _OverlayPullCap("Overlay depth pull cap (share of the distance)", Float) = 0
     }
     SubShader {
         Tags { "RenderPipeline"="UniversalPipeline" }
@@ -51,7 +52,7 @@ Shader "FFXU/Classic/Effect"
             float4 _ffx_fb_params; // x: LayerScaleX, y: LayerScaleY, z: mode (0 direct, 1 game camera, 2 own camera), w: copyBottomLeft (+1 BottomLeft, -1 TopLeft)
             float4 _ffx_fb_texel;  // xy: half-texel min UV, zw: 1 - half-texel max UV
             CBUFFER_START(UnityPerMaterial)
-            float _Form,_AddressU,_AddressV,_TexSrgb,_TexRenderTarget,_AlphaClip,_OverlayPull,_OverlayPullScale,_OverlayPullFloor;
+            float _Form,_AddressU,_AddressV,_TexSrgb,_TexRenderTarget,_AlphaClip,_OverlayPull,_OverlayPullScale,_OverlayPullFloor,_OverlayPullCap;
             CBUFFER_END
             // Lane B27: above 1x the effects move between the game's updates on the GPU. Each vertex carries where its
             // blend starts (TEXCOORD1, TEXCOORD2: the capture before's position and colour, or its own when it has no
@@ -98,14 +99,20 @@ Shader "FFXU/Classic/Effect"
                     // 24-bit buffer is dist * dist / (2^23 * |P[2][3]|) of world distance at dist, P[2][3] being
                     // about -near), which is what the surface's own raster noise costs; and a fixed world distance,
                     // which is what the surface lying a hair in front of the card costs when the camera is close and
-                    // a depth step has shrunk to nothing. All three are zero for every other draw, which then takes
-                    // the line above unchanged.
-                    if (_OverlayPull>0 || _OverlayPullScale>0 || _OverlayPullFloor>0) {
+                    // a depth step has shrunk to nothing. The steps share is also capped (the rule caps it at a
+                    // tenth of a percent of the distance, EffectOverlay.MaxShare), because the steps a surface's
+                    // noise costs are a fixed handful at any distance while the steps term grows with the distance
+                    // squared, so uncapped it would reach 12.5 % of the distance at the 65536 far plane and draw
+                    // through anything thousands of units in front. The cap binds on the steps term only: the
+                    // fixed share and the world floor pass through it. All four are zero for every other draw,
+                    // which then takes the line above unchanged.
+                    if (_OverlayPull>0 || _OverlayPullScale>0 || _OverlayPullFloor>0 || _OverlayPullCap>0) {
                         float3 wp=TransformObjectToWorld(p);
                         float3 toCam=_WorldSpaceCameraPos-wp;
                         float dist=max(length(toCam),1e-4);
                         float p23=abs(UNITY_MATRIX_P._m23);
                         float steps=p23>1e-6 ? _OverlayPullScale*dist/(8388608.0*p23) : 0.0;
+                        steps=_OverlayPullCap>0 ? min(steps,_OverlayPullCap) : steps;
                         wp+=toCam*max(_OverlayPull,max(steps,_OverlayPullFloor/dist));
                         o.p=TransformWorldToHClip(wp);
                     }
