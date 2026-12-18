@@ -396,7 +396,7 @@ namespace FFXU.Modding
                 yield return null;
             }
             for (int i = 0; i < 20; i++) yield return null;
-            foreach (var line in host.Game.RequestResults()) Debug.Log("ffx selftest capture-helper: native: " + line);
+            foreach (var line in RequestAnswers.Take(host.Game.RequestResults)) Debug.Log("ffx selftest capture-helper: native: " + line);
             Debug.Log("ffx selftest capture-helper: battle ready: " + Describe(mods));
 
             if (!_withBossBars && !_withEncounters && (mods.Host.Handles(ModEvent.Update) || mods.Host.Handles(ModEvent.Frame)))

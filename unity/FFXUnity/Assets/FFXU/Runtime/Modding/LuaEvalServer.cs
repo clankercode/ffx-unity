@@ -382,8 +382,8 @@ namespace FFXU.Modding
         private string RespPath(string id) => Path.Combine(_dir, "resp-" + id + ".json");
 
         private static string Reply(EvalResult r) =>
-            r.Ok ? EvalJson.WrapValue(r.ValueJson, r.Log, r.Frames, r.Ms)
-                  : EvalJson.WrapError(r.Error, r.Traceback, r.Log, r.Frames, r.Ms);
+            r.Ok ? EvalJson.WrapValue(r.ValueJson, r.Log, r.Frames, r.Ms, r.OverMs)
+                  : EvalJson.WrapError(r.Error, r.Traceback, r.Log, r.Frames, r.Ms, r.OverMs);
 
         private EvalSession Session()
         {

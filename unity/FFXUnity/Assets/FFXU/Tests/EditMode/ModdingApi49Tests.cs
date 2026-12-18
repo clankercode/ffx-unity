@@ -651,9 +651,11 @@ namespace FFXU.Tests
             ", Toml("p49", 49));
 
             int[] ids = { 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, 12, 0, 27 };
+            // B554: Sin (16) is its own region now; Bevelle's rows are Highbridge's (18) alone. The two shared
+            // "bevelle" before, so Bevelle's members listed under the Sin row too.
             string[] regions =
             {
-                "besaid", "bevelle", "baaj", "besaid", "besaid", "besaid", "besaid", "kilika", "luca", "miihen",
+                "besaid", "sin", "baaj", "besaid", "besaid", "besaid", "besaid", "kilika", "luca", "miihen",
                 "miihen", "mushroom", "mushroom", "djose", "moonflow", "guadosalam", "thunder", "macalania", "bikanel",
                 "bikanel", "bevelle", "calm", "omega", "gagazet", "zanarkand", "", "", "",
             };
