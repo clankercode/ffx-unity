@@ -299,7 +299,13 @@ namespace FFXU.Runtime
                     SaveEntry? fresh = null;
                     int written = 0;
                     foreach (var entry in ui.SaveLibrary.Read())
-                        if (entry.Stock && entry.Id != "0" && !_stock.Contains(Book(entry))) { fresh = entry; written++; }
+                    {
+                        if (!entry.Stock || entry.Id == "0" || _stock.Contains(Book(entry))) continue;
+                        // the list only indexes a numbered save (its name): its details are read as the Saves page reads a slot
+                        var page = ui.SaveLibrary.ReadSlotPage(entry.Classic, new[] { int.Parse(entry.Id, CultureInfo.InvariantCulture) }, 0, 1);
+                        if (page.Count == 1) fresh = page[0];
+                        written++;
+                    }
                     if (written != 1 || fresh == null)
                     { Finish(false, $"F12 Save now in the scene: {written} numbered saves appeared (notice \"{ui.SaveNotice}\")"); break; }
                     _target = fresh;
