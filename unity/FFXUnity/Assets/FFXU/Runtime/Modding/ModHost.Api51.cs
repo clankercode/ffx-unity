@@ -131,7 +131,7 @@ namespace FFXU.Modding
                 if (s.Battle) { _loopNoControlUpdates = 0; return; }
                 if (++_loopNoControlUpdates > 30)
                 {
-                    UnityEngine.Debug.Log($"ffx auto-run: ending (no player control) control={s.Control} leader={s.HasLeader} battle={s.Battle} menu={s.Menu} movie={s.Movie} paused={s.Paused} map={s.Map} level={s.Level}");
+                    UnityEngine.Debug.Log($"ffx auto-run: ending (no player control) control={s.Control} leader={s.HasLeader} battle={s.Battle} menu={s.Menu} movie={s.Movie} paused={s.Paused} map={s.Map} level={s.Level} update={s.Update}");
                     EndLoop("no player control"); DrainLoopEvent();
                 }
                 return;
