@@ -106,10 +106,12 @@ namespace FFXU.Tests
             Assert.That(win.Items[FindItemById(win, "m1-4")].Color, Is.Not.EqualTo(0xffe1aaff),
                 "a pickup that stays is an ordinary to-do");
 
-            // the celestials: Tidus held (full), Kimahri not
+            // the celestials (B554): the line says what is left, not only whose — Tidus held (full), Kimahri not.
+            // The fixture has no game text (no w_name record), so the weapon's own name falls back to the plain
+            // words; the owner reported "· Tribus" under Zanarkand Ruins and could not tell what was left for him.
             host.Click(win, groups, 2);
-            Assert.That(Texts(win), Does.Contain("✓ Tidus"));
-            Assert.That(Texts(win), Does.Contain("· Kimahri"));
+            Assert.That(Texts(win), Does.Contain("✓ Tidus: Celestial Weapon"));
+            Assert.That(Texts(win), Does.Contain("· Kimahri: Celestial Weapon"));
 
             // fold the primers again: their member rows go
             host.Click(win, groups, 1);
@@ -131,7 +133,7 @@ namespace FFXU.Tests
                 "the game's list label for the cursor's destination (the census table), not the region place name");
             Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
             string rows = Texts(win);
-            Assert.That(rows, Does.Contain("· Dark Ixion"), "an undone member of the Thunder Plains");
+            Assert.That(rows, Does.Contain("· Dark Ixion (Dark Aeon)"), "an undone member of the Thunder Plains");
             Assert.That(rows, Does.Not.Contain("✓ "), "only what is left");
             Assert.That(rows, Does.Not.Contain("Dark Valefor"), "not this region");
 
@@ -146,7 +148,7 @@ namespace FFXU.Tests
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Calm Lands"));
             rows = Texts(mod.OpenWindows[0]);
-            Assert.That(rows, Does.Contain("· Dark Yojimbo"), "the Calm Lands' undone member");
+            Assert.That(rows, Does.Contain("· Dark Yojimbo (Dark Aeon)"), "the Calm Lands' undone member");
             Assert.That(rows, Does.Not.Contain("Dark Ixion"));
 
             // up into another block: Highbridge (id 18, the Bevelle rows) entered from the Calm Lands is itself,
@@ -163,8 +165,8 @@ namespace FFXU.Tests
             var left = mod.OpenWindows[0].Items[0].Rows;
             Assert.That(left, Has.Count.EqualTo(3), "Djose Highroad's three to-dos, and nothing of another region");
             Assert.That(left[0], Is.EqualTo("· Primer XI"), "the primer the guide puts in Djose");
-            Assert.That(left[1], Does.EndWith("Ixion"), "the aeon of Djose Temple");
-            Assert.That(left[2], Is.EqualTo("· Djose Highroad"), "the cloister's chest");
+            Assert.That(left[1], Is.EqualTo("· Ixion (Aeon)"), "the aeon of Djose Temple");
+            Assert.That(left[2], Is.EqualTo("· Djose Highroad Cloister Treasure"), "the cloister's chest");
 
             // an id the name table does not know keeps a title and the region's members
             svc.SetNav(12, 24, 99, 0);
@@ -211,28 +213,90 @@ namespace FFXU.Tests
             svc.SetNav(15, 24, 9, 263);
             EnterNavMap(host);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Thunder Plains"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the weapon's row");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri: Celestial Weapon"), "the weapon's row");
 
             svc.SetNav(22, 24, 14, 278);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Mt. Gagazet"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the crest's row, through also");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri: Celestial Weapon"), "the crest's row, through also");
 
             // the desert (row 18): none of Kimahri's or Lulu's pieces, but Rikku's crest and sigil
             svc.SetNav(18, 24, 11, 216);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Bikanel Island"));
             Assert.That(Texts(mod.OpenWindows[0]), Does.Not.Contain("Kimahri"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Rikku"), "the crest's and the sigil's row");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Rikku: Celestial Weapon"), "the crest's and the sigil's row");
 
             // the storm plains again: Lulu's sigil's row, through also; her weapon's own row is Baaj (row 1)
             svc.SetNav(15, 24, 9, 263);
             host.Fire(ModEvent.Update);
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the sigil's row, through also");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu: Celestial Weapon"), "the sigil's row, through also");
             svc.SetNav(1, 24, 1, 321);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Baaj Temple"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the weapon's row");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu: Celestial Weapon"), "the weapon's row");
+        }
+
+        /// <summary>Every group's line says what is left, on the number-only fixture (no game text at all): a plain
+        /// word per class, not a bare number or a bare name. The owner met "· Tribus" under Zanarkand Ruins;
+        /// the class fix gives every member a wording a player can act on without opening a guide.</summary>
+        [Test]
+        public void CompletionistEveryGroupLineSaysWhatIsLeftOnNumberOnlyFixtures()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            int groups = FindItemById(win, "groups");
+            for (int gi = 1; gi <= 11; gi++) host.Click(win, groups, gi);
+            string texts = Texts(mod.OpenWindows[0]);
+            Assert.That(texts, Does.Contain("· Primer II"), "primers: the key-item name, else the numeral");
+            Assert.That(texts, Does.Contain("✓ Tidus: Celestial Weapon"), "celestials: whose, and what");
+            Assert.That(texts, Does.Contain("· Sphere 2 (Jecht Sphere)"), "jecht spheres are numbered in the game");
+            Assert.That(texts, Does.Contain("✓ Anima (Aeon)"), "aeons");
+            Assert.That(texts, Does.Contain("· Dark Shiva (Dark Aeon)"), "dark aeons");
+            Assert.That(texts, Does.Contain("· Djose Highroad Cloister Treasure"), "cloister treasures");
+            Assert.That(texts, Does.Contain("✓ Lightning Dodger: 200 bolts in a row"), "the lightning streak (this fixture's best is 210)");
+            Assert.That(texts, Does.Contain("· Chocobo race: Wobbly"), "chocobo courses");
+            Assert.That(texts, Does.Contain("· Monster Arena: Every fiend at ten"), "arena captures");
+            Assert.That(texts, Does.Not.Contain("· The village"), "the cactuar village is done in this fixture; its line is pinned by the NavMap test below");
+        }
+
+        /// <summary>The place → row rule (B554): a member sits under every NavMap row it is reached from, including
+        /// sub-places reached through another area. The Cavern of the Stolen Fayth (the guide's place 274, nagi05)
+        /// and Remiem Temple (place 276) are reached from the Calm Lands: Primer XXV, Primer XXIV, Yojimbo the aeon
+        /// and Dark Yojimbo all list under the Calm Lands row. Sin is its own region (destination 16): no member's
+        /// pieces lie there, so the card says nothing is left — and Bevelle's members list under Highbridge (18),
+        /// not under Sin.</summary>
+        [Test]
+        public void CompletionistNavWindowListsSubPlacesUnderTheirParentRow()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            svc.SetNav(20, 24, 13, 223); // Calm Lands
+            EnterNavMap(host);
+            string rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("· Primer XXV"), "the Cavern of the Stolen Fayth's primer (place 274, nagi05) under the Calm Lands row");
+            Assert.That(rows, Does.Contain("· Primer XXIV"), "Remiem Temple's primer (place 276) under the Calm Lands row");
+            Assert.That(rows, Does.Contain("· Yojimbo (Aeon)"), "Yojimbo waits in the cavern, reached from the Calm Lands");
+            Assert.That(rows, Does.Contain("· Dark Yojimbo (Dark Aeon)"), "Dark Yojimbo is fought in the cavern");
+
+            // Sin (destination 16, row 0): its own region, no member's pieces there — Bevelle's do not leak in.
+            svc.SetNav(0, 24, 16, 255);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Sin"));
+            rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("Nothing left in this region."), "no member lies in Sin");
+            Assert.That(rows, Does.Not.Contain("Bevelle"), "Bevelle's members list under Highbridge, not Sin");
+
+            // Highbridge (destination 18, row 19) is where a player picks the Bevelle rows: Bahamut, the Bevelle
+            // cloister treasure and Primer XXII list there.
+            svc.SetNav(19, 24, 18, 208);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Highbridge"));
+            rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("· Bahamut (Aeon)"), "Bahamut's fayth is in Bevelle Temple");
+            Assert.That(rows, Does.Contain("· Bevelle Cloister Treasure"), "the missable treasure");
+            Assert.That(rows, Does.Contain("· Primer XXII"), "the Bevelle primer");
         }
 
         /// <summary>The groups whose state is more than their members say it in a note row: Penance is the save's
