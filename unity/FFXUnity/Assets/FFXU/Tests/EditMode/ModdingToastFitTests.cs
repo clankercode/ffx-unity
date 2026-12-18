@@ -556,6 +556,11 @@ namespace FFXU.Tests
                 [("smart-autobattle", "Smarter Autobattle: new profile ")] = new[] { "profile-1", "profile-1-2" },
                 [("smart-autobattle", "Smarter Autobattle: exported ")] = new[] { "default", "profile-1" },
                 [("smart-autobattle", "Autobattle: imported ")] = new[] { "friend", "friend-2", "profile-1-2" },
+                [("smart-autobattle", "Auto-run Until: ")] = new[]
+                {
+                    "in battle", "a menu or cutscene is open", "no player control",
+                    "some-mod has the loop", "in a cutscene",
+                },
                 [("walk-model", "Walking as: ")] = new[]
                 {
                     "Story (Tidus)", "Yuna", "Yuna: wedding dress", "Yuna: FFX-2 Gunner", "Auron", "Wakka", "Lulu", "Kimahri",
@@ -708,7 +713,7 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(62), "the bundled toast texts this test reads");
+            Assert.That(texts, Is.EqualTo(68), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
 
