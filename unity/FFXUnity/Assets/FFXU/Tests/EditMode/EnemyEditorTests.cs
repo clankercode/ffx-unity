@@ -28,6 +28,100 @@ namespace FFXU.Tests
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
         }
 
+        // ---- lane B547 (B535 follow-up): the map the field list is keyed by ----
+
+        /// <summary>
+        /// Lane B547: the encounter lookup is made once a room, once the player controls the field, and again for the next
+        /// room. Every reader after the first takes the same answer (the arena helper's region and the enemy editor's
+        /// field list: one native call a room); before control nothing is asked; a room the game has no map for is
+        /// asked and known to have none.
+        /// </summary>
+        [Test]
+        public void TheEncounterMapIsLookedUpOnceARoomAtControlAndSharedByEveryReader()
+        {
+            try
+            {
+                var tracker = new EncounterMapTracker();
+                int asks = 0;
+                int? Answer() { asks++; return 82; }
+                Assert.That(tracker.Asked, Is.False, "a new tracker: nothing asked");
+                Assert.That(tracker.StepForTest(62, control: false, Answer), Is.Zero, "before control: nothing known");
+                Assert.That(tracker.StepForTest(62, control: false, Answer), Is.Zero);
+                Assert.That(asks, Is.Zero, "and nothing asked");
+                Assert.That(tracker.StepForTest(62, control: true, Answer), Is.EqualTo(82), "at control: the game's answer");
+                Assert.That(tracker.StepForTest(62, control: true, Answer), Is.EqualTo(82));
+                Assert.That(tracker.StepForTest(62, control: false, Answer), Is.EqualTo(82), "kept while control comes and goes");
+                Assert.That(asks, Is.EqualTo(1), "asked once in the room");
+
+                // the next room: nothing carried over, asked again
+                Assert.That(tracker.StepForTest(84, control: true, () => { asks++; return 96; }), Is.EqualTo(96));
+                Assert.That(asks, Is.EqualTo(2));
+                Assert.That(tracker.Room, Is.EqualTo(84));
+
+                // a room the game has no encounter map for (a town): asked, and known to be none
+                Assert.That(tracker.StepForTest(7, control: true, () => { asks++; return null; }), Is.Zero);
+                Assert.That(tracker.Asked, Is.True);
+                Assert.That(tracker.StepForTest(7, control: true, () => { asks++; return 50; }), Is.Zero, "not asked again in the room");
+                Assert.That(asks, Is.EqualTo(3));
+
+                // no room (the title's 0, or no game): nothing is asked
+                Assert.That(tracker.StepForTest(0, control: true, () => { asks++; return 5; }), Is.Zero);
+                Assert.That(tracker.StepForTest(-1, control: true, () => { asks++; return 5; }), Is.Zero);
+                Assert.That(tracker.Asked, Is.False);
+                Assert.That(tracker.Room, Is.EqualTo(EncounterMapTracker.NoRoom));
+                Assert.That(asks, Is.EqualTo(3));
+
+                // the session's one tracker: a later reader takes the first one's answer
+                EncounterMapTracker.Shared.StepForTest(62, control: true, () => 82);
+                var again = EncounterMapTracker.Shared;
+                Assert.That(again.StepForTest(62, control: true, () => 99), Is.EqualTo(82));
+                Assert.That(again.Map, Is.EqualTo(82));
+                Assert.That(again.Asked, Is.True);
+                again.Reset();
+                Assert.That(again.Asked || again.Map != 0 || again.Room != EncounterMapTracker.NoRoom, Is.False,
+                    "reset: nothing asked, nothing known, no room");
+            }
+            finally { EncounterMapTracker.Shared.Reset(); }
+        }
+
+        /// <summary>
+        /// Lane B547: the editor's field list is keyed by the jump map once the lookup was made (the key B535 fixed the
+        /// arena helper's region list with), by the room's event map number only until then, and by no map when the game
+        /// has none for the room.
+        /// </summary>
+        [Test]
+        public void TheFieldListIsKeyedByTheJumpMapAndByTheEventMapOnlyBeforeTheLookup()
+        {
+            Assert.That(EnemyEditorView.FieldListMap(62, 0, asked: false), Is.EqualTo(62), "before the lookup: the event map stands in");
+            Assert.That(EnemyEditorView.FieldListMap(62, 82, asked: true), Is.EqualTo(82), "after it: the jump map");
+            Assert.That(EnemyEditorView.FieldListMap(62, 0, asked: true), Is.EqualTo(-1), "no encounter map for the room: no map is current");
+            Assert.That(EnemyEditorView.FieldListMap(-1, 0, asked: false), Is.EqualTo(-1), "no game: nothing");
+            Assert.That(EnemyEditorView.FieldListMap(62, 62, asked: true), Is.EqualTo(62), "where both agree: the same key as before");
+        }
+
+        /// <summary>
+        /// Lane B547 review: a field-list read that failed is not asked again every frame the editor is open. A key
+        /// that is not the one on screen is read; after a failed read for that key it waits, then is asked again;
+        /// another key is asked at once.
+        /// </summary>
+        [Test]
+        public void AFieldListReadThatFailedIsNotAskedAgainEveryFrame()
+        {
+            const int shown = 62, failed = 82, other = 83;
+            Assert.That(EnemyEditorView.FieldsReadWanted(liveKey: failed, shownKey: shown, failedKey: int.MinValue, now: 10.0, retryAt: 0.0),
+                Is.True, "another key than the one on screen: read");
+            Assert.That(EnemyEditorView.FieldsReadWanted(failed, shown, failedKey: failed, now: 10.0, retryAt: 12.0),
+                Is.False, "the read for this key failed a moment ago: wait");
+            Assert.That(EnemyEditorView.FieldsReadWanted(failed, shown, failed, now: 11.9, retryAt: 12.0), Is.False, "still waiting");
+            Assert.That(EnemyEditorView.FieldsReadWanted(failed, shown, failed, now: 12.0, retryAt: 12.0),
+                Is.True, "the wait is over: ask again");
+            Assert.That(EnemyEditorView.FieldsReadWanted(other, shown, failed, now: 10.0, retryAt: 12.0),
+                Is.True, "another key is asked at once");
+            Assert.That(EnemyEditorView.FieldsReadWanted(shown, shown, failed, now: 10.0, retryAt: 12.0),
+                Is.False, "the list on screen is current: nothing to read");
+            Assert.That(EnemyEditorView.FieldsRetrySeconds, Is.GreaterThan(0.0));
+        }
+
         private void WriteFile(string rel, byte[] data)
         {
             string full = Path.Combine(_dir, rel);
