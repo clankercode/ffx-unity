@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.DebugTools;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
 using Unity.Profiling;
@@ -132,8 +133,10 @@ namespace FFXU.Runtime
                     foreach (string r in RequestAnswers.Take(game.RequestResults))
                     {
                         Debug.Log("ffx selftest tutorial: request result: " + r);
-                        // the game thread refused (a fade, an effect): ask again once the field settles
-                        if (r.StartsWith("err ", StringComparison.Ordinal) && ++_jumpTries < 6) Enter(Phase.Arrive, now);
+                        // the game thread refused (a fade, an effect): ask again once the field settles. Review B545:
+                        // only this jump's own refusals retry it, never another kind's.
+                        if (RequestAnswers.ForKind(new[] { r }, RoomGraphView.JumpKinds).Length > 0
+                            && RequestAnswers.IsRefusal(r) && ++_jumpTries < 6) Enter(Phase.Arrive, now);
                     }
                     if (now - _phaseAt > 30) Finish(false, $"the jump to map 0x{_map:x} did not arrive");
                     return;

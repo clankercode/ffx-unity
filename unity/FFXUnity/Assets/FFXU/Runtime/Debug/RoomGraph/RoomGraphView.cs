@@ -281,9 +281,9 @@ namespace FFXU.Runtime.DebugTools
             _previousClaim = PcMenuRouting.EscapeClaimed;
             _claim = () => Open || _previousClaim?.Invoke() == true;
             PcMenuRouting.EscapeClaimed = _claim;
-            // Lane B545: the jump's answers come through the shared drain, like every caller's, so the graph takes
-            // no other caller's with them
-            RequestAnswers.Add(OnRequestAnswers);
+            // Lane B545, review B545: the jump's answers come through the shared drain, like every caller's, so the
+            // graph takes no other caller's with them; only a jump's own line and refusals reach it.
+            RequestAnswers.Add(OnRequestAnswers, JumpKinds);
         }
 
         private void OnDestroy()
@@ -2770,6 +2770,15 @@ namespace FFXU.Runtime.DebugTools
             ShowWarpBanner(_warpTracker.Message, isError: false, durationSeconds: 12.0);
             Debug.Log($"ffx room-warp: requested map {targetMap} ({targetName}, entrance {entrance}) from map {fromMap}");
         }
+
+        /// <summary>Review B545: a map jump's answers — its queued line and every refusal the native gate, target
+        /// check or arming can return — so a pending jump is settled only by its own, never by another kind's.</summary>
+        internal static readonly string[] JumpKinds =
+        {
+            "map jump queued:", "cannot warp", "a room change is already in progress", "a screen fade is in progress",
+            "game has not loaded a field yet", "no active script context", "AtelSetEventJump2 failed:",
+            "the game did not queue the jump", "entrance ", "room ",
+        };
 
         /// <summary>Lane B545: keeps a read's answers while a jump this graph asked for is on its way; the next
         /// <see cref="TickWarp"/> goes through them. Another caller's answers reach its own listener the same way.</summary>

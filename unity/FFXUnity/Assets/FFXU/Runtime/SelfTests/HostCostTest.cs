@@ -214,13 +214,14 @@ namespace FFXU.Runtime
             StateView3D.Instance is { } view && view.MapLevel == s.World.Level && view.ModelsPending == 0;
 
         /// <summary>
-        /// Lane B456: the game thread's refusal among its answers to requests (<c>err ...</c>: a battle it refused or
-        /// gave up waiting for), or an empty string while it has none.
+        /// Lane B456, review B545: the game thread's refusal of <em>this</em> battle request among its answers
+        /// (<c>err ...</c>: a battle it refused or gave up waiting for), or an empty string while it has none: another
+        /// kind's refusal (a save, a warp) is not this wait's failure.
         /// </summary>
         internal static string Refused(string[] answers)
         {
-            foreach (string answer in answers)
-                if (answer.StartsWith("err ", StringComparison.Ordinal)) return answer;
+            foreach (string answer in RequestAnswers.ForKind(answers, StateOverlay.BattleKinds))
+                if (RequestAnswers.IsRefusal(answer)) return answer;
             return "";
         }
 

@@ -48,7 +48,8 @@ namespace FFXU.Runtime
         private void Awake()
         {
             _automation = GameSettings.Arg("bench") != null || GameSettings.Arg("shot") != null;
-            RequestAnswers.Add(OnAnswers); // lane B545: the panel's answers come through the shared drain
+            RequestAnswers.Add(OnAnswers, PanelKinds); // lane B545, review B545: the panel's answers come through
+            // the shared drain, and only the panel's kinds reach it
             // lane B44: F12's panel in the debug launcher (~)
             DebugTools.LauncherEntries.Add("developer", "Developer panel (F12)", "Actors, the snapshot, developer saves, battles and native speed.",
                 () => { if (GameHost.Instance is { } host && !_full) SetMode(host, false, true); },
@@ -78,7 +79,7 @@ namespace FFXU.Runtime
                 bool started = false;
                 foreach (var response in _answers)
                 {
-                    if (!OwnAnswer(response, _winAsked)) continue; // another caller's answer
+                    if (!OwnAnswer(response, _winAsked, _devSaveAsked, _battleAsked)) continue; // another caller's answer
                     if (_devSaveAsked && response.StartsWith("battle leave:", StringComparison.Ordinal))
                     {
                         SetStatus(response);
@@ -536,13 +537,45 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>Every ask this panel makes (review B545), so its collector keeps each kind's answers for its
+        /// poll and no other's: a battle start (or a win) or a developer save, success and refusals alike.</summary>
+        internal static readonly string[] PanelKinds =
+        {
+            "battle field", "a battle is running", "another battle was asked for", "no battle after",
+            "ResetEncountExe:", "the run ended", "developer save", "battle leave:", "battle leave refused:",
+        };
+
         /// <summary>
-        /// Lane B545: whether an answer from the shared queue is this panel's response. Answers carry no request id,
-        /// so they are known by their kind: a forced win's line ("battle win: ...") is the <c>--battle-win</c>
-        /// shortcut's unless the panel asked for the win itself (<paramref name="winAsked"/>); any other answer, a
-        /// refusal ("err ...") included, may answer any request, so every waiting caller takes it.
+        /// Lane B545, review B545: whether an answer from the shared queue is this panel's response. Answers carry
+        /// no request id, so they are known by their kind: the panel owns its own request's success line and its
+        /// refusals (whose text after "err " starts with the same reason), and nothing else — a refused win, warp
+        /// or save settle no request of another kind's. The forced win here is the panel's own only when it asked
+        /// for it itself (<paramref name="winAsked"/>), besides the battle it asked to start; a developer save is
+        /// preceded by the battle leave that clears the way, which the poll reports without settling.
         /// </summary>
-        internal static bool OwnAnswer(string answer, bool winAsked) =>
-            winAsked || !answer.StartsWith("battle win:", StringComparison.Ordinal);
+        internal static bool OwnAnswer(string answer, bool winAsked, bool devSaveAsked = false, bool battleAsked = false)
+        {
+            var kinds = winAsked ? WinAndBattleKinds
+                : devSaveAsked ? DevSaveKinds
+                : battleAsked ? BattleKinds : PanelKinds;
+            return RequestAnswers.ForKind(new[] { answer }, kinds).Length > 0;
+        }
+
+        /// <summary>A developer save's answers, the battle leave ahead of it included.</summary>
+        internal static readonly string[] DevSaveKinds = { "developer save", "battle leave:", "battle leave refused:" };
+
+        /// <summary>A battle start's answers (the panel's or a self-test's kind).</summary>
+        internal static readonly string[] BattleKinds =
+        {
+            "battle field", "a battle is running", "another battle was asked for", "no battle after",
+            "ResetEncountExe:", "the run ended",
+        };
+
+        /// <summary>The panel's win button asked for a battle and a win: both kinds are its own.</summary>
+        internal static readonly string[] WinAndBattleKinds =
+        {
+            "battle win:", "battle win refused:", "battle field", "a battle is running",
+            "another battle was asked for", "no battle after", "ResetEncountExe:", "the run ended",
+        };
     }
 }
