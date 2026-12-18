@@ -145,11 +145,13 @@ namespace FFXU.Tests
         {
             // The lock-step learns which destination each row holds; the game's question must not wipe that (a read of
             // another length is another list), or every pick after a No explores the list again from scratch.
+            // live-chain-7: the read turns to the answers a few frames before layer 29 is in the snapshot ("lagging").
             var flow = new NavMapBoardFlow();
             int row = 0;
             int[] list = { 16, 1, 2, 19 };
-            bool asking = false;
-            NavMapRead Reader() => asking ? new NavMapRead(true, 0, 1, 16) : new NavMapRead(true, row, list.Length - 1, list[row]);
+            bool asking = false, lagging = false;
+            NavMapRead Reader() => asking || lagging ? new NavMapRead(true, 0, 1, 16)
+                : new NavMapRead(true, row, list.Length - 1, list[row]);
             BoardFacts Facts() => AirshipMapBoardHost.FactsOf(asking ? Room(AirshipMapData.NavMapRoom, 11, 29)
                 : Room(AirshipMapData.NavMapRoom, 11), Reader);
             double t = 0;
@@ -166,6 +168,9 @@ namespace FFXU.Tests
             }
             Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
             Assert.That(flow.LockStep.RowOf(1), Is.EqualTo(1));
+            lagging = true;
+            for (int i = 0; i < 7; i++) Tick();
+            lagging = false;
             asking = true;
             for (int i = 0; i < 10; i++) Tick();
             Assert.That(flow.LockStep.RowOf(1), Is.EqualTo(1), "the question's two-answer read unlearned the list");

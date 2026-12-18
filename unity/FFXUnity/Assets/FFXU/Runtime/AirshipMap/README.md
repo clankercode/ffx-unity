@@ -23,7 +23,10 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
 - `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, and the
   discoverable bit of each (the two password rows share map 21 and have a bit each).
 - `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
-  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks).
+  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks). The game's Yes/No
+  question reuses the list's cursor variables (row 0..1 of last row 1), and its read changes a few
+  frames before layer 29 shows: the lock-step only learns from and acts on reads of the list's own
+  length, and after the question the board comes back only on the list's own read.
 - `AirshipMapBoardHost.cs` — `--airship-map-board`: on map 382 it shows the board while the game's
   list (layers 10-12) is up, holds the game's input (`GameHost.Capture`), claims Esc, and taps the
   game's list to the picked row; the game's own Yes/No (layer 29) stays the game's. The NavMap read

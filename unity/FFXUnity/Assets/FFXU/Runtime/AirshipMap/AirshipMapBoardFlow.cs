@@ -66,6 +66,8 @@ namespace FFXU.Runtime.AirshipMap
         private int _target;
         private bool _cancelPending, _askSeen;
         private double _phaseAt;
+        /// <summary>When GameAsks first waited for the list's own read after the question (NaN: not yet).</summary>
+        private double _backAt = double.NaN;
 
         public BoardPhase Phase { get; private set; } = BoardPhase.Off;
         /// <summary>The destination id (1..26) being driven to or asked about, 0 when none.</summary>
@@ -92,8 +94,8 @@ namespace FFXU.Runtime.AirshipMap
 
         public BoardAction Tick(in BoardFacts f, double now)
         {
-            _step.Observe(f.Read);
             if (!f.OnNavMap) { Enter(BoardPhase.Off, now); return default; }
+            Learn(f.Read);
             switch (Phase)
             {
                 case BoardPhase.Off:
@@ -141,16 +143,39 @@ namespace FFXU.Runtime.AirshipMap
                 }
 
                 case BoardPhase.GameAsks:
-                    if (f.AskShown) { _askSeen = true; return new BoardAction(false, false, 0); }
+                {
+                    if (f.AskShown) { _askSeen = true; _backAt = double.NaN; return new BoardAction(false, false, 0); }
                     if (!_askSeen && now - _phaseAt < AskWaitSeconds) return new BoardAction(false, false, 0);
-                    // The question went away (the player said No) or never came (the tap was lost): the list again.
+                    // The question went away (the player said No) or never came (the tap was lost): the list again, but
+                    // only on the list's own read. For a few frames around the question the read is still its answers
+                    // (another length, live-chain-7); the board waits for the list's read, then gives up to Off.
                     if (!_askSeen) LastRefusal = "the game did not ask after Confirm";
-                    _target = 0;
-                    if (f.ListShown && f.Read.Active) { Enter(BoardPhase.Board, now); return new BoardAction(true, true, 0); }
+                    if (f.ListShown && _step.IsThisList(f.Read))
+                    {
+                        _target = 0;
+                        Enter(BoardPhase.Board, now);
+                        return new BoardAction(true, true, 0);
+                    }
+                    if (double.IsNaN(_backAt)) _backAt = now;
+                    if (f.ListShown && f.Read.Active && now - _backAt < AskWaitSeconds) return new BoardAction(false, false, 0);
                     Enter(BoardPhase.Off, now);
                     return default;
+                }
             }
             return default;
+        }
+
+        /// <summary>
+        /// Teaches the lock-step the frame's read. A read of another length is not the list being driven (the game's
+        /// question reuses the list's cursor variables, and shows a few frames after its read does): while a pick is in
+        /// flight (Driving, GameAsks) the lock-step ignores it. Off or on the board, with nothing in flight, it is a new
+        /// list (the first read was a stray one, or the list changed) and is learned afresh.
+        /// </summary>
+        private void Learn(in NavMapRead read)
+        {
+            if (!read.Active) return;
+            if (!_step.IsThisList(read) && (Phase == BoardPhase.Off || Phase == BoardPhase.Board)) _step.Reset();
+            _step.Observe(read);
         }
 
         private void Enter(BoardPhase phase, double now)
@@ -159,6 +184,7 @@ namespace FFXU.Runtime.AirshipMap
             Phase = phase;
             _phaseAt = now;
             _askSeen = false;
+            _backAt = double.NaN;
             _cancelPending = false;
             if (phase == BoardPhase.Off) { _target = 0; _step.Reset(); }
         }
