@@ -289,7 +289,7 @@ namespace FFXU.Tests
                 Assert.That(services.Modes[7], Is.EqualTo(AutoBattleState.ModeFallback), "an off rule is passed over");
             });
             // turned on again, then moved down: wherever it stands, it is Wakka's, and nobody else's
-            var panel = B544Window(host, "panel");
+            panel = B544Window(host, "panel");
             Assert.That(SabQuickList(), Is.GreaterThanOrEqualTo(0), "the panel lists its quick rules");
             host.Click(panel, SabQuickList(), 1);
             SabSettle(host);
