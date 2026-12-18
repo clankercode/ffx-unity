@@ -87,7 +87,8 @@ namespace FFXU.Tests
         public void B544ALongStopSentenceWrapsInItsBoxAndIsNeverCutWithAnEllipsis()
         {
             const string line = "A mod whose name runs on and on and on and on and on and on and on and on and on and on and on" +
-                " and on and on and on and on and on and on took too long and was stopped; see Mods › Logs";
+                " and on and on and on and on and on and on and on and on and on and on and on and on and on and on" +
+                " took too long and was stopped; see Mods › Logs";
             using (var panel = new ToastPanel()) // 1280 x 720, the game's theme, sheet and font
             {
                 var toast = new ModStopToast(panel.Root);
@@ -116,11 +117,11 @@ namespace FFXU.Tests
                 Assert.That(text.layout.height, Is.GreaterThanOrEqualTo(rows * oneRow - 1f),
                     "a row for every line of it: none is cut away");
 
+                // (a resolved style says its enums plain: no wrapper to open; and it has no overflow to read: a row for
+                // every line, above, is what shows that nothing of it is hidden)
                 var style = text.resolvedStyle;
-                Assert.That(style.whiteSpace.value, Is.EqualTo(WhiteSpace.Normal), "the stop's sentence wraps");
-                Assert.That(style.textOverflow.value, Is.Not.EqualTo(TextOverflow.Ellipsis), "never cut with an ellipsis");
-                // (a resolved style here has no overflow to read: a row for every line, above, is what shows that
-                // nothing of it is hidden)
+                Assert.That(style.whiteSpace, Is.EqualTo(WhiteSpace.Normal), "the stop's sentence wraps");
+                Assert.That(style.textOverflow, Is.Not.EqualTo(TextOverflow.Ellipsis), "never cut with an ellipsis");
                 Assert.That(box.width, Is.GreaterThan(0f), "the box is laid out");
                 Assert.That(box.width, Is.LessThanOrEqualTo(0.9f * screen + 1f), "the box keeps within 90% of the screen");
                 Assert.That(words.xMin, Is.GreaterThanOrEqualTo(box.xMin - 0.5f), "the first row starts in the box");
