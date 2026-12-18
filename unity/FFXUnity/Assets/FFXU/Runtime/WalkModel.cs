@@ -493,7 +493,10 @@ namespace FFXU.Runtime
             /// <summary>
             /// Lane B541: game updates without control that a cut or a fade must be followed by before it counts as a
             /// scene: half a second at the game's 30 updates a second, whatever the frame rate or the game speed. A
-            /// fade that gives control back at once is no scene.
+            /// fade that gives control back at once is no scene — and neither is a fade that merely ends: a talk
+            /// begun on a room's fade-in tail must not hand back 15 updates later (reviewer, test-box sphere run
+            /// 20261218-154328). A fade counts only if it is still running when the confirm expires; a cut counts
+            /// from its onset.
             /// </summary>
             public const int ConfirmTicks = 15;
 
@@ -552,8 +555,14 @@ namespace FFXU.Runtime
                     if (_pending > 0)
                     {
                         if (cut) _cut = true;
-                        _pending -= ticks;
-                        if (_pending <= 0) { _pending = 0; _on = false; _exit = _cut ? 0 : ExitTicks; }
+                        // a fade that ends before the confirm expires was no scene (a talk begun on the fade's
+                        // tail); a cut counts from its onset, fade or not
+                        if (!_cut && !fading) _pending = 0;
+                        else
+                        {
+                            _pending -= ticks;
+                            if (_pending <= 0) { _pending = 0; _on = false; _exit = _cut ? 0 : ExitTicks; }
+                        }
                     }
                     else if (IsScene(playerControl, cut, fading)) { _pending = ConfirmTicks; _cut = cut; }
                 }

@@ -2063,8 +2063,9 @@ The rules:
   is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
 - **When.** While the player has control, and through every interaction that takes it (a talk, a chest, a save
   sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
-  Only a story scene — the script directs the shot, with a camera cut or a screen fade while the player has no
-  control — puts the story's Tidus back, half a second after it, and control back brings the walker back. A room
+  Only a story scene — the script directs the shot, with a camera cut or a screen fade that lasts while the player
+  has no control — puts the story's Tidus back, half a second after it (a fade that merely ends is no scene), and
+  control back brings the walker back. A room
   change keeps it (a walked exit's fade is no scene; in a new room cuts and fades count from the player's first
   control there).
   Battles, blitzball and the mini-games (the Jecht Shot,
