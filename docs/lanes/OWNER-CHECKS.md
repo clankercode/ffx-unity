@@ -3397,6 +3397,14 @@ editor draws over the party panel. Known: the mod's own panel still sits under t
 list runs under it at 720p; the editor opens over the left part of that panel at 720p (drag it); no node-graph editor
 yet.
 
+### 486. B524 auto-run-until: Smarter Autobattle runs in circles in the field until a goal is met
+Build: the first build with B524. Bikanel desert (or any field room with encounters), F4 on: a small draggable
+**Auto-run Until** window shows. Pick **None (run forever)** or **Captured all in this region**, press **Start**: the
+lead runs loops on open ground and fights each battle with auto battle, then carries on. Open a menu, walk off with
+your own keys/stick, change room or turn F4 off: it stops and the window says why. Talk to someone or hit a scripted
+scene: it never steers through it ("Stopped: cutscene"); a short loss of control shows "Paused…" and resumes.
+Known: the item-count stop is a later ticket; battle pause/resume and Captured-all were proven in tests, not yet live.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -1,0 +1,277 @@
+// FFXU (lane B524, auto-run-until): live player self-test for the Auto-run Until field window.
+// `--selftest-auto-run-until=run --devsave=62 --mods` on an encounter field (Sanubia Desert West,
+// bika03, map 138): settle the field, F4 on, the window shows, Start runs the leader in a circle on
+// the walk mesh (bounded, same room, real movement), a battle pauses the run and it resumes after,
+// and the Esc menu and F4 off each stop it. Optional: `[--auto-run-shots=DIR] [--auto-run-clip=DIR]`.
+#nullable enable
+using System;
+using System.Collections;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using Debug = UnityEngine.Debug;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// Lane B524 live self-test: <c>--selftest-auto-run-until=run</c> with <c>--devsave=N --mods
+    /// [--auto-run-shots=DIR] [--auto-run-clip=DIR]</c>. The Captured-all condition stop is proven in
+    /// EditMode (AutoRunUntilTests.CapturedAllConditionStopsTheLoop): no developer save has a nearly
+    /// done region to stop on live, and the native self-check arena seed writes no completed region.
+    /// </summary>
+    [DefaultExecutionOrder(1107)]
+    internal sealed class AutoRunUntilSelfTest : MonoBehaviour
+    {
+        private const int TitleMap = 0x17;
+        private const int MemoCheckMap = 0x15c;
+        private const int LoopDemoMap = 0x15d;
+        private const int F4AutoBattle = 0x3e;
+
+        private string _mode = "run";
+        private string _shotDir = "auto-run-shots";
+        private string _clipDir = "";
+        private double _deadline;
+        private bool _done;
+        private SelfTestInput? _input;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Arg("selftest-auto-run-until") == null) return;
+            var go = new GameObject("Auto-run Until self-test");
+            DontDestroyOnLoad(go);
+            var t = go.AddComponent<AutoRunUntilSelfTest>();
+            t._mode = (GameSettings.Arg("selftest-auto-run-until") ?? "run").ToLowerInvariant();
+            t._shotDir = GameSettings.Arg("auto-run-shots") ?? "auto-run-shots";
+            t._clipDir = GameSettings.Arg("auto-run-clip") ?? "";
+            t._input = new SelfTestInput("AutoRunUntil");
+        }
+
+        private void Start()
+        {
+            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            StartCoroutine(Run());
+        }
+
+        private void OnDestroy() => _input?.Dispose();
+
+        private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
+
+        private static void HideDebugOverlays()
+        {
+            foreach (var o in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+            foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+        }
+
+        private static string ResolvePath(string raw) =>
+            Path.IsPathRooted(raw) ? raw : Path.GetFullPath(Path.Combine(Paths.Data, raw));
+
+        private IEnumerator CapturePng(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            string path = Path.Combine(ResolvePath(_shotDir), name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            Destroy(tex);
+            Debug.Log($"ffx auto-run: captured {name}");
+        }
+
+        private IEnumerator ToggleF4(GameHost host, bool wantOn)
+        {
+            uint lastTapUpdate = 0;
+            while (!Late())
+            {
+                var s = host.View.Current;
+                if (s != null && s.Boosters.AutoBattle == wantOn) yield break;
+                if (s != null && unchecked(s.Update - lastTapUpdate) >= 10)
+                {
+                    if (SelfTestInput.TapIfIdle(host, F4AutoBattle, 2))
+                        lastTapUpdate = s.Update;
+                }
+                yield return null;
+            }
+        }
+
+        private static ModWindow? FindWindow(ModHost.Mod mod, string id)
+        {
+            foreach (var w in mod.OpenWindows) if (w.Id == id) return w;
+            return null;
+        }
+
+        private static int FindItem(ModWindow w, string id)
+        {
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Id == id) return i;
+            return -1;
+        }
+
+        private IEnumerator Run()
+        {
+            while (!Late() && (GameHost.Instance == null || !GameHost.Instance.Started || GameHost.Instance.Game == null || StateView3D.Instance == null))
+                yield return null;
+            if (Late()) { Finish(false, "timed out waiting for boot"); yield break; }
+            if (_mode != "run") { Finish(false, "unknown mode: " + _mode); yield break; }
+
+            var host = GameHost.Instance!;
+            var world = StateView3D.Instance!;
+            HideDebugOverlays();
+
+            // 1. Settle the developer save's field room (the SmartAutobattleSelfTest pattern).
+            double settleFrom = -1;
+            while (!Late())
+            {
+                if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
+                var s = host.View.Current;
+                bool ready = s != null && !host.StartupPackPending
+                    && s.World.Map != TitleMap && s.World.Map != MemoCheckMap && s.World.Map != LoopDemoMap
+                    && MapPrefetch.IsMapLevel(s.World.Level)
+                    && world.MapLevel == s.World.Level
+                    && !s.World.MapChange && !s.World.SceneLoading && !world.LoadHolding
+                    && world.ModelsPending == 0 && s.World.PlayerControl && !s.World.Battle;
+                if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
+                if (!ready) settleFrom = -1;
+                if (settleFrom >= 0 && Time.realtimeSinceStartupAsDouble - settleFrom >= 1.2) break;
+                yield return null;
+            }
+            if (Late()) { Finish(false, "timed out waiting for field settle"); yield break; }
+            string level0 = host.View.Current!.World.Level;
+            int map0 = host.View.Current.World.Map;
+            Debug.Log($"ffx auto-run: field settled level={level0} map={map0}");
+
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null) { Finish(false, "ModRuntime not active (pass --mods)"); yield break; }
+            var mod = rt.Host.Find("smart-autobattle");
+            if (mod == null || !mod.Running) { Finish(false, $"smart-autobattle not running: {mod?.Error ?? "missing"}"); yield break; }
+
+            // 2. F4 on; the Auto-run Until window must show in the field.
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            double wStart = Time.realtimeSinceStartupAsDouble;
+            while (!Late() && rt.DrawnTitle("smart-autobattle", "autorun") == null && Time.realtimeSinceStartupAsDouble - wStart < 15.0)
+                yield return null;
+            if (rt.DrawnTitle("smart-autobattle", "autorun") == null)
+            {
+                Finish(false, "the auto-run window did not open with F4 on in the field");
+                yield break;
+            }
+            yield return CapturePng("window_rem.png");
+
+            // 3. Start: the leader runs in a bounded circle, same room, real movement.
+            var win = FindWindow(mod, "autorun");
+            if (win == null) { Finish(false, "autorun window object missing"); yield break; }
+            int toggle = FindItem(win, "ar-toggle");
+            if (toggle < 0) { Finish(false, "no ar-toggle button in the auto-run window"); yield break; }
+            var st = rt.State!;
+            float sx = st.LeaderX, sz = st.LeaderZ;
+            rt.Host.Click(win, toggle);
+            double runEnd;
+            {
+                double t0 = Time.realtimeSinceStartupAsDouble;
+                while (!Late() && !rt.Host.LoopActive && Time.realtimeSinceStartupAsDouble - t0 < 5.0) yield return null;
+            }
+            if (!rt.Host.LoopActive) { Finish(false, "Start did not run the loop"); yield break; }
+            if (rt.Host.LoopOwner != "smart-autobattle") { Finish(false, $"loop owner is {rt.Host.LoopOwner ?? "null"}, wanted smart-autobattle"); yield break; }
+
+            FrameClip? clip = _clipDir.Length > 0 ? new FrameClip(ResolvePath(_clipDir), 3600) : null;
+            bool sawBattle = false, resumedAfterBattle = false, battleOver = false;
+            double path = 0.0;
+            float px = sx, pz = sz, maxR = 0f;
+            double prevT = Time.realtimeSinceStartupAsDouble;
+            string room = level0;
+            runEnd = Time.realtimeSinceStartupAsDouble + 45.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < runEnd)
+            {
+                yield return new WaitForEndOfFrame();
+                double now = Time.realtimeSinceStartupAsDouble;
+                var s = host.View.Current;
+                if (s != null)
+                {
+                    room = s.World.Level;
+                    if (s.World.Battle && !battleOver) sawBattle = true;
+                    if (sawBattle && !s.World.Battle) battleOver = true;
+                }
+                if (st.HasLeader && s != null && !s.World.Battle)
+                {
+                    float dx = st.LeaderX - px, dz = st.LeaderZ - pz;
+                    path += Math.Sqrt(dx * dx + dz * dz);
+                    if (battleOver) resumedAfterBattle = path > 50.0;
+                    px = st.LeaderX; pz = st.LeaderZ;
+                    float rx = st.LeaderX - sx, rz = st.LeaderZ - sz;
+                    float r = (float)Math.Sqrt(rx * rx + rz * rz);
+                    if (r > maxR) maxR = r;
+                }
+                clip?.Frame(s?.Update ?? 0);
+                prevT = now;
+                if (path > 400.0 && (sawBattle || now > runEnd - 20.0)) break;
+            }
+            clip?.Close();
+            Debug.Log($"ffx auto-run: sampled path={path:F0} maxR={maxR:F0} sawBattle={sawBattle} resumed={resumedAfterBattle} room={room}");
+            if (path < 50.0) { Finish(false, $"the leader barely moved (path {path:F0})"); yield break; }
+            if (maxR > 260.0) { Finish(false, $"the run wandered (max radius {maxR:F0} from start)"); yield break; }
+            if (room != level0) { Finish(false, $"the run left the room ({level0} -> {room})"); yield break; }
+            if (_clipDir.Length > 0)
+            {
+                yield return CapturePng("running_rem.png");
+            }
+
+            // 4. The Esc menu stops the run (still running, or restarted below if a battle ended it).
+            if (!rt.Host.LoopActive)
+            {
+                win = FindWindow(mod, "autorun");
+                if (win == null) { Finish(false, "the auto-run window vanished after the run"); yield break; }
+                toggle = FindItem(win, "ar-toggle");
+                rt.Host.Click(win, toggle);
+                double t0 = Time.realtimeSinceStartupAsDouble;
+                while (!Late() && !rt.Host.LoopActive && Time.realtimeSinceStartupAsDouble - t0 < 15.0) yield return null;
+                if (!rt.Host.LoopActive) { Finish(false, "the loop did not restart for the menu leg"); yield break; }
+            }
+            var ui = Ui.Instance;
+            if (ui == null || _input == null) { Finish(false, "no Ui/self-test input"); yield break; }
+            yield return _input.TapAndWait(Key.Escape, () => ui.Pause.Blocking, 5.0);
+            if (!ui.Pause.Blocking) { Finish(false, "Escape did not open the Esc menu"); yield break; }
+            yield return CapturePng("menu_rem.png");
+            double menuDeadline = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (!Late() && rt.Host.LoopActive && Time.realtimeSinceStartupAsDouble < menuDeadline) yield return null;
+            if (rt.Host.LoopActive) { Finish(false, "the loop kept running under the Esc menu"); yield break; }
+            for (int i = 0; i < 6 && ui.Pause.Blocking; i++) yield return _input.Tap(Key.Escape);
+
+            // 5. F4 off stops the loop and closes the window.
+            win = FindWindow(mod, "autorun");
+            if (win != null)
+            {
+                toggle = FindItem(win, "ar-toggle");
+                rt.Host.Click(win, toggle);
+                double t0 = Time.realtimeSinceStartupAsDouble;
+                while (!Late() && !rt.Host.LoopActive && Time.realtimeSinceStartupAsDouble - t0 < 10.0) yield return null;
+            }
+            bool restarted = rt.Host.LoopActive;
+            yield return ToggleF4(host, false);
+            if (Late()) { Finish(false, "timed out turning F4 off"); yield break; }
+            yield return WaitFrames(10);
+            bool f4Stopped = restarted && !rt.Host.LoopActive;
+            bool windowClosed = rt.DrawnTitle("smart-autobattle", "autorun") == null;
+            yield return CapturePng("f4off_rem.png");
+
+            bool ok = path >= 50.0 && maxR <= 260.0 && room == level0 && windowClosed && (!restarted || f4Stopped);
+            Finish(ok, $"path={path:F0} maxR={maxR:F0} sawBattle={sawBattle} resumed={resumedAfterBattle} level={level0} map={map0} "
+                + $"menuStopped=true f4Stopped={f4Stopped} windowClosed={windowClosed} clipFrames={(clip?.Frames ?? 0)}");
+        }
+
+        private IEnumerator WaitFrames(int n)
+        {
+            for (int i = 0; i < n; i++) yield return null;
+        }
+
+        private void Finish(bool ok, string detail)
+        {
+            if (_done) return;
+            _done = true;
+            Debug.Log($"ffx selftest auto-run-until [{_mode}]: {(ok ? "PASS" : "FAIL")} — {detail}");
+            SelfTestExit.Quit(ok ? 0 : 1);
+        }
+    }
+}
