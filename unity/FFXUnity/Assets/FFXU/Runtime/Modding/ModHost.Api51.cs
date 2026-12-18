@@ -1,12 +1,16 @@
 // FFXU (lane B524, auto-run-until): mod API 51 — `ffxu.loop`, a field auto-run circle one mod drives
 // (`start([spec])`, `stop()`, `state()`), and the `loop_changed` event. The host owns the single run
 // (which mod, which radius) and its gates; the driver (FieldLoopDriver, in FFXU.Modding) does the
-// walking. A battle pauses a run (it resumes after); losing player control pauses it too and ends it
-// only after ~900 updates without control returning. A scripted scene (messages up: talk, a chest
-// dialogue, a cutscene beat), a menu or a room change ends it at once. A pause and its resume are
-// reported (loop_changed true,"paused"/"resumed", state().paused) once a loss lasts past 30 updates.
-// Stopping because a Lua-side condition is met (or F4 went off) is the mod's own
-// job, via stop() from its event handlers.
+// walking. A battle pauses a run, the battle results page included (lane B553: a battle's tail is
+// never a cutscene, skipped or waited for alike), and it resumes after; losing player control pauses
+// it too and ends it only after ~900 updates without control returning. A scripted scene (messages
+// up: talk, a chest dialogue, a cutscene beat), a menu or a room change ends it at once. A pause and
+// its resume are reported (loop_changed true,"paused"/"resumed", state().paused): a battle's at
+// once, a lost control's once it lasts past 30 updates. Each pause, each change of what holds the
+// run, each resume and each end is logged too (`ffx auto-run: paused (…)`, `still paused (…)`,
+// `resumed …`, `ended (…)`), and an end the host or the driver decided gets the mod a toast naming
+// the reason. Stopping because a Lua-side condition is met (or F4 went off) is the mod's own job,
+// via stop() from its event handlers.
 using System;
 using MoonSharp.Interpreter;
 using UnityEngine;

@@ -4,8 +4,11 @@
 // to open floor, clear of every exit trigger, consecutive points joined by a real walk-mesh path —
 // then steers the leader around it with GameInput.SyntheticStick, in the active view's frame,
 // exactly as click-to-move does (B70). A battle pauses the run (the ring is kept; steering stops
-// and resumes after). It ends the run, through the host, when no safe circle exists here, when the
-// leader is stuck twice running, or when the player takes the stick/pad/keys back.
+// and resumes after), and so does the battle results page after it (lane B553: a battle's tail). The
+// stick stays still through both (lane B553 review: a page waited for takes the player's Confirm,
+// which a steering driver read as a takeover), and off the field (the battle map of a battle's tail).
+// It ends the run, through the host, when no safe circle exists here, when the leader is stuck twice
+// running, or when the player takes the stick/pad/keys back.
 #nullable enable
 using System;
 using System.Collections.Generic;

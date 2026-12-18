@@ -143,7 +143,7 @@ progress", the game's own reason a save isn't allowed here, and so on.
 | `map_loaded` | 1 | map id, place name | a new map, once it has loaded |
 | `battle_start` | 1 | | a battle begins |
 | `battle_end` | 1 | its length in game seconds | the battle is over (at ×2, a 60 s battle takes 30 s of real time) |
-| `menu_opened` | 1 | `"pc"`, `"esc"` or `"main"` | FFXU's PC menu, the Esc menu or the game's main menu opens |
+| `menu_opened` | 1 | `"pc"`, `"esc"` or `"main"` | FFXU's PC menu, the Esc menu or the game's main menu opens (the battle results page is not counted: it is a battle's tail) |
 
 A handler added during an event runs from the next one. Handlers run on the game's main thread, after FFXU's UI has
 read the update. They never run during a reload or while another mod runs.
@@ -159,7 +159,7 @@ read the update. They never run during a reload or while another mod runs.
 | `game_time` | 1 | the game's clock, seconds |
 | `speed` | 1 | the game speed asked for (1 = normal) |
 | `paused`, `battle`, `movie` | 1 | true while the game is held, in a battle, or a movie plays |
-| `menu`, `control` | 1 | true while a menu is open, or the player has the control |
+| `menu`, `control` | 1 | true while a menu is open, or the player has the control. The battle results page is not a menu to mods (it is a battle's tail, see `ffxu.loop`); a chest's gear exchange still is |
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
 | `battlers[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
@@ -354,7 +354,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown; none for a number the last battle left listed, and none in a battle's first 30 game updates, which is one second of the game's at every speed) |
 | `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |
 | `look_changed` | `"classic"` or `"remastered"` | F7 or Settings switched the look |
-| `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes |
+| `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes (the battle results page is not counted: it is a battle's tail) |
 | `item_got` | text, count, kind | a pickup: `"gil"`, `"item"`, `"equipment"`, `"key_item"` |
 | `key` | the bind's name | a key the mod bound went down |
 
@@ -2931,13 +2931,16 @@ impossible.
 | --- | --- |
 | `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"battle results are showing"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
 | `ffxu.loop.stop()` | ends your circle. Returns `true` (also when nothing runs); `false, why` when another mod's circle runs: `"<owner> has the loop"`. |
-| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle or a lost control holds the run still). |
-| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle or a lost control holds it still (past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
+| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle, its results page or a lost control holds the run still). |
+| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle (its results page included) or a lost control holds it still (a lost control past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
 
 A battle **pauses** a run (the ring is kept; steering resumes after it), and the battle results page — the battle's
 tail, whose pages are message windows — **pauses** it the same way, whatever the results-skip setting (skipped or
-waited-for): it never ends the run as a cutscene. A run a host or driver end stops is never silent: the mod gets a
-toast (`"Auto-run Until: stopped (<why>)"`) and the log names the reason; a plain Stop press needs no toast. Losing player control also pauses it — a
+waited-for): it never ends the run as a cutscene, and the driver's stick stays still through it. A run a host or
+driver end stops is never silent: the mod gets a toast (`"<mod name>: auto-run stopped (<why>)"`) and the log names
+the reason (`ffx auto-run: ended (<why>) for <mod id>`); a plain Stop press needs no toast. Each pause, each change
+of what holds the run and each resume is logged too (`ffx auto-run: paused (<battle|results|no player control>)`,
+`still paused (…)`, `resumed`). Losing player control also pauses it — a
 trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for
 about 900 game updates (~30 s). A scripted scene (messages up: talk, a chest dialogue, a cutscene beat), a menu or a room change **ends** it at once — the driver never steers through one. The driver also ends the run when no circle stays on the walk mesh clear of the exits here,
 when the leader is stuck twice running, or when the player takes the stick, keys or pad back; a click-to-move walk
