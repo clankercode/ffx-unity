@@ -179,6 +179,7 @@ public sealed class RealDataIsolation
         MovieFrameGenResources.SetSupportedForTest(null);
         ModelDetailSettings.ResetForTest();
         FFXU.Runtime.Looks.Hair.PartyHairSettings.ResetForTest();
+        FFXU.Runtime.Looks.Flora.FloraHeroes.ResetForTest(); // lane B550
         UpscalerRuntime.SetOverride(null);
         UpscalerRuntime.Apply(new UpscaleSettings());
         UpscalerRuntime.MovieTargetOverride = default;

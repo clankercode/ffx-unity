@@ -43,8 +43,14 @@ namespace FFXU.Runtime.Looks.Flora
             public float TexScale = 8f;
             /// <summary>The piece's share of the room's light (1: as the material's own surfaces take it).</summary>
             public float Tint = 1f;
-            /// <summary>Light through the thin ice at its edges (0 none).</summary>
+            /// <summary>The sky's light in a bright rim where the eye grazes a thin edge (0 none).</summary>
             public float Rim = 1f;
+            /// <summary>Light through the thin ice and the lit side's gloss (0 none).</summary>
+            public float Glint = 1f;
+            /// <summary>How far the thin tips pale toward the sky's colour (0 none).</summary>
+            public float Pale = 1f;
+            /// <summary>How much deeper the thick core is than the thin ice (0 none, 1 as the B548 crystals).</summary>
+            public float Core = 1f;
             /// <summary>Metres the piece keeps clear of the walked floor below head height; a piece closer is not drawn.</summary>
             public float Clear = 2f;
             public int Line;
@@ -54,7 +60,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         /// <summary>
         /// Reads a placements file. One piece a line:
-        /// <c>room name mesh x y z pitch yaw roll scale skin [texscale=M] [tint=F] [rim=F] [clear=M]</c>
+        /// <c>room name mesh x y z pitch yaw roll scale skin [texscale=M] [tint=F] [rim=F] [glint=F] [pale=F] [core=F] [clear=M]</c>
         /// (room a map key such as <c>maca03</c>; position in Unity world units; skin ice, snow, crystal or wall).
         /// '#' starts a comment. Bad lines are reported in <paramref name="errors"/> and skipped.
         /// </summary>
@@ -92,6 +98,9 @@ namespace FFXU.Runtime.Looks.Flora
                         case "texscale": p.TexScale = Mathf.Max(.25f, v); break;
                         case "tint": p.Tint = Mathf.Clamp(v, 0f, 4f); break;
                         case "rim": p.Rim = Mathf.Clamp(v, 0f, 4f); break;
+                        case "glint": p.Glint = Mathf.Clamp(v, 0f, 4f); break;
+                        case "pale": p.Pale = Mathf.Clamp(v, 0f, 2f); break;
+                        case "core": p.Core = Mathf.Clamp01(v); break;
                         case "clear": p.Clear = Mathf.Max(0f, v); break;
                         default: errors?.Add($"line {ln + 1}: unknown key '{f[i]}'"); ok = false; break;
                     }
@@ -179,6 +188,7 @@ namespace FFXU.Runtime.Looks.Flora
                         t.Add(k);
                     }
                 }
+                else { error = $"line {ln + 1}: '{f[0]}' is not a v or t record"; return null; }
             }
             if (v.Count == 0 || t.Count == 0) { error = "no vertices or no triangles"; return null; }
             for (int i = 0; i < t.Count; i++)
@@ -202,6 +212,13 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         private static Table? _table;
+
+        /// <summary>Tests: forget the table and the parsed meshes (both cache file contents for the run).</summary>
+        internal static void ResetForTest()
+        {
+            _table = null;
+            lock (Parsed) Parsed.Clear();
+        }
 
         /// <summary>The pieces to draw: <c>--heroes=off</c> none, <c>--heroes=a,b</c> only those names, else all.</summary>
         internal static readonly string? Only = GameSettings.Arg("heroes");
@@ -303,7 +320,7 @@ namespace FFXU.Runtime.Looks.Flora
             public readonly Skin?[] Of = new Skin?[SkinKinds];
 
             /// <summary>The skin a piece wears: its own kind, else the nearest the room has (ice and crystal stand in for each
-            /// other, snow and wall fall back to ice).</summary>
+            /// other, snow falls back to ice). A wall piece wears only a wall: on ice it read as a teal slab (B550).</summary>
             public Skin? For(SkinKind kind)
             {
                 var s = Of[(int)kind];
@@ -312,6 +329,7 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     case SkinKind.Ice: return Of[(int)SkinKind.Crystal] ?? Of[(int)SkinKind.Wall];
                     case SkinKind.Crystal: return Of[(int)SkinKind.Ice] ?? Of[(int)SkinKind.Wall];
+                    case SkinKind.Wall: return null;
                     default: return Of[(int)SkinKind.Ice] ?? Of[(int)SkinKind.Crystal];
                 }
             }
@@ -355,6 +373,11 @@ namespace FFXU.Runtime.Looks.Flora
             return r;
         }
 
+        /// <summary>The ground and mound kinds a pale surface reads as snow on (crystal ground never).</summary>
+        private static bool IsSnowGround(SceneKind k) =>
+            k == SceneKind.Mound || k == SceneKind.GroundSoil || k == SceneKind.GroundGrass || k == SceneKind.GroundSand
+            || k == SceneKind.GroundRock || k == SceneKind.GroundIce;
+
         private static bool Solid(SceneKind k) =>
             k != SceneKind.Unknown && k != SceneKind.Sky && k != SceneKind.Backdrop && k != SceneKind.Water && k != SceneKind.Light;
 
@@ -375,8 +398,7 @@ namespace FFXU.Runtime.Looks.Flora
                     }
                 case SkinKind.Snow:
                     if (s.Saturation >= SnowMaxSaturation || s.Luminance < .45f) return 0f;
-                    return s.Kind == SceneKind.GroundIce || s.Kind == SceneKind.Mound || (s.Kind >= SceneKind.GroundSoil && s.Kind <= SceneKind.GroundIce)
-                        ? s.Triangles : 0f;
+                    return IsSnowGround(s.Kind) ? s.Triangles : 0f;
                 case SkinKind.Crystal:
                     return s.Kind == SceneKind.CrystalFoliage || s.Kind == SceneKind.CrystalTree ? s.Triangles : 0f;
                 default:
@@ -413,12 +435,12 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         /// <summary>How near (metres) a piece's lowest part comes to the walked floor below head height (3 m over the floor),
-        /// from the floor's distance field (a vertex sample: at most <paramref name="samples"/>); +inf when none is low.</summary>
-        internal static float FloorClearance(HeroMesh mesh, Matrix4x4 toWorld, Func<float, float, Vector2> sampleField, int samples = 600)
+        /// from the floor's distance field at every vertex (once per room, on the worker; a thin tip between samples
+        /// would otherwise pass); +inf when none is low.</summary>
+        internal static float FloorClearance(HeroMesh mesh, Matrix4x4 toWorld, Func<float, float, Vector2> sampleField)
         {
             float best = float.PositiveInfinity;
-            int stride = Math.Max(1, mesh.Vertices.Length / Math.Max(1, samples));
-            for (int i = 0; i < mesh.Vertices.Length; i += stride)
+            for (int i = 0; i < mesh.Vertices.Length; i++)
             {
                 var w = toWorld.MultiplyPoint3x4(mesh.Vertices[i]);
                 var f = sampleField(w.x, w.z);
@@ -492,6 +514,9 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int TexScaleId = Shader.PropertyToID("_TexScale");
         private static readonly int TintId = Shader.PropertyToID("_Tint");
         private static readonly int RimId = Shader.PropertyToID("_Rim");
+        private static readonly int GlintId = Shader.PropertyToID("_Glint");
+        private static readonly int PaleId = Shader.PropertyToID("_Pale");
+        private static readonly int CoreId = Shader.PropertyToID("_Core");
 
         private sealed class Draw
         {
@@ -566,6 +591,9 @@ namespace FFXU.Runtime.Looks.Flora
                 b.SetFloat(TexScaleId, piece.Placement.TexScale * UnitsPerMetre);
                 b.SetFloat(TintId, piece.Placement.Tint);
                 b.SetFloat(RimId, piece.Placement.Rim);
+                b.SetFloat(GlintId, piece.Placement.Glint);
+                b.SetFloat(PaleId, piece.Placement.Pale);
+                b.SetFloat(CoreId, piece.Placement.Core);
                 _draws.Add(d);
                 Triangles += piece.Mesh.TriangleCount;
                 if (names.Length > 0) names.Append(',');
