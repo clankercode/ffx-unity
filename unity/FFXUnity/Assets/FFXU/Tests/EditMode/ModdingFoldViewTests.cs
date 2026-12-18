@@ -241,6 +241,30 @@ namespace FFXU.Tests
                 + title.layout.height + t.marginTop + t.marginBottom;
         }
 
+        /// <summary>What a window's root holds, two levels deep (type, name, layout rect, display; a text's words and
+        /// font), for a failure line.</summary>
+        private static string Dump(VisualElement root)
+        {
+            var b = new System.Text.StringBuilder();
+            void Walk(VisualElement e, int depth)
+            {
+                var l = e.layout;
+                var s = e.resolvedStyle;
+                b.Append(' ', depth * 2).Append(e.GetType().Name).Append(" '").Append(e.name).Append("' ")
+                    .Append(l.width.ToString("F1")).Append('x').Append(l.height.ToString("F1"))
+                    .Append(" at ").Append(l.xMin.ToString("F1")).Append(',').Append(l.yMin.ToString("F1"))
+                    .Append(" display ").Append(s.display).Append(" pad ").Append(s.paddingTop.ToString("F1")).Append('/')
+                    .Append(s.paddingBottom.ToString("F1")).Append(" margin ").Append(s.marginTop.ToString("F1")).Append('/')
+                    .Append(s.marginBottom.ToString("F1"));
+                if (e is UnityEngine.UIElements.TextElement t) b.Append(" \"").Append(t.text).Append("\" ").Append(s.fontSize.ToString("F1")).Append("px ").Append(s.whiteSpace);
+                b.Append('\n');
+                if (depth >= 2) return;
+                for (int i = 0; i < e.childCount; i++) Walk(e[i], depth + 1);
+            }
+            Walk(root, 0);
+            return b.ToString();
+        }
+
         /// <summary>A left click on <paramref name="e"/> at <paramref name="at"/>: down and up at one place (a drag handle's
         /// click is its up, a plain fold's is its down).</summary>
         private static void Tap(VisualElement e, Vector2 at)
@@ -462,7 +486,7 @@ namespace FFXU.Tests
                     Assert.That(Mark(root[0]), Is.EqualTo(!folded), "the mark shows " + (folded ? "folded" : "open"));
                     Assert.That(root.worldBound.xMax, Is.EqualTo(right).Within(0.5f), "on its anchor (a fold is no drag)");
                     Assert.That(m.OpenWindows[0].HasDragPos, Is.False, "no place was remembered for a fold");
-                    Assert.That(root.layout.height, Is.EqualTo(folded ? bar : 420f).Within(folded ? 0.6f : 0.5f), folded ? "the title bar" : "expanded");
+                    Assert.That(root.layout.height, Is.EqualTo(folded ? bar : 420f).Within(folded ? 0.6f : 0.5f), folded ? "the title bar\n" + Dump(root) : "expanded");
                 }
 
                 // the mod asks folded: it opens folded
@@ -707,7 +731,7 @@ namespace FFXU.Tests
                 Assert.That(win.HasDragPos, Is.True, "the title drags");
                 Assert.That(win.Collapsed, Is.True, "a drag is no click: still folded");
                 Tick();
-                Assert.That(root.layout.height, Is.EqualTo(bar).Within(0.6f), "still the bar");
+                Assert.That(root.layout.height, Is.EqualTo(bar).Within(0.6f), "still the bar\n" + Dump(root));
                 Assert.That((root.layout.x, root.layout.y), Is.EqualTo((x0 - 40f, y0 + 30f)).Within(0.5f), "moved by the drag");
 
                 // the [×] closes it
@@ -752,7 +776,7 @@ namespace FFXU.Tests
                     views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 2.0 + i * 0.016, paused: false);
                 panel.Layout();
                 Assert.That(win.Collapsed, Is.EqualTo(collapsed));
-                Assert.That(views.RootOfForTest(win).layout.height < 64f, Is.EqualTo(collapsed));
+                Assert.That(views.RootOfForTest(win).layout.height < 64f, Is.EqualTo(collapsed), "the window as it opened\n" + Dump(views.RootOfForTest(win)));
                 double t = 3.0;
                 long bytes = FFXU.Tests.Allocations.LeastBytes(() =>
                 {
