@@ -259,6 +259,146 @@ namespace FFXU.Tests
             Assert.That(row, Is.EqualTo(4));
         }
 
+        /// <summary>
+        /// The game's list and input the way live-chain-8 showed them: a tap is taken only while the Up/Down keys are
+        /// free (TapUpdatesIfIdle), moves the cursor <c>moveAfter</c> later (the hold's first update) and keeps the keys
+        /// busy for <c>busyFor</c> (held 2 updates, released 2).
+        /// </summary>
+        private sealed class PacedList
+        {
+            private readonly int[] _dests;
+            private readonly double _busyFor, _moveAfter;
+            private double _busyUntil = double.NegativeInfinity, _moveAt = double.NaN;
+            private int _moveDir;
+            public int Row, Sent, Refused, StopAtRow = -1;
+            /// <summary>Every tap moves the cursor between rows 0 and 1, whichever way it was sent (a cursor that moves
+            /// but never gets anywhere).</summary>
+            public bool Toggle;
+
+            public PacedList(int count, double busyFor, double moveAfter)
+            {
+                _dests = new int[count];
+                for (int i = 0; i < count; i++) _dests[i] = i + 1; // destination ids 1..count, one per row
+                _busyFor = busyFor;
+                _moveAfter = moveAfter;
+            }
+
+            public int LastRow => _dests.Length - 1;
+            public int DestAt(int row) => _dests[row];
+
+            public BoardFacts Facts(double now)
+            {
+                if (!double.IsNaN(_moveAt) && now >= _moveAt)
+                {
+                    _moveAt = double.NaN;
+                    if (Toggle) Row = Row == 0 ? 1 : 0;
+                    else if (Row != StopAtRow) Row = System.Math.Clamp(Row + _moveDir, 0, LastRow);
+                }
+                return new BoardFacts(true, true, false, new NavMapRead(true, Row, LastRow, _dests[Row]), now >= _busyUntil);
+            }
+
+            public void Tap(int scan, double now)
+            {
+                if (scan != NavMapLockStep.DownScan && scan != NavMapLockStep.UpScan) return;
+                if (now < _busyUntil) { Refused++; return; }
+                Sent++;
+                _busyUntil = now + _busyFor;
+                _moveAt = now + _moveAfter;
+                _moveDir = scan == NavMapLockStep.DownScan ? 1 : -1;
+            }
+        }
+
+        /// <summary>Picks <paramref name="dest"/> and ticks at 60 fps until the drive ends; the seconds it took.</summary>
+        private static double DrivePaced(NavMapBoardFlow flow, PacedList list, int dest, double limit = 60)
+        {
+            double t = 0;
+            flow.Tick(list.Facts(t), t);
+            Assert.That(flow.Choose(dest), Is.True);
+            double start = t;
+            while (flow.Phase == BoardPhase.Driving && t < limit)
+            {
+                t += 1.0 / 60.0;
+                var a = flow.Tick(list.Facts(t), t);
+                list.Tap(a.TapScan, t);
+            }
+            return t - start;
+        }
+
+        [Test]
+        public void ALongListIsDrivenAtTheInputsPace()
+        {
+            // live-chain-8: 24 rows, the pick on row 17 of an unexplored list; the drive gave up on row 14 after 8 s,
+            // 0.6 s a row, because each next tap was asked for while the last one was still held and then waited the
+            // retap window. At the input's own pace (4 updates a tap) the row is reached in a fraction of that.
+            var flow = new NavMapBoardFlow();
+            var list = new PacedList(24, busyFor: 4 / 30.0, moveAfter: 1 / 30.0);
+            int target = 21;
+            double took = DrivePaced(flow, list, list.DestAt(target));
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks), flow.LastRefusal);
+            Assert.That(list.Row, Is.EqualTo(target));
+            Assert.That(list.Refused, Is.EqualTo(0), "no tap asked for while the keys were busy");
+            Assert.That(list.Sent, Is.EqualTo(target), "one tap a row");
+            Assert.That(took, Is.LessThan(target * NavMapLockStep.RetapSeconds / 2),
+                $"{took:F2} s for {target} rows: the drive waited on retaps, not on the input");
+        }
+
+        [Test]
+        public void ASlowButMovingCursorIsNotGivenUpOn()
+        {
+            // A slow game (0.45 s a row) takes longer over a long list than any fixed limit fit for a fast one; the drive
+            // gives up only when the cursor stops moving.
+            var flow = new NavMapBoardFlow();
+            var list = new PacedList(24, busyFor: 0.45, moveAfter: 0.4);
+            double took = DrivePaced(flow, list, list.DestAt(23));
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks), flow.LastRefusal);
+            Assert.That(list.Row, Is.EqualTo(23));
+            Assert.That(took, Is.GreaterThan(8.0), "the case: longer than the old fixed 8 s limit");
+        }
+
+        [Test]
+        public void ACursorThatStopsMovingIsGivenUpOn()
+        {
+            // The cursor stops on row 5 (the game took its input away): back to the board with a refusal once it has not
+            // moved for DriveStallSeconds, not before, and never a Confirm.
+            var flow = new NavMapBoardFlow();
+            var list = new PacedList(24, busyFor: 4 / 30.0, moveAfter: 1 / 30.0) { StopAtRow = 5 };
+            double t = 0, stoppedAt = double.NaN;
+            flow.Tick(list.Facts(t), t);
+            Assert.That(flow.Choose(list.DestAt(20)), Is.True);
+            while (flow.Phase == BoardPhase.Driving && t < 60)
+            {
+                t += 1.0 / 60.0;
+                var f = list.Facts(t);
+                if (double.IsNaN(stoppedAt) && list.Row == 5) stoppedAt = t;
+                var a = flow.Tick(f, t);
+                Assert.That(a.TapScan, Is.Not.EqualTo(NavMapBoardFlow.ConfirmScan));
+                list.Tap(a.TapScan, t);
+            }
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            Assert.That(flow.LastRefusal, Does.Contain("did not reach destination 21"));
+            Assert.That(t - stoppedAt, Is.GreaterThanOrEqualTo(NavMapBoardFlow.DriveStallSeconds - 0.02), "not before the stall time");
+            Assert.That(t - stoppedAt, Is.LessThan(NavMapBoardFlow.DriveStallSeconds + 0.1), "given up once the stall time passed");
+
+            var never = new NavMapBoardFlow();
+            var dead = new PacedList(24, busyFor: 4 / 30.0, moveAfter: 1 / 30.0) { StopAtRow = 0 };
+            double took = DrivePaced(never, dead, dead.DestAt(20));
+            Assert.That(never.Phase, Is.EqualTo(BoardPhase.Board), "a cursor that never moves is given up on");
+            Assert.That(took, Is.LessThan(NavMapBoardFlow.DriveStallSeconds + 0.1));
+        }
+
+        [Test]
+        public void ACursorThatMovesButNeverArrivesIsGivenUpOn()
+        {
+            // No list needs more row moves than down to its end and back up to its top: a cursor that keeps moving past
+            // that is not going to the row (here it bounces between rows 0 and 1), so the drive ends, never confirming.
+            var flow = new NavMapBoardFlow();
+            var list = new PacedList(24, busyFor: 4 / 30.0, moveAfter: 1 / 30.0) { Toggle = true };
+            DrivePaced(flow, list, list.DestAt(20));
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board), "not still driving: " + flow.LastRefusal);
+            Assert.That(flow.LastRefusal, Does.Contain("did not reach destination 21"));
+            Assert.That(list.Sent, Is.LessThanOrEqualTo(2 * 24 + 3), "no more taps than a walk down and back up");
+        }
+
         [Test]
         public void ChooseIsRefusedOffTheBoard()
         {

@@ -397,7 +397,8 @@ namespace FFXU.Runtime.AirshipMap
                 // The game's question about the picked row, or the flow's refusal (cursor never got there / not in the list).
                 // The list's own cursor is read on every frame before the question shows: while the game asks, the
                 // script's cursor variables hold its two answers, so the last list read is the row Confirm acted on.
-                double limit = Now + NavMapBoardFlow.DriveLimitSeconds + NavMapBoardFlow.AskWaitSeconds + 3.0;
+                // The flow ends a stalled drive itself (DriveStallSeconds); this bound only catches a flow that never does.
+                double limit = Now + NavMapBoardFlow.DriveBoundSeconds(first.LastRow) + NavMapBoardFlow.AskWaitSeconds + 3.0;
                 NavMapRead listRead = AirshipMapBoardHost.ReadGame();
                 while (Now < limit && !(flow.Phase == BoardPhase.GameAsks && Facts().AskShown)
                        && !(flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks))
