@@ -251,13 +251,19 @@ window's body scrolls for it, and the list keeps its share (45%). The pad's stic
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
 gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
 window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
-fits is as tall as its rows, 80 px at the least.
+fits is as tall as its rows, 80 px at the least. The words of a row wrap inside the list, at its spaces (a word too
+long for the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's
+edge. A button's own label wraps the same way inside the button.
 
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
 something to click in it (a button, a list with `on_select`, a tab) draws over the battle HUD too, still under Scan and
 every FFXU screen; one without (a counter, a bar) stays under the game's UI there, and out of battle every window does.
 One that sets `avoid_hud = true` has said the HUD comes first: it stays under the battle HUD too, buttons or not.
+The same holds where the player drags it: dragged onto the party panel, it is moved clear of it, whole, since it fits
+above it. And it is never taller than the room a bottom HUD panel leaves above it: at 720 px a long one is capped to
+the room above the party panel, and its body and its lists scroll inside that (B464's follow-up h). A window with no
+such room under it is whole again, and so is a list that fits again after one that did not (it had stood at 80 px).
 A window with a button, a list or `on_key` takes the mouse where it is drawn: a click on it never walks the party
 (click-to-move) or reaches the game.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
@@ -1677,6 +1683,30 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
 - **In-battle control panel**: draggable, collapsible top-right window (position persisted via `ffxu.store`) with
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
+- **Auto-revive** (lane B523): the panel's `Auto-revive: on/off` checkbox (default on; also a Settings row) runs the
+  standard routine in `lib/std.lua` before the profile's rules: a Phoenix Down on the first KO'd ally, else Life when
+  it costs 1 MP. A KO'd Zombie is passed by: the game ignores a revive on one until Holy Water cures it, so the
+  revive goes to the next KO'd member and no turn is spent on the Zombie. The panel shows only the boolean. Profiles can call the same routine with the `auto_revive` action — the checkbox is its only switch: off, no verb revives either
+  (used by the default profile) and swap in a member who has a command with `swap_has:<command name>`.
+- **Named-fiend conditions** (lane B523): `enemy:<name>` is true while a living enemy whose name contains `<name>`
+  (case-insensitive) is up; `enemy:<name>+N` needs at least N of them; `ally_ko` is true while a party member is
+  KO'd. The `ko` target names the first KO'd ally. The default profile uses them for the owner rules: Malboro →
+  swap in who has Provoke, then Provoke it; Demonolith → Silence Buster before any physical attack (it answers
+  Pharaoh's Curse); Qactuar → Mug before attacking, and Hastega when three or more are up.
+- **Status conditions** (lane B523 review): `<id>` is a status as the host names it in `ffxu.state.battlers[].statuses`
+  (`provoke`, `silence`, `haste`, `zombie`, ...). `enemy_status:<id>[+N]` is true while at least N living enemies have
+  it (1 without `+N`); `enemy_status:<name>:<id>[+N]` counts only the enemies `enemy:<name>` counts.
+  `enemy_not_status:` takes the same forms and is true while at least N such enemies do not have it, so a rule on a
+  named fiend stays on until every one of them carries the status. `ally_status:<id>` is true while some living party
+  member has it, `ally_not_status:<id>` while some lacks it. A rule whose `when` has `enemy_not_status:<name>:<id>`
+  and whose target is `enemy:<name>` picks a matching enemy without the status first. The default profile's rules
+  use them to stop once the job is done: Provoke and Silence Buster go to the Malboro or Demonolith that is not
+  provoked or silenced yet and are not used when all are, the Provoke swap waits while every Malboro is provoked,
+  and Hastega is not cast while the party is hasted. The names are the game's displayed enemy names, so a rule on
+  one reads them as the set language shows them.
+- **Decide cost** (lane B523): a rule's `when` is compiled once and the turn's command/enemy facts are gathered once,
+  so a rule evaluation is a few table reads; a 120-rule profile on an 8-enemy, 40-command turn stays inside the 4 ms
+  event budget (timed in `SmartAutobattle2Tests`).
 
 ## API version 32
 
