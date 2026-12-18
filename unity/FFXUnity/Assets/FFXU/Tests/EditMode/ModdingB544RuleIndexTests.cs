@@ -263,10 +263,10 @@ namespace FFXU.Tests
                 // Wakka's turn finds it at once (a scan that ends on the first rule)
                 var wakka = B544Turn(host, services, 5, 4);
                 Assert.That(services.Modes[4], Is.EqualTo(AutoBattleState.ModeDefend), "Wakka's turn takes the rule");
-                // three: the walk, the tail (the submit) and the panel are each their own resume since lane B523;
+                // four at most: the gathering (a resume of its own since lane B523's post-land fix), the walk, the tail (the submit) and the panel;
                 // more only when the walk ran long on a loaded machine (the app yields then too)
-                Assert.That(wakka.calls, Is.LessThanOrEqualTo(3), "found on the first rule: " + wakka.calls
-                    + " resumes (the walk, the tail, the panel)");
+                Assert.That(wakka.calls, Is.LessThanOrEqualTo(4), "found on the first rule: " + wakka.calls
+                    + " resumes (the gathering, the walk, the tail, the panel)");
                 // Kimahri has no rule any more: the walk passes them all and writes the index as it passes
                 third = B544Turn(host, services, 6, 3);
                 Assert.That(services.Modes[5], Is.EqualTo(AutoBattleState.ModeFallback));
