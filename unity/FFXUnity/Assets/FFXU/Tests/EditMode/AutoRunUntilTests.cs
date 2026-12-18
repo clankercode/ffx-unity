@@ -262,7 +262,7 @@ end
             host.PollLoop();
             Assert.That(host.LoopActive, Is.False, "a scripted scene (messages up) ends the run at once, not after any grace");
             var logs = _services.Logs("watcher");
-            Assert.That(logs[logs.Count - 2], Is.EqualTo("ev:false:cutscene"), string.Join("|", logs));
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("ev:false:cutscene"), string.Join("|", logs));
 
             var watcher = host.Find("watcher");
             host.CallModForTest(watcher, "sab_test_retry_start", null);
@@ -437,10 +437,10 @@ end
         [Test]
         public void PlannerFallsBackToALegWhenNoRingFits()
         {
-            // A 300x30 corridor: even the smallest ring puts points off the mesh, so the leg must serve.
-            var nav = new WalkMeshNav(GridMesh(30, 3, 10f));
+            // A 300x20 corridor: even the smallest ring puts its cardinal points off the mesh, so the leg must serve.
+            var nav = new WalkMeshNav(GridMesh(30, 2, 10f));
             var exits = new[] { new MapExit(new Vector3(290f, 0f, -100f), new Vector3(290f, 0f, 130f), new[] { 1 }) };
-            var player = new Vector3(150f, 0f, 15f);
+            var player = new Vector3(150f, 0f, 10f);
             bool ok = FieldLoopPlanner.TryPlan(nav, exits, player, 60.0, out var ring, out bool isLeg, out float radius, out Vector3 centre);
             Assert.That(ok, Is.True, "the corridor still gets a there-and-back leg");
             Assert.That(isLeg, Is.True);
