@@ -232,8 +232,10 @@ namespace FFXU.Tests
 
             internal static readonly bool Usable = Probe();
             // A reference count, taken with Interlocked: a hold taken on one thread and released on another (an
-            // async caller) must not race the plain count into the wrong switch state, and a Hold disposed twice
-            // must release only once, or the count goes negative and the next hold never disables anything.
+            // async caller) must not race a plain count into the wrong switch state. The decrement is floored at
+            // zero (compare-exchange): a Hold disposed twice cannot drive it negative, which would leave the next
+            // hold never disabling anything. Hold stays a struct: it is created inside every measurement window,
+            // and a class would be one allocation of this thread's in every window (review, lane B543).
             private static int _holds;
 
             internal static ulong Count => Usable ? Number() : 0;
@@ -250,15 +252,22 @@ namespace FFXU.Tests
                 return new Hold();
             }
 
-            /// <summary>Gives the collector back when the scope that asked for it ends, once however often it is disposed.</summary>
-            internal sealed class Hold : IDisposable
+            /// <summary>Gives the collector back when the scope that asked for it ends; measurements do not nest in practice.</summary>
+            internal readonly struct Hold : IDisposable
             {
-                private int _released;
-
                 public void Dispose()
                 {
-                    if (!Usable || Interlocked.Exchange(ref _released, 1) != 0) return;
-                    if (Interlocked.Decrement(ref _holds) == 0) SetAutomatic(0);
+                    if (!Usable) return;
+                    while (true)
+                    {
+                        int holds = Volatile.Read(ref _holds);
+                        if (holds <= 0) return;
+                        if (Interlocked.CompareExchange(ref _holds, holds - 1, holds) == holds)
+                        {
+                            if (holds - 1 == 0) SetAutomatic(0);
+                            return;
+                        }
+                    }
                 }
             }
         }
