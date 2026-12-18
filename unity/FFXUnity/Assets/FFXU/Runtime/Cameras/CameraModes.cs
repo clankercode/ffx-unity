@@ -536,17 +536,31 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The battle's camera is the player's (drawn as Free), and whether its controls are on.</summary>
         internal bool BattleFree => _battleFree;
         internal bool BattleControl => _battleControl;
-        /// <summary>For the battle bar: the battle's camera is the player's now.</summary>
-        internal static bool BattleFreeNow => Instance is { _battleFree: true };
+        /// <summary>
+        /// For the battle bar: the battle's camera is the player's now. One state for its indicator, its Free button
+        /// and its Auto button (lane B547, review of lane B528): true for the battle's free camera, and for a Free
+        /// asked in the field and still drawn when the game ran into the battle (lane B497: there the camera is the
+        /// player's as well, and F leaves it, as in the field).
+        /// </summary>
+        internal static bool BattleFreeNow => Instance is { } modes && BattleFreeNow(modes._battleFree, Asked);
+        /// <summary>The rule behind <see cref="BattleFreeNow"/>: the battle's free camera, or Free asked.</summary>
+        internal static bool BattleFreeNow(bool battleFree, CameraMode asked) => battleFree || asked == CameraMode.Free;
         /// <summary>The battle's free camera has the mouse and keys: the battle's menus take no pointer pick.</summary>
         internal static bool BattleInputTaken => Instance is { _battleControl: true };
 
-        /// <summary>The battle bar picked a camera or Auto (or its step key): back to the game's cameras.</summary>
+        /// <summary>
+        /// The battle bar picked a camera or Auto (or its step key): back to the game's cameras, from the battle's free
+        /// camera and from a Free asked in the field and carried into the battle alike (lane B547: the bar says
+        /// "Camera · free" for both, so Auto is the way back from both; F leaves the field's as it always did).
+        /// </summary>
         internal static void DropBattleFree()
         {
-            if (Instance is not { _battleFree: true } modes) return;
+            if (Instance is not { } modes) return;
+            bool wasFree = modes._battleFree;
             modes._battleFree = modes._battleControl = false;
-            Debug.Log("ffx cameras: battle free camera dropped (a camera of the battle's picked)");
+            // the field's Free asks the mode asked before it; Update's next step draws that (and lets its hold go)
+            if (Asked == CameraMode.Free) modes.ToggleFree();
+            if (wasFree) Debug.Log("ffx cameras: battle free camera dropped (a camera of the battle's picked)");
         }
 
         /// <summary>For the self-test: what F does in a battle, without a key.</summary>
