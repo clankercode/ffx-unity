@@ -3482,6 +3482,13 @@ The save resumes at the room's entrance." on two lines (not a narrow column), an
 with the scene playing again from the start, with the same party and story. A save made during a movie still behaves
 as before (title-screen treatment).
 
+### 498. B551 hd-tidus-shirt-back: every cloth-carrying body bone has a collider
+Build: the first build with B551. In bjyt12 (Ruins, Fayth), Remastered look, high-detail models on, camera Free or
+Third: walk in a loop with Tidus's back to the camera, at x1 and at x2. The original report was the shirt clipping into
+his back mid-walk: watch the hood, collar and hem against his back, most of all when he turns. In any room with the
+full party, no cloth (Lulu's skirt, Auron's coat back, Yuna's sash) should sit further off the body than before. At x2
+the hood may still crease now and then; that is a known follow-up and happens with the new boxes off too.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
