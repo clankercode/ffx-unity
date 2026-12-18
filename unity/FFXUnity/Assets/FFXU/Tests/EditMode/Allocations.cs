@@ -231,6 +231,9 @@ namespace FFXU.Tests
             private static extern ulong Number();
 
             internal static readonly bool Usable = Probe();
+            // A reference count, taken with Interlocked: a hold taken on one thread and released on another (an
+            // async caller) must not race the plain count into the wrong switch state, and a Hold disposed twice
+            // must release only once, or the count goes negative and the next hold never disables anything.
             private static int _holds;
 
             internal static ulong Count => Usable ? Number() : 0;
@@ -243,16 +246,19 @@ namespace FFXU.Tests
 
             internal static Hold Held()
             {
-                if (Usable && _holds++ == 0) SetAutomatic(1);
+                if (Usable && Interlocked.Increment(ref _holds) == 1) SetAutomatic(1);
                 return new Hold();
             }
 
-            /// <summary>Gives the collector back when the scope that asked for it ends; measurements do not nest in practice.</summary>
-            internal readonly struct Hold : IDisposable
+            /// <summary>Gives the collector back when the scope that asked for it ends, once however often it is disposed.</summary>
+            internal sealed class Hold : IDisposable
             {
+                private int _released;
+
                 public void Dispose()
                 {
-                    if (Usable && --_holds == 0) SetAutomatic(0);
+                    if (!Usable || Interlocked.Exchange(ref _released, 1) != 0) return;
+                    if (Interlocked.Decrement(ref _holds) == 0) SetAutomatic(0);
                 }
             }
         }
@@ -303,6 +309,67 @@ namespace FFXU.Tests
             });
             GC.KeepAlive(sink);
             Assert.That(bytes, Is.GreaterThanOrEqualTo(65536), "a window that allocates is not answered 0, however often it is asked");
+        }
+
+        [Test]
+        public void LeastBytesAnswersOneBytePerCallAsAllocating()
+        {
+            // Review (lane B543): a real per-call allocation must still go red under the held collector and the
+            // collected-window re-ask. One byte a call, beside a thread allocating all the while, is the smallest
+            // such allocation: the judge must not explain it away as another thread's, collection's, or a stray.
+            bool stop = false;
+            object other = null;
+            var thread = new Thread(() => { while (!Volatile.Read(ref stop)) other = new byte[64]; }) { IsBackground = true };
+            thread.Start();
+            try
+            {
+                byte[] sink = null;
+                long bytes = Allocations.LeastBytes(() =>
+                {
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    sink = new byte[1];
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                });
+                GC.KeepAlive(sink);
+                Assert.That(bytes, Is.GreaterThan(0), "one byte a call is this thread's allocation, however the windows are asked");
+            }
+            finally { Volatile.Write(ref stop, true); thread.Join(); GC.KeepAlive(other); }
+        }
+
+        [Test]
+        public void ACollectorHoldDisposedTwiceReleasesOnce()
+        {
+            // Review (lane B543): a Hold disposed twice must not drive the count negative (the next hold would then
+            // never disable automatic collection, silently un-holding every later measurement). Proof by effect:
+            // after the double dispose, a fresh hold still holds the collector off while a thread allocates.
+            Assert.That(Allocations.CollectorUsable, Is.True, "the Linux editor's collector is Boehm, whose switches this uses");
+            IDisposable held = Allocations.CollectorHeld();
+            held.Dispose();
+            held.Dispose();
+            bool stop = false;
+            object sink = null;
+            var other = new Thread(() =>
+            {
+                while (!Volatile.Read(ref stop)) sink = new byte[64];
+                GC.KeepAlive(sink);
+            }) { IsBackground = true };
+            other.Start();
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                ulong first = Allocations.Collections;
+                while (Allocations.Collections == first && watch.Elapsed.TotalSeconds < 3) { }
+                double alone = watch.Elapsed.TotalSeconds;
+                Assert.That(Allocations.Collections, Is.GreaterThan(first), "left alone, the collector ran within 3 s");
+                double span = Math.Min(alone, 0.3);
+                first = Allocations.Collections;
+                watch.Restart();
+                using (Allocations.CollectorHeld())
+                    while (watch.Elapsed.TotalSeconds < span) { }
+                Assert.That(Allocations.Collections, Is.EqualTo(first),
+                    "a hold after a double dispose still holds for as long as a collection took to come");
+            }
+            finally { Volatile.Write(ref stop, true); other.Join(); }
         }
 
         [Test]

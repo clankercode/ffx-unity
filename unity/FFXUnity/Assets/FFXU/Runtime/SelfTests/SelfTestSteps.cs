@@ -28,7 +28,6 @@ namespace FFXU.Runtime
         internal static Action<int> Quit = SelfTestExit.Quit;
 
         /// <summary>
-        /// Runs <paramref name="steps"/> on <paramref name="host"/>
         /// Runs <paramref name="steps"/> on <paramref name="host"/> for at most <paramref name="seconds"/>: a throw, an
         /// end without a verdict or the time used up goes to <paramref name="fail"/> with a line that says which.
         /// </summary>

@@ -19,6 +19,10 @@ namespace FFXU.Tests
     {
         private static readonly string Modding = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Modding"));
 
+        // Review (lane B543): self-tests also live under Runtime/SelfTests; a new one there that reads a section must
+        // be caught too, not only one under Modding. (None does today: 70 files censused, no reader among them.)
+        private static readonly string SelfTestsDir = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "SelfTests"));
+
         private static readonly string[] SelfTests =
         {
             "AbilityCuratorSelfTest.cs", "RoomFlagsSelfTest.cs", "SaveEditorAttributesSelfTest.cs", "SaveEditorBlitzSelfTest.cs",
@@ -33,7 +37,7 @@ namespace FFXU.Tests
         [Test]
         public void EverySelfTestThatReadsASectionIsOnTheList()
         {
-            var readers = new DirectoryInfo(Modding).GetFiles("*SelfTest.cs")
+            var readers = new[] { Modding, SelfTestsDir }.SelectMany(dir => new DirectoryInfo(dir).GetFiles("*SelfTest.cs"))
                 .Where(file => Code(file.FullName).Contains("SaveEditorState(") || Code(file.FullName).Contains("AbilityCuratorState(")
                     || Code(file.FullName).Contains("SaveEditorRead."))
                 .Select(file => file.Name).OrderBy(name => name).ToArray();
