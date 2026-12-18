@@ -2144,7 +2144,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2179,13 +2179,32 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
 - `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
   control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
   the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
-  (worker 16), a battle (`--battle=F,G,N`, won through `--battle-win`), a look switch and a room change
+  (worker 16), a battle (`--battle=F,G,N`, or one met by chance; either is won through the battle-win gate),
+  a look switch and a room change
   (`--walk-jump`, default Besaid village 17,0): pictures `event-talk-end`, `event-chest-end`, `event-battle-return`,
   `event-look` and `event-room-<map>.png`. Legs that cannot run (a chest already opened, a jump refused) are logged
-  and skipped, never a failure; the run fails only when a battle never starts. The numbers that settled the gate
-  (lane B525): at a talk or chest the game takes control, hides the leader (motion 0) and opens a window with no
-  camera cut; the idle motion 0x10b8 is not a field move, so the gate ends the walker only on a present leader
-  playing a scripted motion with a window open.
+  and skipped, never a failure; the run fails only when a battle never starts. A battle asked for or met by chance
+  is won through the battle-win gate (lane B525 (c): the kami03 walk's random encounters; `--battle-win`, or the
+  developer builds' default).
+- `census` and `sphere` (lane B541) settled the gate a second time. A live census found every event that takes
+  control alike: talks, chests, signposts, a save sphere and a story scene all clear the player flag while the
+  leader stays on its slot, open a window and play a motion outside the field table, so B525's rule (a scripted
+  motion with a window on a present leader) read every talk as a scene and put Tidus back for all of it. What only
+  a story scene does is direct the shot, with a camera cut or a screen fade while the player has no control; none
+  of the 35 interactions censused (31 in bsil00, bsvr00 and sins04 before the fix, 4 chests in omeg00 after) did
+  either. The walker now goes only for that, after 45 frames of it.
+- `census` (a save with control, any room through `--walk-jump`): Yuna in her wedding dress (`--walk-choice`) opens
+  the game's menu once (the airship menu on the airship), then touches each talkable worker of the room in turn and
+  follows its event with Confirm (Cancel in game menus) until control is back. One line per event,
+  `ffx walk-census: worker N type T: ...`: `frames`, those with the leader present and `walkerThrough`, those
+  drawn as the story's model (`handBack`, `bare`), `window`, `choice`, `menu`, `save`, `cut`, `fade`, `battle`,
+  `moved`, `shapes`, `motions` and `endedFree`. `--walk-talks=a,b-c` (or `all`) names the workers,
+  `--walk-extra=a,b-c` adds ids the game does not list (a save sphere's: find it by trying ids), `--walk-skip`
+  drops some and `--walk-census-max=S` caps each event (default 40 s). Observations only: the run passes when it
+  started and stops at a room change or an event that outlasts its cap.
+- `sphere` (`--walk-sphere=WORKER`, a save sphere's id as `census` lists it): touches it, confirms its window,
+  cancels out of the save screen and waits for control: every frame the game draws the leader must show the
+  walker. Pictures `sphere-1-touch`, `sphere-2-menu` and `sphere-3-end.png`.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
