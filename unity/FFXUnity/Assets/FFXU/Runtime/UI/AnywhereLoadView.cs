@@ -1387,9 +1387,22 @@ namespace FFXU.Runtime.UI
 
         // ---- Pure popup placement & note-wrapping rules (unit-tested in AnywhereLoadPopupTests) ----
 
-        /// <summary>Maximum width for the popup's smaller note line: no wider than either the heading or the button row.</summary>
-        internal static float PopupNoteMaxWidth(float headingWidth, float buttonsWidth) =>
-            Mathf.Max(1f, Mathf.Min(headingWidth, buttonsWidth));
+        /// <summary>The widest the popup's note line may be (logical px): a long note reads in a few lines, never seven
+        /// one-word ones. Lane B546 review: the cap was the shorter of the heading and the button row, so a short
+        /// question ("Load Q-4?") squeezed a long note onto a dozen-plus-two-word lines.</summary>
+        internal const float PopupNoteMaxWidthCap = 380f;
+
+        /// <summary>Maximum width for the popup's smaller note line: its text at a sane width (the widest run up to
+        /// <see cref="PopupNoteMaxWidthCap"/>), never wider than the card may be at this window
+        /// (<paramref name="scrimWidth"/> less the card's padding and border, 40 px) and never narrower than the
+        /// button row, so the card is at least as wide as its buttons. The heading and buttons do not cap it: the
+        /// card sizes to its text.</summary>
+        internal static float PopupNoteMaxWidth(float noteWidestWidth, float buttonsWidth, float scrimWidth)
+        {
+            float room = Mathf.Min(PopupNoteMaxWidthCap, Mathf.Max(1f, scrimWidth - PopupMargin * 2f - 40f));
+            float cap = Mathf.Min(Mathf.Max(noteWidestWidth, 1f), room);
+            return Mathf.Max(cap, Mathf.Min(buttonsWidth, Mathf.Max(1f, scrimWidth - PopupMargin * 2f - 40f)));
+        }
 
         /// <summary>Computes the popup card's top-left inside <paramref name="bounds"/> so the default button's centre
         /// (<paramref name="buttonCenterLocal"/>) lands on <paramref name="pointer"/>, clamped inside bounds.</summary>
@@ -1430,8 +1443,10 @@ namespace FFXU.Runtime.UI
             _confirmNote.text = note;
             bool hasNote = note.Length != 0;
             Show(_confirmNote, hasNote);
-            // Conservative initial max-width so the note never widens the card before GeometryChangedEvent refines it.
-            _confirmNote.style.maxWidth = hasNote ? 140f : StyleKeyword.None;
+            // No initial cap while hidden (opacity 0): LayoutPopup measures the note's widest run, then caps it to a
+            // sane width before the card is shown (lane B546 review: the old 140px start, refined only to the
+            // heading's width, left long notes wrapping word by word).
+            _confirmNote.style.maxWidth = StyleKeyword.None;
 
             _accept.text = verb;
             bool danger = verb.StartsWith("Delete", StringComparison.OrdinalIgnoreCase)
@@ -1446,6 +1461,7 @@ namespace FFXU.Runtime.UI
             _popupLayoutPasses = 0;
 
             _confirmCard.style.opacity = 0f;
+            _confirmCard.style.width = StyleKeyword.None; // a previous rename's box width must not pin this card (lane B546 review)
             _confirmScrim.style.display = DisplayStyle.Flex;
             _body.AddToClassList("save-body-dimmed");
             _list.SetEnabled(false);
@@ -1467,13 +1483,25 @@ namespace FFXU.Runtime.UI
                 return;
 
             bool changed = false;
-            if (_confirmNote.style.display.value != DisplayStyle.None)
+            if (_renaming)
             {
-                float hw = _confirmHeading.layout.width;
-                float bw = _confirmButtons.layout.width;
-                if (hw > 1f && bw > 1f)
+                // the card sizes to its text box (lane B546 review: the note's cap squeezed the card under it)
+                float nameW = _name.layout.width;
+                float cardW = _confirmCard.layout.width;
+                if (nameW > 1f && cardW > 1f && Mathf.Abs(cardW - nameW) > 0.5f)
                 {
-                    float cap = PopupNoteMaxWidth(hw, bw);
+                    _confirmCard.style.width = nameW;
+                    changed = true;
+                }
+            }
+            else if (_confirmNote.style.display.value != DisplayStyle.None)
+            {
+                float nw = _confirmNote.layout.width;
+                float bw = _confirmButtons.layout.width;
+                float sw = _confirmScrim.layout.width;
+                if (nw > 1f && bw > 1f && sw > 1f)
+                {
+                    float cap = PopupNoteMaxWidth(nw, bw, sw);
                     float current = _confirmNote.style.maxWidth.keyword == StyleKeyword.Null
                         ? -1f : _confirmNote.style.maxWidth.value.value;
                     if (Mathf.Abs(current - cap) > 0.5f)
