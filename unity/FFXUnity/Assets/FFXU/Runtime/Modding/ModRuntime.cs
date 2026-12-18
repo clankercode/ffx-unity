@@ -171,7 +171,7 @@ namespace FFXU.Modding
         /// is no cards list).</summary>
         public float CardsFillGap(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.CardsFillGapForTest(w, itemIndex) : float.NaN;
-        /// <summary>Lane B537: what a shown window's scroll item has below its box, in panel units (0 at its end).</summary>
+        /// <summary>Lane B537: how far a shown window's scroll item has left to scroll down, in panel units (0 at its end).</summary>
         public float CardsScrollRemain(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.CardsScrollRemainForTest(w, itemIndex) : float.NaN;
         /// <summary>Lane B537: scrolls a shown window's scroll item by panel units as the wheel does.</summary>

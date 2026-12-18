@@ -820,16 +820,22 @@ namespace FFXU.Tests
                     }
                 }
 
-                // Regions at 380x820, scrolled to its end: the last area's card (area 14) is whole inside the list
+                // Regions at 380x820 has nothing to scroll (every card shows); at the default size the list scrolls, and
+                // scrolled to its end it stops there: the last area's card (area 14) is whole inside the list
                 host.ClickTab(win, 0, "regions");
                 Draw();
                 ModItem cards = win.Items[1];
                 Assert.That(cards.Kind, Is.EqualTo(ModItemKind.Cards));
                 string last = cards.Cards[cards.Cards.Count - 1].Title;
+                Assert.That(views.CardsScrollRemainForTest(win, 1), Is.LessThanOrEqualTo(1f), "at 380x820 the list has nothing to scroll");
+                Assert.That(views.ResizeWindowForTest(win, 260f, 420f), Is.True, "the grip path resizes back to the default size");
+                Draw();
+                Assert.That(views.CardsScrollRemainForTest(win, 1), Is.GreaterThan(100f), "at the default size the list has cards below its box");
                 Assert.That(views.ScrollCardsForTest(win, 1, 1e6f), Is.True, "the list scrolls");
                 Draw(2);
                 Assert.That(views.CardsScrollRemainForTest(win, 1), Is.LessThanOrEqualTo(1f), "the list is at its end");
                 Assert.That(views.VisibleCardTitlesForTest(win, 1), Does.Contain(last), "the last card shows whole at the end");
+                Assert.That(views.CardsFillGapForTest(win, 1), Is.InRange(-0.5f, 8f), "scrolled, the list's box still ends at the panel's content bottom");
             }
             host.UnloadAll();
         }

@@ -2901,13 +2901,15 @@ namespace FFXU.Modding
             return BodyScrollOf(v).contentViewport.worldBound.yMax - scroll.contentViewport.worldBound.yMax;
         }
 
-        /// <summary>Lane B537: what item <paramref name="itemIndex"/>'s scroll area has below its box, in panel units
-        /// (0 at its end); NaN where it is no scroll area or the window isn't drawn.</summary>
+        /// <summary>Lane B537: how far item <paramref name="itemIndex"/>'s scroll area has left to scroll down, in panel
+        /// units (0 at its end, and where everything fits); NaN where it is no scroll area or the window isn't drawn.</summary>
         public float CardsScrollRemainForTest(ModWindow w, int itemIndex)
         {
             if (!_views.TryGetValue(w, out var v) || !v.Shown || itemIndex < 0 || itemIndex >= v.Items.Count
                 || !(v.Items[itemIndex] is ScrollView scroll)) return float.NaN;
-            return MoreToShow(scroll);
+            // what its scroller may still give: its most, less where it is (MoreToShow is all that lies below the box, at
+            // the end of a scroll as much as at its top)
+            return Mathf.Max(0f, scroll.verticalScroller.highValue - scroll.scrollOffset.y);
         }
 
         /// <summary>Lane B537: scrolls item <paramref name="itemIndex"/>'s scroll area by <paramref name="by"/> panel
