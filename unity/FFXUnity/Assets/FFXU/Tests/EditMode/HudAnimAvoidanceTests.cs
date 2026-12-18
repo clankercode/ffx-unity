@@ -993,10 +993,11 @@ namespace FFXU.Tests.EditMode
             }) : 0;
             // The cost against the machine's speed at the moment (LoadFreeTiming, lane B557): 0.0008-0.0011 of the
             // machine loop a frame on an idle box (2.4-3.5 ms for 1000 against 3.2 ms), 0.00135 with a busy loop
-            // pinned to every logical CPU. The old limit of 200 us a frame was 57x the idle figure and measured the
-            // box. The limit is 1.7x the idle figure and under 3x the lowest idle reading, so a busy loop planted
-            // in the timed work (a 3x slowdown) is over it (0.0026).
-            const double FramePerMachineMs = 0.0018;
+            // pinned to every logical CPU (review of B557: the highest of ten loaded runs, 0.00137). The old limit of
+            // 200 us a frame was 57x the idle figure and measured the box. The limit is 1.9x the idle figure most
+            // runs read and under 3x the lowest idle reading, so a busy loop planted in the timed work (a 3x
+            // slowdown) is over it (0.0026).
+            const double FramePerMachineMs = 0.0021;
             var least = LoadFreeTiming.Least(() =>
             {
                 for (int i = 0; i < frames; i++)
