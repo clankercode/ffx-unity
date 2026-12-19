@@ -310,7 +310,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   loads every other lane's run. Start and stop it in the script around the run (a trap on exit) and
   never while it waits for the lock. A zero-allocation window that came at a collection is no
   measurement: `Allocations.LeastBytes` holds the collector off while it measures and asks again for
-  such a window. A "nothing is kept alive" check collects a few times before it judges
+  such a window. A window the private per-thread `GC.Alloc` recorder did not see is another thread's,
+  whatever the shared recorder and the process-wide total say (lane B562). A "nothing is kept alive" check collects a few times before it judges
   (`Garbage.AliveAfter`).
 - **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
   No new speed assert holds a `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared, and a

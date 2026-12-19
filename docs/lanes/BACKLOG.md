@@ -1,9 +1,12 @@
 ## Flaky tests from release 244: not yet a lane
 Release 244 (2026-12-18) needed three tries. Each failure below passed when run alone; the build went out with
 save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flakes.txt`.
-- (a) `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations`: failed in the full run and on its rerun,
-  then 2 of 4 alone runs under load ~12 (answered 56-133 KB, not 0). B367's `LeastBytes` judge still lets another
-  thread's allocations through under load. Fix the judge or make the test's own windows robust, not a retry.
+- (a) `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations`: fixed by B562 (alloc-window-flakes).
+  The byte counter is Boehm's process-wide total and the gate was the shared `Recorder.Get("GC.Alloc")`, whose
+  thread filter reports another thread's allocation as this thread's under a full run. The judge then answered
+  that process-wide delta (56-133 KB, and 56000 B in batch 228). `LeastBytes` now also reads a private per-thread
+  `GC.Alloc` recorder: a window it did not see is another thread's. A planted byte still fails. Proof in the
+  lane's REPORT.md.
 - (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
   "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
   the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
@@ -13,8 +16,8 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
 - (d) `EffectAllocTests.EffectBlendBeginAndStartsDoNotAllocateForBattleScaleCaptures`: first seen in release 258
-  (2026-12-19), failed in the full run beside (a), passed alone. Another zero-allocation window that a busy full
-  run can break; fix it with (a), not by retrying (`.scratch/release-258/flakes.txt`).
+  (2026-12-19), failed in the full run beside (a), passed alone. The same window as (a); fixed with it by B562
+  (`.scratch/release-258/flakes.txt`).
 
 
 
