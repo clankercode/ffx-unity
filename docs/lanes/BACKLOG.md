@@ -58,6 +58,9 @@ selecting no test (`total="0"`) exits 0; (6) no full remote EditMode run without
 login shell not simulated in the tests; (8) the sync sends untracked files under native/docs/tools; (9) an editor
 exiting 75 reads as a lost race; (10) the host heredoc script is not `bash -n` checked in place; (11) long lines
 in the two new shell tests.
+Final-head x-left `build linux64` after the land: exit 0, 29:33 cold (REVIEW.md). Lead follow-up (12-20): run folders
+on the boxes outlive their worktrees (`review-*`, `release-NNN`, extra names): 51 on x-left and 49 on x-boss (47 GB)
+were removed by hand; `tools/clean.sh` should list `/data/shared/ffxu-runs/*` with no worktree and no process inside.
 
 ## B463b airship-map-design round 2: LANDED deae214b7 (lane 49fb432ba)
 The airship's destination screen gets FFXU's own overlay over the game's 3D world map (room 382): **Glass** (the
