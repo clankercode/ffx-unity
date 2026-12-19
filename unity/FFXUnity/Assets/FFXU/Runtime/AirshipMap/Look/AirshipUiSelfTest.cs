@@ -23,6 +23,10 @@ namespace FFXU.Runtime.AirshipMapLooks
     [DefaultExecutionOrder(1131)]
     internal sealed class AirshipUiSelfTest : MonoBehaviour
     {
+        /// <summary>How far (panel units) a hovered place may sit from the resting pointer after a second: a mark's own
+        /// size. The view is held on a hover, so only the coast of a move already under way is allowed.</summary>
+        private const float HoverDrift = 24f;
+
         /// <summary>The place every take hovers and chooses in its pictures: Mi'ihen Ruins (index into the places).</summary>
         internal const int ShowPlace = 2;
 
@@ -41,7 +45,10 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void Start()
         {
             Application.logMessageReceived += OnLog;
-            StartCoroutine(Run());
+            // the steps run under SelfTestSteps: a throw is a FAIL line at once, and the run ends within its time
+            int cost = GameSettings.Int("airship-ui-cost", 0);
+            int seconds = GameSettings.Int("selftest-timeout", cost > 0 ? 200 + 6 * cost * Math.Max(1, Takes(GameSettings.Arg("airship-ui-takes")).Count) : 200);
+            SelfTestSteps.Start(this, Run(), seconds, detail => Finish(false, detail));
         }
 
         private void OnDestroy()
@@ -178,6 +185,10 @@ namespace FFXU.Runtime.AirshipMapLooks
                 yield return Steps(60);
                 int row = s.Places[ShowPlace].Row;
                 if (s.Cursor.Index != row) { Finish(false, $"{name}: the pointer on {s.Places[ShowPlace].Name} left the cursor on row {s.Cursor.Index}, not {row}"); yield break; }
+                // a hover holds the view: the place stays under a resting pointer (the view does not glide it away)
+                float drift = (s.MarkAt(ShowPlace) - at).magnitude;
+                Say($"{name}: hover held the place {drift:0.0} units from the pointer");
+                if (drift > HoverDrift) { Finish(false, $"{name}: the hovered place slid {drift:0} units from the resting pointer"); yield break; }
                 yield return Shot(shots, name + "-hover-" + size + ".png");
 
                 // click where the place stands now, as a player's pointer would

@@ -180,7 +180,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             var s = Make(next, _count);
             s.Cursor.Place(old.Cursor.Index);
             if (old.Cursor.Chosen >= 0) s.Cursor.Confirm(old.Cursor.Chosen);
-            s.SnapToCursor();
+            // the same view: a place picked on the map stays where it was held, not glided to the middle
+            s.SnapLike(old);
             old.Flown -= OnFlown;
             old.BackedOut -= OnBackedOut;
             old.TakeSwitch -= OnTakeSwitch;
@@ -242,7 +243,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             int map = 0;
             if (GameHost.Instance is { Started: true } h && h.View.Current is { } s && !s.World.MapChange && !s.World.SceneLoading)
                 map = s.World.Map;
-            int flown = _watch.Step(host.Flow.Phase, host.Flow.TargetDest, map, Time.realtimeSinceStartupAsDouble);
+            // the game's own question on screen: only a pick it asked about can become a flight
+            bool asked = GameHost.Instance?.View.Current is { } cur && AirshipMapBoardHost.LayerShown(cur, AirshipMapBoardHost.AskLayer);
+            int flown = _watch.Step(host.Flow.Phase, host.Flow.TargetDest, asked, map, Time.realtimeSinceStartupAsDouble);
             if (flown > 0)
             {
                 AirshipUiPrefs.Record(flown);
@@ -252,8 +255,13 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         private void OnFlown(int row)
         {
-            if (!_open) return;
+            if (!_open || _screen == null) return;
             PlaceConfirmed?.Invoke(row);
+            // The board took it (Driving): hold still from this frame, so a refusal on the drive's first tick is an
+            // edge Update sees. Refused at once (still Board): let the pick go.
+            bool driving = AirshipMapBoardHost.Instance is { } host && host.Flow.Phase == BoardPhase.Driving;
+            if (driving) { _locked = true; _screen.Locked = true; }
+            else if (_screen.Cursor.Chosen >= 0) _screen.Cursor.Back();
         }
 
         private void OnBackedOut()

@@ -65,3 +65,40 @@ gets the selection its own list would give.
 
 Every visual choice beyond the greybox belongs to the design lane (`Runtime/AirshipMap/Look/`),
 which supplies its own `AirshipMapLook` without touching the core files above.
+
+## Look/: the airship screen over the game's own map (lane B463b round 2)
+
+The game's 3D world map (room 382) stays on screen; every overlay piece is FFXU's, drawn in UI Toolkit
+through the board seam (`AirshipMapScreens.Factory`). Settings › Interface › "Airship map" picks the
+screen: The game's (its own list, untouched), Glass (the default) or Minimal.
+
+- `AirshipUiBoardScreen.cs` — the `IAirshipMapScreen` the board opens: our screen in the chosen look,
+  hands the board the row the player flies to, holds still while the board drives the game's cursor,
+  lets a refused pick go, and switches look with a cross-fade (V, the pad's top button Y/△, or the
+  chip top right; kept in the setting unless `--airship-ui=` pinned the look).
+- `AirshipUiScreen.cs`, `AirshipUiTakes.cs`, `AirshipUiExtras.cs` — the screen: the list, the place
+  plates on the map, the readout, recent places (keys 1-5 / numpad 1-5 or a click), the airship tag,
+  the look chip. Mouse, keys and pad move one cursor (`AirshipUiCursor.cs`). A hidden screen stays
+  built but does no work per frame.
+- `AirshipUiCameraHop.cs` — the view hops and turns to the place under the cursor (critically damped
+  springs on the drawn camera, off the NavMap room nothing is put on); a hover holds it still.
+  `--airship-ui-camera=off` keeps the game's own view.
+- `AirshipUiPrefs.cs` — `airship-ui.json` in FFXU's data folder (beside settings.json), never in the
+  game's save: `{"version":1,"recent":[dest,...]}`, newest first, at most 5. A pick becomes a flight
+  only when the game asked about it (its question on screen), the list went, and the game left the
+  map (`AirshipUiFlightWatch`); No, a refusal or staying on the map records nothing.
+- `AirshipUiArt.cs`, `LookEase.cs`, `AirshipUiShip.cs`, `AirshipUiModel.cs` — gradients, fonts (with
+  the UI's CJK faces behind them), easing, the airship tag, the rows and marked places.
+
+How to run (players via `tools/xleft.sh run --headless --fresh --mute --devsave=108 --assume-focus`):
+
+- `--airship-map-board --airship-ui=glass|readout` plays with our screen in that look (Readout is
+  "Minimal"); the pin never saves.
+- `--selftest-airship-ui [--airship-ui-shots=DIR] [--airship-ui-takes=glass,readout] [--airship-ui-clip=S]
+  [--airship-ui-cost=S]` — stepped stills (game, bare map, idle/hover/selected per look), the names
+  fit, a 60 fps clip (S seconds, default 6); with `--airship-ui-cost=S` it measures S seconds per
+  look instead (main work minus waits, render thread, GPU).
+- `--selftest-airship-ui-board --airship-map-board --airship-ui=<look> [--airship-ui-shots=DIR]` —
+  the live board: rows = the game's list, key and pointer picks to the game's own question, Back,
+  recents, the airship, the look switch both ways, and a hidden screen that places nothing.
+- EditMode: `tools/unity.sh test EditMode 'AirshipUi|AirshipLook'`.

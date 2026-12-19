@@ -49,7 +49,10 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void Start()
         {
             Application.logMessageReceived += OnLog;
-            StartCoroutine(Run());
+            // the steps run under SelfTestSteps: a throw is a FAIL line at once, and the run ends within its time. The
+            // 60 fps recorder (Clip) and the quit after it stay coroutines of their own: they run beside the steps, and
+            // the steps never wait on them (a recorder that stops early leaves a short clip, not a stuck run).
+            SelfTestSteps.Start(this, Run(), GameSettings.Int("selftest-timeout", 240), detail => Finish(false, detail));
         }
 
         private void OnDestroy() => Application.logMessageReceived -= OnLog;
@@ -447,12 +450,24 @@ namespace FFXU.Runtime.AirshipMapLooks
             yield return Pause(0.5);
             yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-left-{_size}.png");
 
+            // 5. A hidden screen does nothing per frame: once faded out it places no mark, however the game's camera moves.
+            double goneBy = Now + 3.0;
+            while (!s.Gone && Now < goneBy) yield return null;
+            if (!s.Gone) { Finish(false, "the screen had not faded out 3 s after Back left the list"); yield break; }
+            int placed = s.Placements;
+            var gameCam = StateView3D.ClassicCamera;
+            Vector3 camFrom = gameCam != null ? gameCam.transform.position : Vector3.zero;
+            yield return Pause(1.0);
+            bool camMoved = gameCam != null && (gameCam.transform.position - camFrom).sqrMagnitude > 1e-6f;
+            if (s.Placements != placed) { Finish(false, $"the hidden screen placed its marks {s.Placements - placed}x in 1 s"); yield break; }
+            string idle = $"hidden: no marks placed in 1 s (the game's camera {(camMoved ? "moved" : "held still")})";
+
             if (rowPick >= 0 && listPicks == 0) { Finish(false, "no pointer pick went on a row in the list"); yield break; }
             if (!courseSeen) { Finish(false, "the course from the airship never showed (hover, recent picks or choices)"); yield break; }
             Finish(true, $"{take}: rows = the game's list ({ids.Count}); {asked} of {picks.Count} picks brought the game's own cursor "
                 + $"to their destination (each asked, each answered No; held still while driven {lockedSeen}x; pointer picks {markPicks} on map marks, "
                 + $"{listPicks} on list rows); Back un-chose, then left the list; recents {seed.Count} picked by key and pointer, "
-                + $"the airship tagged, the course shown, the look switched to {other} and back keeping row and choice");
+                + $"the airship tagged, the course shown, the look switched to {other} and back keeping row and choice; {idle}");
         }
 
         /// <summary>The pointer glides from <paramref name="from"/> to <paramref name="to"/> (eased, half a second) and
