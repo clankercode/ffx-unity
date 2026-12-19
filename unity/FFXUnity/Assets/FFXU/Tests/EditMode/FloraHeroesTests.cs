@@ -48,7 +48,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(p.Line, Is.EqualTo(3));
             // the look keys a line leaves out keep the shader's own defaults
             var bare = FloraHeroes.ParsePlacements("maca05 a b 0 0 0 0 0 0 1 ice\n", errors)[0];
-            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Core, bare.Ice, bare.Tint }, Is.All.EqualTo(1f));
+            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Ice, bare.Tint }, Is.All.EqualTo(1f));
+            Assert.That(bare.Core, Is.EqualTo(0f), "no deeper core unless a line asks (lane B561: the room's ice has none)");
+            Assert.That(bare.TexScale, Is.EqualTo(0f), "no texscale: the room's own texture scale (lane B561)");
             // the matrix scales by metres: a mesh metre is 10 scene units, times the placement's own scale
             var m = p.ToWorld;
             Assert.That(m.MultiplyPoint3x4(Vector3.zero), Is.EqualTo(p.Position));
@@ -212,6 +214,56 @@ namespace FFXU.Tests.EditMode
             Assert.That(onlyIce.For(FloraHeroes.SkinKind.Wall), Is.Null, "a wall piece never wears ice");
             var none = FloraHeroes.ChooseSkins(new FloraHeroes.SkinSource[0]);
             Assert.That(none.For(FloraHeroes.SkinKind.Wall), Is.Null);
+        }
+
+        /// <summary>Lane B561: a piece's painted strokes are the room's size. With no <c>texscale=</c> it takes the metres one
+        /// repeat of its skin's texture covers on the room's own surfaces, held to 1-40 m; a set scale wins; a room whose
+        /// scale is unknown (or not a number) gives the fallback. The plan's log says which.</summary>
+        [Test]
+        public void APieceTakesTheRoomsTextureScaleUnlessItSetsOne()
+        {
+            var room = new FloraHeroes.Skin { TexelMetres = 5.5f };
+            var own = FloraHeroes.ParsePlacements("maca03 a m 0 0 0 0 0 0 1 ice\n", null)[0];
+            var set = FloraHeroes.ParsePlacements("maca03 b m 0 0 0 0 0 0 1 ice texscale=3\n", null)[0];
+            Assert.That(FloraHeroes.TexScaleMetres(own, room), Is.EqualTo(5.5f));
+            Assert.That(FloraHeroes.TexScaleMetres(set, room), Is.EqualTo(3f), "a set scale wins");
+            Assert.That(FloraHeroes.TexScaleMetres(own, new FloraHeroes.Skin()), Is.EqualTo(FloraHeroes.FallbackTexScale));
+            Assert.That(FloraHeroes.TexScaleMetres(own, new FloraHeroes.Skin { TexelMetres = float.NaN }),
+                Is.EqualTo(FloraHeroes.FallbackTexScale), "not a number: the fallback");
+            Assert.That(FloraHeroes.TexScaleMetres(own, new FloraHeroes.Skin { TexelMetres = .01f }), Is.EqualTo(1f), "held to 1 m");
+            Assert.That(FloraHeroes.TexScaleMetres(own, new FloraHeroes.Skin { TexelMetres = 900f }), Is.EqualTo(40f), "held to 40 m");
+            // the source's measure reaches the skin the piece wears, and the plan's log names where the scale came from
+            var src = Src(SceneKind.GroundIce, 205, .3f, .6f, 900, 2);
+            src.TexelMetres = 6.4f;
+            var skins = FloraHeroes.ChooseSkins(new[] { src });
+            Assert.That(skins.For(FloraHeroes.SkinKind.Ice)!.TexelMetres, Is.EqualTo(6.4f));
+            var meshes = new Dictionary<string, string> { { "m", Tri } };
+            var plan = FloraHeroes.PlanRoom("maca03",
+                FloraHeroes.ParsePlacements("maca03 a m 0 0 0 0 0 0 1 ice\nmaca03 b m 0 0 0 0 0 0 1 ice texscale=3\n", null),
+                meshes, skins, null);
+            Assert.That(plan.Pieces.Count, Is.EqualTo(2));
+            Assert.That(plan.Log, Does.Contain("tex 6.4 m (room's)"));
+            Assert.That(plan.Log, Does.Contain("tex 3.0 m (set)"));
+        }
+
+        /// <summary>Lane B561: the room's texture scale from one of its triangles. A 4 x 4 m square (in tenths of a metre,
+        /// the scene's units) mapped to half a repeat each way covers 8 m a repeat; a rotated, flipped or stretched mapping
+        /// gives the root of the area ratio; an unmapped or degenerate triangle gives 0 (the room's median skips it).</summary>
+        [Test]
+        public void ATrianglesTextureScaleIsItsWorldOverItsTextureSize()
+        {
+            // world: a right triangle 40 x 40 units (4 x 4 m), doubled area 1600; uv: 0.5 x 0.5, doubled area .25
+            Vector2 a = Vector2.zero, b = new Vector2(.5f, 0f), c = new Vector2(0f, .5f);
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, b, c, .1f), Is.EqualTo(8f).Within(1e-4f));
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, c, b, .1f), Is.EqualTo(8f).Within(1e-4f), "winding does not matter");
+            var shift = new Vector2(3.25f, -7f); // a tiled or offset mapping measures the same
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a + shift, b + shift, c + shift, .1f), Is.EqualTo(8f).Within(1e-4f));
+            // twice the texture each way: a repeat covers half the metres
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, b * 2f, c * 2f, .1f), Is.EqualTo(4f).Within(1e-4f));
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, a, c, .1f), Is.EqualTo(0f), "no texture area");
+            Assert.That(FloraHeroes.TexelMetresOf(0f, a, b, c, .1f), Is.EqualTo(0f), "no world area");
+            Assert.That(FloraHeroes.TexelMetresOf(float.NaN, a, b, c, .1f), Is.EqualTo(0f), "not a number");
+            Assert.That(FloraHeroes.TexelMetresOf(float.PositiveInfinity, a, b, c, .1f), Is.EqualTo(0f));
         }
 
         /// <summary>A floor field: the walked floor is x &lt; 0 at height 0; distance (units) grows with x.</summary>
