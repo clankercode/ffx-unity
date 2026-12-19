@@ -15,7 +15,6 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     struct FloraSeaItem { float3 position; float seed; float3 scale; float kind; float4 colour; };
     StructuredBuffer<FloraSeaItem> _FloraSea;
     int _InstanceBase;
-    float _MaxDistance;
 
     struct SeaAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
     struct SeaVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float4 uvKind : TEXCOORD1; float3 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };

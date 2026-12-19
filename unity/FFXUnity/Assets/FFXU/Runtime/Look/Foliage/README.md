@@ -227,6 +227,15 @@ UnityPerMaterial. The SRP Batcher takes a shader only when every Material proper
 buffer; left loose beside it, the two vectors made every lake copy a batch of its own. Their eight shared
 FFX keywords stay plain `multi_compile_local`: per-stage keywords compiled as many variants and made the Vulkan
 shader blobs about 5x bigger, and a deep-ice keyword doubled FloraLakeMap's variants for no GPU gain (lane B558).
+Lane B563: those four also carry ClassicMap's TargetMask and TargetId, via UsePass (an include-only program is dropped:
+Unity reads #pragma before expanding includes). `FloraLakeTests.MapReplacingShadersHaveClassicMapTargetPasses` holds every
+map-replacing shader to it. The outline draws battlers and depth-tests the scene depth, so no draw goes through those
+passes today: a renderer wearing one of these shaders would take ClassicMap's pass instead of the outline's fallback.
+The other flora shaders' Material floats (`_MaxDistance`, the crystal and hero skin floats, `_GrassCut`, `_UseGreenMask`)
+sit in the same buffer, so each of those shaders has the one layout the SRP Batcher asks of a shader. Every draw of those
+shaders sets its values through a MaterialPropertyBlock, and Unity keeps a draw that uses one on its standard path, so
+the move alone changes no SetPass calls (none measured: the lane's report has after numbers only). Instancing offsets
+and per-draw values that are not Properties stay outside the buffer.
 
 ## Settings and flags
 

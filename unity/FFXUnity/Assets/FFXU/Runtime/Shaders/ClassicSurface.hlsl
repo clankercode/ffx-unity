@@ -46,6 +46,12 @@ float _WaterOuterSea; // lane B164: 1 on outer open-sea cylinders/bowls surround
 // when the Material properties it lists are declared in one UnityPerMaterial buffer: so they sit here; the other
 // shaders on this file leave them unused.
 float4 _FloraLakeMat, _PathReliefScale;
+// lane B563: the other flora shaders' per-material floats (bush, cover, crystal, detail, hero, joint plant,
+// underwater, vine, grass). They include this file, so a second UnityPerMaterial buffer is illegal, and the
+// SRP Batcher skips a shader whose Properties floats sit outside this one. Instancing offsets, textures,
+// structured buffers, and per-draw blocks that are not Properties stay outside.
+float4 _SkinMean, _SkinGlow, _SkinLight;
+float _MaxDistance, _Textured, _CrystalLook, _TexScale, _Tint, _Rim, _Glint, _Pale, _Core, _Ice, _UseGreenMask, _GrassCut;
 #if FFX_CLOTH
 float4 _ClothBase;
 float _ClothUV;
