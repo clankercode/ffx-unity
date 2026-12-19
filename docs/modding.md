@@ -1509,9 +1509,10 @@ the API 28 additions.
 | --- | --- |
 | `ffxu.state.mix_menu` | `true` while Rikku's Mix item-pick battle list (window kind `0x14`) is open, `false` otherwise. |
 | Event `mix_used(ev)` | Fires once per executed Mix (`MsCheckRikkuLimit` + `MsCommandCueProcess`/`MsSetRikkuLimit`): read-only `{ item_a, item_a_name, item_b, item_b_name, result, result_name, actor, actor_name, update, game_time }`. |
-| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). |
+| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). The host re-reads the bag every frame (each mods tick, in or out of a game update) while any mod handles this event (lane B564: loot that lands after a battle, on its results page, is news at once), and in battle otherwise; an unchanged bag costs no allocation. |
 | `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
 | `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
+| `ffxu.mix.item_names()` | ([API 53](#api-version-53)) Read-only array of `{ id, name, lower }`: every named item of the game's item table, by name (lower case), then id — a picker's list in one call. |
 | `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` pre-sorted by localized name and evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair }`, each pair carrying `a`, `a_name`, `a_count`, `a_label`, `b`, `b_name`, `b_count`, `b_label`, `available`). |
 | `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of up to 256 `{ a, a_name, a_count, a_label, b, b_name, b_count, b_label, available }` pairs producing `result_id` (available pairs first). |
 
@@ -1673,7 +1674,7 @@ append).
 
 ### Bundled mod: Smarter Autobattle (`smart-autobattle`)
 
-FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 31`, enabled
+FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 53`, enabled
 by default, not a cheat mod). When F4 is on, it claims `ffxu.autobattle` and evaluates its active profile's ordered
 rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`):
 
@@ -2982,10 +2983,27 @@ if not ok then ffxu.ui.toast("Auto-run Until: " .. why) end
 ### The bundled mod: Smarter Autobattle's Auto-run Until
 
 With auto-battle on in the field, Smarter Autobattle shows a small draggable *Auto-run Until* window: state and region
-rows, a Start/Stop button, and the stop condition — *None* (run forever) or *Captured all in this region* (every
-capturable fiend of the room's region at the capture max). Any menu, a room change or F4 off stops it; the condition is
-checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
-idle rule stands): the host drives the walking, and the mod hears only events.
+rows, a Start/Stop button, and the stop condition — *None* (run forever), *Captured all in this region* (every
+capturable fiend of the room's region at the capture max) or *Item count*. Any menu, a room change or F4 off stops it;
+the capture condition is checked on captures, region changes and battle end. The mod registers no `frame` or `update`
+handler (the 0 B/frame idle rule stands): the host drives the walking, and the mod hears only events.
+
+*Item count* (lane B564) adds rows under the condition: the watched item (`name ×count`, the party's first held item by
+name until one is picked), *Stop at* `n` (1..99, default 99) with `-10 -1 +1 +10` tabs, a *Find* line and a picker of
+every named item (`0x2000..0x206f`), held items first, then by name — the host's own list, one call
+(`ffxu.mix.item_names`, API 53). With the pointer over the window, digits type the
+goal (two digits typed within 1.5 s of play time make one number), and letters, space and `-` filter the picker
+(Backspace or Delete erases); the keys still reach the game, as with every mod window. The run ends when the item's
+count reaches the goal — on `mix_changed`, wherever the loot lands (a battle's results page included, since the host
+now re-reads the bag every frame while any mod handles that event), never per frame. The goal or the item changed
+while a run is on is checked at once: a goal tab clicked down to the count ends the run on that click, and so does
+picking an item that is already at the goal. A key typed while a run is on is the player's own key as well: the host
+ends the run for it (`Stopped: player took over`), so to lower the goal during a run click its `-` tabs rather than
+typing. The stop toast and the status row name the item and the count (`Stopped: Potion ×20`); a condition already
+met when Start is pressed ends the run at once, and Start is refused while no item is picked. A stop that lands while
+a battle is up is a whole stop: nothing resumes when the battle ends. The choice (`ar_condition`, `ar_item`,
+`ar_goal`) is kept in the mod's store with the other rows; a stored item id that is not in the game's item table (an
+older file, a hand edit) is no choice: the row says so and Start asks for an item until one is picked.
 
 ## API version 52
 
@@ -3027,6 +3045,34 @@ every region by the completion rule.
 for area = 2, 14 do
   local done, total = ffxu.area_completion(area)
   print(area .. " " .. (ffxu.state.arena.area_names[area] or ("Area " .. area)) .. " " .. done .. "/" .. total)
+end
+```
+
+## API version 53
+
+`api = 53` in `mod.toml` (lane B564, autorun-item-stop). Everything in API 1 to 52 stays; a mod at `api = 52` or
+lower sees none of the API 53 additions.
+
+### `ffxu.mix.item_names`: every named item, sorted for a picker
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.mix.item_names()` | Read-only array of `{ id, name, lower }`: every named item of the game's item table (`0x2000..0x206f`), by its name in lower case, then by id. Empty with no game loaded. |
+
+One call where a mod would read `ffxu.mix.item_name` once per item. That loop is costly inside a 4 ms event call:
+every read charges the mod for the work behind its name, and with all 112 items the call ran past its budget on a
+loaded box, which stops the mod (the bundled Auto-run Until picker's first draw, in lane B564's live run). Here FFXU
+reads, sorts and wraps the names on its own time (the call's host credit), and the same Lua table comes back until
+the game's language changes. An empty list is not kept: it is read again next time.
+
+```lua
+-- a picker of the game's items: the party's first, then the rest, both by name
+local mine = {}
+for _, it in ipairs(ffxu.mix.inventory().items) do mine[it.id] = it.count end
+for pass = 1, 2 do
+  for _, it in ipairs(ffxu.mix.item_names()) do
+    if (pass == 1) == (mine[it.id] ~= nil) then show(it.name, mine[it.id]) end
+  end
 end
 ```
 
@@ -3085,6 +3131,12 @@ end)
   minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's Region window
   migrates to it once (the player's own arena-helper choice wins, nothing moves without the old setting, the dead
   key leaves capture-helper's file).
+- EditMode `AutoRunItemStopTests` (lane B564, API 53): the Auto-run Until window's Item count rows, the stop rule
+  below, at and above the goal, the goal or the item changed while the run is on, a count that drops to nothing,
+  loot ending the run on a battle's results page and while the battle is up, the choice kept in the store and an
+  old store's unknown item id, no allocation per update while it runs (the host's bag read for `mix_changed`
+  inside the measured window), `ffxu.mix.item_names` from Lua (absent at API 52), and that every call the window
+  makes stays under the budget's free steps with all 112 items named.
 - EditMode `ModdingTests` (`ModdingTests.cs`, `ArenaHelperTests.cs`, `ModdingApi50Tests.cs`, API 52, lane B537,
   arena-region-counts): `ModState.AreaCompletion` on number-only rows (a region with one fiend at 9/10 is not done;
   unknown fiends counted apart; created rows by their win flag; nothing before the list was read),
