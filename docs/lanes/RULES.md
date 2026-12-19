@@ -46,7 +46,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
    `.scratch/build-small-next/` and ordinary waiters hold back for it, within the same slot count and memory
    cap; a progress build's priority remains highest. Never kill a process you did not start, and kill yours by
    exact PID. Player runs are not this lock: they go through `tools/xleft.sh`, on x-left or hidden on this
-   machine (`--host x-boss`), and a lane waiting on a slot should still use a free box.
+   machine (`--host x-boss`), and a lane waiting on a slot should still use a free box. A lane may also put the
+   editor on x-left (B556): `FFXU_UNITY_HOST=x-left tools/unity.sh build linux64|check|test EditMode <filter>`
+   syncs the project there (Library warm; one editor on the whole host at a time under a host lock taken by the
+   editor's own session) and fetches the player/log/results home; `tools/release.sh` inherits the same variable.
+   The run still takes this machine's build and Unity slots first, like a local build. Unset is unchanged and
+   stays the default. IL2CPP, win64, `open` and `configure-splash` are refused on a remote host (exit 2).
+   See docs/dev-tools.md, "Building on x-left".
 7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
    `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
    at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.

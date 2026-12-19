@@ -29,6 +29,8 @@
 #
 # Environment: FFXU_RELEASE_BOX_DIR is the run folder on the boxes (default /data/shared/ffxu-runs/release-NNN).
 #   FFXU_RELEASE_SKIP=name[,name] leaves checks out (an owner-accepted break for one build); logged and listed.
+#   FFXU_UNITY_HOST (lane B556) runs the EditMode tests and the Linux player build on that editor host (x-left)
+#     instead of here; the env var is passed through to tools/unity.sh, which does the rest. Native stays here.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 FFXU_LOCK_COMMAND="$0 $*"
@@ -220,6 +222,7 @@ if [[ $dry == 1 ]]; then
         printf '  EditMode: %s (%s)\n' "$editmode_plan" "$why_editmode"
     fi
     printf '  player:   %s/linux64 (FFXU_UNITY_SOURCE=head)\n' "$player"
+    [[ -n ${FFXU_UNITY_HOST:-} ]] && printf '  editor:   remote host %s (FFXU_UNITY_HOST; EditMode and linux64 there, player fetched home)\n' "$FFXU_UNITY_HOST"
     for c in "${checks[@]}"; do
         IFS='|' read -r name host pargs <<<"$c"
         printf '  check %-9s on %-6s: %s\n' "$name" "$host" "$pargs"
@@ -291,6 +294,12 @@ fi
 
 same_head
 export FFXU_UNITY_SOURCE=head FFXU_PLAYER_DIR=$player
+# Lane B556: FFXU_UNITY_HOST is inherited by the tools/unity.sh calls below (EditMode and the Linux player run
+# on that host; the player is fetched back into $player). Say so in the plan and the log, and when the host is
+# x-left the fetched player is already there for the smoke syncs.
+if [[ -n ${FFXU_UNITY_HOST:-} ]]; then
+    step "remote editor host: $FFXU_UNITY_HOST (EditMode and linux64 there; native stays here)"
+fi
 editmode_decide
 step "EditMode: $editmode_plan: $why_editmode"
 if [[ $editmode_plan == run ]]; then
