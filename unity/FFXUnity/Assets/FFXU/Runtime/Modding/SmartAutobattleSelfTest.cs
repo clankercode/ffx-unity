@@ -510,9 +510,7 @@ namespace FFXU.Modding
             try
             {
                 keyboard.MakeCurrent();
-                // A button notes its presses only from its first wasPressedThisFrame read: one read, then a frame.
-                _ = keyboard[pause.Key].wasPressedThisFrame;
-                yield return WaitFrames(2);
+                yield return WaitFrames(2); // the new keyboard current with nothing pressed, before the first tap
                 for (int tap = 1; tap <= 2; tap++)
                 {
                     bool wasResume = text.StartsWith("Resume", StringComparison.Ordinal);
