@@ -187,6 +187,10 @@ public sealed class RealDataIsolation
         AntiAliasingRuntime.Apply(new UserSettings { AntiAliasing = (int)AntiAliasingMode.Off }, null);
         AmbientOcclusionRuntime.ResetForTest();
         GameStateView.ClearModelBoundsForTest();
+        // B463 seam 2: static hold sets (overlay holds, hidden message windows). A test that fails between Hold and
+        // Release would leave every later test's overlays or message windows hidden.
+        MapLayers.ClearUiOverlayHoldsForTest();
+        MessageView.ClearHiddenMessageWindowsForTest();
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
