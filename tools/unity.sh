@@ -322,7 +322,7 @@ remote_fetch_player() {
     fi
     [[ -e $base/linux64 ]] && old=$base/linux64.old.$$ && mv -- "$base/linux64" "$old"
     mv -- "$new" "$base/linux64"
-    [[ -n $old ]] && rm -rf -- "$old"
+    if [[ -n $old ]]; then rm -rf -- "$old"; fi
 }
 remote_fetch_results() {
     local host=$1 dir=$2 results=$3
@@ -1172,7 +1172,7 @@ main() {
                         pre_player_full=$(player_full_inputs_hash)
                     fi
                     write_player_build_state "$pre_player_full" "$pre_player_scripts"
-                    [[ -n $remote_host ]] && remote_cleanup_head
+                    if [[ -n $remote_host ]]; then remote_cleanup_head; fi
                     ;;
             esac
             ;;
@@ -1286,7 +1286,7 @@ main() {
             take_build_lock; take_unity_lock; take_light_lock
             if [[ -n $remote_host ]]; then remote_sync "$remote_host" "$(remote_dir)"; elif use_mirror; then sync_mirror; fi
             run_method PrintSettings 'settings:'
-            [[ -n $remote_host ]] && remote_cleanup_head
+            if [[ -n $remote_host ]]; then remote_cleanup_head; fi
             ;;
         configure-splash)
             [[ $# == 1 ]] || usage
