@@ -48,36 +48,42 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ThePickedLookAndRecentDestinationsSurviveARestartInOurOwnFile()
+        public void RecentDestinationsSurviveARestartInOurOwnFile()
         {
-            // catches: nothing written, a write outside FFXU's data folder, or a reload that loses either part
+            // catches: nothing written, a write outside FFXU's data folder, or a reload that loses the list
             AirshipUiPrefs.Record(12);
             AirshipUiPrefs.Record(5);
-            AirshipUiPrefs.SetTake(AirshipUiTake.Readout);
             string path = AirshipUiPrefs.FilePath;
             Assert.That(File.Exists(path), Is.True);
             Assert.That(Path.GetDirectoryName(path), Is.EqualTo(Path.GetFullPath(Paths.Data)));
 
             AirshipUiPrefs.ResetForTest();
             Assert.That(AirshipUiPrefs.Recent, Is.EqualTo(new[] { 5, 12 }));
-            Assert.That(AirshipUiPrefs.TryTake(out var take), Is.True);
-            Assert.That(take, Is.EqualTo(AirshipUiTake.Readout));
             Assert.That(Directory.GetFiles(Paths.Data, "*.tmp"), Is.Empty, "the atomic write leaves no temp file");
         }
 
         [Test]
-        public void AnUnreadableFileReadsAsNothingKept()
+        public void AnUnreadableFileReadsAsNothingKeptAndAnOldTakeFieldIsIgnored()
         {
-            // catches: a corrupt file throwing into the screen, or half of it being trusted
+            // catches: a corrupt file throwing into the screen, half of it being trusted, or round 2's take field
+            // (the look is a setting now) breaking the read
             Directory.CreateDirectory(Paths.Data);
             File.WriteAllText(AirshipUiPrefs.FilePath, "{ not json");
             Assert.That(AirshipUiPrefs.Recent, Is.Empty);
-            Assert.That(AirshipUiPrefs.TryTake(out _), Is.False);
 
             AirshipUiPrefs.ResetForTest();
-            File.WriteAllText(AirshipUiPrefs.FilePath, "{\"version\":1,\"take\":\"console\",\"recent\":[3,40,3]}");
+            File.WriteAllText(AirshipUiPrefs.FilePath, "{\"version\":1,\"take\":\"readout\",\"recent\":[3,40,3]}");
             Assert.That(AirshipUiPrefs.Recent, Is.EqualTo(new[] { 3 }));
-            Assert.That(AirshipUiPrefs.TryTake(out _), Is.False, "a take we no longer have is not kept");
+        }
+
+        [Test]
+        public void ASelfTestsSeededListIsNeverWritten()
+        {
+            // catches: a self-test's recents or flights landing in the player's own airship-ui.json
+            AirshipUiPrefs.SeedForSelfTest(new[] { 4, 9 });
+            AirshipUiPrefs.Record(7);
+            Assert.That(AirshipUiPrefs.Recent, Is.EqualTo(new[] { 7, 4, 9 }));
+            Assert.That(File.Exists(AirshipUiPrefs.FilePath), Is.False);
         }
 
         [Test]
@@ -223,23 +229,37 @@ namespace FFXU.Tests
         // ------------------------------------------------------------------ where our screen runs
 
         [Test]
-        public void OurScreenRunsWhereTheBoardDoesInTheKeptLookButNotUnderTheCoresOwnTest()
+        public void OurScreenRunsWhereTheBoardDoesInTheSettingsLookButNotUnderTheCoresOwnTest()
         {
             // catches: the board running without our screen, the core's lock-step test losing its own view, the
-            // player's pick ignored, or --airship-ui=off not giving the core's view back
-            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: false, out var take), Is.True);
+            // Settings look ignored, or --airship-ui=off not giving the core's view back
+            var glass = AirshipMapChoiceKind.Glass;
+            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: false, glass, out var take), Is.True);
             Assert.That(take, Is.EqualTo(AirshipUiTake.Glass));
-            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: false, coreSelfTest: false, out _), Is.False);
-            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: true, out _), Is.False);
-            Assert.That(AirshipUiBoardScreen.InstallTake("off", board: true, coreSelfTest: false, out _), Is.False);
-            Assert.That(AirshipUiBoardScreen.InstallTake("readout", board: true, coreSelfTest: true, out take), Is.True);
+            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: false, coreSelfTest: false, glass, out _), Is.False);
+            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: true, glass, out _), Is.False);
+            Assert.That(AirshipUiBoardScreen.InstallTake("off", board: true, coreSelfTest: false, glass, out _), Is.False);
+            Assert.That(AirshipUiBoardScreen.InstallTake("readout", board: true, coreSelfTest: true, glass, out take), Is.True);
             Assert.That(take, Is.EqualTo(AirshipUiTake.Readout));
 
-            AirshipUiPrefs.SetTake(AirshipUiTake.Readout);
-            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: false, out take), Is.True);
-            Assert.That(take, Is.EqualTo(AirshipUiTake.Readout));
-            Assert.That(AirshipUiBoardScreen.InstallTake("glass", board: true, coreSelfTest: false, out take), Is.True);
-            Assert.That(take, Is.EqualTo(AirshipUiTake.Glass), "the command line wins over the kept look");
+            var minimal = AirshipMapChoiceKind.Minimal;
+            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: false, minimal, out take), Is.True);
+            Assert.That(take, Is.EqualTo(AirshipUiTake.Readout), "Minimal in Settings is the readout take");
+            Assert.That(AirshipUiBoardScreen.InstallTake("glass", board: true, coreSelfTest: false, minimal, out take), Is.True);
+            Assert.That(take, Is.EqualTo(AirshipUiTake.Glass), "the command line wins over the setting");
+            Assert.That(AirshipUiBoardScreen.InstallTake(null, board: true, coreSelfTest: false, AirshipMapChoiceKind.Game, out take),
+                Is.True, "made even on the game's list: Settings can bring the board back without a restart");
+            Assert.That(take, Is.EqualTo(AirshipUiTake.Glass));
+        }
+
+        [Test]
+        public void EachTakeIsKeptAsItsOwnSettingAndBack()
+        {
+            // catches: the V switch saving the wrong look, or Settings' Minimal opening the glass take
+            foreach (AirshipUiTake t in new[] { AirshipUiTake.Glass, AirshipUiTake.Readout })
+                Assert.That(AirshipUiBoardScreen.TakeOf(AirshipUiBoardScreen.LookOf(t)), Is.EqualTo(t));
+            Assert.That(AirshipUiBoardScreen.LookOf(AirshipUiTake.Readout), Is.EqualTo(AirshipMapChoiceKind.Minimal));
+            Assert.That(AirshipUiBoardScreen.LookOf(AirshipUiTake.Glass), Is.EqualTo(AirshipMapChoiceKind.Glass));
         }
     }
 }

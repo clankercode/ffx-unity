@@ -1,12 +1,13 @@
 // FFXU (lane B463b round 2, airship-map-design): our airship screen (AirshipUiScreen) on the board's seam
-// (IAirshipMapScreen). Wherever the board runs (--airship-map-board) the board host runs this instead of the core's own
-// view, in the look the player last picked (AirshipUiPrefs; glass at first), or --airship-ui=<take> (glass, readout;
+// (IAirshipMapScreen). Wherever the board runs (every player's game, seam 4; self-tests with --airship-map-board) the
+// board host runs this instead of the core's own view, in the look Settings › Interface › "Airship map" names
+// (AirshipMapChoice: Glass, or Minimal = the readout take), or --airship-ui=<take> for a self-test (glass, readout;
 // off keeps the core's view, as does the core's own self-test). It opens over the game's 3D map, lists the rows of the
 // game's own list (ListReader, the game's whole list in one read), starts on the row the game's cursor is on, and
 // hands the board the row the player flies to (PlaceConfirmed, an index into World.Places: one place per row). While
 // the board drives the game's cursor to the pick the screen holds still on it (Locked); a refused pick un-chooses it.
 // Back goes to the board's Cancel. The look switch (TakeSwitch) cross-fades to the other take on the same row and
-// choice and keeps the pick for next time. A flight (the game asked, the list went, the room changed) goes to the
+// choice and keeps the pick in the settings (AirshipMapChoice.Set); a change in Settings switches it the same way. A flight (the game asked, the list went, the room changed) goes to the
 // front of the recent destinations (AirshipUiFlightWatch). The screen is made once per list and shown again on the
 // next open, so opening costs no layout build.
 #nullable enable
@@ -38,6 +39,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         private static readonly Func<IAirshipMapScreen?> Answer = () => Instance;
 
         private AirshipUiTake _take;
+        // --airship-ui named the take (a self-test): a switch is shown but never kept in the settings
+        private bool _takeFromArg;
         private AirshipUiScreen? _screen;
         private readonly byte[] _read = new byte[ListMax];
         private readonly int[] _ids = new int[ListMax];
@@ -67,27 +70,37 @@ namespace FFXU.Runtime.AirshipMapLooks
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (!InstallTake(GameSettings.Arg("airship-ui"), GameSettings.Flag("airship-map-board"),
-                    GameSettings.Flag("selftest-airship-map"), out var take)) return;
+            string? arg = GameSettings.Arg("airship-ui");
+            if (!InstallTake(arg, AirshipMapBoardHost.InstallsAtStart, GameSettings.Flag("selftest-airship-map"),
+                    AirshipMapChoice.Current, out var take)) return;
             var s = new GameObject("Airship UI board screen").AddComponent<AirshipUiBoardScreen>();
             s._take = take;
+            s._takeFromArg = TryTake(arg, out _);
         }
+
+        /// <summary>The take that draws <paramref name="look"/> (Minimal is the readout take; the game's list keeps the
+        /// glass take ready in case Settings brings the board back).</summary>
+        internal static AirshipUiTake TakeOf(AirshipMapChoiceKind look) =>
+            look == AirshipMapChoiceKind.Minimal ? AirshipUiTake.Readout : AirshipUiTake.Glass;
+
+        /// <summary>The setting that keeps <paramref name="take"/>.</summary>
+        internal static AirshipMapChoiceKind LookOf(AirshipUiTake take) =>
+            take == AirshipUiTake.Readout ? AirshipMapChoiceKind.Minimal : AirshipMapChoiceKind.Glass;
 
         /// <summary>
         /// Whether our screen runs on the board, and in which take: <paramref name="arg"/> (--airship-ui) names one, or
-        /// "off" keeps the core's view; with no arg it runs wherever the board does (<paramref name="board"/>) in the
-        /// player's kept look (glass at first), except under the core's own self-test (<paramref name="coreSelfTest"/>,
-        /// which checks the core's view against the game).
+        /// "off" keeps the core's view; with no arg it runs wherever the board host is made (<paramref name="board"/>)
+        /// in the look the settings name (<paramref name="look"/>), except under the core's own self-test
+        /// (<paramref name="coreSelfTest"/>, which checks the core's view against the game).
         /// </summary>
-        internal static bool InstallTake(string? arg, bool board, bool coreSelfTest, out AirshipUiTake take)
+        internal static bool InstallTake(string? arg, bool board, bool coreSelfTest, AirshipMapChoiceKind look,
+            out AirshipUiTake take)
         {
             take = AirshipUiTake.Glass;
             if (string.Equals(arg?.Trim(), "off", StringComparison.OrdinalIgnoreCase)) return false;
             if (TryTake(arg, out take)) return true;
-            take = AirshipUiTake.Glass;
-            if (!board || coreSelfTest) return false;
-            if (AirshipUiPrefs.TryTake(out var kept)) take = kept;
-            return true;
+            take = TakeOf(look);
+            return board && !coreSelfTest;
         }
 
         /// <summary>The take <paramref name="arg"/> names (glass, readout; any case), or false.</summary>
@@ -105,10 +118,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             Instance = this;
             _previous = AirshipMapScreens.Factory;
             AirshipMapScreens.Factory = Answer;
+            AirshipMapChoice.Changed += OnChoiceChanged;
         }
 
         private void OnDestroy()
         {
+            AirshipMapChoice.Changed -= OnChoiceChanged;
             if (Instance == this) Instance = null;
             if (AirshipMapScreens.Factory == Answer) AirshipMapScreens.Factory = _previous;
             if (_screen != null) Destroy(_screen.gameObject);
@@ -118,7 +133,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         public bool OpenLive()
         {
             int count = ReadList(ListReader, _read, _ids);
-            if (_screen == null || !SameList(count))
+            // a new list, or a look picked in Settings while the screen was shut or busy, builds the screen afresh
+            if (_screen == null || !SameList(count) || _screen.Take != _take)
             {
                 if (_screen != null) Destroy(_screen.gameObject);
                 _screen = Make(_take, count);
@@ -158,7 +174,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (!_open || _screen == null || _locked) return;
             var old = _screen;
-            var next = _take == AirshipUiTake.Glass ? AirshipUiTake.Readout : AirshipUiTake.Glass;
+            var next = old.Take == AirshipUiTake.Glass ? AirshipUiTake.Readout : AirshipUiTake.Glass;
             Array.Copy(_cachedIds, _ids, Math.Max(0, _count));
             var s = Make(next, _count);
             s.Cursor.Place(old.Cursor.Index);
@@ -174,10 +190,22 @@ namespace FFXU.Runtime.AirshipMapLooks
             s.Show(true);
             _screen = s;
             _take = next;
-            AirshipUiPrefs.SetTake(next);
+            // kept for next time (the settings' Changed comes back here and finds the take already shown)
+            if (!_takeFromArg) AirshipMapChoice.Set(LookOf(next));
         }
 
         private void OnTakeSwitch() => SwitchTake();
+
+        /// <summary>Settings › Interface › "Airship map" changed: an open screen cross-fades to that look; a closed one
+        /// opens in it next time. "The game's list" leaves the screen as it is: the board lets the list go at its next
+        /// open (an open board runs to its end).</summary>
+        private void OnChoiceChanged(AirshipMapChoiceKind look)
+        {
+            if (_takeFromArg || look == AirshipMapChoiceKind.Game) return;
+            _take = TakeOf(look);
+            // open and free: cross-fade now; shut or mid-pick: the next open builds it (OpenLive)
+            if (_open && _screen != null && !_locked && _screen.Take != _take) SwitchTake();
+        }
 
         public void Close()
         {

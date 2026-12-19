@@ -6,6 +6,10 @@
 // game's own cursor to that destination and the game asks its own question (answered No each time, so nothing
 // travels); while the board drives the game's cursor the screen holds still on the pick; after No the screen opens again
 // on the game's row with nothing chosen; Back un-chooses a choice, and with nothing chosen leaves the game's list.
+// The extras too: the recent destinations (seeded in memory for the run: the player's own airship-ui.json is never
+// read into the check or written) show in the game's list order of flights and pick by key 1-5 and by pointer; the
+// game's airship is tagged on the map; a hover moves the cursor and the course runs from the ship to it; the look switch
+// (V) cross-fades to the other look on the same row with the same choice, lets the old one go, and switches back.
 // --airship-ui-shots=DIR takes stills and a 60 fps clip (a key pick and a pointer pick, each to the game's question) into the run's
 // own folder; nothing read from the game is kept anywhere else.
 #nullable enable
@@ -29,7 +33,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>Seconds between key steps, as a held key repeats: the clip shows the cursor travel.</summary>
         private const double KeyGap = 0.12;
         /// <summary>The longest clip (frames at 60 fps).</summary>
-        private const int ClipMax = 900;
+        private const int ClipMax = 1800;
 
         private bool _finished, _clipOn;
         private string? _exception;
@@ -145,11 +149,87 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (s.Rows[i].DestId != ids[i]) { Finish(false, $"row {i} is destination {s.Rows[i].DestId}, the game's list has {ids[i]}"); yield break; }
             Say($"{take}: rows = the game's list ({ids.Count}: {string.Join(",", ids)}); marked places {s.Places.Length}");
 
+            // 1b. The recent destinations (in memory only from here on) and the airship's tag.
+            var seed = new List<int>(3);
+            int gameDest = Read().DestId;
+            foreach (int at in new[] { ids.Count - 1, ids.Count / 2, 1, 0 })
+                if (at >= 0 && at < ids.Count && ids[at] != gameDest && !seed.Contains(ids[at]) && seed.Count < 3) seed.Add(ids[at]);
+            if (seed.Count == 0) { Finish(false, "the game's list has no destination to keep as recent"); yield break; }
+            AirshipUiPrefs.SeedForSelfTest(seed);
+            double recentUntil = Now + 3.0;
+            while (s.RecentCount != seed.Count && Now < recentUntil) yield return null;
+            if (s.RecentCount != seed.Count) { Finish(false, $"the recent list shows {s.RecentCount} rows, {seed.Count} were kept"); yield break; }
+            for (int i = 0; i < seed.Count; i++)
+                if (s.Rows[s.RecentRow(i)].DestId != seed[i])
+                { Finish(false, $"recent row {i} is destination {s.Rows[s.RecentRow(i)].DestId}, the kept list has {seed[i]}"); yield break; }
+            bool shipModel = AirshipUiShip.Find(Cur()?.Actors, out _, out _);
+            double shipUntil = Now + 4.0;
+            while (!s.ShipShown && Now < shipUntil) yield return null;
+            if (!shipModel) { Finish(false, $"the game's airship ({AirshipUiShip.Model}) is not among the NavMap room's actors"); yield break; }
+            if (!s.ShipShown) { Finish(false, $"the airship is not tagged on the map (its point {s.ShipAt})"); yield break; }
+            Say($"{take}: recent destinations {string.Join(",", seed)} shown in order; the airship is tagged at {s.ShipAt}");
+
             // 2. It opens on the game's own row, with nothing chosen.
             if (!OnGameRow(s, "the first open")) yield break;
-            yield return Pause(0.5);
+            yield return Pause(0.8); // the recent panel's fade and the ship's pulse
             if (!s.LabelsClear(out string openWhy)) { Finish(false, "the first open: " + openWhy); yield break; }
             yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-open-{_size}.png");
+
+            // 2b. Hover, the recent picks and the look switch.
+            bool courseSeen = false;
+            int hoverRow = -1;
+            for (int k = 0; k < s.Rows.Length && hoverRow < 0; k++)
+            {
+                int r = (s.Cursor.Index + 2 + k) % s.Rows.Length;
+                if (r != s.Cursor.Index && s.Rows[r].HasUv && r >= s.Cursor.Top && r < s.Cursor.Top + s.Cursor.Visible) hoverRow = r;
+            }
+            if (hoverRow >= 0)
+            {
+                Vector2 to = s.RowCentre(hoverRow) + new Vector2(-60f, 1f), from = to + new Vector2(320f, 90f);
+                yield return PointTo(s, from, to, 1.0);
+                if (s.Cursor.Index != hoverRow) { Finish(false, $"the pointer on row {hoverRow} left the cursor on row {s.Cursor.Index}"); yield break; }
+                courseSeen |= s.CourseShown;
+                yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-hover-{_size}.png");
+            }
+            s.RecentKey(0);
+            yield return Pause(0.5);
+            if (s.Cursor.Chosen != s.RecentRow(0)) { Finish(false, $"key 1 chose row {s.Cursor.Chosen}, the first recent is row {s.RecentRow(0)}"); yield break; }
+            courseSeen |= s.CourseShown;
+            // V with a choice up: the other look on the same row with the same choice; the old one fades and is let go
+            var takeWas = ours.Take;
+            var oldScreen = s;
+            int keptIndex = s.Cursor.Index, keptChosen = s.Cursor.Chosen;
+            s.SwitchKey();
+            yield return null;
+            if (ours.Take == takeWas || ReferenceEquals(ours.Screen, oldScreen)) { Finish(false, "V did not switch the look"); yield break; }
+            s = ours.Screen!;
+            if (s.Cursor.Index != keptIndex || s.Cursor.Chosen != keptChosen)
+            { Finish(false, $"the switch lost the place: row {s.Cursor.Index} chosen {s.Cursor.Chosen}, was {keptIndex}/{keptChosen}"); yield break; }
+            yield return Pause(0.8);
+            string other = AirshipUiSelfTest.Name(ours.Take);
+            yield return AirshipUiSelfTest.ShotTo(shots, $"{other}-board-switched-{_size}.png");
+            double goneUntil = Now + 3.0;
+            while (oldScreen != null && Now < goneUntil) yield return null;
+            if (oldScreen != null) { Finish(false, "the old look was not let go after the cross-fade"); yield break; }
+            s.BackKey();
+            yield return Pause(0.3);
+            if (s.Cursor.Chosen >= 0) { Finish(false, $"Back after the switch left row {s.Cursor.Chosen} chosen"); yield break; }
+            int pointerRecent = s.RecentCount >= 2 ? 1 : 0;
+            Vector2 recentAt = s.RecentRect(pointerRecent).center;
+            yield return PointTo(s, recentAt + new Vector2(-260f, 120f), recentAt, 0.3);
+            s.Click(recentAt);
+            yield return Pause(0.5);
+            if (s.Cursor.Chosen != s.RecentRow(pointerRecent))
+            { Finish(false, $"a click on recent {pointerRecent} at {recentAt} chose row {s.Cursor.Chosen}, not {s.RecentRow(pointerRecent)}"); yield break; }
+            courseSeen |= s.CourseShown;
+            s.BackKey();
+            yield return Pause(0.3);
+            s.SwitchKey();
+            yield return null;
+            if (ours.Take != takeWas) { Finish(false, "V did not switch back"); yield break; }
+            s = ours.Screen!;
+            yield return Pause(0.8);
+            Say($"{take}: hover row {hoverRow}; recent picks by key and pointer; look {take} -> {other} -> {take} kept row and choice");
 
             // 3. Picks: every marked place with the pointer, the first and last rows with the keys.
             var picks = new List<(int row, int place)>();
@@ -248,6 +328,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                         yield break;
                     }
                     if (onMark) markPicks++; else listPicks++;
+                    courseSeen |= s.CourseShown;
                     if (!shotChosen && onMark) { shotChosen = true; yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-chosen-{_size}.png"); }
                     s.Click(Target());
                 }
@@ -265,6 +346,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                     s.ConfirmKey();
                     yield return Pause(0.45);
                     if (s.Cursor.Chosen != row) { Finish(false, $"confirm on row {row} chose {s.Cursor.Chosen}"); yield break; }
+                    courseSeen |= s.CourseShown;
                     s.ConfirmKey();
                 }
                 double picked = Now;
@@ -366,9 +448,25 @@ namespace FFXU.Runtime.AirshipMapLooks
             yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-left-{_size}.png");
 
             if (rowPick >= 0 && listPicks == 0) { Finish(false, "no pointer pick went on a row in the list"); yield break; }
+            if (!courseSeen) { Finish(false, "the course from the airship never showed (hover, recent picks or choices)"); yield break; }
             Finish(true, $"{take}: rows = the game's list ({ids.Count}); {asked} of {picks.Count} picks brought the game's own cursor "
                 + $"to their destination (each asked, each answered No; held still while driven {lockedSeen}x; pointer picks {markPicks} on map marks, "
-                + $"{listPicks} on list rows); Back un-chose, then left the list");
+                + $"{listPicks} on list rows); Back un-chose, then left the list; recents {seed.Count} picked by key and pointer, "
+                + $"the airship tagged, the course shown, the look switched to {other} and back keeping row and choice");
+        }
+
+        /// <summary>The pointer glides from <paramref name="from"/> to <paramref name="to"/> (eased, half a second) and
+        /// rests there <paramref name="hold"/> seconds.</summary>
+        private static IEnumerator PointTo(AirshipUiScreen s, Vector2 from, Vector2 to, double hold)
+        {
+            for (int f = 0; f <= 30; f++)
+            {
+                float t = f / 30f, e = 1f - (1f - t) * (1f - t) * (1f - t);
+                s.PointerMove(Vector2.Lerp(from, to, e));
+                yield return null;
+            }
+            double until = Now + hold;
+            while (Now < until) { s.PointerMove(to); yield return null; }
         }
 
         /// <summary>Waits (at most 6 s) until place <paramref name="place"/>'s mark has stayed within half a panel unit of
