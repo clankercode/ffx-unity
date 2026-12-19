@@ -245,6 +245,26 @@ namespace FFXU.Tests.EditMode
             Assert.That(plan.Log, Does.Contain("tex 3.0 m (set)"));
         }
 
+        /// <summary>Lane B561: the room's texture scale from one of its triangles. A 4 x 4 m square (in tenths of a metre,
+        /// the scene's units) mapped to half a repeat each way covers 8 m a repeat; a rotated, flipped or stretched mapping
+        /// gives the root of the area ratio; an unmapped or degenerate triangle gives 0 (the room's median skips it).</summary>
+        [Test]
+        public void ATrianglesTextureScaleIsItsWorldOverItsTextureSize()
+        {
+            // world: a right triangle 40 x 40 units (4 x 4 m), doubled area 1600; uv: 0.5 x 0.5, doubled area .25
+            Vector2 a = Vector2.zero, b = new Vector2(.5f, 0f), c = new Vector2(0f, .5f);
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, b, c, .1f), Is.EqualTo(8f).Within(1e-4f));
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, c, b, .1f), Is.EqualTo(8f).Within(1e-4f), "winding does not matter");
+            var shift = new Vector2(3.25f, -7f); // a tiled or offset mapping measures the same
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a + shift, b + shift, c + shift, .1f), Is.EqualTo(8f).Within(1e-4f));
+            // twice the texture each way: a repeat covers half the metres
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, b * 2f, c * 2f, .1f), Is.EqualTo(4f).Within(1e-4f));
+            Assert.That(FloraHeroes.TexelMetresOf(1600f, a, a, c, .1f), Is.EqualTo(0f), "no texture area");
+            Assert.That(FloraHeroes.TexelMetresOf(0f, a, b, c, .1f), Is.EqualTo(0f), "no world area");
+            Assert.That(FloraHeroes.TexelMetresOf(float.NaN, a, b, c, .1f), Is.EqualTo(0f), "not a number");
+            Assert.That(FloraHeroes.TexelMetresOf(float.PositiveInfinity, a, b, c, .1f), Is.EqualTo(0f));
+        }
+
         /// <summary>A floor field: the walked floor is x &lt; 0 at height 0; distance (units) grows with x.</summary>
         private static Vector2 Field(float x, float z) => new Vector2(Mathf.Max(0f, x), 0f);
 

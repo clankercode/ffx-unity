@@ -45,11 +45,12 @@ namespace FFXU.Runtime.Looks.Flora
             public float TexScale;
             /// <summary>The piece's share of the room's light (1: as the material's own surfaces take it).</summary>
             public float Tint = 1f;
-            /// <summary>The sky's light in a bright rim where the eye grazes a thin edge (0 none).</summary>
+            /// <summary>Light on thin edges: the texture's brightest colour where the eye grazes a thin edge, added before the
+            /// room's curve (0 none).</summary>
             public float Rim = 1f;
-            /// <summary>Light through the thin ice and the lit side's gloss (0 none).</summary>
+            /// <summary>Light through the thin ice and the lit side's gloss, the texture's brightest colour (0 none).</summary>
             public float Glint = 1f;
-            /// <summary>How far the thin tips pale toward the sky's colour (0 none).</summary>
+            /// <summary>How much of the texture's brightest colour the thinnest tips take, so they clip pale (0 none).</summary>
             public float Pale = 1f;
             /// <summary>How much deeper the thick core is than the thin ice (0 none, 1 as the B548 crystals).</summary>
             public float Core = 1f;
@@ -431,6 +432,18 @@ namespace FFXU.Runtime.Looks.Flora
 
         /// <summary>The texture scale a piece is drawn at when the room's is unknown (metres per repeat).</summary>
         internal const float FallbackTexScale = 8f;
+
+        /// <summary>
+        /// Metres of a room's surface one repeat of its texture covers, from one triangle: the square root of its world area
+        /// over its texture area (<paramref name="worldArea2"/> twice the world area in scene units, <paramref name="metresPerUnit"/>
+        /// the scale to metres). 0 for a triangle with no texture area or no world area (a degenerate or unmapped one).
+        /// </summary>
+        internal static float TexelMetresOf(float worldArea2, Vector2 a, Vector2 b, Vector2 c, float metresPerUnit)
+        {
+            float uvArea2 = Mathf.Abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+            if (!(uvArea2 > 1e-8f) || !(worldArea2 > 0f) || float.IsInfinity(worldArea2)) return 0f;
+            return Mathf.Sqrt(worldArea2 / uvArea2) * metresPerUnit;
+        }
 
         /// <summary>
         /// Metres a piece's texture repeats over: its placement's <c>texscale=</c> when given, else the room's own (how
