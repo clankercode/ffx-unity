@@ -279,7 +279,7 @@ namespace FFXU.Tests.EditMode
             host.PollLoop(); // the loop_changed echo, as in the game
             AssertStatus(host, "Stopped: Remedy ×20");
             Assert.That(ItemText(Window(host), "ar-toggle").Label, Is.EqualTo("Start"));
-            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×20 reached"), "the toast names the item and the count");
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×20"), "the toast names the item and the count");
             Assert.That(_services.Logs("smart-autobattle"),
                 Does.Contain("auto-run: stopped (item count: Remedy 20, the goal being 20)"));
 
@@ -364,7 +364,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(host.LoopActive, Is.False, "12 of 12: no run");
             host.PollLoop();
             AssertStatus(host, "Stopped: Remedy ×12");
-            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×12 reached"));
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×12"));
         }
 
         // ---- the goal and the picker -----------------------------------------------------------------------------
