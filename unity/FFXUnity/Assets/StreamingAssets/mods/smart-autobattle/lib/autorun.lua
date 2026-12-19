@@ -18,9 +18,9 @@
 -- Keys typed while the pointer is over the window set the goal (digits) or filter the picker
 -- (letters); the window API has no text field, so this is its on_key, and the keys still reach
 -- the game. The count is read on the inventory-changed event (mix_changed: the host re-reads the
--- bag every game update while a mod handles it, so loot that lands on the results page or back
--- in the field is news before the next battle) and after each battle; never per frame. The
--- choice is kept in the store like the other rows (ar_item, ar_goal).
+-- bag every frame while a mod handles it, so loot that lands on the results page or back in the
+-- field is news before the next battle) and after each battle; never per frame. The choice is
+-- kept in the store like the other rows (ar_item, ar_goal).
 local M = {}
 
 local ID = "autorun"
