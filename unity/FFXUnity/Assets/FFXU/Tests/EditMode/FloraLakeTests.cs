@@ -290,7 +290,7 @@ namespace FFXU.Tests.EditMode
             string classic = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "ClassicSurface.hlsl"));
             var cbuffer = Regex.Match(classic, "CBUFFER_START\\(UnityPerMaterial\\).*?CBUFFER_END", RegexOptions.Singleline).Value;
             var declared = new System.Collections.Generic.HashSet<string>();
-            foreach (Match m in Regex.Matches(cbuffer, @"\b(_[A-Za-z0-9]+)\b")) declared.Add(m.Group(1).Value);
+            foreach (Match m in Regex.Matches(cbuffer, @"\b(_[A-Za-z0-9]+)\b")) declared.Add(m.Groups[1].Value);
             Assert.IsTrue(declared.Contains("_FloraLakeMat") && declared.Contains("_PathReliefScale"), "the lake's and the path's per-material vectors");
             foreach (var surface in new[] { "Flora/FloraLakeSurface.hlsl", "Flora/FloraMossSurface.hlsl", "Flora/FloraPathSurface.hlsl", "Foliage/FoliageSurface.hlsl" })
             {
