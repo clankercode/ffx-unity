@@ -82,7 +82,19 @@ namespace FFXU.Tests.EditMode
         public void LoseExportAgreesInHeaderInteropAndRust()
         {
             // Name and shape in the three places a C export is written down.
-            string root = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", ".."));
+            // The checkout's root is the first folder above the project that holds the header: tools/unity.sh and
+            // tools/release.sh run the tests in a mirror under .scratch/unity-mirror/, where a fixed "../../.."
+            // from Assets lands inside .scratch.
+            string root = "";
+            for (var dir = new DirectoryInfo(Application.dataPath); dir != null; dir = dir.Parent)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "native", "include", "ffx_unity_core.h")))
+                {
+                    root = dir.FullName;
+                    break;
+                }
+            }
+            Assert.That(root, Is.Not.Empty, "native/include/ffx_unity_core.h not found above " + Application.dataPath);
             string Read(string rel)
             {
                 string path = Path.Combine(root, rel);
