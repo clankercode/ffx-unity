@@ -216,8 +216,9 @@ remote_run_method() {
     local method=$1 log=$2 expect=$3 host=$remote_host dir rproj rlog rplayer status=0
     dir=$(remote_dir); rproj="$dir/project"; rlog="$dir/scratch/$(basename -- "$log")"; rplayer="$dir/player"
     remote_lock_hold "$host" "$dir" || return 1
-    remote_ssh "$host" bash -s -- "$rproj" "$rlog" "$rplayer" "$method" "${FFXU_BACKEND:-mono}" "${FFXU_RELEASE:-0}" \
-        "${jobs_args[*]}" <<'EOF' || status=$?
+    # ssh joins its arguments with spaces and the host's login shell re-parses them: quote every argument (%q),
+    # or a filter containing '|' would run as shell pipes there (test-box's login shell is zsh).
+    remote_ssh "$host" "bash -s -- $(printf '%q ' "$rproj" "$rlog" "$rplayer" "$method" "${FFXU_BACKEND:-mono}" "${FFXU_RELEASE:-0}" "${jobs_args[*]}")" <<'EOF' || status=$?
 set -euo pipefail
 rproj=$1 rlog=$2 rplayer=$3 method=$4 backend=$5 release=$6 jobargs=$7
 export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1 FFXU_PLAYER_DIR="$rplayer" FFXU_BACKEND="$backend" FFXU_RELEASE="$release"
@@ -1149,8 +1150,8 @@ main() {
                 # kills anything here: a hung remote run is ended by the caller's timeout, as a player run is.
                 rdir=$(remote_dir)
                 remote_lock_hold "$remote_host" "$rdir" || exit 1
-                remote_ssh "$remote_host" bash -s -- "$rdir/project" "$rdir/scratch/$(basename -- "$results")" "$mode" \
-                    "$filter" "${jobs_args[*]}" <<'EOF' || status=$?
+                # Quoted like remote_run_method: the host's login shell re-parses the ssh command line.
+                remote_ssh "$remote_host" "bash -s -- $(printf '%q ' "$rdir/project" "$rdir/scratch/$(basename -- "$results")" "$mode" "$filter" "${jobs_args[*]}")" <<'EOF' || status=$?
 set -euo pipefail
 rproj=$1 rresults=$2 mode=$3 filter=$4 jobargs=$5
 export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1
