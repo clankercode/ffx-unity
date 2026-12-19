@@ -39,6 +39,26 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B566 xleft-builds-2: LANDED 7e43578b5 (lane 9335e4881)
+`FFXU_UNITY_HOST=x-left tools/unity.sh` fixed: a remote run waits for x-left's editor lock holding no local slot
+(slots given back during any wait, a caller's handed-down slot never dropped); each remote run gets a private Xvfb
+(`-displayfd`, stopped by PID) and `DisplayServer.cs` makes `OptionsPanel`'s construction-time `Screen` display
+questions safe without a display; an editor crash or a missing/empty/unfinished results XML is one `FAIL:` line;
+`FFXU_UNITY_REMOTE_TIMEOUT` (3600 s) ends only that run's editor by PID and frees the host lock (exit 124).
+`tools/tests/and_tail_scan.py` guards the `[[ ]] && cmd` tail class in `unity.sh`/`release.sh`; a hung local editor
+is found by its command line; trees above the project are synced. Lane by glm54; glm54 high review: land with
+follow-ups, 6 fix commits (slot give-back + handed-down slot, queue keeps its turn, host-script traps from step one,
+SIGPIPE on notes, FAIL for a no-crash failed editor, scan shapes, docs). 8 shell tests pass, local filter 115/115,
+x-left filter 104/104 and `build linux64` exit 0. Batch 242.
+Follow-ups (review: `.scratch/landed/xleft-builds-2/REVIEW.md`): (1) `tools/shared.sh:108` `_lock_drop_owner` and
+(2) `tools/wt.sh:95` `other_run_folders` end in `[[ ]] && cmd` lists (run the scan over all of tools/ in a test);
+(3) `drop_build_lock` writes a false `released` line for a slot inherited from the caller; (4) no remote form of
+`FFXU_UNITY_EXIT_GRACE`: an editor hung after complete results holds the host lock to the time limit; (5) a filter
+selecting no test (`total="0"`) exits 0; (6) no full remote EditMode run without a display yet; (7) x-left's zsh
+login shell not simulated in the tests; (8) the sync sends untracked files under native/docs/tools; (9) an editor
+exiting 75 reads as a lost race; (10) the host heredoc script is not `bash -n` checked in place; (11) long lines
+in the two new shell tests.
+
 ## B463b airship-map-design round 2: LANDED deae214b7 (lane 49fb432ba)
 The airship's destination screen gets FFXU's own overlay over the game's 3D world map (room 382): **Glass** (the
 default) and **Minimal** (owner pick 1, take A). Settings › Interface › "Airship map" picks The game's, Glass or
