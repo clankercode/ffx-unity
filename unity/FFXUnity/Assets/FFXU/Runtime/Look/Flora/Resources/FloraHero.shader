@@ -6,8 +6,8 @@
 // room's palette, its painted strokes at full contrast and its value range (lane B561: the B550 rule painted a flat,
 // sky-level ice colour and squeezed the texture to +-13%, which read pale, grey and smooth beside the room's art).
 // Ice (_Ice 1) is the same material lit as the room lights its ice: brighter than its rock (about 1.5x the material's
-// light in the thick body, 2.1x where it thins), the thick core deeper and more saturated (its hue taken from the lit
-// colour before the curve, never from a clamped one), and the light through it the texture's own brightest colour,
+// light in the thick body, 2.1x where it thins; with _Core, off by default, the thick core deeper and more saturated),
+// its hue taken from the lit colour before the curve (never from a clamped one), and the light through it the texture's own brightest colour,
 // added before the curve as the crystals add theirs, so a thin edge, a tip and the gloss clip to the room's cyan-white:
 // a rim where the eye grazes a thin edge, light through thin ice (most when looking toward the room's light), a gloss on
 // the lit side and pale tips. Each follows the light where the piece hangs and fades with the room's fog. _Ice 0 draws

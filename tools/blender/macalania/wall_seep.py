@@ -6,7 +6,7 @@
 (a leading space keeps a negative coordinate list from being read as a flag)
 
 Writes DIR/maca03-wall-seep.txt (FloraHeroes' text mesh). The piece's origin is ORIGIN in maca03's scene units, so its
-placement line is `maca03 wall-seep maca03-wall-seep <ORIGIN> 0 0 0 1 wall texscale=6 clear=0.5` (its foot comes within
+placement line is `maca03 wall-seep maca03-wall-seep <ORIGIN> 0 0 0 1 wall clear=0.5` (its foot comes within
 a metre of the walked floor's edge, on the slope the walk mesh never reaches). It wears the wall skin, the room's own
 blue rock material: the ice skin there is the lake floor's, lit by the floor's light, and on this wall it read teal.
 
