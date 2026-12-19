@@ -39,6 +39,18 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B561 hero-meshes-match: LANDED 1a316143c (lane 8cbc37d2e)
+The owner's picks for B550's pieces: maca03 is option A (three frozen ledges with candles, 5,286 verts), and both
+pieces are drawn the way the room draws its material: the room's colour, painted texture and texel density (measured
+from the room's UV sets, median over sampled triangles: maca03 4.4 m, maca05 3.1 m), rim and glow. No deeper core by
+default (`core` 0; saturation at equal brightness within about .01-.05 of the room's ice). maca03 keeps the wall skin
+(the ice skin GroundIce reads teal). Two glm54 medium reviews: round 1 fix first, round 2 land with follow-ups (4
+should-fixes done in the lane). Compile + filter 82/82 on the merge, sweep 7 15 27 3/3, cost maca03/maca05 main +0.037/
++0.003 ms, GPU +0.005/+0.007 ms. Batch 233 POSTLAND OK. Owner check 508. Record page ffxu/hero-meshes-match/.
+Follow-ups: (a) no unit test covers `FoliageRuntime.cs:1410` (the room's measure handed to the skin sources); (b) the
+measured texel sizes were not checked against a surface of known size; (c) no placement uses `ice=0` with a rock skin
+yet (the `[branch]` path is compiled, not seen live); (d) a piece on GroundIce (mat 89) would need its own tint.
+
 ## B559 lake-polish: LANDED 29fac3133 (lane 7ea954f74)
 The owner's "New, subtle" lake ships as the default (.6, .55, .65; `--flora-lake=new` brings back B548's 1,1,1). Road
 ridges had two causes in B548's snow: a sine sastrugi at ~0.7 m and a grain normal from finite differences of the
@@ -83,7 +95,8 @@ shader takes the ice hue from `saturate(Curve(...))`, so bright skins clamp to g
 colour (`FloraHero.shader:101,120-123`) and retake the near shots; (b) branch on `_Ice` so `roomSeen` is not computed
 and dropped when ice=1; (c) the `Ice` doc at `FloraHeroes.cs:54` and `Foliage/README.md:165-166` describes the old
 rule; (d) nit-7 tests: `ApplyData`/`QueueDraws` lifetime, frustum culling, Classic gating; (e) no third piece (maca05
-falls spray held back).
+falls spray held back). (a)-(c) done by B561 hero-meshes-match (the room's lit material at its texel density,
+ice 1.5-2.1x the material's light, light through added before the curve, `[branch]` on `_Ice`, docs).
 
 ## B548 macalania-lake: LANDED 3f2a004ba (lane a2722ad60)
 The owner's L3 pick from B532 built in the engine for Lake Macalania (maca00, maca02-05): deep ice with cracks seen
