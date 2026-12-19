@@ -310,8 +310,15 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   loads every other lane's run. Start and stop it in the script around the run (a trap on exit) and
   never while it waits for the lock. A zero-allocation window that came at a collection is no
   measurement: `Allocations.LeastBytes` holds the collector off while it measures and asks again for
-  such a window. A "nothing is kept alive" check collects a few times before it judges
-  (`Garbage.AliveAfter`).
+  such a window. A window the private per-thread `GC.Alloc` recorder did not see is another thread's,
+  whatever the shared recorder and the process-wide total say (lane B562). The byte window opens at the
+  lambda's first `AllocCounter.TotalBytes()` read, so the lambda's first statement is that read: work it
+  needs first (a `new`, a warm-up update) goes in `Allocations.LeastBytes(setup, measure)`'s first
+  argument, outside the gate. Under load, work inside counted as its own 40/40 (B562 review); the source
+  scan fails it. Nothing asserts inside the window either: a passing `Assert.That` allocates 432 B, with the
+  same result under load, so checks are made after the window (the scan fails that too).
+  `LeastBytesShared` is for logging only, never a gate. A "nothing is kept alive" check
+  collects a few times before it judges (`Garbage.AliveAfter`).
 - **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
   No new speed assert holds a `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared, and a
   loaded one fails the test with the code unchanged (B523's worst-profile turn read 138 ms against 50). Time the
