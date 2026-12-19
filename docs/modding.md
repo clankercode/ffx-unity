@@ -299,8 +299,12 @@ stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn
 it bound, by its Input System name (the player's own from `settings.toml` when there is one), or `false` and who holds
 the key. A refused bind is also a line in the log: `ffx mods: <mod>: key H for 'toggle' not bound: ...`. So a mod
 with a preferred key tries its next choice when the first is refused, and names the key it has, not the one it asked
-for (the bundled Smarter Autobattle mod does: P is the free camera's, so its pause key is T). A press (outside menus
-and text fields) raises the mod's `key` event with the name. The player picks another key in the mod's `settings.toml`:
+for (the bundled Smarter Autobattle mod does: P is the free camera's, so its pause key is Y). A key one of FFXU's
+screens reads for itself is refused the same way, and the refusal names the screen (`T is held by FFXU: Sphere Grid
+(Grid Stats)`): the Sphere Grid's T, G and numpad `+`/`-`, the FFXU menus' Enter, Space and Backspace, and the airship
+list's 1-5 and numpad 1-5 (`FfxuKeys.ScreenKeys` lists them; lane B569, after a mod's pause key had taken T). A press
+(outside menus and text fields) raises the mod's `key` event with the name. The player picks another key in the mod's
+`settings.toml`; one that is now refused leaves the mod without that key until it is changed (the log says by whom):
 
 ```toml
 [keys]
