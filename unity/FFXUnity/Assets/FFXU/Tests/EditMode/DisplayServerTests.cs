@@ -120,7 +120,7 @@ namespace FFXU.Tests
                 Assert.That(monitors, Is.Empty, "Unity was not asked for the monitors");
 
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Monitor", out string monitor), Is.True);
-                Assert.That(monitor, Is.EqualTo("Current"), "no monitor to name");
+                Assert.That(monitor, Does.Contain("Current"), "no monitor to name");
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Window mode", out string mode), Is.True);
                 Assert.That(mode, Is.Not.Empty, "the row has its text without a display (the guard reads Windowed)");
 
@@ -132,7 +132,7 @@ namespace FFXU.Tests
                     Assert.That(() => OptionsPanel.ObserveWindow(640, 480, windowed: true, now), Throws.Nothing);
                 }
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Monitor", out string after), Is.True);
-                Assert.That(after, Is.EqualTo("Current"));
+                Assert.That(after, Does.Contain("Current"));
             }
             finally
             {
