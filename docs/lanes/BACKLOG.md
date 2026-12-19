@@ -39,6 +39,19 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B556 xleft-builds: LANDED b5844e6be (lane 5276dfc5a)
+Tools only. `FFXU_UNITY_HOST=x-left tools/unity.sh` runs check, build linux64, EditMode/PlayMode, csproj and settings
+on x-left: the project is rsynced with the local mirror's file set, the Library stays warm there, and the player, log
+and results come home with exit codes kept. The review (glm54: land with follow-ups) found the lane unsafe as
+reported (`printf %q` misread by x-left's zsh, a per-folder lock that let two editors run, a PID kill from a file)
+and rewrote it: every remote word single-quoted through one ssh door, one host lock (`.unity-host.lock`) held by the
+editor's own ssh session, IL2CPP/win64/open/configure-splash and odd folders refused with exit 2 before any lock or
+sync, the player swapped in whole, lock probes that end with a message. Remote test 15 parts (fails on the lane's
+script); live x-left EditMode 20/20 in 2:23 cold; batch 235 POSTLAND OK. Follow-ups: (a) a remote run still takes
+this machine's build and Unity slots first (kept for now, lead 12-20); (b) a hung remote editor has no time limit,
+end it by the PID in `.unity-host.lock.holder`; (c) zsh checked live only (the test's fake host is bash); (d) B557's
+wall-clock limits need re-reading before remote EditMode gates a release; (e) B557 follow-up (a) still open.
+
 ## B562 alloc-window-flakes: LANDED 2bd9746b8 (lane 5e28d0f15)
 Tests only. `LeastBytes` now also reads a private per-thread `GC.Alloc` recorder: a window it did not see is another
 thread's, so the shared recorder's cross-thread hits no longer fail a test, and a planted byte still does (blind
