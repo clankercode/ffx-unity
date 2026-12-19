@@ -1779,35 +1779,52 @@ The census measures each texture's `sand_share` and `mean_lum` and each material
 ### Building on test-box (lane B556)
 
 `FFXU_UNITY_HOST=test-box tools/unity.sh build linux64` (and `check`, `test EditMode <filter>`, `settings`, `csproj`)
-runs the Unity editor on test-box instead of here, so a lane's build does not wait for this machine's Unity slots.
-Unset, everything is exactly as before (local editor, mirror, quick check).
+runs the Unity editor on test-box instead of here, so the editor's memory and CPU come from the host. Unset,
+everything is exactly as before (local editor, mirror, quick check). The run still takes this machine's build and
+Unity slots first, as a local build does: the slots queue is not bypassed (review of B556; whether a remote run
+should skip this machine's Unity slot is the lead's call).
 
 - **What is sent.** The project (`unity/FFXUnity`, the same file set the mirror sync copies: `Assets/`, `Packages/`,
   `ProjectSettings/`, including the native plug-in under `Assets/FFXU/Plugins/` — the `.so` built here; Rust is
   never built on the host in this lane) is rsynced to the checkout's folder on the host:
   `<runs>/<checkout>/project/` (or `$FFXU_XLEFT_DIR` when set, the same folder `tools/test-box.sh (not published)`
-  uses). Its `Library/` stays there and warm between runs. `FFXU_UNITY_SOURCE=head` sends the committed project
-  at HEAD, with the working tree's plug-ins, as the mirror does.
-- **One editor on the host.** A background ssh holds an flock on `<folder>/unity-host.lock` for the run; the
-  editor command runs under it (a second flock on the same file would deadlock). This machine's build/Unity slots
-  still serialise this machine's callers, exactly as for a local build. Never touch another user's processes on
-  the host (Trackmania runs there).
-- **What comes home.** The player (`$FFXU_PLAYER_DIR/linux64`, fetched back with rsync after a build), the editor
-  log (`.scratch/unity-*.log`, judged exactly as locally) and the test results XML. Exit codes pass through.
-- **Differences.** There is no quick `dotnet` check on the host (no SDK there), so `check` means the editor on the
-  host. Player builds are always full (scripts-only patching compiles against the local generated projects).
-  `FFXU_BACKEND=il2cpp` is refused on a remote host (Mono there; IL2CPP here). `open` and `configure-splash` have
-  no remote form. Warnings the editor writes into the host's copy (`Assets/FFXU/Settings/*.asset`,
-  `ProjectSettings/*.asset`) never come home; the local tree is untouched by a remote run except `.scratch/` logs,
-  the fetched player and the build stamps.
+  uses). Its `Library/` stays there and warm between runs; a lane that deletes its folder pays a cold import.
+  `FFXU_UNITY_SOURCE=head` sends the committed project at HEAD, with the working tree's plug-ins, as the mirror
+  does. The folder name must be an absolute path of plain names (letters, digits, `. _ + -`), three folders or
+  more, in `FFXU_XLEFT_DIR` as in `FFXU_XLEFT_BASE`: the sync mirrors the project with `--delete` into it, so an
+  odd name is refused (exit 2) before any lock, sync or ssh.
+- **One editor on the host.** One flock for the whole host, `<runs>/.unity-host.lock` (under
+  `$FFXU_XLEFT_BASE` when set), whatever checkout asks. It is taken inside the editor's own ssh session, so a
+  caller killed here cannot leave it held for ever: an editor already running finishes by itself (nobody on the
+  host is told), and a caller killed while it waits for the lock leaves nothing there and starts no editor. A
+  second run waits and prints who holds the lock; `.unity-host.lock.holder` on the host names the checkout, the
+  method and the editor's own PID and start time. To end a hung editor: read that file and kill exactly that PID
+  on the host. Never touch another user's processes on the host (Trackmania runs there).
+- **Quoting.** ssh joins its arguments with spaces and the host's login shell (zsh on test-box) parses the line
+  again, so every remote argument is single-quoted by `remote_quote` in `tools/unity.sh`. `printf %q` is not
+  safe there (`=ls` becomes a path). New remote calls go through `remote_ssh` and `remote_rsync` only (BatchMode,
+  no prompt to wait on); `tools/tests/test_unity_remote.sh` fails on anything else.
+- **What comes home.** The player (`$FFXU_PLAYER_DIR/linux64`: fetched into `linux64.fetch.*` beside it and
+  swapped in only when the executable and `FFXUnity_Data/Managed` are both there, so a cut-short fetch never
+  replaces the old player and is never stamped as built), the editor log (`.scratch/unity-*.log`, fetched when the
+  run fails too, judged exactly as locally) and the test results XML. Exit codes pass through.
+- **Refused on a remote host** (exit 2, before any lock, sync or ssh): `FFXU_BACKEND=il2cpp` (Mono there; IL2CPP
+  here), `build win64`, `open` and `configure-splash` (no remote form). Differences that are not refusals: there
+  is no quick `dotnet` check on the host (no SDK there), so `check` means the editor on the host; player builds
+  are always full (scripts-only patching compiles against the local generated projects). Warnings the editor
+  writes into the host's copy (`Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset`) never come home; the
+  local tree is untouched by a remote run except `.scratch/` logs, the fetched player and the build stamps.
 - **Release builds.** `FFXU_UNITY_HOST=test-box tools/release.sh NNN SLUG` runs the EditMode tests and the Linux
   player on test-box (native stays here); the fetched player lands in `.build/release-NNN/linux64` as usual, so the
-  smoke syncs are unchanged. `--dry-run` prints the remote plan line.
+  smoke syncs are unchanged. `--dry-run` prints the remote plan line, and only with the variable set.
 - **Fall back here** when the host has no editor/sign-in yet, the host lock queue is long, or a step needs the
-  local-only paths above: just unset `FFXU_UNITY_HOST`. The host's sign-in is the owner's step
-  (`unity auth login`, then `unity license activate --personal --accept-eula` on the host); never run those for
-  someone else, and never read the host's `~/.unity.txt`.
-- Unit tests (stubbed ssh/rsync, no box touched): `bash tools/tests/test_unity_remote.sh`.
+  local-only paths above: just unset `FFXU_UNITY_HOST`. The host's sign-in is the owner's step (the `unity auth`
+  and `unity license` commands on the host); never run those for someone else, and never read the host's sign-in
+  or licence files.
+- Unit tests (`bash tools/tests/test_unity_remote.sh`): the real `tools/unity.sh` against a simulated host (ssh
+  stub that parses the line with a fresh shell, zsh where installed; rsync stub; a fake `unity`; real flock), no
+  box touched. It covers quoting, the file set, the host lock, verdicts, the test filter, the local path without
+  the variable, refusals, the player fetch and the HEAD export.
 
 ## Progress builds (`tools/release.sh`)
 
