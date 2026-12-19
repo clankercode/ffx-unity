@@ -1962,6 +1962,44 @@ pub fn win_battle(mem: &mut impl Mem, dev_allowed: bool) -> Result<String, Strin
     Ok("battle win: ended through game end-of-battle path (END_FORCED=2)".into())
 }
 
+/// `--selftest-wipe` (lane B565): a planted party wipe, and nothing else. A
+/// normal self-test does not pass this, so a stray lose request cannot end a
+/// real battle.
+#[must_use]
+pub fn selftest_wipe_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|a| {
+        a.as_ref()
+            .to_str()
+            .is_some_and(|s| s == "--selftest-wipe" || s.starts_with("--selftest-wipe="))
+    })
+}
+
+/// Developer shortcut (lane B565): ends the active battle as the party falling,
+/// through the game's own end-of-battle path (`END_FORCED` 1, the party fell).
+/// The battle's closing then sets `END_GAME_OVER`, which is load code 11 while
+/// the battle flag is still up, so a self-test's game-over watch fails at once
+/// instead of sitting out its run limit. Never edits HP or actor records.
+/// Refused outside development builds or outside an active battle (`STATUS != 1`).
+/// A scripted battle's camera (`CAMERA_STATE`) keeps every end step from running,
+/// as [`leave_battle`] notes; the wipe is throwing the battle away, so it
+/// releases that camera the same way.
+pub fn lose_battle(mem: &mut impl Mem, dev_allowed: bool) -> Result<String, String> {
+    check_win_battle_allowed(dev_allowed)?;
+    let status = STATUS.get(mem);
+    if status == 0 {
+        return Err("battle lose refused: not in a battle".into());
+    }
+    if status != 1 {
+        return Err(format!(
+            "battle lose refused: battle is not active (status {status})"
+        ));
+    }
+    ffx_battle::atel::bridge::CAMERA_STATE.set(mem, 0);
+    ffx_battle::menu::bridge::END_FORCED.set(mem, 1);
+    STATUS.set(mem, 2);
+    Ok("battle lose: party fell through the game's end-of-battle path (END_FORCED=1)".into())
+}
+
 /// Lane B148 (load anywhere): ends the active battle as an escape through the
 /// game's own end-of-battle path, so that a save can be loaded from a battle:
 /// `END_FORCED` (`0x0112_c9f1`) 3 (the end status of an escape: no results,
@@ -3279,6 +3317,30 @@ mod tests {
         assert!(msg.contains("END_FORCED=2"), "{msg}");
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 2);
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+    }
+
+    #[test]
+    fn lose_battle_sets_party_fell_only_when_active_and_only_in_dev() {
+        let m = Fake::default();
+        m.put(0x0112_a8e0, &[1]);
+        let mut mem = Overlay::new(&m);
+        let err = lose_battle(&mut mem, false).expect_err("release build refused");
+        assert!(err.contains("development builds only"), "{err}");
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "END_FORCED untouched");
+        assert!(!selftest_wipe_running(["--selftest-sky"]));
+        assert!(selftest_wipe_running(["--selftest-wipe"]));
+        assert!(selftest_wipe_running(["--selftest-wipe=1"]));
+        assert!(lose_battle(&mut Overlay::new(&Fake::default()), true).is_err(), "not in battle");
+        m.put(0x0112_a8e0, &[2]);
+        assert!(lose_battle(&mut Overlay::new(&m), true).is_err(), "already ending");
+        m.put(0x0112_a8e0, &[1]);
+        m.put(0x0112_a8e4, &[1]);
+        let mut mem = Overlay::new(&m);
+        let msg = lose_battle(&mut mem, true).expect("active battle");
+        assert!(msg.contains("END_FORCED=1"), "{msg}");
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 1);
+        assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+        assert_eq!(mem.read::<u8>(0x0112_a8e4), 0, "a script camera would hold the end");
     }
 
     #[test]
