@@ -6,10 +6,13 @@ using UnityEngine;
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// Lane B565: <c>--selftest-gameover --devsave=N [--battle=F,G,N]</c>. Asks for the battle (Garuda
-    /// <c>8,0,4</c> when none is named), then wins it through the game's own end path and PASSes once the battle
-    /// flag drops. With <c>--selftest-wipe</c> it does not win: the shared watch plants the party-fell end and
-    /// FAILs, naming the battle. This check only fails itself if that never happens.
+    /// Lane B565: <c>--selftest-gameover --devsave=N [--battle=F,G,N]</c>. Asks for the battle (Besaid's ordinary
+    /// <c>3,0,0</c> when none is named: <c>8,0,4</c> is Yuna's scripted summon tutorial and never reaches an active
+    /// battle, so a planted win or loss is refused for the whole run), then wins it through the game's own end path
+    /// and PASSes once the battle flag drops. The win is asked again while the battle is still opening: a queued
+    /// win returns before the battle is active, and that ask writes nothing. With <c>--selftest-wipe</c> it does not
+    /// win: the shared watch plants the party-fell end and FAILs, naming the battle. This check only fails itself
+    /// if that never happens.
     /// </summary>
     [DefaultExecutionOrder(1114)]
     internal sealed class GameOverSelfTest : MonoBehaviour
@@ -29,7 +32,7 @@ namespace FFXU.Runtime
         private IEnumerator Run()
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 90);
-            string battle = GameSettings.Arg("battle") ?? "8,0,4";
+            string battle = GameSettings.Arg("battle") ?? "3,0,0";
             bool wipe = GameSettings.Flag("selftest-wipe");
             yield return WaitFor(deadline, s => s.World.PlayerControl && !s.World.MapChange
                 && s.World.Level.StartsWith("/map/", StringComparison.Ordinal), "the field with control",
@@ -53,10 +56,34 @@ namespace FFXU.Runtime
                 if (!_finished) Finish(false, "the planted wipe never failed the run");
                 yield break;
             }
-            if (!game.RequestBattleWin()) { Finish(false, "the win was refused: " + game.LastError); yield break; }
-            yield return WaitFor(deadline, s => !s.World.Battle, "the battle to end", 60);
+            yield return WinUntilLeft(deadline, game);
             if (_finished) yield break;
             Finish(true, "battle " + battle + " won and left");
+        }
+
+        // A queued win returns before the battle is active, and that ask writes nothing. Ask again until the flag drops.
+        private IEnumerator WinUntilLeft(double deadline, FFXU.Interop.FfxGame game)
+        {
+            double nextAsk = 0;
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { Finish(false, "the battle to end never came"); yield break; }
+                if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, "the game failed: " + error); yield break; }
+                if (GameHost.Instance?.View.Current is { } s)
+                {
+                    if (_stall.Check(now, "the battle to end", s.Update, 60, "the battle to end"))
+                    { Finish(false, _stall.Message); yield break; }
+                    if (!s.World.Battle) yield break;
+                    if (now >= nextAsk)
+                    {
+                        nextAsk = now + 0.35;
+                        if (!game.RequestBattleWin())
+                        { Finish(false, "the win was refused: " + game.LastError); yield break; }
+                    }
+                }
+                yield return null;
+            }
         }
 
         private IEnumerator WaitFor(double deadline, Func<Api.Snapshot, bool> ready, string what, double stallSeconds)
