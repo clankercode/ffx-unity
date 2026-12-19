@@ -236,6 +236,16 @@ namespace FFXU.Runtime.Looks.Flora
             return DefaultStrengths;
         }
 
+        /// <summary>
+        /// Whether a value of <c>--flora-lake=</c> leaves the game's own surfaces (<c>off</c>, or <c>classic</c> for the
+        /// Classic/B548/B559 A/B pictures; any case).
+        /// </summary>
+        public static bool IsOff(string? value)
+        {
+            var v = (value ?? "").Trim();
+            return string.Equals(v, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(v, "classic", StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>Whether a value of <c>--flora-lake=</c> asks for the mask view (red ice, green snow, blue deep cracks).</summary>
         public static bool IsMaskView(string? value) => string.Equals((value ?? "").Trim(), "masks", StringComparison.OrdinalIgnoreCase);
 
