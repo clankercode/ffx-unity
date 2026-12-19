@@ -364,5 +364,22 @@ namespace FFXU.Tests.EditMode
             string shader = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "Resources", "FloraLakeMap.shader"));
             StringAssert.DoesNotContain("FFXU_LAKE_DEEP", shader, "no deep-ice keyword");
         }
+
+        // lane B559: B548's snow drew regular ridges across the walk paths of every lake room: a sine sastrugi (~.7 m
+        // apart) and a grain normal from finite differences of value noise (its square lattice). The snow keeps neither:
+        // no periodic term, no noise-derivative normal, and its drifts lie flatter on the walk floor.
+        [Test]
+        public void TheSnowHasNoPeriodicRidges()
+        {
+            string surface = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "FloraLakeSurface.hlsl"));
+            string snow = Regex.Match(surface, @"// ---- snow.*?// ---- wind", RegexOptions.Singleline).Value;
+            Assert.IsNotEmpty(snow, "the snow block");
+            Assert.IsFalse(Regex.IsMatch(snow, @"\b(sin|cos|sincos)\s*\("), "no periodic (sine) term in the snow");
+            Assert.IsFalse(Regex.IsMatch(snow, @"LakeNoise\([^;]*\+\s*float2\(\s*[.\d]+\s*,\s*0\s*\)"),
+                "no finite-difference grain normal (it shows the value noise's lattice)");
+            StringAssert.IsMatch(@"snow \*= 1 \+ drift \* [.\d]+ \* level \* \(1 - [.\d]+ \* onWalk\);", snow,
+                "drifts lie flatter on the walk floor");
+            StringAssert.Contains("const float2x2 rot", snow, "the drift octaves are rotated off the noise grid");
+        }
     }
 }
