@@ -272,6 +272,13 @@ pub extern "C" fn ffxu_enable_dev_battle_win() {
 pub unsafe extern "C" fn ffxu_request_battle_win(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.request_battle_win())) }
 }
+/// Lane B565: ends the active battle as the party falling (`END_FORCED` 1).
+/// Refused unless development battle wins were enabled at start and the
+/// process was started with `--selftest-wipe`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_battle_lose(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.request_battle_lose())) }
+}
 /// Development only (lane B530): enables Lua-eval memory access for the game the next
 /// `ffxu_start` creates (one-shot: that start takes it). Without it every eval memory
 /// read/write is refused, so release builds cannot probe or poke the game.
