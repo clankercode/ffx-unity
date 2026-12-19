@@ -204,6 +204,23 @@ Switches: `--flora-lake=off|subtle|strong|ice|wind|snow|a,b,c` (deep ice, wind a
 follows the room. Foliage Low draws the lake at 0.8. `--flora-set-log` prints one `ffx flora lake:` line per room
 with the kinds and triangles that got it.
 
+Cost (lane B558). The lake costs about +2.1 ms GPU at maca00 and +2.4 ms at maca02 (test-box, 1080p), almost all of it
+the deep-ice fracture trace on the dark lake ice. Cheaper paths that keep the picture:
+- the long cracks' veil is skipped beyond depth 700, where its fade is already 0;
+- the two fine `LakeWarp` octaves fade out once a pixel spans more than their wavelength, so far pixels skip them.
+`--lake-cuts=off` draws the long veil and fine octaves everywhere (the before picture).
+Warm ground the cool mask never touches keeps the game's material. At room load, `FloraLake.MaskShare` runs the
+shader's mask over the material's texture, under its colour and its sampled vertex lights (up to 8, each also at
+0.7x and 1.4x). A share below 0.2% means no lake copy; the `ffx flora lake:` line ends with `N warm mat(s) keep the
+game's`. Ground the mask touches even in a few texels keeps its copy, because the picture must not change.
+`--lake-warm-gate=off` turns the gate off.
+The four flora map shaders (FloraLakeMap, FloraMossMap, FloraPathMap, Foliage/Map) keep ClassicMap's stencil (clear bit
+128, lane B185) and declare their own vectors (`_FloraLakeMat`, `_PathReliefScale`) inside ClassicSurface.hlsl's
+UnityPerMaterial. The SRP Batcher takes a shader only when every Material property it lists is declared in that one
+buffer; left loose beside it, the two vectors made every lake copy a batch of its own. Their eight shared
+FFX keywords stay plain `multi_compile_local`: per-stage keywords compiled as many variants and made the Vulkan
+shader blobs about 5x bigger, and a deep-ice keyword doubled FloraLakeMap's variants for no GPU gain (lane B558).
+
 ## Settings and flags
 
 - "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low drops near-camera detail and drifting underwater motes, and reduces grass, ground-cover, bush and seabed density.
