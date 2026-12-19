@@ -130,10 +130,10 @@ namespace FFXU.Tests.EditMode
                 Assert.That(FindItem(w, id), Is.EqualTo(-1), $"{id} is not in the window unless the condition is Item count");
         }
 
-        private static void AssertGoal(ModWindow host, string goal) =>
+        private static void AssertGoal(ModHost host, string goal) =>
             Assert.That(ItemText(Window(host), "ar-goal"), Is.EqualTo(("Stop at", goal)));
 
-        private static void AssertStatus(ModWindow host, string status) =>
+        private static void AssertStatus(ModHost host, string status) =>
             Assert.That(ItemText(Window(host), "ar-status").Text, Is.EqualTo(status));
 
         /// <summary>the field window with the Item count condition chosen (the third row). Keys typed below
