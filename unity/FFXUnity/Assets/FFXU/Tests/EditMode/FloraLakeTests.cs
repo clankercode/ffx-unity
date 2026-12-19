@@ -165,12 +165,18 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void StrengthsAreReadFromTheArgument()
         {
-            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths(null));
-            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("nonsense"));
+            // lane B559: the subtle look ships by default (no flag); "new" keeps B548's full strengths for A/B
+            Assert.AreEqual(new Vector3(.6f, .55f, .65f), FloraLake.DefaultStrengths);
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths(null));
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths(""));
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths("nonsense"));
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths("subtle"));
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths(" New "));
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("1,1,1"));
             Assert.AreEqual(new Vector3(1f, 0f, 0f), FloraLake.ParseStrengths("ice"));
             Assert.AreEqual(new Vector3(0f, 1f, 0f), FloraLake.ParseStrengths(" Wind "));
             Assert.AreEqual(new Vector3(.5f, 2f, 0f), FloraLake.ParseStrengths(".5,9,-1"), "clamped to 0..2");
-            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("NaN,1,1"));
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths("NaN,1,1"));
             var subtle = FloraLake.ParseStrengths("subtle");
             var strong = FloraLake.ParseStrengths("strong");
             Assert.Less(subtle.x, 1f);
@@ -180,8 +186,8 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(FloraLake.IsMaskView(null));
             Assert.IsTrue(FloraLake.IsPlaceView(" Place "), "the place view (height, distance, tilt)");
             Assert.IsFalse(FloraLake.IsPlaceView("masks"));
-            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("place"), "the place view keeps the default strengths");
-            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("masks"), "the mask view keeps the default strengths");
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths("place"), "the place view keeps the default strengths");
+            Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths("masks"), "the mask view keeps the default strengths");
         }
 
         [Test]

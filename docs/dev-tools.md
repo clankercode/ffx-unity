@@ -1750,8 +1750,9 @@ A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,
 offsets from the party leader, so a picture can frame the leader's shadow on the plants.
 Lane B548: `--foliage-cam-clip=S` also records S seconds of each `--foliage-cam` view at 60 fps with the game running
 (the wind on Macalania's lake), into `<prefix>-<tag>-clip/0000.jpg`... (`ffmpeg -framerate 60`).
-Macalania's frozen lake (B548): `--flora-lake=subtle|strong|ice|wind|snow|a,b,c` sets the deep ice, wind and snow
-strengths (each 0..2, default 1); `--flora-lake=masks` draws the masks instead (red ice, green snow, blue deep cracks);
+Macalania's frozen lake (B548): `--flora-lake=subtle|new|strong|ice|wind|snow|a,b,c` sets the deep ice, wind and snow
+strengths (each 0..2; default the subtle look .6, .55, .65 since B559, `new` = B548's 1, 1, 1);
+`--flora-lake=masks` draws the masks instead (red ice, green snow, blue deep cracks);
 `--crystal-look=current` brings back round 2's crystal pieces on the lake. `--flora-set-log` adds one
 `ffx flora lake:` line per room (lake or not, materials, triangles and kinds).
 Lane B558: each `--foliage-cost` phase line ends with `draws N, setpass N`, the phase's mean Draw Calls and SetPass
