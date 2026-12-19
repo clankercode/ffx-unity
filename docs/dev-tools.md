@@ -1793,9 +1793,12 @@ The census measures each texture's `sand_share` and `mean_lum` and each material
 `FFXU_UNITY_HOST=test-box tools/unity.sh build linux64` (and `check`, `test EditMode <filter>`, `settings`, `csproj`)
 runs the Unity editor on test-box instead of here, so the editor's memory and CPU come from the host. Unset,
 everything is exactly as before (local editor, mirror, quick check). The run takes this machine's build and
-Unity slots only once the host's editor lock is free, and gives them back if it loses the race for that lock
-(lane B566): a run that only waits for another lane's editor on test-box holds no slot here, so local builds and
-editors are not queued behind it. The slots queue is not bypassed.
+Unity slots only once the host's editor lock is free, and gives them back if it loses the race for that lock or
+finds it taken again after its project sync (lane B566): a run that only waits for another lane's editor on test-box
+holds no slot here, so local builds and editors are not queued behind it. The slots queue is not bypassed. A slot
+a caller handed down (`tools/release.sh` runs the script inside its build slot) stays the caller's: the run never
+gives it back or takes a slot a second time. The machine-wide slot history (`build-lock.log`) has one `acquired
+unity-host.lock` line per take and a `released` one per give-back and at the end.
 
 - **What is sent.** The project (`unity/FFXUnity`, the same file set the mirror sync copies: `Assets/`, `Packages/`,
   `ProjectSettings/`, including the native plug-in under `Assets/FFXU/Plugins/` — the `.so` built here; Rust is
@@ -1818,7 +1821,10 @@ editors are not queued behind it. The slots queue is not bypassed.
   second run waits and prints who holds the lock; `.unity-host.lock.holder` on the host names the checkout, the
   method and the editor's own PID and start time. A hung editor is ended by the time limit below; to end one
   sooner, read that file and kill exactly that PID on the host. Never touch another user's processes on the
-  host (Trackmania runs there).
+  host (Trackmania runs there). A run that keeps losing the race for the lock with nobody ahead (the host's
+  script answers "taken" five times in a row without another job's holder ever being seen) stops with
+  `Kept losing the race for the editor lock` (exit 1); a race lost to a job that was seen holding the lock does
+  not count, so a queue of lanes each gets its turn.
 - **A display for the editor** (lane B566). The editor on the host has no display server (an ssh session), and
   `UnityEngine.Screen`'s monitor calls crash it there (SIGSEGV in `GetDisplayLayout`, caught when the Settings
   pages were built). Two guards: the run starts a private Xvfb on a free display number (`-displayfd`; started
@@ -1838,19 +1844,25 @@ editors are not queued behind it. The slots queue is not bypassed.
   when whole). Exit codes pass through. A remote test run also tees the editor's whole session into a
   `.scratch/unity-EditMode.XXXXXXXX.log` here (its path is printed as `Unity Editor output (remote test-box): …`).
 - **Time limit** (lane B566). `FFXU_UNITY_REMOTE_TIMEOUT` (seconds, default 3600, `0` = none) bounds one
-  remote run from its start; a cold test-box compile takes about 20 minutes. At the limit the host script ends
-  only that run's editor, by the exact PID it recorded (`TERM`, `KILL` after `FFXU_UNITY_REMOTE_KILL_GRACE`,
-  default 20 s), stops the Xvfb it started, frees the host lock and exits 124. Other processes on the host are
-  never touched. A results XML the editor finished writing before it hung still decides the verdict. The same
-  class here: a local test run's editor that wrote its results and has not exited `FFXU_UNITY_EXIT_GRACE`
-  seconds (default 120) after the file stopped growing is ended too, and found by its command line, whatever
-  its process name (2026-12-20: looked for by the name `Unity`, which the editor started through the CLI does
-  not have, a hung one held its checkout's editor lock for 12 minutes).
-- **Clear FAIL lines** (lane B566). An editor crash (`Caught fatal signal` in its log: the crash line and the
-  first stack frames, ours named), a missing or 0-byte results XML and an unfinished one (`no </test-run>`)
-  each end a test run with one `FAIL:` line that says which, locally and remotely. A value that is not a
-  whole number in `FFXU_UNITY_REMOTE_TIMEOUT` or `FFXU_UNITY_REMOTE_KILL_GRACE` is refused with exit 2 before
-  any lock, sync or ssh.
+  remote run from its start; a cold test-box compile takes 20-30 minutes (27:46 in lane B566). At the limit the
+  host script ends only that run's editor, by the exact PID it recorded (`TERM`, `KILL` after
+  `FFXU_UNITY_REMOTE_KILL_GRACE`, default 20 s), stops the Xvfb it started, frees the host lock and exits 124,
+  which `unity.sh` reports as `FAIL: the editor on test-box did not end within Ns (FFXU_UNITY_REMOTE_TIMEOUT)`.
+  Other processes on the host are never touched. Whatever else ends the host's script after it took the lock (a
+  signal, an error of its own) ends that run's processes and stops its display the same way. A results XML the
+  editor finished writing before it hung still decides the verdict. The same class here: a local test run's
+  editor that wrote its results and has not exited `FFXU_UNITY_EXIT_GRACE` seconds (default 120) after the file
+  stopped growing is ended too, and found by its command line, whatever its process name (2026-12-20: looked for
+  by the name `Unity`, which the editor started through the CLI does not have, a hung one held its checkout's
+  editor lock for 12 minutes).
+- **Clear FAIL lines** (lane B566). A missing or 0-byte results XML and an unfinished one (`no </test-run>`)
+  each end a test run with one `FAIL:` line that says which, locally and remotely, whatever the editor's exit
+  status (one that failed without crashing, as after a compile error, came home as its status alone before the
+  review of B566). An editor crash (`Caught fatal signal`) remotely ends it with `FAIL: the Unity editor crashed`,
+  quoting the crash line and the first stack frames, ours named (locally the editor's own crash output stands
+  above the line about its results). A real failing test keeps exit 3 and its own lines. A value that is not a
+  whole number in `FFXU_UNITY_REMOTE_TIMEOUT` or `FFXU_UNITY_REMOTE_KILL_GRACE`, or not `0` or `1` in
+  `FFXU_UNITY_REMOTE_DISPLAY`, is refused with exit 2 before any lock, sync or ssh.
 - **Refused on a remote host** (exit 2, before any lock, sync or ssh): `FFXU_BACKEND=il2cpp` (Mono there; IL2CPP
   here), `build win64`, `open` and `configure-splash` (no remote form). Differences that are not refusals: there
   is no quick `dotnet` check on the host (no SDK there), so `check` means the editor on the host; player builds
@@ -1870,13 +1882,17 @@ editors are not queued behind it. The slots queue is not bypassed.
   - `bash tools/tests/test_unity_remote.sh` covers quoting, the file set, the host lock, verdicts, the test
     filter, the local path without the variable, refusals, the player fetch and the HEAD export.
   - `bash tools/tests/test_unity_remote_guards.sh` (lane B566) covers the settings refusal, no local slot while
-    the run waits for the host, a lost race for the host lock, the time limit (the editor ended by its PID, an
-    editor that ignores `TERM`, a dead caller, a finished XML at the limit), the private display (default, a
-    chosen one, Xvfb failing or missing) and the crash and results-XML verdicts.
+    the run waits for the host (before its sync and after it), a lost race for the host lock, a queue of lanes,
+    a slot handed down by a caller, the time limit (the editor ended by its PID, an editor that ignores `TERM`,
+    a dead caller, a finished XML at the limit), the private display (default, a chosen one, Xvfb failing or
+    missing), the crash and results-XML verdicts, and a host script that fails after it started its display or
+    has nobody to write its notes to.
   - `bash tools/tests/test_unity_exit_status.sh` (lane B566) runs every success path, local and remote, as a
     script's last command and as `main ... || rc=$?`, and scans `tools/unity.sh` and `tools/release.sh` with
-    `tools/tests/and_tail_scan.py`: a `condition && command` list must never end a function or a branch, since
-    under `set -e` its false side fails the whole run.
+    `tools/tests/and_tail_scan.py`: a `condition && command` list must never be the last command of a function,
+    directly or through the blocks it ends (an if branch, a loop body, a case arm, a group), since under `set -e`
+    its false side then fails the whole run. The scan is itself tested on known good and bad shapes and on lists
+    planted into copies of the two scripts.
 
 ## Progress builds (`tools/release.sh`)
 
