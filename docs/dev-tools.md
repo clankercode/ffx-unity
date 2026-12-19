@@ -1806,6 +1806,11 @@ editors are not queued behind it. The slots queue is not bypassed.
   does. The folder name must be an absolute path of plain names (letters, digits, `. _ + -`), three folders or
   more, in `FFXU_XLEFT_DIR` as in `FFXU_XLEFT_BASE`: the sync mirrors the project with `--delete` into it, so an
   odd name is refused (exit 2) before any lock, sync or ssh.
+- **The trees tests read above the project** (lane B566). `native/`, `docs/` and `tools/` (those the checkout
+  has) are sent beside the project, as `native/` is beside `unity/` in a checkout, from the working tree or from
+  HEAD with the project. EditMode tests compare code with native sources and with the docs; without them one
+  failed on the host (2026-12-20, `cheats.rs not found above .../project/Assets`). The game's data is never
+  among them.
 - **One editor on the host.** One flock for the whole host, `<runs>/.unity-host.lock` (under
   `$FFXU_XLEFT_BASE` when set), whatever checkout asks. It is taken inside the editor's own ssh session, so a
   caller killed here cannot leave it held for ever: an editor already running finishes by itself (nobody on the
@@ -1830,8 +1835,8 @@ editors are not queued behind it. The slots queue is not bypassed.
   swapped in only when the executable and `FFXUnity_Data/Managed` are both there, so a cut-short fetch never
   replaces the old player and is never stamped as built), the editor log (`.scratch/unity-*.log`, fetched when the
   run fails too, judged exactly as locally) and the test results XML (into a temp folder first, copied home only
-  when whole). Exit codes pass through. A remote test run also tees the editor's session into
-  `.scratch/unity-host-*.session.log` here.
+  when whole). Exit codes pass through. A remote test run also tees the editor's whole session into a
+  `.scratch/unity-EditMode.XXXXXXXX.log` here (its path is printed as `Unity Editor output (remote test-box): …`).
 - **Time limit** (lane B566). `FFXU_UNITY_REMOTE_TIMEOUT` (seconds, default 3600, `0` = none) bounds one
   remote run from its start; a cold test-box compile takes about 20 minutes. At the limit the host script ends
   only that run's editor, by the exact PID it recorded (`TERM`, `KILL` after `FFXU_UNITY_REMOTE_KILL_GRACE`,
