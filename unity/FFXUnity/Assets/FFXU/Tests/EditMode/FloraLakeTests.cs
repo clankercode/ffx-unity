@@ -201,7 +201,7 @@ namespace FFXU.Tests.EditMode
             StringAssert.IsMatch(@"float4 LakeDepthFrag\(Varyings v\) : SV_Target\s*\{\s*Frag\(v\);", surface, "the depth pass runs the game's cuts");
             var depthPass = Regex.Match(text, "\"LightMode\"\\s*=\\s*\"DepthOnly\".*?ENDHLSL", RegexOptions.Singleline).Value;
             StringAssert.Contains("ZWrite [_ZWrite]", depthPass, "depth only where the game writes it");
-            StringAssert.Contains("multi_compile_local_fragment _ FFX_ALPHA_TEST", depthPass, "alpha-cut sheets cut their depth");
+            StringAssert.Contains("multi_compile_local _ FFX_ALPHA_TEST", depthPass, "alpha-cut sheets cut their depth");
             StringAssert.Contains("float4 colour = Frag(v);", surface, "the game's colour first, the lake on top");
             StringAssert.Contains("if (master <= .001) return colour;", surface, "off draws the game's surface exactly");
             // the lake accepts blended ground of any source factor: a premultiplied sheet (src One) is worked on straight
@@ -276,13 +276,13 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>
         /// Lane B558 (B548 review finding 3): the four flora map shaders (lake, moss, path, foliage map) replace ClassicMap
-        /// on the room's own surfaces, so they keep its forward stencil (clear bit 128 only, lane B185), declare no
-        /// per-material vector outside ClassicSurface.hlsl's UnityPerMaterial (the SRP Batcher needs one layout), and take
-        /// the game's map keywords per stage (vertex: UV1, UV morph, UV scroll, colour morph; fragment: fog, alpha test,
-        /// premultiplied, UV animation), which keeps the variant count down.
+        /// on the room's own surfaces, so they keep its forward stencil (clear bit 128 only, lane B185) and declare no
+        /// per-material vector outside ClassicSurface.hlsl's UnityPerMaterial (the SRP Batcher needs one layout). The game's
+        /// map keywords stay plain local keywords for both stages: per-stage keywords compiled as many variants and made
+        /// the Vulkan blobs about 5x bigger (lane B558 build logs).
         /// </summary>
         [Test]
-        public void FloraMapShadersKeepClassicMapStencilBatchingAndStageKeywords()
+        public void FloraMapShadersKeepClassicMapStencilAndBatching()
         {
             string look = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look");
             string classic = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "ClassicSurface.hlsl"));
@@ -294,23 +294,13 @@ namespace FFXU.Tests.EditMode
                 string text = File.ReadAllText(Path.Combine(look, surface));
                 Assert.IsFalse(Regex.IsMatch(text, @"^\s*float4\s+(_FloraLakeMat|_PathReliefScale)\s*;", RegexOptions.Multiline), surface + ": no loose per-material vector");
             }
-            var vertex = new[] { "FFX_UV1", "FFX_UV_MORPH", "FFX_UV_SCROLL", "FFX_COLOUR_MORPH" };
-            var fragment = new[] { "FFX_FOG", "FFX_ALPHA_TEST", "FFX_PREMUL", "FFX_UV_ANIM" };
             foreach (var shader in new[] { "Flora/Resources/FloraLakeMap.shader", "Flora/Resources/FloraMossMap.shader", "Flora/Resources/FloraPathMap.shader", "Foliage/Resources/FoliageMap.shader" })
             {
                 string text = File.ReadAllText(Path.Combine(look, shader));
                 var forward = Regex.Match(text, "\"LightMode\"\\s*=\\s*\"UniversalForward\".*?ENDHLSL", RegexOptions.Singleline).Value;
                 StringAssert.IsMatch(@"Stencil\s*\{\s*Ref 0\s*WriteMask 128\s*Comp Always\s*Pass Replace\s*\}", forward, shader + ": ClassicMap's stencil");
-                foreach (var k in vertex)
-                {
-                    StringAssert.Contains("multi_compile_local_vertex _ " + k, forward, shader + ": " + k + " in the vertex stage");
-                    Assert.IsFalse(Regex.IsMatch(text, "multi_compile_local(_fragment)? _ " + k + "\\b"), shader + ": " + k + " only per stage");
-                }
-                foreach (var k in fragment)
-                {
-                    StringAssert.Contains("multi_compile_local_fragment _ " + k, forward, shader + ": " + k + " in the fragment stage");
-                    Assert.IsFalse(Regex.IsMatch(text, "multi_compile_local(_vertex)? _ " + k + "\\b"), shader + ": " + k + " only per stage");
-                }
+                foreach (var k in new[] { "FFX_FOG", "FFX_ALPHA_TEST", "FFX_UV1" })
+                    StringAssert.Contains("multi_compile_local _ " + k, forward, shader + ": " + k + " a plain local keyword");
             }
         }
 
