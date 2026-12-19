@@ -17,7 +17,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         private static readonly Color Cream = UiArt.Hex("#fff3da");
 
         private string HelpFor(int chosen) =>
-            chosen >= 0 && chosen < Rows.Length ? "Confirm again to fly to " + Rows[chosen].Name + "." : "Choose a destination.";
+            chosen >= 0 && chosen < Rows.Length ? "Confirm again to fly there." : "Choose a destination.";
 
         // ================================================================== FFX glass with brass trim
 
