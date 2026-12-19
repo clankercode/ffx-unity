@@ -39,19 +39,26 @@ namespace FFXU.Runtime.Looks.Flora
             public Vector3 Euler;
             public float Scale = 1f;
             public SkinKind Skin;
-            /// <summary>Metres the texture repeats over, mapped in world space.</summary>
-            public float TexScale = 8f;
+            /// <summary>Metres the texture repeats over, mapped in world space; 0 (the default) takes the room's own: the
+            /// metres the skin's texture repeats over on the room's surfaces (lane B561), so the piece's painted strokes
+            /// are the size of the room's.</summary>
+            public float TexScale;
             /// <summary>The piece's share of the room's light (1: as the material's own surfaces take it).</summary>
             public float Tint = 1f;
-            /// <summary>The sky's light in a bright rim where the eye grazes a thin edge (0 none).</summary>
+            /// <summary>Light on thin edges: the texture's brightest colour where the eye grazes a thin edge, added before the
+            /// room's curve (0 none).</summary>
             public float Rim = 1f;
-            /// <summary>Light through the thin ice and the lit side's gloss (0 none).</summary>
+            /// <summary>Light through the thin ice and the lit side's gloss, the texture's brightest colour (0 none).</summary>
             public float Glint = 1f;
-            /// <summary>How far the thin tips pale toward the sky's colour (0 none).</summary>
+            /// <summary>How much of the texture's brightest colour the thinnest tips take, so they clip pale (0 none).</summary>
             public float Pale = 1f;
-            /// <summary>How much deeper the thick core is than the thin ice (0 none, 1 as the B548 crystals).</summary>
-            public float Core = 1f;
-            /// <summary>How much the piece takes the ice colour from the room's sky (1) rather than its lit texture (0).</summary>
+            /// <summary>How much deeper and more saturated the thick core is than the thin ice (0, the default, none: at
+            /// equal value Macalania's own ice is as saturated as its lit texel, measured by lane B561; 1 as the B548
+            /// crystals).</summary>
+            public float Core;
+            /// <summary>How much the piece is lit as the room lights its ice (1): brighter than its rock, most where it thins,
+            /// and the texture's brightest colour through its thin parts. 0 draws the room's own lit material and nothing
+            /// else (a rock piece). Either way the colour is the room's lit texel through the room's curve.</summary>
             public float Ice = 1f;
             /// <summary>Metres the piece keeps clear of the walked floor below head height; a piece closer is not drawn.</summary>
             public float Clear = 2f;
@@ -305,6 +312,8 @@ namespace FFXU.Runtime.Looks.Flora
             /// <summary>The texture's mean colour (material colour applied), its brightest colour (0 when unknown), and the
             /// room's baked light on it (the mean vertex colour; alpha 0 when unknown).</summary>
             public Color Mean, Glow, Light;
+            /// <summary>Metres of the room's surface one texture repeat covers (the median over its triangles; 0 unknown).</summary>
+            public float TexelMetres;
         }
 
         internal sealed class Skin
@@ -315,6 +324,8 @@ namespace FFXU.Runtime.Looks.Flora
             public float Luminance;
             public Color Mean, Glow, Light;
             public bool HasLight;
+            /// <summary>Metres one texture repeat covers on the room's own surfaces (0 unknown).</summary>
+            public float TexelMetres;
         }
 
         /// <summary>The chosen material per <see cref="SkinKind"/> (null where the room has none).</summary>
@@ -418,7 +429,35 @@ namespace FFXU.Runtime.Looks.Flora
             Glow = s.Glow.maxColorComponent > 0f ? s.Glow : s.Mean,
             Light = s.Light,
             HasLight = s.Light.a > .5f,
+            TexelMetres = s.TexelMetres,
         };
+
+        /// <summary>The texture scale a piece is drawn at when the room's is unknown (metres per repeat).</summary>
+        internal const float FallbackTexScale = 8f;
+
+        /// <summary>
+        /// Metres of a room's surface one repeat of its texture covers, from one triangle: the square root of its world area
+        /// over its texture area (<paramref name="worldArea2"/> twice the world area in scene units, <paramref name="metresPerUnit"/>
+        /// the scale to metres). 0 for a triangle with no texture area or no world area (a degenerate or unmapped one).
+        /// </summary>
+        internal static float TexelMetresOf(float worldArea2, Vector2 a, Vector2 b, Vector2 c, float metresPerUnit)
+        {
+            float uvArea2 = Mathf.Abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+            if (!(uvArea2 > 1e-8f) || !(worldArea2 > 0f) || float.IsInfinity(worldArea2)) return 0f;
+            return Mathf.Sqrt(worldArea2 / uvArea2) * metresPerUnit;
+        }
+
+        /// <summary>
+        /// Metres a piece's texture repeats over: its placement's <c>texscale=</c> when given, else the room's own (how
+        /// far one repeat of the skin's texture runs on the room's surfaces, held to 1-40 m against a stretched or
+        /// tiled-down material), else <see cref="FallbackTexScale"/>.
+        /// </summary>
+        internal static float TexScaleMetres(Placement p, Skin skin)
+        {
+            if (p.TexScale > 0f) return p.TexScale;
+            float t = skin.TexelMetres;
+            return t > 0f && !float.IsNaN(t) && !float.IsInfinity(t) ? Mathf.Clamp(t, 1f, 40f) : FallbackTexScale;
+        }
 
         // ---- the worker's plan: which pieces this room draws ----------------------------------------------------------
 
@@ -477,6 +516,11 @@ namespace FFXU.Runtime.Looks.Flora
                 if (skin.Kind != SceneKind.Unknown)
                     log.Append(" from mat ").Append(skin.MaterialIndex).Append(' ').Append(skin.Kind)
                         .Append(" lum ").Append(skin.Luminance.ToString("F2", CultureInfo.InvariantCulture));
+                log.Append(", tex ").Append(TexScaleMetres(p, skin).ToString("F1", CultureInfo.InvariantCulture)).Append(" m")
+                    .Append(p.TexScale > 0f ? " (set)" : skin.TexelMetres > 0f ? " (room's)" : " (fallback)");
+                // the skin's colours (the room's baked light on the material and its texture's mean), to judge the piece by
+                AppendRgb(log.Append(", light "), skin.HasLight ? skin.Light : new Color(.42f, .42f, .42f));
+                AppendRgb(log.Append(", mean "), skin.Mean);
                 log.Append(", clear ").Append(float.IsInfinity(clear) ? "inf" : clear.ToString("F1", CultureInfo.InvariantCulture)).Append(" m");
                 if (clear < p.Clear) { log.Append(" (under ").Append(p.Clear.ToString("F1", CultureInfo.InvariantCulture)).Append(" m: not drawn)"); continue; }
                 plan.Pieces.Add(new Planned { Placement = p, Mesh = mesh, Skin = skin, ClearMetres = clear });
@@ -484,6 +528,12 @@ namespace FFXU.Runtime.Looks.Flora
             if (n == 0) log.Append("none");
             plan.Log = log.ToString();
             return plan;
+        }
+
+        private static void AppendRgb(StringBuilder sb, Color c)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            sb.Append(c.r.ToString("F2", ci)).Append(',').Append(c.g.ToString("F2", ci)).Append(',').Append(c.b.ToString("F2", ci));
         }
 
         private static readonly Dictionary<string, HeroMesh> Parsed = new Dictionary<string, HeroMesh>(StringComparer.OrdinalIgnoreCase);
@@ -592,7 +642,7 @@ namespace FFXU.Runtime.Looks.Flora
                 b.SetVector(SkinGlowId, piece.Skin.Glow);
                 // the room's light on the material's own surfaces; a mid light when the room bakes none into it
                 b.SetVector(SkinLightId, piece.Skin.HasLight ? piece.Skin.Light : new Color(.42f, .42f, .42f, 1f));
-                b.SetFloat(TexScaleId, piece.Placement.TexScale * UnitsPerMetre);
+                b.SetFloat(TexScaleId, TexScaleMetres(piece.Placement, piece.Skin) * UnitsPerMetre);
                 b.SetFloat(TintId, piece.Placement.Tint);
                 b.SetFloat(RimId, piece.Placement.Rim);
                 b.SetFloat(GlintId, piece.Placement.Glint);

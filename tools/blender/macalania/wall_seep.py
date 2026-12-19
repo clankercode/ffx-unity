@@ -1,12 +1,12 @@
 """FFXU lane B550: maca03's frozen seep down the right-hand wall of the gorge (Blender 5, headless).
 
-    blender -b --factory-startup -P tools/blender/macalania/wall_seep.py -- --out DIR [--seed N] [--ledges N]
+    blender -b --factory-startup -P tools/blender/macalania/wall_seep.py -- --out DIR [--seed N(3)] [--ledges N(3)]
         [--name NAME] [--preview PNG --eye " x,y,z" --target " x,y,z" --fov DEG]
 
 (a leading space keeps a negative coordinate list from being read as a flag)
 
 Writes DIR/maca03-wall-seep.txt (FloraHeroes' text mesh). The piece's origin is ORIGIN in maca03's scene units, so its
-placement line is `maca03 wall-seep maca03-wall-seep <ORIGIN> 0 0 0 1 wall texscale=6 clear=0.5` (its foot comes within
+placement line is `maca03 wall-seep maca03-wall-seep <ORIGIN> 0 0 0 1 wall clear=0.5` (its foot comes within
 a metre of the walked floor's edge, on the slope the walk mesh never reaches). It wears the wall skin, the room's own
 blue rock material: the ice skin there is the lake floor's, lit by the floor's light, and on this wall it read teal.
 
@@ -15,8 +15,8 @@ slab from the save sphere to the frame's edge. Melt from the snow on its top cam
 on the way down: a glaze a few centimetres thick, fluted where the water ran in channels, spreading as it falls,
 stepping out in low frozen ledges where the flow paused (each hung with short candles), and ending above the wall's
 foot in rounded tongues, lower where a channel carried more water. Over the rim it shows only as a thin rounded lip;
-two thin runners came down beside it. The default `--ledges 0` builds the plain fluted sheet the room ships;
-`--ledges 3` adds the three ledges (the gallery's option A).
+two thin runners came down beside it. The default `--ledges 3` builds the three ledges the room ships (the owner's
+pick from the B550 gallery, option A, lane B561); `--ledges 0` builds the plain fluted sheet (option B).
 
 The camera sees this wall at a grazing angle (about 20 degrees off its face), so relief out of the wall shows nearly
 four times larger than width along it: the piece is built for that view, its shapes are ribs and ledges that read in
@@ -517,7 +517,7 @@ def preview(me, path, eye, target, fov):
 
 
 def main():
-    a = H.args({"out": "", "seed": 3, "ledges": 0, "name": NAME, "preview": "", "eye": "36.7,53.1,-633.3",
+    a = H.args({"out": "", "seed": 3, "ledges": 3, "name": NAME, "preview": "", "eye": "36.7,53.1,-633.3",
                 "target": "25.5,41.8,-534.5", "fov": 31.7})
     if not a["out"]:
         raise SystemExit("--out DIR is required")
