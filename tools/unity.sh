@@ -1473,6 +1473,9 @@ main() {
             # nine minutes, every lane queued behind it). Once the results file stops growing, give the editor
             # FFXU_UNITY_EXIT_GRACE seconds (default 120) to exit, then end it. Only the editor whose command line names
             # this run's results file. A remote run has its own: the host's script ends the run at its time limit.
+            # The editor is found by that command line among all processes, whatever its name (lane B566: looked for by
+            # the name Unity, which the editor started through the CLI does not have, the watchdog saw none and left;
+            # 2026-12-20 a hung one held its checkout's editor lock for 12 minutes until it was ended by hand).
             watchdog=""
             if [[ -z $remote_host ]]; then
                 (
@@ -1482,9 +1485,13 @@ main() {
                     trap 'kill "${sleeper:-}" 2>/dev/null || true; exit 0' TERM
                     pause() { sleep 10 & sleeper=$!; wait "$sleeper" 2>/dev/null || true; sleeper=""; }
                     ours() {
-                        local pid
-                        for pid in $(pgrep -x Unity || true); do
-                            if { tr '\0' '\n' 2>/dev/null < "/proc/$pid/cmdline" || true; } | grep -qxF -- "$results"; then
+                        local dir pid
+                        for dir in /proc/[0-9]*; do
+                            pid=${dir#/proc/}
+                            # Not this watchdog, nor its parent, nor the helpers it starts for this very look.
+                            [[ $pid != "$BASHPID" && $pid != "$PPID" ]] || continue
+                            case $(cat "$dir/comm" 2>/dev/null || true) in grep|tr|sleep) continue ;; esac
+                            if { tr '\0' '\n' 2>/dev/null < "$dir/cmdline" || true; } | grep -qxF -- "$results"; then
                                 printf '%s ' "$pid"
                             fi
                         done

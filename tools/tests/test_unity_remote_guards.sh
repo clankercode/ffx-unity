@@ -154,6 +154,16 @@ grep -qF 'did not end within 3s' "$tmp/t5.out" || fail 'the hung editor was not 
 grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/t5.out")" || fail 'the complete results were not judged'
 ok 'time limit: an editor that hung after it wrote complete, passing results is a pass (judged by the file)'
 
+# The same class here. A local editor that wrote its results and did not exit held this checkout's editor lock for
+# good on 2026-12-20 (12 minutes, ended by hand): its watchdog looked for a process named Unity, and the editor
+# started through the CLI is not named so. It is found by its command line now, whatever its name.
+start "$tmp/t6.out" 'export FAKE_UNITY_HANG=1 FFXU_UNITY_EXIT_GRACE=0; main test EditMode QuitCodes' local; t6=$caller_pid
+wait_for 25 grep -qF 'has not exited after 0s; ending it' "$tmp/t6.out" || fail 'a local editor that hung after its results was not ended'
+end_recorded   # the fake editor's helper, started before the editor was ended
+finish "$t6"; (( rc == 0 )) || fail "a local editor that hung after writing its results came home as $rc"
+grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/t6.out")" || fail 'the complete results were not judged (local)'
+ok 'local hang: an editor that wrote its results and did not exit is ended by its command line (judged by the file)'
+
 # --- 4. The private display ---------------------------------------------------------------------------------------
 : > "$SIM_XVFB"; : > "$SIM_DISPLAY"
 run "$tmp/d1.out" 'main test EditMode QuitCodes'; (( rc == 0 )) || fail "a run with a private display returned $rc"

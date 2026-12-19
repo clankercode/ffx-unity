@@ -1836,7 +1836,11 @@ editors are not queued behind it. The slots queue is not bypassed.
   remote run from its start; a cold test-box compile takes about 20 minutes. At the limit the host script ends
   only that run's editor, by the exact PID it recorded (`TERM`, `KILL` after `FFXU_UNITY_REMOTE_KILL_GRACE`,
   default 20 s), stops the Xvfb it started, frees the host lock and exits 124. Other processes on the host are
-  never touched. A results XML the editor finished writing before it hung still decides the verdict.
+  never touched. A results XML the editor finished writing before it hung still decides the verdict. The same
+  class here: a local test run's editor that wrote its results and has not exited `FFXU_UNITY_EXIT_GRACE`
+  seconds (default 120) after the file stopped growing is ended too, and found by its command line, whatever
+  its process name (2026-12-20: looked for by the name `Unity`, which the editor started through the CLI does
+  not have, a hung one held its checkout's editor lock for 12 minutes).
 - **Clear FAIL lines** (lane B566). An editor crash (`Caught fatal signal` in its log: the crash line and the
   first stack frames, ours named), a missing or 0-byte results XML and an unfinished one (`no </test-run>`)
   each end a test run with one `FAIL:` line that says which, locally and remotely. A value that is not a
