@@ -3493,8 +3493,8 @@ the hood may still crease now and then; that is a known follow-up and happens wi
 Build: the first build with B555. In the Sanubia desert (any bika room), change rooms so an autosave fires: the corner
 indicator is a small green chibi cactuar running with right-angled arms and legs, not the chocobo. It fades in with no
 hitch on the room change and fades out after about 3 s. Leave the desert: the next autosave shows the chocobo again.
-Check both looks (F7). The art is the Sprint design (shipped when no pick came by 17:10); the cactuar gallery still
-takes a pick, and swapping to Mochi or Dash is one line.
+Check both looks (F7). B555 shipped the Sprint design; you picked Sprint and asked for it cuter, so B560 (check 509)
+replaced it with the Button look.
 
 ### 500. B553 auto-run-after-battle: Auto-run Until goes on after a won battle
 Build: the first build with B553. F4 on in a field with random battles, open the Auto-run Until window and press
@@ -3544,6 +3544,28 @@ should look as in check 504 (deep ice with cracks, low wind, snow sparkle). Far 
 differently; nothing else should change. Kilika's moss and the path rooms should look as before, and Classic should
 look as before everywhere. Say if anything on the lake, moss or paths looks different. If you are in a battle on
 lake ice or moss ground, say whether the target outline shows through the ground (not checked live yet).
+
+### 507. B559 lake-polish: the subtle lake is the default, no ridges along the road, snowier snow
+Build: the first build with B559. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size, with no
+command-line flag: the lake shows the "New, subtle" look you picked. Walk the road across the ice in maca00 and maca02:
+the parallel ridges or ripples along the path should be gone. The snow should read as soft, bright powder with broad
+drifts, a cool blue in the hollows and a small, rare sparkle, not grey noise or wet ice. Classic should look as before.
+Record page: http://x-boss:10435/ffxu/lake-polish/index.html. Say if any lake room looks worse than before.
+
+### 508. B561 hero-meshes-match: the Macalania ice pieces match the room's colour and texture
+Build: the first build with B561. In Remastered at your usual size: in maca03 the frozen seep is now your option A,
+three frozen ledges with candles; in maca05 the icicle fringe from round 2. Both should take the room's own colour,
+painted texture and texel size, so they read as part of the wall and ice, not as a separate, more saturated blue.
+Classic should look as before. Record page: http://x-boss:10435/ffxu/hero-meshes-match/. Say if either piece still
+looks out of place, too teal or too grey.
+
+### 509. B560 cactuar-cute: a cuter autosave cactuar (Button)
+Build: the first build with B560. In the Sanubia desert (any bika room), change rooms so an autosave fires: the corner
+cactuar is now the Button look, a round body with big low eyes (teal lens, two glints), blush, a small "o" mouth,
+three yellow quills and chunky right-angled limbs, running towards you. It fades in and out as before (about 3 s) with
+no hitch. Compare page with all four takes (Sprint, Button, Plush, Haniwa), clips and a live in-game clip:
+http://x-boss:10435/ffxu/cactuar-cute/index.html. I picked Button (cutest at the real 64x51 px size; Plush washed
+out on sand, Haniwa read stern, Sprint's eyes vanished). Say if you want another; it is a one-line switch.
 
 ## Done
 
