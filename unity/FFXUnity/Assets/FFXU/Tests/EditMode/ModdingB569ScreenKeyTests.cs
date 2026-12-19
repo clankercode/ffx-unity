@@ -13,6 +13,15 @@ namespace FFXU.Tests
 {
     public sealed partial class ModdingTests
     {
+        // In EditMode the parameterless InputSystem.Update() is an editor update, which does not fill a button's
+        // wasPressedThisFrame; a manual update, as a player loop runs, does (the Input System's own test fixture
+        // removes the editor update type for the same reason).
+        private static void StepInput()
+        {
+            try { InputSystem.Update(InputUpdateType.Manual); }
+            catch (InvalidOperationException) { InputSystem.Update(InputUpdateType.Dynamic); }
+        }
+
         // T and G are the Sphere Grid's now (FfxuKeys.ScreenKeys): the bind is refused, the mod goes on to a later
         // choice, its panel names the key it got, and that key pauses and resumes.
         [Test]
@@ -81,14 +90,14 @@ namespace FFXU.Tests
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 keyboard = InputSystem.AddDevice<Keyboard>("B569StatsKeyKb");
                 keyboard.MakeCurrent();
-                InputSystem.Update(); // an idle frame first: the new keyboard is current with nothing pressed
+                StepInput(); // an idle frame first: the new keyboard is current with nothing pressed
                 // A button notes its presses only from its first wasPressedThisFrame read (the grid reads T every
                 // frame it is open), so the test reads it once before it presses.
                 Assert.That(keyboard.tKey.wasPressedThisFrame, Is.False, "T is up before the test presses it");
                 bool Press()
                 {
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
-                    InputSystem.Update();
+                    StepInput();
                     Assert.That(Keyboard.current, Is.SameAs(keyboard), "the test's keyboard is the current one");
                     Assert.That(keyboard.tKey.isPressed, Is.True, "T is down");
                     return keyboard.tKey.wasPressedThisFrame;
@@ -96,7 +105,7 @@ namespace FFXU.Tests
                 void LetGo()
                 {
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                    InputSystem.Update();
+                    StepInput();
                 }
                 Assert.That(Press(), Is.True, "T is down this frame");
                 Assert.That(view.ReadLetterKeysForTest(), Is.True, "T is the grid's: it opens the stats panel");
