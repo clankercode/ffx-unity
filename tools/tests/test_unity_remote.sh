@@ -60,6 +60,8 @@ sort > "$tmp/expected.list" <<'EOF'
 EOF
 diff "$tmp/host.list" "$tmp/expected.list" || fail 'the host copy is not the expected file set'
 [[ $(cat "$rdir/project/Library/warm.txt") == warm ]] || fail 'the warm Library did not stay'
+[[ $(cat "$rdir/native/src/a.rs") == 'pub fn a() {}' && $(cat "$rdir/docs/dev-tools.md") == '# dev tools' ]] \
+    || fail 'the trees tests read above the project were not sent beside it (lane B566)'
 for f in "$rdir/other/keep.txt" "$rdir/player/keep.txt" "$base/elsewhere/keep.txt"; do
     [[ $(cat "$f") == keep ]] || fail "touched outside the run folder: $f"
 done
@@ -250,13 +252,14 @@ mapfile -d '' argv < "$SIM_ARGV"
 ok 'build linux64: half player = exit 1, old player kept, nothing stamped; good = player home, state written once'
 
 # --- 11. FFXU_UNITY_SOURCE=head: committed files and the working-tree plug-in go; the export is removed even on failure
-echo 'class U {}' > "$p/Assets/u.cs"
+echo 'class U {}' > "$p/Assets/u.cs"; echo 'pub fn changed() {}' > "$co/native/src/a.rs"
 run_caller "$tmp/h1.out" 'export FFXU_UNITY_SOURCE=head FAKE_UNITY_EXIT=1; main check'
 (( rc == 1 )) || fail "a failing HEAD run returned $rc: $(tail -c 300 "$tmp/h1.out")"
 export_left() { ls -d "$co"/.scratch/unity-head.* 2>/dev/null | grep . || [[ -e $co/.scratch/.remote-head-dir ]]; }
 export_left && fail 'a failed run left its HEAD export behind'
 [[ $(cat "$rdir/project/Assets/a.cs") == 'class A {}' && ! -e $rdir/project/Assets/u.cs && -f $rdir/project/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so ]] \
     || fail 'the HEAD export is not HEAD plus the working-tree plug-in'
+[[ $(cat "$rdir/native/src/a.rs") == 'pub fn a() {}' ]] || fail 'a tree tests read above the project did not come from HEAD'
 run_caller "$tmp/h2.out" 'export FFXU_UNITY_SOURCE=head; main check'
 (( rc == 0 )) && ! export_left || fail "a good HEAD run: rc=$rc, export left: $(export_left)"
 ok 'HEAD source: committed files + working-tree plug-in on the host; the export is gone after a failed and a good run'

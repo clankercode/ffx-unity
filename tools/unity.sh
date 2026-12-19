@@ -191,14 +191,23 @@ remote_lock_file() {
     remote_path_ok "$lock" || { remote_path_refuse "$lock"; return 2; }
     printf '%s\n' "$lock"
 }
+# What EditMode tests read above the project, as in a checkout (lane B566): native and docs sources and the tools.
+# Sent beside the project on the host, so a test that compares code with its sources or with the docs runs there as
+# it does here (2026-12-20, without them: "native/ffx-unity-core/src/cheats.rs not found above .../project/Assets").
+# Only the ones the checkout has are sent.
+remote_source_trees=(native docs tools)
+remote_source_excludes=('--exclude' '/target/' '--exclude' '__pycache__/')
 remote_rsync_src() {
     # The folder whose contents are the project: the working tree, or (FFXU_UNITY_SOURCE=head) the committed
     # project at HEAD, with the working tree's native plug-ins (they are not in git), as sync_mirror does.
-    local head=""
+    local head="" trees=()
     remote_cleanup_head   # a run that died since the last one may have left its export behind
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
         head=$(mktemp -d "$scratch/unity-head.XXXXXXXX")
-        git -C "$root" archive HEAD unity/FFXUnity | tar -x -C "$head"
+        for tree in "${remote_source_trees[@]}"; do
+            if [[ -n $(git -C "$root" ls-tree --name-only HEAD -- "$tree") ]]; then trees+=("$tree"); fi
+        done
+        git -C "$root" archive HEAD unity/FFXUnity "${trees[@]}" | tar -x -C "$head"
         mkdir -p -- "$head/unity/FFXUnity/Assets/FFXU/Plugins"   # HEAD may hold nothing beside the plug-in
         rsync -a --ignore-existing "$project/Assets/FFXU/Plugins/" "$head/unity/FFXUnity/Assets/FFXU/Plugins/"
         printf '%s\n' "$head" > "$scratch/.remote-head-dir"
@@ -216,12 +225,19 @@ remote_cleanup_head() {
     rm -f -- "$scratch/.remote-head-dir"
 }
 remote_sync() {
-    local host=$1 dir=$2 src head=""
+    local host=$1 dir=$2 src head="" base tree
     [[ -n $dir ]] || { remote_path_refuse "${dir:-empty}"; exit 2; }
     src=$(remote_rsync_src)
     [[ $src != "$project" ]] && head=$(cat "$scratch/.remote-head-dir")
     remote_ssh "$host" "mkdir -p -- $(remote_quote "$dir/project" "$dir/player" "$dir/scratch")" </dev/null || return
-    remote_rsync -a --delete "${mirror_excludes[@]}" "$src/" "$host:$dir/project/"
+    remote_rsync -a --delete "${mirror_excludes[@]}" "$src/" "$host:$dir/project/" || return
+    # The trees tests read above the project, beside it there as in a checkout: the working tree's, or HEAD's
+    # with the project from HEAD.
+    base=${head:-$root}
+    for tree in "${remote_source_trees[@]}"; do
+        [[ -d $base/$tree ]] || continue
+        remote_rsync -a --delete "${remote_source_excludes[@]}" "$base/$tree/" "$host:$dir/$tree" || return
+    done
     [[ -n $head ]] && rm -rf -- "$head" && rm -f -- "$scratch/.remote-head-dir"
     printf 'Remote project synced to %s:%s/project (Library kept warm there)\n' "$host" "$dir" >&2
 }

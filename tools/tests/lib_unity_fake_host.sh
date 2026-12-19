@@ -194,6 +194,9 @@ STUBS
 printf '. "%s/unity.sh"\n. "%s/stubs.sh"\n' "$ut" "$tmp" > "$tmp/env.sh"
 # The checkout: a small project with a file of every kind the sync treats differently. The plug-in is not in git.
 echo 'class A {}' > "$p/Assets/a.cs"
+# What tests read above the project (lane B566): a native source and a doc page, tracked in the checkout.
+mkdir -p "$co/native/src" "$co/docs"
+echo 'pub fn a() {}' > "$co/native/src/a.rs"; echo '# dev tools' > "$co/docs/dev-tools.md"
 echo png > "$p/Assets/Sub/b.png"
 echo so > "$p/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so"
 echo '{}' > "$p/Packages/manifest.json"
@@ -201,7 +204,8 @@ echo '6000.3.29f1' > "$p/ProjectSettings/ProjectVersion.txt"
 echo 'PlayerSettings' > "$p/ProjectSettings/ProjectSettings.asset"
 for f in Library/Cache Temp/t Logs/l UserSettings/u obj/o x.csproj sub/y.csproj z.sln z.slnx; do echo x > "$p/$f"; done
 git -C "$co" init -q
-git -C "$co" add unity/FFXUnity/Assets/a.cs unity/FFXUnity/Assets/Sub/b.png unity/FFXUnity/Packages unity/FFXUnity/ProjectSettings
+git -C "$co" add unity/FFXUnity/Assets/a.cs unity/FFXUnity/Assets/Sub/b.png unity/FFXUnity/Packages unity/FFXUnity/ProjectSettings \
+    native docs
 git -C "$co" -c user.name=t -c user.email=t@example commit -qm init
 # The host: a run folder with a warm Library and a stale file, and things outside it that must never be touched.
 other=$base/ffxu-runs/other
