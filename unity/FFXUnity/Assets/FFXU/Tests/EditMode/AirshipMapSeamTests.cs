@@ -16,6 +16,63 @@ namespace FFXU.Tests
 {
     public sealed class AirshipMapSeamTests
     {
+        // ---- seam 4: which screen the airship's list gets (Settings › Interface › "Airship map") ----
+
+        [Test]
+        public void TheAirshipMapArgumentNamesTheGamesListOrALook()
+        {
+            Assert.That(AirshipMapChoice.Parse("game"), Is.EqualTo(AirshipMapChoiceKind.Game));
+            Assert.That(AirshipMapChoice.Parse(" OFF "), Is.EqualTo(AirshipMapChoiceKind.Game));
+            Assert.That(AirshipMapChoice.Parse("Glass"), Is.EqualTo(AirshipMapChoiceKind.Glass));
+            Assert.That(AirshipMapChoice.Parse("minimal"), Is.EqualTo(AirshipMapChoiceKind.Minimal));
+            Assert.That(AirshipMapChoice.Parse("readout"), Is.EqualTo(AirshipMapChoiceKind.Minimal), "the take's old name");
+            Assert.That(AirshipMapChoice.Parse("console"), Is.Null, "a dropped take is not a look");
+            Assert.That(AirshipMapChoice.Parse(null), Is.Null);
+            Assert.That(AirshipMapChoice.Clamp(7), Is.EqualTo(AirshipMapChoiceKind.Glass), "an unknown saved value: the default");
+            Assert.That(AirshipMapChoice.Clamp(-1), Is.EqualTo(AirshipMapChoiceKind.Glass));
+            Assert.That(AirshipMapChoice.Labels.Length, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void TheBoardHostIsMadeForPlayersAndForSelfTestsOnlyWhenAsked()
+        {
+            // a player's run: always (the setting decides at each open)
+            Assert.That(AirshipMapChoice.HostInstalls(null, boardFlag: false, selfEnding: false), Is.True);
+            // a self-test, bench or shot keeps the game's list as before, unless it asks for the board
+            Assert.That(AirshipMapChoice.HostInstalls(null, boardFlag: false, selfEnding: true), Is.False);
+            Assert.That(AirshipMapChoice.HostInstalls(null, boardFlag: true, selfEnding: true), Is.True);
+            Assert.That(AirshipMapChoice.HostInstalls("glass", boardFlag: false, selfEnding: true), Is.True);
+            // --airship-map=game: no host at all, for anyone
+            Assert.That(AirshipMapChoice.HostInstalls("game", boardFlag: true, selfEnding: false), Is.False);
+        }
+
+        [Test]
+        public void TheBoardTakesTheListOnlyWhenTheLookIsNotTheGamesAndADesignScreenIsThere()
+        {
+            int glass = (int)AirshipMapChoiceKind.Glass, game = (int)AirshipMapChoiceKind.Game;
+            Assert.That(AirshipMapChoice.BoardWanted(null, false, glass, designScreen: true), Is.True);
+            Assert.That(AirshipMapChoice.BoardWanted(null, false, game, designScreen: true), Is.False, "the player picked the game's list");
+            Assert.That(AirshipMapChoice.BoardWanted(null, false, glass, designScreen: false), Is.False,
+                "no design screen: a player never meets the core's preview view");
+            // the flag and the argument win over the setting
+            Assert.That(AirshipMapChoice.BoardWanted(null, true, game, designScreen: false), Is.True);
+            Assert.That(AirshipMapChoice.BoardWanted("minimal", false, game, designScreen: false), Is.True);
+            Assert.That(AirshipMapChoice.BoardWanted("game", true, glass, designScreen: true), Is.False);
+            Assert.That(AirshipMapChoice.Effective("minimal", glass), Is.EqualTo(AirshipMapChoiceKind.Minimal));
+            Assert.That(AirshipMapChoice.Effective(null, (int)AirshipMapChoiceKind.Minimal), Is.EqualTo(AirshipMapChoiceKind.Minimal));
+        }
+
+        [Test]
+        public void AnOldSettingsFileGetsTheGlassBoardAndAnUnknownValueIsClamped()
+        {
+            Assert.That(new UserSettings().AirshipMapScreen, Is.EqualTo((int)AirshipMapChoiceKind.Glass));
+            var s = new UserSettings { AirshipMapScreen = 9 };
+            var run = s.WithOverrides(_ => null!, _ => false);
+            Assert.That(run.AirshipMapScreen, Is.EqualTo((int)AirshipMapChoiceKind.Glass));
+            var typed = new UserSettings().WithOverrides(n => n == "airship-map" ? "game" : null!, _ => false);
+            Assert.That(typed.AirshipMapScreen, Is.EqualTo((int)AirshipMapChoiceKind.Game));
+        }
+
         // ---- the 2D overlay (MapLayers) ----
 
         /// <summary>Tick's gate for one layer of an overlay room, as the owners' holds stand.</summary>
