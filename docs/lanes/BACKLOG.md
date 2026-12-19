@@ -5,8 +5,8 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   The byte counter is Boehm's process-wide total and the gate was the shared `Recorder.Get("GC.Alloc")`, whose
   thread filter reports another thread's allocation as this thread's under a full run. The judge then answered
   that process-wide delta (56-133 KB, and 56000 B in batch 228). `LeastBytes` now also reads a private per-thread
-  `GC.Alloc` recorder: a window it did not see is another thread's. A planted byte still fails. Proof in the
-  lane's REPORT.md.
+  `GC.Alloc` recorder: a window it did not see is another thread's. A planted byte still fails. Proof: REVIEW.md in
+  `../ffxu-ticket-log`, under `alloc-window-flakes/.scratch/alloc-window-flakes/`.
 - (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
   "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
   the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
@@ -16,8 +16,14 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
 - (d) `EffectAllocTests.EffectBlendBeginAndStartsDoNotAllocateForBattleScaleCaptures`: first seen in release 258
-  (2026-12-19), failed in the full run beside (a), passed alone. The same window as (a); fixed with it by B562
-  (`.scratch/release-258/flakes.txt`).
+  (2026-12-19), failed in the full run beside (a), passed alone (`.scratch/release-258/flakes.txt`). Not the same
+  window as (a): the test's own lambda built its `EffectBlend` before it read the counter, and under four allocating
+  threads `LeastBytes` answered those bytes 40/40. The B562 review moved that work into
+  `LeastBytes(setup, measure)`'s first argument (4 `EffectAllocTests`, 3 `ModHudFloatWordTests` windows). Two
+  more of that class had an assert inside the window, after the counter read: a passing `Assert.That` allocates
+  432 B, and under the same load `FrameDecodeDoesNotAllocateWireIndicesOrFlagsForBattleDraw` failed 18/20 and
+  `FallingWaterShapesLoopTurnoverAndReentryDoNotAllocate` 20/20; both assert after the window now. The source scan
+  fails both shapes. All six `EffectAllocTests` windows: 0/40 under load after.
 
 
 
