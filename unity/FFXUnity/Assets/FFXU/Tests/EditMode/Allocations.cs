@@ -418,23 +418,41 @@ namespace FFXU.Tests
                 if (_kind < 0) return default;
                 if (_kind > 0)
                 {
-                    ProfilerRecorder known = Make(_kind);
-                    if (SeesPlanted(ref known)) return known;
-                    if (known.Valid) known.Dispose();
+                    if (TryKind(_kind, out ProfilerRecorder known)) return known;
                     _kind = 0; // that construction stopped seeing allocations; try the others again
                 }
                 for (int kind = KindName; kind <= KindMarker; kind++)
                 {
-                    ProfilerRecorder rec = Make(kind);
-                    if (SeesPlanted(ref rec))
+                    if (TryKind(kind, out ProfilerRecorder rec))
                     {
                         _kind = kind;
                         return rec;
                     }
-                    if (rec.Valid) rec.Dispose();
                 }
                 _kind = -1;
                 return default;
+            }
+
+            /// <summary>
+            /// One construction, or nothing. A constructor the editor rejects is the same as a recorder
+            /// that stays at 0: not a measurement, so the next construction is tried. Answering 0 from a
+            /// throw would hide a real allocation.
+            /// </summary>
+            static bool TryKind(int kind, out ProfilerRecorder rec)
+            {
+                rec = default;
+                try
+                {
+                    rec = Make(kind);
+                    if (SeesPlanted(ref rec)) return true;
+                }
+                catch (Exception)
+                {
+                    // rejected construction: fall through and dispose whatever came back
+                }
+                if (rec.Valid) rec.Dispose();
+                rec = default;
+                return false;
             }
 
             static ProfilerRecorder Make(int kind)
