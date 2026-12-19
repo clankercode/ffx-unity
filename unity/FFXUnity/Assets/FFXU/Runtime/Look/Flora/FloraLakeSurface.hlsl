@@ -18,7 +18,8 @@ float4 _FloraLakeParams;
 float4 _FloraLakeMat;
 // x: 1 draws the masks instead of the look (--flora-lake=masks: red ice, green snow, blue deep cracks); y: 1 when the
 // room's walk-mesh floor field is uploaded (_FloraWalkField, shared with the moss); z: 1 draws the place view
-// (--flora-lake=place: each deep-ice texel by its height above the floor, distance from it and tilt); w unused
+// (--flora-lake=place: each deep-ice texel by its height above the floor, distance from it and tilt); w: 1 turns the
+// lane B558 cost cuts off (--lake-cuts=off: the far long veil and the fine warp octaves drawn everywhere)
 float4 _FloraLakeView;
 // the room's walk-mesh floor field (FloraMoss uploads it): r distance to the floor, g the nearest floor's height
 TEXTURE2D(_FloraWalkField); SAMPLER(sampler_FloraWalkField);
@@ -151,13 +152,22 @@ LakeEdgeHit LakeEdge(float2 q, float keep)
 
 // Cracks wander, bend, kink and are jagged at hand scale, never grid-straight or smoothly curved: four octaves of
 // value-noise warp (about 9 m wander, 3 m bends, 1 m kinks, 18 cm jags). The kinks stay small beside the bends so a
-// crack seen close reads as a wandering line, not a zigzag.
-float2 LakeWarp(float2 w)
+// crack seen close reads as a wandering line, not a zigzag. Lane B558: the two fine octaves fade out where a pixel
+// (`px`, world units on the ground) is too big to show them (jags by .6, kinks by 4), and are skipped beyond.
+float2 LakeWarp(float2 w, float px)
 {
+    px *= 1 - _FloraLakeView.w; // --lake-cuts=off: every octave at every distance
     w += (LakeNoise2(w * .011) - .5) * 40;
     w += (LakeNoise2(w * .032 + 1.7) - .5) * 15;
-    w += (LakeNoise2(w * .09 + 7.1) - .5) * 2.0;
-    w += (LakeNoise2(w * .55 + 3.3) - .5) * .5;
+    float kinkK = 1 - smoothstep(2, 4, px);
+    UNITY_BRANCH
+    if (kinkK > 0)
+    {
+        w += (LakeNoise2(w * .09 + 7.1) - .5) * 2.0 * kinkK;
+        float jagK = 1 - smoothstep(.25, .6, px);
+        UNITY_BRANCH
+        if (jagK > 0) w += (LakeNoise2(w * .55 + 3.3) - .5) * .5 * jagK;
+    }
     return w;
 }
 
@@ -285,7 +295,7 @@ float4 LakeFrag(Varyings v) : SV_Target
     {
         float3 rd = refract(-V, up, 1 / 1.31);
         float down = max(-rd.y, .18);
-        float2 wq = LakeWarp(xz);
+        float2 wq = LakeWarp(xz, px);
         float farF = 1 - smoothstep(350, 1000, depth);   // far cracks thin to a faint trace
         float near = 1 - smoothstep(200, 480, depth);
 
@@ -320,9 +330,14 @@ float4 LakeFrag(Varyings v) : SV_Target
         crack += onLong * ((1 - smoothstep(lineL * .35, lineL, dLong)) * saturate(.15 / lineL * 1.6) * .8 + exp(-dLong / (3 + px * 1.2)) * .24)
             * varyL * (.45 + .55 * farF);
         // the long plane's veil, seen down through the ice (refraction: the ray meets it below and beside the line)
-        LakeEdgeHit lngR = lng;
-        lngR.n = mul(lng.n, turn); // back to world axes (the turn's transpose)
-        curtain = max(curtain, onLong * LakeCurtain(lngR, rd, down, LAKE_LONG, 22, 8) * varyL * (1 - smoothstep(260, 700, depth)));
+        // (lane B558: its fade reaches 0 at depth 700, so farther pixels skip it: the picture is the same)
+        UNITY_BRANCH
+        if ((depth < 700 && onLong > 0) || _FloraLakeView.w > .5)
+        {
+            LakeEdgeHit lngR = lng;
+            lngR.n = mul(lng.n, turn); // back to world axes (the turn's transpose)
+            curtain = max(curtain, onLong * LakeCurtain(lngR, rd, down, LAKE_LONG, 22, 8) * varyL * (1 - smoothstep(260, 700, depth)));
+        }
 
         // the smaller plates: hairline cracks with a shallow plane, each plate a touch lighter or darker; and frost
         // feathering: fine slanted fronds growing off both lips of a big crack (a herringbone), short and thin
