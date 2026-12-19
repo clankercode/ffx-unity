@@ -52,10 +52,12 @@ namespace FFXU.Runtime.Looks.Flora
             public float Glint = 1f;
             /// <summary>How much of the texture's brightest colour the thinnest tips take, so they clip pale (0 none).</summary>
             public float Pale = 1f;
-            /// <summary>How much deeper the thick core is than the thin ice (0 none, 1 as the B548 crystals).</summary>
-            public float Core = 1f;
-            /// <summary>How much the piece is lit as the room lights its ice (1): brighter than its rock, a deeper core and
-            /// the texture's brightest colour through its thin parts. 0 draws the room's own lit material and nothing
+            /// <summary>How much deeper and more saturated the thick core is than the thin ice (0, the default, none: at
+            /// equal value Macalania's own ice is as saturated as its lit texel, measured by lane B561; 1 as the B548
+            /// crystals).</summary>
+            public float Core;
+            /// <summary>How much the piece is lit as the room lights its ice (1): brighter than its rock, most where it thins,
+            /// and the texture's brightest colour through its thin parts. 0 draws the room's own lit material and nothing
             /// else (a rock piece). Either way the colour is the room's lit texel through the room's curve.</summary>
             public float Ice = 1f;
             /// <summary>Metres the piece keeps clear of the walked floor below head height; a piece closer is not drawn.</summary>

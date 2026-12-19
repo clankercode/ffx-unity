@@ -48,7 +48,8 @@ namespace FFXU.Tests.EditMode
             Assert.That(p.Line, Is.EqualTo(3));
             // the look keys a line leaves out keep the shader's own defaults
             var bare = FloraHeroes.ParsePlacements("maca05 a b 0 0 0 0 0 0 1 ice\n", errors)[0];
-            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Core, bare.Ice, bare.Tint }, Is.All.EqualTo(1f));
+            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Ice, bare.Tint }, Is.All.EqualTo(1f));
+            Assert.That(bare.Core, Is.EqualTo(0f), "no deeper core unless a line asks (lane B561: the room's ice has none)");
             Assert.That(bare.TexScale, Is.EqualTo(0f), "no texscale: the room's own texture scale (lane B561)");
             // the matrix scales by metres: a mesh metre is 10 scene units, times the placement's own scale
             var m = p.ToWorld;

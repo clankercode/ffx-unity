@@ -29,7 +29,7 @@ Shader "Hidden/FFXU/Look/FloraHero"
         _Rim("Light on thin edges", Float) = 1
         _Glint("Light through the ice and gloss", Float) = 1
         _Pale("Pale tips", Float) = 1
-        _Core("Deep core", Float) = 1
+        _Core("Deep core", Float) = 0
         _Ice("Ice share (0 the room's own lit material)", Float) = 1
         _FogEffect("Fog", Float) = 1
     }
@@ -109,9 +109,10 @@ Shader "Hidden/FFXU/Look/FloraHero"
         {
             float rise = smoothstep(.1, 1.0, thin);
             float core = saturate(_Core) * (1 - rise);
-            // brighter than its rock, most where it thins; the thick core deeper and more saturated. The hue is the lit
-            // colour's own, before the curve: a bright skin keeps its colour (review B550 (a): a hue read from the
-            // clamped seen colour went grey)
+            // brighter than its rock, most where it thins; with _Core the thick core deeper and more saturated (off by
+            // default: at equal value the room's own ice is no more saturated than the lit texel, B561 measured). The hue
+            // is the lit colour's own, before the curve: a bright skin keeps its colour (review B550 (a): a hue read from
+            // the clamped seen colour went grey)
             c *= lerp(1, lerp(1.5, 2.1, rise) * lerp(1, .82, core), iceK);
             c = max(lerp(dot(c, lumW).xxx, c, 1 + .45 * core * iceK), 0);
 
