@@ -931,7 +931,9 @@ namespace FFXU.Tests
             {
                 files++;
                 string code = Strip(File.ReadAllText(file));
-                // blocks on the way to the current position, innermost last; true for a LeastBytes window's lambda
+                // blocks on the way to the current position, innermost last; true for a LeastBytes window's lambda.
+                // LeastBytesShared is the pre-B562 comparison window: its TotalBytes read opens that window, it is
+                // not a raw assertion. "LeastBytes(" is not a substring of "LeastBytesShared(".
                 var blocks = new List<bool>();
                 int inside = 0;
                 for (int i = 0; i < code.Length; i++)
@@ -945,6 +947,8 @@ namespace FFXU.Tests
                         if (window)
                         {
                             int at = code.LastIndexOf("LeastBytes(", j);
+                            int shared = code.LastIndexOf("LeastBytesShared(", j);
+                            if (shared > at) at = shared;
                             window = at >= 0 && j - at < 200 && code.IndexOf(';', at, j - at) < 0;
                         }
                         blocks.Add(window);
