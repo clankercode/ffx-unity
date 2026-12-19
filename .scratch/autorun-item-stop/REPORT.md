@@ -1,50 +1,21 @@
-blocked 22a2579a6
+ready 1ce3cde42
 
-# Lane B564 autorun-item-stop: REPORT
+# B564 autorun-item-stop — REPORT
 
-Code is complete and committed; nothing is compiled, tested, built or run. From 20:28 the machine stayed
-under the rule's 10 GB gate (3 to 8 GB free, swap full). The background waiters were stopped by Claude Code's
-memory-pressure reaper at about 21:20 and not restarted (its note: when asked).
+**Built.** Auto-run Until gets a third condition, **Item count**: an item row (name ×held), −/+ and a typed goal, a search line and a picker of every named item (held first with ×count); the choice saves in the mod's settings. The loop stops on `mix_changed` when the count reaches the goal, never per frame; the toast names the item and its count. Mod API 53 adds `ffxu.mix.item_names()`, the sorted item table in one host call: live round 1 stopped the whole mod ("over its 4 ms budget") after 112 single-name calls. The bag is read every update while a mod handles `mix_changed`, so loot is news at once.
 
-## What was built (five commits after a80e0c8c7)
+**Commands and results.**
+- x-left `tools/unity.sh check`: compile ok on the merged tree.
+- `tools/unity.sh test EditMode "<filter>"` (local, `check-test-filter.py` ok): 644 / 643 passed / 0 failed / 1 skipped, twice; new `AutoRunItemStopTests` (14), four API pins at 53.
+- x-left `build linux64`: ok (first fetch: 1760 s, rc 1; since 34-97 s).
+- Live, x-boss, devsave 64, `--selftest-auto-run-until=item`: PASS four times, last on 1ce3cde42: Ability Sphere 34->35, goal 35, `lastEnd=stopped`, status "Stopped: Ability Sphere ×35" (`.scratch/xleft/20261220-034636-1113272.log`).
+- Allocation: EditMode `ARunningItemConditionLoopAllocatesNothingPerUpdate` reads 0 B an update; live `--mods-alloc-log` shows 1,473,936 B per 600 frames with the Item rows, the same as B553's `run` mode without them. One-off: the picker's first draw is one 3.58 MB frame.
+- Stills, not judged by me: `.scratch/xleft/item_window_rem.png`, `item_stopped_rem.png`, `window_rem.png`.
 
-- a3771155e host: `ModRuntime.MixInventoryWanted`. The bag is re-read every game update while a mod handles
-  `mix_changed`, otherwise as before; loot after the battle flag fell was news only at the next battle.
-- e843dca72 mod: Auto-run Until's third condition, Item count. Rows: the watched item, Stop at 1..99 with
-  -10/-1/+1/+10 tabs, a Find line, a picker of every named item (held first). The run ends when the count
-  reaches the goal, on `mix_changed` and after `battle_end`, never per frame. Kept in the store.
-- ceccd21fe tests: AutoRunItemStopTests (12) and one more in AutoRunUntilTests.
-- 643ba6720 live self-test `--selftest-auto-run-until=item`.
-- 22a2579a6 docs/modding.md.
+**Known not to work.** Loot on a results page has EditMode proof only: live, a grant ends the run while the loop walks. A developer-save run has the results skip Off, so a battle's results page waits for the player: round 2 never resumed, and B553's `run` mode on devsave 64 fails the same way; such runs need `--auto-battle-results=on`, and the held run now fails within a minute and says so.
 
-## Commands and results
+**Decisions.** The bag is polled on the field; the brief's "never per frame" is the check, which runs on `mix_changed` only.
 
-- `python3 -I tools/check-privacy.py` before each commit: clean.
-- `python3 -I tools/check-test-filter.py "<filter>"` on the committed tree: ok. Filter: `QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|AutoRun|Modding|ModHost|MixTracker|SmartAutobattle|FieldLoop|SceneHold`.
-- `git merge ffxu-dev`: up to date.
-- Not run, all behind the gate: `tools/unity.sh check`, `tools/unity.sh test EditMode "<filter>"`,
-  `tools/unity.sh build linux64`, the x-boss run.
+**For the lead.** API 53 is taken. For B566: the first-fetch bug; x-left's editor segfaults in UI-building EditMode tests (no display); `/data` is 97% full. Follow-up: a smaller first draw for the picker.
 
-## Decisions and why
-
-- No text field in the window API: typing goes through `on_key`; the keys still reach the game.
-- The picker is every named item: drop tables are not exposed to Lua.
-- A condition that holds at Start ends the run at once.
-
-## Not verified
-
-- Nothing is verified by execution: no compile, no Lua run, no test, no player.
-- Fixed by reading: key names are the Input System's (`Digit1`, `Keypad1`, `KeypadMinus`).
-- Unjudged: 112 picker cards and four tabs in a 240 px window.
-
-## What the next lane needs
-
-- With 10 GB free: the three commands above, then `tools/xleft.sh --host x-boss sync` and
-  `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/autorun-item-stop tools/xleft.sh --host x-boss run --headless --fresh --timeout 620 --mute -- --devsave=64 --mods --selftest-auto-run-until=item --selftest-timeout=620 --auto-run-shots=shots --mods-alloc-log`.
-- Mode `item` watches the default item at goal = stock + 1; the stock comes by loot, or by a field grant
-  after two resumed battles or 90 s.
-- Stills to look at: `item_window_rem.png`, `item_stopped_rem.png`.
-
-## Left in .scratch/autorun-item-stop
-
-- PROMPT.md, chain.sh, chain.status (the wait as measured), REPORT.md. No run folders.
+**Left in `.scratch/`.** Fix and chain scripts, test and run logs (3 MB) and `.scratch/xleft/` logs and stills (5.7 MB): evidence until the lane lands. Run folders on both boxes are cleaned.
