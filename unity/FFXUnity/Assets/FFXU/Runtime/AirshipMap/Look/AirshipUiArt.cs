@@ -169,34 +169,6 @@ namespace FFXU.Runtime.AirshipMapLooks
             return t;
         }
 
-        /// <summary>Fine horizontal brushing for the console's metal: a grey sheet of streaks, tiled.</summary>
-        internal static Texture2D Brushed()
-        {
-            if (Made.TryGetValue("brushed", out var have) && have != null) return have;
-            // tall, so a panel stretched over it keeps fine streaks (rows are the streaks, the width only smears them)
-            const int w = 128, h = 512;
-            var t = New("brushed", w, h);
-            t.wrapMode = TextureWrapMode.Repeat;
-            var px = new Color32[w * h];
-            var rng = new System.Random(463);
-            for (int y = 0; y < h; y++)
-            {
-                // each row its own streak level, smoothed along the row: brushed metal, not noise
-                float row = (float)rng.NextDouble();
-                float v = row;
-                for (int x = 0; x < w; x++)
-                {
-                    v = Mathf.Lerp(v, (float)rng.NextDouble() * 0.35f + row * 0.65f, 0.06f);
-                    byte g = (byte)Mathf.RoundToInt(Mathf.Lerp(90f, 200f, v));
-                    px[y * w + x] = new Color32(g, g, g, 255);
-                }
-            }
-            t.SetPixels32(px);
-            t.Apply(false, true);
-            Made["brushed"] = t;
-            return t;
-        }
-
         internal static void Release()
         {
             foreach (var t in Made.Values) if (t != null) UnityEngine.Object.Destroy(t);

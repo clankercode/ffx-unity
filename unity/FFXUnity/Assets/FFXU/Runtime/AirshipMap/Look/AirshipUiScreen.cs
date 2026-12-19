@@ -1,9 +1,9 @@
 // FFXU (lane B463b round 2, airship-map-design): our own airship destination screen over the game's 3D world map
-// (room 382, its overlay held hidden through the seam). Three takes for the owner's pick share everything but the
-// look: the list (the game's destinations in its own order), one cursor for the mouse, the keys and the pad, the
-// places marked on the map through the game's own camera, a reticle whose corner brackets travel with the cursor
-// and close on its place, a compass bearing and the destination readout. Every motion is eased on the screen's clock,
-// and nothing is posed once everything has settled.
+// (room 382, its overlay held hidden through the seam). Two takes, glass (the default) and the minimal readout, share
+// everything but the look: the list (the game's destinations in its own order), one cursor for the mouse, the keys and
+// the pad, the places marked on the map through the game's own camera, a reticle whose corner brackets travel with the
+// cursor and close on its place, a compass bearing and the destination readout. Every motion is eased on the screen's
+// clock, and nothing is posed once everything has settled.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -18,9 +18,7 @@ namespace FFXU.Runtime.AirshipMapLooks
     {
         /// <summary>A: FFX menu glass with brass trim.</summary>
         Glass,
-        /// <summary>B: a Fahrenheit console strip.</summary>
-        Console,
-        /// <summary>C: a minimal readout.</summary>
+        /// <summary>The minimal take: type and hairlines on the map, bare names on the marks.</summary>
         Readout,
     }
 
@@ -209,7 +207,6 @@ namespace FFXU.Runtime.AirshipMapLooks
             switch (take)
             {
                 case AirshipUiTake.Glass: BuildGlass(); break;
-                case AirshipUiTake.Console: BuildConsole(); break;
                 default: BuildReadout(); break;
             }
             // the map's marks go under the panels: a label never covers the list

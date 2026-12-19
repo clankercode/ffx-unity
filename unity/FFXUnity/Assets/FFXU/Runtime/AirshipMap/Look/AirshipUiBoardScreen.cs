@@ -1,5 +1,5 @@
 // FFXU (lane B463b round 2, airship-map-design): our airship screen (AirshipUiScreen) on the board's seam
-// (IAirshipMapScreen). With --airship-ui=<take> (glass, console, readout) the board host runs this instead of the core's
+// (IAirshipMapScreen). With --airship-ui=<take> (glass, readout) the board host runs this instead of the core's
 // own view: it opens over the game's 3D map in that take's look, lists the rows of the game's own list (ListReader, the
 // game's whole list in one read), starts on the row the game's cursor is on, and hands the board the row the player
 // flies to (PlaceConfirmed, an index into World.Places: one place per row). While the board drives the game's cursor
@@ -65,7 +65,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             s._take = take;
         }
 
-        /// <summary>The take <paramref name="arg"/> names (glass, console, readout; any case), or false.</summary>
+        /// <summary>The take <paramref name="arg"/> names (glass, readout; any case), or false.</summary>
         internal static bool TryTake(string? arg, out AirshipUiTake take)
         {
             take = default;
