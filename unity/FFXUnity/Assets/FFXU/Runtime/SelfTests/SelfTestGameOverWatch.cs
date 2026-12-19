@@ -9,20 +9,19 @@ namespace FFXU.Runtime
     /// FAILs at once with the battle named, and a new one gets that without a hand edit. Installed for any
     /// <c>--selftest</c> / <c>--selftest-...</c> / <c>--selftest=...</c> run (<see cref="SelfTestInput.SelfTestRun"/>),
     /// not for one flag. A planted wipe (<c>--selftest-wipe</c>) asks the game to end the active battle as the party
-    /// falling; this same watch then FAILs. A story loss that never sets load code 11 stays null, as
-    /// <see cref="SelfTestGameOver.Watch"/> already decides.
+    /// falling, again until that battle's flag drops: the lose is refused while the battle is still opening
+    /// (status is not 1), and a scripted tutorial can sit there for the whole run. This same watch then FAILs.
+    /// A story loss that never sets load code 11 stays null, as <see cref="SelfTestGameOver.Watch"/> already decides.
     /// </summary>
     [DefaultExecutionOrder(50)]
     internal sealed class SelfTestGameOverWatch : MonoBehaviour
     {
         private const int SettleFrames = 45;
         private const int RetryEvery = 20;
-        private const int MaxTries = 40;
 
         private SelfTestGameOver.Watch _watch;
         private bool _inBattle;
         private int _battleFrames;
-        private int _wipeTries;
         private bool _quit;
         private string _battle = "unnamed";
         private string _save = "";
@@ -54,7 +53,6 @@ namespace FFXU.Runtime
             {
                 _watch.Reset();
                 _battleFrames = 0;
-                _wipeTries = 0;
                 if (string.IsNullOrEmpty(GameSettings.Arg("battle")))
                 {
                     string last = FFXU.Interop.FfxGame.LastRequestedBattle;
@@ -72,9 +70,8 @@ namespace FFXU.Runtime
             }
             if (!battle || !GameSettings.Flag("selftest-wipe")) return;
             _battleFrames++;
-            if (_battleFrames < SettleFrames || _wipeTries >= MaxTries) return;
+            if (_battleFrames < SettleFrames) return;
             if ((_battleFrames - SettleFrames) % RetryEvery != 0) return;
-            _wipeTries++;
             game.RequestBattleLose();
         }
     }
