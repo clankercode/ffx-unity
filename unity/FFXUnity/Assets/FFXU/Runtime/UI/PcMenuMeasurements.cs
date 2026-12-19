@@ -91,6 +91,12 @@ namespace FFXU.Runtime.UI
         internal double LastHoldMs => _lastHoldTicks * 1000d / Stopwatch.Frequency;
         /// <summary>The last UI Toolkit panel phase, in ms.</summary>
         internal double LastPanelMs => _phaseTicks[UiPhase] * 1000d / Stopwatch.Frequency;
+        /// <summary>
+        /// Lane B567: the last whole frame's time in loop phase <paramref name="phase"/> (<see cref="PhaseNames"/>), in ms:
+        /// the five phases as the frame that just ended ran them, for a line about that frame written later (a bug
+        /// report's longest). <see cref="LastPanelMs"/> is the panel phase as the current frame runs it.
+        /// </summary>
+        internal double LastPhaseMs(int phase) => phase >= 0 && phase < PhaseNames.Length ? _phaseLastFrame[phase] * 1000d / Stopwatch.Frequency : 0;
         internal bool GpuAvailable => _gpu.Valid;
 
         internal PcMenuMeasurements()
@@ -300,12 +306,14 @@ namespace FFXU.Runtime.UI
             _frameStart = now;
             _frameHeapStart = heap;
             ++_frame;
+            // the phases as the frame that just ended ran them (lane B567: read for a line about that frame, with or
+            // without the trace)
+            Array.Copy(_phaseTicks, _phaseLastFrame, _phaseTicks.Length);
             if (_trace)
             {
                 if (_traceLastFrame.Length != _traceTicks.Length) _traceLastFrame = new long[_traceTicks.Length];
                 Array.Copy(_traceTicks, _traceLastFrame, _traceTicks.Length);
                 Array.Clear(_traceTicks, 0, _traceTicks.Length);
-                Array.Copy(_phaseTicks, _phaseLastFrame, _phaseTicks.Length);
                 _renderLastFrame = _renderTicks; _renderTicks = 0;
             }
         }

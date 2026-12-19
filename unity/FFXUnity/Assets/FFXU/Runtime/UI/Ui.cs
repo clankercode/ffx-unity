@@ -769,7 +769,8 @@ namespace FFXU.Runtime.UI
                 _thumbnailLevel = s.World.Level;
                 _saveThumbnailTracking = field;
                 SaveCapture.Track(field);
-                _saveController.Tick(game);
+                // lane B567: the trace names this tick, where a finished save shows its toast (the marks inside are the save's)
+                using (new ReportTrace.Span("ui: save tick")) _saveController.Tick(game);
                 // lane B449: after the save controller, whose load switches the save identity the auto-sale watch goes by
                 EquipmentMarks.AutoSaleMarks.Tick(game, s);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
@@ -1089,7 +1090,8 @@ namespace FFXU.Runtime.UI
                     _pageToast = true;
                     PlaceNotice(_saves.PanelBounds);
                 }
-                ShowNoticePicture(_saveController.LastPicture);
+                // (the trace names the picture: it was 1.4-1.7 ms a toast before lane B140 kept the frozen pixels)
+                using (new ReportTrace.Span("save: notice picture")) ShowNoticePicture(_saveController.LastPicture);
             };
         }
 
@@ -1761,7 +1763,16 @@ namespace FFXU.Runtime.UI
             var done = new System.Threading.Tasks.TaskCompletionSource<SaveEntry?>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             void Finished(SaveEntry? entry) { _saveController.QuickSaveDone -= Finished; done.TrySetResult(entry); }
             _saveController.QuickSaveDone += Finished;
-            if (!StartQuickSave(game)) { _saveController.QuickSaveDone -= Finished; reason = "the save could not start"; return null; }
+            // lane B567: the report's own toast says the save was made, so this quick save raises no "Quick saved" toast and
+            // shows no picture: that toast's frame was the longest of every report (10-14 ms on local-box, 16-21 on test-box)
+            _saveController.QuietQuickSave = true;
+            if (!StartQuickSave(game))
+            {
+                _saveController.QuietQuickSave = false;
+                _saveController.QuickSaveDone -= Finished;
+                reason = "the save could not start";
+                return null;
+            }
             return done.Task;
         }
 
