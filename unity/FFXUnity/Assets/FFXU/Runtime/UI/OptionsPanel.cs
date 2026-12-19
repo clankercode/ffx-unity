@@ -137,7 +137,7 @@ namespace FFXU.Runtime.UI
         internal OptionsPanel(VisualElement parent, Ui ui)
         {
             _ui = ui;
-            Screen.GetDisplayLayout(_monitors);
+            ReadDisplayLayout(_monitors);
             foreach (var r in Screen.resolutions)
             {
                 var size = new Vector2Int(r.width, r.height);
@@ -1915,9 +1915,17 @@ namespace FFXU.Runtime.UI
         }
         private static int Level(float value, bool muted) => muted ? 0 : Mathf.Clamp(Mathf.RoundToInt(value * 100), 0, 100);
 
+        // A batch editor on a host with no display (test-box) dies inside GetDisplayLayout (signo 11, addr near
+        // null). The player is never batch mode, so a real window still reads the layout.
+        private static void ReadDisplayLayout(List<DisplayInfo> into)
+        {
+            if (Application.isBatchMode) return;
+            Screen.GetDisplayLayout(into);
+        }
+
         private static int CurrentMonitor()
         {
-            var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
+            var displays = new List<DisplayInfo>(); ReadDisplayLayout(displays);
             var current = Screen.mainWindowDisplayInfo;
             for (int i = 0; i < displays.Count; i++) if (displays[i].Equals(current)) return i;
             return -1;
@@ -2136,7 +2144,7 @@ namespace FFXU.Runtime.UI
         {
             var disp = _hasLastWindowedDisplay ? _lastWindowedDisplay : Screen.mainWindowDisplayInfo;
             var displays = new List<DisplayInfo>();
-            Screen.GetDisplayLayout(displays);
+            ReadDisplayLayout(displays);
             bool found = false;
             for (int i = 0; i < displays.Count; i++)
                 if (displays[i].Equals(disp)) { disp = displays[i]; found = true; break; }
@@ -2153,7 +2161,7 @@ namespace FFXU.Runtime.UI
 
         private static void MoveWindow(int index)
         {
-            var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
+            var displays = new List<DisplayInfo>(); ReadDisplayLayout(displays);
             if (index < displays.Count) Screen.MoveMainWindowTo(displays[index], new Vector2Int(0, 0));
         }
         /// <summary>Lane R7: the Shadows level for this run only (checks; the saved setting is unchanged).</summary>
