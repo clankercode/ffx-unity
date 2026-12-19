@@ -11,6 +11,8 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.SphereGrid;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime
 {
@@ -925,6 +927,9 @@ namespace FFXU.Runtime
                 + $"pct={direct.ActivatedPercent:0.0} anyone={direct.ActivatedByAnyone} empty={direct.EmptyNodes} filledAtMost={direct.PlayerFilledMax} "
                 + $"locks=[{direct.Locks[1]},{direct.Locks[2]},{direct.Locks[3]},{direct.Locks[4]}] keys=[{direct.KeysHeld[1]},{direct.KeysHeld[2]},{direct.KeysHeld[3]},{direct.KeysHeld[4]}] "
                 + $"summary='{grid.StatsSummaryTextForTest}'");
+            // Lane B569: the T key itself closes and opens the panel while T is the grid's.
+            yield return StatsKeyRound(grid);
+            if (_done) yield break;
             // Expand every type with per-amount data (the stills show the panel all-expanded).
             string first = "", second = "";
             int expandCount = 0;
@@ -987,6 +992,46 @@ namespace FFXU.Runtime
             }
             else Debug.Log("ffx selftest sphere-grid: stats switch skipped: only one joined character");
             Finish(true, $"stats pass: chr={chr} activated={direct.ActivatedByCharacter}/{direct.TotalNodes} types={direct.Types.Count} shots={_shotsTaken}");
+        }
+
+        /// <summary>
+        /// Lane B569: taps the real T key (a keyboard of the self-test's own) and checks the panel follows it while
+        /// the title names it, and is left alone while somebody else holds T (the title leaves "[T]" out then). The
+        /// owner's report of 2026-12-18: "[T] key doesn't work for grid stats" (a mod's pause key had T, and the
+        /// title still said "[T]"). With <c>--mods</c> the bundled Smarter Autobattle is on: T is the grid's.
+        /// </summary>
+        private IEnumerator StatsKeyRound(SphereGridView grid)
+        {
+            bool open = grid.StatsPanelOpen;
+            bool free = SphereGridView.StatsKeyFreeForTest;
+            string header = grid.StatsHeaderTextForTest;
+            if (header.EndsWith("[T]", StringComparison.Ordinal) != free)
+            {
+                Finish(false, $"stats key check: title '{header}' but T free={free}");
+                yield break;
+            }
+            var keyboard = InputSystem.AddDevice<Keyboard>("FFXU sphere grid stats key self-test");
+            try
+            {
+                keyboard.MakeCurrent();
+                for (int tap = 0; tap < (free ? 2 : 1); tap++)
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
+                    yield return WaitFrames(6);
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    yield return WaitFrames(4);
+                    bool now = grid.StatsPanelOpen;
+                    if (now == open)
+                    {
+                        Finish(false, $"stats key check: T (free={free}, header '{header}') left the panel {now} open on tap {tap + 1}");
+                        yield break;
+                    }
+                    open = now;
+                }
+                Debug.Log($"ffx selftest sphere-grid: stats key T free={free} panel back to {grid.StatsPanelOpen} header='{grid.StatsHeaderTextForTest}' "
+                    + $"button='{grid.StatsButtonTextForTest}' auto='{grid.AutoButtonTextForTest}'");
+            }
+            finally { InputSystem.RemoveDevice(keyboard); }
         }
 
         private void StockLateUpdate(GameHost host, Ui ui, double now)
