@@ -94,7 +94,7 @@ namespace FFXU.Runtime.UI
 
             private bool _pressed, _dragging, _detached, _hasPointer;
             private int _pointerId;
-            private Vector2 _startSize, _pointerStart, _lastSize;
+            private Vector2 _startSize, _pointerStart, _lastSize, _lastPointer;
 
             /// <summary>True while an active resize is in progress (pointer moved past threshold).</summary>
             public bool IsResizing => _dragging;
@@ -156,6 +156,7 @@ namespace FFXU.Runtime.UI
                 _startSize = CurrentSize();
                 _lastSize = _startSize;
                 _pointerStart = LocalPointer(bounds, e.position);
+                _lastPointer = _pointerStart;
                 _handle.CapturePointer(e.pointerId);
             }
 
@@ -166,6 +167,7 @@ namespace FFXU.Runtime.UI
                 if (bounds == null) return;
 
                 Vector2 now = LocalPointer(bounds, e.position);
+                _lastPointer = now;
                 if (!_dragging)
                 {
                     if (!WindowDrag.MovedPastThreshold(_pointerStart, now, _threshold)) return;
@@ -175,6 +177,19 @@ namespace FFXU.Runtime.UI
                 Vector2 next = Step(_startSize, _pointerStart, now, _minSize(), _maxSize(), _available());
                 _lastSize = next;
                 _onMove(next);
+            }
+
+            /// <summary>
+            /// Lane B538: goes on with the active resize from <paramref name="height"/>, the height the target had before
+            /// something changed its size under the drag (a folded window that unfolds: its bar is not the window's
+            /// height). The pointer's travel so far still counts, so the size is that height plus the drag, never the
+            /// smaller box the drag started on. Does nothing without a press.
+            /// </summary>
+            public void RebaseHeight(float height)
+            {
+                if (!_pressed || !_hasPointer) return;
+                _startSize.y = height;
+                _lastSize = Step(_startSize, _pointerStart, _lastPointer, _minSize(), _maxSize(), _available());
             }
 
             private void OnPointerUp(PointerUpEvent e)

@@ -135,6 +135,7 @@ namespace FFXU.Tests.EditMode
                 "FFXU/Foliage/Map",
                 "FFXU/Flora/MossMap",
                 "FFXU/Flora/PathMap",
+                "FFXU/Flora/LakeMap",
                 "Hidden/FFXU/Look/FoliageGrass",
                 "Hidden/FFXU/Look/FloraBush",
                 "Hidden/FFXU/Look/FloraCover",

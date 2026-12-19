@@ -179,6 +179,7 @@ public sealed class RealDataIsolation
         MovieFrameGenResources.SetSupportedForTest(null);
         ModelDetailSettings.ResetForTest();
         FFXU.Runtime.Looks.Hair.PartyHairSettings.ResetForTest();
+        FFXU.Runtime.Looks.Flora.FloraHeroes.ResetForTest(); // lane B550
         UpscalerRuntime.SetOverride(null);
         UpscalerRuntime.Apply(new UpscaleSettings());
         UpscalerRuntime.MovieTargetOverride = default;
@@ -186,6 +187,14 @@ public sealed class RealDataIsolation
         AntiAliasingRuntime.Apply(new UserSettings { AntiAliasing = (int)AntiAliasingMode.Off }, null);
         AmbientOcclusionRuntime.ResetForTest();
         GameStateView.ClearModelBoundsForTest();
+        // B463 seam 2: static hold sets (overlay holds, hidden message windows). A test that fails between Hold and
+        // Release would leave every later test's overlays or message windows hidden.
+        MapLayers.ClearUiOverlayHoldsForTest();
+        MessageView.ClearHiddenMessageWindowsForTest();
+        // Review of test-hold-resets: the one registry of that class this reset still missed. A mod's registered clip
+        // overrides sit in static lists by owner; a test that fails between Register and Clear leaves its clip on
+        // every later test's rigs (and AllowInClassic on).
+        FFXU.Runtime.Animation.ClipOverrides.ResetForTest();
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;

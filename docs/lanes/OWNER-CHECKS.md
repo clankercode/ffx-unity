@@ -3432,6 +3432,119 @@ room: it starts at the top left until that room's minimap places it. Press the f
 walk into a battle: the battle camera bar shows "Camera · free" with Free lit, and picking Auto gives the camera
 back; F pressed in battle shows the same, and F7 (look switch) changes neither.
 
+### 491. B538 mod-window-collapse: a collapsed mod window folds to its title bar
+Build: the first build with B538. Open the Monster Arena window and click the chevron: only the title bar stays
+(about 41 px at 720p); click again and the full height comes back. Drag the folded bar by its title: it moves and stays
+folded. Drag the grip at the bar's bottom-right corner: the window unfolds to the height it had and resizes from there.
+Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
+chevron. A restart of the game does not keep the fold (nor the place and size), as before.
+
+### 492. B539 map-fog-angles: the room map's fog of war reads right from every angle
+Build: the first build with B539. In Omega Ruins (or any room with unexplored parts), open the room map (M) and orbit it
+from the top down to a low angle. Unexplored parts stay as dim teal relief under a soft ground mist at every angle (no
+box lid or cell walls); explored ground keeps its texture and colour, and a mint band on the ground marks where explored
+ends. In Remastered the edge of the explored part is rounded, not a 40-unit staircase; Classic keeps crisp cells. Far or
+deep parts the map fades stay faded, not brighter than explored ones. Walk a few steps into new ground and watch the
+reveal: a cell mid-fade shows the mint band for about half a second. Say if that flash is unwanted.
+
+### 493. B523 smart-autobattle-2: the Smarter Autobattle panel and its default profile
+Build: the first build with B523. In battle, open the Smarter Autobattle panel: long rule labels wrap inside their list,
+and long button labels wrap in every mod window. Drag the panel onto the party panel: it is moved clear where you drop it,
+in both looks; at 720 px it scrolls in the room above the party panel. Fight a Malboro, Demonolith or Qactuar with the
+default profile: Provoke, Silence Buster and Hastega are used until the fiend has the status and not again, and the
+Provoke swap does not repeat each turn. With Auto-revive on, a KO'd Zombie is left alone and other KO'd members get a
+Phoenix Down (Life only when no Phoenix Down is usable). Question: did "Phoenix Down first, Life only at 1 MP" mean
+something else (for example, Life only when it is the cheaper choice)? It is a one-line change.
+
+### 494. B534 walk-model-physics-2: hair, sleeves, skirt and tail on the walking model
+Build: the first build with B534. Macalania (mcfr02), walking model on, Yuna then Kimahri, at x0.5 and x1: hair stays
+calm (no strands thrown or reset), sleeves hang along the arms and swing with them, the skirt stays outside the legs, and
+Kimahri's tail moves with him. Watch the first second of each walk and the stop: the skirt must not jump up and the
+sleeves must not stick out (at x0.5 the review saw the jump in 2 of 20 first runs; say if you see it).
+
+### 495. B554 completionist-regions: region cards say what is left
+Build: the first build with B554. On the airship's destination screen, put the cursor on Calm Lands: the card's third
+line wraps onto a second line ("· Monster Arena: Every Arena" / "Creation beaten") and nothing is cut, at any window
+size. Sin shows "Nothing left in this region."; Bevelle's to-dos are under Highbridge. In Korean, Esc › Mods › Checklist ›
+Celestial Weapons shows the game's own Korean weapon names, with no "{c:a}" in them.
+
+### 496. B541 walk-model-save-sphere: the walking model stays through a save sphere and other events
+Build: the first build with B541. Pick a walking model and touch a save sphere: the walker stays drawn through the sphere
+window and the save screen. Talks, chests, shops and signposts keep the walker too; a real story scene hands back to the
+game's model. Worth trying the Omega Ruins save sphere (the dev saves could not reach it), and a story scene that starts
+with no camera cut or fade: that one still keeps the walker (a known gap, in BACKLOG).
+
+### 497. B546 save-in-cutscene: save during an in-engine cutscene
+Build: the first build with B546. During an in-engine cutscene (a character walking into a room, for example) press F6,
+or use Esc › Saves › Quick save, or F12 Save now. The toast reads "Quick saved: Q-n · The save resumes at the room's
+entrance." Load that save: the question reads "Load Q-n? Leaves this cutscene; progress since your last save is lost.
+The save resumes at the room's entrance." on two lines (not a narrow column), and the room comes back at its entrance
+with the scene playing again from the start, with the same party and story. A save made during a movie still behaves
+as before (title-screen treatment).
+
+### 498. B551 hd-tidus-shirt-back: every cloth-carrying body bone has a collider
+Build: the first build with B551. In bjyt12 (Ruins, Fayth), Remastered look, high-detail models on, camera Free or
+Third: walk in a loop with Tidus's back to the camera, at x1 and at x2. The original report was the shirt clipping into
+his back mid-walk: watch the hood, collar and hem against his back, most of all when he turns. In any room with the
+full party, no cloth (Lulu's skirt, Auron's coat back, Yuna's sash) should sit further off the body than before. At x2
+the hood may still crease now and then; that is a known follow-up and happens with the new boxes off too.
+
+### 499. B555 cactuar-autosave: a running cactuar for the desert's autosave
+Build: the first build with B555. In the Sanubia desert (any bika room), change rooms so an autosave fires: the corner
+indicator is a small green chibi cactuar running with right-angled arms and legs, not the chocobo. It fades in with no
+hitch on the room change and fades out after about 3 s. Leave the desert: the next autosave shows the chocobo again.
+Check both looks (F7). The art is the Sprint design (shipped when no pick came by 17:10); the cactuar gallery still
+takes a pick, and swapping to Mochi or Dash is one line.
+
+### 500. B553 auto-run-after-battle: Auto-run Until goes on after a won battle
+Build: the first build with B553. F4 on in a field with random battles, open the Auto-run Until window and press
+Start. Before the first Start the State line reads plain "Stopped". Win a battle: with "Skip battle results in auto
+battle" on, the circle picks up again after the results; with it off, the line reads "Paused…" while the page is up and
+the run goes on after Confirm. Esc, F4 off or a room change ends it, and the toast names the mod and the reason (for
+example "Smarter Autobattle: auto-run: menu"). Worth trying: a lost battle, an escape, and a chest's gear exchange
+(none were run live).
+
+### 501. B544 autobattle-editor-followups: one notice when a mod is stopped for its budget
+Build: the first build with B544. When a mod takes too long and is stopped, one box appears top centre naming the mod
+("... took too long and was stopped; see Mods › Logs"), with the whole sentence (no "…") and no extra row in the pickup
+feed; it goes after about 6 s. Worth trying at 4:3, at UI 150% and in Classic (only the default look was seen live).
+Smarter Autobattle with a long profile should feel the same as before (same choices, fewer pauses per turn).
+
+### 502. B537 arena-region-counts: Arena Helper's regions show true progress and real names
+Build: the first build with B537. Open Arena Helper › Regions at the default size and again at 380x820: the list
+fills the panel under the tabs and scrolls inside it (no clipped last row). A region counts as done only when every
+fiend in it is at 10/10: Macalania with fiends at 9 and 8 shows its true fraction and is not dimmed; fiends not yet
+caught show as "N unknown". The last three regions read Mt. Gagazet, Inside Sin and Omega Dungeon (area 14 uses the
+game's own grid wording, not "Omega Ruins"). Also glance at the Mix Tracker and Save Editor lists: their heights should
+be unchanged.
+
+### 503. B552 remiem-door-emblems: the lit emblems on the Remiem Temple door are whole
+Build: the first build with B552. At the Remiem Temple door once the emblems are lit (the moment in your earlier
+report), at your usual size (2574x1347) on OpenGL Core and in both looks: all three emblems (top, lower left, lower
+right) are whole, with no ragged cut-out edges and no missing fragments, from the normal camera and up close. Also
+glance at a few other field and battle effects (fires, ground glows, spell cards): nothing should show through a wall
+or a character standing in front of it.
+
+### 504. B548 macalania-lake: deep ice, wind and snow on Lake Macalania
+Build: the first build with B548. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size: the lake's
+ice shows cracks you can see down into, near floor height and on level ice only (shore ice keeps its own look); snow
+blows low across the ice in gusts with a light haze; the snow sparkles and has a soft cold sheen. The old crystal
+pieces are gone from the lake rooms (the forest keeps its own). Classic should look as before. If you prefer the old
+look, `--crystal-look=current` brings it back; say which you want.
+
+### 505. B550 macalania-hero-meshes: an icicle fringe at maca05 and a frozen seep at maca03
+Build: the first build with B550. In Remastered at your usual size: in maca05 an icicle fringe hangs under the rock
+lip (glaze runs down into icicles, the ends break off raggedly); in maca03 a frozen seep runs down the wall. Both take
+their colour from the room's own ice and sky. Classic should look as before. Say if either piece looks out of place,
+too bright or too grey.
+
+### 506. B558 lake-gpu-cuts: Lake Macalania looks the same, and draws with fewer state changes
+Build: the first build with B558. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size: the lake
+should look as in check 504 (deep ice with cracks, low wind, snow sparkle). Far cracks may sit very slightly
+differently; nothing else should change. Kilika's moss and the path rooms should look as before, and Classic should
+look as before everywhere. Say if anything on the lake, moss or paths looks different. If you are in a battle on
+lake ice or moss ground, say whether the target outline shows through the ground (not checked live yet).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

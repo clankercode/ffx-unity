@@ -153,6 +153,74 @@ Dev flags: `--flora-crystal=off` (the set off for a before picture), `--flora-se
 in a region that has its own set; `auto` or nothing follows the region), `--flora-set-log` (one log line per
 material: kind, facts, pieces). `--foliage-cost` adds a last `+crystal` phase in a room with a region set.
 
+### Macalania's hero pieces (`Look/Flora/FloraHeroes.cs`, `FloraHero.shader`)
+
+Lane B550. A few large authored pieces, each placed by hand where it composes its room's shot: an icicle fringe under
+maca05's rock lip and a frozen seep down maca03's gorge wall. The meshes are generated in Blender by
+`tools/blender/macalania/*.py` (our own shapes, no game data) and ship as text in `Resources/Heroes/` (`v x y z nx ny nz
+r g b` in metres on Unity's axes, `t a b c`), with one line per piece in `placements.txt` (room, name, mesh, position in
+scene units, angles, scale, skin, optional `texscale=`, `tint=`, `rim=`, `glint=`, `pale=`, `core=`, `ice=`,
+`clear=`). Each piece wears one of the room's own materials (ice, snow, crystal or wall, picked by how they look) in
+world space, lit by the light the room bakes into that material; a wall piece wears only the room's wall. Ice takes
+the B548 crystals' rule: the hue of the room's own material (mostly its texture's lit mean, which is steady, plus a
+little of each texel's), at the level of the room's sky rather than its rock, about two thirds of the sky's brightness
+in the deep core, rising to the sky's where the mesh's vertex colour says the ice thins. Over it, the room's sky
+light: `rim=` on thin edges the eye grazes, `glint=` for light through thin ice and a gloss on the lit side, `pale=`
+for pale tips, `core=` for the deeper, more saturated core (each 1 by default, 0 off); `ice=0` draws the room's own
+lit material instead. Remastered only and visual only: no collider, walk mesh or camera change. A piece nearer the
+walked floor than its `clear=` distance is not drawn.
+
+Dev flags: `--heroes=off` (none), `--heroes=a,b` (only those), `--hero-dir=DIR` (a folder of placements and meshes
+that replaces the build's, for trying a piece without a build). `--foliage-cost` adds a last `+heroes` phase in a room
+with pieces.
+
+### Macalania's frozen lake (`Look/Flora/FloraLake.cs`, `FloraLakeMap.shader`, `FloraLakeSurface.hlsl`)
+
+Lane B548 (owner pick L3 "deep ice + wind", and "enhance the snow too"). A frozen-lake room is one of Macalania's set
+with at least 800 triangles of level ice (`SceneKind.GroundIce`) and no crystal-tree materials (`FloraLake.IsLakeRoom`):
+maca00 and maca02-maca05; the woods (`mcfr*`, crystal trees) and the temple road are not. In a lake room the
+scattered pieces above are gone (`FloraMacalania.RoomLook` gives `Lake`, the set places 0 pieces) and the room's own
+opaque ice, snow, bank, wall and cool-textured block materials are swapped for `FFXU/Flora/LakeMap` copies
+(`FloraLake.IsCandidate`; never water, sky, blends, glows, plants or warm props). The shader wraps
+`ClassicSurface.hlsl` untouched and changes only texels whose lit colour is the lake's: ice (saturated cool blue) or
+snow (pale, low saturation, cool), so soil, roots and wood in the same texture keep the game's colour.
+
+- **Deep ice** (cool ice or crystal ground, `IsDeepIce`; per texel only the lake's dark saturated blue): a broken
+  world-space fracture network (80-unit warped cells, long cracks on their own turned 190-unit axes, 26-unit small
+  plates) traced as vertical planes hanging into the ice; each crack is a thin bright line with a blue-green curtain
+  seen down into it by a refracted ray (parallax), frost fronds in stretches along it, and a sky sheen at grazing
+  angles. Faded on slopes (by the normal), with distance, and against the nearest walk floor (the moss's walk-mesh
+  field, uploaded for lake rooms too; `FloraLake.DeepFloorFade`): by height above it (whole to 1.5 m, none from 5 m)
+  and, the further from it, by flatness (within 10 m any level ice, from 40 m only ice within about 10 degrees of
+  level), so a snow mountain's faces and foot and the far drifts keep sheen and sparkle but no cracks.
+- **Snow**: grazing sparkle grains, a cold lift in the shade, a wind-scoured drift ratio (sastrugi) along the wind,
+  never a new palette.
+- **Wind**: thin streaks of snow snaking low along the room's wind direction (`_FoliageWind`) in gusts, and a light
+  distance haze, both on the surface itself (no extra overdraw). Every moving pattern moves whole periods per
+  1024 s wind clock, so the wrap is seamless.
+
+Switches: `--flora-lake=off|subtle|strong|ice|wind|snow|a,b,c` (deep ice, wind and snow strengths 0..2);
+`--crystal-look=current|frost|rooted|accents` forces an old look (pieces, no lake) for comparison, `lake` or nothing
+follows the room. Foliage Low draws the lake at 0.8. `--flora-set-log` prints one `ffx flora lake:` line per room
+with the kinds and triangles that got it.
+
+Cost (lane B558). The lake costs about +2.1 ms GPU at maca00 and +2.4 ms at maca02 (x-left, 1080p), almost all of it
+the deep-ice fracture trace on the dark lake ice. Cheaper paths that keep the picture:
+- the long cracks' veil is skipped beyond depth 700, where its fade is already 0;
+- the two fine `LakeWarp` octaves fade out once a pixel spans more than their wavelength, so far pixels skip them.
+`--lake-cuts=off` draws the long veil and fine octaves everywhere (the before picture).
+Warm ground the cool mask never touches keeps the game's material. At room load, `FloraLake.MaskShare` runs the
+shader's mask over the material's texture, under its colour and its sampled vertex lights (up to 8, each also at
+0.7x and 1.4x). A share below 0.2% means no lake copy; the `ffx flora lake:` line ends with `N warm mat(s) keep the
+game's`. Ground the mask touches even in a few texels keeps its copy, because the picture must not change.
+`--lake-warm-gate=off` turns the gate off.
+The four flora map shaders (FloraLakeMap, FloraMossMap, FloraPathMap, Foliage/Map) keep ClassicMap's stencil (clear bit
+128, lane B185) and declare their own vectors (`_FloraLakeMat`, `_PathReliefScale`) inside ClassicSurface.hlsl's
+UnityPerMaterial. The SRP Batcher takes a shader only when every Material property it lists is declared in that one
+buffer; left loose beside it, the two vectors made every lake copy a batch of its own. Their eight shared
+FFX keywords stay plain `multi_compile_local`: per-stage keywords compiled as many variants and made the Vulkan
+shader blobs about 5x bigger, and a deep-ice keyword doubled FloraLakeMap's variants for no GPU gain (lane B558).
+
 ## Settings and flags
 
 - "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low drops near-camera detail and drifting underwater motes, and reduces grass, ground-cover, bush and seabed density.

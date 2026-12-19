@@ -57,8 +57,11 @@ namespace FFXU.Modding
         public const int MaxTableColumns = 8, MaxTableRows = 64;
 
         private readonly ModPartyProgress[] _party = new ModPartyProgress[ModPartyProgress.Members];
-        private readonly Dictionary<(string Mod, string Id), (float X, float Y, float W, float H)> _remembered =
-            new Dictionary<(string Mod, string Id), (float X, float Y, float W, float H)>();
+        /// <summary>Lane B422: what a window that remembers keeps while its mod runs, by mod and window id (API 50 added
+        /// the size, lane B538 the fold). Each of the three is there only once the player gave it: a size alone once
+        /// brought a place back at 0, 0, when one tuple held all three.</summary>
+        private readonly Dictionary<(string Mod, string Id), Remembered> _remembered =
+            new Dictionary<(string Mod, string Id), Remembered>();
         private readonly List<(string Mod, string Id)> _forgotten = new List<(string Mod, string Id)>();
         private bool _partyLoaded;
         private ulong _partyStamp;
@@ -371,21 +374,31 @@ namespace FFXU.Modding
             SetModSetting(m, def, false);
         }
 
+        /// <summary>Lane B422, B506 and B538: one remembering window's state. The place is where the player dragged it, the
+        /// size what they dragged the grip to, the fold whether they left it folded with the mod's ask it was folded
+        /// against (the same ask holds the fold, a changed one wins, as for a place). None is there until the player
+        /// gives it.</summary>
+        private struct Remembered
+        {
+            public bool HasPlace, HasSize, HasFold;
+            public float X, Y, W, H;
+            public bool Ask, Folded;
+        }
+
         private void RememberPlace(string modId, string id, float x, float y)
         {
             var key = (modId, id);
-            if (_remembered.TryGetValue(key, out var was))
-            {
-                if (Math.Abs(was.X - x) < 0.01f && Math.Abs(was.Y - y) < 0.01f) return;
-                _remembered[key] = (x, y, was.W, was.H); // the size stays; only the place moved (lane B506)
-                return;
-            }
-            _remembered[key] = (x, y, 0f, 0f);
+            _remembered.TryGetValue(key, out var was);
+            if (was.HasPlace && Math.Abs(was.X - x) < 0.01f && Math.Abs(was.Y - y) < 0.01f) return;
+            was.HasPlace = true;
+            was.X = x;
+            was.Y = y; // the size and the fold stay; only the place moved (lane B506)
+            _remembered[key] = was;
         }
 
         private bool RememberedPlace(string modId, string id, out float x, out float y)
         {
-            if (_remembered.TryGetValue((modId, id), out var place)) { x = place.X; y = place.Y; return true; }
+            if (_remembered.TryGetValue((modId, id), out var was) && was.HasPlace) { x = was.X; y = was.Y; return true; }
             x = 0f;
             y = 0f;
             return false;
@@ -395,21 +408,20 @@ namespace FFXU.Modding
         private void RememberSize(string modId, string id, float w, float h)
         {
             var key = (modId, id);
-            if (_remembered.TryGetValue(key, out var was))
-            {
-                if (Math.Abs(was.W - w) < 0.01f && Math.Abs(was.H - h) < 0.01f) return;
-                _remembered[key] = (was.X, was.Y, w, h); // the place stays; only the size moved
-                return;
-            }
-            _remembered[key] = (0f, 0f, w, h);
+            _remembered.TryGetValue(key, out var was);
+            if (was.HasSize && Math.Abs(was.W - w) < 0.01f && Math.Abs(was.H - h) < 0.01f) return;
+            was.HasSize = true;
+            was.W = w;
+            was.H = h; // the place and the fold stay; only the size moved
+            _remembered[key] = was;
         }
 
         private bool RememberedSize(string modId, string id, out float w, out float h)
         {
-            if (_remembered.TryGetValue((modId, id), out var place) && place.W > 0f && place.H > 0f)
+            if (_remembered.TryGetValue((modId, id), out var was) && was.HasSize && was.W > 0f && was.H > 0f)
             {
-                w = place.W;
-                h = place.H;
+                w = was.W;
+                h = was.H;
                 return true;
             }
             w = 0f;
@@ -417,9 +429,46 @@ namespace FFXU.Modding
             return false;
         }
 
+        /// <summary>Lane B538: the player folded or unfolded a collapsible window that remembers; <paramref name="ask"/> is
+        /// the mod's <c>collapsed</c> value at the time, so a reopen can tell the same ask from a changed one.</summary>
+        private void RememberFold(string modId, string id, bool ask, bool folded)
+        {
+            var key = (modId, id);
+            _remembered.TryGetValue(key, out var was);
+            if (was.HasFold && was.Ask == ask && was.Folded == folded) return;
+            was.HasFold = true;
+            was.Ask = ask;
+            was.Folded = folded; // the place and the size stay
+            _remembered[key] = was;
+        }
+
+        private bool RememberedFold(string modId, string id, out bool ask, out bool folded)
+        {
+            if (_remembered.TryGetValue((modId, id), out var was) && was.HasFold)
+            {
+                ask = was.Ask;
+                folded = was.Folded;
+                return true;
+            }
+            ask = false;
+            folded = false;
+            return false;
+        }
+
+        /// <summary>Lane B538: the window is no longer collapsible (which unfolds it): its remembered fold goes with that.</summary>
+        private void ForgetFold(string modId, string id)
+        {
+            var key = (modId, id);
+            if (!_remembered.TryGetValue(key, out var was) || !was.HasFold) return;
+            was.HasFold = false;
+            was.Ask = was.Folded = false;
+            _remembered[key] = was;
+        }
+
+        /// <summary>The window stopped remembering (<c>remember = false</c> on a window that had it): everything it kept goes.</summary>
         private void ForgetPlace(string modId, string id) => _remembered.Remove((modId, id));
 
-        /// <summary>The mod stopped (or reloads): its windows' remembered places go, and its party table.</summary>
+        /// <summary>The mod stopped (or reloads): its windows' remembered places, sizes and folds go, and its party table.</summary>
         private void StopApi35(Mod m)
         {
             if (_remembered.Count > 0)

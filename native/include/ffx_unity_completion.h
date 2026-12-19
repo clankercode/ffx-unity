@@ -61,6 +61,10 @@ typedef struct ffxu_completion_navmap {
 
 int32_t ffxu_completion_read(ffxu_game *g, ffxu_completion_record *out);
 int32_t ffxu_completion_navmap(ffxu_game *g, ffxu_completion_navmap *out);
+/* ffxu_completion_navmap_list: the NavMap's whole destination list (v18[0..=v16], the list's order: ids 1..26) into
+ * out (cap bytes). Returns the row count, or 0 when the NavMap is not on its list, the list is longer than cap or a
+ * row is out of 1..26 (out untouched then). Lane B463b. */
+int32_t ffxu_completion_navmap_list(ffxu_game *g, uint8_t *out, int32_t cap);
 
 #ifdef __cplusplus
 }

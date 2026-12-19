@@ -301,6 +301,32 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   checked, rooms affected before and after). If the general fix is too big for your lane, fix what you can, say so
   in REPORT.md, and name the general fix as a follow-up. A slider whose change rescales the layout it sits in applies
   on release, never while the pointer is held (lane B395): a mid-drag relayout moves the track from under the pointer.
+- **A self-test ends in its verdict line, never in a silent wait** (lane B543, 2026-12-18). Unity
+  stops a coroutine that throws without a word: release 244's save-editor check read an empty object
+  after its "forget" edit, threw, and waited out the run's 300 s limit with no FAIL line (245 again).
+  Start a self-test's steps with `SelfTestSteps.Start(this, Run(host), seconds, fail)` and start no
+  coroutine of your own: a throw is a FAIL line at once, with where it was thrown, and so is a wait
+  that uses up the run's time. A read a step walks may not be there yet: a section that answers
+  nothing is "not yet", never an empty object. Ask again within a bound (`SaveEditorRead.Reading`)
+  and put `SaveEditorRead.Why(host)` in the FAIL detail. `SaveEditorSelfTestRules` reads the sources.
+- **A test that flakes under load is fixed at its cause, never retried** (lane B543). Reproduce it
+  under load first and note the red rate before and after in REPORT.md. Load is a CPU-burn loop of
+  your own, by exact PID, only while your run's editor is actually running: in the Unity queue it
+  loads every other lane's run. Start and stop it in the script around the run (a trap on exit) and
+  never while it waits for the lock. A zero-allocation window that came at a collection is no
+  measurement: `Allocations.LeastBytes` holds the collector off while it measures and asks again for
+  such a window. A "nothing is kept alive" check collects a few times before it judges
+  (`Garbage.AliveAfter`).
+- **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
+  No new speed assert holds a `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared, and a
+  loaded one fails the test with the code unchanged (B523's worst-profile turn read 138 ms against 50). Time the
+  work with `LoadFreeTiming.Least`, as `ClothFallbackTests` does, and hold its ratio (the work's ms for each ms of
+  the machine loop) to a limit measured, not chosen: above the highest of about ten loaded runs and below a 3x
+  slowdown planted in the work (about 2x-2.5x idle), with the idle ratio, the measured one and the raw ms printed.
+  Work that cannot run twice as it is gets a fresh setup per block, outside the timed part (`Least(prepare, work)`),
+  and several such works take their blocks in rounds, so one burst of load cannot sit on every block of one.
+  Step-count asserts stay as they are. A bound that only says "does not hang" (200 ms and up, on work that should
+  take about 0 ms) may stay on the wall clock.
 
 ## Definition of done (a lane's deliverable)
 

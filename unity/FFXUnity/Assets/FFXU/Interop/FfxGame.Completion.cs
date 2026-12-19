@@ -15,8 +15,12 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_completion_navmap(IntPtr g, [Out] byte[] out_);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_completion_navmap_list(IntPtr g, [Out] byte[] out_, int cap);
+
         private bool _noCompletionRead;
         private bool _noCompletionNavMap;
+        private bool _noCompletionNavMapList;
 
         /// <summary>Byte size of <c>ffxu_completion_record</c> (232; the C# side reads it by offset, see ModHost.Api49).</summary>
         public const int CompletionRecordBytes = 232;
@@ -61,6 +65,26 @@ namespace FFXU.Interop
             {
                 _noCompletionNavMap = true;
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Lane B463b (airship-map-design): reads the NavMap's whole destination list (the script's v18[0..=v16], in
+        /// the list's order: ids 1..26) into <paramref name="buffer"/> and returns its row count. 0 without a game,
+        /// while the NavMap is not on its list, when the list does not fit the buffer, or on a native library without
+        /// the export (<c>ffxu_completion_navmap_list</c>); the buffer is untouched then.
+        /// </summary>
+        public int CompletionNavMapList(byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noCompletionNavMapList || buffer == null || buffer.Length == 0) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_completion_navmap_list(_game, buffer, buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noCompletionNavMapList = true;
+                return 0;
             }
         }
     }

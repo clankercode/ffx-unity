@@ -319,20 +319,34 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(occ.HasTriangles);
             Assert.IsTrue(occ.HasSolidBetween(190f, 11.5f, 118.5f, 190f), "corner shelf above y=11.5 occludes");
 
-            // Warm up JIT once, then time 60,000 open-seabed queries (typical ComputeData budget on dense rooms)
+            // Warm up JIT once, then time 60,000 open-seabed queries (typical ComputeData budget on dense rooms),
+            // against the machine's speed at the moment (LoadFreeTiming, lane B557: a fixed 50 ms measured the box).
             Assert.IsFalse(occ.HasSolidBetween(50f, 11.5f, 118.5f, 50f));
-            var sw = System.Diagnostics.Stopwatch.StartNew();
+            const int Queries = 60000;
             int hits = 0;
-            for (int i = 0; i < 60000; i++)
+            void Ask()
             {
-                float x = ((i * 73) % 1700) * 0.1f + 0.5f;
-                float z = ((i * 137) % 1700) * 0.1f + 0.5f;
-                if (occ.HasSolidBetween(x, 11.5f, 118.5f, z)) hits++;
+                for (int i = 0; i < Queries; i++)
+                {
+                    float x = ((i * 73) % 1700) * 0.1f + 0.5f;
+                    float z = ((i * 137) % 1700) * 0.1f + 0.5f;
+                    if (occ.HasSolidBetween(x, 11.5f, 118.5f, z)) hits++;
+                }
             }
-            sw.Stop();
+            Ask();
+            // 0.96 of the machine loop the 60k queries on an idle box (lane B557; 3.1 ms against 3.2 ms), 1.15 with
+            // a busy loop pinned to every logical CPU; the old limit of 50 ms was 15x the idle figure and measured
+            // the box. 2.5x the idle figure is the limit, under the 3x of a busy loop planted before the queries
+            // (2.9).
+            const double QueriesPerMachineMs = 2.4;
+            var least = LoadFreeTiming.Least(Ask);
             Assert.That(hits, Is.EqualTo(0), "open seabed has no solid occluder above y=11.5");
-            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(50),
-                $"60k open-seabed HasSolidBetween queries took {sw.ElapsedMilliseconds} ms (must short-circuit cells below yLo)");
+            string cost = $"{least.WorkMs:0.0} ms with the machine loop at {least.MachineMs:0.00} ms "
+                + $"({least.Ratio:0.000} of it the queries; an idle box gives about 0.96, "
+                + $"the limit {QueriesPerMachineMs})";
+            TestContext.WriteLine("60k open-seabed HasSolidBetween queries: " + cost);
+            Assert.That(least.Ratio, Is.LessThan(QueriesPerMachineMs),
+                "60k open-seabed HasSolidBetween queries must short-circuit cells below yLo: " + cost);
         }
 
         [Test]
