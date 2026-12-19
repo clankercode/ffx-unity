@@ -39,6 +39,19 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B565 selftest-gameover-all: LANDED 820044b7a (lane ad8f0ca43)
+Every `--selftest*` run installs one shared game-over watch (`SelfTestGameOverWatch`): a battle self-test whose party
+is wiped now FAILs at once, naming the battle and save, instead of timing out or passing. Planted proof:
+`--selftest-gameover --selftest-wipe` (dev-only `ffxu_request_battle_lose`, gated by the dev win latch, the flag and a
+release-build refusal). Census test: every battle self-test is covered, floor per Runtime folder, no opt-outs. Lane by
+grok47-fast; glm54 high review: land with follow-ups, 3 fixes (planted loss waited while the battle is busy and lands
+once, else the battle held at status 2 for good; Smart Autobattle's second watch removed, one FAIL line; gate tests +
+dev-tools). Native 1051/0/2 + clippy; EditMode 196/196; x-left wipe exit 1 with one FAIL, no wipe PASS. Batch 237.
+Follow-ups: (a) `win_battle` has the same busy hold (B92/B310 code; once-only callers EnemyEditorSelfTest,
+MultipartBattleSelfTest could hang): add the busy refusal and make them ask again; (b) a planted wipe with an aeon out
+lacks `leave_battle`'s resume (unreachable today); (c) six dev-tool `RequestBattle` users and `--bench=battle` have no
+watch by design; (d) "no PASS after FAIL" holds by ordering only; (e) `--selftest-wipe=...` accepted by native, not C#.
+
 ## B560 cactuar-cute: LANDED 8c60ba46a (lane 256081620)
 The desert autosave cactuar is cuter: four front-facing looks drawn in code (Sprint kept, Button, Plush, Haniwa),
 joint normals blended across each joint; `Shipped = Look.Button` (lead's pick under the owner's no-questions night:
