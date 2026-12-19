@@ -1509,7 +1509,7 @@ the API 28 additions.
 | --- | --- |
 | `ffxu.state.mix_menu` | `true` while Rikku's Mix item-pick battle list (window kind `0x14`) is open, `false` otherwise. |
 | Event `mix_used(ev)` | Fires once per executed Mix (`MsCheckRikkuLimit` + `MsCommandCueProcess`/`MsSetRikkuLimit`): read-only `{ item_a, item_a_name, item_b, item_b_name, result, result_name, actor, actor_name, update, game_time }`. |
-| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). |
+| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). The host re-reads the bag once per game update while any mod handles this event (lane B564: loot that lands after a battle, on its results page, is news at once), and in battle otherwise; an unchanged bag costs no allocation. |
 | `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
 | `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
 | `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` pre-sorted by localized name and evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair }`, each pair carrying `a`, `a_name`, `a_count`, `a_label`, `b`, `b_name`, `b_count`, `b_label`, `available`). |
@@ -2982,10 +2982,21 @@ if not ok then ffxu.ui.toast("Auto-run Until: " .. why) end
 ### The bundled mod: Smarter Autobattle's Auto-run Until
 
 With auto-battle on in the field, Smarter Autobattle shows a small draggable *Auto-run Until* window: state and region
-rows, a Start/Stop button, and the stop condition — *None* (run forever) or *Captured all in this region* (every
-capturable fiend of the room's region at the capture max). Any menu, a room change or F4 off stops it; the condition is
-checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
-idle rule stands): the host drives the walking, and the mod hears only events.
+rows, a Start/Stop button, and the stop condition — *None* (run forever), *Captured all in this region* (every
+capturable fiend of the room's region at the capture max) or *Item count*. Any menu, a room change or F4 off stops it;
+the capture condition is checked on captures, region changes and battle end. The mod registers no `frame` or `update`
+handler (the 0 B/frame idle rule stands): the host drives the walking, and the mod hears only events.
+
+*Item count* (lane B564) adds rows under the condition: the watched item (`name ×count`, the party's first held item by
+name until one is picked), *Stop at* `n` (1..99, default 99) with `-10 -1 +1 +10` tabs, a *Find* line and a picker of
+every named item (`0x2000..0x206f`), held items first, then by name. With the pointer over the window, digits type the
+goal (two digits typed within 1.5 s of play time make one number), and letters, space and `-` filter the picker
+(Backspace or Delete erases); the keys still reach the game, as with every mod window. The run ends when the item's
+count reaches the goal — on `mix_changed`, wherever the loot lands (a battle's results page included, since the host
+now re-reads the bag every game update while any mod handles that event), never per frame. The stop toast and the
+status row name the item and the count (`Stopped: Potion ×20`); a condition already met when Start is pressed ends
+the run at once, and Start is refused while no item is picked. The choice (`ar_condition`, `ar_item`, `ar_goal`) is
+kept in the mod's store with the other rows.
 
 ## API version 52
 
