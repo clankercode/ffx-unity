@@ -8,6 +8,8 @@
 // Lane B463b (airship-map-design): the screen is an IAirshipMapScreen (AirshipMapScreens.Factory's, else the core's
 // AirshipMapView), linked by BoardScreenLink; and while the flow is not Off the game's own 2D overlay and its HELP line
 // are held hidden through the core's seams (MapLayers.SetUiOverlayHidden, MessageView.HideMessageWindow).
+// Seam 4: the host runs in every player's game (Settings › Interface › "Airship map" picks the game's list or the
+// board's look, AirshipMapChoice); self-ending runs keep the game's list unless asked (--airship-map-board).
 #nullable enable
 using System;
 using FFXU.Api;
@@ -78,12 +80,25 @@ namespace FFXU.Runtime.AirshipMap
 
         internal NavMapBoardFlow Flow => _flow;
 
+        /// <summary>
+        /// Lane B463b (seam 4): whether the host is made at start: for a player always (Settings › Interface › "Airship
+        /// map" then decides at each open, <see cref="AirshipMapChoice.BoardWanted"/>); a self-ending run only with
+        /// <c>--airship-map-board</c> or <c>--airship-map=glass|minimal</c>; never with <c>--airship-map=game</c>.
+        /// </summary>
+        internal static bool InstallsAtStart => AirshipMapChoice.HostInstalls(AirshipMapChoice.RunArg, AirshipMapChoice.RunBoardFlag,
+            Boot.IsSelfEnding(Environment.GetCommandLineArgs()));
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameSettings.Flag("airship-map-board"))
+            if (InstallsAtStart)
                 new GameObject("Airship map board").AddComponent<AirshipMapBoardHost>();
         }
+
+        /// <summary>Lane B463b (seam 4): the board takes the game's list (the setting, unless the command line pins it).
+        /// Read only while the flow is Off: a change in Settings applies at the next open, never under an open board.</summary>
+        private static bool Wanted() => AirshipMapChoice.BoardWanted(AirshipMapChoice.RunArg, AirshipMapChoice.RunBoardFlag,
+            UserSettings.Current.AirshipMapScreen, AirshipMapScreens.Factory?.Invoke() != null);
 
         private void Awake()
         {
@@ -190,8 +205,12 @@ namespace FFXU.Runtime.AirshipMap
             // dialogue opens on window 1 in 34 rooms), so the holds are let go.
             if (GameHost.Instance is not { Started: true } host) { HoldGameUi(BoardPhase.Off); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            BoardFacts facts = FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now),
-                _flow.LockStep.AllRowsSeen ? null : NavMapListReader);
+            // seam 4: with "Airship map" on the game's own list the board sees no list, so it stays Off (one that is up
+            // runs to its end first)
+            BoardFacts facts = _flow.Phase != BoardPhase.Off || Wanted()
+                ? FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now),
+                    _flow.LockStep.AllRowsSeen ? null : NavMapListReader)
+                : default;
             BoardAction a = _flow.Tick(facts, now);
 
             _link.Step(Screen(), a);

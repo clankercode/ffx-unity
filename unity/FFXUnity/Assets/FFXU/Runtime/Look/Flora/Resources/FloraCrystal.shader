@@ -26,10 +26,6 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
     struct CrystalItem { float3 position; float seed; float4 colour; float scale; float kind; float2 extra; float4 light; float4 window; };
     StructuredBuffer<CrystalItem> _CrystalItems;
     int _InstanceBase;
-    float _MaxDistance;
-    float4 _SkinMean, _SkinGlow;
-    float _Textured;
-    float _CrystalLook;
 
     struct CrystalAttributes { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR; float2 uv : TEXCOORD0; };
     struct CrystalVaryings
