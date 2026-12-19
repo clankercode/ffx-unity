@@ -357,11 +357,12 @@ namespace FFXU.Tests.EditMode
             Assert.That(AutosaveChocobo.IsDesertRoom(null), Is.False);
         }
 
-        // Lane B555: every look drawn for the owner's pick (Sprint, Mochi, Dash) is a full sheet of green, outlined,
-        // animated frames that stay inside their cells; the shipped one is what BuildPixels() draws.
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
+        // Every cactuar look (B560: all of AutosaveCactuarSprite.Looks, so a new look is covered without a new case).
+        static int[] AllCactuarLooks() => Array.ConvertAll(AutosaveCactuarSprite.Looks, l => (int)l);
+
+        // Lane B555/B560: every look (Sprint as first shipped, B560's Button, Plush and Haniwa) is a full sheet of green,
+        // outlined, animated frames that stay inside their cells; the shipped one is what BuildPixels() draws.
+        [TestCaseSource(nameof(AllCactuarLooks))]
         public void CactuarSheetHasGreenAnimatedFramesWithDarkOutline(int lookIndex)
         {
             var look = (AutosaveCactuarSprite.Look)lookIndex;
@@ -445,9 +446,7 @@ namespace FFXU.Tests.EditMode
 
         // Lane B555 (owner: "the distinctive bent limbs (90deg joints)"): every elbow and knee of every look is a right
         // angle on every frame, and the two steps hold different poses (the swap is the run).
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
+        [TestCaseSource(nameof(AllCactuarLooks))]
         public void CactuarElbowsAndKneesAreRightAnglesOnEveryFrame(int lookIndex)
         {
             var look = (AutosaveCactuarSprite.Look)lookIndex;
@@ -465,9 +464,7 @@ namespace FFXU.Tests.EditMode
         // Review B555: the test above checks the pose numbers fed in; this one measures the limbs where the painter
         // puts them (after lean, squash and arm lift), so a transform that bends a drawn joint off 90° goes red, and
         // checks the sheet really is inked at every joint and hand/foot.
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
+        [TestCaseSource(nameof(AllCactuarLooks))]
         public void DrawnElbowsAndKneesAreRightAnglesAndInkedOnEveryFrame(int lookIndex)
         {
             var look = (AutosaveCactuarSprite.Look)lookIndex;
