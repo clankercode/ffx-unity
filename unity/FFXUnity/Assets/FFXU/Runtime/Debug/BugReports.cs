@@ -269,18 +269,20 @@ namespace FFXU.Runtime
             /// </summary>
             internal readonly int LongestAt;
             internal readonly double LongestCpu, KeyCpu;
-            internal readonly string LongestFrame, KeyFrameMadeOf;
+            internal readonly string LongestFrame, KeyFrameMadeOf, LongestByTheClock;
 
             internal Costs(double gather, double dump, double keyFrame, double box, double submit, double done,
                 List<double> work, List<double> render, List<double> gpu, double wall, double begin, string heavy, string stages, string detail,
                 double held, int heldAt, int heldFrames, double rawLongest, double doneRaw, string graphicsApi = "",
-                int longestAt = 0, double longestCpu = 0, double keyCpu = 0, string longestFrame = "", string keyFrameMadeOf = "")
+                int longestAt = 0, double longestCpu = 0, double keyCpu = 0, string longestFrame = "", string keyFrameMadeOf = "",
+                string longestByTheClock = "")
             {
                 Gather = gather; Dump = dump; KeyFrame = keyFrame; Box = box; Submit = submit; Done = done; Wall = wall;
                 Begin = begin; Heavy = heavy; Stages = stages; Detail = detail;
                 Held = held; HeldAt = heldAt; HeldFrames = heldFrames; RawLongest = rawLongest; DoneRaw = doneRaw;
                 LongestAt = longestAt; LongestCpu = longestCpu; KeyCpu = keyCpu;
                 LongestFrame = longestFrame ?? ""; KeyFrameMadeOf = keyFrameMadeOf ?? "";
+                LongestByTheClock = longestByTheClock ?? "";
                 Frames = work.Count;
                 RenderFrames = render?.Count ?? 0;
                 GpuFrames = gpu?.Count ?? 0;
@@ -324,7 +326,9 @@ namespace FFXU.Runtime
                     Begin, Stages.Length == 0 ? "-" : Stages, Heavy.Length == 0 ? "none" : Heavy, Detail)
                 // lane B567: what the gated frame and the key's frame were made of
                 + (LongestFrame.Length == 0 ? "" : "; " + LongestFrame)
-                + (KeyFrameMadeOf.Length == 0 ? "" : "; " + KeyFrameMadeOf);
+                + (KeyFrameMadeOf.Length == 0 ? "" : "; " + KeyFrameMadeOf)
+                // lane B567: set when the frame with the most time to it by the clock is not the gated frame
+                + (LongestByTheClock.Length == 0 ? "" : "; " + LongestByTheClock);
         }
 
         private void Awake()
@@ -1614,12 +1618,13 @@ namespace FFXU.Runtime
         {
             var work = new List<double>(_frames.Count);
             double held = 0, raw = 0, longest = -1, longestHold = 0;
-            int heldAt = 0, heldFrames = 0, longestAt = 0;
+            int heldAt = 0, heldFrames = 0, longestAt = 0, clockAt = 0;
+            double clockHold = 0;
             for (int i = 0; i < _frames.Count; i++)
             {
                 FrameCost f = _frames[i];
                 double hold = f.Bounded ? BoxHold.HoldMs(f.Start, f.End, f.Work) : 0;
-                raw = Math.Max(raw, f.Work);
+                if (f.Work > raw) { raw = f.Work; clockAt = i; clockHold = hold; }
                 if (hold < BoxHold.LeastMs) hold = 0;
                 else
                 {
@@ -1630,7 +1635,7 @@ namespace FFXU.Runtime
                 if (own > longest) { longest = own; longestAt = i; longestHold = hold; }
                 work.Add(own);
             }
-            string longestFrame = "", keyFrame = "";
+            string longestFrame = "", keyFrame = "", clockFrame = "";
             double longestCpu = 0, keyCpu = 0;
             if (_frames.Count > 0)
             {
@@ -1639,13 +1644,17 @@ namespace FFXU.Runtime
                 longestCpu = _frames[longestAt].CpuMs;
                 keyFrame = FrameLine("the key's frame", 0, 0);
                 keyCpu = _frames[0].CpuMs;
+                // lane B567: the frame with the most time to it by the clock, when the gate read another: it says whether
+                // the report kept the main thread waiting (a read-back, a file) or the box did (it is raw_longest_ms's frame)
+                if (clockAt != longestAt)
+                    clockFrame = FrameLine("the longest by the clock +" + clockAt, clockAt, clockHold);
             }
             return new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs, work, _renderTimes, _gpuTimes,
                 (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs, string.Join(", ", _heavy), string.Join(", ", _stages),
                 string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}; the longest frame +{5} ({6:F2} ms)",
                     _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs),
                 held, heldAt, heldFrames, raw, _doneRawMs, SystemInfo.graphicsDeviceType.ToString(),
-                longestAt, longestCpu, keyCpu, longestFrame, keyFrame);
+                longestAt, longestCpu, keyCpu, longestFrame, keyFrame, clockFrame);
         }
 
         /// <summary>

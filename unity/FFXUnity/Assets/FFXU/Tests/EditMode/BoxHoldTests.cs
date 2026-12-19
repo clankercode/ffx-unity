@@ -187,6 +187,21 @@ namespace FFXU.Tests.EditMode
                 longestAt: 1, longestCpu: 5.58, keyCpu: 4.6, longestFrame: "the longest frame +1: work 18.32 ms", keyFrameMadeOf: "the key's frame: work 5 ms");
             Assert.That(costs.LongestAt, Is.EqualTo(1));
             StringAssert.EndsWith("; the longest frame +1: work 18.32 ms; the key's frame: work 5 ms", costs.Line());
+            Assert.That(costs.LongestByTheClock, Is.Empty, "the gate read the frame with the most time to it: nothing more to say");
+        }
+
+        [Test]
+        public void TheLineNamesTheFrameWithTheMostTimeWhenTheGateReadAnother()
+        {
+            // lane B567: the lead's question of a CPU-time gate: a frame that waited is still named, after the key's frame
+            var work = new List<double> { 5, 13, 22.83, 6 };
+            var none = new List<double>();
+            var costs = new BugReports.Costs(0, 0, 5, 0, 0, 0, work, none, none, 0, 0, "", "", "", 0, 0, 0, 22.83, 0,
+                longestAt: 1, longestCpu: 12.97, keyCpu: 4.6, longestFrame: "the longest frame +1: work 19.38 ms",
+                keyFrameMadeOf: "the key's frame: work 5 ms", longestByTheClock: "the longest by the clock +2: work 22.83 ms");
+            StringAssert.EndsWith(
+                "; the longest frame +1: work 19.38 ms; the key's frame: work 5 ms; the longest by the clock +2: work 22.83 ms",
+                costs.Line());
         }
 
         [Test]

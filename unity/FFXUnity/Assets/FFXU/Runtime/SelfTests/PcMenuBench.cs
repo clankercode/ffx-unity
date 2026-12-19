@@ -582,10 +582,12 @@ namespace FFXU.Runtime
             Debug.Log(string.Format(c,
                 "ffx pc-menu bug_report: longest_ms={0:F3} mean_ms={1:F3} p95_ms={2:F3} p99_ms={3:F3} key_ms={4:F2} box_ms={5:F2} submit_ms={6:F2} dump_ms={7:F2} map_ms={8:F3} render_mean_ms={9:F3} render_p95_ms={10:F3} render_p99_ms={11:F3} gpu_mean_ms={12:F3} gpu_p95_ms={13:F3} gpu_p99_ms={14:F3} wall_ms={15:F0} box_hold_ms={16:F3} raw_longest_ms={17:F3}{18} gate={19}",
                 longest, r.Mean, r.P95, r.P99, r.KeyFrame, r.Box, r.Submit, r.Dump, reports.LastStillMs, r.RenderMean, r.RenderP95, r.RenderP99, r.GpuMean, r.GpuP95, r.GpuP99, r.Wall, r.Held, r.RawLongest, heavy, ok ? "pass" : "fail"));
-            // lane B567: what the frame the gate read and the key's frame were made of, with or without the trace (the release
-            // check runs without it)
-            if (r.LongestFrame.Length > 0 || r.KeyFrameMadeOf.Length > 0)
-                Debug.Log("ffx pc-menu bug_report frames: " + r.LongestFrame + "; " + r.KeyFrameMadeOf);
+            // lane B567: what the frame the gate read and the key's frame were made of, and the frame with the most time to
+            // it by the clock when that is another frame (what it waited for), with or without the trace (the release check
+            // runs without it)
+            if (r.LongestFrame.Length > 0 || r.KeyFrameMadeOf.Length > 0 || r.LongestByTheClock.Length > 0)
+                Debug.Log("ffx pc-menu bug_report frames: " + r.LongestFrame + "; " + r.KeyFrameMadeOf
+                    + (r.LongestByTheClock.Length == 0 ? "" : "; " + r.LongestByTheClock));
         }
 
 
