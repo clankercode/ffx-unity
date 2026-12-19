@@ -94,6 +94,11 @@ void ffxu_enable_dev_battle_win(void);
  * (Native_7034_BtlSetEndForced(2)). Refused (0) unless ffxu_enable_dev_battle_win
  * was called before ffxu_start. Result appears in ffxu_request_results. */
 int32_t ffxu_request_battle_win(ffxu_game *g);
+/* Lane B565: ends the active battle as the party falling (END_FORCED 1), through
+ * the game's own end path. Refused (0) unless ffxu_enable_dev_battle_win was
+ * called before ffxu_start and the process was started with --selftest-wipe.
+ * Result appears in ffxu_request_results. True means queued, not that it ended. */
+int32_t ffxu_request_battle_lose(ffxu_game *g);
 /* Lane B530 (lua-eval, dev builds): call right before ffxu_start so the game
  * accepts ffxu_eval_read / ffxu_eval_write / ffxu_eval_base. ffxu_start takes
  * the permission (one-shot, as battle-win); without it every eval memory call
