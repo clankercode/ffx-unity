@@ -33,6 +33,19 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B559 lake-polish: LANDED 29fac3133 (lane 7ea954f74)
+The owner's "New, subtle" lake ships as the default (.6, .55, .65; `--flora-lake=new` brings back B548's 1,1,1). Road
+ridges had two causes in B548's snow: a sine sastrugi at ~0.7 m and a grain normal from finite differences of the
+square-lattice LakeNoise. Both removed for every lake room; drifts are two rotated octaves (3-12 m), flatter on the walk
+floor. Stripe strength across maca00's road: Classic 1.53, B548 subtle 2.12, polished 1.48. Snow: powder lift, cool
+shade in hollows, finer rarer sparkle. GPU -0.05 ms (maca00/02), main flat; sweep 3/3 exact. Opus high lane; Opus
+medium review: land with follow-ups, 2 fixes (the ridge test now refuses the whole class: any LakeNoise finite
+difference, off-grid sample, sin/cos or screen derivative; `--flora-lake=classic` now acts like `off`, it fell through
+to the default). POSTLAND OK 174/174. Owner check 507. Follow-ups: (a) apply the cool shade before the powder lift (or
+let the lift follow sun) so snow keeps full shadow-map contrast; (b) a picture test of stripe energy on a fixed maca00
+road crop for release checks; (c) pictures taken with `--flora-lake=classic` before 1f525d48d show the subtle lake;
+(d) still open from B558: lake-ice-bake.
+
 ## B558 lake-gpu-cuts: LANDED f0596097c (lane 1c6b74c0a)
 Follow-up to B548. Lake GPU cost **not** brought under the ~1 ms guide: +2.13 ms (maca00) / +2.44 ms (maca02) GPU
 at 1861x1024 on x-left; nearly all of it is the deep-ice fracture trace. Cuts (b) skip `LakeCurtain` past depth 700
