@@ -1781,9 +1781,10 @@ The census measures each texture's `sand_share` and `mean_lum` and each material
 
 `FFXU_UNITY_HOST=test-box tools/unity.sh build linux64` (and `check`, `test EditMode <filter>`, `settings`, `csproj`)
 runs the Unity editor on test-box instead of here, so the editor's memory and CPU come from the host. Unset,
-everything is exactly as before (local editor, mirror, quick check). The run still takes this machine's build and
-Unity slots first, as a local build does: the slots queue is not bypassed (review of B556; whether a remote run
-should skip this machine's Unity slot is the lead's call).
+everything is exactly as before (local editor, mirror, quick check). The run takes this machine's build and
+Unity slots only once the host's editor lock is free, and gives them back if it loses the race for that lock
+(lane B566): a run that only waits for another lane's editor on test-box holds no slot here, so local builds and
+editors are not queued behind it. The slots queue is not bypassed.
 
 - **What is sent.** The project (`unity/FFXUnity`, the same file set the mirror sync copies: `Assets/`, `Packages/`,
   `ProjectSettings/`, including the native plug-in under `Assets/FFXU/Plugins/` — the `.so` built here; Rust is
@@ -1799,8 +1800,17 @@ should skip this machine's Unity slot is the lead's call).
   caller killed here cannot leave it held for ever: an editor already running finishes by itself (nobody on the
   host is told), and a caller killed while it waits for the lock leaves nothing there and starts no editor. A
   second run waits and prints who holds the lock; `.unity-host.lock.holder` on the host names the checkout, the
-  method and the editor's own PID and start time. To end a hung editor: read that file and kill exactly that PID
-  on the host. Never touch another user's processes on the host (Trackmania runs there).
+  method and the editor's own PID and start time. A hung editor is ended by the time limit below; to end one
+  sooner, read that file and kill exactly that PID on the host. Never touch another user's processes on the
+  host (Trackmania runs there).
+- **A display for the editor** (lane B566). The editor on the host has no display server (an ssh session), and
+  `UnityEngine.Screen`'s monitor calls crash it there (SIGSEGV in `GetDisplayLayout`, caught when the Settings
+  pages were built). Two guards: the run starts a private Xvfb on a free display number (`-displayfd`; started
+  and stopped by the run, checked to be installed first, `FFXU_UNITY_REMOTE_DISPLAY=0` turns it off), and the
+  menus ask Unity about the display only through `FFXU.Runtime.UI.DisplayServer`, which answers without
+  asking on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` (`DisplayServerTests` fails on a direct `Screen`
+  monitor call under `Runtime/UI`). Without a display the Monitor row says Current and the sizes fall back to
+  the window's own.
 - **Quoting.** ssh joins its arguments with spaces and the host's login shell (zsh on test-box) parses the line
   again, so every remote argument is single-quoted by `remote_quote` in `tools/unity.sh`. `printf %q` is not
   safe there (`=ls` becomes a path). New remote calls go through `remote_ssh` and `remote_rsync` only (BatchMode,
@@ -1808,7 +1818,19 @@ should skip this machine's Unity slot is the lead's call).
 - **What comes home.** The player (`$FFXU_PLAYER_DIR/linux64`: fetched into `linux64.fetch.*` beside it and
   swapped in only when the executable and `FFXUnity_Data/Managed` are both there, so a cut-short fetch never
   replaces the old player and is never stamped as built), the editor log (`.scratch/unity-*.log`, fetched when the
-  run fails too, judged exactly as locally) and the test results XML. Exit codes pass through.
+  run fails too, judged exactly as locally) and the test results XML (into a temp folder first, copied home only
+  when whole). Exit codes pass through. A remote test run also tees the editor's session into
+  `.scratch/unity-host-*.session.log` here.
+- **Time limit** (lane B566). `FFXU_UNITY_REMOTE_TIMEOUT` (seconds, default 3600, `0` = none) bounds one
+  remote run from its start; a cold test-box compile takes about 20 minutes. At the limit the host script ends
+  only that run's editor, by the exact PID it recorded (`TERM`, `KILL` after `FFXU_UNITY_REMOTE_KILL_GRACE`,
+  default 20 s), stops the Xvfb it started, frees the host lock and exits 124. Other processes on the host are
+  never touched. A results XML the editor finished writing before it hung still decides the verdict.
+- **Clear FAIL lines** (lane B566). An editor crash (`Caught fatal signal` in its log: the crash line and the
+  first stack frames, ours named), a missing or 0-byte results XML and an unfinished one (`no </test-run>`)
+  each end a test run with one `FAIL:` line that says which, locally and remotely. A value that is not a
+  whole number in `FFXU_UNITY_REMOTE_TIMEOUT` or `FFXU_UNITY_REMOTE_KILL_GRACE` is refused with exit 2 before
+  any lock, sync or ssh.
 - **Refused on a remote host** (exit 2, before any lock, sync or ssh): `FFXU_BACKEND=il2cpp` (Mono there; IL2CPP
   here), `build win64`, `open` and `configure-splash` (no remote form). Differences that are not refusals: there
   is no quick `dotnet` check on the host (no SDK there), so `check` means the editor on the host; player builds
@@ -1822,10 +1844,19 @@ should skip this machine's Unity slot is the lead's call).
   local-only paths above: just unset `FFXU_UNITY_HOST`. The host's sign-in is the owner's step (the `unity auth`
   and `unity license` commands on the host); never run those for someone else, and never read the host's sign-in
   or licence files.
-- Unit tests (`bash tools/tests/test_unity_remote.sh`): the real `tools/unity.sh` against a simulated host (ssh
-  stub that parses the line with a fresh shell, zsh where installed; rsync stub; a fake `unity`; real flock), no
-  box touched. It covers quoting, the file set, the host lock, verdicts, the test filter, the local path without
-  the variable, refusals, the player fetch and the HEAD export.
+- Unit tests, no box touched, the real `tools/unity.sh` on a simulated host (`tools/tests/lib_unity_fake_host.sh`:
+  ssh stub that parses the line with a fresh shell, zsh where installed; rsync stub; a fake `unity` that can
+  crash, hang or write no XML; a fake Xvfb; real flock):
+  - `bash tools/tests/test_unity_remote.sh` covers quoting, the file set, the host lock, verdicts, the test
+    filter, the local path without the variable, refusals, the player fetch and the HEAD export.
+  - `bash tools/tests/test_unity_remote_guards.sh` (lane B566) covers the settings refusal, no local slot while
+    the run waits for the host, a lost race for the host lock, the time limit (the editor ended by its PID, an
+    editor that ignores `TERM`, a dead caller, a finished XML at the limit), the private display (default, a
+    chosen one, Xvfb failing or missing) and the crash and results-XML verdicts.
+  - `bash tools/tests/test_unity_exit_status.sh` (lane B566) runs every success path, local and remote, as a
+    script's last command and as `main ... || rc=$?`, and scans `tools/unity.sh` and `tools/release.sh` with
+    `tools/tests/and_tail_scan.py`: a `condition && command` list must never end a function or a branch, since
+    under `set -e` its false side fails the whole run.
 
 ## Progress builds (`tools/release.sh`)
 
