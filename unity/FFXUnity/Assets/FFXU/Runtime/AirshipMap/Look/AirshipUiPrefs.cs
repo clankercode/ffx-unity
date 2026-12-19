@@ -1,7 +1,8 @@
 // FFXU (lane B463b round 2, airship-map-design): what the airship screen keeps between runs, in FFXU's own data folder
-// (airship-ui.json beside settings.json), never in the game's save: the look the player picked (glass, or the minimal
-// take) and the destinations they last flew to, newest first, each once, at most RecentMax. A file that is missing,
-// unreadable or names unknown things reads as nothing kept; nothing here throws into the screen.
+// (airship-ui.json beside settings.json), never in the game's save: the destinations the player last flew to, newest
+// first, each once, at most RecentMax. (The look is a setting: AirshipMapChoice, Settings › Interface › "Airship map".)
+// A file that is missing, unreadable or names unknown things reads as nothing kept; nothing here throws into the
+// screen.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -22,12 +23,10 @@ namespace FFXU.Runtime.AirshipMapLooks
         private sealed class FileDto
         {
             public int version = FileVersion;
-            public string take = "";
             public int[] recent = Array.Empty<int>();
         }
 
-        private static bool _loaded;
-        private static string _take = "";
+        private static bool _loaded, _memoryOnly;
         private static readonly List<int> RecentList = new List<int>(RecentMax + 1);
 
         /// <summary>Counts every change (a screen rebuilds its recent rows only when this moved on).</summary>
@@ -40,23 +39,6 @@ namespace FFXU.Runtime.AirshipMapLooks
         }
 
         internal static string FilePath => Path.Combine(Paths.Data, FileName);
-
-        /// <summary>The take the player picked last, false when none is kept.</summary>
-        internal static bool TryTake(out AirshipUiTake take)
-        {
-            Load();
-            return AirshipUiBoardScreen.TryTake(_take, out take);
-        }
-
-        internal static void SetTake(AirshipUiTake take)
-        {
-            Load();
-            string name = AirshipUiSelfTest.Name(take);
-            if (name == _take) return;
-            _take = name;
-            Version++;
-            Save();
-        }
 
         /// <summary>The player flew to <paramref name="dest"/>: it goes to the front of the recent list.</summary>
         internal static void Record(int dest)
@@ -98,7 +80,6 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (_loaded) return;
             _loaded = true;
-            _take = "";
             RecentList.Clear();
             string path = FilePath;
             try
@@ -106,7 +87,6 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (!File.Exists(path)) return;
                 var dto = JsonUtility.FromJson<FileDto>(File.ReadAllText(path, Encoding.UTF8));
                 if (dto == null) return;
-                _take = AirshipUiBoardScreen.TryTake(dto.take, out var t) ? AirshipUiSelfTest.Name(t) : "";
                 Clean(dto.recent, RecentList, RecentMax);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -117,6 +97,7 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         private static void Save()
         {
+            if (_memoryOnly) return;
             string dir = Paths.Data;
 #if UNITY_EDITOR
             GuardTestWrite(dir);
@@ -126,7 +107,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             try
             {
                 Directory.CreateDirectory(dir);
-                var dto = new FileDto { take = _take, recent = RecentList.ToArray() };
+                var dto = new FileDto { recent = RecentList.ToArray() };
                 byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(dto, true));
                 try
                 {
@@ -166,10 +147,12 @@ namespace FFXU.Runtime.AirshipMapLooks
         }
 #endif
 
-        /// <summary>Self-tests: the recent list as given, in memory only (nothing is written).</summary>
+        /// <summary>Self-tests: the recent list as given, and from here on everything in memory only (a look switch or a
+        /// flight in the run writes nothing: the player's own file is never touched by a self-test).</summary>
         internal static void SeedForSelfTest(IReadOnlyList<int> dests)
         {
             Load();
+            _memoryOnly = true;
             RecentList.Clear();
             foreach (int d in dests) if (ValidDest(d) && !RecentList.Contains(d) && RecentList.Count < RecentMax) RecentList.Add(d);
             Version++;
@@ -180,7 +163,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         internal static void ResetForTest()
         {
             _loaded = false;
-            _take = "";
+            _memoryOnly = false;
             RecentList.Clear();
         }
 #endif
