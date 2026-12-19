@@ -1,0 +1,3 @@
+old Sprint: bytes=1777344 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0000,1.0000] alpha<=1.000 blush<=-Infinity buildMedianMs=66.4 firstMs=70.4
+old Mochi: bytes=1697856 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0001,1.0000] alpha<=1.000 blush<=0.713 buildMedianMs=64.1 firstMs=63.8
+old Dash: bytes=1818272 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0000,1.0000] alpha<=1.000 blush<=-Infinity buildMedianMs=70.4 firstMs=71.1
