@@ -505,12 +505,16 @@ remote_settings_ok() {
 # itself failed). $1 = who, for the host's holder file and notes; the rest: the CLI's arguments. Losing the race for
 # the lock is retried a few times and no more: an exit status is a number an editor could return too, and the loop
 # must end whatever keeps happening. On a lost race this machine's slots go back until the host is free again.
+# A loss does not count when the wait before it saw another job holding the lock (a race that was lost fairly:
+# queued lanes take the host one after another, and the slowest of six must not be the one told to go away). What
+# counts is losing again and again with nobody ahead: a host whose script exits 75 for its own reason.
 remote_under_lock() {
     local who=$1 rdir rc=0 tries=0
     rdir=$(remote_dir)
     shift
     while :; do
         remote_wait_lock "$(remote_lock_file)" || return $?
+        if (( remote_seen_holder )); then tries=0; fi
         remote_take_slots
         rc=0
         remote_session_log=${session_log:-}
