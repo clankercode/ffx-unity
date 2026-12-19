@@ -929,7 +929,6 @@ namespace FFXU.Runtime
                 + $"summary='{grid.StatsSummaryTextForTest}'");
             // Lane B569: the T key itself closes and opens the panel while T is the grid's.
             yield return StatsKeyRound(grid);
-            if (_done) yield break;
             // Expand every type with per-amount data (the stills show the panel all-expanded).
             string first = "", second = "";
             int expandCount = 0;
