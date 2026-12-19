@@ -534,8 +534,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>
         /// The view follows the cursor: a row the keys step to draws it part way toward the row's place; a chosen place
         /// is flown in on with a turn (held where it was clicked, or in the middle of the open map); a hover with the
-        /// pointer holds the view still so nothing slides out from under it; letting a pointer's choice go gives the
-        /// view back to the game. A hidden screen gives it back.
+        /// pointer starts no move of its own (a glide already under way still lands); letting a pointer's choice go
+        /// gives the view back to the game. A hidden screen gives it back.
         /// </summary>
         private void AimView(int row, int chosen, bool rowMoved, bool choiceChanged)
         {

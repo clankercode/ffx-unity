@@ -87,7 +87,6 @@ namespace FFXU.Runtime.AirshipMapLooks
             UiArt.Fill(_course);
             _mapLayer.Insert(0, _course);
             BuildShip(glass);
-            _reticle?.BringToFront();
             if (glass) BuildRecentGlass(); else BuildRecentMinimal();
             BuildChip(glass);
         }
@@ -165,7 +164,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (glass) DressShipGlass(m); else DressShipMinimal(m);
             m.Root.Add(m.Plate);
             m.Root.style.opacity = 0f;
-            _mapLayer.Add(m.Root);
+            // straight under the reticle (built with the take), so the reticle stays on top with no layer moved
+            int reticleAt = _reticle == null ? -1 : _mapLayer.IndexOf(_reticle);
+            if (reticleAt >= 0) _mapLayer.Insert(reticleAt, m.Root); else _mapLayer.Add(m.Root);
             _ship = m;
         }
 

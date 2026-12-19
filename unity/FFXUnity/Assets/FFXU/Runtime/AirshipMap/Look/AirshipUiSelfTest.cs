@@ -166,6 +166,8 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (!Open(take)) yield break;
                 var s = _screen!;
                 yield return Steps(30);
+                // the view eases in on the opening row: the stills and the pointer's aim wait for it to land
+                yield return HopLanded();
                 if (!Check(s, name)) yield break;
                 yield return Shot(shots, name + "-idle-" + size + ".png");
 
@@ -178,6 +180,10 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (s.Cursor.Index != row) { Finish(false, $"{name}: the pointer on {s.Places[ShowPlace].Name} left the cursor on row {s.Cursor.Index}, not {row}"); yield break; }
                 yield return Shot(shots, name + "-hover-" + size + ".png");
 
+                // click where the place stands now, as a player's pointer would
+                at = s.MarkAt(ShowPlace) + new Vector2(3f, 2f);
+                s.PointerMove(at);
+                yield return Steps(1);
                 s.Click(at);
                 yield return Steps(60);
                 if (s.Cursor.Chosen != row) { Finish(false, $"{name}: the click chose row {s.Cursor.Chosen}, not {row}"); yield break; }
@@ -223,6 +229,17 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_screen == null) return;
             Destroy(_screen.gameObject);
             _screen = null;
+        }
+
+        /// <summary>Steps until the view's hop holds still (at most 3 s of the screen's clock).</summary>
+        private IEnumerator HopLanded()
+        {
+            for (int i = 0; i < 180; i++)
+            {
+                var hop = AirshipUiCameraHop.Instance;
+                if (hop == null || hop.Settled) yield break;
+                yield return Steps(1);
+            }
         }
 
         /// <summary><paramref name="n"/> frames with the screen's clock stepped 1/60 s each.</summary>
@@ -300,15 +317,16 @@ namespace FFXU.Runtime.AirshipMapLooks
             var end = new WaitForEndOfFrame();
             var gaps = new List<double>(seconds * 60 + 60);
             int frames = seconds * 60;
-            Vector2 at = s.MarkAt(ShowPlace) + new Vector2(3f, 2f);
-            Vector2 from = at + new Vector2(260f, -150f);
+            var aim = new Vector2(3f, 2f);
+            Vector2 from = s.MarkAt(ShowPlace) + aim + new Vector2(260f, -150f);
             for (int f = 0; f < frames; f++)
             {
                 if (f > 0) _clock += 1f / 60f;
                 switch (f)
                 {
                     case 30: case 45: case 60: case 75: s.Step(1); break;
-                    case 180: s.Click(at); break;
+                    // where the place stands now: the view may still be gliding after the key steps
+                    case 180: s.Click(s.MarkAt(ShowPlace) + aim); break;
                     case 252: s.BackKey(); break;
                     case 276: s.Wheel(1); break;
                     case 288: s.Wheel(1); break;
@@ -319,7 +337,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 {
                     float t = (f - 96) / 60f;
                     float e = 1f - (1f - t) * (1f - t) * (1f - t);
-                    s.PointerMove(Vector2.Lerp(from, at, e));
+                    s.PointerMove(Vector2.Lerp(from, s.MarkAt(ShowPlace) + aim, e));
                 }
                 yield return end;
                 clip.Frame((uint)Time.frameCount);
