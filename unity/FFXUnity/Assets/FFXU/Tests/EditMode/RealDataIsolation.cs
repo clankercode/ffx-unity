@@ -191,6 +191,10 @@ public sealed class RealDataIsolation
         // Release would leave every later test's overlays or message windows hidden.
         MapLayers.ClearUiOverlayHoldsForTest();
         MessageView.ClearHiddenMessageWindowsForTest();
+        // Review of test-hold-resets: the one registry of that class this reset still missed. A mod's registered clip
+        // overrides sit in static lists by owner; a test that fails between Register and Clear leaves its clip on
+        // every later test's rigs (and AllowInClassic on).
+        FFXU.Runtime.Animation.ClipOverrides.ResetForTest();
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
