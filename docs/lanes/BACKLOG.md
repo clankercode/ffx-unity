@@ -12,6 +12,9 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 - (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
+- (d) `EffectAllocTests.EffectBlendBeginAndStartsDoNotAllocateForBattleScaleCaptures`: first seen in release 258
+  (2026-12-19), failed in the full run beside (a), passed alone. Another zero-allocation window that a busy full
+  run can break; fix it with (a), not by retrying (`.scratch/release-258/flakes.txt`).
 
 
 
