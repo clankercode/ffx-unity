@@ -1,30 +1,35 @@
-pending e83fc9869
+ready 4b3ae959e
 
-Draft, not ready. Unity check, EditMode, the sweep and the live shots stay pending until the lead says to merge `ffxu-dev` and run them on x-left (`FFXU_UNITY_HOST=x-left`), after B556. This machine is under 10 GB available, so no Unity job was started here.
+# B563 flora-target-outline
 
-## Done (e83fc9869)
+The four shaders that replace ClassicMap (`FloraLakeMap`, `FloraMossMap`, `FloraPathMap`, `FoliageMap`) UsePass ClassicMap's `TARGETMASK` and `TARGETID`. ClassicMap was not edited. An include-only program is dropped (Unity reads `#pragma` before expanding includes), so UsePass, not four copies. `MapTargetPass.hlsl` is gone.
 
-The four shaders that replace ClassicMap on map geometry (`FloraLakeMap`, `FloraMossMap`, `FloraPathMap`, `FoliageMap`) each have ClassicMap's TargetMask and TargetId passes. The program is one include, `Shaders/Resources/MapTargetPass.hlsl`, not four copies. `ClassicMap.shader` was not edited, so Classic stays the source of truth.
+The other flora shaders' loose Properties floats sit in `ClassicSurface.hlsl`'s one `UnityPerMaterial` buffer. Textures, structured buffers, `_InstanceBase`, vine MPB floats, `_FoliageGrassDebug` and `_HeroToWorld` stay outside.
 
-The nine other flora shaders' Properties floats now sit in `ClassicSurface.hlsl`'s one `UnityPerMaterial` buffer. A second buffer is illegal. Instancing offsets, textures, structured buffers and per-draw blocks that are not Properties stay outside (`_InstanceBase`, the vine MPB floats, `_FoliageGrassDebug`, `_HeroToWorld`).
-
-`FloraLakeTests.MapReplacingShadersHaveClassicMapTargetPasses` reads `MapRenderer`'s family list and every Look script that copies a Resources shader onto a classic material, and requires those shaders to have ClassicMap's passes via the shared include. A bake shader that does not copy the classic material is not in that set.
+`FloraLakeTests.MapReplacingShadersHaveClassicMapTargetPasses` requires those passes on every ClassicMap replacement. Classic/Water is an early return in `MapSurfaces.Of`, not a replacement, so it is not in the census. PathReliefBake does not copy ClassicMap.
 
 This stayed in shaders and C#. It needs engine shader passes, so Lua does not fit.
 
-## CBUFFER (re-checked, no Unity)
+## Checks
 
-The four map shaders declare no `UnityPerMaterial` of their own and no loose float uniforms. Each forward pass includes a surface file that includes `ClassicSurface.hlsl`. Each target pass includes `MapTargetPass.hlsl`, which includes the same file. One buffer, same member order, including the B563 floats after `_FloraLakeMat, _PathReliefScale`. The nine other shaders include that same file and add no second buffer.
+`tools/unity.sh check` EXIT:0 on the pre-UsePass tree. The final tree compiled in the linux64 build: `FFXU build linux64: Succeeded (0 errors)`. The wrapper printed EXIT:1 because `[[ -n $remote_host ]]` fails when the host is empty; ffxu-dev `9b1beccbd` (in this merge) fixes that. Player synced as `9ae86c2ca` before the merge. The merge does not touch shaders, so it was not rebuilt.
 
-## Pending
+EditMode filter: 233/233 twice (remote `.scratch/unity-EditMode.xvFLFx3S.xml`, local `.scratch/unity-EditMode.i5YmxksG.xml`). `check-test-filter: ok` after the merge.
 
-- `tools/unity.sh check` — pending
-- EditMode `Flora|Foliage|BattleTarget|Outline|AllocationWindowsRuleTests`, after `tools/check-test-filter.py` — pending
-- Sweep `7 15 27` — pending
-- Live before/after: a battle on lake ice (map 164, `maca00`; save 58 is not cited until the log shows that room) and Kilika woods (developer save 15, battle `10,0,0`). Shot paths will be listed here. Pictures are not judged.
-- SetPass before/after in one room (the foliage cost line `draws N, setpass N`) — pending
-- Merge `ffxu-dev` before the ready line — pending
+Sweep `7 15 27` on x-left: 3/3 self-checks PASS, 3 exact map/update matches, median / worst mean RGB 6.891 / 9.293. Classic verified.
 
-## Choice
+## Live
 
-A shared HLSL include, not UsePass and not four pasted passes. ShaderLab does not expand an include of Pass blocks, so each shader keeps ClassicMap's Cull / ZTest / ZWrite and the include is the program. The outline draws battler materials and Z-tests the scene depth; the passes are what the brief asked for, so that ground is ClassicMap ground to the outline. If the live shots still show a bleed, the next step is drawing those map occluders through TargetMask. That choice will be written here, not asked of the owner.
+After shots only. A paired before is another full shader compile, so it was not rebuilt. B558's published SetPass is a different player, not a before.
+
+Kilika `--devsave=15 --battle=10,0,0`: log level `/btlmap/klyt/klyt00_a/`, self-test PASS (lulu). Shots `.scratch/flora-target-outline/shots/kilika/kilika-lulu-remastered.png` and `kilika-lulu-classic.png`. Not judged.
+
+Lake `--devsave=58 --battle=40,0,1`: log level `/btlmap/maca/maca00_a/`, self-test PASS (rikku). Shots `.scratch/flora-target-outline/shots/lake/lake-rikku-remastered.png` and `lake-rikku-classic.png`.
+
+SetPass, klyt00, `--devsave=15 --foliage-cost=6`: off draws 1033 setpass 557; r6 1266/561; +moss 1246/565; +detail 1250/565. Main-work about 5.4-5.7 ms. Not exclusive, so the gap is not a cost claim.
+
+## Choices
+
+Field flora is parked on `/btlmap/` (B427), so these battle grounds are ClassicMap, not the flora map shaders. The outline self-test does not move the camera behind ground. The outline draws battlers and Z-tests scene depth; UsePass alone does not change those draws. If a later look shows an outline through flora ground, the next step is drawing map occluders through TargetMask.
+
+The named x-left EditMode PID was already dead. The build holding the local slot was stopped so EditMode could run locally, as asked. Local memory was about 19 GB free.
