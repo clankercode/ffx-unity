@@ -8,11 +8,19 @@
 // in the field right after the first resumed battle, with the run on. Optional: `[--auto-run-clip=DIR]`.
 // A run that ends while a battle's resume is awaited fails at once with the host's reason and the
 // last shape of the battle's tail (one `ffx auto-run selftest: tail` line per change of it).
+// Lane B564, `--selftest-auto-run-until=item`: the third condition, Item count. The watched item is the
+// party's first held one (the row's default) and the goal is one more than it holds, typed as digits
+// over the window; the run ends when the inventory event brings the count to the goal. Loot may or may
+// not drop that item, so after two resumed battles without it one is granted in the open field (the
+// developer grant, applied at the next frame boundary: the same inventory event the loot fires), and the
+// PASS line says which ended the run. Stills: item_window_rem.png, item_stopped_rem.png.
 #nullable enable
 using System;
 using System.Collections;
+using System.Globalization;
 using System.IO;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle.Overdrive;
@@ -27,6 +35,7 @@ namespace FFXU.Modding
     /// [--auto-run-shots=DIR] [--auto-run-clip=DIR]</c>. The Captured-all condition stop is proven in
     /// EditMode (AutoRunUntilTests.CapturedAllConditionStopsTheLoop): no developer save has a nearly
     /// done region to stop on live, and the native self-check arena seed writes no completed region.
+    /// Mode <c>item</c> (lane B564) proves the Item count condition live: RunItem.
     /// </summary>
     [DefaultExecutionOrder(1107)]
     internal sealed class AutoRunUntilSelfTest : MonoBehaviour
@@ -119,7 +128,7 @@ namespace FFXU.Modding
             while (!Late() && (GameHost.Instance == null || !GameHost.Instance.Started || GameHost.Instance.Game == null || StateView3D.Instance == null))
                 yield return null;
             if (Late()) { Finish(false, "timed out waiting for boot"); yield break; }
-            if (_mode != "run") { Finish(false, "unknown mode: " + _mode); yield break; }
+            if (_mode != "run" && _mode != "item") { Finish(false, "unknown mode: " + _mode); yield break; }
 
             var host = GameHost.Instance!;
             var world = StateView3D.Instance!;
@@ -164,6 +173,11 @@ namespace FFXU.Modding
                 yield break;
             }
             yield return CapturePng("window_rem.png");
+            if (_mode == "item")
+            {
+                yield return RunItem(host, rt, mod);
+                yield break;
+            }
 
             // 3. Start: the leader runs in a bounded circle, same room, real movement.
             var win = FindWindow(mod, "autorun");
@@ -325,6 +339,169 @@ namespace FFXU.Modding
 
         /// <summary>The longest leader move between two frames that is a walk (lane B553 review).</summary>
         private const float MaxStep = 12f;
+
+        /// <summary>
+        /// Lane B564: the Item count condition, live. The window's third row adds the item row, the goal and its
+        /// buttons, the search line and the picker. The watched item is the row's default (the party's first
+        /// held item by name); the goal is one more than it holds, typed as digits over the window. The run
+        /// then ends when the bag changes to the goal: by loot, wherever it lands (a battle's results page is
+        /// where it does, and the host reads the bag there since this lane), or by a grant. Every wait is
+        /// bounded: a stuck step fails in seconds, not at the timeout.
+        /// </summary>
+        private IEnumerator RunItem(GameHost host, ModRuntime rt, ModHost.Mod mod)
+        {
+            var mh = rt.Host!;
+            var st = rt.State!;
+            var win = FindWindow(mod, "autorun");
+            int cond = win != null ? FindItem(win, "ar-condition") : -1;
+            if (win == null || cond < 0) { Finish(false, "no condition list in the auto-run window"); yield break; }
+            mh.Click(win, cond, 3); // Item count
+            yield return null;
+            win = FindWindow(mod, "autorun");
+            int itemIdx = win != null ? FindItem(win, "ar-item") : -1;
+            bool rows = win != null && itemIdx >= 0 && FindItem(win, "ar-goal") >= 0 && FindItem(win, "ar-pick") >= 0
+                && FindItem(win, "ar-goal-steps") >= 0 && FindItem(win, "ar-search") >= 0;
+            if (!rows)
+            {
+                string got = win != null && itemIdx >= 0 && itemIdx < win.Items.Count ? win.Items[itemIdx].Value : "(no row)";
+                Finish(false, $"Item count did not add the item rows (mod error: {mod.Error}); the item row reads \"{got}\"");
+                yield break;
+            }
+
+            // "<name> ×<count>": the party's first held item by name, which the row takes by default.
+            string row = win.Items[itemIdx].Value;
+            int mark = row.LastIndexOf('×');
+            if (mark <= 0) { Finish(false, $"no item was picked: the row reads \"{row}\" (an empty bag?)"); yield break; }
+            string itemName = row.Substring(0, mark).TrimEnd();
+            if (!int.TryParse(row.Substring(mark + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) || count >= 99)
+            { Finish(false, $"the item row's count is not a number to add to: \"{row}\""); yield break; }
+            rt.ReadMixInventory(out _, out var counts);
+            int itemId = -1;
+            foreach (var kv in counts)
+                if (kv.Value > 0 && rt.ResolveMixItemName(kv.Key) == itemName) { itemId = kv.Key; break; }
+            if (itemId < 0) { Finish(false, $"\"{itemName}\" is not a held item's name"); yield break; }
+            int goal = count + 1;
+            Debug.Log($"ffx auto-run: item condition watching {itemName} x{count} (id 0x{itemId:x4}), goal {goal}");
+
+            // The goal, typed: digits while the pointer is over the window (two make one number).
+            foreach (char digit in goal.ToString(CultureInfo.InvariantCulture))
+                mh.WindowKey(win, "Digit" + digit);
+            yield return null;
+            win = FindWindow(mod, "autorun");
+            int goalIdx = win != null ? FindItem(win, "ar-goal") : -1;
+            if (win == null || goalIdx < 0 || win.Items[goalIdx].Value != goal.ToString(CultureInfo.InvariantCulture))
+            {
+                string got = win != null && goalIdx >= 0 ? win.Items[goalIdx].Value : "(no row)";
+                Finish(false, $"typing the goal did not take: wanted {goal}, the row reads \"{got}\"");
+                yield break;
+            }
+            yield return CapturePng("item_window_rem.png");
+
+            mh.Click(win, FindItem(win, "ar-toggle"));
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            while (!Late() && !mh.LoopActive && Time.realtimeSinceStartupAsDouble - t0 < 5.0) yield return null;
+            if (!mh.LoopActive) { Finish(false, $"Start did not run the loop ({itemName} x{count}, goal {goal})"); yield break; }
+
+            // The run. Battles pause it and it resumes after (lane B553); it ends when the bag reaches the goal.
+            int battles = 0, resumed = 0, attempts = 0, need = 0;
+            bool inBattle = false, awaitingResume = false, granted = false;
+            double path = 0.0, pathAtBattleEnd = 0.0, nextGrantAt = 0.0;
+            float px = st.LeaderX, pz = st.LeaderZ;
+            double runStart = Time.realtimeSinceStartupAsDouble;
+            double deadline = runStart + 240.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                yield return new WaitForEndOfFrame();
+                double now = Time.realtimeSinceStartupAsDouble;
+                var s = host.View.Current;
+                if (s == null) continue;
+                if (s.World.Battle)
+                {
+                    if (!inBattle) battles++;
+                    inBattle = true;
+                }
+                else if (inBattle)
+                {
+                    inBattle = false;
+                    awaitingResume = true;
+                    pathAtBattleEnd = path;
+                }
+                if (st.HasLeader && !s.World.Battle)
+                {
+                    float dx = st.LeaderX - px, dz = st.LeaderZ - pz;
+                    double step = Math.Sqrt(dx * dx + dz * dz);
+                    if (step <= MaxStep) path += step;
+                    if (awaitingResume && path - pathAtBattleEnd > 30.0)
+                    {
+                        resumed++;
+                        awaitingResume = false;
+                        Debug.Log($"ffx auto-run selftest: battle {resumed} resumed (path {path:F0})");
+                    }
+                    px = st.LeaderX; pz = st.LeaderZ;
+                }
+                if (!mh.LoopActive) break;
+
+                // Two battles resumed (or 90 s of the run) and the stock is still short: the loot did not bring
+                // the item. Grant what is missing, in the open field (a grant is applied at the next frame
+                // boundary, never in battle): the same inventory event the loot fires. At most three tries.
+                bool field = !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading && s.World.PlayerControl
+                    && st.Control && s.Messages.Count == 0 && !SceneHold.BattleResultsOpen(s);
+                if (attempts < 3 && now >= nextGrantAt && (resumed >= 2 || now - runStart > 90.0) && field)
+                {
+                    attempts++;
+                    nextGrantAt = now + 5.0;
+                    rt.ReadMixInventory(out _, out var before);
+                    need = goal - (before.TryGetValue(itemId, out int held) ? held : 0);
+                    if (need >= 1)
+                    {
+                        uint amount = (uint)Math.Min(need, 99);
+                        long ticket = host.Game.GrantItems(new[] { (uint)itemId }, new[] { amount });
+                        if (ticket <= 0) { Finish(false, "GrantItems refused: " + host.Game.LastError); yield break; }
+                        double grantEnd = now + 10.0;
+                        while (!Late() && Time.realtimeSinceStartupAsDouble < grantEnd)
+                        {
+                            if (host.Game.GrantItemsResult(ticket, out string json) == FfxGame.GrantState.Done)
+                            {
+                                // The native answer: {"ok":true,"items":[{"added":n, ...}]} when the bag took the items.
+                                granted |= json.Contains("\"ok\":true", StringComparison.Ordinal);
+                                Debug.Log($"ffx auto-run selftest: grant #{attempts}: {amount} of 0x{itemId:x4} (held {goal - need}, goal {goal}): {json}");
+                                break;
+                            }
+                            yield return null;
+                        }
+                    }
+                }
+            }
+            bool stopped = !mh.LoopActive;
+            rt.ReadMixInventory(out _, out var after0);
+            int after = after0.TryGetValue(itemId, out int heldAfter) ? heldAfter : 0;
+            Debug.Log($"ffx auto-run: sampled path={path:F0} battles={battles} resumed={resumed} granted={granted} need={need} "
+                + $"{itemName} {count}->{after} goal={goal} loopActive={mh.LoopActive} lastEnd={mh.LoopLastEnd}");
+            if (!stopped)
+            {
+                Finish(false, $"the run did not stop on the item count: {itemName} {count}->{after}, goal {goal}, battles={battles}, granted={granted}");
+                yield break;
+            }
+
+            // Back in the open field, the window names the item and the count it stopped at.
+            double back = Time.realtimeSinceStartupAsDouble + 60.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < back)
+            {
+                var s = host.View.Current;
+                if (s != null && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading && st.Control
+                    && s.Messages.Count == 0 && !SceneHold.BattleResultsOpen(s) && FindWindow(mod, "autorun") != null) break;
+                yield return null;
+            }
+            win = FindWindow(mod, "autorun");
+            int statusIdx = win != null ? FindItem(win, "ar-status") : -1;
+            string status = win != null && statusIdx >= 0 ? win.Items[statusIdx].Value : "";
+            yield return CapturePng("item_stopped_rem.png");
+
+            bool ok = mh.LoopLastEnd == "stopped" && mh.LoopOwner == null && after >= goal
+                && status == $"Stopped: {itemName} ×{after}";
+            Finish(ok, $"item={itemName} id=0x{itemId:x4} goal={goal} count {count}->{after} battles={battles} resumed={resumed} "
+                + $"granted={granted} lastEnd={mh.LoopLastEnd} status=\"{status}\" path={path:F0}");
+        }
 
         /// <summary>
         /// Lane B553 review: one line each time the battle's tail changes shape while a resume is awaited: the
