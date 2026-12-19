@@ -198,6 +198,10 @@ namespace FFXU.Runtime.AirshipMapLooks
                 s.Click(at);
                 yield return Steps(60);
                 if (s.Cursor.Chosen != row) { Finish(false, $"{name}: the click chose row {s.Cursor.Chosen}, not {row}"); yield break; }
+                // the pick flies the view in: the still and the label check wait for the view and the labels to rest
+                yield return HopLanded();
+                yield return ScreenSettled(s);
+                if (!Check(s, name + " selected")) yield break;
                 yield return Shot(shots, name + "-selected-" + size + ".png");
                 Close();
 
@@ -249,6 +253,17 @@ namespace FFXU.Runtime.AirshipMapLooks
             {
                 var hop = AirshipUiCameraHop.Instance;
                 if (hop == null || hop.Settled) yield break;
+                yield return Steps(1);
+            }
+        }
+
+        /// <summary>Steps until the screen's own motion (label swaps, tweens, the ship's tag) is at rest (at most 2 s of
+        /// the screen's clock).</summary>
+        private IEnumerator ScreenSettled(AirshipUiScreen s)
+        {
+            for (int i = 0; i < 120; i++)
+            {
+                if (s.Settled) yield break;
                 yield return Steps(1);
             }
         }
