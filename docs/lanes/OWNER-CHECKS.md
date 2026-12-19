@@ -3545,6 +3545,13 @@ differently; nothing else should change. Kilika's moss and the path rooms should
 look as before everywhere. Say if anything on the lake, moss or paths looks different. If you are in a battle on
 lake ice or moss ground, say whether the target outline shows through the ground (not checked live yet).
 
+### 507. B559 lake-polish: the subtle lake is the default, no ridges along the road, snowier snow
+Build: the first build with B559. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size, with no
+command-line flag: the lake shows the "New, subtle" look you picked. Walk the road across the ice in maca00 and maca02:
+the parallel ridges or ripples along the path should be gone. The snow should read as soft, bright powder with broad
+drifts, a cool blue in the hollows and a small, rare sparkle, not grey noise or wet ice. Classic should look as before.
+Record page: http://x-boss:10435/ffxu/lake-polish/index.html. Say if any lake room looks worse than before.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
