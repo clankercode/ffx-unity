@@ -302,6 +302,8 @@ remote_wait_lock() {
 #   - the display: with display=1 it starts a private Xvfb for the editor and stops it at the end (displayfd: the
 #     server picks a free display number itself). An editor with no display server at all crashed on the first
 #     monitor question (2026-12-20). No Xvfb there, or it fails: said once, the editor runs without one.
+#   - its own end: whatever ends the script after it took the lock (the editor's end, the limit, a signal, an
+#     error of its own) ends what is left of the run and stops the display, by PID.
 #   - what is "this run's": the editor's command line and everything it starts, found by exact PID and never by
 #     name. Two things name a process as the run's: it is the CLI or below it by parent links, or it carries this
 #     run's marker, an environment variable every child inherits (it still names an editor whose parent is gone,
@@ -319,39 +321,11 @@ if [[ ${1:-} == -- ]]; then shift; fi   # the rest: the unity CLI's arguments, o
 mkdir -p -- "${lock%/*}" "$rdir/scratch"
 exec 9>"$lock"
 flock --exclusive --nonblock 9 || exit 75
-note() { printf 'unity-on-host: %s: %s\n' "$who" "$*" >&2; }
+# A note goes to the caller's output. A caller that is gone (a lane that was stopped) may leave a pipe nobody reads:
+# a note that cannot be written is lost and that is all. It never ends this script before its clean-up (PIPE is
+# ignored for that one write alone; the editor starts with the disposition it always had).
+note() { trap '' PIPE; printf 'unity-on-host: %s: %s\n' "$who" "$*" >&2 || true; trap - PIPE; }
 alive() { local s=""; read -r -d '' s 2>/dev/null < "/proc/$1/stat" || true; [[ -n $s && ${s##*) } != Z* ]]; }
-cli="" xvfb="" marker="FFXU_UNITY_RUN=$$-$(date +%s)-$RANDOM" members=""
-# The private display. Started before the marker exists, so it is never taken for the editor's.
-if [[ $wantdisplay == 1 ]]; then
-    if command -v Xvfb >/dev/null 2>&1; then
-        displayfile=$rdir/scratch/xvfb-display
-        : > "$displayfile"
-        Xvfb -displayfd 3 -screen 0 1920x1080x24 -nolisten tcp 3>"$displayfile" > "$rdir/scratch/xvfb.log" 2>&1 9>&- &
-        xvfb=$!
-        number=""
-        for ((i = 0; i < 100; i++)); do
-            number=$(tr -d ' \n' < "$displayfile" 2>/dev/null || true)
-            if [[ $number =~ ^[0-9]+$ ]]; then break; fi
-            if ! alive "$xvfb"; then break; fi
-            sleep 0.05
-        done
-        if [[ $number =~ ^[0-9]+$ ]]; then
-            export DISPLAY=":$number"
-            note "private display :$number (Xvfb PID $xvfb) for this run"
-        else
-            kill "$xvfb" 2>/dev/null || true; wait "$xvfb" 2>/dev/null || true; xvfb=""
-            note "Xvfb did not start (see $rdir/scratch/xvfb.log): the editor runs without a display"
-        fi
-    else
-        note "no Xvfb on this host: the editor runs without a display"
-    fi
-fi
-export FFXU_UNITY_RUN=${marker#*=}
-# The editor: a child of this script, without the lock's descriptor. Its output goes on to the caller as it comes.
-nice -n 15 unity "$@" 9>&- &
-cli=$!
-printf '%s (PID %s, since %s; run %s)\n' "$who" "$cli" "$(date '+%H:%M')" "${marker#*=}" > "$lock.holder"
 # The run's processes, one PID a line in `members`: what is left of the run (zombies are not alive).
 marked() {
     local e
@@ -366,7 +340,7 @@ scan() {
         [[ $state != Z* ]] || continue
         parent[$pid]=$ppid
     done < <(ps -eo pid=,ppid=,stat=)
-    if [[ -n ${parent[$cli]:-} ]]; then own[$cli]=1; fi   # (a finished CLI that is not reaped yet is a zombie: nobody's)
+    if [[ -n $cli && -n ${parent[$cli]:-} ]]; then own[$cli]=1; fi   # (a finished CLI that is not reaped yet is a zombie: nobody's)
     while read -r pid _; do
         if marked "$pid"; then own[$pid]=1; fi
     done < <(ps -u "$(id -u)" -o pid=,ppid=)
@@ -418,12 +392,15 @@ stop_xvfb() {
     wait "$xvfb" 2>/dev/null || true
     xvfb=""
 }
-# Whatever ends this script (the editor's end, the limit, a signal, an error), nothing of the run outlives it.
-settle=5 after=10
+# Whatever ends this script from here on (the editor's end, the limit, a signal, an error of this script's own),
+# nothing of the run outlives it and the private display is stopped. Armed before anything of the run is started:
+# a failure between the display's start and the editor's would leave the display running (review of B566).
+cli="" xvfb="" marker="FFXU_UNITY_RUN=$$-$(date +%s)-$RANDOM" members="" settle=5 after=10
 finish() {
     local rc=$?
-    trap - EXIT TERM INT HUP
-    if ! alive "$cli"; then wait "$cli" 2>/dev/null || true; fi   # a dead CLI is reaped here: a zombie is nobody's
+    trap - EXIT
+    trap '' TERM INT HUP   # the clean-up is not cut short: it ends the run by PID and stops the display
+    if [[ -n $cli ]] && ! alive "$cli"; then wait "$cli" 2>/dev/null || true; fi   # a dead CLI is reaped here: a zombie is nobody's
     end_run "$settle" "$after" || true
     stop_xvfb || true
     exit "$rc"
@@ -432,14 +409,44 @@ trap finish EXIT
 trap 'settle=0; after=$grace; exit 143' TERM
 trap 'settle=0; after=$grace; exit 130' INT
 trap 'settle=0; after=$grace; exit 129' HUP
+# The private display. Started before the marker exists, so it is never taken for the editor's.
+if [[ $wantdisplay == 1 ]]; then
+    if command -v Xvfb >/dev/null 2>&1; then
+        displayfile=$rdir/scratch/xvfb-display
+        : > "$displayfile"
+        Xvfb -displayfd 3 -screen 0 1920x1080x24 -nolisten tcp 3>"$displayfile" > "$rdir/scratch/xvfb.log" 2>&1 9>&- &
+        xvfb=$!
+        number=""
+        for ((i = 0; i < 100; i++)); do
+            number=$(tr -d ' \n' < "$displayfile" 2>/dev/null || true)
+            if [[ $number =~ ^[0-9]+$ ]]; then break; fi
+            if ! alive "$xvfb"; then break; fi
+            sleep 0.05
+        done
+        if [[ $number =~ ^[0-9]+$ ]]; then
+            export DISPLAY=":$number"
+            note "private display :$number (Xvfb PID $xvfb) for this run"
+        else
+            kill "$xvfb" 2>/dev/null || true; wait "$xvfb" 2>/dev/null || true; xvfb=""
+            note "Xvfb did not start (see $rdir/scratch/xvfb.log): the editor runs without a display"
+        fi
+    else
+        note "no Xvfb on this host: the editor runs without a display"
+    fi
+fi
+export FFXU_UNITY_RUN=${marker#*=}
+# The editor: a child of this script, without the lock's descriptor. Its output goes on to the caller as it comes.
+nice -n 15 unity "$@" 9>&- &
+cli=$!
+printf '%s (PID %s, since %s; run %s)\n' "$who" "$cli" "$(date '+%H:%M')" "${marker#*=}" > "$lock.holder"
 started=$SECONDS timed_out=0 status=0
 while alive "$cli"; do
     if (( limit > 0 && SECONDS - started >= limit )); then timed_out=1; break; fi
     sleep 0.25
 done
 if (( timed_out )); then
+    status=124 settle=0 after=$grace   # first: the note is written before anything of the run is ended
     note "the editor (PID $cli) did not end within ${limit}s: ending this run (raise FFXU_UNITY_REMOTE_TIMEOUT for a cold compile)"
-    status=124 settle=0 after=$grace
 else
     status=0
     wait "$cli" || status=$?
