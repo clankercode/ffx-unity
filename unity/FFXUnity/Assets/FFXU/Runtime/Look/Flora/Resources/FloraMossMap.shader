@@ -142,5 +142,30 @@ Shader "FFXU/Flora/MossMap"
             #include "../../../Shaders/ClassicSurface.hlsl"
             ENDHLSL
         }
+        // lane B563: ClassicMap's TargetMask / TargetId, one shared program (MapTargetPass.hlsl)
+        Pass
+        {
+            Name "TargetMask"
+            Tags { "LightMode"="FFXU_TargetMask" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite Off
+            HLSLPROGRAM
+            #define FFXU_TARGET_MASK 1
+            #include "../../../Shaders/Resources/MapTargetPass.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "TargetId"
+            Tags { "LightMode"="FFXU_TargetId" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            HLSLPROGRAM
+            #define FFXU_TARGET_ID 1
+            #include "../../../Shaders/Resources/MapTargetPass.hlsl"
+            ENDHLSL
+        }
     }
 }

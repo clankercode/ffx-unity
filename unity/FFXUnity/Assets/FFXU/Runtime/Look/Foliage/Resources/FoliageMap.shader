@@ -149,5 +149,31 @@ Shader "FFXU/Foliage/Map"
             #include "../FoliageSurface.hlsl"
             ENDHLSL
         }
+        // lane B563: ClassicMap's TargetMask / TargetId, one shared program (MapTargetPass.hlsl). The cards' sway
+        // stays in the forward and shadow passes, which write the scene depth the outline tests against.
+        Pass
+        {
+            Name "TargetMask"
+            Tags { "LightMode"="FFXU_TargetMask" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite Off
+            HLSLPROGRAM
+            #define FFXU_TARGET_MASK 1
+            #include "../../../Shaders/Resources/MapTargetPass.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "TargetId"
+            Tags { "LightMode"="FFXU_TargetId" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            HLSLPROGRAM
+            #define FFXU_TARGET_ID 1
+            #include "../../../Shaders/Resources/MapTargetPass.hlsl"
+            ENDHLSL
+        }
     }
 }
