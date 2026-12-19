@@ -193,8 +193,9 @@ snow (pale, low saturation, cool), so soil, roots and wood in the same texture k
   field, uploaded for lake rooms too; `FloraLake.DeepFloorFade`): by height above it (whole to 1.5 m, none from 5 m)
   and, the further from it, by flatness (within 10 m any level ice, from 40 m only ice within about 10 degrees of
   level), so a snow mountain's faces and foot and the far drifts keep sheen and sparkle but no cracks.
-- **Snow**: grazing sparkle grains, a cold lift in the shade, a wind-scoured drift ratio (sastrugi) along the wind,
-  never a new palette.
+- **Snow** (lane B559 polish): a soft powder lift (darker painted grey lifts most), broad non-periodic drifts that
+  lie flatter on the walk floor, cool blue in the shade and a fine soft sparkle; never a new palette. B548's sine
+  sastrugi and value-noise grain normal drew regular ridges across the walk paths, so neither is kept.
 - **Wind**: thin streaks of snow snaking low along the room's wind direction (`_FoliageWind`) in gusts, and a light
   distance haze, both on the surface itself (no extra overdraw). Every moving pattern moves whole periods per
   1024 s wind clock, so the wrap is seamless.
