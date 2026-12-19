@@ -26,15 +26,24 @@ namespace FFXU.Runtime.UI
         /// <summary>Frames per step: each half of the cycle is one step (the landing snap, then the held pose).</summary>
         internal const int StepFrames = FrameCount / 2;
 
-        /// <summary>The designs drawn for the owner's pick (B555 choice gallery); all share one painter.</summary>
+        /// <summary>The designs, all sharing one painter. <see cref="Look.Sprint"/> is B555's pick as it first shipped
+        /// (kept for comparison and a one-line swap back); the others are B560's cuter front-on takes on it (owner
+        /// 2026-12-19: "make it cuter ... looking mostly at the camera ... the lens could be bigger").</summary>
         internal enum Look
         {
             Sprint = 0,
-            Mochi = 1,
-            Dash = 2,
+            Button = 1,
+            Plush = 2,
+            Haniwa = 3,
         }
 
-        internal const Look Shipped = Look.Sprint;
+        /// <summary>Every look, for tests and the design harness.</summary>
+        internal static readonly Look[] Looks = { Look.Sprint, Look.Button, Look.Plush, Look.Haniwa };
+
+        /// <summary>B560 pick: Button reads cutest at the real 64x51 px size (big lensed eyes with glints, blush and
+        /// yellow quills survive the mips; the ball silhouette stays clean). Plush washes out pale on sand, and Haniwa
+        /// is darker and more stern.</summary>
+        internal const Look Shipped = Look.Button;
 
         /// <summary>Draws the shipped look's 10-frame horizontal sheet (row 0 is the bottom, as Texture2D wants).</summary>
         internal static Color32[] BuildPixels() => BuildPixels(Shipped);
@@ -127,15 +136,6 @@ namespace FFXU.Runtime.UI
                 NearLeg = FarLeg.Mirrored, FarLeg = NearLeg.Mirrored,
             };
 
-            /// <summary>The other step of a run toward the right: the arms trade up for down (each stays on its own
-            /// side) and the legs trade roles (the other knee comes up, still forward, and the other foot kicks back),
-            /// so it keeps running one way.</summary>
-            internal KeyPose OtherStep => new KeyPose
-            {
-                NearArm = FarArm.Mirrored, FarArm = NearArm.Mirrored,
-                NearLeg = FarLeg, FarLeg = NearLeg,
-            };
-
             internal static KeyPose Lerp(KeyPose a, KeyPose b, float t) => new KeyPose
             {
                 NearArm = Limb.Lerp(a.NearArm, b.NearArm, t),
@@ -178,6 +178,19 @@ namespace FFXU.Runtime.UI
             internal float MouthY = 36f, MouthRx = 3.7f, MouthRy = 4.4f;
             internal float Glint = 1f, Blush;
 
+            /// <summary>The "lens" (B560): a second, small catchlight low in each eye (0 = none), and a lighter crescent
+            /// along the eye's bottom (0 = a flat dot eye), so the eyes read as glossy and round, not as holes.</summary>
+            internal float Glint2, EyeLens;
+            /// <summary>Where the main catchlight sits in the eye (fractions of its radii, toward the upper left) and how
+            /// big it is (fraction of the eye's width).</summary>
+            internal float GlintX = -0.28f, GlintY = 0.36f, GlintSize;
+            /// <summary>Blush placement under and outside each eye (body pixels) and its half-size.</summary>
+            internal float BlushDx = 2.0f, BlushDy = -7.8f, BlushRx = 1.15f, BlushRy = 2.4f;
+            /// <summary>A soft paler patch on the belly/face (0 = none): reads as a plush or a cactus's lighter flesh.</summary>
+            internal float Belly;
+            /// <summary>Faint vertical cactus ribs (0 = none).</summary>
+            internal float Ribs;
+
             internal float TuftLength = 10f, TuftRadius = 3.4f, TuftSpread = 0.40f;
 
             internal Color Outline = Rgb(0x16260F);
@@ -187,15 +200,18 @@ namespace FFXU.Runtime.UI
             internal Color Light = Rgb(0x96D255);
             internal Color Highlight = Rgb(0xDDF3A0);
             internal Color TuftTip = Rgb(0xC9E07A);
+            /// <summary>Quills in their own colours (B560: the series' three yellow quills); off, they are body green.</summary>
+            internal bool YellowQuills;
+            internal Color QuillDeep = Rgb(0xB57A0E), QuillBase = Rgb(0xF5C22A), QuillLight = Rgb(0xFFEC8A);
+            internal Color EyeLensColor = Rgb(0x2F5A50);
+            internal Color BellyColor = Rgb(0xC8EC8A);
             internal Color Eye = Rgb(0x14170E);
             internal Color Mouth = Rgb(0x2B140C);
-            internal Color BlushColor = new Color(1f, 0.42f, 0.42f, 0.72f);
+            internal Color BlushColor = new Color(1f, 0.45f, 0.48f, 0.80f);
 
-            /// <summary>Pose A, the first step's held pose. The second step holds its mirror image
-            /// (<see cref="Forward"/> false: the flat, posed sprint) or <see cref="KeyPose.OtherStep"/> (true: a run
-            /// toward the right).</summary>
+            /// <summary>Pose A, the first step's held pose. The second step holds its mirror image (the flat, posed
+            /// sprint: the limbs swap sides).</summary>
             internal KeyPose PoseA;
-            internal bool Forward;
 
             /// <summary>Per frame of a step (StepFrames values): how far the limbs have gone from the last step's pose
             /// to this one's (1 = there, &gt;1 overshoots), the body's hop and squash, its extra lean and the tufts'
@@ -210,7 +226,7 @@ namespace FFXU.Runtime.UI
             internal float[] TuftLag = { 0.30f, -0.34f, -0.16f, 0.04f, 0.12f };
             internal float BaseLean = 0.08f;
 
-            internal float Dust = 1f, SpeedLines;
+            internal float Dust = 1f;
             internal float ShadowRx = 25f;
         }
 
@@ -219,37 +235,71 @@ namespace FFXU.Runtime.UI
             Style s;
             switch (look)
             {
-                case Look.Mochi:
+                case Look.Button:
+                    // a round "button" cactuar: a near-ball body, very big glossy eyes set wide and low, a small "o"
+                    // mouth tucked under them, rosy cheeks, stubby limbs and three big yellow quills
                     s = new Style
                     {
-                        BodyHeight = 64f, BottomRadius = 24f, TopRadius = 29f,
-                        ShoulderY = 29f, ArmRadius = 3.6f, HandRadius = 5.0f, UpperArm = 10f, Forearm = 10.5f,
-                        HipX = 11f, HipY = 6f, LegRadius = 3.9f, FootRadius = 5.4f, Thigh = 9.5f, Shin = 10f,
-                        JointRound = 1.8f,
-                        Turn = 0.08f, EyeY = 43f, EyeSpread = 0.44f, EyeRx = 5.6f, EyeRy = 7.4f,
-                        MouthY = 30.5f, MouthRx = 3.2f, MouthRy = 3.6f, Glint = 1.35f, Blush = 1f,
-                        TuftLength = 7.5f, TuftRadius = 3.3f, TuftSpread = 0.38f,
-                        Outline = Rgb(0x1B2D14), Deep = Rgb(0x3A7832), Shade = Rgb(0x4C9A3E), Base = Rgb(0x7AC64E),
-                        Light = Rgb(0xACE172), Highlight = Rgb(0xEDF9C2), TuftTip = Rgb(0xD8EE90),
-                        Bob = new[] { 0f, 6.2f, 9.0f, 7.8f, 4.0f },
-                        Squash = new[] { -0.13f, 0.09f, 0.03f, 0f, -0.03f },
-                        TuftLag = new[] { 0.42f, -0.44f, -0.22f, 0.06f, 0.16f },
-                        BaseLean = 0.04f,
+                        BodyHeight = 64f, BottomRadius = 29.5f, TopRadius = 30.5f, Turn = 0.04f,
+                        ShoulderY = 27f, ArmRadius = 3.6f, HandRadius = 5.0f, UpperArm = 10.5f, Forearm = 11f,
+                        HipX = 11.5f, HipY = 6f, LegRadius = 3.9f, FootRadius = 5.4f, Thigh = 9.5f, Shin = 10f,
+                        JointRound = 1.6f,
+                        EyeY = 35f, EyeSpread = 0.43f, EyeRx = 7.8f, EyeRy = 9.6f,
+                        MouthY = 22f, MouthRx = 2.9f, MouthRy = 3.9f,
+                        Glint = 1f, GlintSize = 0.36f, Glint2 = 1f, EyeLens = 1f, Blush = 1.35f,
+                        BlushDx = 3.6f, BlushDy = -10.2f, BlushRx = 0.95f, BlushRy = 3.0f,
+                        TuftLength = 11.5f, TuftRadius = 3.9f, TuftSpread = 0.42f, YellowQuills = true,
+                        Outline = Rgb(0x183011), Deep = Rgb(0x4A8A38), Shade = Rgb(0x5AA644), Base = Rgb(0x7CC84E),
+                        Light = Rgb(0xA8E06C), Highlight = Rgb(0xEAF8BE),
+                        Bob = new[] { 0f, 5.6f, 8.0f, 7.0f, 3.8f },
+                        Squash = new[] { -0.11f, 0.08f, 0.03f, 0f, -0.02f },
+                        TuftLag = new[] { 0.36f, -0.40f, -0.20f, 0.05f, 0.14f },
+                        BaseLean = 0.05f, ShadowRx = 29f,
                     };
                     break;
-                case Look.Dash:
+                case Look.Plush:
+                    // a plush toy: a pear body (wide bottom), a paler belly, softer ink, thick stubby limbs with
+                    // rounded corners, big soft eyes with two catchlights and wide rosy cheeks
                     s = new Style
                     {
-                        CenterX = 88f,
-                        BodyHeight = 72f, BottomRadius = 20f, TopRadius = 25.5f,
-                        Turn = 0.58f, EyeSpread = 0.40f, EyeY = 50f, MouthY = 37.5f, Forward = true, HipX = 8f, HipY = 6f,
-                        UpperArm = 14f, Forearm = 14f, Thigh = 13f, Shin = 13.5f,
-                        Outline = Rgb(0x15250D), Deep = Rgb(0x2A5F24), Shade = Rgb(0x3A7F2E), Base = Rgb(0x60A938),
-                        Light = Rgb(0x8FCB4F), Highlight = Rgb(0xD5EF96),
-                        Bob = new[] { 0f, 3.6f, 5.4f, 4.8f, 2.4f },
-                        Lean = new[] { 0.0f, 0.05f, 0.03f, 0f, -0.02f },
-                        BaseLean = 0.22f,
-                        SpeedLines = 1f,
+                        BodyHeight = 64f, BottomRadius = 31f, TopRadius = 26f, Turn = 0.03f,
+                        OutlineWidth = 3.3f, LimbOutline = 2.7f,
+                        ShoulderY = 26f, ArmRadius = 4.3f, HandRadius = 5.6f, UpperArm = 9.5f, Forearm = 10f,
+                        HipX = 12.5f, HipY = 6f, LegRadius = 4.6f, FootRadius = 6.0f, Thigh = 8.5f, Shin = 9f,
+                        JointRound = 2.6f,
+                        EyeY = 37f, EyeSpread = 0.47f, EyeRx = 7.2f, EyeRy = 8.6f,
+                        MouthY = 25f, MouthRx = 2.6f, MouthRy = 2.9f,
+                        Glint = 1f, GlintSize = 0.34f, Glint2 = 1f, EyeLens = 0.8f, Blush = 1.4f,
+                        BlushDx = 3.4f, BlushDy = -9.6f, BlushRx = 1.05f, BlushRy = 3.1f,
+                        Belly = 1f,
+                        TuftLength = 10f, TuftRadius = 4.0f, TuftSpread = 0.44f, YellowQuills = true,
+                        Outline = Rgb(0x23401A), Deep = Rgb(0x51963F), Shade = Rgb(0x63AE4C), Base = Rgb(0x86CE5A),
+                        Light = Rgb(0xB2E57C), Highlight = Rgb(0xF0FACB),
+                        Bob = new[] { 0f, 5.8f, 8.4f, 7.2f, 3.8f },
+                        Squash = new[] { -0.13f, 0.09f, 0.03f, 0f, -0.03f },
+                        TuftLag = new[] { 0.40f, -0.42f, -0.22f, 0.06f, 0.16f },
+                        BaseLean = 0.04f, ShadowRx = 29f,
+                    };
+                    break;
+                case Look.Haniwa:
+                    // closest to the series: a taller cactus body with faint ribs, the haniwa face (two round dark
+                    // eyes over an oblong "o" mouth) made big and glossy, rosy cheeks, three big yellow quills
+                    s = new Style
+                    {
+                        BodyHeight = 70f, BottomRadius = 26f, TopRadius = 29f, Turn = 0.05f,
+                        ShoulderY = 30f, ArmRadius = 3.3f, HandRadius = 4.6f, UpperArm = 11.5f, Forearm = 12f,
+                        HipX = 10.5f, HipY = 5.5f, LegRadius = 3.6f, FootRadius = 5.0f, Thigh = 10f, Shin = 10.5f,
+                        JointRound = 1.2f,
+                        EyeY = 41f, EyeSpread = 0.43f, EyeRx = 7.2f, EyeRy = 9.4f,
+                        MouthY = 26f, MouthRx = 3.6f, MouthRy = 5.4f,
+                        Glint = 1f, GlintSize = 0.34f, Glint2 = 0.9f, EyeLens = 0.8f, Blush = 1.0f,
+                        BlushDx = 3.8f, BlushDy = -10.6f, BlushRx = 0.9f, BlushRy = 2.6f,
+                        Ribs = 1f,
+                        TuftLength = 12f, TuftRadius = 3.7f, TuftSpread = 0.40f, YellowQuills = true,
+                        Deep = Rgb(0x3D7A30), Shade = Rgb(0x4F9A3C),
+                        Bob = new[] { 0f, 5.0f, 7.2f, 6.4f, 3.6f },
+                        Squash = new[] { -0.10f, 0.07f, 0.02f, 0f, -0.02f },
+                        BaseLean = 0.06f, ShadowRx = 27f,
                     };
                     break;
                 default:
@@ -257,32 +307,16 @@ namespace FFXU.Runtime.UI
                     break;
             }
 
-            if (s.Forward)
+            // the cactuar's flat sprint, every joint a right angle: the screen-left arm out with its forearm up and
+            // the right one out with it down; the right knee raised out to its side with the shin hanging, the left
+            // leg planted with its foot turned out (the next step is the mirror image)
+            s.PoseA = new KeyPose
             {
-                // running right, the body turned that way: the near (screen-left) arm out with its forearm up, the far
-                // arm out with it down; the far knee raised forward with the shin hanging, the near leg down and back
-                // with its foot kicked up behind (opposite arm and leg, as a runner swings them)
-                s.PoseA = new KeyPose
-                {
-                    NearArm = Limb.Bent(Pi - 0.10f, -1),
-                    FarArm = Limb.Bent(-0.08f, -1),
-                    NearLeg = Limb.Bent(-HalfPi - 0.35f, 1),
-                    FarLeg = Limb.Bent(0.10f, -1),
-                };
-            }
-            else
-            {
-                // the cactuar's flat sprint, every joint a right angle: the screen-left arm out with its forearm up and
-                // the right one out with it down; the right knee raised out to its side with the shin hanging, the left
-                // leg planted with its foot turned out (the next step is the mirror image)
-                s.PoseA = new KeyPose
-                {
-                    NearArm = Limb.Bent(Pi - 0.10f, -1),
-                    FarArm = Limb.Bent(-0.08f, -1),
-                    NearLeg = Limb.Bent(-HalfPi + 0.14f, -1),
-                    FarLeg = Limb.Bent(0.10f, -1),
-                };
-            }
+                NearArm = Limb.Bent(Pi - 0.10f, -1),
+                FarArm = Limb.Bent(-0.08f, -1),
+                NearLeg = Limb.Bent(-HalfPi + 0.14f, -1),
+                FarLeg = Limb.Bent(0.10f, -1),
+            };
             return s;
         }
 
@@ -295,7 +329,7 @@ namespace FFXU.Runtime.UI
         {
             int step = frame / StepFrames;
             int k = frame % StepFrames;
-            var poseB = s.Forward ? s.PoseA.OtherStep : s.PoseA.Mirrored;
+            var poseB = s.PoseA.Mirrored;
             var target = step == 0 ? s.PoseA : poseB;
             var last = step == 0 ? poseB : s.PoseA;
             float standY = s.Ground - LowestFoot(s, s.PoseA);
@@ -351,7 +385,6 @@ namespace FFXU.Runtime.UI
                 SetPose(pose);
 
                 DrawShadow();
-                if (_s.SpeedLines > 0f) DrawSpeedLines();
                 if (_s.Dust > 0f) DrawDust();
                 // far limbs behind the body, near limbs over it
                 DrawArm(false);
@@ -434,6 +467,13 @@ namespace FFXU.Runtime.UI
                 c = Color.Lerp(c, _s.Light, SmoothStep((lam - 0.62f) / 0.08f));
                 c = Color.Lerp(c, _s.Highlight, SmoothStep((lam - 0.93f) / 0.04f) * 0.55f);
                 return c;
+            }
+
+            private Color QuillTone(Vector3 n)
+            {
+                float lam = Dot(n, LightDir);
+                Color c = Color.Lerp(_s.QuillDeep, _s.QuillBase, SmoothStep((lam + 0.05f) / 0.15f));
+                return Color.Lerp(c, _s.QuillLight, SmoothStep((lam - 0.60f) / 0.12f));
             }
 
             // -- body --
@@ -541,9 +581,19 @@ namespace FFXU.Runtime.UI
                             var root = i == 0 ? t0 : i == 1 ? t1 : t2;
                             var tip = i == 0 ? tip0 : i == 1 ? tip1 : tip2;
                             float rr = i == 0 ? r0 : i == 1 ? r1 : r2;
-                            fill = Tone(TubeNormal(l, cl, rr), 0.05f);
+                            var tn = TubeNormal(l, cl, rr);
                             float along = Mathf.Clamp01(Vector2.Dot(l - root, tip - root) / Mathf.Max(1f, (tip - root).sqrMagnitude));
-                            fill = Color.Lerp(fill, s.TuftTip, SmoothStep((along - 0.45f) / 0.5f) * 0.8f);
+                            if (s.YellowQuills)
+                            {
+                                // the series' yellow quills, greener where they grow out of the body
+                                fill = QuillTone(tn);
+                                fill = Color.Lerp(Tone(tn, 0.05f), fill, SmoothStep((along - 0.05f) / 0.35f));
+                            }
+                            else
+                            {
+                                fill = Tone(tn, 0.05f);
+                                fill = Color.Lerp(fill, s.TuftTip, SmoothStep((along - 0.45f) / 0.5f) * 0.8f);
+                            }
                         }
                         else
                         {
@@ -551,6 +601,8 @@ namespace FFXU.Runtime.UI
                             float sn = w > 0.01f ? Mathf.Clamp(l.x / w, -1f, 1f) : 0f;
                             float cs = Mathf.Sqrt(Mathf.Max(0f, 1f - sn * sn));
                             fill = Tone(new Vector3(pn.x * sn, pn.y, pn.x * cs), 0f);
+                            if (s.Ribs > 0f) fill = RibsAt(fill, l, sn);
+                            if (s.Belly > 0f) fill = BellyAt(fill, l, cs);
                             fill = Face(fill, l, eyeNear, eyeNearRx, eyeFar, eyeFarRx, mouth, mouthRx, scale);
                         }
                         Outlined(x, y, d, fill, s.OutlineWidth);
@@ -564,8 +616,8 @@ namespace FFXU.Runtime.UI
                 var s = _s;
                 if (s.Blush > 0f)
                 {
-                    c = BlushAt(c, l, eyeNear + new Vector2(-2.0f, -7.8f), eyeNearRx * 1.15f);
-                    c = BlushAt(c, l, eyeFar + new Vector2(2.0f, -7.8f), eyeFarRx * 1.15f);
+                    c = BlushAt(c, l, eyeNear + new Vector2(-s.BlushDx, s.BlushDy), eyeNearRx * s.BlushRx);
+                    c = BlushAt(c, l, eyeFar + new Vector2(s.BlushDx, s.BlushDy), eyeFarRx * s.BlushRx);
                 }
                 c = EyeAt(c, l, eyeNear, eyeNearRx, s.EyeRy, scale);
                 c = EyeAt(c, l, eyeFar, eyeFarRx, s.EyeRy, scale);
@@ -577,7 +629,7 @@ namespace FFXU.Runtime.UI
 
             private Color BlushAt(Color c, Vector2 l, Vector2 centre, float rx)
             {
-                float dx = (l.x - centre.x) / (rx * 1.1f), dy = (l.y - centre.y) / 2.4f;
+                float dx = (l.x - centre.x) / (rx * 1.1f), dy = (l.y - centre.y) / _s.BlushRy;
                 float r = Mathf.Sqrt(dx * dx + dy * dy);
                 float a = SmoothStep(1f - r) * _s.Blush * _s.BlushColor.a;
                 return a > 0f ? Color.Lerp(c, new Color(_s.BlushColor.r, _s.BlushColor.g, _s.BlushColor.b, 1f), a) : c;
@@ -585,19 +637,59 @@ namespace FFXU.Runtime.UI
 
             private Color EyeAt(Color c, Vector2 l, Vector2 centre, float rx, float ry, float scale)
             {
+                var s = _s;
                 float d = SdEllipse(l, centre, rx, ry) * scale;
                 float cov = Mathf.Clamp01(0.5f - d);
                 if (cov <= 0f) return c;
-                c = Color.Lerp(c, _s.Eye, cov);
-                if (_s.Glint > 0f)
+                Color eye = s.Eye;
+                if (s.EyeLens > 0f)
+                {
+                    // the lens: a lighter crescent along the eye's bottom (inside the eye, outside the same ellipse
+                    // moved up), so the eye reads as a glossy ball
+                    float dIn = SdEllipse(l, centre + new Vector2(0.06f * rx, 0.30f * ry), rx * 0.98f, ry * 0.92f) * scale;
+                    float crescent = Mathf.Clamp01(0.5f + dIn) * Mathf.Clamp01(1.5f - d * -0.6f);
+                    float lowFade = SmoothStep((centre.y - l.y) / (0.55f * ry) + 0.15f);
+                    eye = Color.Lerp(eye, s.EyeLensColor, Mathf.Clamp01(crescent * lowFade) * s.EyeLens);
+                }
+                c = Color.Lerp(c, eye, cov);
+                if (s.Glint > 0f)
                 {
                     // a catchlight toward the light, inside the eye
-                    var g = centre + new Vector2(-0.28f * rx, 0.36f * ry);
-                    float dg = ((l - g).magnitude - 1.35f * _s.Glint * Mathf.Min(1f, rx / 3.2f)) * scale;
+                    var g = centre + new Vector2(s.GlintX * rx, s.GlintY * ry);
+                    float gr = s.GlintSize > 0f ? s.GlintSize * rx : 1.35f * s.Glint * Mathf.Min(1f, rx / 3.2f);
+                    float dg = ((l - g).magnitude - gr) * scale;
                     float cg = Mathf.Clamp01(0.5f - dg) * cov;
-                    if (cg > 0f) c = Color.Lerp(c, Color.white, cg * 0.95f);
+                    if (cg > 0f) c = Color.Lerp(c, Color.white, cg * 0.97f);
+                }
+                if (s.Glint2 > 0f)
+                {
+                    // a second, small catchlight low on the other side
+                    var g2 = centre + new Vector2(0.34f * rx, -0.40f * ry);
+                    float dg2 = ((l - g2).magnitude - 0.15f * rx) * scale;
+                    float cg2 = Mathf.Clamp01(0.5f - dg2) * cov * s.Glint2;
+                    if (cg2 > 0f) c = Color.Lerp(c, Color.white, cg2 * 0.85f);
                 }
                 return c;
+            }
+
+            /// <summary>A soft paler patch on the lower front of the body (the plush's belly).</summary>
+            private Color BellyAt(Color c, Vector2 l, float facing)
+            {
+                float cy = _s.BodyHeight * 0.30f, ry = _s.BodyHeight * 0.30f, rx = _s.BottomRadius * 0.72f;
+                float dx = l.x / rx, dy = (l.y - cy) / ry;
+                float a = SmoothStep((1f - Mathf.Sqrt(dx * dx + dy * dy)) / 0.35f) * SmoothStep(facing / 0.6f);
+                return a > 0f ? Color.Lerp(c, _s.BellyColor, a * 0.55f * _s.Belly) : c;
+            }
+
+            /// <summary>Faint vertical ribs on the body's sides (a cactus's pleats), kept off the face.</summary>
+            private Color RibsAt(Color c, Vector2 l, float sideSine)
+            {
+                float phi = Mathf.Asin(Mathf.Clamp(sideSine, -1f, 1f));
+                float k = Mathf.Abs(Mathf.Sin(phi * 3.2f + 0.2f));
+                float line = SmoothStep((0.16f - k) / 0.12f);
+                float side = SmoothStep((Mathf.Abs(sideSine) - 0.50f) / 0.20f);
+                float a = line * side * 0.28f * _s.Ribs;
+                return a > 0f ? Color.Lerp(c, _s.Deep, a) : c;
             }
 
             // -- limbs: two straight segments meeting at a square joint, with a rounded paw or foot at the end --
@@ -670,8 +762,15 @@ namespace FFXU.Runtime.UI
                         if (d - s.OutlineWidth > 0.5f) continue;
                         Vector3 n;
                         if (dEnd <= Mathf.Min(d1, d2) + 0.6f) n = TubeNormal(p, e, rEnd);
-                        else if (d1 <= d2) n = CylinderNormal(p, a, u1, r);
-                        else n = CylinderNormal(p, j, u2, r);
+                        else
+                        {
+                            // blend the two segments' shading across the joint (B560: no hard seam at the elbow)
+                            float w = SmoothStep(0.5f + (d1 - d2) / 3f);
+                            var n1 = CylinderNormal(p, a, u1, r);
+                            var n2 = CylinderNormal(p, j, u2, r);
+                            n = Normalize(new Vector3(n1.x + (n2.x - n1.x) * w, n1.y + (n2.y - n1.y) * w,
+                                n1.z + (n2.z - n1.z) * w));
+                        }
                         Outlined(x, y, d, Tone(n, darken), s.LimbOutline);
                     }
                 }
@@ -725,34 +824,6 @@ namespace FFXU.Runtime.UI
                         float inner = Mathf.Clamp01(0.5f - d);
                         var col = Color.Lerp(new Color(0.42f, 0.32f, 0.18f, 0.55f), new Color(1f, 0.98f, 0.9f, 0.92f), inner);
                         Blend(x, y, col, outer * alpha);
-                    }
-                }
-            }
-
-            private void DrawSpeedLines()
-            {
-                // three streaks behind the body, sliding back through the step
-                float u = _p.StepFrame / (float)StepFrames;
-                for (int i = 0; i < 3; i++)
-                {
-                    float y = _p.Y + 20f + i * 14f - (i == 1 ? 3f : 0f);
-                    float len = 13f + 5f * ((i + _p.Step) % 2);
-                    float x1 = _p.X - 32f - 8f * u - i * 3f;
-                    float x0 = x1 - len;
-                    float alpha = _s.SpeedLines * (0.85f - 0.5f * u);
-                    var a = new Vector2(x0, y);
-                    var b = new Vector2(x1, y);
-                    for (int py = Mathf.Max(0, (int)(y - 4)); py <= Mathf.Min(H - 1, (int)(y + 4)); py++)
-                    {
-                        for (int px = Mathf.Max(0, (int)(x0 - 4)); px <= Mathf.Min(W - 1, (int)(x1 + 4)); px++)
-                        {
-                            float d = SdTapered(new Vector2(px + 0.5f, py + 0.5f), a, b, 0.9f, 1.6f, out _);
-                            float outer = Mathf.Clamp01(0.5f - (d - 1.2f));
-                            if (outer <= 0f) continue;
-                            float inner = Mathf.Clamp01(0.5f - d);
-                            var col = Color.Lerp(new Color(0.40f, 0.30f, 0.16f, 0.5f), new Color(1f, 0.99f, 0.93f, 0.95f), inner);
-                            Blend(px, py, col, outer * alpha);
-                        }
                     }
                 }
             }
