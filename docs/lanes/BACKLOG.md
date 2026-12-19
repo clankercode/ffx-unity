@@ -39,6 +39,24 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B564 autorun-item-stop: LANDED 90b2c2819 (lane 0d3a5751a)
+Auto-run Until gets a third condition, **Item count**: an item row (name ×held), −/+ and a typed goal, a search line
+and a picker of every named item (held first); the choice saves in the mod's settings. The run stops on `mix_changed`
+when the count reaches the goal (never per frame); the toast names the item and count. Mod API 53 adds
+`ffxu.mix.item_names()` (the sorted item table in one host call; 112 single-name calls broke the 4 ms budget live);
+API pins moved to 53. Lane by glm54; glm54 medium review: land with follow-ups, 3 fixes (9af928b37 tests incl. the
+host's per-tick 0 B path, 8c4e2d03f self-test under SelfTestSteps, b196cabd0 docs). EditMode filter 603/0/1;
+live `--selftest-auto-run-until=item` on devsave 64 PASS ("Stopped: Ability Sphere ×35"). Batch 240.
+Follow-ups (review: `.scratch/landed/autorun-item-stop/REVIEW.md`): (1) a key typed over a mod window mid-run ends
+the run as "player took over" (withholding window `on_key` keys touches B332's input rules); (2) the picker's first
+draw is 3.58 MB in one frame, ~112 cards, 11-15.6k of 20,000 free steps: with the window's other rows the call can
+pass the free steps, and a ~95 ms stall then stops the mod (seen once in EditMode under load): page the cards or
+build them in `ffxu.task` slices; (3) budget class: a steps census of the bundled mods' heaviest draws and host-side
+paged cards; (4) loot stopping the run on a results page is EditMode-proven only; (5) an unnamed stored id runs with
+no stop rule (nit); (6) `default_item` only on selecting the condition (nit); (7) mods tick ~1.45 KB/frame with a
+window up (pre-existing); (8) a battle after a paused run logged 7.2-16.2 MB per 600 frames (another mod's window;
+not examined); (9) x-left builds spend ~29 min in shader variants with no cache hits (B566/B105).
+
 ## B567 bugreport-gate-flake: LANDED c8a6947e8 (lane 3260021dd)
 The release check `menu-open` failed `bug_report longest_ms > 18` on unchanged code. Cause, measured: every report's
 longest frame was its quick save's "Quick saved" toast frame (9.6-14.6 ms x-boss, 16.1-20.8 ms x-left), plus box
