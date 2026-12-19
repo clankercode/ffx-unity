@@ -571,10 +571,12 @@ namespace FFXU.Tests
                 [("smart-autobattle", "Smarter Autobattle: new profile ")] = new[] { "profile-1", "profile-1-2" },
                 [("smart-autobattle", "Smarter Autobattle: exported ")] = new[] { "default", "profile-1" },
                 [("smart-autobattle", "Autobattle: imported ")] = new[] { "friend", "friend-2", "profile-1-2" },
+                // the start refusals, and (lane B564) the item-count stop, the second call with this prefix:
+                // "<item> ×<count>", up to the longest item name the row must still hold whole
                 [("smart-autobattle", "Auto-run Until: ")] = new[]
                 {
                     "in battle", "a menu or cutscene is open", "no player control",
-                    "some-mod has the loop", "in a cutscene",
+                    "some-mod has the loop", "in a cutscene", "Remedy ×20", "Magic Defense Sphere ×99",
                 },
                 [("walk-model", "Walking as: ")] = new[]
                 {
@@ -728,7 +730,7 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(68), "the bundled toast texts this test reads");
+            Assert.That(texts, Is.EqualTo(78), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
 
