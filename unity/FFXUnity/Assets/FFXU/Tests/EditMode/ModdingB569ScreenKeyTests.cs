@@ -81,19 +81,29 @@ namespace FFXU.Tests
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 keyboard = InputSystem.AddDevice<Keyboard>("B569StatsKeyKb");
                 keyboard.MakeCurrent();
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
-                InputSystem.Update();
+                InputSystem.Update(); // an idle frame first, so the new keyboard is armed before a press
+                bool Press()
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
+                    InputSystem.Update();
+                    Assert.That(Keyboard.current, Is.SameAs(keyboard), "the test's keyboard is the current one");
+                    return keyboard.tKey.wasPressedThisFrame;
+                }
+                void LetGo()
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    InputSystem.Update();
+                }
+                Assert.That(Press(), Is.True, "T is down this frame");
                 Assert.That(view.ReadLetterKeysForTest(), Is.True, "T is the grid's: it opens the stats panel");
                 Assert.That(view.StatsPanelOpen, Is.True);
                 Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▾ Grid Stats [T]"));
-
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                InputSystem.Update();
+                LetGo();
                 Assert.That(view.ReadLetterKeysForTest(), Is.False, "T let go: nothing to read");
                 Assert.That(view.StatsPanelOpen, Is.True, "and the panel stays");
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
-                InputSystem.Update();
+                Assert.That(Press(), Is.True, "T is down again");
                 Assert.That(view.ReadLetterKeysForTest(), Is.True, "T again closes it");
+                LetGo();
                 Assert.That(view.StatsPanelOpen, Is.False);
                 Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▸ Grid Stats [T]"));
                 Assert.That(SabErrors(), Is.Empty);

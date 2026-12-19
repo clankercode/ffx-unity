@@ -164,7 +164,7 @@ namespace FFXU.Tests.EditMode
             }
             Assert.That(ungated, Is.Empty,
                 "a [G] or [T] label is written from AutoKeyHint()/StatsKeyHint() or inside AutoKeyFree()/StatsKeyFree(), so it shows only while the key works");
-            Assert.That(gated, Is.GreaterThanOrEqualTo(4), "the two hints and the footer's line");
+            Assert.That(gated, Is.GreaterThanOrEqualTo(3), "the two hint helpers and the footer's line");
         }
     }
 }
