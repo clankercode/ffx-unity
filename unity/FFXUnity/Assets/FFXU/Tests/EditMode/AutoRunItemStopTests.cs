@@ -96,9 +96,12 @@ namespace FFXU.Tests.EditMode
         /// <summary>the auto-run window as the mod last drew it (a redraw re-reads its items in place).</summary>
         private static ModWindow Window(ModHost host) => FindWindow(host.Find("smart-autobattle"), "autorun");
 
+        /// <summary>The index of the item with this id, or -1. Only the window's first <see cref="ModWindow.Count"/> items are live: the host
+        /// keeps the rest of its pooled list from a larger redraw, and this window shrinks when the condition
+        /// leaves Item count (lane B564).</summary>
         private static int FindItem(ModWindow w, string id)
         {
-            for (int i = 0; i < w.Items.Count; i++) if (w.Items[i].Id == id) return i;
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Id == id) return i;
             return -1;
         }
 
