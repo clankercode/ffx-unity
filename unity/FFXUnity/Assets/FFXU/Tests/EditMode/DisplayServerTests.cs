@@ -93,6 +93,13 @@ namespace FFXU.Tests
         [Test]
         public void WithADisplayTheGuardAsksUnity()
         {
+            // Forcing Unity's monitor questions on an editor with no display server is the crash itself (2026-12-20: an
+            // editor on x-left started with no display died in GetDisplayLayout from this very test), so the real
+            // answer is read first (the seam is null here): where there is no display there is nothing to prove.
+            if (DisplayServer.None)
+            {
+                Assert.Ignore("no display server on this host: Unity's monitor questions crash the editor here");
+            }
             DisplayServer.NoneForTest = false;
             var displays = new List<DisplayInfo>();
             Assert.That(() => DisplayServer.Layout(displays), Throws.Nothing, "the call Unity crashed on is made with a display");
