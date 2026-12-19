@@ -39,6 +39,26 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B463b airship-map-design round 2: LANDED deae214b7 (lane 49fb432ba)
+The airship's destination screen gets FFXU's own overlay over the game's 3D world map (room 382): **Glass** (the
+default) and **Minimal** (owner pick 1, take A). Settings › Interface › "Airship map" picks The game's, Glass or
+Minimal; V, the pad's top button or the chip switch looks with a cross-fade (`--airship-ui=<look>` pins and never
+saves). The view hops and turns to the cursor's place, holds on a hover and flies in on a pick; the airship is
+tagged; the last 5 places are recents (keys 1-5 or a click) kept in FFXU's `airship-ui.json`, never the game's save.
+Code in `Runtime/AirshipMap/Look/` on the board seam; docs in `Runtime/AirshipMap/README.md` "Look/" and
+`docs/dev-tools.md`. Lane by general-purpose (lane-airship-map-design-2); glm-5.4 high review (read-only): land with
+follow-ups, 12 of 13 findings fixed in 7af639978, c948c43c0 and 1400334ac (UiOrderTests layer order, click mid-hop,
+hover holds the view, hidden screen places no marks, CJK fallbacks, first-tick refusal, docs, leftovers removed,
+SelfTestSteps, V keeps the pick, flight record only while the game asks). EditMode filter 334/334; ui8
+`--selftest-airship-ui` PASS at 1080p and 1440p; board9 `--selftest-airship-ui-board` PASS both looks. Cost over
+the bare map at 1440p: hidden +0.11-0.17 ms main, moving +0.74-0.84 ms main (measured before the hidden-screen fix).
+Gallery http://x-boss:10435/ffxu/airship-map-3/index.html. Batch 241.
+Follow-ups (review: `.scratch/landed/airship-map-design/REVIEW.md`): (1) the hop can turn far places or the airship
+off screen (Besaid Falls under the bottom edge looking north; after a Mi'ihen pick the ship's tag hides at the top):
+keep the marked places and the ship in view, or add edge arrows; (2) untested: the unpinned switch
+(`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
+allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
+
 ## B564 autorun-item-stop: LANDED 90b2c2819 (lane 0d3a5751a)
 Auto-run Until gets a third condition, **Item count**: an item row (name ×held), −/+ and a typed goal, a search line
 and a picker of every named item (held first); the choice saves in the mod's settings. The run stops on `mix_changed`

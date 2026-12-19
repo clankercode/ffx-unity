@@ -3581,6 +3581,15 @@ brings that item to the goal, with a toast naming the item and count. Clicking t
 the run on that click. Known: typing over the window while a run is on ends the run ("player took over"); the click
 that opens the picker may show a small hitch. Say if the run fails to stop, stops early, or the picker is hard to use.
 
+### 512. B463b airship-map-design: the airship map in Glass or Minimal
+Build: the first build with B463b. Board the airship and open its destination map (the game's 3D world map). The
+game's list is replaced by FFXU's screen over the same map, Glass by default. Move the cursor (mouse, keys or pad):
+the view turns to the place under it and holds while you hover; pick one and the game asks its own Yes/No. Press V
+(or the pad's top button, or the chip top right) to switch to Minimal and back. The airship is tagged on the map;
+places you flew to show as recents (keys 1-5 or a click). Settings › Interface › "Airship map" also offers The
+game's (its own list). Gallery: http://x-boss:10435/ffxu/airship-map-3/index.html. Known: while the view turns, a
+far place or the airship's tag can sit off screen. Say which look you prefer and if a pick lands on the wrong place.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
