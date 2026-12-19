@@ -1,0 +1,556 @@
+// FFXU (lane B564, autorun-item-stop): EditMode tests for the Auto-run Until window's third condition,
+// Item count (the bundled smart-autobattle's lib/autorun.lua): the rows it adds and the other conditions
+// keep out, the stop rule (below, at and above the goal; an item the party lacks), the end by the loot of
+// a battle while its results page holds the run (lane B553's pause), the goal's buttons and typed digits,
+// the typed filter over the picker, the choice kept in the mod's store, and that a running item-condition
+// loop allocates nothing per update. And the host's rule for when the bag is re-read for mix_changed.
+// The bag here is the tests' own: real item ids, made-up counts and names.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Interop;
+using FFXU.Modding;
+using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class AutoRunItemStopTests
+    {
+        private const int Remedy = 0x2001, HiRemedy = 0x2002, PhoenixFeather = 0x2003, Antidote = 0x2004, Elixir = 0x2050;
+        private const string Hint = "(type to search)";
+        private static readonly string[] ItemRows = { "ar-item", "ar-goal", "ar-goal-steps", "ar-type-hint", "ar-search", "ar-pick" };
+
+        private string _root;
+        private string _modsDir;
+        private string _dataDir;
+        private string _storeDir;
+        private string _settingsDir;
+        private ModState _state;
+        private FakeItemServices _services;
+
+        private static string BundledModRoot =>
+            Path.GetFullPath(Path.Combine(Application.streamingAssetsPath, "mods"));
+
+        [SetUp]
+        public void SetUp()
+        {
+            _root = Path.Combine(Path.GetTempPath(), "ffxu-b564-" + Guid.NewGuid().ToString("N"));
+            _modsDir = Path.Combine(_root, "mods");
+            _dataDir = Path.Combine(_root, "mod-data");
+            _storeDir = Path.Combine(_root, "mod-stores");
+            _settingsDir = Path.Combine(_root, "mod-settings");
+            Directory.CreateDirectory(_modsDir);
+            Directory.CreateDirectory(_dataDir);
+            Directory.CreateDirectory(_storeDir);
+            Directory.CreateDirectory(_settingsDir);
+            _state = new ModState
+            {
+                Map = 138, Battle = false, MapName = "Bikanel", Level = "/map/bika/bika03/",
+                AutoBattle = true, Control = true, HasLeader = true,
+                LeaderX = 10f, LeaderY = 0f, LeaderZ = 20f,
+            };
+            _services = new FakeItemServices();
+            // Five named items. By name (lower case) they run: antidote, elixir, hi-remedy, phoenix feather, remedy.
+            _services.Names[Remedy] = "Remedy";
+            _services.Names[HiRemedy] = "Hi-Remedy";
+            _services.Names[PhoenixFeather] = "Phoenix Feather";
+            _services.Names[Antidote] = "Antidote";
+            _services.Names[Elixir] = "Elixir";
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(_root)) Directory.Delete(_root, true);
+        }
+
+        private ModHost CreateHost()
+        {
+            var host = new ModHost(_services, _state, id => id == "smart-autobattle" ? (bool?)true : null, () => 10.0)
+            {
+                DataFolder = _dataDir,
+                StoreFolder = _storeDir,
+                SettingsFolder = _settingsDir,
+            };
+            host.LoadAll(_modsDir, BundledModRoot);
+            return host;
+        }
+
+        /// <summary>the party's bag: an item is held when its count is above zero.</summary>
+        private void Bag(params (int Id, int Count)[] items)
+        {
+            _services.Counts.Clear();
+            foreach (var (id, count) in items) if (count > 0) _services.Counts[id] = count;
+            _services.Version++;
+        }
+
+        private static ModWindow FindWindow(ModHost.Mod m, string id)
+        {
+            foreach (var w in m.OpenWindows) if (w.Id == id) return w;
+            return null;
+        }
+
+        /// <summary>the auto-run window as the mod last drew it (a redraw re-reads its items in place).</summary>
+        private static ModWindow Window(ModHost host) => FindWindow(host.Find("smart-autobattle"), "autorun");
+
+        private static int FindItem(ModWindow w, string id)
+        {
+            for (int i = 0; i < w.Items.Count; i++) if (w.Items[i].Id == id) return i;
+            return -1;
+        }
+
+        private static (string Label, string Text) ItemText(ModWindow w, string id)
+        {
+            int i = FindItem(w, id);
+            if (i < 0) return (null, null);
+            return (w.Items[i].Text, w.Items[i].Value);
+        }
+
+        private static string[] CardTitles(ModWindow w, string id)
+        {
+            var cards = w.Items[FindItem(w, id)].Cards;
+            var titles = new string[cards.Count];
+            for (int i = 0; i < cards.Count; i++) titles[i] = cards[i].Title;
+            return titles;
+        }
+
+        private static int CardRow(ModWindow w, string title)
+        {
+            var cards = w.Items[FindItem(w, "ar-pick")].Cards;
+            for (int i = 0; i < cards.Count; i++) if (cards[i].Title == title) return i + 1;
+            return 0;
+        }
+
+        private static void AssertNoItemRows(ModWindow w)
+        {
+            foreach (string id in ItemRows)
+                Assert.That(FindItem(w, id), Is.EqualTo(-1), $"{id} is not in the window unless the condition is Item count");
+        }
+
+        private static void AssertGoal(ModWindow host, string goal) =>
+            Assert.That(ItemText(Window(host), "ar-goal"), Is.EqualTo(("Stop at", goal)));
+
+        private static void AssertStatus(ModWindow host, string status) =>
+            Assert.That(ItemText(Window(host), "ar-status").Text, Is.EqualTo(status));
+
+        /// <summary>the field window with the Item count condition chosen (the third row). Keys typed below
+        /// (<see cref="Type"/>) go to this host's window.</summary>
+        private ModWindow OpenItems(out ModHost host)
+        {
+            host = CreateHost();
+            _host = host;
+            var m = host.Find("smart-autobattle");
+            Assert.That(m.Running, Is.True, m.Error);
+            var w = Window(host);
+            Assert.That(w, Is.Not.Null, "the auto-run window is up in the field with F4 on");
+            host.Click(w, FindItem(w, "ar-condition"), 3);
+            return Window(host);
+        }
+
+        private ModHost _host;
+
+        /// <summary>keys pressed while the pointer is over the window, one after the other in the same instant.</summary>
+        private void Type(params string[] keys)
+        {
+            foreach (string key in keys) _host.WindowKey(Window(_host), key);
+        }
+
+        private static void Step(ModHost host, string change)
+        {
+            var w = Window(host);
+            host.ClickTab(w, FindItem(w, "ar-goal-steps"), change);
+        }
+
+        private static void Start(ModHost host)
+        {
+            var w = Window(host);
+            host.Click(w, FindItem(w, "ar-toggle"));
+        }
+
+        private static string[] TabIds(ModWindow w, string id)
+        {
+            var tabs = w.Items[FindItem(w, id)].Tabs;
+            var ids = new string[tabs.Count];
+            for (int i = 0; i < tabs.Count; i++) ids[i] = tabs[i].Id;
+            return ids;
+        }
+
+        // ---- the rows -------------------------------------------------------------------------------------------
+
+        [Test]
+        public void ThirdConditionAddsTheItemRowsAndOnlyItHasThem()
+        {
+            Bag((Remedy, 12), (Antidote, 3));
+            var host = CreateHost();
+            var w = Window(host);
+            int cond = FindItem(w, "ar-condition");
+            Assert.That(w.Items[cond].Rows, Has.Count.EqualTo(3));
+            Assert.That(w.Items[cond].Rows[2], Is.EqualTo("Item count"), "the third condition");
+            Assert.That(w.Items[cond].Selected, Is.EqualTo(1), "None is the condition until one is chosen");
+            AssertNoItemRows(w);
+
+            host.Click(w, cond, 3);
+            w = Window(host);
+            Assert.That(w.Items[FindItem(w, "ar-condition")].Selected, Is.EqualTo(3));
+            int item = FindItem(w, "ar-item"), goal = FindItem(w, "ar-goal"), steps = FindItem(w, "ar-goal-steps");
+            int hint = FindItem(w, "ar-type-hint"), search = FindItem(w, "ar-search"), pick = FindItem(w, "ar-pick");
+            Assert.That(FindItem(w, "ar-condition"), Is.LessThan(item), "the item's rows come after the condition list");
+            Assert.That(item, Is.LessThan(goal));
+            Assert.That(goal, Is.LessThan(steps));
+            Assert.That(steps, Is.LessThan(hint));
+            Assert.That(hint, Is.LessThan(search));
+            Assert.That(search, Is.LessThan(pick));
+
+            Assert.That(w.Items[item].Kind, Is.EqualTo(ModItemKind.Row));
+            Assert.That((w.Items[item].Text, w.Items[item].Value), Is.EqualTo(("Item", "Antidote ×3")),
+                "nothing is picked yet: the party's first item by name, with its count");
+            Assert.That(w.Items[goal].Kind, Is.EqualTo(ModItemKind.Row));
+            Assert.That((w.Items[goal].Text, w.Items[goal].Value), Is.EqualTo(("Stop at", "99")), "the goal is 99 until set");
+            Assert.That(w.Items[steps].Kind, Is.EqualTo(ModItemKind.Tabs));
+            Assert.That(TabIds(w, "ar-goal-steps"), Is.EqualTo(new[] { "-10", "-1", "+1", "+10" }));
+            Assert.That(w.Items[steps].Tabs[2].Disabled && w.Items[steps].Tabs[3].Disabled, Is.True, "at 99 nothing steps up");
+            Assert.That(w.Items[steps].Tabs[0].Disabled || w.Items[steps].Tabs[1].Disabled, Is.False, "and both step down");
+
+            Assert.That((w.Items[search].Text, w.Items[search].Value), Is.EqualTo(("Find", Hint)), "the search line is empty");
+            Assert.That(w.Items[pick].Kind, Is.EqualTo(ModItemKind.Cards));
+            Assert.That(CardTitles(w, "ar-pick"),
+                Is.EqualTo(new[] { "Antidote", "Remedy", "Elixir", "Hi-Remedy", "Phoenix Feather" }),
+                "the picker: what the party holds first, then every other named item, by name");
+            Assert.That(w.Items[pick].Cards[0].Badge, Is.EqualTo("×3"), "a held item shows its count");
+            Assert.That(w.Items[pick].Cards[1].Badge, Is.EqualTo("×12"));
+            Assert.That(w.Items[pick].Cards[2].Badge, Is.EqualTo(""), "the rest show none");
+            Assert.That(w.Items[pick].Selected, Is.EqualTo(1), "the default item is the picker's first row");
+            Assert.That(w.Items[pick].MaxHeight, Is.GreaterThan(0), "the list scrolls inside the window");
+
+            // The other two conditions show none of it.
+            host.Click(w, FindItem(w, "ar-condition"), 2);
+            AssertNoItemRows(Window(host));
+            host.Click(Window(host), FindItem(Window(host), "ar-condition"), 1);
+            AssertNoItemRows(Window(host));
+        }
+
+        [Test]
+        public void AnEmptyBagPicksNothingAndStartSaysSo()
+        {
+            Bag();
+            var w = OpenItems(out var host);
+            Assert.That(ItemText(w, "ar-item"), Is.EqualTo(("Item", "(pick an item)")));
+            Assert.That(CardTitles(w, "ar-pick"), Is.EqualTo(new[] { "Elixir", "Hi-Remedy", "Phoenix Feather", "Remedy" }),
+                "nothing held: every named item, by name");
+            Assert.That(w.Items[FindItem(w, "ar-pick")].Selected, Is.EqualTo(0));
+
+            Start(host);
+            Assert.That(host.LoopActive, Is.False, "nothing to watch: no run");
+            AssertStatus(host, "Stopped: no item picked");
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: pick an item first"));
+        }
+
+        // ---- the stop rule --------------------------------------------------------------------------------------
+
+        [Test]
+        public void StopRuleIsBelowAtAboveTheGoal()
+        {
+            Bag((Remedy, 12));
+            var w = OpenItems(out var host);
+            host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Remedy"));
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Remedy ×12")), "a clicked card is the watched item");
+            Type("Digit2", "Digit0"); // Stop at 20
+            AssertGoal(host, "20");
+            Start(host);
+            Assert.That(host.LoopActive, Is.True, "12 of 20: the run goes on");
+            AssertStatus(host, "Running… · Remedy ×12");
+
+            // Below: 19 is not 20. Nothing else that happens to a run is a reason to stop.
+            Bag((Remedy, 19));
+            host.Fire(ModEvent.MixChanged);
+            host.Fire(ModEvent.BattleEnd);
+            Assert.That(host.LoopActive, Is.True, "19 of 20: still below");
+
+            // At: the count reaching the goal ends the run and names the item and the count.
+            Bag((Remedy, 20));
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.False, "20 of 20: stopped");
+            host.PollLoop(); // the loop_changed echo, as in the game
+            AssertStatus(host, "Stopped: Remedy ×20");
+            Assert.That(ItemText(Window(host), "ar-toggle").Label, Is.EqualTo("Start"));
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×20 reached"), "the toast names the item and the count");
+            Assert.That(_services.Logs("smart-autobattle"),
+                Does.Contain("auto-run: stopped (item count: Remedy 20, the goal being 20)"));
+
+            // Above: a stock already past the goal is never run for.
+            Bag((Remedy, 25));
+            Start(host);
+            Assert.That(host.LoopActive, Is.False, "25 is past 20: no run at all");
+            AssertStatus(host, "Stopped: Remedy ×25");
+        }
+
+        [Test]
+        public void AnItemThePartyLacksNeverEndsARun()
+        {
+            Bag((Remedy, 12));
+            var w = OpenItems(out var host);
+            host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Elixir")); // not held
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Elixir")), "no count for an item the party lacks");
+            Type("Digit1"); // the lowest goal there is
+            AssertGoal(host, "1");
+            Start(host);
+            Assert.That(host.LoopActive, Is.True);
+            for (int i = 0; i < 3; i++)
+            {
+                host.Fire(ModEvent.MixChanged); // other items come and go
+                host.Fire(ModEvent.BattleEnd);
+                Assert.That(host.LoopActive, Is.True, "an item the party lacks (count 0) is below any goal");
+            }
+
+            // The first one lands: 1 of 1.
+            Bag((Remedy, 12), (Elixir, 1));
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.False);
+            AssertStatus(host, "Stopped: Elixir ×1");
+        }
+
+        [Test]
+        public void LootThatLandsOnTheResultsPageEndsTheRunThere()
+        {
+            // Lane B553: a won battle's results page holds the run (the battle flag is already off). The loot
+            // lands on that page, and the host now reads the bag there (ModRuntime.MixInventoryWanted): the run
+            // ends where the stock filled, and nothing walks on when the page closes.
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Type("Digit1", "Digit3"); // Stop at 13
+            AssertGoal(host, "13");
+            _state.Update = 100;
+            Start(host);
+            Assert.That(host.LoopActive, Is.True);
+
+            _state.Battle = true; _state.Control = false; _state.Scripted = true;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True, "a battle pauses the run");
+            Assert.That(host.LoopPaused, Is.True);
+
+            _state.Battle = false; _state.Results = true; _state.Control = true;
+            host.PollLoop();
+            _state.Update += 200;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True, "the results page holds the run");
+            Assert.That(host.LoopPaused, Is.True);
+
+            Bag((Remedy, 13)); // the drop
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.False, "the loot reached the goal: stopped on the results page");
+            AssertStatus(host, "Stopped: Remedy ×13");
+
+            _state.Scripted = false; _state.Results = false;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False, "nothing resumes when the page closes");
+            Assert.That(ItemText(Window(host), "ar-toggle").Label, Is.EqualTo("Start"));
+        }
+
+        [Test]
+        public void StockAlreadyAtTheGoalEndsTheRunAsStartIsPressed()
+        {
+            // Before lane B564 a condition that held at Start waited for the next change to end the run, and a
+            // stock that was full never changed: the run went on for good.
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Type("Digit1", "Digit2"); // Stop at 12, which is what the party holds
+            Start(host);
+            Assert.That(host.LoopActive, Is.False, "12 of 12: no run");
+            host.PollLoop();
+            AssertStatus(host, "Stopped: Remedy ×12");
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×12 reached"));
+        }
+
+        // ---- the goal and the picker -----------------------------------------------------------------------------
+
+        [Test]
+        public void GoalButtonsStepAndStayInsideOneToNinetyNine()
+        {
+            var w = OpenItems(out var host);
+            int steps = FindItem(w, "ar-goal-steps");
+            Step(host, "+1");
+            AssertGoal(host, "99");
+            Step(host, "-1");
+            AssertGoal(host, "98");
+            Step(host, "-10");
+            AssertGoal(host, "88");
+            Step(host, "+10");
+            AssertGoal(host, "98");
+            Step(host, "+10");
+            AssertGoal(host, "99");
+            w = Window(host);
+            Assert.That(w.Items[steps].Tabs[3].Disabled, Is.True, "at 99 the + buttons are disabled");
+            Assert.That(w.Items[steps].Tabs[2].Disabled, Is.True);
+            Assert.That(w.Items[steps].Tabs[1].Disabled, Is.False, "the - buttons are not");
+            Assert.That(w.Items[steps].Tabs[0].Disabled, Is.False);
+
+            Type("Digit1");
+            AssertGoal(host, "1");
+            Step(host, "-10");
+            AssertGoal(host, "1");
+            Step(host, "-1");
+            AssertGoal(host, "1");
+            w = Window(host);
+            Assert.That(w.Items[steps].Tabs[0].Disabled, Is.True, "at 1 the - buttons are disabled");
+            Assert.That(w.Items[steps].Tabs[1].Disabled, Is.True);
+            Assert.That(w.Items[steps].Tabs[2].Disabled, Is.False);
+            Assert.That(w.Items[steps].Tabs[3].Disabled, Is.False);
+            Step(host, "+10");
+            AssertGoal(host, "11");
+        }
+
+        [Test]
+        public void TypedDigitsSetTheGoal()
+        {
+            OpenItems(out _);
+            Type("Digit5");
+            AssertGoal(_host, "5");
+            Type("Digit0");
+            AssertGoal(_host, "50"); // two digits close together are one number
+            _state.PlayTime += 10; // seconds of play later: a new number
+            Type("Digit7");
+            AssertGoal(_host, "7");
+            Type("Digit0");
+            AssertGoal(_host, "70");
+            Type("Digit1");
+            AssertGoal(_host, "1"); // a third digit starts the next number (two at most)
+            _state.PlayTime += 10;
+            Type("Keypad3");
+            AssertGoal(_host, "3"); // the number pad types too
+            _state.PlayTime += 10;
+            Type("Digit0");
+            AssertGoal(_host, "3"); // a lone 0 is no goal (1..99)
+            _state.PlayTime += 10;
+            Type("Digit1", "Digit0", "Digit5");
+            AssertGoal(_host, "5"); // "10", then "5": never above 99
+            Type("F4", "Return", "ShiftLeft", "Escape");
+            AssertGoal(_host, "5"); // other keys are not typing
+        }
+
+        [Test]
+        public void TypedLettersFilterThePickerAndACardPicks()
+        {
+            Bag((Remedy, 12), (Antidote, 3));
+            var w = OpenItems(out var host);
+            Type("E", "M");
+            Assert.That(ItemText(Window(host), "ar-search"), Is.EqualTo(("Find", "em")));
+            Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Remedy", "Hi-Remedy" }), "held first within the matches");
+            Type("X");
+            var cards = Window(host).Items[FindItem(Window(host), "ar-pick")].Cards;
+            Assert.That(cards, Has.Count.EqualTo(1));
+            Assert.That(cards[0].Title, Is.EqualTo("No item matches"));
+            Assert.That(cards[0].Muted, Is.True);
+            Type("Backspace");
+            Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Remedy", "Hi-Remedy" }));
+            Type("Backspace", "Backspace");
+            Assert.That(ItemText(Window(host), "ar-search"), Is.EqualTo(("Find", Hint)), "the last letter gone: the hint again");
+            Assert.That(CardTitles(Window(host), "ar-pick"), Has.Length.EqualTo(5));
+            Type("Minus");
+            Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Hi-Remedy" }), "the hyphen is a letter of the search");
+            Type("Backspace", "Space");
+            Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Phoenix Feather" }), "and so is the space");
+            Type("Backspace", "KeypadMinus");
+            Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Hi-Remedy" }), "the keypad's hyphen too");
+
+            // A row of the picker clicked is the item watched from then on.
+            Type("Backspace");
+            host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Hi-Remedy"));
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Hi-Remedy")));
+            Assert.That(Window(host).Items[FindItem(Window(host), "ar-pick")].Selected, Is.EqualTo(CardRow(Window(host), "Hi-Remedy")),
+                "the picker marks the watched item");
+
+            // Under another condition the keys are not typing.
+            host.Click(Window(host), FindItem(Window(host), "ar-condition"), 1);
+            Type("Q");
+            host.Click(Window(host), FindItem(Window(host), "ar-condition"), 3);
+            Assert.That(ItemText(Window(host), "ar-search"), Is.EqualTo(("Find", Hint)));
+        }
+
+        // ---- kept in the store -----------------------------------------------------------------------------------
+
+        [Test]
+        public void TheChoiceIsKeptInTheStoreAndComesBack()
+        {
+            Bag((Remedy, 12), (HiRemedy, 5));
+            var w = OpenItems(out var host);
+            host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Hi-Remedy"));
+            Type("Digit5", "Digit0");
+            AssertGoal(host, "50");
+
+            host.UnloadAll();
+            string storePath = Path.Combine(_storeDir, "smart-autobattle" + ModHost.StoreFileSuffix);
+            Assert.That(File.Exists(storePath), Is.True, "keep_store wrote the mod's store");
+            string json = File.ReadAllText(storePath);
+            Assert.That(json, Does.Contain("ar_condition").And.Contain("ar_item").And.Contain("ar_goal"), json);
+
+            var host2 = CreateHost();
+            var mod2 = host2.Find("smart-autobattle");
+            Assert.That(mod2.Running, Is.True, mod2.Error);
+            var w2 = Window(host2);
+            Assert.That(w2, Is.Not.Null);
+            Assert.That(w2.Items[FindItem(w2, "ar-condition")].Selected, Is.EqualTo(3), "Item count is still the condition");
+            Assert.That(ItemText(w2, "ar-item"), Is.EqualTo(("Item", "Hi-Remedy ×5")));
+            Assert.That(ItemText(w2, "ar-goal"), Is.EqualTo(("Stop at", "50")));
+        }
+
+        // ---- no per-update work ----------------------------------------------------------------------------------
+
+        [Test]
+        public void ARunningItemConditionLoopAllocatesNothingPerUpdate()
+        {
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Start(host);
+            Assert.That(host.LoopActive, Is.True);
+            host.PollLoop(); // the start's loop_changed lands here; its allocations are not the poll's own
+            Assert.That(host.Handles("smart-autobattle", ModEvent.MixChanged), Is.True, "the mod listens for the bag: nothing polls in the mod");
+            Assert.That(host.Handles("smart-autobattle", ModEvent.Update), Is.False, "no update handler (the 0 B/frame rule)");
+            Assert.That(host.Handles("smart-autobattle", ModEvent.Frame), Is.False, "no frame handler (the 0 B/frame rule)");
+
+            long alloc = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 60; i++) { _state.Update++; host.PollLoop(); }
+                return AllocCounter.Since(before);
+            });
+            Assert.That(alloc, Is.EqualTo(0), "a running item-condition loop allocates nothing per update");
+        }
+
+        [Test]
+        public void HostReadsTheBagEveryUpdateWhileAModListens()
+        {
+            // The rule as a pure function (ModRuntime.MixInventoryWanted): in battle and before the first good
+            // read as before; on the field only while some mod handles mix_changed. Loot that lands after the battle
+            // flag falls was not news until the next battle: a run that waited for a stock fought one battle too many.
+            Assert.That(ModRuntime.MixInventoryWanted(true, true, false), Is.True, "in battle, as before");
+            Assert.That(ModRuntime.MixInventoryWanted(false, false, false), Is.True, "before the first good read, as before");
+            Assert.That(ModRuntime.MixInventoryWanted(false, true, false), Is.False, "no listener: the field is not read, as before");
+            Assert.That(ModRuntime.MixInventoryWanted(false, true, true), Is.True, "a mod handles mix_changed: every update");
+
+            var host = CreateHost();
+            Assert.That(host.Handles(ModEvent.MixChanged), Is.True, "a bundled mod handles it, so the field's bag changes are news");
+        }
+
+        /// <summary>The AutoRunUntilTests fake with the API 28 bag: what the party holds and the game's names for items.</summary>
+        private sealed class FakeItemServices : AutoRunUntilTests.FakeLoopServices, IModMix
+        {
+            public readonly Dictionary<int, int> Counts = new Dictionary<int, int>();
+            public readonly Dictionary<int, string> Names = new Dictionary<int, string>();
+            public ulong Version;
+
+            public bool ReadMixInventory(out ulong version, out IReadOnlyDictionary<int, int> counts)
+            {
+                version = Version;
+                counts = Counts;
+                return true;
+            }
+            public string ResolveMixItemName(int itemId) => Names.TryGetValue(itemId, out string name) ? name : "";
+            public string ResolveMixCommandName(int commandId) => "";
+            public int MixTextVersion => 1;
+            public MixTableData ReadMixTable() => null;
+        }
+    }
+}
