@@ -1632,10 +1632,11 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B550: the region's hero pieces; <c>--heroes=off</c> for a run, <c>--heroes=a,b</c> for some.</summary>
         public bool HeroesOn = !FloraHeroes.NoneWanted(FloraHeroes.Only) && !GameSettings.Flag("flora-r6-only");
         /// <summary>
-        /// Lane B548: Macalania's frozen lake on its own ice and snow (<c>--flora-lake=off</c> for a run leaves the
-        /// game's surfaces; <c>subtle|strong|ice|wind|snow|a,b,c</c> set the strengths, see <see cref="FloraLake"/>).
+        /// Lane B548: Macalania's frozen lake on its own ice and snow (<c>--flora-lake=off</c> or <c>classic</c> for a run
+        /// leaves the game's surfaces; <c>subtle|new|strong|ice|wind|snow|a,b,c</c> set the strengths, see
+        /// <see cref="FloraLake"/>).
         /// </summary>
-        public bool LakeOn = GameSettings.Arg("flora-lake") != "off" && !GameSettings.Flag("flora-r6-only");
+        public bool LakeOn = !FloraLake.IsOff(GameSettings.Arg("flora-lake")) && !GameSettings.Flag("flora-r6-only");
         internal bool _grassSolo;
 
         /// <summary>Switches lane R9's flora layers live and updates moss material bindings immediately.</summary>
