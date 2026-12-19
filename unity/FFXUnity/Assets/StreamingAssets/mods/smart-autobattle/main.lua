@@ -798,7 +798,8 @@ ffxu.ui.settings({
 -- bind that is refused leaves the key with its holder. The mod went on showing "Pause [P]" for a key it did not
 -- have (the owner's report of 2026-12-18: "[P] didn't work"). Each bind takes its first choice that is free,
 -- and the panel and its hints name the key that was bound (Ui.key_hint). FFXU's log says which choice was
--- refused and why.
+-- refused and why. T and G are the Sphere Grid's (Grid Stats and Auto-fill, lane B569): this mod's pause key
+-- had T, and "[T] key doesn't work for grid stats" (the owner, 2026-12-18). So the choices go on past them.
 local function bind_key(name, label, choices)
   local bound, refused
   for i = 1, #choices do
@@ -818,7 +819,7 @@ local function bind_key(name, label, choices)
   end
 end
 
-bind_key("pause", "Smarter Autobattle: Pause / Resume", { "P", "T", "G" })
+bind_key("pause", "Smarter Autobattle: Pause / Resume", { "P", "Y", "L", "Numpad0" })
 bind_key("step", "Smarter Autobattle: Step 1 turn", { "O", "L", "Y" })
 
 -- Events (zero update/frame polling -> 0 B/frame when idle!).

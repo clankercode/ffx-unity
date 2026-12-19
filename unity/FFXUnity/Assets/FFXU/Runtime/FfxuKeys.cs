@@ -65,6 +65,17 @@ namespace FFXU.Runtime
     }
 
     /// <summary>
+    /// A key one of FFXU's screens reads for itself (lane B569): not through an <see cref="FfxuAction"/> or a game
+    /// action, but straight from the keyboard while that screen is up. <see cref="Screen"/> names the screen and
+    /// <see cref="Use"/> what the key does there.
+    /// </summary>
+    internal sealed class ScreenKeyInfo
+    {
+        internal Key Key;
+        internal string Screen = "", Use = "";
+    }
+
+    /// <summary>
     /// FFXU's own keys: the table (<see cref="Table"/>), the player's rebinds (<see cref="UserSettings.FfxuKeyBindings"/>, plus
     /// a run's <c>--bind=id:Key,...</c>), the lookups the views read them through (<see cref="Pressed"/>,
     /// <see cref="Held"/>), the keys withheld from the game (<see cref="Withheld"/>) and the conflict rule shared with the
@@ -246,12 +257,68 @@ namespace FFXU.Runtime
         }
         private static readonly Key[] FixedKeys = { Key.Escape, Key.Backslash, Key.F7, Key.F9, Key.F11, Key.F12, Key.Backquote };
 
+        private static ScreenKeyInfo Screen(Key key, string screen, string use) =>
+            new ScreenKeyInfo { Key = key, Screen = screen, Use = use };
+
         /// <summary>
-        /// Lane B91: who holds <paramref name="key"/> against a Lua mod's bind (<see cref="ModKeys"/>), or null when it
-        /// is free: a reserved or fixed key, a modifier, any of FFXU's actions in any mode, or one of the game's actions or
-        /// keys. A mod takes only a key nobody uses.
+        /// Lane B569: every key an FFXU screen reads for itself, so a mod's bind (<see cref="ModConflict"/>) never takes
+        /// it. The owner's report of 2026-12-18: "[T] key doesn't work for grid stats". Smarter Autobattle had bound T
+        /// (P is the free camera's), and the Sphere Grid, which gives its keys up when somebody else holds them, did.
+        /// T and G were in no table, so a mod could take them. These keys are nobody else's by the rest of this file
+        /// (an FFXU action, a fixed key or a game key is already refused), so each entry here is a key that was free
+        /// for mods before: the Sphere Grid's own shortcuts; the keys FFXU's menus and dialogs read as Confirm, Apply and
+        /// Back; the airship destination list's recent destinations. The developer tools (Runtime/Debug) are left out
+        /// on purpose: each holds the input while it is open and a mod's keys are silent under a capture, so none can
+        /// clash with them there, and the bundled mods hold the letters they read (J, K).
+        /// <c>ScreenKeyRuleTests</c> keeps the table whole: a key a view reads raw that nobody holds fails it.
         /// </summary>
-        internal static string? ModConflict(UserSettings prefs, Key key)
+        internal static readonly ScreenKeyInfo[] ScreenKeys =
+        {
+            Screen(Key.T, "Sphere Grid", "Grid Stats"),
+            Screen(Key.G, "Sphere Grid", "Auto-fill"),
+            Screen(Key.NumpadPlus, "Sphere Grid", "zoom in"),
+            Screen(Key.NumpadMinus, "Sphere Grid", "zoom out"),
+            Screen(Key.Enter, "FFXU menus", "Confirm"),
+            Screen(Key.NumpadEnter, "FFXU menus", "Confirm"),
+            Screen(Key.Space, "FFXU menus", "Confirm / Apply"),
+            Screen(Key.Backspace, "FFXU menus", "Back"),
+            Screen(Key.Digit1, "Airship list", "recent destination 1"),
+            Screen(Key.Digit2, "Airship list", "recent destination 2"),
+            Screen(Key.Digit3, "Airship list", "recent destination 3"),
+            Screen(Key.Digit4, "Airship list", "recent destination 4"),
+            Screen(Key.Digit5, "Airship list", "recent destination 5"),
+            Screen(Key.Numpad1, "Airship list", "recent destination 1"),
+            Screen(Key.Numpad2, "Airship list", "recent destination 2"),
+            Screen(Key.Numpad3, "Airship list", "recent destination 3"),
+            Screen(Key.Numpad4, "Airship list", "recent destination 4"),
+            Screen(Key.Numpad5, "Airship list", "recent destination 5"),
+        };
+
+        /// <summary>The FFXU screen that reads <paramref name="key"/> for itself ("FFXU: Sphere Grid (Grid Stats)"), or null.</summary>
+        internal static string? ScreenHolder(Key key)
+        {
+            foreach (var s in ScreenKeys)
+                if (s.Key == key) return "FFXU: " + s.Screen + " (" + s.Use + ")";
+            return null;
+        }
+
+        /// <summary>
+        /// Who holds <paramref name="key"/> against a mod's bind (<see cref="ModKeys"/>), or null when it is free:
+        /// a reserved or fixed key, a modifier, any of FFXU's actions in any mode, a key one of FFXU's screens reads
+        /// for itself (<see cref="ScreenKeys"/>), or one of the game's actions or keys. A mod takes only a key nobody uses.
+        /// </summary>
+        internal static string? ModConflict(UserSettings prefs, Key key) => HeldOutsideScreens(prefs, key) ?? ScreenHolder(key);
+
+        /// <summary>
+        /// An FFXU screen's own key (<see cref="ScreenKeys"/>) is the screen's while nobody else holds it: no fixed
+        /// key or FFXU action (any mode; <see cref="HeldOutsideScreens"/>, the screen's own claim left out), no game
+        /// action or key, and no mod's. A view that reads such a key asks this before it acts and before it names the
+        /// key on screen (the Sphere Grid's T and G).
+        /// </summary>
+        internal static bool ScreenKeyFree(UserSettings prefs, Key key) =>
+            HeldOutsideScreens(prefs, key) == null && ModKeys.Holder(key) == null;
+
+        private static string? HeldOutsideScreens(UserSettings prefs, Key key)
         {
             if (Reserved(key) || FixedWithheld(key)) return "FFXU (reserved)";
             if (Modifier(key)) return "a modifier (Ctrl, Shift, Alt)";
