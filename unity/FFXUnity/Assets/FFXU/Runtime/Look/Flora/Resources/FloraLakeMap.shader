@@ -144,5 +144,9 @@ Shader "FFXU/Flora/LakeMap"
             #include "../../../Shaders/ClassicSurface.hlsl"
             ENDHLSL
         }
+        // lane B563: ClassicMap's named passes. An include-only program is dropped: Unity reads #pragma
+        // before expanding includes, so FindPass never saw TargetMask.
+        UsePass "FFXU/Classic/Map/TARGETMASK"
+        UsePass "FFXU/Classic/Map/TARGETID"
     }
 }

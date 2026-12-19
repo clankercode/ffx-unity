@@ -388,6 +388,11 @@ namespace FFXU.Runtime
         // Command line: --autosave-indicator=chocobo|text|off.
         public int AutosaveIndicator;
 
+        // lane B463b (airship-map-design, seam 4): Settings › Interface › "Airship map": the airship's destination screen
+        // (0 the game's own list, 1 FFXU's board in the Glass look (default), 2 the board in the Minimal look; the board's
+        // V key switches the two looks too). Command line: --airship-map=game|glass|minimal (AirshipMap.AirshipMapChoice).
+        public int AirshipMapScreen = (int)AirshipMap.AirshipMapChoiceKind.Glass;
+
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
         // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
         // plays the game's 30 fps exactly). Live AMD FSR 3 optical flow + frame interpolation at 720p before FSR 1
@@ -595,6 +600,7 @@ namespace FFXU.Runtime
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
             if (UI.SafeArea.ParseLayout(arg("ui-layout") ?? arg("ui-width")) is { } uiLayout) run.UiLayout = (int)uiLayout;
             if (UI.AutosaveChocobo.ParseMode(arg("autosave-indicator")) is { } autosaveMode) run.AutosaveIndicator = (int)autosaveMode;
+            if (AirshipMap.AirshipMapChoice.Parse(arg(AirshipMap.AirshipMapChoice.ArgName)) is { } airshipLook) run.AirshipMapScreen = (int)airshipLook;
             if (DevPanelScale.ParseMultiplier(arg("dev-panel-scale")) is { } devScale) run.DeveloperPanelScale = devScale;
             if (UI.SubtitleScale.Parse(arg("subtitle-scale")) is { } subScale) run.SubtitleScale = subScale;
             run.Clamp();
@@ -659,6 +665,7 @@ namespace FFXU.Runtime
             MenuRepeatSpeed = (int)MenuRepeat.Clamp(MenuRepeatSpeed);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
+            AirshipMapScreen = (int)AirshipMap.AirshipMapChoice.Clamp(AirshipMapScreen);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             YunaModel = Looks.ModelDetail.ModelDetailSettings.NormalizeYunaOutfit(YunaModel);

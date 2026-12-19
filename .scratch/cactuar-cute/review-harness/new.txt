@@ -1,0 +1,4 @@
+new Sprint: bytes=1777344 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0000,1.0000] alpha<=1.000 blush<=-Infinity buildMedianMs=66.6 firstMs=71.3
+new Button: bytes=1825344 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0001,1.0000] alpha<=1.000 blush<=1.079 buildMedianMs=72.8 firstMs=73.7
+new Plush: bytes=1804416 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0000,1.0000] alpha<=1.000 blush<=1.115 buildMedianMs=69.9 firstMs=70.2
+new Haniwa: bytes=1885152 nonfinite=0 oob=0 v*255=[0.00,1.00] colour=[0.0300,1.0000] cov=[0.0001,1.0000] alpha<=1.000 blush<=0.798 buildMedianMs=77.9 firstMs=76.6

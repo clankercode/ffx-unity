@@ -139,7 +139,7 @@ namespace FFXU.Runtime.UI
             _ui = ui;
             // Through DisplayServer (lane B566): in an editor with no display server these calls crash Unity, so none
             // is made there; the monitor list then stays empty and the sizes below fall back to the window's.
-            DisplayServer.Layout(_monitors);
+            ReadDisplayLayout(_monitors);
             foreach (var r in DisplayServer.Resolutions)
             {
                 var size = new Vector2Int(r.width, r.height);
@@ -684,6 +684,18 @@ namespace FFXU.Runtime.UI
                     _prefs.AutosaveIndicator = i;
                 }, commandLine: autosaveIndicatorCli,
                 description: "What appears at the bottom right while the game autosaves: a chocobo, text or nothing.");
+            // lane B463b (airship-map-design, seam 4): the airship's destination screen: the game's own list, or FFXU's
+            // board on the game's 3D world map in the Glass or Minimal look (the board's V key switches the looks too)
+            bool airshipMapCli = AirshipMap.AirshipMapChoice.Pinned;
+            ChoiceRow(InterfacePage, "Airship map", AirshipMap.AirshipMapChoice.Labels,
+                () => (int)AirshipMap.AirshipMapChoice.Current,
+                i =>
+                {
+                    if (airshipMapCli) return;
+                    _prefs.AirshipMapScreen = (int)AirshipMap.AirshipMapChoice.Clamp(i);
+                    AirshipMap.AirshipMapChoice.FromSettings(AirshipMap.AirshipMapChoice.Clamp(i));
+                }, commandLine: airshipMapCli,
+                description: "Where to fly on the airship: the game's list, or a 3D world map in a glass or minimal look.");
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
@@ -1918,9 +1930,18 @@ namespace FFXU.Runtime.UI
         }
         private static int Level(float value, bool muted) => muted ? 0 : Mathf.Clamp(Mathf.RoundToInt(value * 100), 0, 100);
 
+        // A batch editor on a host with no display (x-left) dies inside GetDisplayLayout (signo 11, addr near
+        // null). The player is never batch mode, so a real window still reads the layout. The call itself goes
+        // through DisplayServer (lane B566): without a display server none is made, batch or not.
+        private static void ReadDisplayLayout(List<DisplayInfo> into)
+        {
+            if (Application.isBatchMode) return;
+            DisplayServer.Layout(into);
+        }
+
         private static int CurrentMonitor()
         {
-            var displays = new List<DisplayInfo>(); DisplayServer.Layout(displays);
+            var displays = new List<DisplayInfo>(); ReadDisplayLayout(displays);
             var current = DisplayServer.MainDisplay;
             for (int i = 0; i < displays.Count; i++) if (displays[i].Equals(current)) return i;
             return -1;
@@ -2139,7 +2160,7 @@ namespace FFXU.Runtime.UI
         {
             var disp = _hasLastWindowedDisplay ? _lastWindowedDisplay : DisplayServer.MainDisplay;
             var displays = new List<DisplayInfo>();
-            DisplayServer.Layout(displays);
+            ReadDisplayLayout(displays);
             bool found = false;
             for (int i = 0; i < displays.Count; i++)
                 if (displays[i].Equals(disp)) { disp = displays[i]; found = true; break; }
@@ -2156,7 +2177,7 @@ namespace FFXU.Runtime.UI
 
         private static void MoveWindow(int index)
         {
-            var displays = new List<DisplayInfo>(); DisplayServer.Layout(displays);
+            var displays = new List<DisplayInfo>(); ReadDisplayLayout(displays);
             if (index < displays.Count) Screen.MoveMainWindowTo(displays[index], new Vector2Int(0, 0));
         }
         /// <summary>Lane R7: the Shadows level for this run only (checks; the saved setting is unchanged).</summary>

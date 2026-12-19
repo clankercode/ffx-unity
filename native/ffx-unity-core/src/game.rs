@@ -175,6 +175,9 @@ enum Job {
     /// Developer shortcut (lane B92): ends the active battle as a win through
     /// the game's own end-of-battle path (`crate::battle::win_battle`).
     WinBattle,
+    /// Lane B565: end the active battle as the party falling (`crate::battle::lose_battle`).
+    /// Queued only when `--selftest-wipe` is set.
+    LoseBattle,
     /// Lane B148: end the battle as an escape before a load.
     LeaveBattle,
     /// Lane B178 (self-checks only): Firestrike on these characters' weapons
@@ -1113,6 +1116,22 @@ impl Game {
         self.enqueue(Job::WinBattle)
     }
 
+    /// Lane B565: queues ending the active battle as the party falling
+    /// (`crate::battle::lose_battle`). Refused unless development battle wins
+    /// were enabled at start and the process was started with `--selftest-wipe`.
+    pub(crate) fn request_battle_lose(&mut self) -> bool {
+        if let Err(reason) = crate::battle::check_win_battle_allowed(self.dev_battle_win) {
+            eprintln!("ffx: {reason}");
+            return self.fail(reason);
+        }
+        if !crate::battle::selftest_wipe_running(std::env::args_os()) {
+            let reason = "battle lose refused: --selftest-wipe is not set";
+            eprintln!("ffx: {reason}");
+            return self.fail(reason);
+        }
+        self.enqueue(Job::LoseBattle)
+    }
+
     /// Lua eval read (lane B530): bytes from the host arena at `addr` (rebased from its
     /// `ffx.sym` address). Returns the count copied; `None` on refusal (see `self.error`).
     /// Fail-closed unless dev eval was enabled at start (`ffxu_enable_dev_eval`).
@@ -1408,6 +1427,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                         arena: Arc::clone(shared.arena()),
                     };
                     let line = match crate::battle::win_battle(&mut mem, dev_battle_win) {
+                        Ok(ok) => ok,
+                        Err(e) => format!("err {e}"),
+                    };
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
+                Job::LoseBattle => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = match crate::battle::lose_battle(&mut mem, dev_battle_win) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };
