@@ -9,6 +9,7 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
+using Media = FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
@@ -161,6 +162,21 @@ namespace FFXU.Modding
         /// <summary>How many card rows of an item sit fully inside a shown window (for the self-test's minimum check).</summary>
         public int VisibleCardRows(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleCardRowsForTest(w, itemIndex) : 0;
+        /// <summary>Lane B537 (the lead's review): the titles of a shown cards item's cards that are whole inside the
+        /// list's own box; null when it is none.</summary>
+        public List<string> VisibleCardTitles(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleCardTitlesForTest(w, itemIndex) : null;
+        /// <summary>Lane B537: how many panel units of a shown window's content bottom are left empty under a cards
+        /// list (0 where the list ends there, negative where it passes it; NaN when the window is not drawn or the item
+        /// is no cards list).</summary>
+        public float CardsFillGap(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.CardsFillGapForTest(w, itemIndex) : float.NaN;
+        /// <summary>Lane B537: how far a shown window's scroll item has left to scroll down, in panel units (0 at its end).</summary>
+        public float CardsScrollRemain(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.CardsScrollRemainForTest(w, itemIndex) : float.NaN;
+        /// <summary>Lane B537: scrolls a shown window's scroll item by panel units as the wheel does.</summary>
+        public bool ScrollCards(ModWindow w, int itemIndex, float by) =>
+            _windows != null && _windows.ScrollCardsForTest(w, itemIndex, by);
         /// <summary>How many drawn rows of an item sit fully inside a shown window (review B535: the unfolded fiends must be on screen, not below the fold).</summary>
         public int VisibleRows(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleRowsForTest(w, itemIndex) : 0;
@@ -584,7 +600,11 @@ namespace FFXU.Modding
             // Menu, pause and movie state can change while the game is paused (PC menu holds pause and stops s.Update).
             bool pcMenu = Ui.Instance is { Pause: { Blocking: true } };
             bool escMenu = s.Menus.EscMenu;
-            bool mainMenu = (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !escMenu;
+            // Lane B553: the battle results page is no menu to mods (it is a battle's tail, `ffxu.loop`); the
+            // rule is SceneHold.ModMenu, the same one Read() uses below (review: two forms of it had drifted).
+            bool results = SceneHold.BattleResultsOpen(s);
+            bool mainScreen = s.Menus.MainMask != 0 || s.SphereGrid.Open;
+            bool mainMenu = mainScreen && !escMenu && !results; // the windows' and HUD's read: no menu over the results page either
             bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
             bool passwordOpen = nameEntryOpen && Ui.Instance.NameEntry.Session is { target: < 0 };
             // The compilation sphere's own screens (save machine 0x15..0x1b): API 18 windows for that screen show there
@@ -594,8 +614,9 @@ namespace FFXU.Modding
             _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
-            _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Menu = SceneHold.ModMenu(pcMenu, escMenu, mainScreen, results);
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
+            _state.Results = results;
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -1079,8 +1100,10 @@ namespace FFXU.Modding
             _state.AutoBattle = s.Boosters.AutoBattle;
             _state.Control = SceneHold.PlayerControl(w); // lane B444:
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
+            _state.Results = SceneHold.BattleResultsOpen(s); // lane B553: the battle results page (messages up, but a battle's tail)
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
-            _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
+            _state.Menu = SceneHold.ModMenu(Ui.Instance is { Pause: { Blocking: true } }, s.Menus.EscMenu,
+                s.Menus.MainMask != 0 || s.SphereGrid.Open, _state.Results); // lane B553: the battle results page is not a menu
             if (roomChanged) _nextPlace = 0;
             MapName(game, w, now);
             Party(game, s);
@@ -1921,8 +1944,16 @@ namespace FFXU.Modding
         {
             Toasts.Add(text);
             if (Toasts.Count > 64) Toasts.RemoveAt(0);
-            if (Ui.Instance?.Pickups is { } feed)
-                feed.Add(error ? (byte)10 : (byte)1, 0, 1, text, Time.realtimeSinceStartupAsDouble);
+            // lane B544: the host's toast for a mod it stopped is the one said after the stop (ModHost.Fail stops it
+            // first), so the mod is not running now. It is said once, whole (ModStopToast.SayToast): in its own box
+            // over the game while the Ui has one, since a battle covers the pickup feed and its row is one line, cut.
+            bool stopped = error && _host?.Find(modId) is { Running: false };
+            string overGame = stopped && _host?.ToastWhole(modId) is { Length: > 0 } wholeLine ? wholeLine : text;
+            // lane B544 review: before the Ui exists (boot) a stop was said nowhere; hold it whole for its box
+            // (Ui.SayHeldStop at build), never the feed's cut row. A running mod's toast is not held.
+            if (Ui.Instance != null) Ui.Instance.SayModToast(error, stopped, text, overGame);
+            else if (stopped) ModStopToast.Hold(overGame, Time.realtimeSinceStartupAsDouble);
+            if (stopped) Debug.Log($"ffxu mods: {modId} is stopped; said over the game: {overGame}");
             // lane B290: the Esc menu covers the toasts; its Mods page shows the last one under its list, as it was said
             // before the pickup feed's one row cut it (lane B379: the note has the room)
             if (Ui.Instance is { Pause: { Blocking: true } })
@@ -2346,7 +2377,10 @@ namespace FFXU.Modding
             if (GameHost.Instance?.Game is not { } game || Ui.Instance is not { } ui) return "the game is not running";
             if (!UserSettings.Current.AnywhereSaves) return "Save anywhere is off";
             if (ui.SaveBusy) return "a save or load is already in progress";
-            string reason = Runtime.Saves.SaveRules.SaveReason(game.SaveAvailability);
+            // lane B546 review: the same movie test as F6 (Ui.MovieOnScreen): a mod must not save under a movie's picture
+            string reason = Runtime.Saves.SaveRules.SaveReason(game.SaveAvailability,
+                Media.MovieView.Instance is { PictureVisible: true });
+
             if (reason.Length != 0) return reason;
             ui.SaveHere(game);
             return null;

@@ -3,13 +3,16 @@
 // rates and game speeds, and (with FFXU_HD_CENSUS_DIR) covers every cloth part of c001..c008 and c101..c108.
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Runtime;
 using FFXU.Runtime.Animation;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.ModelDetail;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests.EditMode
 {
@@ -59,7 +62,8 @@ namespace FFXU.Tests.EditMode
             return t!;
         }
 
-        private ClothFallback.State Rig(ClothFallback.Topology t, out Transform bone, ClothFallback.Capsule[]? caps = null)
+        private ClothFallback.State Rig(ClothFallback.Topology t, out Transform bone, ClothFallback.Capsule[]? caps = null,
+            ClothFallback.Box[]? boxes = null)
         {
             var go = new GameObject("cloth-bone");
             _made.Add(go);
@@ -70,6 +74,7 @@ namespace FFXU.Tests.EditMode
                 Bones = new[] { bone },
                 Bindposes = new[] { Matrix4x4.identity },
                 Capsules = caps ?? Array.Empty<ClothFallback.Capsule>(),
+                Boxes = boxes ?? Array.Empty<ClothFallback.Box>(),
             };
             ClothFallback.Allocate(st);
             return st;
@@ -167,6 +172,184 @@ namespace FFXU.Tests.EditMode
             var r = ClothFallback.SurfaceRadii(t, caps);
             Assert.That(r[0], Is.LessThan(0.5f).And.GreaterThan(0.4f), "shrunk to clear the slots");
             Assert.AreEqual(0f, r[1], "a capsule through the cloth is dropped");
+        }
+
+        /// <summary>
+        /// Lane B551: a body bone that is no tube (a slab: a chest, a pelvis, a head) gets a box fitted to its vertices,
+        /// and a sheet that falls against it stays outside it. Before the boxes such a bone had no collider at all
+        /// (Tidus's hood and collar ride on his chest), and the sheet sank into the slab: the second half of this test
+        /// is that same sheet on the same slab with no collider, and it is inside.
+        /// </summary>
+        [Test]
+        public void ASlabBoneGetsABoxThatKeepsTheClothOutOfIt()
+        {
+            // a slab of body vertices on bone 0 behind the sheet: 9 wide (x), 7 tall (y), 1 thick (z). It is a slab, not a
+            // tube: its vertices lie far from any one axis (85th percentile 1.69 x the median), so it takes a box.
+            var verts = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            var body = new List<bool>();
+            for (int ix = 0; ix <= 36; ix++)
+            for (int iy = 0; iy <= 28; iy++)
+            for (int iz = 0; iz <= 4; iz++)
+            {
+                verts.Add(new Vector3(-1f + ix * 0.25f, -6f + iy * 0.25f, -1.5f + iz * 0.25f));
+                weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1f });
+                body.Add(true);
+            }
+            var fitted = ClothFallback.FitBody(verts, weights.ToArray(), body.ToArray(), 1);
+            Assert.AreEqual(0, fitted.Capsules.Length, "a slab is no tube: no capsule");
+            Assert.AreEqual(1, fitted.Boxes.Length, "the slab gets a box");
+            var box = fitted.Boxes[0];
+            var halves = new[] { box.Half.x, box.Half.y, box.Half.z };
+            Array.Sort(halves);
+            Assert.That(halves[2], Is.EqualTo(4.5f).Within(0.2f), "the box is as wide as the slab");
+            Assert.That(halves[1], Is.EqualTo(3.5f).Within(0.2f), "... as deep");
+            Assert.That(halves[0], Is.EqualTo(0.5f).Within(0.05f), "... and as thick");
+
+            // the sheet's bind pose sticks out in front of the slab (the pins at z 0, the slab's front face at z -0.5);
+            // under gravity it swings down and back against that face
+            var t = Sheet(5, 6);
+            var st = Rig(t, out var bone, fitted.Capsules, fitted.Boxes);
+            Assert.That(st.BoxHalf[0].x, Is.GreaterThan(0f), "the bind pose is clear of the box: it is kept");
+            // the same sheet on the same slab with no collider at all (the bug)
+            var plain = Rig(t, out var bone2);
+            int inside = 0, insidePlain = 0;
+            float deepest = float.MinValue;
+            for (int f = 0; f < 240; f++)
+            {
+                Vector3 at = new Vector3(0f, 0f, 0.5f * Mathf.Sin(f * 0.1f));
+                bone.position = at;
+                Step(st, 1f / 60f);
+                bone2.position = at;
+                Step(plain, 1f / 60f);
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Pinned[i]) continue;
+                    if (Inside(st, i, 0.05f)) inside++;
+                    if (InBox(plain.X[i] - at - box.Center, box, 0.05f)) insidePlain++;
+                    Vector3 d = st.X[i] - st.BoxC[0];
+                    float depth = Mathf.Min(st.BoxH[0].x - Mathf.Abs(Vector3.Dot(d, st.BoxU[0])),
+                        Mathf.Min(st.BoxH[0].y - Mathf.Abs(Vector3.Dot(d, st.BoxV[0])), st.BoxH[0].z - Mathf.Abs(Vector3.Dot(d, st.BoxW[0]))));
+                    deepest = Mathf.Max(deepest, depth);
+                }
+            }
+            TestContext.WriteLine($"box centre {box.Center}, axes {box.U} {box.V} {box.W}, halves {box.Half}");
+            TestContext.WriteLine($"free slots inside the slab over 240 frames: with the box {inside}, without a collider {insidePlain}; "
+                + $"the deepest a free slot with the box gets is {deepest:F3} inside it");
+            Assert.AreEqual(0, inside, "the cloth stays out of the slab");
+            Assert.That(insidePlain, Is.GreaterThan(0), "without a collider the cloth sinks into the slab");
+        }
+
+        /// <summary>
+        /// Lane B551: the box a slot collides with is its faces plus the collision margin. A sheet modelled a hair
+        /// outside a face (inside the margin, as Tidus's hood is modelled against his back) must not be pushed off
+        /// the body on its first step: the face comes in to 0.95 of the slot's distance from the centre less the
+        /// margin, so the slot is outside the box it collides with.
+        /// </summary>
+        [Test]
+        public void ASheetModelledAWhiskerOutsideASlabFaceIsNotPushedOffIt()
+        {
+            // a vertical sheet hanging 0.03 in front of a slab's front face (z -0.5): inside the 0.08 margin
+            int w = 5, h = 6;
+            var verts = new List<Vector3>();
+            var u = new List<float>();
+            var red = new List<float>();
+            var weights = new BoneWeight[w * h];
+            for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+            {
+                verts.Add(new Vector3(c, -r, -0.47f));
+                u.Add(10 + r * w + c);
+                red.Add(r == 0 ? 0.2f : 1f);
+                weights[r * w + c] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < h; r++)
+            for (int c = 0; c + 1 < w; c++)
+            {
+                int a = r * w + c, b = a + 1, d = a + w, e = d + 1;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, w * h);
+            Assert.IsNotNull(t);
+            var box = new ClothFallback.Box(0, new Vector3(2f, -3f, -1f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(4.5f, 3.5f, 0.5f));
+            var st = Rig(t!, out _, null, new[] { box });
+            float face = st.BoxCenter[0].z + st.BoxHalf[0].z;
+            TestContext.WriteLine($"front face at z {face:F4} (the slab's own is at -0.5), the sheet at -0.47, the margin {ClothFallback.CollisionMargin}");
+            Assert.That(face + ClothFallback.CollisionMargin, Is.LessThan(-0.47f), "the face plus the margin is under the sheet");
+            // gravity stretches the hanging sheet a little down its own plane (y); the box would push it off the
+            // face (z), and nothing else moves it in z
+            float off = 0f, sag = 0f;
+            for (int f = 0; f < 120; f++)
+            {
+                Step(st, 1f / 60f);
+                for (int i = 0; i < t!.Count; i++)
+                {
+                    off = Mathf.Max(off, Mathf.Abs(st.X[i].z - t.Rest[i].z));
+                    sag = Mathf.Max(sag, t.Rest[i].y - st.X[i].y);
+                }
+            }
+            TestContext.WriteLine($"after 120 still frames the furthest any slot is off the face (z): {off:F4}; the sheet sags {sag:F4} down its own plane");
+            Assert.That(off, Is.LessThan(0.01f), "no slot is pushed off the face");
+        }
+
+        /// <summary>True when slot <paramref name="i"/> is inside the surface's first box by more than <paramref name="slack"/> on every axis.</summary>
+        private static bool Inside(ClothFallback.State st, int i, float slack)
+        {
+            Vector3 d = st.X[i] - st.BoxC[0];
+            return Mathf.Abs(Vector3.Dot(d, st.BoxU[0])) < st.BoxH[0].x - slack
+                && Mathf.Abs(Vector3.Dot(d, st.BoxV[0])) < st.BoxH[0].y - slack
+                && Mathf.Abs(Vector3.Dot(d, st.BoxW[0])) < st.BoxH[0].z - slack;
+        }
+
+        /// <summary>True when a point in the box's bone space is inside <paramref name="box"/> by more than <paramref name="slack"/> on every axis.</summary>
+        private static bool InBox(Vector3 d, ClothFallback.Box box, float slack)
+        {
+            return Mathf.Abs(Vector3.Dot(d, box.U)) < box.Half.x - slack
+                && Mathf.Abs(Vector3.Dot(d, box.V)) < box.Half.y - slack
+                && Mathf.Abs(Vector3.Dot(d, box.W)) < box.Half.z - slack;
+        }
+
+        /// <summary>
+        /// Lane B551: a box that a free slot of the bind pose lies inside (its faces plus the collision margin)
+        /// shrinks for that surface, as a capsule does: the slot leaves through the face it is nearest to, and that
+        /// face comes in to 0.95 of its distance from the centre less the margin, so no slot of the bind pose is
+        /// inside the box it collides with. The other faces stay. A box that would shrink below a fifth on an axis,
+        /// or whose face would cross the centre, is dropped.
+        /// </summary>
+        [Test]
+        public void ABoxTheBindPoseSitsInsideShrinksForThatSurface()
+        {
+            var t = Sheet(5, 6); // free slots at x 0..4, y 0, z 1..5
+            var boxes = new[]
+            {
+                // under the sheet's plane and wide: every free slot is inside it and nearest to its top face
+                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 2.5f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+                // the same box moved back: the far rows are nearest to the front face, the near rows to the top
+                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 0f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+                // a box the whole part's middle lies in: both side faces come in to the slots, and it is dropped
+                new ClothFallback.Box(0, new Vector3(2f, 0f, 3f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+            };
+            var (centers, halves) = ClothFallback.SurfaceBoxes(t, boxes);
+            Assert.That(halves[0].x, Is.GreaterThan(0f), "the first box is kept");
+            // the top face is 0.95 of the slots' height above the centre less the margin: just under the sheet; nothing else moved
+            Assert.That(centers[0].y + halves[0].y, Is.EqualTo(-0.3f + 0.95f * 0.3f - ClothFallback.CollisionMargin).Within(1e-4f), "the top face came in to the slots");
+            Assert.That(centers[0].y - halves[0].y, Is.EqualTo(-1.3f).Within(1e-4f), "the bottom face did not move");
+            Assert.That(centers[0].x + halves[0].x, Is.EqualTo(12f).Within(1e-4f), "nor the sides");
+            Assert.That(centers[0].z - halves[0].z, Is.EqualTo(-7.5f).Within(1e-4f));
+            // the second box: its front face came in to the nearest row that is nearer to it than to the top (z = 4)
+            Assert.That(centers[1].z + halves[1].z, Is.EqualTo(0.95f * 4f - ClothFallback.CollisionMargin).Within(1e-4f), "the front face came in to the far rows");
+            Assert.That(centers[1].z - halves[1].z, Is.EqualTo(-10f).Within(1e-4f), "the back face did not move");
+            Assert.That(centers[1].y + halves[1].y, Is.EqualTo(-0.3f + 0.95f * 0.3f - ClothFallback.CollisionMargin).Within(1e-4f), "the top face came in to the near rows");
+            for (int b = 0; b < 2; b++)
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Assert.IsFalse(InBox(t.Rest[i] - centers[b], new ClothFallback.Box(0, centers[b], Vector3.right, Vector3.up, Vector3.forward, halves[b]), -ClothFallback.CollisionMargin),
+                        $"slot {i} of the bind pose is outside box {b} and its margin");
+                }
+            Assert.AreEqual(0f, halves[2].x, "a box the part's middle lies in is dropped");
         }
 
         /// <summary>
@@ -330,7 +513,7 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>One frame through the Burst job, as ClothView steps it.</summary>
-        private static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0, int room = 0)
+        internal static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0, int room = 0)
         {
             var results = new List<ClothFallbackJob.Result>();
             ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
@@ -622,8 +805,11 @@ namespace FFXU.Tests.EditMode
         {
             var t = Sheet(5, 6);
             var cap = new ClothFallback.Capsule(0, new Vector3(-2f, -4f, 1.0f), new Vector3(6f, -4f, 1.0f), 1.2f);
-            var a = Rig(t, out var boneA, new[] { cap });
-            var b = Rig(t, out var boneB, new[] { cap });
+            // lane B551: a slab beside it, turned off the axes: the sheet falls between the two
+            var box = new ClothFallback.Box(0, new Vector3(2f, -2.5f, -0.6f),
+                new Vector3(0.8f, 0f, 0.6f), Vector3.up, new Vector3(-0.6f, 0f, 0.8f), new Vector3(2.5f, 1.5f, 0.4f));
+            var a = Rig(t, out var boneA, new[] { cap }, new[] { box });
+            var b = Rig(t, out var boneB, new[] { cap }, new[] { box });
             float most = 0f;
             for (int f = 0; f < 240; f++)
             {
@@ -833,6 +1019,454 @@ namespace FFXU.Tests.EditMode
             }
             TestContext.WriteLine($"census: {parts} parts, {transfers} transfers, {fallbacks} with a C# cloth, {autoPinned} pinned at their bone");
             Assert.That(parts, Is.GreaterThan(0));
+        }
+
+        /// <summary>
+        /// A skirt: a tube <paramref name="ring"/> slots round and <paramref name="rows"/> deep, radius
+        /// <paramref name="radius"/>, hanging down y from the waist at y 0; the waist row is pinned (red 0.2), all on bone 0.
+        /// Slot ids in uv2.x (surface First 0). One submesh: every vertex is cloth, as in a party model's cloth part.
+        /// </summary>
+        internal static Mesh SkirtMesh(int ring, int rows, float radius)
+        {
+            var verts = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var colours = new List<Color>();
+            var weights = new List<BoneWeight>();
+            for (int r = 0; r < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                float a = c * Mathf.PI * 2f / ring;
+                verts.Add(new Vector3(Mathf.Cos(a) * radius, -r, Mathf.Sin(a) * radius));
+                uv.Add(new Vector2(r * ring + c, 0f));
+                colours.Add(r == 0 ? new Color(0.2f, 0, 0, 1) : Color.white);
+                weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1f });
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                int a = r * ring + c, b = r * ring + (c + 1) % ring, d = a + ring, e = b + ring;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var mesh = new Mesh { name = "skirt" };
+            mesh.SetVertices(verts);
+            mesh.SetUVs(2, uv);
+            mesh.SetColors(colours);
+            mesh.SetTriangles(tris, 0);
+            mesh.boneWeights = weights.ToArray();
+            mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            return mesh;
+        }
+
+        /// <summary>
+        /// A leg: a tube of radius <paramref name="radius"/> round x = <paramref name="x"/>, from y <paramref name="top"/>
+        /// down to <paramref name="bottom"/>, all on bone 1.
+        /// </summary>
+        internal static Mesh LegMesh(float x, float radius, float top, float bottom, Matrix4x4[] bind, int ring = 8, int rows = 8)
+        {
+            var verts = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            for (int r = 0; r < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                float a = c * Mathf.PI * 2f / ring, y = Mathf.Lerp(top, bottom, r / (rows - 1f));
+                verts.Add(new Vector3(x + Mathf.Cos(a) * radius, y, Mathf.Sin(a) * radius));
+                weights.Add(new BoneWeight { boneIndex0 = 1, weight0 = 1f });
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                int a = r * ring + c, b = r * ring + (c + 1) % ring, d = a + ring, e = b + ring;
+                tris.Add(a); tris.Add(b); tris.Add(d);
+                tris.Add(b); tris.Add(e); tris.Add(d);
+            }
+            var mesh = new Mesh { name = "leg" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.boneWeights = weights.ToArray();
+            mesh.bindposes = bind;
+            return mesh;
+        }
+
+        /// <summary>
+        /// Lane B534 (the owner: "Yuna's boots clip through her dress while walking"): a party model keeps its cloth in
+        /// a part of its own, and the legs are another part on the same bones. The cloth's body capsules come from the
+        /// model's other parts, so a leg swung forward pushes the skirt out instead of passing through it. Before the
+        /// fix the cloth part had no body of its own and no capsule at all. A twin skirt with no body walks alongside:
+        /// the leg goes through it, so the measure is real.
+        /// </summary>
+        [Test]
+        public void AClothPartWithNoBodyOfItsOwnStaysOutOfTheOtherPartsLegs()
+        {
+            var root = new GameObject("model");
+            _made.Add(root);
+            var hips = new GameObject("hips").transform;
+            hips.SetParent(root.transform, false);
+            var thigh = new GameObject("thigh").transform;
+            thigh.SetParent(hips, false);
+            thigh.localPosition = new Vector3(0.9f, -1f, 0f);   // the hip joint: below the waist, off the middle
+            var bones = new[] { hips, thigh };
+            var bind = new[] { Matrix4x4.identity, thigh.worldToLocalMatrix * root.transform.localToWorldMatrix };
+
+            var skirtMesh = SkirtMesh(16, 6, 2f);
+            skirtMesh.bindposes = bind;
+            var legMesh = LegMesh(0.9f, 0.8f, -1.2f, -6f, bind);
+            SkinnedMeshRenderer Part(string name, Mesh mesh)
+            {
+                var go = new GameObject(name);
+                go.transform.SetParent(root.transform, false);
+                var smr = go.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = bones;
+                return smr;
+            }
+            var skirt = Part("cloth part", skirtMesh);
+            var bare = Part("cloth part, no body", skirtMesh);
+            var body = Part("body part", legMesh);
+            try
+            {
+                var surface = new ClothView.Surface(0, 0, 0, 16 * 6, 2);
+                var item = new ClothView.Binding { Renderer = skirt, Submesh = 0, Surface = surface };
+                var twin = new ClothView.Binding { Renderer = bare, Submesh = 0, Surface = surface };
+                var parts = new List<ClassicLibrary.Part>
+                {
+                    new ClassicLibrary.Part(skirt, skirtMesh, default, 0, 0, clothSubmeshes: new[] { true }),
+                    new ClassicLibrary.Part(body, legMesh, default, 1, 1),
+                };
+                var st = ClothFallback.Prepare(item, new List<ClothView.Binding> { item }, parts: parts);
+                var none = ClothFallback.Prepare(twin, new List<ClothView.Binding> { twin });
+                Assert.IsNotNull(st);
+                Assert.IsNotNull(none);
+                Assert.That(none!.Capsules, Is.Empty, "a cloth part on its own has no body");
+                Assert.That(st!.Capsules.Length, Is.EqualTo(1), "the leg part gives the skirt one capsule");
+                var cap = st.Capsules[0];
+                Assert.AreEqual(1, cap.Bone);
+                Assert.That(cap.Radius, Is.EqualTo(0.8f).Within(0.05f), "the leg's radius");
+                Assert.That(st.CapsuleRadius[0], Is.EqualTo(cap.Radius).Within(1e-4f), "the skirt's bind pose is clear of the leg");
+                // Lane B534: the caps reach a radius past the vertices: the capsule covers the leg's whole length
+                Assert.That(Mathf.Min(cap.A.y, cap.B.y) - cap.Radius, Is.LessThan(-6f + 0.5f), "the capsule reaches the foot");
+
+                for (int f = 0; f < 60; f++) { JobStep(st, 1f / 60f, snap: f == 0); JobStep(none, 1f / 60f, snap: f == 0); }
+                // the walk: the thigh swings 35° forward and back, twice, a second each way
+                float with = 0f, without = 0f;
+                for (int f = 0; f < 240; f++)
+                {
+                    thigh.localRotation = Quaternion.AngleAxis(35f * Mathf.Sin(f / 60f * Mathf.PI), Vector3.right);
+                    JobStep(st, 1f / 60f);
+                    JobStep(none, 1f / 60f);
+                    ClothFallbackJob.ReadState(st);
+                    ClothFallbackJob.ReadState(none);
+                    var m = thigh.localToWorldMatrix * bind[1];
+                    Vector3 a = m.MultiplyPoint3x4(cap.A), b = m.MultiplyPoint3x4(cap.B);
+                    for (int i = 0; i < st.Topo!.Count; i++)
+                    {
+                        if (st.Topo.Rep[i] < 0 || st.Topo.Pinned[i]) continue;
+                        with = Mathf.Max(with, cap.Radius - ClothFallback.DistanceToSegment(st.X[i], a, b));
+                        without = Mathf.Max(without, cap.Radius - ClothFallback.DistanceToSegment(none.X[i], a, b));
+                    }
+                }
+                TestContext.WriteLine($"deepest a skirt slot went into the leg: {with:F3} with its body, {without:F3} without (radius {cap.Radius:F2})");
+                Assert.That(without, Is.GreaterThan(0.5f * cap.Radius), "with no body the leg passes through the skirt");
+                // the closing tether pass used to pull slots 0.14 of a radius back in; the body now wins last
+                Assert.That(with, Is.LessThan(0.02f * cap.Radius), "the skirt stays outside the swinging leg");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(skirtMesh);
+                UnityEngine.Object.DestroyImmediate(legMesh);
+            }
+        }
+
+        /// <summary>
+        /// Lane B534 (the owner: "sleeves stand out like wings"): another character's cloth borrowed the drawn
+        /// character's strand parameters, and an anchored skirt strand keeps skin retention near 1, which held the
+        /// borrowed surface at its bind pose. <see cref="ClothFallback.Foreign"/> caps it, so the sheet hangs.
+        /// </summary>
+        [Test]
+        public void ForeignClothDropsBorrowedSkinRetentionAndHangs()
+        {
+            var anchored = new FFXU.Interop.ClothStrandParam
+            {
+                model = 2, strand = 14, gravity = 1000f, damping = 0.20f,
+                fixedPts = 17, totalPts = 36, anchors = 17, collisions = 0,
+                maxRods = 52, minRods = 0, fixRods = 0,
+            };
+            var own = ClothFallback.ClothParams.FromStrand(anchored);
+            var foreign = ClothFallback.Foreign(own);
+            Assert.That(own.SkinRetention, Is.GreaterThan(0.5f), "the strand's own skin retention");
+            Assert.That(foreign.SkinRetention, Is.EqualTo(ClothFallback.ForeignSkinRetention).Within(1e-6f));
+            Assert.AreEqual(own.TerminalGravity, foreign.TerminalGravity, "only skin retention changes");
+            Assert.AreEqual(own.FollowDamping, foreign.FollowDamping);
+
+            var t = Sheet(4, 5);
+            var held = Rig(t, out _); held.Params = own;
+            var hung = Rig(t, out _); hung.Params = foreign;
+            for (int f = 0; f < 120; f++) { Step(held, 1f / 60f); Step(hung, 1f / 60f); }
+            int tip = t.Count - 1;
+            TestContext.WriteLine($"tip y: own {held.X[tip].y:F2}, foreign {hung.X[tip].y:F2}");
+            Assert.That(hung.X[tip].y, Is.LessThan(-0.7f * 4), "the foreign sheet's tip hangs below its pins");
+            Assert.That(hung.X[tip].y, Is.LessThan(held.X[tip].y - 1f), "and well below the held one");
+        }
+
+        /// <summary>
+        /// Lane B534 round 3 (the lead: "sleeves still stand out ~45° like a wing"): a long sleeve of another character's
+        /// model, modelled sticking out from a hanging arm, with the live walker's parameters (sub 10: g 9.0, damp 15.3,
+        /// compression 0.76, the borrowed skin retention 1). Through <see cref="ClothFallback.Foreign"/> it hangs within
+        /// 20° of vertical, standing and while the arm walks forward at the walk's ×1 speed.
+        /// </summary>
+        [Test]
+        public void AForeignSleeveHangsWithinTwentyDegreesOfVertical()
+        {
+            int w = 4, h = 6;   // c: down the arm, r: out from it
+            var verts = new List<Vector3>();
+            var u = new List<float>();
+            var red = new List<float>();
+            var weights = new BoneWeight[w * h];
+            for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+            {
+                verts.Add(new Vector3(0f, -c, r));
+                u.Add(10 + r * w + c);
+                red.Add(r == 0 ? 0.2f : 1f);
+                weights[r * w + c] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < h; r++)
+            for (int c = 0; c + 1 < w; c++)
+            {
+                int a = r * w + c, b = a + 1, d = a + w, e = d + 1;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, w * h, null);
+            Assert.IsNotNull(t);
+            var live = new ClothFallback.ClothParams
+            {
+                FollowDamping = 15.3f, TerminalGravity = 9.0f, AirDamping = ClothFallback.AirDamping,
+                CompressStiffness = 0.76f, SkinRetention = 1f,
+            };
+            var st = Rig(t!, out var bone);
+            st.Params = ClothFallback.Foreign(live);
+
+            float Angle()
+            {
+                // the free edge's mean against the pinned edge's mean: degrees from straight down
+                Vector3 top = Vector3.zero, tip = Vector3.zero;
+                for (int c = 0; c < w; c++) { top += st.X[c]; tip += st.X[(h - 1) * w + c]; }
+                return ClothFallback.HangDegrees(top / w, tip / w);   // the measure the live cloth line prints
+            }
+            for (int f = 0; f < 180; f++) Step(st, 1f / 60f);
+            float standing = Angle();
+            float walking = 0f;
+            for (int f = 0; f < 180; f++)
+            {
+                bone.position += new Vector3(1.5f / 60f, 0f, 0f);   // forward, across the sleeve's plane
+                Step(st, 1f / 60f);
+                if (f >= 60) walking = Mathf.Max(walking, Angle());
+            }
+            TestContext.WriteLine($"sleeve from vertical: standing {standing:F1}°, walking at most {walking:F1}°");
+            Assert.That(standing, Is.LessThan(20f), "a foreign sleeve hangs, standing");
+            Assert.That(walking, Is.LessThan(20f), "a foreign sleeve hangs while walking");
+        }
+
+        /// <summary>
+        /// Lane B534, the census: every cloth surface of the party models (c001..c008, c101..c108) gets body capsules
+        /// from the model's other parts, and Yuna's skirt (c102 submeshes 2 and 16) has live capsules within reach of
+        /// its free slots (the legs inside it). Reports, per surface, its free slots, capsules and live capsules. Before the fix every
+        /// party cloth surface had none. Needs FFXU_HD_CENSUS_DIR.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator EveryPartyClothSurfaceHasABodyToStayOutOf()
+        {
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache's chr folder holding c001..c008 and c101..c108");
+            var root = new GameObject("BodyCensus");
+            var problems = new List<string>();
+            var report = new System.Text.StringBuilder();
+            try
+            {
+                foreach (string id in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008",
+                             "c101", "c102", "c103", "c104", "c105", "c106", "c107", "c108" })
+                {
+                    string path = Path.Combine(dir!, id + ".glb");
+                    if (!File.Exists(path)) { problems.Add($"missing {path}"); continue; }
+                    var load = ClassicLibrary.LoadForTestAsync(path, "chr", id, System.Threading.CancellationToken.None);
+                    while (!load.IsCompleted) yield return null;
+                    Assert.IsNull(load.Exception, $"{id}: load failed: {load.Exception}");
+                    using var asset = load.Result!;
+                    var make = asset.Instantiate(root.transform, System.Threading.CancellationToken.None);
+                    while (!make.IsCompleted) yield return null;
+                    Assert.IsNull(make.Exception, $"{id}: instantiate failed: {make.Exception}");
+                    var inst = make.Result!;
+                    try
+                    {
+                        int surfaces = 0, withBody = 0;
+                        var near = new Dictionary<int, int>();
+                        foreach (var item in inst.Cloth)
+                        {
+                            if (item.Renderer is not SkinnedMeshRenderer) continue;
+                            var st = ClothFallback.Prepare(item, inst.Cloth, parts: inst.Parts);
+                            if (st?.Topo == null) continue;
+                            surfaces++;
+                            int live = 0;
+                            foreach (float r in st.CapsuleRadius) if (r > 0f) live++;
+                            if (st.Capsules.Length > 0) withBody++;
+                            else problems.Add($"{id} sub {item.Submesh} ({st.Topo.Free} free): no body capsule");
+                            int reach = 0;
+                            for (int c = 0; c < st.Capsules.Length; c++)
+                            {
+                                if (st.CapsuleRadius[c] <= 0f) continue;
+                                for (int i = 0; i < st.Topo.Count; i++)
+                                    if (st.Topo.Rep[i] >= 0 && !st.Topo.Pinned[i]
+                                        && ClothFallback.DistanceToSegment(st.Topo.Rest[i], st.Capsules[c].A, st.Capsules[c].B) < 2f * st.CapsuleRadius[c])
+                                    { reach++; break; }
+                            }
+                            near[item.Submesh] = reach;
+                            report.Append(FormattableString.Invariant(
+                                $"body census {id} sub {item.Submesh}: free {st.Topo.Free}, capsules {st.Capsules.Length}, live {live}, within reach {reach}\n"));
+                        }
+                        report.Append(FormattableString.Invariant($"body census {id}: {withBody}/{surfaces} cloth surfaces with a body\n"));
+                        if (id == "c102")
+                        {
+                            // Yuna's skirt (submeshes 2 and 16, its two halves): live capsules within reach of its free
+                            // slots as modelled (twice the capsule's radius): the legs inside it
+                            foreach (int sub in new[] { 2, 16 })
+                            {
+                                if (!near.TryGetValue(sub, out int n)) { problems.Add($"c102 skirt sub {sub}: not driven"); continue; }
+                                report.Append(FormattableString.Invariant($"body census c102 skirt sub {sub}: {n} live capsules within reach\n"));
+                                if (n < 2) problems.Add($"c102 skirt sub {sub}: {n} live capsules within reach (want the legs)");
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        inst.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(inst.Root);
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                TestContext.WriteLine(report.ToString());
+            }
+            Assert.IsEmpty(problems, string.Join("\n", problems));
+        }
+
+        /// <summary>
+        /// Lane B551: every bone that carries free slots of a cloth part and has body vertices of its own has a collider
+        /// behind that part (a capsule or a box), so that no cloth hangs against a body with nothing to keep it out.
+        /// Tidus's hood and collar ride on a chest that had none (owner report, build 176, bjyt12); the same layout is
+        /// on the other party members (Yuna's sash and sleeves, Auron's coat, Lulu's dress and belts, Rikku's). And the
+        /// rule a box follows: no free slot of the bind pose is inside the box it collides with (its faces plus the
+        /// margin), so no part is pushed off the body it was modelled against. Needs FFXU_HD_CENSUS_DIR.
+        /// </summary>
+        [Test]
+        public void EveryClothBoneWithBodyVertsHasACollider()
+        {
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache's chr folder holding c001..c008 and c101..c108");
+            int checkedBones = 0, boxed = 0, capsuled = 0, missing = 0, dropped = 0, boxesChecked = 0, inside = 0;
+            for (int k = 1; k <= 8; k++)
+            {
+                foreach (string model in new[] { "c00" + k, "c10" + k })
+                {
+                    string path = Path.Combine(dir!, model + ".glb");
+                    var (verts, weights, body, boneCount) = HighDetailClothRetarget.CensusBody(path);
+                    Assert.That(verts.Length, Is.GreaterThan(0), $"{model}: vertices");
+                    var fitted = ClothFallback.FitBody(verts, weights, body, boneCount);
+                    // the body vertices each bone dominates (as FitBody counts them)
+                    var own = new int[boneCount];
+                    for (int v = 0; v < verts.Length; v++)
+                    {
+                        if (!body[v]) continue;
+                        int bone = Dominant(weights[v], out float best);
+                        if (best >= 0.6f && bone >= 0 && bone < boneCount) own[bone]++;
+                    }
+                    foreach (var (mesh, prim, surface, topo) in HighDetailClothRetarget.FallbackTopologies(path))
+                    {
+                        if (topo == null) continue;
+                        // the guarantee, over every box of the body against this part
+                        foreach (var box in fitted.Boxes)
+                        {
+                            var (centres, halves) = ClothFallback.SurfaceBoxes(topo, new[] { box });
+                            if (halves[0].x <= 0f) continue;
+                            boxesChecked++;
+                            for (int i = 0; i < topo.Count; i++)
+                            {
+                                if (topo.Rep[i] < 0 || topo.Pinned[i]) continue;
+                                Vector3 d = topo.Rest[i] - centres[0];
+                                if (Mathf.Abs(Vector3.Dot(d, box.U)) < halves[0].x + ClothFallback.CollisionMargin
+                                    && Mathf.Abs(Vector3.Dot(d, box.V)) < halves[0].y + ClothFallback.CollisionMargin
+                                    && Mathf.Abs(Vector3.Dot(d, box.W)) < halves[0].z + ClothFallback.CollisionMargin)
+                                {
+                                    inside++;
+                                    TestContext.WriteLine($"  {model} m{mesh}p{prim}: slot {i} of the bind pose is inside the box of bone {box.Bone}");
+                                }
+                            }
+                        }
+                        var riding = new Dictionary<int, int>();
+                        for (int i = 0; i < topo.Count; i++)
+                        {
+                            if (topo.Rep[i] < 0 || topo.Pinned[i]) continue;
+                            int bone = Dominant(topo.Weights[i], out _);
+                            riding[bone] = riding.TryGetValue(bone, out int n) ? n + 1 : 1;
+                        }
+                        foreach (var kv in riding)
+                        {
+                            // a cloth chain bone, or one with too few vertices of its own, has nothing to fit
+                            if (kv.Key < 0 || kv.Key >= boneCount || own[kv.Key] < 24) continue;
+                            checkedBones++;
+                            bool isCapsule = false, isBox = false, live = false;
+                            for (int c = 0; c < fitted.Capsules.Length; c++)
+                                if (fitted.Capsules[c].Bone == kv.Key)
+                                {
+                                    isCapsule = true;
+                                    live |= ClothFallback.SurfaceRadii(topo, new[] { fitted.Capsules[c] })[0] > 0f;
+                                }
+                            for (int c = 0; c < fitted.Boxes.Length; c++)
+                                if (fitted.Boxes[c].Bone == kv.Key)
+                                {
+                                    isBox = true;
+                                    live |= ClothFallback.SurfaceBoxes(topo, new[] { fitted.Boxes[c] }).Halves[0].x > 0f;
+                                }
+                            if (isCapsule) capsuled++;
+                            if (isBox) boxed++;
+                            if (!isCapsule && !isBox)
+                            {
+                                missing++;
+                                TestContext.WriteLine($"  {model} m{mesh}p{prim}: bone {kv.Key} carries {kv.Value} free slots and {own[kv.Key]} body verts, no collider");
+                            }
+                            else if (!live)
+                            {
+                                dropped++;
+                                TestContext.WriteLine($"  {model} m{mesh}p{prim}: bone {kv.Key} ({kv.Value} free slots): the collider is dropped for this part (its bind pose is inside it)");
+                            }
+                        }
+                    }
+                    TestContext.WriteLine($"{model}: {fitted.Capsules.Length} capsules, {fitted.Boxes.Length} boxes");
+                }
+            }
+            TestContext.WriteLine($"collider census: {checkedBones} cloth-carrying bones with body vertices, {capsuled} on a capsule, {boxed} on a box, {missing} without, {dropped} dropped for their part");
+            TestContext.WriteLine($"box rule: {boxesChecked} box-and-part pairs, {inside} free slots of a bind pose inside the box they collide with");
+            Assert.That(checkedBones, Is.GreaterThan(0));
+            Assert.AreEqual(0, missing, "every bone that carries cloth and has body vertices has a collider");
+            Assert.AreEqual(0, inside, "no free slot of a bind pose is inside the box it collides with");
+        }
+
+        /// <summary>The bone a weight carries most (the weights are not sorted).</summary>
+        private static int Dominant(BoneWeight w, out float best)
+        {
+            int bone = w.boneIndex0;
+            best = w.weight0;
+            if (w.weight1 > best) { best = w.weight1; bone = w.boneIndex1; }
+            if (w.weight2 > best) { best = w.weight2; bone = w.boneIndex2; }
+            if (w.weight3 > best) { best = w.weight3; bone = w.boneIndex3; }
+            return bone;
         }
 
         [Test]

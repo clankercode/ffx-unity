@@ -29,6 +29,7 @@ namespace FFXU.Runtime.Looks.Foliage
     /// each, two rounds (main-thread work, render thread, GPU). <c>--foliage-distance-scale=F</c> sets the scale for a run.</item>
     /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
     /// <item><c>--foliage-cam=@tag:...</c> (lane B401): a view whose eye and target are offsets from the party leader.</item>
+    /// <item><c>--foliage-cam-clip=S</c> (lane B548): S seconds of each <c>--foliage-cam</c> view at 60 fps, game running.</item>
     /// </list>
     /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
     /// grass) does not differ. A walk that does not move for 5 s fails at once (RULES: checks that walk stop when stuck).
@@ -160,7 +161,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _report.AppendLine(
                     FormattableString.Invariant($"{room} ({foliage.RoomBiome}): {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], ")
                     + FormattableString.Invariant($"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), ")
-                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m ({foliage.SandMossRefused} sand refused), desert {foliage.RoomDesert} (sand {foliage.RoomSandGroundShare:F2}), sea {(foliage.SeaFloraRefused ? "refused" : "allowed")}, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), crystal {foliage.CrystalCount} ({foliage.CrystalCountOf(FloraMacalania.Cover)}c/{foliage.CrystalCountOf(FloraMacalania.Spray)}s/{foliage.CrystalCountOf(FloraMacalania.Flower)}f/{foliage.CrystalCountOf(FloraMacalania.Shard)}sh/{foliage.CrystalCountOf(FloraMacalania.Mote)}m), passFrames {foliage.FloraPassFrames}], ")
+                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m ({foliage.SandMossRefused} sand refused), desert {foliage.RoomDesert} (sand {foliage.RoomSandGroundShare:F2}), sea {(foliage.SeaFloraRefused ? "refused" : "allowed")}, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), crystal {foliage.CrystalCount} ({foliage.CrystalCountOf(FloraMacalania.Cover)}c/{foliage.CrystalCountOf(FloraMacalania.Spray)}s/{foliage.CrystalCountOf(FloraMacalania.Flower)}f/{foliage.CrystalCountOf(FloraMacalania.Shard)}sh/{foliage.CrystalCountOf(FloraMacalania.Mote)}m), lake {foliage.LakeMaterials}m, passFrames {foliage.FloraPassFrames}], ")
                     + FormattableString.Invariant($"r12 [wind {foliage.AreaWind.Preset} ({foliage.WindStrength:F2}/fl {foliage.WindFlutter:F2}/sp {foliage.WindSpeed:F2}), ")
                     + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, {foliage.PathUniqueBaked} baked, scale {foliage.PathMeanReliefScale:F2}/{foliage.PathMaxReliefScale:F2}, indoor {foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}], bake {foliage.PathBakeMs:F1}ms), ")
                     + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, worker {foliage.JointPlantsComputeMs:F2}ms, up {foliage.JointPlantsBuildMs:F2}ms), ")
@@ -299,6 +300,7 @@ namespace FFXU.Runtime.Looks.Foliage
             host.HoldPause(this, true);
             GameStateView.Frozen = true;
             for (int i = 0; i < 4; i++) yield return null;
+            LogCamera(host, name);
             foliage.Apply(false, false, false);
             yield return null;
             Texture2D? classic = null, look = null, beforeR12 = null, pathOnly = null;
@@ -350,6 +352,26 @@ namespace FFXU.Runtime.Looks.Foliage
             host.HoldPause(this, false);
             if (turn != null && modes != null) modes.Ask(Cameras.CameraMode.Game);
             for (int i = 0; i < 10; i++) yield return null;
+        }
+
+        /// <summary>
+        /// Lane B550: the camera the pictures are taken from, in the report and the log, so a custom view
+        /// (<c>--foliage-cam</c>) can match the game's shot: the drawn camera in scene space (its eye, a point 100 units
+        /// ahead, its vertical field of view; the form <c>--foliage-cam</c> takes) and the game's camera channel in field space.
+        /// </summary>
+        private void LogCamera(GameHost host, string name)
+        {
+            var drawn = StateView3D.ClassicCamera;
+            if (drawn == null) return;
+            var t = drawn.transform;
+            var at = t.position + t.forward * 100f;
+            string line = FormattableString.Invariant(
+                $"  {name}: camera {t.position.x:F1},{t.position.y:F1},{t.position.z:F1},{at.x:F1},{at.y:F1},{at.z:F1},{drawn.fieldOfView:F1}");
+            if (host.View.Current?.Camera is { } cam)
+                line += FormattableString.Invariant(
+                    $" (game channel eye {cam.Eye.x:F1},{cam.Eye.y:F1},{cam.Eye.z:F1} target {cam.Target.x:F1},{cam.Target.y:F1},{cam.Target.z:F1} fov {cam.FovY * Mathf.Rad2Deg:F1})");
+            _report.AppendLine(line);
+            Debug.Log("ffx foliage check:" + line);
         }
 
         private static long DiffPixels(Texture2D? first, Texture2D? second)
@@ -439,6 +461,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 GameStateView.Frozen = false;
                 host.HoldPause(this, false);
                 for (int i = 0; i < 4; i++) yield return null;
+                // lane B548: --foliage-cam-clip=S records S seconds of the view at 60 fps with the game running (the wind)
+                if (GameSettings.Int("foliage-cam-clip", 0) is int camClip && camClip > 0)
+                    yield return Record(host, shot + "-clip", camClip, false, Late);
             }
             holder.Hold = null;
         }
@@ -980,7 +1005,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 main = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time"),
                 render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
                 wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
-                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread"),
+                // lane B558: draw and SetPass calls per frame (a release player keeps both), so a batching change shows
+                draws = StartRecorder(ProfilerCategory.Render, "Draw Calls Count"),
+                setPass = StartRecorder(ProfilerCategory.Render, "SetPass Calls Count");
             bool wCov = foliage.CoverOn, wMos = foliage.MossOn, wBus = foliage.BushesOn, wUnd = foliage.UnderwaterOn, wDet = foliage.DetailOn;
             bool wGrass = foliage.GrassOn;
             bool r12 = GameSettings.Flag("foliage-r12");
@@ -1006,17 +1034,48 @@ namespace FFXU.Runtime.Looks.Foliage
             // off in every phase before it.
             bool wCrystal = foliage.CrystalOn;
             bool crystalPhase = !r12 && wCrystal && foliage.CrystalCount > 0;
+            int crystalAt = int.MaxValue;
             if (crystalPhase)
             {
                 var withCrystal = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
                 Array.Copy(phases, withCrystal, phases.Length);
                 withCrystal[phases.Length] = ("+crystal", true, false, false, true, true, true, true, true, true);
                 phases = withCrystal;
+                crystalAt = phases.Length - 1;
+            }
+            // Lane B548: a frozen-lake room (Macalania's lake look on its own ice and snow) measures the lake as one
+            // more phase, the lake off in every phase before it.
+            bool wLake = foliage.LakeOn;
+            bool lakePhase = !r12 && wLake && foliage.LakeMaterials > 0;
+            int lakeAt = int.MaxValue;
+            if (lakePhase)
+            {
+                var withLake = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withLake, phases.Length);
+                withLake[phases.Length] = ("+lake", true, false, false, true, true, true, true, true, true);
+                phases = withLake;
+                lakeAt = phases.Length - 1;
+            }
+            // Lane B550: a room with hero pieces measures them as the last phase, the pieces off in every phase before
+            // it, so +heroes minus the phase before is their own cost.
+            bool wHeroes = foliage.HeroesOn;
+            bool heroesPhase = !r12 && wHeroes && foliage.HeroCount > 0;
+            int heroesAt = int.MaxValue;
+            if (heroesPhase)
+            {
+                var withHeroes = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withHeroes, phases.Length);
+                withHeroes[phases.Length] = ("+heroes", true, false, false, true, true, true, true, true, true);
+                phases = withHeroes;
+                heroesAt = phases.Length - 1;
             }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
             var gapS = new List<double>[phases.Length];
+            var drawSum = new double[phases.Length];
+            var setPassSum = new double[phases.Length];
+            var countN = new int[phases.Length];
             for (int k = 0; k < phases.Length; k++)
             {
                 gpuS[k] = new List<double>(); mainWorkS[k] = new List<double>();
@@ -1029,7 +1088,10 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
-                    if (crystalPhase) foliage.CrystalOn = k == phases.Length - 1;
+                    // each added layer stays on in every phase after its own
+                    if (crystalPhase) foliage.CrystalOn = k >= crystalAt;
+                    if (lakePhase) foliage.LakeOn = k >= lakeAt;
+                    if (heroesPhase) foliage.HeroesOn = k >= heroesAt;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1046,36 +1108,45 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (m > 0) mainWorkS[k].Add(Math.Max(0, m - Math.Max(w, gw)));
                         if (r > 0) renderS[k].Add(r);
                         gapS[k].Add(Time.unscaledDeltaTime * 1000);
+                        if (draws.Valid && setPass.Valid && draws.Count > 0)
+                        {
+                            drawSum[k] += draws.LastValue; setPassSum[k] += setPass.LastValue; countN[k]++;
+                        }
                     }
                 }
             }
             foliage.GrassOn = wGrass;
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
             foliage.CrystalOn = wCrystal;
+            foliage.LakeOn = wLake;
+            foliage.HeroesOn = wHeroes;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();
             if (render.Valid) render.Dispose();
             if (wait.Valid) wait.Dispose();
             if (gfxWait.Valid) gfxWait.Dispose();
+            if (draws.Valid) draws.Dispose();
+            if (setPass.Valid) setPass.Dispose();
             Application.targetFrameRate = was;
             QualitySettings.vSyncCount = vsync;
             _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "  cost ({0} s x2 rounds/phase, uncapped, {1}x{2}; plants={3}, blades={4}, cover={5}, moss={6}m, bushes={7}, underwater={8}, detail={9}, path={10}m, joints={11}, vines={12}):",
+                "  cost ({0} s x2 rounds/phase, uncapped, {1}x{2}; plants={3}, blades={4}, cover={5}, moss={6}m, bushes={7}, underwater={8}, detail={9}, path={10}m, joints={11}, vines={12}, heroes={13}):",
                 seconds, Screen.width, Screen.height, foliage.Plants, foliage.Blades, foliage.CoverCount, foliage.MossMaterials, foliage.BushCount, foliage.UnderwaterCount, foliage.DetailCount,
-                foliage.PathMaterials, foliage.JointPlantCount, foliage.VineCount));
+                foliage.PathMaterials, foliage.JointPlantCount, foliage.VineCount, foliage.HeroCount));
             for (int k = 0; k < phases.Length; k++)
             {
                 gpuS[k].Sort(); mainWorkS[k].Sort(); renderS[k].Sort(); gapS[k].Sort();
                 double dGpu = k > 0 ? Mean(gpuS[k]) - Mean(gpuS[k - 1]) : 0;
                 double dMain = k > 0 ? Mean(mainWorkS[k]) - Mean(mainWorkS[k - 1]) : 0;
                 _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "    cost {0,-12}: main-work {1:F3} ms (p95 {2:F3}, p99 {3:F3}, d{4:+0.000;-0.000;0.000}), render {5:F3} ms (p95 {6:F3}, p99 {7:F3}), GPU {8:F3} ms (p95 {9:F3}, p99 {10:F3}, d{11:+0.000;-0.000;0.000}), gap {12:F2} ms (p95 {13:F2}), n={14}",
+                    "    cost {0,-12}: main-work {1:F3} ms (p95 {2:F3}, p99 {3:F3}, d{4:+0.000;-0.000;0.000}), render {5:F3} ms (p95 {6:F3}, p99 {7:F3}), GPU {8:F3} ms (p95 {9:F3}, p99 {10:F3}, d{11:+0.000;-0.000;0.000}), gap {12:F2} ms (p95 {13:F2}), n={14}, draws {15:F0}, setpass {16:F0}",
                     phases[k].Name,
                     Mean(mainWorkS[k]), Percentile(mainWorkS[k], .95), Percentile(mainWorkS[k], .99), dMain,
                     Mean(renderS[k]), Percentile(renderS[k], .95), Percentile(renderS[k], .99),
                     Mean(gpuS[k]), Percentile(gpuS[k], .95), Percentile(gpuS[k], .99), dGpu,
-                    Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count));
+                    Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count,
+                    countN[k] > 0 ? drawSum[k] / countN[k] : 0, countN[k] > 0 ? setPassSum[k] / countN[k] : 0));
             }
             if (r12 && phases.Length >= 4)
             {

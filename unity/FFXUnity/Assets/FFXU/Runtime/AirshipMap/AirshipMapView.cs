@@ -3,6 +3,8 @@
 // the row the game's own list cursor would be on (the game lock-step itself lands in step 3 — this
 // step keeps its own active index and reports it). Opened by --airship-map-preview or the self-test;
 // replaces the game's List screen on map 382 in step 3.
+// Lane B463b (airship-map-design): it is the core's IAirshipMapScreen, the screen the board host runs unless
+// AirshipMapScreens.Factory gives another.
 #nullable enable
 using System;
 using FFXU.Runtime.UI;
@@ -13,7 +15,7 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.AirshipMap
 {
     [DefaultExecutionOrder(1120)]
-    internal sealed class AirshipMapView : MonoBehaviour
+    internal sealed class AirshipMapView : MonoBehaviour, IAirshipMapScreen
     {
         internal static AirshipMapView? Instance { get; private set; }
 
@@ -53,10 +55,12 @@ namespace FFXU.Runtime.AirshipMap
         private int _selected = -1;
         private int _framesOpen;
 
-        internal bool IsOpen => _open;
+        /// <summary>True while the screen is open.</summary>
+        public bool IsOpen => _open;
         internal int ActiveIndex => _active;
         internal int SelectedIndex => _selected;
-        internal AirshipMapWorld? World => _world;
+        /// <summary>The world shown: its places are what <see cref="PlaceConfirmed"/>'s index names.</summary>
+        public AirshipMapWorld? World => _world;
         internal AirshipLabelRuntime[] Labels => _labels;
         internal int FramesOpen => _framesOpen;
 
@@ -67,7 +71,7 @@ namespace FFXU.Runtime.AirshipMap
         /// Esc / pad East / mouse back while open. Null: the view closes itself (previews, the self-test). The board
         /// host sets it so backing out goes through the game's own Cancel (NavMapBoardFlow), never a bare close.
         /// </summary>
-        internal Action? CancelRequested;
+        public Action? CancelRequested { get; set; }
 
         private void Back()
         {
@@ -204,10 +208,11 @@ namespace FFXU.Runtime.AirshipMap
             return true;
         }
 
-        /// <summary>Opens over the running game with live data.</summary>
-        internal bool OpenLive() => Open(AirshipMapData.BuildWorldLive(), null);
+        /// <summary>Opens over the running game with live data. False when the stage could not be built.</summary>
+        public bool OpenLive() => Open(AirshipMapData.BuildWorldLive(), null);
 
-        internal void Close()
+        /// <summary>Closes the screen: the stage is let go and its layer hidden.</summary>
+        public void Close()
         {
             _open = false;
             if (_stage != null)
