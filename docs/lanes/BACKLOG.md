@@ -39,6 +39,16 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B560 cactuar-cute: LANDED 8c60ba46a (lane 256081620)
+The desert autosave cactuar is cuter: four front-facing looks drawn in code (Sprint kept, Button, Plush, Haniwa),
+joint normals blended across each joint; `Shipped = Look.Button` (lead's pick under the owner's no-questions night:
+cutest at the real 64x51 px size). Same sheet, cycle, fade and worker build as B555; no per-frame work. Lane by a
+general-purpose agent; glm54 medium review: land with follow-ups, 2 fixes, no pixel change (d9d44b300 a look outside
+`Looks` fails a test; b6070661b stale comments, clip script root). EditMode 81/81 locally; numeric harness over all 4
+looks: 0 NaN/Inf, 0 out-of-cell writes, colours 0..1. Batch 236. Owner check 509 (499 updated). Gallery
+ffxu/cactuar-cute. Follow-ups: (a) floor on the body-height term `h` in `SdBody`/`HalfWidth`; (b) the same joint
+blend at wrist and ankle; (c) B555's (a)-(c) still open.
+
 ## B556 xleft-builds: LANDED b5844e6be (lane 5276dfc5a)
 Tools only. `FFXU_UNITY_HOST=x-left tools/unity.sh` runs check, build linux64, EditMode/PlayMode, csproj and settings
 on x-left: the project is rsynced with the local mirror's file set, the Library stays warm there, and the player, log
@@ -215,6 +225,7 @@ elsewhere; (e) B523WorstProfileOnABigBattleStaysWithinBudgetAndIsFast is a wall-
 loaded vs 50): both reviews saw it fail under load.
 
 ## B555 cactuar-autosave: LANDED 891b202c9 (lane 215df8ae0)
+Superseded look: B560 cactuar-cute (above) replaced Sprint with Button.
 The autosave indicator shows an original chibi cactuar (drawn in code, Sprint look) in bika rooms and the chocobo
 everywhere else: same window, fade and 15 fps clock, sheet built once on a worker, no per-frame work, scales with the
 UI; the Look enum swaps the design in one line. Opus xhigh lane, Opus-medium review: land with follow-ups, 2 fixes
