@@ -1121,6 +1121,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var aboveWalk = new List<float>?[matCount];
             var lightSum = new Vector4[matCount]; // the baked vertex light on each material (rgb sum, w count)
             var lightSamples = new List<Color>?[matCount]; // lane B558: a few of them, for the lake's warm-ground gate
+            var texelMetres = new List<float>?[matCount]; // lane B561: metres of surface per texture repeat (the hero pieces' scale)
             for (int i = 0; i < matCount; i++) { lo[i] = new Vector2(float.MaxValue, float.MaxValue); hi[i] = -lo[i]; }
             var islands = new SceneIslands();
             var r = floor.FieldRect;
@@ -1138,6 +1139,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     var tris = md.SubmeshTris[s];
                     int stride = Math.Max(1, output.MatMeasures[mi].Triangles / 256);
                     bool hasCol = md.Colours.Length == md.Vertices.Length;
+                    var uvs = setup.MatInfos[mi].Uv1 && md.Uv1.Length == md.Vertices.Length ? md.Uv1 : md.Uv0;
+                    bool hasUv = uvs.Length == md.Vertices.Length;
                     for (int t = 0; t + 2 < tris.Length; t += 3)
                     {
                         var a = p.ToWorld.MultiplyPoint3x4(md.Vertices[tris[t]]);
@@ -1162,6 +1165,12 @@ namespace FFXU.Runtime.Looks.Foliage
                             if (ls8.Count < LakeLightSamples && (seen[mi] / stride) % 32 == 1) ls8.Add(vc);
                             else if (ls8.Count == 0) ls8.Add(vc);
                         }
+                        if (hasUv)
+                        {
+                            // the texture's scale on the room's own surface: world size over texture size (both doubled areas)
+                            float tm = FloraHeroes.TexelMetresOf(len, uvs[tris[t]], uvs[tris[t + 1]], uvs[tris[t + 2]], m);
+                            if (tm > 0f) (texelMetres[mi] ??= new List<float>()).Add(tm);
+                        }
                         var centre = (a + b + c) * (1f / 3f);
                         var f = floor.SampleField(centre.x, centre.z);
                         float dx = Mathf.Max(0, Mathf.Max(r.x - centre.x, centre.x - (r.x + r.z)));
@@ -1177,6 +1186,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (floor.FloorColours[t].r == 0) walkArea += Vector3.Cross(fv[t + 1] - fv[t], fv[t + 2] - fv[t]).magnitude * .5f * m2;
 
             var pieces = islands.Measure(matCount, m);
+            // lane B561: each material's texture scale on the room's surfaces, once, for the hero pieces' skins
+            var texelMedian = new float[matCount];
+            for (int mi = 0; mi < matCount; mi++) texelMedian[mi] = Median(texelMetres[mi]);
             var kinds = new SceneKind[matCount];
             var sources = new List<FloraMacalania.PaletteSource>();
             var census = new Dictionary<SceneKind, int>();
@@ -1395,6 +1407,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         MaterialIndex = mi,
                         Mean = new Color(Mathf.Clamp01(x.MeanR * mc.x), Mathf.Clamp01(x.MeanG * mc.y), Mathf.Clamp01(x.MeanB * mc.z)),
                         Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
+                        TexelMetres = texelMedian[mi], // lane B561: the pieces' painted strokes at the room's size
                     });
                 }
                 var skins = FloraHeroes.ChooseSkins(skinSources);
@@ -1619,10 +1632,11 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B550: the region's hero pieces; <c>--heroes=off</c> for a run, <c>--heroes=a,b</c> for some.</summary>
         public bool HeroesOn = !FloraHeroes.NoneWanted(FloraHeroes.Only) && !GameSettings.Flag("flora-r6-only");
         /// <summary>
-        /// Lane B548: Macalania's frozen lake on its own ice and snow (<c>--flora-lake=off</c> for a run leaves the
-        /// game's surfaces; <c>subtle|strong|ice|wind|snow|a,b,c</c> set the strengths, see <see cref="FloraLake"/>).
+        /// Lane B548: Macalania's frozen lake on its own ice and snow (<c>--flora-lake=off</c> or <c>classic</c> for a run
+        /// leaves the game's surfaces; <c>subtle|new|strong|ice|wind|snow|a,b,c</c> set the strengths, see
+        /// <see cref="FloraLake"/>).
         /// </summary>
-        public bool LakeOn = GameSettings.Arg("flora-lake") != "off" && !GameSettings.Flag("flora-r6-only");
+        public bool LakeOn = !FloraLake.IsOff(GameSettings.Arg("flora-lake")) && !GameSettings.Flag("flora-r6-only");
         internal bool _grassSolo;
 
         /// <summary>Switches lane R9's flora layers live and updates moss material bindings immediately.</summary>

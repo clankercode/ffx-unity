@@ -1,9 +1,12 @@
 ## Flaky tests from release 244: not yet a lane
 Release 244 (2026-12-18) needed three tries. Each failure below passed when run alone; the build went out with
 save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flakes.txt`.
-- (a) `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations`: failed in the full run and on its rerun,
-  then 2 of 4 alone runs under load ~12 (answered 56-133 KB, not 0). B367's `LeastBytes` judge still lets another
-  thread's allocations through under load. Fix the judge or make the test's own windows robust, not a retry.
+- (a) `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations`: fixed by B562 (alloc-window-flakes).
+  The byte counter is Boehm's process-wide total and the gate was the shared `Recorder.Get("GC.Alloc")`, whose
+  thread filter reports another thread's allocation as this thread's under a full run. The judge then answered
+  that process-wide delta (56-133 KB, and 56000 B in batch 228). `LeastBytes` now also reads a private per-thread
+  `GC.Alloc` recorder: a window it did not see is another thread's. A planted byte still fails. Proof: REVIEW.md in
+  `../ffxu-ticket-log`, under `alloc-window-flakes/.scratch/alloc-window-flakes/`.
 - (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
   "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
   the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
@@ -13,8 +16,14 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
 - (d) `EffectAllocTests.EffectBlendBeginAndStartsDoNotAllocateForBattleScaleCaptures`: first seen in release 258
-  (2026-12-19), failed in the full run beside (a), passed alone. Another zero-allocation window that a busy full
-  run can break; fix it with (a), not by retrying (`.scratch/release-258/flakes.txt`).
+  (2026-12-19), failed in the full run beside (a), passed alone (`.scratch/release-258/flakes.txt`). Not the same
+  window as (a): the test's own lambda built its `EffectBlend` before it read the counter, and under four allocating
+  threads `LeastBytes` answered those bytes 40/40. The B562 review moved that work into
+  `LeastBytes(setup, measure)`'s first argument (4 `EffectAllocTests`, 3 `ModHudFloatWordTests` windows). Two
+  more of that class had an assert inside the window, after the counter read: a passing `Assert.That` allocates
+  432 B, and under the same load `FrameDecodeDoesNotAllocateWireIndicesOrFlagsForBattleDraw` failed 18/20 and
+  `FallingWaterShapesLoopTurnoverAndReentryDoNotAllocate` 20/20; both assert after the window now. The source scan
+  fails both shapes. All six `EffectAllocTests` windows: 0/40 under load after.
 
 
 
@@ -29,6 +38,55 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 (`OwnModeKeys`, `OwnModeDrawn`, `HorizontalListNav`, `Turn`), and drop pending pause-key asks; (c) decide one by one
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
+
+## B556 xleft-builds: LANDED b5844e6be (lane 5276dfc5a)
+Tools only. `FFXU_UNITY_HOST=x-left tools/unity.sh` runs check, build linux64, EditMode/PlayMode, csproj and settings
+on x-left: the project is rsynced with the local mirror's file set, the Library stays warm there, and the player, log
+and results come home with exit codes kept. The review (glm54: land with follow-ups) found the lane unsafe as
+reported (`printf %q` misread by x-left's zsh, a per-folder lock that let two editors run, a PID kill from a file)
+and rewrote it: every remote word single-quoted through one ssh door, one host lock (`.unity-host.lock`) held by the
+editor's own ssh session, IL2CPP/win64/open/configure-splash and odd folders refused with exit 2 before any lock or
+sync, the player swapped in whole, lock probes that end with a message. Remote test 15 parts (fails on the lane's
+script); live x-left EditMode 20/20 in 2:23 cold; batch 235 POSTLAND OK. Follow-ups: (a) a remote run still takes
+this machine's build and Unity slots first (kept for now, lead 12-20); (b) a hung remote editor has no time limit,
+end it by the PID in `.unity-host.lock.holder`; (c) zsh checked live only (the test's fake host is bash); (d) B557's
+wall-clock limits need re-reading before remote EditMode gates a release; (e) B557 follow-up (a) still open.
+
+## B562 alloc-window-flakes: LANDED 2bd9746b8 (lane 5e28d0f15)
+Tests only. `LeastBytes` now also reads a private per-thread `GC.Alloc` recorder: a window it did not see is another
+thread's, so the shared recorder's cross-thread hits no longer fail a test, and a planted byte still does (blind
+recorder: 5/13 fail). The review (glm54 medium: land with follow-ups) added `LeastBytes(setup, measure)`, moved two
+in-window asserts out (a passing `Assert.That` allocates 432 B), and proved the private gate open (0/20,000 strays
+against 57-69 for the shared one). The source rule fails work before the first read, an assert in a window and
+`LeastBytesShared` outside `Allocations.cs`. Full EditMode 6797/0/50, batch 234 POSTLAND OK. Fixes flakes (a) and (d)
+above. Follow-ups: (a) `Allocations.OnThisThread` and `Least` still gate on the shared recorder alone; (b) the bias
+subtraction in `OpenRecorder` is dead; (c) `Gate(…, true)` without an open private recorder silently reads the
+shared one (should refuse); (d) the shared gate's double-hit mechanism was not reproduced in isolation.
+
+## B561 hero-meshes-match: LANDED 1a316143c (lane 8cbc37d2e)
+The owner's picks for B550's pieces: maca03 is option A (three frozen ledges with candles, 5,286 verts), and both
+pieces are drawn the way the room draws its material: the room's colour, painted texture and texel density (measured
+from the room's UV sets, median over sampled triangles: maca03 4.4 m, maca05 3.1 m), rim and glow. No deeper core by
+default (`core` 0; saturation at equal brightness within about .01-.05 of the room's ice). maca03 keeps the wall skin
+(the ice skin GroundIce reads teal). Two glm54 medium reviews: round 1 fix first, round 2 land with follow-ups (4
+should-fixes done in the lane). Compile + filter 82/82 on the merge, sweep 7 15 27 3/3, cost maca03/maca05 main +0.037/
++0.003 ms, GPU +0.005/+0.007 ms. Batch 233 POSTLAND OK. Owner check 508. Record page ffxu/hero-meshes-match/.
+Follow-ups: (a) no unit test covers `FoliageRuntime.cs:1410` (the room's measure handed to the skin sources); (b) the
+measured texel sizes were not checked against a surface of known size; (c) no placement uses `ice=0` with a rock skin
+yet (the `[branch]` path is compiled, not seen live); (d) a piece on GroundIce (mat 89) would need its own tint.
+
+## B559 lake-polish: LANDED 29fac3133 (lane 7ea954f74)
+The owner's "New, subtle" lake ships as the default (.6, .55, .65; `--flora-lake=new` brings back B548's 1,1,1). Road
+ridges had two causes in B548's snow: a sine sastrugi at ~0.7 m and a grain normal from finite differences of the
+square-lattice LakeNoise. Both removed for every lake room; drifts are two rotated octaves (3-12 m), flatter on the walk
+floor. Stripe strength across maca00's road: Classic 1.53, B548 subtle 2.12, polished 1.48. Snow: powder lift, cool
+shade in hollows, finer rarer sparkle. GPU -0.05 ms (maca00/02), main flat; sweep 3/3 exact. Opus high lane; Opus
+medium review: land with follow-ups, 2 fixes (the ridge test now refuses the whole class: any LakeNoise finite
+difference, off-grid sample, sin/cos or screen derivative; `--flora-lake=classic` now acts like `off`, it fell through
+to the default). POSTLAND OK 174/174. Owner check 507. Follow-ups: (a) apply the cool shade before the powder lift (or
+let the lift follow sun) so snow keeps full shadow-map contrast; (b) a picture test of stripe energy on a fixed maca00
+road crop for release checks; (c) pictures taken with `--flora-lake=classic` before 1f525d48d show the subtle lake;
+(d) still open from B558: lake-ice-bake.
 
 ## B558 lake-gpu-cuts: LANDED f0596097c (lane 1c6b74c0a)
 Follow-up to B548. Lake GPU cost **not** brought under the ~1 ms guide: +2.13 ms (maca00) / +2.44 ms (maca02) GPU
@@ -61,7 +119,8 @@ shader takes the ice hue from `saturate(Curve(...))`, so bright skins clamp to g
 colour (`FloraHero.shader:101,120-123`) and retake the near shots; (b) branch on `_Ice` so `roomSeen` is not computed
 and dropped when ice=1; (c) the `Ice` doc at `FloraHeroes.cs:54` and `Foliage/README.md:165-166` describes the old
 rule; (d) nit-7 tests: `ApplyData`/`QueueDraws` lifetime, frustum culling, Classic gating; (e) no third piece (maca05
-falls spray held back).
+falls spray held back). (a)-(c) done by B561 hero-meshes-match (the room's lit material at its texel density,
+ice 1.5-2.1x the material's light, light through added before the curve, `[branch]` on `_Ice`, docs).
 
 ## B548 macalania-lake: LANDED 3f2a004ba (lane a2722ad60)
 The owner's L3 pick from B532 built in the engine for Lake Macalania (maca00, maca02-05): deep ice with cracks seen

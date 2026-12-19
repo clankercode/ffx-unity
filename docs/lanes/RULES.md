@@ -46,7 +46,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
    `.scratch/build-small-next/` and ordinary waiters hold back for it, within the same slot count and memory
    cap; a progress build's priority remains highest. Never kill a process you did not start, and kill yours by
    exact PID. Player runs are not this lock: they go through `tools/xleft.sh`, on x-left or hidden on this
-   machine (`--host x-boss`), and a lane waiting on a slot should still use a free box.
+   machine (`--host x-boss`), and a lane waiting on a slot should still use a free box. A lane may also put the
+   editor on x-left (B556): `FFXU_UNITY_HOST=x-left tools/unity.sh build linux64|check|test EditMode <filter>`
+   syncs the project there (Library warm; one editor on the whole host at a time under a host lock taken by the
+   editor's own session) and fetches the player/log/results home; `tools/release.sh` inherits the same variable.
+   The run still takes this machine's build and Unity slots first, like a local build. Unset is unchanged and
+   stays the default. IL2CPP, win64, `open` and `configure-splash` are refused on a remote host (exit 2).
+   See docs/dev-tools.md, "Building on x-left".
 7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
    `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
    at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.
@@ -310,8 +316,15 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   loads every other lane's run. Start and stop it in the script around the run (a trap on exit) and
   never while it waits for the lock. A zero-allocation window that came at a collection is no
   measurement: `Allocations.LeastBytes` holds the collector off while it measures and asks again for
-  such a window. A "nothing is kept alive" check collects a few times before it judges
-  (`Garbage.AliveAfter`).
+  such a window. A window the private per-thread `GC.Alloc` recorder did not see is another thread's,
+  whatever the shared recorder and the process-wide total say (lane B562). The byte window opens at the
+  lambda's first `AllocCounter.TotalBytes()` read, so the lambda's first statement is that read: work it
+  needs first (a `new`, a warm-up update) goes in `Allocations.LeastBytes(setup, measure)`'s first
+  argument, outside the gate. Under load, work inside counted as its own 40/40 (B562 review); the source
+  scan fails it. Nothing asserts inside the window either: a passing `Assert.That` allocates 432 B, with the
+  same result under load, so checks are made after the window (the scan fails that too).
+  `LeastBytesShared` is for logging only, never a gate. A "nothing is kept alive" check
+  collects a few times before it judges (`Garbage.AliveAfter`).
 - **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
   No new speed assert holds a `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared, and a
   loaded one fails the test with the code unchanged (B523's worst-profile turn read 138 ms against 50). Time the
