@@ -173,6 +173,12 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(FloraLake.DefaultStrengths, FloraLake.ParseStrengths("subtle"));
             Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths(" New "));
             Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("1,1,1"));
+            // review: off and classic leave the game's surfaces (FoliageRuntime.LakeOn); nothing else does
+            Assert.IsTrue(FloraLake.IsOff("off"));
+            Assert.IsTrue(FloraLake.IsOff(" Classic "));
+            Assert.IsFalse(FloraLake.IsOff(null));
+            Assert.IsFalse(FloraLake.IsOff("subtle"));
+            Assert.IsFalse(FloraLake.IsOff("new"));
             Assert.AreEqual(new Vector3(1f, 0f, 0f), FloraLake.ParseStrengths("ice"));
             Assert.AreEqual(new Vector3(0f, 1f, 0f), FloraLake.ParseStrengths(" Wind "));
             Assert.AreEqual(new Vector3(.5f, 2f, 0f), FloraLake.ParseStrengths(".5,9,-1"), "clamped to 0..2");
@@ -374,12 +380,32 @@ namespace FFXU.Tests.EditMode
             string surface = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "FloraLakeSurface.hlsl"));
             string snow = Regex.Match(surface, @"// ---- snow.*?// ---- wind", RegexOptions.Singleline).Value;
             Assert.IsNotEmpty(snow, "the snow block");
-            Assert.IsFalse(Regex.IsMatch(snow, @"\b(sin|cos|sincos)\s*\("), "no periodic (sine) term in the snow");
-            Assert.IsFalse(Regex.IsMatch(snow, @"LakeNoise\([^;]*\+\s*float2\(\s*[.\d]+\s*,\s*0\s*\)"),
-                "no finite-difference grain normal (it shows the value noise's lattice)");
+            // the code only (comments name the old terms)
+            string code = Regex.Replace(snow, @"//[^\n]*", "");
+            Assert.IsFalse(Regex.IsMatch(code, @"\b(sin|cos|sincos|tan)\s*\("), "no periodic (sine) term in the snow");
+            Assert.IsFalse(Regex.IsMatch(code, @"\b(ddx|ddy|ddx_fine|ddy_fine|ddx_coarse|ddy_coarse|fwidth)\s*\("),
+                "no screen-derivative normal in the snow");
+            // review: every LakeNoise sample in the snow is on the rotated grid, and no two sample the same point with
+            // only an offset added (a finite-difference normal, which shows the value noise's square lattice: B548's
+            // grain took LakeNoise(g), LakeNoise(g + (.35, 0)), LakeNoise(g + (0, .35)))
+            var bases = new System.Collections.Generic.List<string>();
+            foreach (Match call in Regex.Matches(code, @"LakeNoise\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"))
+            {
+                string b = call.Groups[1].Value.Trim();
+                string was;
+                do
+                {
+                    was = b;
+                    b = Regex.Replace(b, @"\s*[+-]\s*(float2\([^()]*\)|[\w.]+)\s*$", "");
+                } while (was != b);
+                StringAssert.IsMatch(@"\b(dq|rot)\b", b, $"LakeNoise({call.Groups[1].Value}) is off the rotated grid");
+                CollectionAssert.DoesNotContain(bases, b, $"two LakeNoise samples of {b} apart by an offset (a finite difference)");
+                bases.Add(b);
+            }
+            Assert.GreaterOrEqual(bases.Count, 2, "the drift octaves are found");
             StringAssert.IsMatch(@"snow \*= 1 \+ drift \* [.\d]+ \* level \* \(1 - [.\d]+ \* onWalk\);", snow,
                 "drifts lie flatter on the walk floor");
-            StringAssert.Contains("const float2x2 rot", snow, "the drift octaves are rotated off the noise grid");
+            StringAssert.Contains("const float2x2 rot", code, "the drift octaves are rotated off the noise grid");
         }
     }
 }
