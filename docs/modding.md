@@ -2450,7 +2450,9 @@ end)
   exclusivity, `ffxu.files` traversal/extension/size sandboxing, draggable windows in Remastered & Classic looks,
   bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
   Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
-  `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
+  `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid|pausekey` live developer-save
+  verification (lane B569: `pausekey` checks the panel names the pause key the mod was given, and that the real key pauses
+  and resumes in battle).
 - EditMode `CaptureFloatTests` & `ModHudFloatWordTests` (API 32, lane B412): API 31 isolation, `ffxu.float_word`
   arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
   bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
@@ -3254,7 +3256,9 @@ end)
   exclusivity, `ffxu.files` traversal/extension/size sandboxing, draggable windows in Remastered & Classic looks,
   bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
   Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
-  `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
+  `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid|pausekey` live developer-save
+  verification (lane B569: `pausekey` checks the panel names the pause key the mod was given, and that the real key pauses
+  and resumes in battle).
 - EditMode `CaptureFloatTests` & `ModHudFloatWordTests` (API 32, lane B412): API 31 isolation, `ffxu.float_word`
   arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
   bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
