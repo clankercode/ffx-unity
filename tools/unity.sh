@@ -86,6 +86,7 @@ sync_mirror() {
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
         head=$(mktemp -d "$scratch/unity-head.XXXXXXXX")
         git -C "$root" archive HEAD unity/FFXUnity | tar -x -C "$head"
+        mkdir -p -- "$head/unity/FFXUnity/Assets/FFXU/Plugins"   # HEAD may hold nothing beside the plug-in
         rsync -a --ignore-existing "$project/Assets/FFXU/Plugins/" "$head/unity/FFXUnity/Assets/FFXU/Plugins/"
         source="$head/unity/FFXUnity"
     fi
@@ -132,21 +133,56 @@ il2cpp_host_toolchain() {
 # player / test results / log come back. Unset, everything here is exactly the local path. See
 # docs/dev-tools.md, "Building on test-box".
 remote_host=${FFXU_UNITY_HOST:-}
-remote_dir() {
-    # One folder per checkout on the host, like the mirror: under the box's shared runs root (FFXU_XLEFT_BASE,
-    # default /data/shared on test-box), named for this checkout's directory. FFXU_XLEFT_DIR (tools/test-box.sh (not published)'s
-    # lane folder) is honoured when the caller set it, so a lane's builds and runs share one folder.
-    if [[ -n ${FFXU_XLEFT_DIR:-} ]]; then printf '%s' "$FFXU_XLEFT_DIR"; return 0; fi
-    printf '%s/ffxu-runs/%s' "${FFXU_XLEFT_BASE:-/data/shared}" "$(basename -- "$root")"
+# BatchMode: never a password or host-key prompt to wait on. Keepalives: a connection that dies (the host went
+# away) is noticed in about a minute instead of after TCP's own timeout.
+remote_ssh_opts=(-o BatchMode=yes -o "ConnectTimeout=${FFXU_UNITY_SSH_TIMEOUT:-20}"
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+# Every remote command line is built with this. ssh joins its arguments with spaces and the host's login shell
+# (zsh on test-box) parses them again, so each argument is single-quoted: the one quoting bash and zsh read alike.
+# bash's printf %q is not enough there: it leaves a leading `=` bare, and zsh turns `=ls` into /usr/bin/ls
+# (review of B556).
+remote_quote() {
+    local a
+    for a in "$@"; do printf "'%s' " "${a//\'/\'\\\'\'}"; done
 }
-remote_ssh() { ssh -o BatchMode=yes "$@"; }
+remote_ssh() {
+    local rc=0
+    ssh "${remote_ssh_opts[@]}" "$@" || rc=$?
+    (( rc != 255 )) || printf 'ssh to the editor host %s failed (no connection, no key or no host); unset FFXU_UNITY_HOST to run here.\n' "$1" >&2
+    return "$rc"
+}
+# rsync reaches the host the same way (BatchMode: never a password or host-key prompt to wait on).
+remote_rsync() { rsync -e "ssh ${remote_ssh_opts[*]}" "$@"; }
+# A remote folder is a plain absolute path, three folders or more: rsync --delete mirrors the project into it, so
+# it must never be `/`, relative, a top-level folder, or something a shell or rsync would read differently.
+remote_path_ok() {
+    [[ $1 =~ ^(/[A-Za-z0-9._+-]+){3,}$ && $1 != *'/../'* && $1 != *'/./'* && $1 != */.. && $1 != */. ]]
+}
+remote_path_refuse() {
+    printf 'Remote run folders must be absolute paths of plain names (letters, digits, . _ + -), three folders or more; got %q. See FFXU_XLEFT_DIR and FFXU_XLEFT_BASE.\n' "$1" >&2
+    return 2
+}
+remote_dir() {
+    local dir=${FFXU_XLEFT_DIR:-${FFXU_XLEFT_BASE:-/data/shared}/ffxu-runs/$(basename -- "$root")}
+    dir=${dir%/}
+    remote_path_ok "$dir" || { remote_path_refuse "$dir"; return 2; }
+    printf '%s\n' "$dir"
+}
+# One editor on the host, whatever checkout asks: one lock file for the whole host, in the box's shared runs root.
+remote_lock_file() {
+    local lock=${FFXU_XLEFT_BASE:-/data/shared}/ffxu-runs/.unity-host.lock
+    remote_path_ok "$lock" || { remote_path_refuse "$lock"; return 2; }
+    printf '%s\n' "$lock"
+}
 remote_rsync_src() {
     # The folder whose contents are the project: the working tree, or (FFXU_UNITY_SOURCE=head) the committed
     # project at HEAD, with the working tree's native plug-ins (they are not in git), as sync_mirror does.
     local head=""
+    remote_cleanup_head   # a run that died since the last one may have left its export behind
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
         head=$(mktemp -d "$scratch/unity-head.XXXXXXXX")
         git -C "$root" archive HEAD unity/FFXUnity | tar -x -C "$head"
+        mkdir -p -- "$head/unity/FFXUnity/Assets/FFXU/Plugins"   # HEAD may hold nothing beside the plug-in
         rsync -a --ignore-existing "$project/Assets/FFXU/Plugins/" "$head/unity/FFXUnity/Assets/FFXU/Plugins/"
         printf '%s\n' "$head" > "$scratch/.remote-head-dir"
         printf '%s/unity/FFXUnity' "$head"
@@ -155,78 +191,102 @@ remote_rsync_src() {
     printf '%s' "$project"
 }
 remote_cleanup_head() {
-    if [[ -f $scratch/.remote-head-dir ]]; then
-        rm -rf -- "$(cat "$scratch/.remote-head-dir")"; rm -f -- "$scratch/.remote-head-dir"
-    fi
+    [[ -f $scratch/.remote-head-dir ]] || return 0
+    local head
+    head=$(cat "$scratch/.remote-head-dir" 2>/dev/null || true)
+    # Only this checkout's own export folders are ever removed, whatever the pointer says.
+    [[ -n $head && $head == "$scratch"/unity-head.* && -d $head ]] && rm -rf -- "$head"
+    rm -f -- "$scratch/.remote-head-dir"
 }
 remote_sync() {
     local host=$1 dir=$2 src head=""
+    [[ -n $dir ]] || { remote_path_refuse "${dir:-empty}"; exit 2; }
     src=$(remote_rsync_src)
     [[ $src != "$project" ]] && head=$(cat "$scratch/.remote-head-dir")
-    remote_ssh "$host" "mkdir -p '$dir/project' '$dir/player' '$dir/scratch'"
-    rsync -a --delete "${mirror_excludes[@]}" "$src/" "$host:$dir/project/"
+    remote_ssh "$host" "mkdir -p -- $(remote_quote "$dir/project" "$dir/player" "$dir/scratch")" </dev/null || return
+    remote_rsync -a --delete "${mirror_excludes[@]}" "$src/" "$host:$dir/project/"
     [[ -n $head ]] && rm -rf -- "$head" && rm -f -- "$scratch/.remote-head-dir"
     printf 'Remote project synced to %s:%s/project (Library kept warm there)\n' "$host" "$dir" >&2
 }
-# The remote editor lock: one Unity job on the host at a time, whatever checkout asks. A background ssh holds
-# an flock on the host (over the lane folder); it prints "locked" once flock grants it, and this shell polls
-# that handshake file (by PID liveness, never a pattern) before starting the editor command. Release ends the
-# ssh by its exact PID. The editor command itself does not flock: the background hold is the lock.
-# The holder runs under an explicit bash -c on the host (the host's login shell is not bash). Two failure
-# modes found live on test-box shaped it: (1) a foreground `sleep infinity` inherits fd 9 and and keeps the flock
-# after the ssh dies, so sleep runs with 9>&-; (2) a trap set before a foreground sleep never fires (bash defers
-# it until the foreground command ends — never), so the holder waits with the `wait` builtin, which a trapped
-# signal interrupts. The holder also records its own PID on the host; release kills that PID directly (a second
-# ssh) as well as ending the holding ssh, so release never depends on signal delivery through the session.
-# ssh is launched directly, not through remote_ssh, so $! is ssh itself.
-remote_lock_pid=""
-remote_lock_host=""
-remote_lock_dir=""
-remote_lock_hold() {
-    local host=$1 dir=$2 ready
-    ready=$(mktemp "$scratch/.remote-lock.XXXXXXXX")
-    ssh -o BatchMode=yes "$host" "bash -c 'exec 9>\"$dir/unity-host.lock\"; flock --exclusive 9; printf \"%s\\n\" \$\$ >\"$dir/unity-host.holder.pid\"; printf \"locked\\n\"; trap \"exit 0\" HUP TERM INT; sleep infinity 9>&- & wait \$!'" > "$ready" 2>/dev/null &
-    remote_lock_pid=$!
-    remote_lock_host=$host
-    remote_lock_dir=$dir
-    while kill -0 "$remote_lock_pid" 2>/dev/null; do
-        grep -qx locked "$ready" && { rm -f -- "$ready"; return 0; }
-        sleep 2
+# The host's editor lock is taken by the shell that runs the editor, inside the editor's own ssh session, so it is
+# held for exactly the editor run and freed when that shell ends, whatever happens to the caller: nothing on the
+# host is told when its ssh client dies (a remote process outlives it), so no other process may hold the lock on
+# the editor's behalf. The wait for the lock is done from here, with short ssh probes that never take the
+# exclusive lock themselves: a caller killed while it waits (a stopped lane, a timeout) leaves nothing on the host
+# and starts no editor nobody is waiting for. A run whose editor is under way when its caller dies finishes by
+# itself and frees the lock then; a hung one has to be ended on the host by its exact PID (the holder file names it).
+# 0: the lock is free. 255: ssh failed (remote_ssh has said so). Any other code: the host could not be probed.
+remote_wait_lock() {
+    local lock=$1 wait=0 rc=0 holder
+    local probe='lock=$1
+        mkdir -p -- "${lock%/*}"
+        exec 9>"$lock"
+        flock --shared --wait "$2" 9 && exit 0
+        cat -- "$lock.holder" 2>/dev/null || true
+        exit 75'
+    while :; do
+        holder="" rc=0
+        holder=$(remote_ssh "$remote_host" "bash -c $(remote_quote "$probe") probe $(remote_quote "$lock" "$wait")" </dev/null) || rc=$?
+        (( rc == 0 )) && return 0
+        (( rc == 75 )) || return "$rc"
+        printf 'Waiting for the other Unity job on %s (held by: %s)...\n' "$remote_host" "${holder:-?}" >&2
+        wait=25
     done
-    rm -f -- "$ready"
-    printf 'Remote lock ssh died before taking %s:%s/unity-host.lock\n' "$host" "$dir" >&2
-    return 1
 }
-remote_lock_release() {
-    [[ -n ${remote_lock_pid:-} ]] || return 0
-    # Kill the recorded holder on the host first (exact PID, our own process), then end the holding ssh.
-    if [[ -n ${remote_lock_host:-} ]]; then
-        remote_ssh "$remote_lock_host" "h=\$(cat '$remote_lock_dir/unity-host.holder.pid' 2>/dev/null); [[ \$h =~ ^[0-9]+\$ ]] && kill \"\$h\" 2>/dev/null; true" 2>/dev/null || true
-        remote_lock_host=""
-    fi
-    kill "$remote_lock_pid" 2>/dev/null || true
-    wait "$remote_lock_pid" 2>/dev/null || true
-    remote_lock_pid=""
+# The scripts the host runs, each sent as one quoted argument (the same door as every other remote word). Each takes
+# the host lock without blocking and exits 75 when it lost the race for it: the caller then waits again.
+remote_editor_script=$(cat <<'EOF'
+set -euo pipefail
+lock=$1 who=$2 rproj=$3 rlog=$4 rplayer=$5 method=$6 backend=$7 release=$8
+shift 8   # the rest: the editor's job-worker options, one argument each
+mkdir -p -- "${lock%/*}"
+exec 9>"$lock"
+flock --exclusive --nonblock 9 || exit 75
+printf '%s (PID %s, since %s)\n' "$who" "$$" "$(date '+%H:%M')" > "$lock.holder"
+export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1 FFXU_PLAYER_DIR="$rplayer" FFXU_BACKEND="$backend" FFXU_RELEASE="$release"
+# exec: the PID in the holder file is the editor's own, whoever has to end a hung one on the host
+exec nice -n 15 unity run "$rproj" --log-file "$rlog" --no-tail -- -nographics "$@" -executeMethod "FFXU.Editor.BuildChecks.$method"
+EOF
+)
+remote_test_script=$(cat <<'EOF'
+set -euo pipefail
+lock=$1 who=$2 rproj=$3 rresults=$4 mode=$5 filter=$6
+shift 6   # the rest: the editor's job-worker options, one argument each
+mkdir -p -- "${lock%/*}"
+exec 9>"$lock"
+flock --exclusive --nonblock 9 || exit 75
+printf '%s (PID %s, since %s)\n' "$who" "$$" "$(date '+%H:%M')" > "$lock.holder"
+export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1
+# --filter is a unity-test option: it must precede `--`, exactly as the local path puts it.
+args=(test "$rproj" --mode "$mode")
+[[ -n $filter ]] && args+=(--filter "$filter")
+args+=(--output "$rresults" -- -nographics "$@")
+exec nice -n 15 unity "${args[@]}"   # the PID in the holder file is the editor's own
+EOF
+)
+# Run one of them on the host as `bash -c script unity-on-host lock who args...` under the host's editor lock and
+# return its exit status. 255 means ssh itself failed.
+remote_under_lock() {
+    local who=$1 script=$2 rc=0
+    shift 2
+    while :; do
+        remote_wait_lock "$(remote_lock_file)" || return $?
+        rc=0
+        remote_ssh "$remote_host" "bash -c $(remote_quote "$script") unity-on-host $(remote_quote "$(remote_lock_file)" "$who" "$@")" </dev/null || rc=$?
+        (( rc == 75 )) && continue
+        return "$rc"
+    done
 }
-# Run one editor method on the host, under the background lock hold above (the editor command does not flock
-# again: flock is per open file description, so a second flock on the same file would deadlock).
-# $1 = method, $2 = the local log path, $3 = the success marker the log must carry. The editor log comes home
-# over rsync whatever happened, so the caller judges by it as the local path does.
+# Run one editor method on the host under its lock. $1 = method, $2 = the local log path, $3 = the success marker
+# the log must carry. The editor log comes home over rsync whatever happened, so the caller judges by it as the
+# local path does.
 remote_run_method() {
     local method=$1 log=$2 expect=$3 host=$remote_host dir rproj rlog rplayer status=0
     dir=$(remote_dir); rproj="$dir/project"; rlog="$dir/scratch/$(basename -- "$log")"; rplayer="$dir/player"
-    remote_lock_hold "$host" "$dir" || return 1
-    # ssh joins its arguments with spaces and the host's login shell re-parses them: quote every argument (%q),
-    # or a filter containing '|' would run as shell pipes there (test-box's login shell is zsh).
-    remote_ssh "$host" "bash -s -- $(printf '%q ' "$rproj" "$rlog" "$rplayer" "$method" "${FFXU_BACKEND:-mono}" "${FFXU_RELEASE:-0}" "${jobs_args[*]}")" <<'EOF' || status=$?
-set -euo pipefail
-rproj=$1 rlog=$2 rplayer=$3 method=$4 backend=$5 release=$6 jobargs=$7
-export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1 FFXU_PLAYER_DIR="$rplayer" FFXU_BACKEND="$backend" FFXU_RELEASE="$release"
-# shellcheck disable=SC2086 # jobargs is "-job-worker-count N", built by the caller
-nice -n 15 unity run "$rproj" --log-file "$rlog" --no-tail -- -nographics $jobargs -executeMethod "FFXU.Editor.BuildChecks.$method"
-EOF
-    remote_lock_release
-    rsync -a "$host:$rlog" "$log" 2>/dev/null || true
+    # The script is sent on standard input, so only its arguments cross the host's login shell (quoted above).
+    remote_under_lock "$(basename -- "$root"): $method" "$remote_editor_script" "$rproj" "$rlog" "$rplayer" "$method" \
+        "${FFXU_BACKEND:-mono}" "${FFXU_RELEASE:-0}" "${jobs_args[@]}" || status=$?
+    remote_rsync -a "$host:$rlog" "$log" 2>/dev/null || true
     grep -E 'FFXU (compile|build|generated|settings|graphics)|error CS[0-9]+' "$log" 2>/dev/null || true
     if grep -qE 'error CS[0-9]+' "$log" 2>/dev/null; then return 1; fi
     if (( status != 0 )); then return "$status"; fi
@@ -236,13 +296,28 @@ EOF
     fi
 }
 remote_fetch_player() {
-    local host=$1 dir=$2
-    mkdir -p -- "$FFXU_PLAYER_DIR"
-    rsync -a --delete "$host:$dir/player/linux64/" "$FFXU_PLAYER_DIR/linux64/"
+    local host=$1 dir=$2 base=$FFXU_PLAYER_DIR new old=""
+    [[ -n $dir ]] || { remote_path_refuse "${dir:-empty}"; exit 2; }
+    mkdir -p -- "$base"
+    # The new player is fetched beside the old one and swapped in whole: a fetch cut short (killed, network) must
+    # not leave a half player where the build state still says a good one is (review of B556). A cut-short fetch
+    # cannot run its own clean-up, so the next one removes what it left (builds are serialised machine-wide).
+    rm -rf -- "$base"/linux64.fetch.* 2>/dev/null || true
+    new=$(mktemp -d "$base/linux64.fetch.XXXXXXXX")
+    if ! remote_rsync -a "$host:$dir/player/linux64/" "$new/"; then
+        rm -rf -- "$new"; return 1
+    fi
+    if [[ ! -x $new/FFXUnity.x86_64 || ! -d $new/FFXUnity_Data/Managed ]]; then
+        printf 'No complete player came back from %s:%s/player/linux64\n' "$host" "$dir" >&2
+        rm -rf -- "$new"; return 1
+    fi
+    [[ -e $base/linux64 ]] && old=$base/linux64.old.$$ && mv -- "$base/linux64" "$old"
+    mv -- "$new" "$base/linux64"
+    [[ -n $old ]] && rm -rf -- "$old"
 }
 remote_fetch_results() {
     local host=$1 dir=$2 results=$3
-    rsync -a "$host:$dir/scratch/$(basename -- "$results")" "$results" 2>/dev/null || true
+    remote_rsync -a "$host:$dir/scratch/$(basename -- "$results")" "$results" 2>/dev/null || true
 }
 run_method() {
     local log="$scratch/unity-$1.log" status=0
@@ -290,7 +365,7 @@ drop_light_lock() {
 }
 unity_exit() {
     trap - EXIT
-    remote_lock_release 2>/dev/null || true
+    remote_cleanup_head 2>/dev/null || true
     drop_light_lock 2>/dev/null || true
     build_lock_exit 2>/dev/null || true
 }
@@ -881,11 +956,18 @@ try_scripts_only_build() {
 
 main() {
     local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs="" pre_editor_inputs=""
-    local build_mode pre_player_full pre_player_scripts
+    local build_mode pre_player_full pre_player_scripts rdir rresults
     local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
     [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
     mkdir -p "$scratch" "$shared/.scratch"
     export FFXU_PLAYER_DIR="${FFXU_PLAYER_DIR:-$root/.build/player}"
+    # A remote run's folders are checked here, once, before any lock or sync: an empty or odd remote folder must
+    # stop the run (rsync --delete mirrors the project into it) and never reach the host. Explicit exits: this must
+    # hold with `set -e` off too (main called in a `||` context: the tests do, any library user may).
+    if [[ -n $remote_host && $cmd != quickbuild ]]; then
+        remote_dir >/dev/null || exit 2
+        remote_lock_file >/dev/null || exit 2
+    fi
     # the .NET SDK for quickbuild: PATH, else ~/tools/dotnet-sdk-*
     if ! command -v dotnet >/dev/null; then
         for sdk in "$HOME"/tools/dotnet-sdk-1[0-9]; do
@@ -985,6 +1067,13 @@ main() {
                 printf 'build win64 on a remote editor host (%s) is not supported in lane B556; build win64 here or linux64 there.\n' "$remote_host" >&2
                 exit 2
             fi
+            if [[ -n $remote_host && ${FFXU_BACKEND:-mono} == il2cpp ]]; then
+                # B556 scope: Mono players on the host (the brief's native plug-in is built here; Rust/IL2CPP
+                # toolchains on the host are a follow-up). Stop here, before any lock or sync, rather than build
+                # the wrong thing (review of B556: this came after the locks, a full rsync and two tree hashes).
+                printf 'FFXU_BACKEND=il2cpp on a remote editor host (%s) is not supported in lane B556; build Mono there or IL2CPP here.\n' "$remote_host" >&2
+                exit 2
+            fi
             if [[ -n $remote_host && $build_mode != full ]]; then
                 # Remote editor host (B556): scripts-only patching compiles against the local generated projects,
                 # which a remote build does not produce here. Force the remote full build below.
@@ -1035,12 +1124,6 @@ main() {
                 *) printf 'FFXU_BACKEND=%s: use mono or il2cpp.\n' "$backend" >&2; exit 2 ;;
             esac
             export FFXU_BACKEND=$backend
-            if [[ -n $remote_host && $backend == il2cpp ]]; then
-                # B556 scope: Mono players on the host (the brief's native plug-in is built here; Rust/IL2CPP
-                # toolchains on the host are a follow-up). Stop here rather than build the wrong thing.
-                printf 'FFXU_BACKEND=il2cpp on a remote editor host (%s) is not supported in lane B556; build Mono there or IL2CPP here.\n' "$remote_host" >&2
-                exit 2
-            fi
             if [[ $backend == il2cpp ]]; then
                 il2cpp_host_toolchain
                 # The editor saves ProjectSettings.asset with the IL2CPP backend while it builds, and
@@ -1112,66 +1195,64 @@ main() {
             # Unity sometimes writes its results and then hangs in shutdown, holding the machine-wide lock (2026-12-04:
             # nine minutes, every lane queued behind it). Once the results file stops growing, give the editor
             # FFXU_UNITY_EXIT_GRACE seconds (default 120) to exit, then end it. Only the editor whose command line names
-            # this run's results file.
-            (
-                grace=${FFXU_UNITY_EXIT_GRACE:-120} size=-1 still=0
-                ours() {
-                    local pid
-                    for pid in $(pgrep -x Unity || true); do
-                        { tr '\0' '\n' 2>/dev/null < "/proc/$pid/cmdline" || true; } | grep -qxF -- "$results" && printf '%s ' "$pid"
-                    done
-                }
-                while sleep 10; do
-                    pids=$(ours)
-                    now=$(stat -c %s -- "$results" 2>/dev/null || echo 0)
-                    if [[ $now -gt 0 && $now == "$size" ]]; then still=$((still + 10)); else still=0; fi
-                    size=$now
-                    if [[ $now -eq 0 ]] || ! grep -q '</test-run>' -- "$results" 2>/dev/null; then
-                        [[ -z $pids && $now -gt 0 ]] && break
-                        continue
-                    fi
-                    [[ -z $pids ]] && break
-                    if [[ $still -ge $grace ]]; then
-                        printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
-                            "$results" "$grace" "$pids" >&2
-                        kill $pids 2>/dev/null || true; sleep 10
+            # this run's results file. A remote run has none: that watchdog looks for this machine's editor, and
+            # a remote editor outlives its caller anyway (remote_under_lock).
+            watchdog=""
+            if [[ -z $remote_host ]]; then
+                (
+                    grace=${FFXU_UNITY_EXIT_GRACE:-120} size=-1 still=0
+                    ours() {
+                        local pid
+                        for pid in $(pgrep -x Unity || true); do
+                            { tr '\0' '\n' 2>/dev/null < "/proc/$pid/cmdline" || true; } | grep -qxF -- "$results" && printf '%s ' "$pid"
+                        done
+                    }
+                    while sleep 10; do
                         pids=$(ours)
-                        [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
-                        break
-                    fi
-                done
-            ) &
-            watchdog=$!
+                        now=$(stat -c %s -- "$results" 2>/dev/null || echo 0)
+                        if [[ $now -gt 0 && $now == "$size" ]]; then still=$((still + 10)); else still=0; fi
+                        size=$now
+                        if [[ $now -eq 0 ]] || ! grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                            [[ -z $pids && $now -gt 0 ]] && break
+                            continue
+                        fi
+                        [[ -z $pids ]] && break
+                        if [[ $still -ge $grace ]]; then
+                            printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
+                                "$results" "$grace" "$pids" >&2
+                            kill $pids 2>/dev/null || true; sleep 10
+                            pids=$(ours)
+                            [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
+                            break
+                        fi
+                    done
+                ) &
+                watchdog=$!
+            fi
             status=0
             if [[ -n $remote_host ]]; then
-                # Remote test (B556): the editor runs on the host under its lock; the results XML (on the host,
-                # under the same basename) is fetched home before judging, exactly as the local log is. The
-                # watchdog above watches the local results file, which stays empty until the fetch, so it never
-                # kills anything here: a hung remote run is ended by the caller's timeout, as a player run is.
+                # Remote test (B556): the editor runs on the host under the host's lock (remote_under_lock); the
+                # results XML, on the host under the same basename, is fetched home before judging, exactly as a
+                # build's editor log is.
                 rdir=$(remote_dir)
-                remote_lock_hold "$remote_host" "$rdir" || exit 1
-                # Quoted like remote_run_method: the host's login shell re-parses the ssh command line.
-                remote_ssh "$remote_host" "bash -s -- $(printf '%q ' "$rdir/project" "$rdir/scratch/$(basename -- "$results")" "$mode" "$filter" "${jobs_args[*]}")" <<'EOF' || status=$?
-set -euo pipefail
-rproj=$1 rresults=$2 mode=$3 filter=$4 jobargs=$5
-export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1
-# --filter is a unity-test option: it must precede `--`, exactly as the local path puts filter_args before it.
-args=(test "$rproj" --mode "$mode")
-[[ -n $filter ]] && args+=(--filter "$filter")
-args+=(--output "$rresults" -- -nographics)
-# shellcheck disable=SC2086 # jobargs is "-job-worker-count N", built by the caller
-nice -n 15 unity "${args[@]}" $jobargs
-EOF
-                remote_lock_release
+                rresults="$rdir/scratch/$(basename -- "$results")"
+                remote_under_lock "$(basename -- "$root"): test $mode" "$remote_test_script" "$rdir/project" \
+                    "$rresults" "$mode" "$filter" "${jobs_args[@]}" || status=$?
                 remote_fetch_results "$remote_host" "$rdir" "$results"
-                [[ -f $results ]] || { printf 'Remote test produced no results at %s:%s\n' "$remote_host" "$results" >&2; exit 1; }
                 remote_cleanup_head
+                # The editor's status says how its run went; its results XML (fetched above) is what gets judged.
+                if (( status == 0 )) && ! grep -q '</test-run>' -- "$results"; then
+                    printf 'Remote test on %s wrote no results XML; the editor output above says why (a compile error, or the host has no editor sign-in).\n' "$remote_host" >&2
+                    exit 1
+                fi
             else
                 editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
                     || status=$?
             fi
-            kill "$watchdog" 2>/dev/null || true
-            wait "$watchdog" 2>/dev/null || true
+            if [[ -n $watchdog ]]; then
+                kill "$watchdog" 2>/dev/null || true
+                wait "$watchdog" 2>/dev/null || true
+            fi
             # A finished run whose editor had to be ended still has its results: judge by the file.
             if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
                 failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
@@ -1202,7 +1283,7 @@ EOF
             [[ $# == 1 ]] || usage
             if [[ -n $remote_host ]]; then
                 printf 'configure-splash edits settings: it has no remote form (close the open editor first, then run it here).\n' >&2
-                exit 1
+                exit 2
             fi
             take_build_lock; take_unity_lock; take_light_lock
             if use_mirror; then
@@ -1215,7 +1296,7 @@ EOF
             [[ $# == 1 ]] || usage
             if [[ -n $remote_host ]]; then
                 printf 'open is a local interactive editor; it has no remote form (FFXU_UNITY_HOST unset opens it here).\n' >&2
-                exit 1
+                exit 2
             fi
             take_build_lock; take_unity_lock; take_light_lock
             if use_mirror; then sync_mirror; fi
