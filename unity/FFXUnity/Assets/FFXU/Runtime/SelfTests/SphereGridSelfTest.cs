@@ -1013,6 +1013,9 @@ namespace FFXU.Runtime
             try
             {
                 keyboard.MakeCurrent();
+                // A button notes its presses only from its first wasPressedThisFrame read: one read, then a frame.
+                _ = keyboard.tKey.wasPressedThisFrame;
+                yield return WaitFrames(2);
                 for (int tap = 0; tap < (free ? 2 : 1); tap++)
                 {
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));

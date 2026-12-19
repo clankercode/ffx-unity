@@ -81,12 +81,16 @@ namespace FFXU.Tests
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 keyboard = InputSystem.AddDevice<Keyboard>("B569StatsKeyKb");
                 keyboard.MakeCurrent();
-                InputSystem.Update(); // an idle frame first, so the new keyboard is armed before a press
+                InputSystem.Update(); // an idle frame first: the new keyboard is current with nothing pressed
+                // A button notes its presses only from its first wasPressedThisFrame read (the grid reads T every
+                // frame it is open), so the test reads it once before it presses.
+                Assert.That(keyboard.tKey.wasPressedThisFrame, Is.False, "T is up before the test presses it");
                 bool Press()
                 {
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
                     InputSystem.Update();
                     Assert.That(Keyboard.current, Is.SameAs(keyboard), "the test's keyboard is the current one");
+                    Assert.That(keyboard.tKey.isPressed, Is.True, "T is down");
                     return keyboard.tKey.wasPressedThisFrame;
                 }
                 void LetGo()
