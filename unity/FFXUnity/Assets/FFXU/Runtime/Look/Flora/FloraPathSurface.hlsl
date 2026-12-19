@@ -6,8 +6,8 @@
 #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
 
 TEXTURE2D(_PathRelief); SAMPLER(sampler_PathRelief);
-// per-material: x normal strength, y parallax UV scale, z crevice AO strength, w specular sheen
-float4 _PathReliefScale;
+// per material (_PathReliefScale, in ClassicSurface.hlsl's UnityPerMaterial for the SRP Batcher, lane B558): x normal
+// strength, y parallax UV scale, z crevice AO strength, w specular sheen
 // global: x path detail master toggle/strength (0 off .. 1 on), yzw unused
 float4 _FloraPathParams;
 

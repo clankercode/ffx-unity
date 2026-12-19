@@ -3538,6 +3538,13 @@ lip (glaze runs down into icicles, the ends break off raggedly); in maca03 a fro
 their colour from the room's own ice and sky. Classic should look as before. Say if either piece looks out of place,
 too bright or too grey.
 
+### 506. B558 lake-gpu-cuts: Lake Macalania looks the same, and draws with fewer state changes
+Build: the first build with B558. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size: the lake
+should look as in check 504 (deep ice with cracks, low wind, snow sparkle). Far cracks may sit very slightly
+differently; nothing else should change. Kilika's moss and the path rooms should look as before, and Classic should
+look as before everywhere. Say if anything on the lake, moss or paths looks different. If you are in a battle on
+lake ice or moss ground, say whether the target outline shows through the ground (not checked live yet).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

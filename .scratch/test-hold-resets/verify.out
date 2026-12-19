@@ -1,0 +1,29 @@
+start 2026-12-19T03:10:01Z
+STEP CHECK OK
+FFXU compile ok
+STEP TEST-FILTERED OK
+testcasecount="80"
+total="80"
+passed="80"
+failed="0"
+inconclusive="0"
+skipped="0"
+results: /data/projects/ffx-unity-wt/test-hold-resets/.scratch/unity-EditMode.fOqTeyAG.xml
+STEP TEST-CLIPOVERRIDES OK
+testcasecount="485"
+total="485"
+passed="484"
+failed="0"
+inconclusive="0"
+skipped="1"
+results: /data/projects/ffx-unity-wt/test-hold-resets/.scratch/unity-EditMode.yzJt9VY8.xml
+STEP TEST-FULL OK
+testcasecount="6841"
+total="6841"
+passed="6791"
+failed="0"
+inconclusive="0"
+skipped="50"
+results: /data/projects/ffx-unity-wt/test-hold-resets/.scratch/unity-EditMode.yZQ1URR5.xml
+end 2026-12-19T03:14:57Z
+ALL STEPS OK

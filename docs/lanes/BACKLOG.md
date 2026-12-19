@@ -12,9 +12,41 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 - (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
+- (d) `EffectAllocTests.EffectBlendBeginAndStartsDoNotAllocateForBattleScaleCaptures`: first seen in release 258
+  (2026-12-19), failed in the full run beside (a), passed alone. Another zero-allocation window that a busy full
+  run can break; fix it with (a), not by retrying (`.scratch/release-258/flakes.txt`).
 
 
 
+
+## test-hold-resets: LANDED 6ff0b3a67 (lane c4c8f7e67)
+B463 seam-2 follow-up, test-only. `RealDataIsolation.ResetRuntime()` now clears `MapLayers` UI overlay holds,
+`MessageView` hidden message-window holds and (review) the `ClipOverrides` registry before and after every test, so a
+test that fails between Hold and Release no longer hides later tests' overlays or windows. Full EditMode 6791/0/50
+(lead and reviewer). glm54 medium review: land with follow-ups, 1 fix (ClipOverrides). Follow-ups: (a) after clearing
+`HiddenWindowHolds`, re-sync live windows (`SyncOwnerHide`) so a live `Ui` never keeps a stale hidden plate
+(unreachable in EditMode today); (b) reset `GameInput.HoldAll` and the four `GameInput` flags fixtures patch by hand
+(`OwnModeKeys`, `OwnModeDrawn`, `HorizontalListNav`, `Turn`), and drop pending pause-key asks; (c) decide one by one
+on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
+and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
+
+## B558 lake-gpu-cuts: LANDED f0596097c (lane 1c6b74c0a)
+Follow-up to B548. Lake GPU cost **not** brought under the ~1 ms guide: +2.13 ms (maca00) / +2.44 ms (maca02) GPU
+at 1861x1024 on x-left; nearly all of it is the deep-ice fracture trace. Cuts (b) skip `LakeCurtain` past depth 700
+and (c) fewer far `LakeWarp` octaves save 0.02-0.05 ms (`--lake-cuts=off` turns them off); (a) a deep-ice local
+keyword saved nothing and was reverted. Warm-ground gate: `FloraLake.MaskShare` runs the shader's cool mask over each
+material's texture x colour x vertex lights and skips the lake copy below 0.2% (`--lake-warm-gate=off`); census 1
+material dropped in maca00, 0 in maca02-04. Shared class: the Lake/Moss/Path/Foliage map shaders now keep ClassicMap's
+stencil (clear bit 128) and `_FloraLakeMat`/`_PathReliefScale` live in UnityPerMaterial; lake SetPass 155 -> 107
+(maca00), 208 -> 89 (maca02). Cost lines show `draws N, setpass N`. Variant counts unchanged (per-stage keywords gave
+nothing and 5x Vulkan blobs; reverted). Pictures 97.3-98.3% of the frame within 1/255; Classic unchanged; full
+EditMode 6790/0/50; sweep 3/3. Opus high lane; glm54 medium review: land with follow-ups, 3 test/doc fixes, no
+behaviour bug. Owner check 506. Follow-ups: (a) **lake-ice-bake**: bake the warp/crack field per room (the only cut
+that reaches ~1 ms), or accept the cost; (b) FFX keyword census for a safe shared variant trim; (c) nine other flora
+shaders still keep per-material floats outside UnityPerMaterial; (d) the four flora map shaders lack ClassicMap's
+TargetMask/TargetId passes (`BattleTargetOutline.cs:54`), so a battle target behind lake or moss ground may show its
+outline through it (not checked live); (e) nits: dead `seen` in `MaskShare`, `setPass.Count` unchecked, one 8-item
+list per outdoor-room material.
 
 ## B550 macalania-hero-meshes: LANDED b26d0daf3 (lane d47fc08e9/84be5c107)
 Two hero meshes of our own from Blender 5 generators (`tools/blender/macalania/`, seeded, no game data), shipped as
