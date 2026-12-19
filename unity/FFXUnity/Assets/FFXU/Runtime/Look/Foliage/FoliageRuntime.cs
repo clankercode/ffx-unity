@@ -1168,9 +1168,8 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (hasUv)
                         {
                             // the texture's scale on the room's own surface: world size over texture size (both doubled areas)
-                            Vector2 ua = uvs[tris[t]], ub = uvs[tris[t + 1]], uc = uvs[tris[t + 2]];
-                            float uvArea = Mathf.Abs((ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y));
-                            if (uvArea > 1e-8f) (texelMetres[mi] ??= new List<float>()).Add(Mathf.Sqrt(len / uvArea) * m);
+                            float tm = FloraHeroes.TexelMetresOf(len, uvs[tris[t]], uvs[tris[t + 1]], uvs[tris[t + 2]], m);
+                            if (tm > 0f) (texelMetres[mi] ??= new List<float>()).Add(tm);
                         }
                         var centre = (a + b + c) * (1f / 3f);
                         var f = floor.SampleField(centre.x, centre.z);
@@ -1187,6 +1186,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (floor.FloorColours[t].r == 0) walkArea += Vector3.Cross(fv[t + 1] - fv[t], fv[t + 2] - fv[t]).magnitude * .5f * m2;
 
             var pieces = islands.Measure(matCount, m);
+            // lane B561: each material's texture scale on the room's surfaces, once, for the palette and the hero pieces
+            var texelMedian = new float[matCount];
+            for (int mi = 0; mi < matCount; mi++) texelMedian[mi] = Median(texelMetres[mi]);
             var kinds = new SceneKind[matCount];
             var sources = new List<FloraMacalania.PaletteSource>();
             var census = new Dictionary<SceneKind, int>();
@@ -1240,7 +1242,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         Glow = windows != null ? new Color(Mathf.Clamp01(glow.r * mc.x), Mathf.Clamp01(glow.g * mc.y), Mathf.Clamp01(glow.b * mc.z)) : default,
                         Worn = windows != null ? new Color(Mathf.Clamp01(worn.r * mc.x), Mathf.Clamp01(worn.g * mc.y), Mathf.Clamp01(worn.b * mc.z)) : default,
                         Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
-                        TexelMetres = Median(texelMetres[mi]),
+                        TexelMetres = texelMedian[mi],
                     });
                 }
             }
@@ -1406,6 +1408,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         MaterialIndex = mi,
                         Mean = new Color(Mathf.Clamp01(x.MeanR * mc.x), Mathf.Clamp01(x.MeanG * mc.y), Mathf.Clamp01(x.MeanB * mc.z)),
                         Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
+                        TexelMetres = texelMedian[mi], // lane B561: the pieces' painted strokes at the room's size
                     });
                 }
                 var skins = FloraHeroes.ChooseSkins(skinSources);
