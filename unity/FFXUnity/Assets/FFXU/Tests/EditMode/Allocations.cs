@@ -5,8 +5,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using NUnit.Framework;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Profiling;
 
@@ -32,6 +34,18 @@ namespace FFXU.Tests
     /// <c>AllocationsTests</c> (56112 B) and boss-bar plate (117120 B) failures. So a measurement holds the editor's
     /// collector off (<see cref="Collector"/>) and a window in which a collection ran anyway is no measurement:
     /// held off, thousands of measurements beside such a thread under load read none (lane B543's after-run).
+    /// </para>
+    /// <para>
+    /// That was not enough (lane B562). The byte count is still Boehm's process-wide total, and the gate is
+    /// <c>Recorder.Get("GC.Alloc")</c>, one shared recorder. Under a full EditMode run its thread filter reports
+    /// another thread's allocation as this thread's (two such counts in a row, or one the stray rule does not
+    /// take back). The judge then answers the process-wide delta: release 244 and 258, and batch 228, read
+    /// 56-133 KB for a window that allocated nothing. <c>GC.GetAllocatedBytesForCurrentThread</c> cannot replace
+    /// the total: Unity's Mono leaves it at 0 (lane B133), so a planted allocation would pass. A measurement
+    /// therefore also opens a private <see cref="ProfilerRecorder"/> for <c>GC.Alloc</c> on this thread only
+    /// (<see cref="ThreadAlloc"/>). A window that recorder did not see is another thread's, whatever the shared
+    /// recorder and the process-wide total say. A planted allocation still moves the private recorder, so it
+    /// still fails.
     /// </para>
     /// </summary>
     public static class Allocations
@@ -91,11 +105,77 @@ namespace FFXU.Tests
         /// after 72 MB of garbage in the frame, beside a thread allocating non-stop). A negative answer (the counter
         /// cannot be read) is passed on as it is.
         /// </para>
+        /// <para>
+        /// The gate covers the whole lambda, and the byte window only what follows its first read of the counter. So the
+        /// lambda's first statement reads the counter: what it makes before that is this thread's allocation in the gate's
+        /// eyes, and another thread's bytes inside the window are then answered as its own (lane B562 review:
+        /// <c>EffectAllocTests</c> made its object first and failed 40 of 40 times beside four allocating threads). What a
+        /// window needs before it opens goes in <see cref="LeastBytes(Action, Func{long}, int)"/>'s first argument.
+        /// </para>
         /// </summary>
-        public static long LeastBytes(Func<long> measureOnce, int attempts = 3)
+        public static long LeastBytes(Func<long> measureOnce, int attempts = 3) =>
+            LeastBytes(() => { }, measureOnce, attempts);
+
+        /// <summary>
+        /// As <see cref="LeastBytes(Func{long}, int)"/>, with <paramref name="setup"/> run before each window and outside
+        /// the gate (lane B562 review). A fresh object, two updates, whatever the measured code needs first: it belongs
+        /// here, never inside <paramref name="measureOnce"/> before the counter is read.
+        /// </summary>
+        public static long LeastBytes(Action setup, Func<long> measureOnce, int attempts = 3)
         {
-            using (Collector.Held()) return Judge(() => OneWindow(measureOnce), attempts);
+            using (ThreadAlloc.Open())
+            using (Collector.Held())
+                return Judge(() => { setup(); return OneWindow(measureOnce, ThreadAlloc.Active); }, attempts);
         }
+
+        /// <summary>One window read as <see cref="LeastBytes"/> reads it, without the rule: the proof tests compare the
+        /// gates.</summary>
+        internal static Window Gate(Func<long> measureOnce, bool threadCounter) => OneWindow(measureOnce, threadCounter);
+
+        /// <summary>
+        /// For the proof under load (lane B562 review): <paramref name="windows"/> empty windows read by each gate in
+        /// turn, the collector held and the private recorder open, as a measurement holds both (<see cref="Gate"/> alone
+        /// does not open it, and with no private recorder a window falls back to the shared one). Answers how many
+        /// windows each gate counted another thread's allocation in.
+        /// </summary>
+        internal static (int Shared, int Private) GatesUnderLoad(AllocLoad load, int windows)
+        {
+            long target = 0;
+            Func<long> empty = () =>
+            {
+                long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
+                while (load.Made < target && Stopwatch.GetTimestamp() < deadline) { }
+                return 0;
+            };
+            int shared = 0, privateGate = 0;
+            using (ThreadAlloc.Open())
+            using (Collector.Held())
+            {
+                for (int i = 0; i < windows; i++)
+                {
+                    target = load.Made + 40;
+                    if (Gate(empty, false).Mine > 0) shared++;
+                    target = load.Made + 40;
+                    if (Gate(empty, true).Mine > 0) privateGate++;
+                }
+            }
+            return (shared, privateGate);
+        }
+
+        /// <summary>
+        /// The measurement before lane B562: the process-wide counter, gated only by the shared recorder.
+        /// Proof tests compare it with <see cref="LeastBytes"/> under the same load. Not for new windows.
+        /// </summary>
+        internal static long LeastBytesShared(Func<long> measureOnce, int attempts = 3)
+        {
+            using (Collector.Held()) return Judge(() => OneWindow(measureOnce, false), attempts);
+        }
+
+        /// <summary>Whether a measurement can ignore other threads (the private recorder started and saw a planted allocation).</summary>
+        internal static bool ThreadCounterOn => ThreadAlloc.Installed;
+
+        /// <summary>Which construction the private recorder used (for the proof log).</summary>
+        internal static string ThreadCounterHow => ThreadAlloc.How;
 
         /// <summary>One window's read: the counter's bytes, the sampler's blocks on this thread, and whether a collection ran while it was open.</summary>
         internal readonly struct Window
@@ -112,21 +192,46 @@ namespace FFXU.Tests
         /// <c>AllocCounter.Since</c>), and how many blocks the per-thread sampler counted on this thread meanwhile.
         /// The sampler's count is readable only once the recorder is disabled (measured in the B367 review).
         /// </summary>
-        private static Window OneWindow(Func<long> measureOnce)
+        private static Window OneWindow(Func<long> measureOnce, bool threadCounter)
         {
+            // A fresh private buffer per window: a later window must not inherit an earlier one's samples,
+            // and a full buffer must not look like "nothing new" (Count stops growing once it wraps).
+            if (threadCounter) ThreadAlloc.Restart();
+            bool threadOn = threadCounter && ThreadAlloc.Active;
             ulong before = Collector.Count;
             var recorder = Recorder.Get("GC.Alloc");
             recorder.enabled = false;
             recorder.FilterToCurrentThread();
             recorder.enabled = true;
+            // Shared-recorder setup can itself allocate. Those samples are not the body's: the private
+            // count starts after it, and is read again before the shared recorder is torn down.
+            int threadBefore = threadOn ? ThreadAlloc.Count : 0;
             long bytes;
             int mine;
+            int threadAfter = threadBefore;
             try { bytes = measureOnce(); }
             finally
             {
+                if (threadOn) threadAfter = ThreadAlloc.Count;
                 recorder.enabled = false;
                 mine = recorder.sampleBlockCount;
                 recorder.CollectFromAllThreads();
+            }
+            if (threadOn)
+            {
+                int seen = threadAfter - threadBefore - ThreadAlloc.ReadBias;
+                if (ThreadAlloc.Wrapped)
+                    mine = Math.Max(mine, 1); // more samples than the buffer holds: this thread did allocate
+                else if (seen <= 0)
+                {
+                    // Nothing of this thread's. Leave the process-wide bytes: Judge already ignores a window
+                    // with bytes and mine 0, and a single stray sample is dropped when the next window is
+                    // another thread's. Zeroing the bytes would make that next window look clean, and Judge
+                    // would keep the stray (a 1376 B finalizer burst in the full suite).
+                    mine = 0;
+                }
+                else
+                    mine = seen;
             }
             return new Window(bytes, mine, Collector.Usable && Collector.Count != before);
         }
@@ -278,6 +383,228 @@ namespace FFXU.Tests
             body();
             Assert.That(Least(body), Is.EqualTo(0), what + ": allocations on this thread, each time it runs");
         }
+
+        /// <summary>
+        /// A private <c>GC.Alloc</c> recorder for the thread that opened it (lane B562). Unlike
+        /// <c>Recorder.Get</c>, which is one recorder for the whole editor, this one collects only on the
+        /// thread that started it, so another thread's allocation cannot land in its count.
+        /// </summary>
+        private static class ThreadAlloc
+        {
+            const int Capacity = 256;
+            // Not SumAllSamplesInFrame: an EditMode window does not end a frame, so that sum would stay 0.
+            const ProfilerRecorderOptions Options =
+                ProfilerRecorderOptions.CollectOnlyOnCurrentThread
+                | ProfilerRecorderOptions.WrapAroundWhenCapacityReached
+                | ProfilerRecorderOptions.StartImmediately;
+
+            const int KindName = 1;
+            const int KindMemory = 2;
+            const int KindMarker = 3;
+
+            [ThreadStatic] static ProfilerRecorder _recorder;
+            [ThreadStatic] static int _depth;
+            [ThreadStatic] static int _bias;
+            [ThreadStatic] static bool _installed;
+            static bool _works; // survives the session: a later test can see that the recorder started
+            static int _kind; // which construction saw a planted allocation; -1 none of them did
+
+            internal static bool Installed => _installed || _works;
+
+            internal static string How
+            {
+                get
+                {
+                    switch (_kind)
+                    {
+                        case KindName: return "GC.Alloc by name";
+                        case KindMemory: return "Memory/GC.Alloc";
+                        case KindMarker: return "ProfilerMarker GC.Alloc";
+                        case -1: return "none (shared recorder only)";
+                        default: return "not opened";
+                    }
+                }
+            }
+
+            internal static bool Active => _depth > 0 && _recorder.Valid;
+
+            internal static int Count => _recorder.Valid ? _recorder.Count : 0;
+
+            internal static bool Wrapped => _recorder.Valid && _recorder.WrappedAround;
+
+            /// <summary>Samples one read of <see cref="Count"/> itself adds, subtracted from a window.</summary>
+            internal static int ReadBias => _bias;
+
+            internal readonly struct Hold : IDisposable
+            {
+                public void Dispose()
+                {
+                    if (--_depth > 0) return;
+                    if (_recorder.Valid) _recorder.Dispose();
+                    _recorder = default;
+                    _installed = false;
+                }
+            }
+
+            internal static Hold Open()
+            {
+                if (_depth++ == 0)
+                {
+                    _recorder = OpenRecorder();
+                    _installed = _recorder.Valid;
+                    if (_installed) { _works = true; _bias = 0; } // Restart calibrates before the first window
+                }
+                return new Hold();
+            }
+
+            /// <summary>
+            /// A recorder that sees a planted allocation on this thread. The string constructor finds a
+            /// counter or a marker by name; <c>GC.Alloc</c> is the marker <c>Recorder.Get</c> uses, and a
+            /// name lookup may not find a marker. <c>new ProfilerMarker("GC.Alloc")</c> returns the existing
+            /// marker when that name is already registered. A recorder that stays at 0 for a planted byte
+            /// is not used: answering 0 from it would hide a real allocation.
+            /// </summary>
+            static ProfilerRecorder OpenRecorder()
+            {
+                // A miss is this call only. Latching "none" for the session would put every later
+                // window back on the shared recorder, which is the flake the full suite still hit.
+                if (_kind > 0)
+                {
+                    if (TryKind(_kind, out ProfilerRecorder known)) return known;
+                    _kind = 0; // that construction stopped seeing allocations; try the others again
+                }
+                for (int kind = KindName; kind <= KindMarker; kind++)
+                {
+                    if (TryKind(kind, out ProfilerRecorder rec))
+                    {
+                        _kind = kind;
+                        return rec;
+                    }
+                }
+                _kind = -1; // none saw the plant: this call is on the shared recorder alone
+                return default;
+            }
+
+            /// <summary>
+            /// One construction, or nothing. A constructor the editor rejects is the same as a recorder
+            /// that stays at 0: not a measurement, so the next construction is tried. Answering 0 from a
+            /// throw would hide a real allocation.
+            /// </summary>
+            static bool TryKind(int kind, out ProfilerRecorder rec)
+            {
+                rec = default;
+                try
+                {
+                    rec = Make(kind);
+                    if (SeesPlanted(ref rec)) return true;
+                }
+                catch (Exception)
+                {
+                    // rejected construction: fall through and dispose whatever came back
+                }
+                if (rec.Valid) rec.Dispose();
+                rec = default;
+                return false;
+            }
+
+            static ProfilerRecorder Make(int kind)
+            {
+                if (kind == KindMemory)
+                    return new ProfilerRecorder(ProfilerCategory.Memory, "GC.Alloc", Capacity, Options);
+                if (kind == KindMarker)
+                    return new ProfilerRecorder(new ProfilerMarker("GC.Alloc"), Capacity, Options);
+                return new ProfilerRecorder("GC.Alloc", Capacity, Options);
+            }
+
+            /// <summary>
+            /// True when one allocation on this thread moves the recorder by more than a count-read does.
+            /// The recorder is left stopped and empty: the first window must not inherit the probe's sample.
+            /// </summary>
+            static bool SeesPlanted(ref ProfilerRecorder rec)
+            {
+                if (!rec.Valid) return false;
+                rec.Reset();
+                rec.Start();
+                int a = rec.Count;
+                int b = rec.Count;
+                int bias = b - a;
+                if (bias < 0) bias = 0;
+                int before = rec.Count;
+                byte[] sink = new byte[24];
+                int after = rec.Count;
+                GC.KeepAlive(sink);
+                bool saw = after - before > bias;
+                rec.Reset(); // stop and drop the probe's sample
+                return saw;
+            }
+
+            /// <summary>Drops samples from the window before this one, and starts collecting again.</summary>
+            internal static void Restart()
+            {
+                if (!_recorder.Valid) return;
+                _recorder.Reset();
+                _recorder.Start();
+                _bias = Calibrate();
+            }
+
+            /// <summary>How many samples reading the count adds. Two reads, nothing else between them.</summary>
+            static int Calibrate()
+            {
+                int a = _recorder.Count;
+                int b = _recorder.Count;
+                int bias = b - a;
+                return bias < 0 ? 0 : bias;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Threads that allocate for as long as the caller holds this, for a zero-allocation window's proof
+    /// under load (lane B562). Managed allocations only: no Unity API, so a background thread may run it.
+    /// </summary>
+    public sealed class AllocLoad : IDisposable
+    {
+        readonly Thread[] _threads;
+        readonly bool[] _stop;
+        long _made;
+
+        AllocLoad(int threads)
+        {
+            _stop = new bool[threads];
+            _threads = new Thread[threads];
+            for (int i = 0; i < threads; i++)
+            {
+                int id = i;
+                _threads[i] = new Thread(() => Run(id)) { IsBackground = true, Name = "alloc-load" };
+                _threads[i].Start();
+            }
+        }
+
+        /// <summary>Starts <paramref name="threads"/> background allocators. Dispose joins them.</summary>
+        public static AllocLoad Start(int threads)
+        {
+            if (threads < 1) threads = 1;
+            return new AllocLoad(threads);
+        }
+
+        public long Made => Interlocked.Read(ref _made);
+
+        void Run(int id)
+        {
+            object sink = null;
+            while (!Volatile.Read(ref _stop[id]))
+            {
+                sink = new byte[64];
+                Interlocked.Increment(ref _made);
+            }
+            GC.KeepAlive(sink);
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < _stop.Length; i++) Volatile.Write(ref _stop[i], true);
+            for (int i = 0; i < _threads.Length; i++) _threads[i].Join();
+        }
     }
 
     public sealed class AllocationsTests
@@ -343,6 +670,73 @@ namespace FFXU.Tests
                 Assert.That(bytes, Is.GreaterThan(0), "one byte a call is this thread's allocation, however the windows are asked");
             }
             finally { Volatile.Write(ref stop, true); thread.Join(); GC.KeepAlive(other); }
+        }
+
+        [Test]
+        public void LeastBytesStaysZeroWhileOtherThreadsAllocate()
+        {
+            // Lane B562. The process-wide counter moves (that is what release 244 and 258 answered). The
+            // shared-recorder measurement (LeastBytes before this lane) is run beside it and its hits are
+            // logged: under a full suite that gate accepted the process-wide delta; here it may or may not,
+            // and the new measurement must not. A planted byte in the same load must still be seen.
+            using (AllocLoad load = AllocLoad.Start(4))
+            {
+                long rawSum = 0;
+                int sharedHits = 0, answered = 0;
+                const int windows = 80;
+                for (int i = 0; i < windows; i++)
+                {
+                    long raw = 0;
+                    long neu = Allocations.LeastBytes(() =>
+                    {
+                        long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        long target = load.Made + 200;
+                        long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
+                        while (load.Made < target && Stopwatch.GetTimestamp() < deadline) Thread.Yield();
+                        raw = FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                        return raw;
+                    });
+                    long old = Allocations.LeastBytesShared(() =>
+                    {
+                        long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        long target = load.Made + 200;
+                        long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
+                        while (load.Made < target && Stopwatch.GetTimestamp() < deadline) Thread.Yield();
+                        return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                    });
+                    rawSum += raw;
+                    if (neu != 0) answered++;
+                    if (old != 0) sharedHits++;
+                }
+                TestContext.WriteLine("alloc-load: process-wide " + rawSum + " B over " + windows
+                    + " windows; shared-recorder hits " + sharedHits + "; private-recorder hits " + answered
+                    + "; made " + load.Made + "; recorder " + Allocations.ThreadCounterHow);
+                Assert.That(Allocations.ThreadCounterOn, Is.True, "the private GC.Alloc recorder started");
+                Assert.That(rawSum, Is.GreaterThan(0), "the process-wide counter still reads the other threads");
+                Assert.That(answered, Is.EqualTo(0), windows + " windows beside four allocating threads");
+
+                // Review: the gates themselves, over empty windows, the collector held and the private recorder open, as
+                // a measurement holds both (Gate alone does not open it: with no private recorder a window is the shared
+                // recorder's). The shared recorder's thread filter lets another thread's allocation through as this
+                // thread's in about 3 of 1,000 such windows; the private recorder must let none through. A window with
+                // bytes and a count of this thread's is answered as this thread's allocation, so one that comes twice
+                // in a row, or one the stray rule keeps, fails a test that allocated nothing.
+                var gates = Allocations.GatesUnderLoad(load, 20000);
+                TestContext.WriteLine("alloc-load gates: another thread's allocation counted as this thread's in " + gates.Shared
+                    + " of 20000 empty windows by the shared recorder, in " + gates.Private + " by the private one");
+                Assert.That(gates.Private, Is.EqualTo(0), "20000 empty windows beside four allocating threads: the private recorder"
+                    + " counts nothing of another thread's");
+
+                byte[] sink = null;
+                long planted = Allocations.LeastBytes(() =>
+                {
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    sink = new byte[1];
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                });
+                GC.KeepAlive(sink);
+                Assert.That(planted, Is.GreaterThan(0), "one byte a call is still this thread's, beside the same load");
+            }
         }
 
         [Test]
@@ -497,6 +891,64 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WhatAWindowNeedsBeforeItOpensIsNotTheBodysOwn()
+        {
+            // Review (lane B562). EffectAllocTests made its object inside the measured lambda, before reading the counter.
+            // The gate covers the whole lambda, so that was this thread's allocation in every window, and beside four
+            // allocating threads the judge answered their bytes. In LeastBytes(setup, measure) the setup is outside the
+            // gate; a byte allocated inside the window is still seen.
+            using (AllocLoad load = AllocLoad.Start(4))
+            {
+                object sink = null;
+                long target = 0, spins = 0;
+                Action prepare = () => { sink = new object(); target = load.Made + 200; };
+                // The rule reads `new` and member calls before the counter, so this proof (a bare local call) is not
+                // flagged: it is the shape that failed, kept to show why the setup argument exists.
+                long inside = Allocations.LeastBytes(() =>
+                {
+                    prepare(); // this thread's work, before the window opens
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    while (load.Made < target && ++spins < 400000000) { }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                });
+                long outside = Allocations.LeastBytes(prepare, () =>
+                {
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    while (load.Made < target && ++spins < 400000000) { }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                });
+                long planted = Allocations.LeastBytes(prepare, () =>
+                {
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    sink = new byte[1];
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                });
+                GC.KeepAlive(sink);
+                TestContext.WriteLine("alloc-load setup: made inside the lambda, before the window opens, " + inside
+                    + " B answered; in the setup argument, " + outside + " B; a byte inside the window, " + planted + " B");
+                Assert.That(inside, Is.GreaterThan(0), "work before the window opens, inside the lambda, is this thread's in the gate's eyes");
+                Assert.That(outside, Is.EqualTo(0), "the same work in the setup argument is not the window's");
+                Assert.That(planted, Is.GreaterThan(0), "a byte inside the window is still this thread's");
+            }
+        }
+
+        [Test]
+        public void ABurstLargerThanTheRecordersBufferIsStillThisThreads()
+        {
+            // Review (lane B562): the private recorder holds 256 samples, and its count turns over past that (300
+            // allocations read as 44). A window with more than the buffer holds must not read as nothing of this thread's.
+            var sink = new byte[1000][];
+            long bytes = Allocations.LeastBytes(() =>
+            {
+                long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (int i = 0; i < sink.Length; i++) sink[i] = new byte[8];
+                return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            });
+            GC.KeepAlive(sink);
+            Assert.That(bytes, Is.GreaterThan(0), "1000 allocations in a window are this thread's, past the recorder's 256 samples");
+        }
+
+        [Test]
         public void AnAllocationInTwoWindowsOfThreeIsNotAnsweredByTheCleanOne()
         {
             byte[] sink = null;
@@ -572,6 +1024,15 @@ namespace FFXU.Tests
     /// Lane B367 review: a window of an EditMode test that must allocate nothing reads the counter through
     /// <see cref="Allocations.LeastBytes"/>. Read raw, the window is the whole editor's: a finalizer burst (1.3 KB or
     /// more, each time a collection ends) fails it now and then. Every raw read that is allowed is listed here, with why.
+    /// <para>
+    /// Lane B562 review adds two rules. A window's lambda opens its byte window first: whatever it does before it reads
+    /// the counter is this thread's allocation in the gate's eyes, and another thread's bytes inside the window are then
+    /// answered as its own; the work a window needs first goes in <c>LeastBytes(setup, measure)</c>. And
+    /// <c>LeastBytesShared</c>, the shared-recorder gate those bytes came through, stays a comparison in Allocations.cs.
+    /// And nothing in a window asserts: an assert that passes allocates (432 B for <c>Assert.That</c>), which is this
+    /// thread's in the gate's eyes, so another thread's bytes in the window are answered as its own. Checks are made
+    /// after the window.
+    /// </para>
     /// </summary>
     public sealed class AllocationWindowsRuleTests
     {
@@ -595,13 +1056,24 @@ namespace FFXU.Tests
         {
             string root = Path.Combine(Application.dataPath, "FFXU", "Tests", "EditMode");
             string needle = "AllocCounter." + "TotalBytes()";
+            // what a lambda must not do before it reads the counter: make an object, or call a member
+            var workFirst = new Regex(@"\bnew\b|[\w\]\)]\s*\.\s*\w+\s*\(");
             var raw = new SortedDictionary<string, List<int>>();
+            var late = new SortedDictionary<string, List<int>>();
+            var asserting = new SortedDictionary<string, List<int>>();
+            // an assert that passes allocates: 432 B for Assert.That. Assert.Fail only ever throws, which fails the test itself.
+            var assertInside = new Regex(@"\bAssert\s*\.\s*(?!Fail\b)\w+");
+            var shared = new List<string>();
             int files = 0, windows = 0, reads = 0;
             foreach (string file in Directory.GetFiles(root, "*.cs"))
             {
                 files++;
                 string code = Strip(File.ReadAllText(file));
-                // blocks on the way to the current position, innermost last; true for a LeastBytes window's lambda
+                string name = Path.GetFileName(file);
+                HashSet<int> opens = WindowOpens(code);
+                windows += opens.Count;
+                if (code.Contains("LeastBytesShared(") && name != "Allocations.cs") shared.Add(name);
+                // blocks on the way to the current position, innermost last; true for a window's lambda.
                 var blocks = new List<bool>();
                 int inside = 0;
                 for (int i = 0; i < code.Length; i++)
@@ -609,16 +1081,9 @@ namespace FFXU.Tests
                     char c = code[i];
                     if (c == '{')
                     {
-                        int j = i - 1;
-                        while (j >= 0 && char.IsWhiteSpace(code[j])) j--;
-                        bool window = j >= 1 && code[j] == '>' && code[j - 1] == '=';
-                        if (window)
-                        {
-                            int at = code.LastIndexOf("LeastBytes(", j);
-                            window = at >= 0 && j - at < 200 && code.IndexOf(';', at, j - at) < 0;
-                        }
+                        bool window = opens.Contains(i);
                         blocks.Add(window);
-                        if (window) { inside++; windows++; }
+                        if (window) inside++;
                     }
                     else if (c == '}' && blocks.Count > 0)
                     {
@@ -628,11 +1093,35 @@ namespace FFXU.Tests
                     else if (c == 'A' && inside == 0 && string.CompareOrdinal(code, i, needle, 0, needle.Length) == 0)
                     {
                         reads++;
-                        string name = Path.GetFileName(file);
-                        if (!raw.TryGetValue(name, out List<int> lines)) raw[name] = lines = new List<int>();
+                        string rawName = name;
+                        if (!raw.TryGetValue(rawName, out List<int> lines)) raw[rawName] = lines = new List<int>();
                         int line = 1;
                         for (int k = 0; k < i; k++) if (code[k] == '\n') line++;
                         lines.Add(line);
+                    }
+                }
+                foreach (int open in opens)
+                {
+                    int read = code.IndexOf(needle, open + 1, StringComparison.Ordinal);
+                    int close = CloseOf(code, open);
+                    // a lambda that does not read the counter itself is left alone: there is no byte window to open first
+                    if (read < 0 || close < 0 || read > close) continue;
+                    string head = code.Substring(open + 1, read - open - 1);
+                    Match work = workFirst.Match(head);
+                    if (work.Success)
+                    {
+                        if (!late.TryGetValue(name, out List<int> lateLines)) late[name] = lateLines = new List<int>();
+                        int at = open + 1 + work.Index, line = 1;
+                        for (int k = 0; k < at; k++) if (code[k] == '\n') line++;
+                        lateLines.Add(line);
+                    }
+                    Match assert = assertInside.Match(code, open + 1, close - open - 1);
+                    if (assert.Success)
+                    {
+                        if (!asserting.TryGetValue(name, out List<int> assertLines)) asserting[name] = assertLines = new List<int>();
+                        int at = assert.Index, line = 1;
+                        for (int k = 0; k < at; k++) if (code[k] == '\n') line++;
+                        assertLines.Add(line);
                     }
                 }
             }
@@ -651,9 +1140,78 @@ namespace FFXU.Tests
                 if (!raw.TryGetValue(pair.Key, out var lines) || lines.Count != pair.Value.reads)
                     problems.Add(pair.Key + ": the allow-list says " + pair.Value.reads + " raw read(s), found "
                         + (lines == null ? 0 : lines.Count) + "; update it");
+            foreach (var pair in late)
+                problems.Add(pair.Key + " does work before a LeastBytes window reads the counter at line"
+                    + (pair.Value.Count == 1 ? " " : "s ") + string.Join(", ", pair.Value)
+                    + ": that is this thread's allocation in the gate's eyes, and another thread's bytes in the window are"
+                    + " then answered as its own. The lambda's first statement reads the counter; what it needs first goes in"
+                    + " LeastBytes(setup, measure)'s first argument");
+            foreach (var pair in asserting)
+                problems.Add(pair.Key + " asserts inside a LeastBytes window at line" + (pair.Value.Count == 1 ? " " : "s ")
+                    + string.Join(", ", pair.Value) + ": an assert that passes allocates (432 B), which is this thread's in the gate's"
+                    + " eyes, and another thread's bytes in the window are then answered as its own. Check after the window;"
+                    + " Assert.Fail is the one allowed, it only throws");
+            foreach (string name in shared)
+                problems.Add(name + " uses LeastBytesShared, the shared-recorder gate another thread's allocation came"
+                    + " through as this thread's (release 244 and 258): it is a comparison in Allocations.cs, windows go"
+                    + " through LeastBytes");
             Assert.That(problems, Is.Empty,
-                "a window that must allocate nothing goes through Allocations.LeastBytes: read raw, it is the whole editor's\n"
+                "a window that must allocate nothing goes through Allocations.LeastBytes, opens its byte window first and asserts"
+                + " nothing inside it\n"
                 + string.Join("\n", problems));
+        }
+
+        /// <summary>
+        /// The braces that open a window's lambda: the last lambda at the top level of a <c>LeastBytes(</c> or
+        /// <c>LeastBytesShared(</c> call's parentheses. With <c>LeastBytes(setup, measure)</c> the first lambda is the
+        /// setup and runs outside the gate, so it is not a window.
+        /// </summary>
+        private static HashSet<int> WindowOpens(string code)
+        {
+            var opens = new HashSet<int>();
+            foreach (string token in new[] { "LeastBytes(", "LeastBytesShared(" })
+            {
+                int at = 0;
+                while ((at = code.IndexOf(token, at, StringComparison.Ordinal)) >= 0)
+                {
+                    at += token.Length;
+                    int i = at, depth = 1, commas = 0, last = -1;
+                    while (i < code.Length && depth > 0)
+                    {
+                        char c = code[i];
+                        if (c == '(' || c == '[') depth++;
+                        else if (c == ')' || c == ']') depth--;
+                        else if (c == ',' && depth == 1) commas++;
+                        else if (c == '=' && depth == 1 && i + 1 < code.Length && code[i + 1] == '>')
+                        {
+                            int brace = i + 2;
+                            while (brace < code.Length && char.IsWhiteSpace(code[brace])) brace++;
+                            if (brace < code.Length && code[brace] == '{')
+                            {
+                                last = brace;
+                                int close = CloseOf(code, brace);
+                                if (close < 0) break;
+                                i = close; // the loop's step moves past the lambda, so lambdas nested in it are not this call's
+                            }
+                        }
+                        i++;
+                    }
+                    if (last >= 0) opens.Add(last);
+                }
+            }
+            return opens;
+        }
+
+        /// <summary>The brace that closes the block the brace at <paramref name="open"/> opens; -1 when the text is cut.</summary>
+        private static int CloseOf(string code, int open)
+        {
+            int depth = 0;
+            for (int i = open; i < code.Length; i++)
+            {
+                if (code[i] == '{') depth++;
+                else if (code[i] == '}' && --depth == 0) return i;
+            }
+            return -1;
         }
 
         /// <summary>Comments and the contents of strings and characters blanked; line breaks kept.</summary>

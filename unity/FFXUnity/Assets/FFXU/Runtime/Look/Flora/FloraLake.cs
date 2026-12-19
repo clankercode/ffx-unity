@@ -207,13 +207,20 @@ namespace FFXU.Runtime.Looks.Flora
             return t * t * (3f - 2f * t);
         }
 
+        /// <summary>
+        /// Lane B559 (lake-polish): the shipped strengths, the owner's "New, subtle" pick on the B548 gallery (deep ice,
+        /// wind, snow). <c>--flora-lake=new</c> (or <c>1,1,1</c>) draws B548's full-strength look for A/B.
+        /// </summary>
+        public static readonly Vector3 DefaultStrengths = new Vector3(.6f, .55f, .65f);
+
         /// <summary>The lake's strengths for a value of <c>--flora-lake=</c> (deep ice, wind, snow; each 0..2).</summary>
         public static Vector3 ParseStrengths(string? value)
         {
             var v = (value ?? "").Trim().ToLowerInvariant();
             switch (v)
             {
-                case "subtle": return new Vector3(.6f, .55f, .65f);
+                case "subtle": return DefaultStrengths;
+                case "new": return Vector3.one;
                 case "strong": return new Vector3(1.45f, 1.6f, 1.35f);
                 case "ice": return new Vector3(1f, 0f, 0f);
                 case "wind": return new Vector3(0f, 1f, 0f);
@@ -226,13 +233,23 @@ namespace FFXU.Runtime.Looks.Flora
                 && float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float c)
                 && float.IsFinite(a) && float.IsFinite(b) && float.IsFinite(c))
                 return new Vector3(Mathf.Clamp(a, 0f, 2f), Mathf.Clamp(b, 0f, 2f), Mathf.Clamp(c, 0f, 2f));
-            return Vector3.one;
+            return DefaultStrengths;
+        }
+
+        /// <summary>
+        /// Whether a value of <c>--flora-lake=</c> leaves the game's own surfaces (<c>off</c>, or <c>classic</c> for the
+        /// Classic/B548/B559 A/B pictures; any case).
+        /// </summary>
+        public static bool IsOff(string? value)
+        {
+            var v = (value ?? "").Trim();
+            return string.Equals(v, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(v, "classic", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>Whether a value of <c>--flora-lake=</c> asks for the mask view (red ice, green snow, blue deep cracks).</summary>
         public static bool IsMaskView(string? value) => string.Equals((value ?? "").Trim(), "masks", StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>The strengths this run draws (<c>--flora-lake=subtle|strong|ice|wind|snow|a,b,c</c>; default 1, 1, 1).</summary>
+        /// <summary>The strengths this run draws (<c>--flora-lake=subtle|new|strong|ice|wind|snow|a,b,c</c>; default <see cref="DefaultStrengths"/>, the subtle look).</summary>
         internal static Vector3 Strengths = ParseStrengths(GameSettings.Arg("flora-lake"));
 
         /// <summary>This run draws the masks instead of the look (<c>--flora-lake=masks</c>, for the census pictures).</summary>
