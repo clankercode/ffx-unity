@@ -144,6 +144,7 @@ remote_timeout=3600 remote_kill_grace=20 remote_display=1
 # The run on this side: this machine's slots are held only while the host's lock is too (remote_take_slots); the
 # editor's environment on the host; the session's output, kept for a test (it has no log file of its own there).
 remote_slot_options=() remote_env=() remote_slots_held=0 remote_session_log=""
+remote_inherited_build="" remote_inherited_unity=""   # slots a caller handed down (a release): the caller's, never dropped here
 remote_lock_command=$(_lock_command)
 # BatchMode: never a password or host-key prompt to wait on. Keepalives: a connection that dies (the host went
 # away) is noticed in about a minute instead of after TCP's own timeout.
@@ -244,7 +245,9 @@ remote_sync() {
 # A remote run holds nothing on this machine while it waits for the host (lane B566): remote_wait_lock waits with
 # short ssh probes that take no slot, and this machine's build and Unity slots are taken only once the host's lock is
 # free (remote_prepare), so a local build may use them meanwhile. They stay with the run until it ends, as with a
-# local one.
+# local one. The project sync sits between "seen free" and "taken", and another job may take the host's lock in that
+# time: a run that then finds the lock held gives the slots back for its wait (review of B566), so they are never
+# held by a run that only waits.
 # The host's editor lock is taken by the shell that runs the editor, inside the editor's own ssh session, so it is
 # held for exactly the editor run and freed when that shell ends, whatever happens to the caller: nothing on the
 # host is told when its ssh client dies (a remote process outlives it), so no other process may hold the lock on
@@ -255,9 +258,9 @@ remote_sync() {
 # 0: the lock is free. 75: another job holds it. 255: ssh failed (remote_ssh has said so). Any other code: the host
 # could not be probed (no flock there, the runs folder cannot be made), which is said once and ends the run: a probe
 # that cannot run must never be read as "held" (it would spin, an ssh a second, and say another job is to blame).
-remote_waited=0   # seconds the last wait for the host's lock took
+remote_waited=0 remote_seen_holder=0   # seconds the last wait took; whether it saw another job holding the lock
 remote_wait_lock() {
-    local lock=$1 wait=0 rc=0 holder
+    local lock=$1 wait=0 rc=0 holder started=0
     local probe='lock=$1
         mkdir -p -- "${lock%/*}"
         exec 9>"$lock"
@@ -265,25 +268,29 @@ remote_wait_lock() {
         (( rc == 1 )) || exit "$rc"   # 0: free. 1: held. Anything else: the lock could not be looked at.
         cat -- "$lock.holder" 2>/dev/null || true
         exit 75'
-    remote_waited=0
+    remote_waited=0 remote_seen_holder=0
     while :; do
         holder="" rc=0
         holder=$(remote_ssh "$remote_host" "bash -c $(remote_quote "$probe") probe $(remote_quote "$lock" "$wait")" </dev/null) || rc=$?
         if (( rc == 0 )); then
-            if (( remote_waited > 0 )); then
+            if (( remote_seen_holder )); then
+                remote_waited=$((SECONDS - started))
+                (( remote_waited > 0 )) || remote_waited=1
                 printf 'The editor lock on %s is free after %ss.\n' "$remote_host" "$remote_waited" >&2
-                _lock_log acquired unity-host.lock - "$remote_waited" - "$remote_lock_command"
             fi
             return 0
         fi
         if (( rc != 75 )); then
-            printf 'Could not look at the editor lock %s on %s (exit %s): the host needs bash and flock.\n' "$lock" "$remote_host" "$rc" >&2
+            (( rc == 255 )) || printf 'Could not look at the editor lock %s on %s (exit %s): the host needs bash and flock.\n' "$lock" "$remote_host" "$rc" >&2   # (255: remote_ssh said so)
             return "$rc"
         fi
-        if (( remote_waited == 0 )); then _lock_log queued unity-host.lock - - - "$remote_lock_command"; fi
+        if (( ! remote_seen_holder )); then
+            remote_seen_holder=1 started=$SECONDS
+            remote_give_slots_back   # never wait for the host on this machine's slots (taken before the sync: review of B566)
+            _lock_log queued unity-host.lock - - - "$remote_lock_command"
+        fi
         printf 'Waiting for the other Unity job on %s (held by: %s)...\n' "$remote_host" "${holder:-?}" >&2
         wait=25
-        remote_waited=$((remote_waited + 25))
     done
 }
 # The one script the host runs, sent as one quoted argument (the same door as every other remote word):
@@ -441,20 +448,29 @@ exit "$status"
 EOF
 )
 # Take this machine's slots for a remote run, or give them back: only ever while the host's editor lock is known
-# free (remote_prepare and a lost race in remote_under_lock), never while the run waits for that lock.
+# free (remote_prepare and a lost race in remote_under_lock), never while the run waits for that lock. A slot a
+# caller handed down (a release runs this script inside its build slot: FFXU_BUILD_LOCKED) is the caller's: it is
+# neither dropped nor taken a second time (with one build slot that second take would wait for the caller for ever).
+# The history says acquired once per take and released at each give-back and at the end.
 remote_take_slots() {
+    if (( remote_slots_held == 1 )); then return 0; fi
+    remote_inherited_build=${FFXU_BUILD_LOCKED:-} remote_inherited_unity=${FFXU_UNITY_LOCKED:-}
     take_build_lock "${remote_slot_options[@]}"
     take_unity_lock
     take_light_lock
     remote_slots_held=1
     _lock_log acquired unity-host.lock - "${remote_waited:-0}" - "${remote_lock_command}"
 }
-remote_give_slots_back() {
-    (( remote_slots_held == 1 )) || return 0
-    remote_slots_held=0
+remote_drop_slots() {
     drop_light_lock
-    drop_unity_lock
-    drop_build_lock
+    [[ -n $remote_inherited_unity ]] || drop_unity_lock
+    [[ -n $remote_inherited_build ]] || drop_build_lock
+}
+remote_give_slots_back() {
+    if (( remote_slots_held != 1 )); then return 0; fi
+    remote_slots_held=0
+    remote_drop_slots
+    _lock_log released unity-host.lock - - - "${remote_lock_command}"
 }
 # A remote run's turn, once the host's editor lock is free: this machine's slots (kept until the run ends), then
 # the run's own preparation on the host: the project sync, and for `build` and `test` the source stamped as synced
@@ -655,6 +671,7 @@ drop_light_lock() {
 unity_exit() {
     trap - EXIT
     remote_cleanup_head 2>/dev/null || true
+    remote_give_slots_back 2>/dev/null || true   # a remote run's slots: only its own (a caller's stay the caller's)
     drop_light_lock 2>/dev/null || true
     build_lock_exit 2>/dev/null || true
 }
