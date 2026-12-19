@@ -39,6 +39,26 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B567 bugreport-gate-flake: LANDED c8a6947e8 (lane 3260021dd)
+The release check `menu-open` failed `bug_report longest_ms > 18` on unchanged code. Cause, measured: every report's
+longest frame was its quick save's "Quick saved" toast frame (9.6-14.6 ms x-boss, 16.1-20.8 ms x-left), plus box
+noise (x-boss's 4-core quota, x-left's job-worker waits). Changes (5c8506def, 93be44b71): a report's quick save is
+quiet (no toast, no picture beside it; the save-list thumbnail is kept); the gate reads the main thread's CPU time per
+frame (`CLOCK_THREAD_CPUTIME_ID`, Linux), falling back to B140's figure when the clock is not read; the `frames:` line
+names the longest frame by the clock when it is not the gated one. 18 ms limit unchanged; `release.sh` untouched.
+Lane by glm54; glm54 medium review: land with follow-ups, 1 fix (ed2878e17: a report without the loop no longer counts
+the key's frame from after the key's work). 10 lane runs + 5 review runs pass the gate (x-boss 5.7-10.6 ms, x-left
+10.7-14.2 ms); filter 211/211. Batch 239.
+Follow-ups (review: `.scratch/landed/bugreport-gate-flake/REVIEW.md`): (1) the report's own waits are no longer gated:
+a span around `SaveCopyTo` adding its off-CPU time, and a warn when `raw_longest_ms` is far over the CPU figure;
+(2) the marks-file copy runs on the main thread (1.9-7.9 ms); (3) the player's F6 quick-save toast frame is 16-21 ms
+on x-left; (4) `open_cold`/`open_warm` failed 7 of 20 runs (retried by `menu_open_verdict`); (5) the report's stop
+turns the telemetry probe off under a running collector (`BugReports.cs:1620`); (6) a report filed from the Esc
+Saves page still raises that page's "Quick saved" toast (`Ui.cs:1084`); (7) the thread clock is read only when
+`cpu.pressure` exists (read it before `BoxHold`'s `_tried` gate); (8) no test drives `MakeCosts`, `Sample` or
+`SaveController.Tick`; (9) without the loop, per-frame figures run sample to sample (approximate); (10) wording:
+"hold taken out" printed when nothing was, `key_ms` by clock beside `longest_ms` by CPU, unused `LongestCpu`/`KeyCpu`.
+
 ## B563 flora-target-outline: LANDED f2254a27a (lane 99833919f)
 B558 follow-ups (c)/(d). The four ClassicMap replacements (`FloraLakeMap`, `FloraMossMap`, `FloraPathMap`, `FoliageMap`)
 UsePass ClassicMap's `TARGETMASK`/`TARGETID` (ClassicMap untouched; `MapTargetPass.hlsl` gone); census test
