@@ -6,199 +6,9 @@
 # and player a real one would. The lock is a real flock. Break the quoting, the host lock or a verdict, and a section
 # below fails. The simulated login shell is zsh where it is installed (x-left's shell), else bash.
 set -euo pipefail
-export LC_ALL=C
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-real_rsync=$(command -v rsync)
-sim_shell=$(command -v zsh || command -v bash)
-tmp=$(mktemp -d)
-co=$tmp/co/xleft-builds            # the simulated checkout; the tools under test are copied into it, so every path the
-ut=$co/tools                        # script derives (project, scratch, the shared tree) stays inside $tmp
-hostroot=$tmp/host                  # the simulated host's file system
-base=$hostroot/data/shared          # FFXU_XLEFT_BASE there
-rdir=$base/ffxu-runs/xleft-builds   # its run folder for this checkout
-lock=$base/ffxu-runs/.unity-host.lock
-bin=$tmp/bin
-started=() holder_pid="" rc=0 caller_pid=""
-cleanup() {
-    local pid
-    for pid in ${started[@]+"${started[@]}"}; do kill -KILL -- "-$pid" 2>/dev/null || true; done
-    [[ -n $holder_pid ]] && { kill "$holder_pid" 2>/dev/null || true; wait "$holder_pid" 2>/dev/null || true; }
-    rm -rf -- "$tmp"
-}
-trap cleanup EXIT
-trap 'cleanup; exit 130' INT TERM   # a killed run leaves nothing behind either
-p=$co/unity/FFXUnity
-mkdir -p "$ut" "$bin" "$co/.scratch"
-mkdir -p "$p/Assets/Sub" "$p/Assets/FFXU/Plugins/Linux/x86_64" "$p/Library" "$p/Temp" "$p/Logs" "$p/UserSettings" \
-    "$p/obj" "$p/Packages" "$p/ProjectSettings" "$p/sub"
-cp "$repo/tools/unity.sh" "$repo/tools/shared.sh" "$ut/"
-export PATH="$bin:$PATH" REAL_RSYNC=$real_rsync SIM_HOSTROOT=$hostroot SIM_SHELL=$sim_shell
-export SIM_CALLS=$tmp/calls SIM_RSYNC=$tmp/rsync-calls SIM_ARGV=$tmp/argv SIM_TIMES=$tmp/times FAKE_UNITY_SLEEP=0.4
-: > "$SIM_CALLS"; : > "$SIM_RSYNC"; : > "$SIM_TIMES"
-
-# --- the simulated host ------------------------------------------------------------------------------------------
-cat > "$bin/ssh" <<'EOF'
-#!/usr/bin/env bash
-# ssh joins its command arguments with spaces, and the host's login shell parses that line again: the same here,
-# on this machine. Any host but x-left is unreachable.
-set -euo pipefail
-while [[ $# -gt 0 && $1 != x-left && $1 != nowhere ]]; do shift; done
-[[ $# -gt 0 ]] || { echo 'ssh stub: no host' >&2; exit 99; }
-printf 'ssh %s\n' "$*" >> "$SIM_CALLS"
-[[ $1 == x-left ]] || { echo "ssh: Could not resolve hostname $1: Name or service not known" >&2; exit 255; }
-shift
-exec "$SIM_SHELL" -c "$*"
-EOF
-cat > "$bin/rsync" <<'EOF'
-#!/usr/bin/env bash
-# rsync to the simulated host: x-left:/path is a local folder. The -e option is recorded (it must never be able to
-# prompt), and so is every mapped command line.
-set -euo pipefail
-args=()
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        -e) printf 'rsync -e %s\n' "$2" >> "$SIM_RSYNC"; shift 2 ;;
-        x-left:*) path=${1#x-left:}; [[ $path == "$SIM_HOSTROOT"/* ]] || path="$SIM_HOSTROOT$path"; args+=("$path"); shift ;;
-        *:*) echo "rsync: connection unexpectedly closed" >&2; exit 255 ;;
-        *) args+=("$1"); shift ;;
-    esac
-done
-printf 'rsync %s\n' "${args[*]}" >> "$SIM_RSYNC"
-exec "$REAL_RSYNC" "${args[@]}"
-EOF
-cat > "$bin/unity" <<'EOF'
-#!/usr/bin/env bash
-# The simulated editor CLI. It records its arguments and when it ran, then does what FAKE_UNITY_* says; by default it
-# succeeds the way the real one would.
-set -euo pipefail
-printf '%s\0' "$@" > "$SIM_ARGV"
-echo "start $$ $(date +%s.%N) sleep=${FAKE_UNITY_SLEEP:-0}" >> "$SIM_TIMES"
-trap 'echo "end $$ $(date +%s.%N)" >> "$SIM_TIMES"' EXIT
-sleep "${FAKE_UNITY_SLEEP:-0}"
-log="" out="" method="" prev=""
-for a in "$@"; do
-    case $prev in --log-file) log=$a ;; --output) out=$a ;; -executeMethod) method=${a#FFXU.Editor.BuildChecks.} ;; esac
-    prev=$a
-done
-case ${1:-} in
-    run)
-        case $method in
-            CompileAll) marker='compile ok' ;;
-            BuildLinux64) marker='build linux64: Succeeded (0 errors)' ;;
-            BuildWindows64) marker='build win64: Succeeded' ;;
-            GenerateProjectFiles) marker='generated project files' ;;
-            *) marker='settings: mono' ;;
-        esac
-        if [[ -n $log && -z ${FAKE_UNITY_NOLOG:-} ]]; then
-            printf 'fake unity run: %s\n' "$method" > "$log"
-            [[ -z ${FAKE_UNITY_CS:-} ]] || printf "/p/Assets/a.cs(3,7): error CS0103: The name 'y' does not exist\n" >> "$log"
-            [[ -n ${FAKE_UNITY_NOMARK:-} ]] || printf 'FFXU %s\n' "$marker" >> "$log"
-        fi
-        if [[ $method == BuildLinux64 ]]; then
-            player=$FFXU_PLAYER_DIR/linux64
-            mkdir -p "$player"; echo player > "$player/FFXUnity.x86_64"; chmod +x "$player/FFXUnity.x86_64"
-            if [[ -z ${FAKE_UNITY_HALF_PLAYER:-} ]]; then
-                mkdir -p "$player/FFXUnity_Data/Managed"; echo managed > "$player/FFXUnity_Data/Managed/asm.dll"
-            fi
-        fi
-        ;;
-    test)
-        if [[ -z ${FAKE_UNITY_NOXML:-} && -n $out ]]; then
-            if [[ -n ${FAKE_UNITY_FAILTESTS:-} ]]; then
-                printf '%s\n' '<test-run id="2" result="Failed" total="3" passed="2" failed="1">' '</test-run>' > "$out"
-                exit 3
-            fi
-            printf '%s\n' '<test-run id="2" result="Passed" total="3" passed="3" failed="0">' '</test-run>' > "$out"
-        fi
-        ;;
-esac
-exit "${FAKE_UNITY_EXIT:-0}"
-EOF
-chmod +x "$bin/ssh" "$bin/rsync" "$bin/unity"
-# What a caller of tools/unity.sh loads: the script under test, then stand-ins for this machine's slots and editor.
-cat > "$tmp/stubs.sh" <<'EOF'
-take_build_lock() { printf 'build-lock %s\n' "$*" >> "$SIM_CALLS"; }
-take_unity_lock() { printf 'unity-lock\n' >> "$SIM_CALLS"; }
-take_light_lock() { :; }
-drop_light_lock() { :; }
-editor() { printf 'local-editor'; printf ' %s' "$@"; printf '\n'; }
-quick_check() { printf 'quick-check\n'; }
-try_scripts_only_build() { printf 'scripts-only\n'; }
-write_player_build_state() { printf 'player-state %s\n' "$1" >> "$SIM_CALLS"; }
-EOF
-printf '. "%s/unity.sh"\n. "%s/stubs.sh"\n' "$ut" "$tmp" > "$tmp/env.sh"
-# The checkout: a small project with a file of every kind the sync treats differently. The plug-in is not in git.
-echo 'class A {}' > "$p/Assets/a.cs"
-echo png > "$p/Assets/Sub/b.png"
-echo so > "$p/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so"
-echo '{}' > "$p/Packages/manifest.json"
-echo '6000.3.29f1' > "$p/ProjectSettings/ProjectVersion.txt"
-echo 'PlayerSettings' > "$p/ProjectSettings/ProjectSettings.asset"
-for f in Library/Cache Temp/t Logs/l UserSettings/u obj/o x.csproj sub/y.csproj z.sln z.slnx; do echo x > "$p/$f"; done
-git -C "$co" init -q
-git -C "$co" add unity/FFXUnity/Assets/a.cs unity/FFXUnity/Assets/Sub/b.png unity/FFXUnity/Packages unity/FFXUnity/ProjectSettings
-git -C "$co" -c user.name=t -c user.email=t@example commit -qm init
-# The host: a run folder with a warm Library and a stale file, and things outside it that must never be touched.
-other=$base/ffxu-runs/other
-mkdir -p "$rdir/project/Assets" "$rdir/project/Library" "$rdir/player" "$rdir/scratch" "$rdir/other" "$base/elsewhere" \
-    "$other/project" "$other/scratch"
-echo warm > "$rdir/project/Library/warm.txt"
-echo stale > "$rdir/project/Assets/stale.cs"
-echo keep > "$rdir/other/keep.txt"; echo keep > "$rdir/player/keep.txt"; echo keep > "$base/elsewhere/keep.txt"
-export FFXU_UNITY_HOST=x-left FFXU_XLEFT_BASE="$base" FFXU_UNITY_LIB_ONLY=1
-REAL_FLOCK=$(command -v flock)   # the stubs that stand in for a host's flock hand the rest to the real one
-
-fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
-ok() { printf 'remote %s: ok\n' "$*"; }
-# A caller (the code sources env.sh) runs in a session of its own: nothing it starts may outlive it.
-start() {   # $1 = output file, $2 = code, $3 = `local` = with FFXU_UNITY_HOST unset
-    local unset_host=()
-    [[ ${3:-} == local ]] && unset_host=(-u FFXU_UNITY_HOST)
-    CALLER_CODE=$2 setsid env "${unset_host[@]}" \
-        bash -c '. "$0"; eval "$CALLER_CODE"' "$tmp/env.sh" > "$1" 2>&1 &
-    started+=($!); caller_pid=$!
-}
-session_empty() { [[ -z $(ps -o pid= -s "$1" 2>/dev/null || true) ]]; }
-finish() {   # $1 = a caller's PID: waits for it; rc is its exit status; its session must be empty
-    rc=0
-    wait "$1" || rc=$?
-    wait_for 5 session_empty "$1" || true   # rsync's helpers take a moment to go
-    session_empty "$1" || fail "processes left in a caller's session: $(left "$1")"
-}
-run_caller() { start "$1" "$2" "${3:-}"; finish "$caller_pid"; }
-wait_for() {   # $1 = seconds, the rest = a check; the test fails when it never holds
-    local end=$((SECONDS + $1))
-    until "${@:2}"; do (( SECONDS < end )) || fail "timed out after $1 s: ${*:2}"; sleep 0.05; done
-}
-lock_free() ( exec 9>"$lock"; flock --shared --nonblock 9 )
-lock_held() { ! lock_free; }
-editors() { grep -c '^start' "$SIM_TIMES" || true; }
-editors_at_least() { (( $(editors) >= $1 )); }
-left() { printf '%s\n' $(ps -o args= -s "$1" 2>/dev/null | tr '\n' ';'); }
-# No two editors ran at the same time (their start and end times, by PID).
-serialized() {
-    awk '/^start/ { st[$2]=$3 } /^end/ { en[$2]=$3 }
-        END { for (a in en) for (b in en) if (a < b && st[a] < en[b] && st[b] < en[a]) {
-                  print "editors " a " and " b " ran at the same time"; exit 1 } }' "$SIM_TIMES"
-}
-# In a remote_ssh call, the command string may expand remote_quote calls and nothing else: a bare $var there would
-# be read again by the host's login shell.
-remote_lines_ok() {
-    local line body rest c depth n=0
-    while IFS= read -r line; do
-        [[ $line == *'remote_ssh "$'*'" "'* ]] || continue
-        n=$((n + 1)); rest=""
-        body=${line#*remote_ssh \"\$*\" \"}
-        while [[ $body == *'$(remote_quote '* ]]; do
-            rest+=${body%%"$"*}   # the text before the group (the only $ there starts the group)
-            body=${body#*"\$(remote_quote "}; depth=1
-            while (( depth > 0 )); do c=${body:0:1}; body=${body:1}; [[ $c == '(' ]] && depth=$((depth + 1)); [[ $c == ')' ]] && depth=$((depth - 1)); done
-        done
-        rest+=${body%%\"*}
-        [[ $rest != *'$'* ]] || { echo "remote_ssh expands more than remote_quote: $line" >&2; return 1; }
-    done < "$ut/unity.sh"
-    (( n > 0 ))
-}
+# The simulated host (the checkout, the ssh/rsync/unity/Xvfb stand-ins, the helpers) is shared with the other
+# remote tests: tools/tests/lib_unity_fake_host.sh.
+. "$(dirname -- "${BASH_SOURCE[0]}")/lib_unity_fake_host.sh"
 
 # --- 1. Quoting: every argument comes back whole through a fresh parse (bash's eval, and the stub's shell) --------------
 . "$ut/unity.sh"
@@ -224,7 +34,7 @@ ok "quoting: ${#args[@]} hostile arguments intact through $sim_shell"
 # --- 2. The script: every remote command line is built from remote_quote alone ---------------------------------------
 ! grep -qF "printf '%q '" "$ut/unity.sh" || fail 'printf %q is back (not safe on zsh)'
 remote_lines_ok || fail 'a remote_ssh command line expands more than remote_quote calls'
-[[ $(grep -cE '^[[:space:]]*(command |exec )?ssh ' "$ut/unity.sh") == 1 ]] || fail 'ssh is called outside remote_ssh'
+[[ $(grep -cE '^[[:space:]]*(command |exec )?ssh ' "$ut/unity.sh") == 2 ]] || fail 'ssh is called outside remote_ssh (one line per remote_ssh branch)'
 ! grep -nE '"\$\{?(host|remote_host)\}?:' "$ut/unity.sh" | grep -v remote_rsync | grep . || fail 'a host path is given to rsync outside remote_rsync'
 ok 'source: remote lines are remote_quote only; ssh and rsync go through the one door'
 
@@ -316,7 +126,7 @@ ok 'lock: a host without flock ends the run at once with a message (one probe, n
 start "$tmp/lr.out" 'export PATH="$SIM_LOSERACE:$PATH"; remote_run_method CompileAll "$scratch/unity-lr.log" "compile ok"'
 finish "$caller_pid"; (( rc == 1 )) || fail "a run that keeps losing the lock race returned $rc: $(cat "$tmp/lr.out")"
 grep -qF 'Kept losing the race for the editor lock on x-left (5 times)' "$tmp/lr.out" || fail 'nothing said about losing the race'
-n=$(grep -c 'unity-on-host' "$SIM_CALLS"); (( n == 5 )) || fail "the editor was tried $n times (5 expected)"
+n=$(grep -c "^ssh x-left bash -c 'set -euo pipefail" "$SIM_CALLS"); (( n == 5 )) || fail "the editor was tried $n times (5 expected)"
 (( $(editors) == 0 )) || fail 'an editor ran although its script never got the lock'
 ok 'lock: a run that keeps losing the race for the lock gives up after 5 tries'
 # --- 5. Verdicts: the exit status and the fetched log tell a failed remote run from a good one -------------------------
@@ -359,9 +169,9 @@ run_caller "$tmp/t3.out" 'export FAKE_UNITY_NOXML=1; main test EditMode "$(cat "
 ok 'test: filter intact as one argument (quotes, |, $, glob, newline); XML fetched, failed judged; no XML = 1'
 
 # --- 7. Unset FFXU_UNITY_HOST: the old local path. No ssh, no rsync, this machine's slots, the local editor -----------
-run_local() {   # as run_caller, but without the session check: the local test path's watchdog is as before B556
-    # FFXU_UNITY_MIRROR=0: whether the main tree's editor is open on this machine must not decide what the test sees
-    start "$1" "export FFXU_UNITY_MIRROR=0; $2" local; rc=0; wait "$caller_pid" || rc=$?
+run_local() {   # as run_caller. FFXU_UNITY_MIRROR=0: whether the main tree's editor is open on this machine must not
+    # decide what the test sees. The session check holds here too since B566: the local watchdog leaves no sleep behind.
+    start "$1" "export FFXU_UNITY_MIRROR=0; $2" local; finish "$caller_pid"
 }
 : > "$SIM_CALLS"; : > "$SIM_RSYNC"
 run_local "$tmp/lo1.out" 'main check'; (( rc == 0 )) && grep -q '^quick-check$' "$tmp/lo1.out" || fail "local quick check: $rc"
