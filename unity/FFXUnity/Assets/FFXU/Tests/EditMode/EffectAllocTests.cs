@@ -87,12 +87,14 @@ namespace FFXU.Tests.EditMode
             warm.Begin(f2, true, EffectDrawView.WarpDistance);
             warm.Starts(f2);
 
-            EffectBlend last = null;
-            long allocated = Allocations.LeastBytes(() =>
+            // The object is made in the setup argument, outside the gate (lane B562 review): made inside the window's
+            // lambda before the counter is read, it is this thread's allocation there, and another thread's bytes
+            // inside the window are then answered as its own.
+            EffectBlend blend = null, last = null;
+            long allocated = Allocations.LeastBytes(() => blend = new EffectBlend(), () =>
             {
-                var blend = new EffectBlend();
-                last = blend;
                 long before = AllocCounter.TotalBytes();
+                last = blend;
                 blend.Begin(f1, true, EffectDrawView.WarpDistance);
                 blend.Begin(f2, true, EffectDrawView.WarpDistance);
                 blend.Starts(f2);
@@ -141,9 +143,12 @@ namespace FFXU.Tests.EditMode
             warm.Begin(f1, true, EffectDrawView.WarpDistance);
             warm.Begin(f2, true, EffectDrawView.WarpDistance);
 
-            long allocated = Allocations.LeastBytes(() =>
+            // The object is made in the setup argument, outside the gate (lane B562 review): made inside the window's
+            // lambda before the counter is read, it is this thread's allocation there, and another thread's bytes
+            // inside the window are then answered as its own.
+            EffectBlend blend = null;
+            long allocated = Allocations.LeastBytes(() => blend = new EffectBlend(), () =>
             {
-                var blend = new EffectBlend();
                 long before = AllocCounter.TotalBytes();
                 blend.Begin(f1, true, EffectDrawView.WarpDistance);
                 blend.Begin(f2, true, EffectDrawView.WarpDistance);
@@ -161,16 +166,19 @@ namespace FFXU.Tests.EditMode
             var warm = new EffectDrawView.Frame();
             Assert.That(warm.Decode(wire, wire.Length), Is.True);
 
-            long allocated = Allocations.LeastBytes(() =>
+            // The object is made in the setup argument, outside the gate (lane B562 review): made inside the window's
+            // lambda before the counter is read, it is this thread's allocation there, and another thread's bytes
+            // inside the window are then answered as its own.
+            EffectDrawView.Frame frame = null;
+            bool decoded = false;
+            long allocated = Allocations.LeastBytes(() => frame = new EffectDrawView.Frame(), () =>
             {
-                var frame = new EffectDrawView.Frame();
                 long before = AllocCounter.TotalBytes();
-                bool ok = frame.Decode(wire, wire.Length);
-                long delta = AllocCounter.Since(before);
-                Assert.That(ok, Is.True);
-                return delta;
+                decoded = frame.Decode(wire, wire.Length);
+                return AllocCounter.Since(before);
             });
 
+            Assert.That(decoded, Is.True);
             Assert.That(allocated, Is.EqualTo(0), "Frame.Decode must not allocate _wireIndices or _flags for battle-scale draws");
         }
 
@@ -191,13 +199,17 @@ namespace FFXU.Tests.EditMode
                     Assert.That(arr.Length & (arr.Length - 1), Is.EqualTo(0), $"{start}->{need}: a power of two");
             }
 
-            long allocated = Allocations.LeastBytes(() =>
+            // The object is made in the setup argument, outside the gate (lane B562 review): made inside the window's
+            // lambda before the counter is read, it is this thread's allocation there, and another thread's bytes
+            // inside the window are then answered as its own.
+            int[] grown = null;
+            long allocated = Allocations.LeastBytes(
+                () => { grown = new int[1024]; EffectDrawView.Grow(ref grown, 2604); },
+                () =>
             {
-                var arr = new int[1024];
-                EffectDrawView.Grow(ref arr, 2604);
-                int len = arr.Length;
                 long before = AllocCounter.TotalBytes();
-                EffectDrawView.Grow(ref arr, len); // any need up to the length it rounded to
+                int len = grown.Length;
+                EffectDrawView.Grow(ref grown, len); // any need up to the length it rounded to
                 return AllocCounter.Since(before);
             });
 
@@ -330,14 +342,15 @@ namespace FFXU.Tests.EditMode
             StepCycle(FallingWaterShapes.SettledAfter + 4);
             Assert.That(shapes.Count, Is.EqualTo(0));
 
+            // The count is checked after the window: an assert that passes allocates, and inside the window that is this
+            // thread's allocation in the gate's eyes (lane B562 review).
             long allocated = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 StepCycle(FallingWaterShapes.SettledAfter + 4);
-                long delta = AllocCounter.Since(before);
-                Assert.That(shapes.Count, Is.EqualTo(0));
-                return delta;
+                return AllocCounter.Since(before);
             });
+            Assert.That(shapes.Count, Is.EqualTo(0));
 
             Assert.That(allocated, Is.EqualTo(0), "FallingWaterShapes steady-state loop turnover, UV scroll sort, drop, and re-entry must allocate 0 B");
         }
