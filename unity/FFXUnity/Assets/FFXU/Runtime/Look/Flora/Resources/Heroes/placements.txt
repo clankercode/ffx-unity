@@ -1,5 +1,6 @@
-# FFXU (lane B550): Macalania's hero pieces, one a line (FloraHeroes.ParsePlacements):
+# FFXU (lanes B550, B561): Macalania's hero pieces, one a line (FloraHeroes.ParsePlacements):
 # room name mesh x y z pitch yaw roll scale skin [texscale=M] [tint=F] [rim=F] [glint=F] [pale=F] [core=F] [ice=F] [clear=M]
 # Position in Unity world units (the room's scene space, 10 a metre), angles in degrees, skin ice/snow/crystal/wall.
-maca03 wall-seep maca03-wall-seep 66 42 -520 0 0 0 1 wall texscale=6 clear=0.5
-maca05 lip-icicles maca05-lip-icicles -670 50 264 0 0 0 1 ice texscale=6
+# No texscale: the piece takes the room's own texture scale (the metres one repeat covers on the skin's surfaces).
+maca03 wall-seep maca03-wall-seep 66 42 -520 0 0 0 1 wall clear=0.5
+maca05 lip-icicles maca05-lip-icicles -670 50 264 0 0 0 1 ice
