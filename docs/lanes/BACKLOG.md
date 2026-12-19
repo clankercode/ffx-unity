@@ -39,6 +39,19 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B563 flora-target-outline: LANDED f2254a27a (lane 99833919f)
+B558 follow-ups (c)/(d). The four ClassicMap replacements (`FloraLakeMap`, `FloraMossMap`, `FloraPathMap`, `FoliageMap`)
+UsePass ClassicMap's `TARGETMASK`/`TARGETID` (ClassicMap untouched; `MapTargetPass.hlsl` gone); census test
+`FloraLakeTests.MapReplacingShadersHaveClassicMapTargetPasses` fails on a missing or renamed pass. The nine other flora
+shaders' loose Properties floats now sit in `ClassicSurface.hlsl`'s `UnityPerMaterial`. No draw changes today: the
+outline draws only battlers against scene depth, and battle grounds are ClassicMap (field flora parked on `/btlmap/`,
+B427), so (d) had no live case; the UsePass is the class fix for later. (c) is layout only: those floats are all set
+through MaterialPropertyBlocks, so SetPass cannot drop (klyt00 557-565 either way). Lane by grok47; glm54 medium
+review: land with follow-ups, buffer-test gap fixed (a loose float in `FloraHero.shader` passed). Live Kilika and
+Macalania lake battles self-test PASS, Remastered shots look right; sweep 3/3; filter 233/233. Batch 238.
+Follow-ups: (a) the `OptionsPanel` batch-mode guard still reads `Screen.mainWindowDisplayInfo` (B566 owns it);
+(b) if a later look shows an outline through flora ground, draw map occluders through TargetMask.
+
 ## B565 selftest-gameover-all: LANDED 820044b7a (lane ad8f0ca43)
 Every `--selftest*` run installs one shared game-over watch (`SelfTestGameOverWatch`): a battle self-test whose party
 is wiped now FAILs at once, naming the battle and save, instead of timing out or passing. Planted proof:
@@ -123,10 +136,8 @@ stencil (clear bit 128) and `_FloraLakeMat`/`_PathReliefScale` live in UnityPerM
 nothing and 5x Vulkan blobs; reverted). Pictures 97.3-98.3% of the frame within 1/255; Classic unchanged; full
 EditMode 6790/0/50; sweep 3/3. Opus high lane; glm54 medium review: land with follow-ups, 3 test/doc fixes, no
 behaviour bug. Owner check 506. Follow-ups: (a) **lake-ice-bake**: bake the warp/crack field per room (the only cut
-that reaches ~1 ms), or accept the cost; (b) FFX keyword census for a safe shared variant trim; (c) nine other flora
-shaders still keep per-material floats outside UnityPerMaterial; (d) the four flora map shaders lack ClassicMap's
-TargetMask/TargetId passes (`BattleTargetOutline.cs:54`), so a battle target behind lake or moss ground may show its
-outline through it (not checked live); (e) nits: dead `seen` in `MaskShare`, `setPass.Count` unchecked, one 8-item
+that reaches ~1 ms), or accept the cost; (b) FFX keyword census for a safe shared variant trim; (c) done by B563
+(layout only, no SetPass gain: MPB-set floats); (d) done by B563 (UsePass; no live case today); (e) nits: dead `seen` in `MaskShare`, `setPass.Count` unchecked, one 8-item
 list per outdoor-room material.
 
 ## B550 macalania-hero-meshes: LANDED b26d0daf3 (lane d47fc08e9/84be5c107)
