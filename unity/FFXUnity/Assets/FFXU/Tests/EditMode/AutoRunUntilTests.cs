@@ -4,6 +4,8 @@
 // Start/Stop button, the None/Captured-all condition, and a stop when the region is fully captured.
 // Lane B553 (auto-run-after-battle) and its review: the pause through a battle and its results page, the
 // battle-map tail, the end's reason in the log, the toast and the window, and the rules as pure functions.
+// Lane B564 (autorun-item-stop): the condition list's third row (Item count is AutoRunItemStopTests') and
+// a condition that holds when Start is pressed.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -597,9 +599,10 @@ ffxu.loop.stop()
             int cond = FindItem(w, "ar-condition");
             Assert.That(cond, Is.GreaterThanOrEqualTo(0), "the condition choice is in the window");
             Assert.That(w.Items[cond].Kind, Is.EqualTo(ModItemKind.List));
-            Assert.That(w.Items[cond].Rows.Count, Is.EqualTo(2));
+            Assert.That(w.Items[cond].Rows.Count, Is.EqualTo(3));
             Assert.That(w.Items[cond].Rows[0], Does.Contain("None"));
             Assert.That(w.Items[cond].Rows[1], Does.Contain("Captured all"));
+            Assert.That(w.Items[cond].Rows[2], Does.Contain("Item count"), "lane B564: the third condition");
         }
 
         [Test]
@@ -1060,9 +1063,29 @@ ffxu.loop.stop()
             Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped"));
         }
 
+        [Test]
+        public void ConditionMetAtStartEndsTheRunAtOnce()
+        {
+            // Lane B564: Start pressed while the condition already holds ends the run at once, with its
+            // line and toast — nothing else will change to end it. Before, the run walked on until the
+            // next captures event; for a stock that is already full (AutoRunItemStopTests) it never ended.
+            SeedRegion(10, 10);
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+            host.Click(w, FindItem(w, "ar-condition"), 2); // Captured all in this region
+            host.Click(w, FindItem(w, "ar-toggle"));
+            Assert.That(host.LoopActive, Is.False, "the region is captured: no run starts");
+            host.PollLoop(); // the loop_changed echo, as in the game
+            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped: Captured all in this region"));
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: captured all in this region"));
+            Assert.That(ItemText(w, "ar-toggle").Label, Is.EqualTo("Start"));
+        }
+
         // The SmartAutobattleTests fake, copied: this file's host drives the bundled mod, which uses
-        // ffxu.autobattle, and every bundled mod's log lines are recorded here.
-        private sealed class FakeLoopServices : IModServices, IModAutoBattle
+        // ffxu.autobattle, and every bundled mod's log lines are recorded here. Not sealed (lane B564):
+        // AutoRunItemStopTests derives one with the API 28 bag.
+        internal class FakeLoopServices : IModServices, IModAutoBattle
         {
             public int OwnerChanged;
             public void AutoBattleOwnerChanged() { OwnerChanged++; }
