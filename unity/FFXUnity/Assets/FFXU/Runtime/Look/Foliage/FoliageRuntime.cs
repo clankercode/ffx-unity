@@ -1186,7 +1186,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (floor.FloorColours[t].r == 0) walkArea += Vector3.Cross(fv[t + 1] - fv[t], fv[t + 2] - fv[t]).magnitude * .5f * m2;
 
             var pieces = islands.Measure(matCount, m);
-            // lane B561: each material's texture scale on the room's surfaces, once, for the palette and the hero pieces
+            // lane B561: each material's texture scale on the room's surfaces, once, for the hero pieces' skins
             var texelMedian = new float[matCount];
             for (int mi = 0; mi < matCount; mi++) texelMedian[mi] = Median(texelMetres[mi]);
             var kinds = new SceneKind[matCount];
@@ -1242,7 +1242,6 @@ namespace FFXU.Runtime.Looks.Foliage
                         Glow = windows != null ? new Color(Mathf.Clamp01(glow.r * mc.x), Mathf.Clamp01(glow.g * mc.y), Mathf.Clamp01(glow.b * mc.z)) : default,
                         Worn = windows != null ? new Color(Mathf.Clamp01(worn.r * mc.x), Mathf.Clamp01(worn.g * mc.y), Mathf.Clamp01(worn.b * mc.z)) : default,
                         Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
-                        TexelMetres = texelMedian[mi],
                     });
                 }
             }
