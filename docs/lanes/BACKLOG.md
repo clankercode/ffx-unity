@@ -39,6 +39,17 @@ test that fails between Hold and Release no longer hides later tests' overlays o
 on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
 and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
 
+## B562 alloc-window-flakes: LANDED 2bd9746b8 (lane 5e28d0f15)
+Tests only. `LeastBytes` now also reads a private per-thread `GC.Alloc` recorder: a window it did not see is another
+thread's, so the shared recorder's cross-thread hits no longer fail a test, and a planted byte still does (blind
+recorder: 5/13 fail). The review (glm54 medium: land with follow-ups) added `LeastBytes(setup, measure)`, moved two
+in-window asserts out (a passing `Assert.That` allocates 432 B), and proved the private gate open (0/20,000 strays
+against 57-69 for the shared one). The source rule fails work before the first read, an assert in a window and
+`LeastBytesShared` outside `Allocations.cs`. Full EditMode 6797/0/50, batch 234 POSTLAND OK. Fixes flakes (a) and (d)
+above. Follow-ups: (a) `Allocations.OnThisThread` and `Least` still gate on the shared recorder alone; (b) the bias
+subtraction in `OpenRecorder` is dead; (c) `Gate(…, true)` without an open private recorder silently reads the
+shared one (should refuse); (d) the shared gate's double-hit mechanism was not reproduced in isolation.
+
 ## B561 hero-meshes-match: LANDED 1a316143c (lane 8cbc37d2e)
 The owner's picks for B550's pieces: maca03 is option A (three frozen ledges with candles, 5,286 verts), and both
 pieces are drawn the way the room draws its material: the room's colour, painted texture and texel density (measured
