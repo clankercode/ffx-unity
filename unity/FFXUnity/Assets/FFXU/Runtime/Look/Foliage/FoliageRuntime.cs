@@ -1120,6 +1120,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var fromWalk = new List<float>?[matCount];
             var aboveWalk = new List<float>?[matCount];
             var lightSum = new Vector4[matCount]; // the baked vertex light on each material (rgb sum, w count)
+            var lightSamples = new List<Color>?[matCount]; // lane B558: a few of them, for the lake's warm-ground gate
             for (int i = 0; i < matCount; i++) { lo[i] = new Vector2(float.MaxValue, float.MaxValue); hi[i] = -lo[i]; }
             var islands = new SceneIslands();
             var r = floor.FieldRect;
@@ -1156,6 +1157,10 @@ namespace FFXU.Runtime.Looks.Foliage
                         {
                             var vc = md.Colours[tris[t]];
                             lightSum[mi] += new Vector4(vc.r, vc.g, vc.b, 1f);
+                            var ls8 = lightSamples[mi] ??= new List<Color>(LakeLightSamples);
+                            // every 32nd sampled triangle, so the samples spread over the whole material
+                            if (ls8.Count < LakeLightSamples && (seen[mi] / stride) % 32 == 1) ls8.Add(vc);
+                            else if (ls8.Count == 0) ls8.Add(vc);
                         }
                         var centre = (a + b + c) * (1f / 3f);
                         var f = floor.SampleField(centre.x, centre.z);
@@ -1241,7 +1246,7 @@ namespace FFXU.Runtime.Looks.Foliage
             bool lakeRoom = FloraLake.IsLakeRoom(setup.RegionSet, iceTris, crystalTrees);
             var look = FloraMacalania.RoomLook(lakeRoom, FloraMacalania.LookArg);
             var lakeKinds = new Dictionary<SceneKind, (int Mats, int Deep)>();
-            int lakeMats = 0, lakeDeep = 0, lakeTris = 0;
+            int lakeMats = 0, lakeDeep = 0, lakeTris = 0, lakeWarm = 0;
             if (look == FloraMacalania.CrystalLook.Lake && setup.LakeSupported && setup.FoliageBuilt)
             {
                 for (int mi = 0; mi < matCount; mi++)
@@ -1250,6 +1255,14 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (!info.IsClassicMap || allTris[mi] == 0) continue;
                     var why = output.MatNeedsPlantCopy[mi] ? "plant" : skyTris[mi] * 2 > allTris[mi] ? "sky"
                         : FloraLake.Refusal(kinds[mi], output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness);
+                    if (why == null && !LegacyLakeGate)
+                    {
+                        // lane B558 (review finding 4): warm ground the shader's mask never touches keeps the game's material
+                        var texels = info.TextureIndex >= 0 && info.TextureIndex < tiles.Length ? tiles[info.TextureIndex] : null;
+                        float share = FloraLake.MaskShare(texels, ProbeSize, info.AlphaTest ? info.AlphaThreshold : 0f, info.MaterialColour,
+                            setup.ColourScale, lightSamples[mi], FloraLake.MinMaskShare);
+                        if (share < FloraLake.MinMaskShare) { why = "warm"; lakeWarm++; }
+                    }
                     if (why != null) { output.MatLakeRefusal[mi] = why; continue; }
                     bool deep = FloraLake.IsDeepIce(kinds[mi], output.MatMeasures[mi]);
                     output.MatNeedsLakeCopy[mi] = true;
@@ -1274,7 +1287,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 lakeLine.Append(kv.Key).Append(' ').Append(kv.Value.Mats);
                 if (kv.Value.Deep > 0) lakeLine.Append(" (").Append(kv.Value.Deep).Append(" deep)");
             }
-            lakeLine.Append("]; deep ice ").Append(lakeDeep > 0 ? "on" : "none").Append(", snow + wind on the rest");
+            lakeLine.Append("]; deep ice ").Append(lakeDeep > 0 ? "on" : "none").Append(", snow + wind on the rest; ")
+                .Append(lakeWarm).Append(" warm mat(s) keep the game's");
             output.LakeLog = lakeLine.ToString();
 
             var palette = FloraMacalania.Palette.From(sources);
@@ -1626,6 +1640,11 @@ namespace FFXU.Runtime.Looks.Foliage
         // ---- lane B83: budgeted multi-frame + worker-thread room set-up -----------------------------------------------
 
         private const int ProbeSize = 64;
+        private static readonly int ColourScaleId = Shader.PropertyToID("_ffx_colour_scale");
+        /// <summary>Lane B558: the vertex-light samples per material the lake's warm-ground gate tries.</summary>
+        private const int LakeLightSamples = 8;
+        /// <summary>Lane B558: <c>--lake-warm-gate=off</c> gives every lake candidate a lake copy (the B548 behaviour, for A/B).</summary>
+        internal static readonly bool LegacyLakeGate = string.Equals(GameSettings.Arg("lake-warm-gate"), "off", StringComparison.OrdinalIgnoreCase);
         private const int MaxTexturesPerStrip = 64; // 64 x 64 = 4096 px wide x 64 px tall (1D strip: Y-flip safe!)
         private int _reads;
         private int _setupGen;
@@ -1778,6 +1797,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly bool MossSupported;
             // lane B548: whether FFXU/Flora/LakeMap runs here (set at the set-up's start, read by the worker)
             public bool LakeSupported;
+            // lane B558: the room's _ffx_colour_scale when the worker started (the lake's warm-ground gate)
+            public Vector3 ColourScale = Vector3.one;
             public readonly bool HasSky;
             public readonly HashSet<Renderer> SkyRenderers;
             public readonly float WindStrength;
@@ -2593,6 +2614,9 @@ namespace FFXU.Runtime.Looks.Foliage
         private void LaunchWorker(RoomSetup setup)
         {
             var ct = setup.Cts.Token;
+            // lane B558: the room's colour scale (the lake's warm-ground gate reproduces the shader's mask on the worker)
+            var scale = Shader.GetGlobalVector(ColourScaleId);
+            setup.ColourScale = scale.sqrMagnitude > 1e-8f ? new Vector3(scale.x, scale.y, scale.z) : Vector3.one;
             setup.WorkerTask = FrameWorkers.Run(() =>
             {
                 long began = Stopwatch.GetTimestamp();

@@ -75,6 +75,77 @@ namespace FFXU.Runtime.Looks.Flora
             return "kind";
         }
 
+        /// <summary>
+        /// Lane B558 (review finding 4): the least share of a material's texels the shader's cool mask must touch for it to
+        /// wear the lake. Warm ground the mask never touches (soil, roots, wood in a lake room's ground sheets) would pay
+        /// the shader's cost for nothing, so it keeps the game's own material.
+        /// </summary>
+        internal const float MinMaskShare = .002f;
+
+        /// <summary>The brightness the game's light may take on a material beside its sampled vertex light (cutscene light, fades).</summary>
+        private static readonly float[] MaskBrightness = { .7f, 1f, 1.4f };
+
+        /// <summary>
+        /// Lane B558: the share of a material's texels the shader's ice or snow mask touches (<c>iceW + snowW &gt; .01</c> in
+        /// FloraLakeSurface.hlsl, the test that leaves every other texel the game's colour), from its texture's probe copy
+        /// (<paramref name="size"/>², as stored), the material colour, the room's colour scale and samples of the baked
+        /// vertex light, each at three brightnesses. A texel counts when any light makes it ice or snow. Stops early once
+        /// the share reaches <paramref name="stopAt"/>. No texture: 1 (the shader decides).
+        /// </summary>
+        public static float MaskShare(Color32[]? texels, int size, float cutoff, Vector4 materialColour, Vector3 colourScale,
+            IReadOnlyList<Color>? lights, float stopAt = float.PositiveInfinity)
+        {
+            int n = size * size;
+            if (texels == null || n <= 0 || texels.Length < n) return 1f;
+            byte cut = (byte)Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 0, 255);
+            int lightCount = lights == null || lights.Count == 0 ? 1 : lights.Count;
+            int kept = 0;
+            for (int i = 0; i < n; i++) if (texels[i].a >= cut) kept++;
+            if (kept == 0) return 0f;
+            int hits = 0, seen = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var t = texels[i];
+                if (t.a < cut) continue;
+                seen++;
+                float tr = t.r / 255f * materialColour.x * colourScale.x;
+                float tg = t.g / 255f * materialColour.y * colourScale.y;
+                float tb = t.b / 255f * materialColour.z * colourScale.z;
+                bool hit = false;
+                for (int l = 0; l < lightCount && !hit; l++)
+                {
+                    var c = lights == null || lights.Count == 0 ? Color.white : lights[l];
+                    for (int k = 0; k < MaskBrightness.Length && !hit; k++)
+                    {
+                        float b = MaskBrightness[k];
+                        hit = MaskWeight(tr * c.r * b, tg * c.g * b, tb * c.b * b) > .01f;
+                    }
+                }
+                if (hit) hits++;
+                if (hits >= stopAt * kept) return hits / (float)kept;
+            }
+            return hits / (float)kept;
+        }
+
+        /// <summary>
+        /// Lane B558: the shader's ice + snow mask weight for the game's colour before the tone curve (texture × vertex
+        /// light × material colour × colour scale), exactly as FloraLakeSurface.hlsl computes <c>iceW + snowW</c>.
+        /// </summary>
+        public static float MaskWeight(float r, float g, float b)
+        {
+            r = Mathf.Clamp01(Curve(r)); g = Mathf.Clamp01(Curve(g)); b = Mathf.Clamp01(Curve(b));
+            float cMax = Mathf.Max(r, Mathf.Max(g, b)), cMin = Mathf.Min(r, Mathf.Min(g, b));
+            float sat = (cMax - cMin) / Mathf.Max(cMax, 1e-3f);
+            float luma = .299f * r + .587f * g + .114f * b;
+            float cool = Smooth(-.02f, .06f, b - r);
+            float ice = Smooth(.50f, .66f, sat) * (1 - Smooth(.30f, .46f, luma)) * cool;
+            float snow = Smooth(.26f, .42f, luma) * (1 - Smooth(.56f, .70f, sat)) * cool;
+            return ice + snow;
+        }
+
+        /// <summary>ClassicSurface.hlsl's tone curve.</summary>
+        private static float Curve(float x) => Mathf.Min(x, .4f) * 2.1f + Mathf.Clamp(x, .4f, .58f) * 1.08f - .47f;
+
         /// <summary>The ground kinds a lake wears: ice, crystal floor, rock, snow banks and walls.</summary>
         public static bool IsLakeGround(SceneKind kind) =>
             kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal || kind == SceneKind.GroundRock

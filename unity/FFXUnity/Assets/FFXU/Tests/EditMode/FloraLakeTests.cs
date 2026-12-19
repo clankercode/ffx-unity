@@ -238,7 +238,42 @@ namespace FFXU.Tests.EditMode
             Assert.That(count, Is.GreaterThanOrEqualTo(2), "the snakes and the far haze");
         }
 
-        // lane B558: the deep-ice crack network compiles only in the deep-ice copies
+        // lane B558: the warm-ground gate reproduces the shader's ice + snow mask at room load
+        [Test]
+        public void TheMaskTouchesCoolIceAndSnowButNotWarmGround()
+        {
+            Assert.That(FloraLake.MaskWeight(.25f, .35f, .5f), Is.GreaterThan(.5f), "pale blue snow");
+            Assert.That(FloraLake.MaskWeight(.08f, .14f, .30f), Is.GreaterThan(.01f), "deep blue ice");
+            Assert.AreEqual(0f, FloraLake.MaskWeight(.4f, .28f, .18f), 1e-6f, "warm brown soil");
+            Assert.AreEqual(0f, FloraLake.MaskWeight(.3f, .3f, .2f), 1e-6f, "olive moss");
+        }
+
+        private static Color32[] Fill(int size, Color32 a, Color32 b, int everyB)
+        {
+            var t = new Color32[size * size];
+            for (int i = 0; i < t.Length; i++) t[i] = everyB > 0 && i % everyB == 0 ? b : a;
+            return t;
+        }
+
+        [Test]
+        public void AWarmTextureHasNoMaskShareAndACoolOneDoes()
+        {
+            var warm = new Color32(102, 72, 46, 255);
+            var blue = new Color32(64, 90, 128, 255);
+            var one = new Vector4(1, 1, 1, 1);
+            var lights = new System.Collections.Generic.List<Color> { new Color(.5f, .5f, .5f), new Color(1f, 1f, 1f) };
+            Assert.AreEqual(0f, FloraLake.MaskShare(Fill(64, warm, warm, 0), 64, 0, one, Vector3.one, lights), "warm soil keeps the game's material");
+            Assert.That(FloraLake.MaskShare(Fill(64, blue, blue, 0), 64, 0, one, Vector3.one, lights), Is.EqualTo(1f), "blue ice wears the lake");
+            float mixed = FloraLake.MaskShare(Fill(64, warm, blue, 50), 64, 0, one, Vector3.one, lights);
+            Assert.That(mixed, Is.GreaterThan(FloraLake.MinMaskShare), "a few cool texels in warm ground keep the lake");
+            Assert.That(FloraLake.MaskShare(Fill(64, blue, blue, 0), 64, 0, one, new Vector3(1.4f, 1f, .6f), lights), Is.LessThan(1f),
+                "the room's colour scale counts (a warm room look)");
+            Assert.AreEqual(1f, FloraLake.MaskShare(null, 64, 0, one, Vector3.one, lights), "no texture: the shader decides");
+            var cut = Fill(64, blue, blue, 0);
+            for (int i = 0; i < cut.Length; i++) cut[i].a = 0;
+            Assert.AreEqual(0f, FloraLake.MaskShare(cut, 64, .5f, one, Vector3.one, lights), "alpha-cut texels never draw");
+        }
+
         [Test]
         public void OnlyDeepIceCopiesCompileTheCrackNetwork()
         {
