@@ -2726,9 +2726,12 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   `ffx pc-menu bug_report frames: …` (always) names the gated frame and the key's frame: the profiler's work, the CPU
   time, the player loop's five phases, collections, allocated bytes and FFXU's parts of the main thread's time; when
   another frame had more time to it by the clock, that frame is named too (`the longest by the clock +N`, the frame behind
-  `raw_longest_ms`), so a wait the CPU figure leaves out (a read-back, a file) is seen without the trace. A bug report's
-  own quick save raises no "Quick saved" toast and shows no picture beside it (the report's toast says the save was made;
-  the save's own picture in the save list is made as for any quick save):
+  `raw_longest_ms`), so a wait the CPU figure leaves out (a read-back, a file) is seen without the trace. A report made
+  without the bench's loop (normal play, the report's own self-check) has the clock read from one sample to the next for
+  the frames after the key's; the key's frame's CPU time is not read there (its line says so) and its whole work stands
+  (review of B567). A bug report's own quick save raises no "Quick saved" toast and shows no picture beside it (nothing in
+  play says the save was made: the report's toast names the report's folder; the save's own picture in the save list is
+  made as for any quick save):
   that toast's frame was the longest of every report (10-14 ms on x-boss, 16-21 on x-left). With the trace, the quick
   save's marks are `ui: save tick`, `save: write finished`, `save: notice raised`, `save: marks copied` and
   `save: notice picture`.

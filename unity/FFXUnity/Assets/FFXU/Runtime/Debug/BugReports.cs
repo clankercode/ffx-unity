@@ -167,7 +167,8 @@ namespace FFXU.Runtime
             /// Read at the frame's start and at the next frame's by <see cref="UI.PcMenuMeasurements"/> (the bench,
             /// <c>--pc-menu-metrics</c>): the frame's own bounds (<see cref="Bounded"/>). Lane B567: without them (a run
             /// with no <see cref="UI.PcMenuMeasurements"/>) the main thread's clock is read at each <see cref="Sample"/>,
-            /// so its CPU time is known from one sample to the next (<see cref="CpuMs"/>) there too.
+            /// so its CPU time is known from one sample to the next (<see cref="CpuMs"/>) there too, from the frame after
+            /// the key's on: the key's frame starts from <see cref="NoReading"/> (review of B567).
             /// </summary>
             internal BoxHold.Reading Start, End;
             /// <summary>
@@ -197,6 +198,16 @@ namespace FFXU.Runtime
         private readonly List<FrameCost> _frames = new(256);
         // lane B567: the reading at the last sample, where the loop takes none (the main thread's clock between two samples)
         private BoxHold.Reading _lastReading;
+        /// <summary>
+        /// Review of B567: no reading. A report's key's frame starts from it (<see cref="StartMeasuring"/>). With the loop the
+        /// samples read the loop's readings, which bound that frame too (<see cref="Sample"/>). Without one (normal play, the
+        /// report's own self-check) the clock could be read only at the end of <see cref="Begin"/>, after the key's own work, and
+        /// paired with the next sample's reading that left the key's work out of the frame and counted the next frame's head in
+        /// it: x-left's key frame, 12.04 ms of work with 3.15 of the key's work before the reading, came out as 8.75 ms of the
+        /// thread's own CPU, "the rest it waited". So that frame's CPU time is not known there (<see cref="FrameCost.CpuKnown"/>):
+        /// the gate reads its whole work, as before the lane, and the frames after it are read from sample to sample.
+        /// </summary>
+        private static readonly BoxHold.Reading NoReading = new() { Frame = int.MinValue };
         // lane B567: the collector's count and every thread's allocated bytes at the last sample (a frame's own is the difference)
         private int _lastCollections;
         private long _lastAllocated;
@@ -1527,9 +1538,10 @@ namespace FFXU.Runtime
             if (_measuring) StopMeasuring();
             _frames.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
             _keyFrameMs = -1; _longestMs = 0; _longestAt = 0; _doneRawMs = 0;
-            // lane B567: the key's frame is counted from here (the loop's readings bound it where there is a loop; else the
-            // clock is read at each sample)
-            _lastReading = UI.PcMenuMeasurements.Current == null ? BoxHold.Take() : default;
+            // lane B567: the key's frame is counted from here. With the loop (<see cref="UI.PcMenuMeasurements"/>) the samples
+            // read its readings, which bound the key's frame; without it that frame starts from no reading (review of B567,
+            // <see cref="NoReading"/>), and the samples after it read the clock from one to the next
+            _lastReading = NoReading;
             _lastCollections = GC.CollectionCount(0);
             _lastAllocated = AllocCounter.TotalBytes();
             // lane B567: FFXU's parts of the main thread's time for these frames, where the frame-telemetry collector is not
