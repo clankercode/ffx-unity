@@ -16,6 +16,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## test-hold-resets: LANDED 6ff0b3a67 (lane c4c8f7e67)
+B463 seam-2 follow-up, test-only. `RealDataIsolation.ResetRuntime()` now clears `MapLayers` UI overlay holds,
+`MessageView` hidden message-window holds and (review) the `ClipOverrides` registry before and after every test, so a
+test that fails between Hold and Release no longer hides later tests' overlays or windows. Full EditMode 6791/0/50
+(lead and reviewer). glm54 medium review: land with follow-ups, 1 fix (ClipOverrides). Follow-ups: (a) after clearing
+`HiddenWindowHolds`, re-sync live windows (`SyncOwnerHide`) so a live `Ui` never keeps a stale hidden plate
+(unreachable in EditMode today); (b) reset `GameInput.HoldAll` and the four `GameInput` flags fixtures patch by hand
+(`OwnModeKeys`, `OwnModeDrawn`, `HorizontalListNav`, `Turn`), and drop pending pause-key asks; (c) decide one by one
+on `ClothModes`, `SoundtrackToggle`, `WalkModel`, `ModActions`, `AbilityPageActions`, `WalkFloor`, `RoomUnderFloor`,
+and the three airship-map static hooks (review: `.scratch/landed/test-hold-resets/REVIEW.md`).
+
 ## B558 lake-gpu-cuts: LANDED f0596097c (lane 1c6b74c0a)
 Follow-up to B548. Lake GPU cost **not** brought under the ~1 ms guide: +2.13 ms (maca00) / +2.44 ms (maca02) GPU
 at 1861x1024 on x-left; nearly all of it is the deep-ice fracture trace. Cuts (b) skip `LakeCurtain` past depth 700
