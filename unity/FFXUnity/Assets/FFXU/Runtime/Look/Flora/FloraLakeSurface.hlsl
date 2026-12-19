@@ -13,9 +13,9 @@
 
 // x: master (0 off .. 1), y: deep ice, z: wind, w: snow (each 1 for the default look, 0..2)
 float4 _FloraLakeParams;
-// per material: x 1 on the level lake ice (deep cracks), 0 on banks, mounds and walls; yzw unused (the crack
-// network is one world-space field for the whole room, so it runs on across material and mesh seams)
-float4 _FloraLakeMat;
+// per material (_FloraLakeMat, in ClassicSurface.hlsl's UnityPerMaterial for the SRP Batcher, lane B558): x 1 on the
+// level lake ice (deep cracks), 0 on banks, mounds and walls; yzw unused (the crack network is one world-space field
+// for the whole room, so it runs on across material and mesh seams)
 // x: 1 draws the masks instead of the look (--flora-lake=masks: red ice, green snow, blue deep cracks); y: 1 when the
 // room's walk-mesh floor field is uploaded (_FloraWalkField, shared with the moss); z: 1 draws the place view
 // (--flora-lake=place: each deep-ice texel by its height above the floor, distance from it and tilt); w: 1 turns the
