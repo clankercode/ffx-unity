@@ -194,6 +194,8 @@ namespace FFXU.Modding
             internal int MixCatCachedTextVersion = -1;
             internal MixTableData MixCatCachedTable;
             internal DynValue MixCatCached;
+            internal int MixNamesCachedTextVersion = -1; // API 53 (lane B564): the list ffxu.mix.item_names() keeps
+            internal DynValue MixNamesCached;
         }
 
         private void Api28(Mod m, Table ffxu, Table ui)
@@ -204,6 +206,7 @@ namespace FFXU.Modding
             mix.Set("command_name", DynValue.NewCallback((c, a) => MixCommandNameOf(m, a), "command_name"));
             mix.Set("catalog", DynValue.NewCallback((c, a) => MixCatalogOf(m), "catalog"));
             mix.Set("pairs_for", DynValue.NewCallback((c, a) => MixPairsForOf(m, a), "pairs_for"));
+            if (m.Manifest.Api >= 53) AddApi53(m, mix); // lane B564 (item_names)
             ffxu.Set("mix", ReadOnly(m, mix, "ffxu.mix"));
 
             ui.Set("scroll", DynValue.NewCallback((c, a) => ScrollItem(m, a), "scroll"));
@@ -218,6 +221,8 @@ namespace FFXU.Modding
             m.MixCatCachedVersion = 0;
             m.MixInvCachedTextVersion = -1;
             m.MixCatCachedTextVersion = -1;
+            m.MixNamesCached = null;
+            m.MixNamesCachedTextVersion = -1;
         }
 
         /// <summary>Fires API 28 <c>mix_used(ev)</c> to every running API &gt;= 28 mod handling it.</summary>
