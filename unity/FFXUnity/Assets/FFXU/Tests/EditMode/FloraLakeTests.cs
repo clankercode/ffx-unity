@@ -336,6 +336,14 @@ namespace FFXU.Tests.EditMode
             }
             // lane B563: the nine other flora shaders' Properties floats moved into the same buffer (a second
             // UnityPerMaterial is illegal; left loose, the SRP Batcher skips the shader).
+            // The floats are every name on the buffer's flora lines (the ones holding _MaxDistance and _SkinMean), so
+            // one added there is guarded too (review: a hard-coded list missed the hero's six, and a loose
+            // `float _Rim;` in FloraHero passed this test).
+            var moved = new System.Collections.Generic.List<string>();
+            foreach (Match line in Regex.Matches(cbuffer, @"^float[^;]*\b(?:_MaxDistance|_SkinMean)\b[^;]*;", RegexOptions.Multiline))
+                foreach (Match n in Regex.Matches(line.Value, @"(_[A-Za-z0-9]+)\b")) moved.Add(n.Value);
+            Assert.AreEqual(15, moved.Count, "the flora floats ClassicSurface.hlsl declares (B563)");
+            string movedNames = string.Join("|", moved);
             foreach (var shader in new[]
             {
                 "Flora/Resources/FloraBush.shader", "Flora/Resources/FloraCover.shader", "Flora/Resources/FloraCrystal.shader",
@@ -355,18 +363,21 @@ namespace FFXU.Tests.EditMode
                     Assert.IsTrue(declared.Contains(p.Groups[1].Value), shader + ": " + p.Groups[1].Value + " is a Material property outside UnityPerMaterial");
                 }
                 Assert.Greater(listed, 0, shader + ": its Properties block was read");
-                Assert.IsFalse(Regex.IsMatch(text, @"^\s*float[24]?\s+[^=;]*\b(_MaxDistance|_SkinMean|_SkinGlow|_SkinLight|_Textured|_CrystalLook|_TexScale|_UseGreenMask|_GrassCut)\b", RegexOptions.Multiline),
+                Assert.IsFalse(Regex.IsMatch(text, @"^\s*float[24]?\s+[^=;]*\b(" + movedNames + @")\b", RegexOptions.Multiline),
                     shader + ": a Properties float redeclared beside the shared buffer");
             }
         }
 
         /// <summary>
         /// Lane B563: every shader that replaces ClassicMap on map geometry has ClassicMap's TargetMask and TargetId
-        /// passes (same names, same LightMode tags, so the outline treats that ground as ClassicMap ground). The set is
-        /// the map family's comparison in <c>MapSurfaces.Of</c> (not its water early-out: water is not a ClassicMap
-        /// copy) plus every Resources shader a Look script copies onto a classic material.
+        /// passes (same names, same LightMode tags). The set is the map family's comparison in <c>MapSurfaces.Of</c>
+        /// (not its water early-out: water is not a ClassicMap copy) plus every Resources shader a Look script copies
+        /// onto a classic material.
         /// The passes are ClassicMap's, via UsePass. An include-only program is dropped: Unity reads #pragma before
         /// expanding includes, so FindPass never sees that pass.
+        /// What ships today: the outline draws battlers and depth-tests the scene's depth, and battle grounds are
+        /// ClassicMap, so no draw goes through these two passes. A renderer wearing one of these shaders would take
+        /// ClassicMap's pass instead of the outline's fallback pass (<c>BattleTargetOutline.PassesFor</c>).
         /// </summary>
         [Test]
         public void MapReplacingShadersHaveClassicMapTargetPasses()
