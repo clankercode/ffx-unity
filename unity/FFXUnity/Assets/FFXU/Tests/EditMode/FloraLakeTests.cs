@@ -304,15 +304,14 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        // lane B558: a deep-ice keyword doubled FloraLakeMap's forward variants (512 -> 1024, about +620 s of shader
+        // compile CPU per graphics API) for no GPU gain (the dynamic branch already skips the crack network), so the deep
+        // ice stays a per-material value (_FloraLakeMat.x) on one shader.
         [Test]
-        public void OnlyDeepIceCopiesCompileTheCrackNetwork()
+        public void DeepIceIsAMaterialValueNotAKeyword()
         {
-            string dir = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora");
-            string shader = File.ReadAllText(Path.Combine(dir, "Resources", "FloraLakeMap.shader"));
-            var forward = Regex.Match(shader, "\"LightMode\"\\s*=\\s*\"UniversalForward\".*?ENDHLSL", RegexOptions.Singleline).Value;
-            StringAssert.Contains("multi_compile_local_fragment _ " + FloraLake.DeepKeyword, forward, "a fragment-only local keyword");
-            string surface = File.ReadAllText(Path.Combine(dir, "FloraLakeSurface.hlsl"));
-            StringAssert.IsMatch(@"#if FFXU_LAKE_DEEP\s+(UNITY_BRANCH\s+)?if \(deepK \* deepS > \.005\)", surface, "the deep block sits behind the keyword");
+            string shader = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "Resources", "FloraLakeMap.shader"));
+            StringAssert.DoesNotContain("FFXU_LAKE_DEEP", shader, "no deep-ice keyword");
         }
     }
 }
