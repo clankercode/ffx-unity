@@ -218,7 +218,15 @@ mapfile -d '' argv < "$SIM_ARGV"
 run "$tmp/c8.out" 'export FAKE_UNITY_NOXML=1; main test EditMode QuitCodes' local
 (( rc == 1 )) && grep -qF 'FAIL: the EditMode test here wrote no results XML' "$tmp/c8.out" || fail "a local test without XML came home as $rc"
 run "$tmp/c9.out" 'main test EditMode QuitCodes' local; (( rc == 0 )) || fail "a local test returned $rc"
-ok 'verdicts: a crash quotes the crash line and our frames (test and build); 0-byte, missing and unfinished XML = exit 1; local too'
+# An editor that failed without crashing (a compile error's end) and wrote no results: one FAIL line, and the
+# status it had is kept (review of B566: it came home as its status alone, with nothing that said FAIL).
+run "$tmp/v-fail.out" 'export FAKE_UNITY_NOXML=1 FAKE_UNITY_EXIT=1; main test EditMode QuitCodes'
+(( rc == 1 )) && [[ $(grep -c '^FAIL' "$tmp/v-fail.out") == 1 ]] && grep -qF 'FAIL: the EditMode test on x-left wrote no results XML' "$tmp/v-fail.out" \
+    || fail "an editor that failed without a crash and wrote nothing (remote): rc=$rc, $(grep -c '^FAIL' "$tmp/v-fail.out") FAIL lines: $(grep '^FAIL' "$tmp/v-fail.out" | head -2)"
+run "$tmp/v-fail-local.out" 'export FAKE_UNITY_NOXML=1 FAKE_UNITY_EXIT=1; main test EditMode QuitCodes' local
+(( rc == 1 )) && [[ $(grep -c '^FAIL' "$tmp/v-fail-local.out") == 1 ]] && grep -qF 'FAIL: the EditMode test here wrote no results XML' "$tmp/v-fail-local.out" \
+    || fail "an editor that failed without a crash and wrote nothing (local): rc=$rc, $(grep -c '^FAIL' "$tmp/v-fail-local.out") FAIL lines: $(grep '^FAIL' "$tmp/v-fail-local.out" | head -2)"
+ok 'verdicts: a crash quotes the crash line and our frames (test and build); 0-byte, missing and unfinished XML = exit 1; local too; an editor that failed without a crash and wrote nothing: one FAIL line, its status kept'
 
 # --- Whole run: every slot taken was given back, nothing of the runs is left, the host lock is free ----------------
 for pid in "${started[@]}"; do

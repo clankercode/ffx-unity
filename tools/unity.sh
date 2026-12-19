@@ -514,13 +514,17 @@ remote_under_lock() {
     esac
     return "$rc"
 }
+# Whether the editor's words say it crashed: what report_editor_crash quotes. $1 = the log, or empty.
+editor_crashed() {
+    [[ -n ${1:-} && -f $1 ]] || return 1
+    grep -qE '^(Caught fatal signal|Crash!!!|Obtained [0-9]+ stack frames)' -- "$1" 2>/dev/null
+}
 # A crashed editor says so in its own output before it dies. $1 = where its words are (the editor log, or the
 # session's output for a test), $2 = what ran. Prints the crash line and the frames that name our code, so the
 # verdict says why without opening anything. Nothing is printed when there was no crash.
 report_editor_crash() {
     local log=$1 what=$2
-    [[ -f $log ]] || return 0
-    if ! grep -qE '^(Caught fatal signal|Crash!!!|Obtained [0-9]+ stack frames)' -- "$log" 2>/dev/null; then return 0; fi
+    editor_crashed "$log" || return 0
     printf 'FAIL: the Unity editor crashed (%s). Its own words, from %s:\n' "$what" "$log" >&2
     # One awk per question and no `| head`: under pipefail a producer that head cuts short fails (a write to a closed
     # pipe), and that ended the run in the middle of this report, with exit 2.
@@ -1565,8 +1569,16 @@ main() {
             if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
                 failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
                 if [[ ${failed:-1} == 0 ]]; then status=0; fi
-            else
-                if [[ $status -ne 0 ]]; then report_editor_crash "$verdict_log" "$what"; fi
+            elif [[ $status -ne 0 ]]; then
+                # No complete results and the editor's own end: one FAIL line says so whatever its status (review of
+                # B566: a compile error came home as its status alone). A crash keeps its own line, and a run that
+                # the time limit or a lost session ended (124, 129, 130, 143) said FAIL already.
+                if [[ $status == 124 || $status == 129 || $status == 130 || $status == 143 ]] \
+                        || editor_crashed "$verdict_log"; then
+                    report_editor_crash "$verdict_log" "$what"
+                else
+                    results_verdict "$results" "$what" "$verdict_log" || true
+                fi
             fi
             if [[ $status == 0 ]]; then
                 # The editor said all is well: its results XML must say so too. One that is missing, 0 bytes or
