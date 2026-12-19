@@ -362,7 +362,19 @@ namespace FFXU.Interop
         public int EffectDrawOwnersInto(uint update, ref byte[] buffer) => CopyInto(ffxu_effect_draw_owners(_game, update, out var b), b, ref buffer);
         public int[] EffectDrawOwners(uint update) => Words(Bytes(ffxu_effect_draw_owners(_game, update, out var b), b));
 
-        public bool RequestBattle(int field, int group, int formation) => ffxu_request_battle(_game, field, group, formation) != 0;
+        /// <summary>
+        /// Lane B565: the last battle <see cref="RequestBattle"/> accepted, as <c>field,group,formation</c>.
+        /// Empty until one is. The shared self-test game-over watch names a battle from this when no
+        /// <c>--battle=</c> was given.
+        /// </summary>
+        public static string LastRequestedBattle { get; private set; } = "";
+
+        public bool RequestBattle(int field, int group, int formation)
+        {
+            bool ok = ffxu_request_battle(_game, field, group, formation) != 0;
+            if (ok) LastRequestedBattle = field + "," + group + "," + formation;
+            return ok;
+        }
         public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
         /// <summary>Self-checks only: party actor <paramref name="actor"/>'s Overdrive gauge full at the first turn menu.</summary>
         public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
@@ -422,6 +434,30 @@ namespace FFXU.Interop
         {
             if (_game == IntPtr.Zero) return false;
             try { return ffxu_request_battle_win(_game) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+#endif
+
+        /// <summary>
+        /// Development only (lane B565): ends the active battle as the party falling through the game's own
+        /// end-of-battle path (<c>END_FORCED</c> 1). Never edits HP. Refused in release builds, and native also
+        /// refuses unless the process was started with <c>--selftest-wipe</c>. Result appears in
+        /// <see cref="RequestResults"/>. True means the job was queued, not that the battle has ended yet.
+        /// </summary>
+        public bool RequestBattleLose()
+        {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            return false;
+#else
+            return TryRequestBattleWin(_allowDevBattleWin, InvokeRequestBattleLose);
+#endif
+        }
+
+#if !FFXU_RELEASE || UNITY_EDITOR
+        private bool InvokeRequestBattleLose()
+        {
+            if (_game == IntPtr.Zero) return false;
+            try { return ffxu_request_battle_lose(_game) != 0; }
             catch (EntryPointNotFoundException) { return false; }
         }
 #endif
