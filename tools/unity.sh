@@ -236,6 +236,7 @@ EOF
 }
 remote_fetch_player() {
     local host=$1 dir=$2
+    mkdir -p -- "$FFXU_PLAYER_DIR"
     rsync -a --delete "$host:$dir/player/linux64/" "$FFXU_PLAYER_DIR/linux64/"
 }
 remote_fetch_results() {
