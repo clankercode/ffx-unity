@@ -416,6 +416,35 @@ namespace FFXU.Tests.EditMode
             finally { UnityEngine.Object.DestroyImmediate(tex); }
         }
 
+        // Review B560: the look switch is real and complete. Every look of the enum is in Looks (so the sheet tests
+        // above cover it), the shipped one is among them, the game's sheet (BuildPixels()) is the shipped look's and no
+        // other look's, and a cell keeps the chocobo's size and clock whoever draws it.
+        [Test]
+        public void CactuarLooksCoverTheEnumAndTheGameDrawsOnlyTheShippedOne()
+        {
+            var looks = AutosaveCactuarSprite.Looks;
+            Assert.That(looks, Is.Unique);
+            Assert.That(looks.Length, Is.EqualTo(Enum.GetValues(typeof(AutosaveCactuarSprite.Look)).Length),
+                "a look missing from Looks gets no sheet test");
+            Assert.That(looks, Does.Contain(AutosaveCactuarSprite.Shipped));
+            Assert.That(AutosaveCactuarSprite.FrameWidth, Is.EqualTo(AutosaveChocoboSprite.FrameWidth), "same cell width");
+            Assert.That(AutosaveCactuarSprite.FrameHeight, Is.EqualTo(AutosaveChocoboSprite.FrameHeight), "same cell height");
+            Assert.That(AutosaveCactuarSprite.FrameCount, Is.EqualTo(AutosaveChocoboSprite.FrameCount), "same cycle");
+            Assert.That(AutosaveCactuarSprite.StepFrames * 2, Is.EqualTo(AutosaveCactuarSprite.FrameCount), "two steps per cycle");
+
+            var shipped = AutosaveCactuarSprite.BuildPixels();
+            foreach (var look in looks)
+            {
+                var pixels = AutosaveCactuarSprite.BuildPixels(look);
+                bool same = pixels.Length == shipped.Length;
+                for (int i = 0; same && i < pixels.Length; i++)
+                    same = pixels[i].r == shipped[i].r && pixels[i].g == shipped[i].g &&
+                           pixels[i].b == shipped[i].b && pixels[i].a == shipped[i].a;
+                Assert.That(same, Is.EqualTo(look == AutosaveCactuarSprite.Shipped),
+                    $"{look}: BuildPixels() draws {(look == AutosaveCactuarSprite.Shipped ? "" : "not ")}this look");
+            }
+        }
+
         // Lane B555: in a desert room the cactuar runs through a whole autosave window with 0 B allocated per frame, as
         // the chocobo does (the sheet is drawn once, on a worker, when the room is entered).
         [Test]
