@@ -7,7 +7,8 @@
 #      nothing else (an unrelated process with the same name is never touched), with its caller alive or dead;
 #   4. the private display: started for the editor, stopped after it, also at the time limit; off, failing, missing;
 #   5. a crashed editor, a 0-byte, a missing and an unfinished results XML are a clear FAIL;
-#   6. bad settings are refused before anything is taken.
+#   6. bad settings are refused before anything is taken;
+#   7. the review of B566: the slots are given back when the host turns out busy after the project sync.
 set -euo pipefail
 export FAKE_HOST_REAL_LOCKS=1 FFXU_BUILD_SLOTS=1
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib_unity_fake_host.sh"
@@ -19,6 +20,7 @@ first_line() {   # $1 = pid, $2 = event, $3 = lock: the number of the first such
         END { if (!found) print 0 }' "$log"
 }
 all_dead() { local pid; for pid in $(recorded_pids); do alive "$pid" && return 1; done; return 0; }
+exists() { [[ -e $1 ]]; }   # for wait_for, which runs its check as a command: `[[` is a keyword, not one
 run() { start "$1" "$2" "${3:-}"; finish "$caller_pid"; }   # as run_caller, named for readability
 session_tries() { grep -c "^ssh x-left bash -c 'set -euo pipefail" "$SIM_CALLS" || true; }
 
@@ -228,6 +230,43 @@ run "$tmp/v-fail-local.out" 'export FAKE_UNITY_NOXML=1 FAKE_UNITY_EXIT=1; main t
     || fail "an editor that failed without a crash and wrote nothing (local): rc=$rc, $(grep -c '^FAIL' "$tmp/v-fail-local.out") FAIL lines: $(grep '^FAIL' "$tmp/v-fail-local.out" | head -2)"
 ok 'verdicts: a crash quotes the crash line and our frames (test and build); 0-byte, missing and unfinished XML = exit 1; local too; an editor that failed without a crash and wrote nothing: one FAIL line, its status kept'
 
+# --- 7. Review of B566 ------------------------------------------------------------------------------------------------
+# Another job takes the host's lock while this run syncs its project (between "seen free" and "taken"): the slots
+# taken before the sync go back for the wait that follows, and are taken again after it.
+mkdir -p "$tmp/holdafter"
+cat > "$tmp/holdafter/rsync" <<'EOF'
+#!/bin/bash
+# The first sync call waits until the test says so: the moment for another job to take the host's lock.
+if [[ ! -e $SIM_SYNCING ]]; then
+    : > "$SIM_SYNCING"
+    while [[ ! -e $SIM_GO ]]; do sleep 0.05; done
+fi
+exec "$FAKE_HOST_BIN/rsync" "$@"
+EOF
+chmod +x "$tmp/holdafter/rsync"
+SIM_SYNCING=$tmp/syncing SIM_GO=$tmp/go   # the two signals between the sync and the test
+export SIM_SYNCING SIM_GO
+start "$tmp/w3.out" "export PATH=\"$tmp/holdafter:\$PATH\"; main test EditMode QuitCodes"; w3=$caller_pid
+wait_for 20 exists "$SIM_SYNCING"
+hold_host_lock 'late-lane: BuildLinux64 (PID 1, since 10:05)'
+: > "$SIM_GO"
+wait_for 20 grep -qF 'Waiting for the other Unity job on x-left (held by: late-lane' "$tmp/w3.out"
+(( $(logged "$w3" acquired build.lock | wc -l) == 1 && $(logged "$w3" released build.lock | wc -l) == 1 \
+    && $(logged "$w3" acquired unity.lock | wc -l) == 1 && $(logged "$w3" released unity.lock | wc -l) == 1 )) \
+    || fail "slots taken before the sync are held while the run only waits for the host: $(logged "$w3" acquired build.lock | wc -l) taken, $(logged "$w3" released build.lock | wc -l) given back"
+synced=$(grep -nF 'Remote project synced' "$tmp/w3.out" | head -1 | cut -d: -f1)
+waiting=$(grep -nF 'Waiting for the other Unity job on x-left (held by: late-lane' "$tmp/w3.out" | head -1 | cut -d: -f1)
+(( synced < waiting )) || fail "the wait ($waiting) did not come after the sync ($synced)"
+release_host_lock
+finish "$w3"; (( rc == 0 )) || fail "a run that found the host busy after its sync returned $rc: $(tail -c 400 "$tmp/w3.out")"
+grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/w3.out")" || fail 'no passing XML after the wait that followed the sync'
+grep -qF 'The editor lock on x-left is free after' "$tmp/w3.out" || fail 'the end of the wait is not said'
+(( $(logged "$w3" acquired build.lock | wc -l) == 2 && $(logged "$w3" released build.lock | wc -l) == 2 \
+    && $(logged "$w3" acquired unity.lock | wc -l) == 2 && $(logged "$w3" released unity.lock | wc -l) == 2 \
+    && $(logged "$w3" acquired unity-host.lock | wc -l) == 2 && $(logged "$w3" released unity-host.lock | wc -l) == 2 )) \
+    || fail "not two takes and two give-backs after the sync: $(grep -c "pid=$w3" "$log") lines of this caller in the history"
+ok 'slots: given back when the host turns out busy after the project sync, taken again after the wait (2 of each, all given back)'
+
 # --- Whole run: every slot taken was given back, nothing of the runs is left, the host lock is free ----------------
 for pid in "${started[@]}"; do
     [[ $pid != "$t2" ]] || continue   # SIGKILL runs no trap: its slot went with its process (the runs after it prove it)
@@ -240,4 +279,4 @@ end_recorded
 kill "$unrelated" 2>/dev/null || true; wait "$unrelated" 2>/dev/null || true
 lock_free || fail 'the host lock is not free at the end'
 [[ -z $(ls "$co/.scratch"/fetch-results.* 2>/dev/null) ]] || fail 'a results fetch folder was left behind'
-echo "unity remote guards test: PASS (settings, slots while waiting, lost race, time limit, display, crash and XML verdicts; real slot functions, $sim_shell as the login shell)"
+echo "unity remote guards test: PASS (settings, slots while waiting and after the sync, lost race, time limit, display, crash and XML verdicts; real slot functions, $sim_shell as the login shell)"
