@@ -71,6 +71,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             velocity = (velocity - omega * k) * e;
         }
 
+        /// <summary>
+        /// Where a spring at <paramref name="value"/> moving at <paramref name="velocity"/> comes to rest when it is let
+        /// coast (<see cref="Spring"/> toward it keeps the speed it has and eases to a stop there, with no turn back).
+        /// </summary>
+        internal static float RestOf(float value, float velocity, float omega) =>
+            omega > 0f ? value + velocity / omega : value;
+
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
     }
 
@@ -113,12 +120,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             public float Value, Velocity, Target;
             public void Step(float omega, float dt) => AirshipHopMath.Spring(ref Value, ref Velocity, Target, omega, dt);
             public void Snap(float v) { Value = Target = v; Velocity = 0f; }
+            public void Coast(float omega) => Target = AirshipHopMath.RestOf(Value, Velocity, omega);
             public bool Settled => Mathf.Abs(Value - Target) < 1e-4f && Mathf.Abs(Velocity) < 1e-3f;
         }
 
         // the place held (board uv), the screen point it is held at (panel units), and how far the view goes there
         private Part _u, _v, _ax, _ay, _pull, _zoom, _spin, _lift;
-        private bool _aimed;
+        private bool _aimed, _held;
         private float _lastNow = float.NaN;
 
         /// <summary>The game's pose for the drawn camera as StateView3D left it on the last frame it ran (before the
@@ -163,6 +171,26 @@ namespace FFXU.Runtime.AirshipMapLooks
             _zoom.Target = zoom;
             _spin.Target = spin;
             _aimed = true;
+            _held = false;
+        }
+
+        /// <summary>
+        /// The view eases to a stop where it is going now (a pointer came to rest on something: what it points at stays
+        /// under it, give or take the last few pixels of the glide). The next <see cref="Aim"/> or <see cref="Release"/>
+        /// moves it again.
+        /// </summary>
+        internal void Hold()
+        {
+            if (!_aimed) return;
+            _u.Coast(TravelOmega);
+            _v.Coast(TravelOmega);
+            _ax.Coast(TravelOmega);
+            _ay.Coast(TravelOmega);
+            _pull.Coast(CloseOmega);
+            _zoom.Coast(CloseOmega);
+            _spin.Coast(SpinOmega);
+            _lift.Coast(LiftOmega);
+            _held = true;
         }
 
         /// <summary>Back to the game's own view, eased (the screen closed).</summary>
@@ -171,6 +199,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _pull.Target = 0f;
             _zoom.Target = 0f;
             _spin.Target = 0f;
+            _held = false;
         }
 
         /// <summary>At once to the game's own view (the room changed, a self-test's fresh start).</summary>
@@ -181,6 +210,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _spin.Snap(0f);
             _lift.Snap(0f);
             _aimed = false;
+            _held = false;
         }
 
         /// <summary>Every part at its target (the view holds still over the game's camera).</summary>
@@ -190,9 +220,6 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>Nothing to put on: released and settled, or never aimed.</summary>
         internal bool AtRest => !_aimed || (_pull.Target == 0f && _zoom.Target == 0f && _spin.Target == 0f && Settled);
 
-        /// <summary>The hop now: pull, zoom (less the lift), spin (self-test log).</summary>
-        internal Vector3 Amount => new Vector3(_pull.Value, _zoom.Value - _lift.Value, _spin.Value);
-
         /// <summary>The springs to <paramref name="now"/> on the screen's clock (the step is capped: a stall does not
         /// fling the view).</summary>
         internal void Advance(float now)
@@ -200,8 +227,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             float dt = float.IsNaN(_lastNow) ? 0f : Mathf.Clamp(now - _lastNow, 0f, 0.1f);
             _lastNow = now;
             if (dt <= 0f) return;
-            float far = new Vector2(_u.Target - _u.Value, _v.Target - _v.Value).magnitude;
-            _lift.Target = _aimed && _pull.Target > 0f ? Lift * Mathf.Clamp01(far / LiftFar) : 0f;
+            // a held view keeps the lift it coasts to (dropping it would zoom the view under a resting pointer)
+            if (!_held)
+            {
+                float far = new Vector2(_u.Target - _u.Value, _v.Target - _v.Value).magnitude;
+                _lift.Target = _aimed && _pull.Target > 0f ? Lift * Mathf.Clamp01(far / LiftFar) : 0f;
+            }
             _u.Step(TravelOmega, dt);
             _v.Step(TravelOmega, dt);
             _ax.Step(TravelOmega, dt);

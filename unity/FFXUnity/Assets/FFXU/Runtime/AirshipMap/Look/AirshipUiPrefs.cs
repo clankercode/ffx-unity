@@ -171,10 +171,11 @@ namespace FFXU.Runtime.AirshipMapLooks
 
     /// <summary>
     /// Tells a flight from a refused pick, from the board's phases and the room: the game asked about the pick
-    /// (GameAsks), the board let go of the list without it coming back (Off), and the game then leaves the NavMap room:
-    /// the airship flew there (the game's question is modal, so its Yes is the only way off the map from it). "No"
-    /// brings the list back (Board) and drops the pick, as do <see cref="Patience"/> seconds without leaving. Pure:
-    /// the tests feed it frames.
+    /// (GameAsks with its question on screen), the board let go of the list without it coming back (Off), and the game
+    /// then leaves the NavMap room: the airship flew there (the game's question is modal, so its Yes is the only way off
+    /// the map from it). "No" brings the list back (Board) and drops the pick, as do <see cref="Patience"/> seconds
+    /// without leaving; so does a GameAsks that ends Off without the question ever showing ("the game did not ask
+    /// after Confirm"). Pure: the tests feed it frames.
     /// </summary>
     internal struct AirshipUiFlightWatch
     {
@@ -186,12 +187,12 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>The destination waiting to land (0: none).</summary>
         internal int Pending => _pending;
 
-        /// <summary>One frame: the board's <paramref name="phase"/> and <paramref name="target"/>, the room the game
-        /// stands in (<paramref name="map"/>, 0 while unknown or loading). Returns the destination flown to on the frame
-        /// it lands, else 0.</summary>
-        internal int Step(BoardPhase phase, int target, int map, double now)
+        /// <summary>One frame: the board's <paramref name="phase"/> and <paramref name="target"/>, whether the game's
+        /// question shows (<paramref name="asked"/>), the room the game stands in (<paramref name="map"/>, 0 while
+        /// unknown or loading). Returns the destination flown to on the frame it lands, else 0.</summary>
+        internal int Step(BoardPhase phase, int target, bool asked, int map, double now)
         {
-            if (phase == BoardPhase.GameAsks && target > 0) _asked = target;
+            if (phase == BoardPhase.GameAsks && asked && target > 0) _asked = target;
             if (_last == BoardPhase.GameAsks && phase == BoardPhase.Off && _asked > 0)
             {
                 _pending = _asked;

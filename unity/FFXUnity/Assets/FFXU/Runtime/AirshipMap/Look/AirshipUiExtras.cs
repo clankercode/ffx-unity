@@ -869,11 +869,9 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>The airship is tagged on the map (found, in view and faded in).</summary>
         internal bool ShipShown => _ship is { Clear: true } s && s.Vis.Value(Now) > 0.5f;
         internal Vector2 ShipAt => _ship?.At ?? default;
-        internal Rect ShipPlateRect => _ship != null ? _ship.Plate.worldBound : default;
         internal int RecentCount => _recentCount;
         internal int RecentRow(int i) => _recentRow[i];
         internal Rect RecentRect(int i) => _recentItem[i]?.worldBound ?? default;
-        internal Rect ChipRect => _chip?.worldBound ?? default;
         /// <summary>The course is drawn (ship and place apart, faded in).</summary>
         internal bool CourseShown => _courseVis.Target > 0.5f && _cAlpha > 0.05f;
         /// <summary>Hidden and fully faded out: safe to destroy.</summary>

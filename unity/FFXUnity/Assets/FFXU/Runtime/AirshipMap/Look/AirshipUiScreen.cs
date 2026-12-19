@@ -70,6 +70,11 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         /// <summary>Frames the screen posed anything (cost runs: a settled screen poses nothing).</summary>
         internal int Poses { get; private set; }
+        /// <summary>How many times the marks were placed through the game's camera (the self-test's check that a hidden
+        /// screen does no work).</summary>
+        internal int Placements { get; private set; }
+        // faded out and taken out of the panel's drawing: nothing is placed or posed until it is shown again
+        private bool _putAway;
 
         private float Now => Clock?.Invoke() ?? Time.unscaledTime;
 
@@ -104,7 +109,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             public AirshipUiPlace Place = null!;
             public VisualElement Root = null!, Plate = null!, Leader = null!, Fill = null!;
-            public VisualElement? Lit, Chosen, Glow, Lamp;
+            public VisualElement? Lit, Chosen, Glow;
             public Label Name = null!;
             public Color Text, TextLit, TextChosen;
             public float LeaderIdle = 0.7f, DiamondR;
@@ -320,6 +325,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             To(ref _shown, on ? 1f : 0f, Now, on ? ShowIn : ShowOut, LookCurve.OutCubic, snap);
             if (on)
             {
+                _putAway = false;
                 _root.style.display = DisplayStyle.Flex;
                 ShipAnew(Now);
             }
@@ -336,6 +342,20 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             KeysMove();
             Retarget(Now, snap: true);
+        }
+
+        /// <summary>
+        /// <see cref="SnapToCursor"/> for the look switch: a place chosen on the map stays held where it was clicked
+        /// (the old look's anchor), instead of gliding to the middle of the map as a key pick would.
+        /// </summary>
+        internal void SnapLike(AirshipUiScreen from)
+        {
+            SnapToCursor();
+            if (Cursor.Chosen < 0 || !from._pickAnchored) return;
+            _byPointer = from._byPointer;
+            _pickAnchored = true;
+            _pickAnchor = from._pickAnchor;
+            AimView(Cursor.Index, Cursor.Chosen, false, true);
         }
 
         /// <summary>The pointer moved to <paramref name="p"/> (panel units). A resting pointer keeps the cursor where the keys
@@ -514,6 +534,14 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void LateUpdate()
         {
             float now = Now;
+            // A hidden screen stays built (the next open shows it at once) but does nothing per frame: the game's camera
+            // keeps moving on the NavMap and in every room after it, and placing marks for nobody cost every frame for
+            // the rest of the session. The last pose puts it away.
+            if (!Shown && _shown.Settled(now))
+            {
+                if (!_putAway) Pose(now);
+                return;
+            }
             UpdateShip(now);
             PlaceOnMap(force: false);
             if (_readNameFit) FitReadName();
@@ -534,8 +562,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>
         /// The view follows the cursor: a row the keys step to draws it part way toward the row's place; a chosen place
         /// is flown in on with a turn (held where it was clicked, or in the middle of the open map); a hover with the
-        /// pointer starts no move of its own (a glide already under way still lands); letting a pointer's choice go
-        /// gives the view back to the game. A hidden screen gives it back.
+        /// pointer starts no move, and a glide under way eases to a stop, so the place under the pointer stays there
+        /// to be clicked; letting a pointer's choice go gives the view back to the game. A hidden screen gives it back.
         /// </summary>
         private void AimView(int row, int chosen, bool rowMoved, bool choiceChanged)
         {
@@ -550,6 +578,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 return;
             }
             if (choiceChanged && _byPointer) { hop.Release(); return; }
+            if (rowMoved && _byPointer) { hop.Hold(); return; }
             if ((rowMoved || choiceChanged) && !_byPointer && (uint)row < (uint)Rows.Length && Rows[row].HasUv)
                 hop.Aim(Rows[row].Uv, focus, StepPull, StepZoom, 0f);
         }
@@ -573,6 +602,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (!force && !_labelsPending && cam == _cam && screen == _lastScreen && t.position == _lastCamPos
                 && t.rotation == _lastCamRot && Mathf.Approximately(cam.fieldOfView, _lastCamFov)) return;
             _cam = cam;
+            Placements++;
             _lastScreen = screen;
             _lastCamPos = t.position;
             _lastCamRot = t.rotation;
@@ -868,7 +898,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             Poses++;
             float shown = Mathf.Clamp01(_shown.Value(now));
             _root.style.opacity = shown;
-            if (shown <= 0f && _shown.Settled(now)) _root.style.display = DisplayStyle.None;
+            if (shown <= 0f && _shown.Settled(now)) { _root.style.display = DisplayStyle.None; _putAway = true; }
             float cursor = _cursorY.Value(now), scroll = _scrollY.Value(now), chosen = Mathf.Clamp01(_chosen.Value(now));
             if (_rowsBox != null) _rowsBox.style.translate = new Translate(0f, -scroll);
             if (_cursorBar != null) _cursorBar.style.translate = new Translate(0f, cursor);
@@ -948,7 +978,6 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (m.Lit != null) m.Lit.style.opacity = deco * (1f - sel);
                 if (m.Chosen != null) m.Chosen.style.opacity = sel;
                 if (m.Glow != null) m.Glow.style.opacity = Mathf.Max(deco * 0.8f, sel);
-                if (m.Lamp != null) m.Lamp.style.opacity = Mathf.Max(deco, sel);
                 m.Fill.style.opacity = Mathf.Max(sel, 0.35f * deco);
                 float grow = 1f + 0.18f * deco + 0.12f * (selRaw - sel) * 4f + 0.08f * sel;
                 m.Fill.style.scale = new Scale(new Vector2(grow, grow));

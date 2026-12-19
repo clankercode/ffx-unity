@@ -101,12 +101,12 @@ namespace FFXU.Tests
 
         // ------------------------------------------------------------------ the flight watch
 
-        private static int Run(ref AirshipUiFlightWatch w, params (BoardPhase phase, int target, int map, double t)[] frames)
+        private static int Run(ref AirshipUiFlightWatch w, params (BoardPhase phase, int target, bool asked, int map, double t)[] frames)
         {
             int flown = 0;
             foreach (var f in frames)
             {
-                int r = w.Step(f.phase, f.target, f.map, f.t);
+                int r = w.Step(f.phase, f.target, f.asked, f.map, f.t);
                 if (r != 0) flown = r;
             }
             return flown;
@@ -119,16 +119,16 @@ namespace FFXU.Tests
             const int nav = AirshipMapData.NavMapRoom;
             var w = new AirshipUiFlightWatch();
             int flown = Run(ref w,
-                (BoardPhase.Board, 0, nav, 0.0),
-                (BoardPhase.Driving, 7, nav, 0.5),
-                (BoardPhase.GameAsks, 7, nav, 1.0),
-                (BoardPhase.GameAsks, 7, nav, 2.0));
+                (BoardPhase.Board, 0, false, nav, 0.0),
+                (BoardPhase.Driving, 7, false, nav, 0.5),
+                (BoardPhase.GameAsks, 7, true, nav, 1.0),
+                (BoardPhase.GameAsks, 7, true, nav, 2.0));
             Assert.That(flown, Is.EqualTo(0), "not while the game asks");
             flown = Run(ref w,
-                (BoardPhase.Off, 0, nav, 2.5),
-                (BoardPhase.Off, 0, 0, 3.0),
-                (BoardPhase.Off, 0, 208, 4.0),
-                (BoardPhase.Off, 0, 208, 4.1));
+                (BoardPhase.Off, 0, false, nav, 2.5),
+                (BoardPhase.Off, 0, false, 0, 3.0),
+                (BoardPhase.Off, 0, false, 208, 4.0),
+                (BoardPhase.Off, 0, false, 208, 4.1));
             Assert.That(flown, Is.EqualTo(7));
             Assert.That(w.Pending, Is.EqualTo(0));
         }
@@ -140,23 +140,34 @@ namespace FFXU.Tests
             const int nav = AirshipMapData.NavMapRoom;
             var no = new AirshipUiFlightWatch();
             Assert.That(Run(ref no,
-                (BoardPhase.GameAsks, 7, nav, 0.0),
-                (BoardPhase.Off, 0, nav, 0.5),
-                (BoardPhase.Board, 0, nav, 0.6),
-                (BoardPhase.Off, 0, 0, 5.0),
-                (BoardPhase.Off, 0, 20, 6.0)), Is.EqualTo(0), "No brought the list back");
+                (BoardPhase.GameAsks, 7, true, nav, 0.0),
+                (BoardPhase.Off, 0, false, nav, 0.5),
+                (BoardPhase.Board, 0, false, nav, 0.6),
+                (BoardPhase.Off, 0, false, 0, 5.0),
+                (BoardPhase.Off, 0, false, 20, 6.0)), Is.EqualTo(0), "No brought the list back");
 
             var quit = new AirshipUiFlightWatch();
             Assert.That(Run(ref quit,
-                (BoardPhase.GameAsks, 7, nav, 0.0),
-                (BoardPhase.Off, 0, nav, 0.5),
-                (BoardPhase.Off, 0, 21, AirshipUiFlightWatch.Patience + 1.0)), Is.EqualTo(0), "too long on the map");
+                (BoardPhase.GameAsks, 7, true, nav, 0.0),
+                (BoardPhase.Off, 0, false, nav, 0.5),
+                (BoardPhase.Off, 0, false, 21, AirshipUiFlightWatch.Patience + 1.0)), Is.EqualTo(0), "too long on the map");
 
             var never = new AirshipUiFlightWatch();
             Assert.That(Run(ref never,
-                (BoardPhase.Board, 0, nav, 0.0),
-                (BoardPhase.Off, 0, nav, 0.5),
-                (BoardPhase.Off, 0, 21, 1.0)), Is.EqualTo(0), "leaving without a question");
+                (BoardPhase.Board, 0, false, nav, 0.0),
+                (BoardPhase.Off, 0, false, nav, 0.5),
+                (BoardPhase.Off, 0, false, 21, 1.0)), Is.EqualTo(0), "leaving without a question");
+
+            // catches: "the game did not ask after Confirm" (GameAsks timed out with no question shown, then Off)
+            // counted as a flight when the player then leaves the map by another way
+            var unasked = new AirshipUiFlightWatch();
+            Assert.That(Run(ref unasked,
+                (BoardPhase.Driving, 7, false, nav, 0.0),
+                (BoardPhase.GameAsks, 7, false, nav, 0.5),
+                (BoardPhase.GameAsks, 7, false, nav, 3.0),
+                (BoardPhase.Off, 0, false, nav, 3.1),
+                (BoardPhase.Off, 0, false, 0, 4.0),
+                (BoardPhase.Off, 0, false, 21, 5.0)), Is.EqualTo(0), "the game never asked");
         }
 
         // ------------------------------------------------------------------ the airship

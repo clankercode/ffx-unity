@@ -26,7 +26,6 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         internal static Color Hex(string hex) => ColorUtility.TryParseHtmlString(hex, out var c) ? c : Color.magenta;
         internal static Color A(Color c, float a) => new Color(c.r, c.g, c.b, a);
-        internal static Color Mix(Color a, Color b, float t) => Color.LerpUnclamped(a, b, t);
 
         // ---- fonts ----
 
@@ -39,19 +38,39 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>A UI typeface (a TTF in a Resources folder) as a dynamic SDF asset, made once.</summary>
         internal static FontAsset? Font(string resource)
         {
-            if (Fonts.TryGetValue(resource, out var have)) return have;
+            if (Fonts.TryGetValue(resource, out var have))
+            {
+                if (have != null) Fallbacks(have);
+                return have;
+            }
             var ttf = Resources.Load<Font>(resource);
             FontAsset? asset = null;
             if (ttf != null)
             {
                 asset = FontAsset.CreateFontAsset(ttf, 90, 9, GlyphRenderMode.SDFAA, 1024, 1024) ?? FontAsset.CreateFontAsset(ttf);
                 // Unity 6.3 TextCore can zero letter spacing on dynamically added kerning pairs: none are read
-                if (asset != null) asset.getFontFeatures = false;
+                if (asset != null) { asset.getFontFeatures = false; Fallbacks(asset); }
             }
             else Debug.LogWarning("ffx airship ui: font " + resource + " is missing");
             Fonts[resource] = asset;
             return asset;
         }
+
+        /// <summary>
+        /// The UI's CJK faces behind <paramref name="asset"/>: place names are the game's own text, so on a Japanese,
+        /// Korean or Chinese game they are drawn in those letters (the Lato, Barlow and Cinzel faces have none). The UI
+        /// loads them for the game's language (<c>Ui.LoadCjkFonts</c>); a face made before that picks them up when the
+        /// next screen is built.
+        /// </summary>
+        private static void Fallbacks(FontAsset asset)
+        {
+            var cjk = FallbacksFor(FFXU.Runtime.UI.Ui.Instance?.CjkFallbacks);
+            if (cjk != null && !ReferenceEquals(asset.fallbackFontAssetTable, cjk)) asset.fallbackFontAssetTable = cjk;
+        }
+
+        /// <summary>The fallback list to hang behind the screen's faces: the UI's CJK faces once any are loaded, else
+        /// none (the face is left as it is).</summary>
+        internal static List<FontAsset>? FallbacksFor(List<FontAsset>? cjk) => cjk != null && cjk.Count > 0 ? cjk : null;
 
         internal static void SetFont(VisualElement e, string resource, float size, float spacingPx = 0f)
         {
@@ -239,17 +258,6 @@ namespace FFXU.Runtime.AirshipMapLooks
             e.style.unitySliceTop = SoftSlice; e.style.unitySliceBottom = SoftSlice;
             e.style.unityBackgroundImageTintColor = tint;
             return e;
-        }
-
-        /// <summary>A square turned 45°: the readout's diamond.</summary>
-        internal static VisualElement Diamond(float size, float border, Color edge, Color fill)
-        {
-            var d = Box();
-            d.style.width = size; d.style.height = size;
-            d.style.rotate = new Rotate(new Angle(45f, AngleUnit.Degree));
-            Border(d, border, edge);
-            d.style.backgroundColor = fill;
-            return d;
         }
 
         // ---- Al Bhed ----

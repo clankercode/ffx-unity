@@ -1,7 +1,8 @@
 // FFXU (lane B463b, airship-map-design): the airship screen's pure pieces: easing curves (never linear, ends pinned),
-// tweens that never jump on a retarget, the WCAG contrast measure, the one cursor that the keys, the pad and the mouse
+// tweens that never jump on a retarget, the one cursor that the keys, the pad and the mouse
 // share (steps, scrolling, wheel, hover, confirm, click, back), held-key repeats, the list's rows and marked places,
-// the compass bearing and the self-test's take names. Each test names the broken variant it catches.
+// the compass bearing, the view's hop, the faces' CJK fallbacks and the self-test's take names. Each test names the
+// broken variant it catches.
 using System.Collections.Generic;
 using FFXU.Runtime.AirshipMap;
 using FFXU.Runtime.AirshipMapLooks;
@@ -71,16 +72,6 @@ namespace FFXU.Tests
             Assert.That(tw.Value(0.7f), Is.EqualTo(0f).Within(1e-5f));
             Assert.That(tw.Settled(0.7f), Is.True);
             Assert.That(tw.Settled(0.5f), Is.False);
-        }
-
-        // ---------- colour ----------
-
-        [Test]
-        public void ContrastMatchesWcagReferencePairs()
-        {
-            // catches: luminance taken on sRGB values (no linearising), which overstates mid-grey contrast
-            Assert.That(LookColour.Contrast(Color.black, Color.white), Is.EqualTo(21f).Within(0.01f));
-            Assert.That(LookColour.Contrast(LookColour.Hex("#777777"), Color.white), Is.EqualTo(4.48f).Within(0.02f));
         }
 
         [Test]
@@ -559,6 +550,44 @@ namespace FFXU.Tests
             AirshipHopMath.Spring(ref x, ref v, 2f, 6.5f, 1e-4f);
             Assert.That(v, Is.EqualTo(before).Within(Mathf.Abs(before) * 0.01f + 1e-3f));
             Assert.That(before, Is.GreaterThan(0.5f));
+        }
+
+        [Test]
+        public void AHeldViewCoastsToItsRestWithoutTurningBack()
+        {
+            // catches: a hold that stops the view dead (a jerk under the pointer), or one aimed at the old target or the
+            // current value (the view carries on, then swings back under a resting pointer)
+            const float omega = 6.5f;
+            float x = 0f, v = 0f;
+            for (int i = 0; i < 9; i++) AirshipHopMath.Spring(ref x, ref v, 1f, omega, 1f / 60f);
+            Assert.That(v, Is.GreaterThan(0.5f), "moving when held");
+            float rest = AirshipHopMath.RestOf(x, v, omega);
+            Assert.That(rest, Is.GreaterThan(x).And.LessThan(1f), "ahead of the view, short of the old target");
+            float last = x;
+            for (int i = 0; i < 240; i++)
+            {
+                AirshipHopMath.Spring(ref x, ref v, rest, omega, 1f / 60f);
+                Assert.That(v, Is.GreaterThanOrEqualTo(-1e-5f), "turned back at step " + i);
+                Assert.That(x, Is.GreaterThanOrEqualTo(last - 1e-6f).And.LessThanOrEqualTo(rest + 1e-5f), "step " + i);
+                last = x;
+            }
+            Assert.That(x, Is.EqualTo(rest).Within(1e-3f));
+            // at rest, a hold is no move
+            Assert.That(AirshipHopMath.RestOf(0.3f, 0f, omega), Is.EqualTo(0.3f));
+            Assert.That(AirshipHopMath.RestOf(0.3f, 2f, 0f), Is.EqualTo(0.3f));
+        }
+
+        // ---------- the screen's faces ----------
+
+        [Test]
+        public void TheFacesTakeTheUisCjkFallbacksOnceAnyAreLoaded()
+        {
+            // catches: place names (the game's own text) drawn blank on a Japanese, Korean or Chinese game because the
+            // screen's Latin faces have no fallback, or an empty list hung behind them (which also draws nothing)
+            Assert.That(UiArt.FallbacksFor(null), Is.Null);
+            Assert.That(UiArt.FallbacksFor(new List<UnityEngine.TextCore.Text.FontAsset>()), Is.Null);
+            var cjk = new List<UnityEngine.TextCore.Text.FontAsset> { null };
+            Assert.That(UiArt.FallbacksFor(cjk), Is.SameAs(cjk));
         }
     }
 }

@@ -328,7 +328,6 @@ namespace FFXU.Runtime.AirshipMapLooks
             return holder;
         }
 
-        /// <summary>Absolute, held to the panel's right and bottom edges (so it follows a wider or narrower screen).</summary>
         /// <summary>The readout name's own size and the width it may take; it shrinks from its left end, on the line
         /// under it, so the gap to that line stays.</summary>
         private void ReadNameFits(float size, float room)
@@ -338,6 +337,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_readName != null) _readName.style.transformOrigin = new TransformOrigin(Length.Percent(0), Length.Percent(85));
         }
 
+        /// <summary>Absolute, held to the panel's right and bottom edges (so it follows a wider or narrower screen).</summary>
         private static void AtRight(VisualElement e, float right, float bottom, float width, float height)
         {
             e.style.position = Position.Absolute;

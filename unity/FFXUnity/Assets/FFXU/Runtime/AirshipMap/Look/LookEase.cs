@@ -78,28 +78,4 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         public bool Settled(float now) => _duration <= 0f || now >= _end;
     }
-
-    internal static class LookColour
-    {
-        public static Color Hex(string hex) => ColorUtility.TryParseHtmlString(hex, out var c) ? c : Color.magenta;
-
-        public static Color Alpha(Color c, float a) => new Color(c.r, c.g, c.b, a);
-
-        /// <summary>WCAG relative luminance of an sRGB colour.</summary>
-        public static float Luminance(Color c) => 0.2126f * Linear(c.r) + 0.7152f * Linear(c.g) + 0.0722f * Linear(c.b);
-
-        /// <summary>WCAG contrast ratio of two opaque sRGB colours (1..21).</summary>
-        public static float Contrast(Color a, Color b)
-        {
-            float la = Luminance(a), lb = Luminance(b);
-            return (Mathf.Max(la, lb) + 0.05f) / (Mathf.Min(la, lb) + 0.05f);
-        }
-
-        /// <summary>A colour drawn at <paramref name="alpha"/> over an opaque ground, as the eye sees it (sRGB blend, as
-        /// UI Toolkit blends).</summary>
-        public static Color Over(Color top, float alpha, Color ground) => new Color(
-            Mathf.Lerp(ground.r, top.r, alpha), Mathf.Lerp(ground.g, top.g, alpha), Mathf.Lerp(ground.b, top.b, alpha), 1f);
-
-        private static float Linear(float v) => v <= 0.04045f ? v / 12.92f : Mathf.Pow((v + 0.055f) / 1.055f, 2.4f);
-    }
 }
