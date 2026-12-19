@@ -565,7 +565,7 @@ run_check() {
             >> "$keep/$name.summary"
         # A flaky open gate must not hold up a progress build (the owner, 2026-12-16): a timing-only failure on a quiet,
         # unheld box is confirmed once on x-left --exclusive, and a pass there is logged as a flake (menu_open_verdict).
-        menu_open_verdict "$host" "$plog" "$out" "$keep" "${hosts[@]}" && rc=0
+        if menu_open_verdict "$host" "$plog" "$out" "$keep" "${hosts[@]}"; then rc=0; fi   # (not `&& rc=0`: the last command of a branch must not be able to fail the script)
     fi
     # the check's final state, in one place (lane B500): a verdict that set WARN or FAIL keeps that state; otherwise
     # rc decides. The summary's verdict line and the end table both read it.
