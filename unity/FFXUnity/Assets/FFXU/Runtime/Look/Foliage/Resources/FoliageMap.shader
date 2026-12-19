@@ -67,14 +67,14 @@ Shader "FFXU/Foliage/Map"
             #pragma fragment FoliageFrag
             #pragma target 3.5
             #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
-            #pragma multi_compile_local _ FFX_FOG
-            #pragma multi_compile_local _ FFX_ALPHA_TEST
-            #pragma multi_compile_local _ FFX_PREMUL
-            #pragma multi_compile_local _ FFX_UV_ANIM
-            #pragma multi_compile_local _ FFX_UV1
-            #pragma multi_compile_local _ FFX_UV_MORPH
-            #pragma multi_compile_local _ FFX_UV_SCROLL
-            #pragma multi_compile_local _ FFX_COLOUR_MORPH
+            #pragma multi_compile_local_fragment _ FFX_FOG
+            #pragma multi_compile_local_fragment _ FFX_ALPHA_TEST
+            #pragma multi_compile_local_fragment _ FFX_PREMUL
+            #pragma multi_compile_local_fragment _ FFX_UV_ANIM
+            #pragma multi_compile_local_vertex _ FFX_UV1
+            #pragma multi_compile_local_vertex _ FFX_UV_MORPH
+            #pragma multi_compile_local_vertex _ FFX_UV_SCROLL
+            #pragma multi_compile_local_vertex _ FFX_COLOUR_MORPH
             #define FFX_MAP 1
             #include "../FoliageSurface.hlsl"
             ENDHLSL
@@ -91,14 +91,14 @@ Shader "FFXU/Foliage/Map"
             #pragma vertex FoliageVert
             #pragma fragment FoliageFrag
             #pragma target 3.5
-            #pragma multi_compile_local _ FFX_FOG
-            #pragma multi_compile_local _ FFX_ALPHA_TEST
-            #pragma multi_compile_local _ FFX_PREMUL
-            #pragma multi_compile_local _ FFX_UV_ANIM
-            #pragma multi_compile_local _ FFX_UV1
-            #pragma multi_compile_local _ FFX_UV_MORPH
-            #pragma multi_compile_local _ FFX_UV_SCROLL
-            #pragma multi_compile_local _ FFX_COLOUR_MORPH
+            #pragma multi_compile_local_fragment _ FFX_FOG
+            #pragma multi_compile_local_fragment _ FFX_ALPHA_TEST
+            #pragma multi_compile_local_fragment _ FFX_PREMUL
+            #pragma multi_compile_local_fragment _ FFX_UV_ANIM
+            #pragma multi_compile_local_vertex _ FFX_UV1
+            #pragma multi_compile_local_vertex _ FFX_UV_MORPH
+            #pragma multi_compile_local_vertex _ FFX_UV_SCROLL
+            #pragma multi_compile_local_vertex _ FFX_COLOUR_MORPH
             #define FFX_MAP 1
             #include "../FoliageSurface.hlsl"
             ENDHLSL
@@ -117,11 +117,11 @@ Shader "FFXU/Foliage/Map"
             #pragma target 3.5
             #define FFXU_DEPTH_NORMALS 1
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
-            #pragma multi_compile_local _ FFX_ALPHA_TEST
-            #pragma multi_compile_local _ FFX_UV_ANIM
-            #pragma multi_compile_local _ FFX_UV1
-            #pragma multi_compile_local _ FFX_UV_MORPH
-            #pragma multi_compile_local _ FFX_UV_SCROLL
+            #pragma multi_compile_local_fragment _ FFX_ALPHA_TEST
+            #pragma multi_compile_local_fragment _ FFX_UV_ANIM
+            #pragma multi_compile_local_vertex _ FFX_UV1
+            #pragma multi_compile_local_vertex _ FFX_UV_MORPH
+            #pragma multi_compile_local_vertex _ FFX_UV_SCROLL
             #define FFX_MAP 1
             #include "../FoliageSurface.hlsl"
             ENDHLSL
@@ -140,11 +140,11 @@ Shader "FFXU/Foliage/Map"
             #pragma fragment FoliageCasterFrag
             #pragma target 3.5
             #define FFXU_SHADOW_CASTER 1
-            #pragma multi_compile_local _ FFX_ALPHA_TEST
-            #pragma multi_compile_local _ FFX_UV_ANIM
-            #pragma multi_compile_local _ FFX_UV1
-            #pragma multi_compile_local _ FFX_UV_MORPH
-            #pragma multi_compile_local _ FFX_UV_SCROLL
+            #pragma multi_compile_local_fragment _ FFX_ALPHA_TEST
+            #pragma multi_compile_local_fragment _ FFX_UV_ANIM
+            #pragma multi_compile_local_vertex _ FFX_UV1
+            #pragma multi_compile_local_vertex _ FFX_UV_MORPH
+            #pragma multi_compile_local_vertex _ FFX_UV_SCROLL
             #define FFX_MAP 1
             #include "../FoliageSurface.hlsl"
             ENDHLSL
