@@ -66,6 +66,9 @@ Shader "FFXU/Flora/LakeMap"
             #pragma multi_compile_local _ FFX_UV_MORPH
             #pragma multi_compile_local _ FFX_UV_SCROLL
             #pragma multi_compile_local _ FFX_COLOUR_MORPH
+            // lane B558: only the deep-ice copies (FloraLake.CreateCopy) compile the crack network, so the other copies
+            // do not pay its registers (multi_compile: the copies are made at run time, so no variant may be stripped)
+            #pragma multi_compile_local_fragment _ FFXU_LAKE_DEEP
             #define FFX_MAP 1
             #include "../FloraLakeSurface.hlsl"
             ENDHLSL

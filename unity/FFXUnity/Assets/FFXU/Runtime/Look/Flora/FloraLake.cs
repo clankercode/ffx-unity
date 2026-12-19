@@ -17,6 +17,8 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int ParamsId = Shader.PropertyToID("_FloraLakeParams");
         private static readonly int ViewId = Shader.PropertyToID("_FloraLakeView");
         internal static readonly int MatId = Shader.PropertyToID("_FloraLakeMat");
+        /// <summary>Lane B558: the forward pass's local keyword that compiles the deep-ice crack network.</summary>
+        internal const string DeepKeyword = "FFXU_LAKE_DEEP";
 
         /// <summary>A frozen lake has at least this much level ice (triangles of <see cref="SceneKind.GroundIce"/>).</summary>
         internal const int MinIceTriangles = 800;
@@ -186,6 +188,9 @@ namespace FFXU.Runtime.Looks.Flora
             copy.renderQueue = classic.renderQueue;
             copy.SetShaderPassEnabled("ShadowCaster", classic.GetShaderPassEnabled("ShadowCaster"));
             copy.SetVector(MatId, new Vector4(deepIce ? 1f : 0f, 0f, 0f, 0f));
+            // lane B558: only the deep-ice copies compile the crack network (the rest stop paying its registers)
+            if (deepIce) copy.EnableKeyword(DeepKeyword);
+            else copy.DisableKeyword(DeepKeyword);
             _created.Add(copy);
             MaterialCount++;
             if (deepIce) DeepCount++;
