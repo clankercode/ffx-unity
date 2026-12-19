@@ -363,7 +363,8 @@ namespace FFXU.Tests.EditMode
         /// <summary>
         /// Lane B563: every shader that replaces ClassicMap on map geometry has ClassicMap's TargetMask and TargetId
         /// passes (same names, same LightMode tags, so the outline treats that ground as ClassicMap ground). The set is
-        /// the map family's shader names plus every Resources shader a Look script copies onto a classic material.
+        /// the map family's comparison in <c>MapSurfaces.Of</c> (not its water early-out: water is not a ClassicMap
+        /// copy) plus every Resources shader a Look script copies onto a classic material.
         /// The program is one include, not a copy in each shader.
         /// </summary>
         [Test]
@@ -372,7 +373,8 @@ namespace FFXU.Tests.EditMode
             string runtime = Path.Combine(Application.dataPath, "FFXU", "Runtime");
             var names = new System.Collections.Generic.HashSet<string>();
             string map = File.ReadAllText(Path.Combine(runtime, "Map", "MapRenderer.cs"));
-            var of = Regex.Match(map, @"SurfaceKind Of\(Material material\)\s*\{.*?return Of\(", RegexOptions.Singleline);
+            // Of() names Classic/Water before the family check and returns Solid. That is not a ClassicMap replacement.
+            var of = Regex.Match(map, @"family != ""FFXU/Classic/Map"".*?return SurfaceKind\.None", RegexOptions.Singleline);
             Assert.IsTrue(of.Success, "MapRenderer.Of lists the map family");
             foreach (Match m in Regex.Matches(of.Value, @"""(FFXU/[^""]+)""")) names.Add(m.Groups[1].Value);
             foreach (string cs in Directory.GetFiles(Path.Combine(runtime, "Look"), "*.cs", SearchOption.AllDirectories))
