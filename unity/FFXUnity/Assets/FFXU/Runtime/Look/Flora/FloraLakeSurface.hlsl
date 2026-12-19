@@ -3,8 +3,8 @@
 //  - deep ice on the dark blue lake ice: a broken network of fracture planes seen down into the ice (a thin bright line
 //    at the top and a soft blue-green curtain hanging below it, where the refracted view ray meets the plane), a
 //    network of smaller plates, frost feathering along the cracks, and a sky sheen at grazing angles;
-//  - snow on the bright banks: fine sparkle, a cold lift in the shade, a grain detail normal, wind ripples across the
-//    wind scoured in patches;
+//  - snow on the bright banks: a soft powder lift, broad gentle drifts (flatter on the walk floor), cool blue in the
+//    shade and a fine soft sparkle (lane B559: no periodic ripples or noise-lattice grain);
 //  - wind: powder streaming low over level ground in gusts (long thin wisps and finer threads moving downwind) and
 //    climbing the windward snow faces (snow lifting off the drifts), and a light streaky haze far off.
 // Everything fades with the room's fog, so fogged ground keeps the game's colour. Remastered look only.
@@ -384,43 +384,52 @@ float4 LakeFrag(Varyings v) : SV_Target
         result += (sky * fres * .3 * bright + spec * .35 * sky) * sheenK * min(deepS, 1.5);
     }
 
-    // ---- snow: ripples, fine grain, a cold lift in the shade and sparkle, each relative to the painted colour ------
+    // ---- snow (lane B559): soft, bright powder. A powder lift that evens out the painted grey (darker texels lift
+    // most), broad gentle drifts, cool blue in the shade and a fine soft sparkle, each relative to the painted colour.
+    // B548's sastrugi (a pure sine ~.7 m apart) and its grain normal (finite differences of value noise, which show the
+    // noise's square lattice) drew regular ridges across the snowy walk paths of every lake room; neither is kept. The
+    // drifts are non-periodic (rotated value-noise octaves, metres across), and lie flatter on the floor walked on.
     float snowK = snowW * fade * _FloraLakeParams.w;
     float2 wdir = _FoliageWind.xy;
     UNITY_BRANCH
     if (snowK > .005)
     {
         float3 snow = result;
-        float fine = 1 - smoothstep(.35, 1.1, px);   // fine detail only where a pixel is small enough to hold it
-        // the surface's own plane (by its facing) for grain and sparkle, so walls never get stretched streaks
-        float3 an = abs(N);
-        bool onFlat = an.y >= max(an.x, an.z);
-        float2 sp = onFlat ? v.world.xz : (an.x > an.z ? v.world.zy : v.world.xy);
-        float2 Lp = onFlat ? L.xz : (an.x > an.z ? L.zy : L.xy);
-        // wind ripples (sastrugi): sharp crests across the wind on the drifts' tops, scoured in patches
-        float along = dot(xz, wdir);
-        float phase = along * .9 + LakeNoise(xz * .045) * 6;
-        float crest = pow(.5 + .5 * sin(phase), 3) - .25;
-        float scour = smoothstep(.35, .75, LakeNoise(xz * .018 + 3.3));
-        snow *= 1 + crest * .2 * scour * level * fine;
-        // detail normal: a fine snow grain lit across the sun's direction on the ground
-        float2 g = sp * .7;
-        float h0 = LakeNoise(g), hx = LakeNoise(g + float2(.35, 0)), hz = LakeNoise(g + float2(0, .35));
-        float2 Lg = Lp / max(length(Lp), 1e-3);
-        snow *= 1 + dot(float2(hx - h0, hz - h0), Lg) * .35 * fine * sun;
+        float sl = dot(snow, float3(.299, .587, .114));
+        // powder: lift toward a soft, cool white, more where the paint is darker (grey noise evens out), less in shade
+        float litK = .55 + .45 * sun;
+        float target = lerp(sl, .86 * (.75 + .25 * bright), .45) * litK + sl * (1 - litK);
+        snow *= max(target, 1e-3) / max(sl, 1e-3);
+        snow = lerp(snow, dot(snow, float3(.299, .587, .114)) * float3(.97, .99, 1.04), .25);
+        // drifts: broad and gentle on level snow, rotated octaves (3-12 m) so no lattice or period shows; flatter on
+        // the walk floor (the paths walked on are packed, not drifted)
+        const float2x2 rot = float2x2(.8, -.6, .6, .8);
+        float2 dq = mul(rot, xz);
+        float drift = LakeNoise(dq * .009 + 4.7) * .6 + LakeNoise(mul(rot, dq) * .026 + 1.3) * .4 - .5;
+        float3 walk = LakeFloorPlace(v.world);
+        float onWalk = walk.z > .5 ? (1 - smoothstep(8, 30, walk.y)) * (1 - smoothstep(6, 20, abs(walk.x))) : 0;
+        snow *= 1 + drift * .09 * level * (1 - .7 * onWalk);
         // the cold lift: snow in shade scatters blue (by the painted shade and the shadow map, never per facet)
-        float shade = (1 - smoothstep(.32, .64, luma)) * .6 + (1 - sun) * .4;
-        snow += float3(.02, .034, .066) * shade;
-        // fine sparkle: a few grains catch the light (one plane per surface, by its facing)
-        float grain = .85;
-        float2 cg = sp / grain, ci = floor(cg), cf = cg - ci;
-        float2 h2 = LakeHash22(ci + 3.7);
-        float rare = step(.93, LakeHash21(ci + 11.1));
-        float dotMask = 1 - smoothstep(.08, .18, length(cf - (.2 + .6 * h2)));
-        float3 facet = normalize(N + (float3(h2.x, frac(h2.y * 7.1), h2.y) - .5) * 1.5);
-        float glint = pow(saturate(dot(facet, normalize(L + V))), 48) * rare * dotMask;
-        glint *= (1 - smoothstep(grain * .22, grain * .55, px)) * sun * _FoliageLight.w;
-        snow += glint * 1.7 * lerp(float3(1, 1, 1), float3(.85, .95, 1.1), h2.x);
+        float shade = (1 - smoothstep(.32, .64, luma)) * .55 + (1 - sun) * .45;
+        snow = lerp(snow, snow * float3(.9, .96, 1.08) + float3(.012, .026, .055), saturate(shade));
+        // fine sparkle: a few small grains catch the light (one plane per surface, by its facing), soft and rare
+        float fineK = 1 - smoothstep(.2, .6, px);
+        UNITY_BRANCH
+        if (fineK > .01)
+        {
+            float3 an = abs(N);
+            bool onFlat = an.y >= max(an.x, an.z);
+            float2 sp = onFlat ? v.world.xz : (an.x > an.z ? v.world.zy : v.world.xy);
+            float grain = .55;
+            float2 cg = mul(rot, sp) / grain, ci = floor(cg), cf = cg - ci;
+            float2 h2 = LakeHash22(ci + 3.7);
+            float rare = step(.94, LakeHash21(ci + 11.1));
+            float dotMask = 1 - smoothstep(.05, .13, length(cf - (.2 + .6 * h2)));
+            float3 facet = normalize(N + (float3(h2.x, frac(h2.y * 7.1), h2.y) - .5) * 1.5);
+            float glint = pow(saturate(dot(facet, normalize(L + V))), 40) * rare * dotMask;
+            glint *= (1 - smoothstep(grain * .22, grain * .55, px)) * sun * _FoliageLight.w * fineK;
+            snow += glint * 1.1 * lerp(float3(1, 1, 1), float3(.88, .95, 1.08), h2.x);
+        }
         result = lerp(result, snow, saturate(snowK));
     }
 
