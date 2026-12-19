@@ -1,0 +1,13 @@
+HEAD looks: the sheet test's counters per frame [min..max]; thresholds opaque>3500 green>2000 dark>900 diff>1200 (frames 1..9), edge=0 within 3 px
+  look 0: opaque  4747.. 4931  green  3057.. 3232  dark 1417..1487  diff  2264.. 5031  nearest ink 7 px from the cell edge
+  look 1: opaque  4824.. 5109  green  2974.. 3185  dark 1417..1468  diff  2622.. 5955  nearest ink 7 px from the cell edge
+  look 2: opaque  4754.. 5080  green  3110.. 3359  dark 1220..1268  diff  2623.. 5874  nearest ink 7 px from the cell edge
+  look 3: opaque  5034.. 5314  green  3103.. 3295  dark 1503..1575  diff  2594.. 5781  nearest ink 7 px from the cell edge
+sheet differences:
+  ffxu-dev Sprint (B555's shipped sheet) vs HEAD Sprint: 1020 px differ in 10 frames (549 by more than 24), x 42..121 y 15..87
+  ffxu-dev Sprint (B555's shipped sheet) vs HEAD Button (shipped): 60866 px differ in 10 frames (54522 by more than 24), x 33..129 y 7..117
+  HEAD look 1 vs HEAD look 2: 53848 px differ in 10 frames (49973 by more than 24), x 31..129 y 8..112
+  HEAD look 1 vs HEAD look 3: 59116 px differ in 10 frames (50401 by more than 24), x 33..129 y 7..119
+  HEAD look 2 vs HEAD look 3: 60125 px differ in 10 frames (56083 by more than 24), x 31..129 y 7..119
+  HEAD look 2 vs HEAD look 0: 61760 px differ in 10 frames (58222 by more than 24), x 31..129 y 7..117
+  HEAD look 3 vs HEAD look 0: 46185 px differ in 10 frames (39473 by more than 24), x 35..127 y 8..119
