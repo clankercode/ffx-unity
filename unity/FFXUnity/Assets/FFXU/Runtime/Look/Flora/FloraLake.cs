@@ -250,6 +250,12 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>This run draws the place view (<c>--flora-lake=place</c>).</summary>
         internal static bool PlaceView = IsPlaceView(GameSettings.Arg("flora-lake"));
 
+        /// <summary>
+        /// Lane B558: <c>--lake-cuts=off</c> draws the long crack's veil and the warp's fine octaves at every distance, as
+        /// before the lane's cost cuts (a developer A/B; the shader reads <c>_FloraLakeView.w</c>).
+        /// </summary>
+        internal static bool CutsOff = string.Equals(GameSettings.Arg("lake-cuts"), "off", StringComparison.OrdinalIgnoreCase);
+
         public Material? CreateCopy(Material classic, int triangles, bool deepIce)
         {
             if (_shader == null) return null;
@@ -279,7 +285,7 @@ namespace FFXU.Runtime.Looks.Flora
             float master = !enabled || quality == FoliageQuality.Off || MaterialCount == 0 ? 0f : (quality == FoliageQuality.High ? 1f : .8f);
             var s = Strengths;
             Shader.SetGlobalVector(ParamsId, new Vector4(master, s.x, s.y, s.z));
-            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, hasFloorField ? 1f : 0f, PlaceView && master > 0f ? 1f : 0f, 0f));
+            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, hasFloorField ? 1f : 0f, PlaceView && master > 0f ? 1f : 0f, CutsOff ? 1f : 0f));
         }
 
         public void Clear()
