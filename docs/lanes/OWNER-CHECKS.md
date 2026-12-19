@@ -3573,6 +3573,14 @@ Build: the first build with B567. In play, file a bug report (Insert): only the 
 its thumbnail. F6 quick saves still show their toast as before. Say if the report key now feels slower or a second
 toast appears (a report filed from the Esc menu's Saves page may still show "Quick saved"; known, follow-up).
 
+### 511. B564 autorun-item-stop: Auto-run Until stops at an item count
+Build: the first build with B564. In the field press F4 and open the Auto-run Until window; pick the condition
+"Item count". You get an item row (name ×held), a goal with − and +, a search line and a picker of every item (held
+ones first). Pick an item, set a goal above what you hold and press Start: the run goes on and stops once loot
+brings that item to the goal, with a toast naming the item and count. Clicking the goal down to what you hold stops
+the run on that click. Known: typing over the window while a run is on ends the run ("player took over"); the click
+that opens the picker may show a small hitch. Say if the run fails to stop, stops early, or the picker is hard to use.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
