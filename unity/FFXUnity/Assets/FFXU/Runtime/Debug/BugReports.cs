@@ -157,7 +157,7 @@ namespace FFXU.Runtime
         /// </summary>
         private readonly bool _trace = GameSettings.Flag("pc-menu-alloc-trace");
         /// <summary>One measured frame: the profiler's figures for it and the readings around it (<see cref="BoxHold"/>).</summary>
-        private struct FrameCost
+        internal struct FrameCost
         {
             /// <summary>The main thread's time in the frame as the profiler counts it (<c>Main Thread</c>), less its waits: the
             /// frame limiter's, the present wait's. The box's hold on it (<see cref="BoxHold"/>) is taken out in
@@ -165,7 +165,10 @@ namespace FFXU.Runtime
             internal double Work;
             /// <summary>
             /// Read at the frame's start and at the next frame's by <see cref="UI.PcMenuMeasurements"/> (the bench,
-            /// <c>--pc-menu-metrics</c>): the frame's own bounds (<see cref="Bounded"/>).
+            /// <c>--pc-menu-metrics</c>): the frame's own bounds (<see cref="Bounded"/>). Lane B567: without them (a run
+            /// with no <see cref="UI.PcMenuMeasurements"/>) the main thread's clock is read at each <see cref="Sample"/>,
+            /// so its CPU time is known from one sample to the next (<see cref="CpuMs"/>) there too, from the frame after
+            /// the key's on: the key's frame starts from <see cref="NoReading"/> (review of B567).
             /// </summary>
             internal BoxHold.Reading Start, End;
             /// <summary>
@@ -174,8 +177,48 @@ namespace FFXU.Runtime
             /// this one's tail, not this frame: a hold read there may be another frame's, and taking it out would hide work.
             /// </summary>
             internal bool Bounded => Start.Known && End.Known && End.Frame == Start.Frame + 1;
+            /// <summary>
+            /// Lane B567: the main thread's own CPU time in the frame (ms), where the two readings bound one frame and the
+            /// thread's clock was read (Linux); 0 else. The gate reads it (<see cref="OwnWork"/>): the profiler's figure also
+            /// holds the time the thread waited for a worker, or was kept off its processor by the box.
+            /// </summary>
+            internal bool CpuKnown => End.Frame == Start.Frame + 1 && End.ThreadNs > Start.ThreadNs;
+            internal double CpuMs => CpuKnown ? BoxHold.ThreadMs(Start, End) : 0;
+            /// <summary>
+            /// Lane B567: what else the frame was made of, for the line about a frame of the report when no trace is on (the
+            /// release check runs the bench without <c>--pc-menu-alloc-trace</c>): the player loop's five phases as
+            /// <see cref="UI.PcMenuMeasurements"/> timed the frame (0 where it does not), the collector's collections in the
+            /// frame, and the bytes every thread allocated in it (-1 where no counter is there). FFXU's parts of the main
+            /// thread's time are beside these, in <see cref="_parts"/>.
+            /// </summary>
+            internal double UpdateMs, LateUpdateMs, PanelsMs, RenderMs, PresentMs;
+            internal int Collections;
+            internal long Allocated;
         }
         private readonly List<FrameCost> _frames = new(256);
+        // lane B567: the reading at the last sample, where the loop takes none (the main thread's clock between two samples)
+        private BoxHold.Reading _lastReading;
+        /// <summary>
+        /// Review of B567: no reading. A report's key's frame starts from it (<see cref="StartMeasuring"/>). With the loop the
+        /// samples read the loop's readings, which bound that frame too (<see cref="Sample"/>). Without one (normal play, the
+        /// report's own self-check) the clock could be read only at the end of <see cref="Begin"/>, after the key's own work, and
+        /// paired with the next sample's reading that left the key's work out of the frame and counted the next frame's head in
+        /// it: x-left's key frame, 12.04 ms of work with 3.15 of the key's work before the reading, came out as 8.75 ms of the
+        /// thread's own CPU, "the rest it waited". So that frame's CPU time is not known there (<see cref="FrameCost.CpuKnown"/>):
+        /// the gate reads its whole work, as before the lane, and the frames after it are read from sample to sample.
+        /// </summary>
+        private static readonly BoxHold.Reading NoReading = new() { Frame = int.MinValue };
+        // lane B567: the collector's count and every thread's allocated bytes at the last sample (a frame's own is the difference)
+        private int _lastCollections;
+        private long _lastAllocated;
+        /// <summary>
+        /// Lane B567: FFXU's parts of the main thread's time (<see cref="TelemetryProbe"/>: the host, the world, the effects,
+        /// the UI, ...) for each measured frame, <see cref="TelemetryPartInfo.WorkPartCount"/> figures per frame, as far as
+        /// the array holds. The probe is on for the report's frames only where the frame-telemetry collector is not reading
+        /// it (<see cref="_probeBorrowed"/>).
+        /// </summary>
+        private static readonly float[] _parts = new float[TelemetryPartInfo.WorkPartCount * 256];
+        private bool _probeBorrowed;
         private readonly List<double> _renderTimes = new(256), _gpuTimes = new(256);
         private const double HeavyMs = 20;
         private readonly List<string> _heavy = new(16), _stages = new(8);
@@ -207,8 +250,10 @@ namespace FFXU.Runtime
         private const int TimeoutSeconds = 120;
 
         /// <summary>
-        /// What filing the last report cost, in ms of work (not the gaps between frames: neither the profiler's waits nor, lane
-        /// B140, the box's hold on a frame, <see cref="BoxHold"/>).
+        /// What filing the last report cost, in ms of the main thread's own work (not the gaps between frames: neither the
+        /// profiler's waits nor the box's hold on a frame, <see cref="BoxHold"/>). Lane B567: where the main thread's clock is
+        /// read around a frame (Linux) the work is the thread's own CPU time in it (<see cref="BoxHold.OwnWork"/>); the time
+        /// it spent waiting in the frame, or off its processor, is the box's and is not counted, only said of the frame.
         /// </summary>
         internal readonly struct Costs
         {
@@ -227,14 +272,28 @@ namespace FFXU.Runtime
             /// </summary>
             internal readonly double Held, RawLongest, DoneRaw;
             internal readonly int HeldAt, HeldFrames;
+            /// <summary>
+            /// Lane B567: the frame the gate reads (the longest; <see cref="LongestAt"/> is its place, in frames after the key)
+            /// and the key's own frame: the main thread's CPU time in each, and what each was made of (<see cref="FrameLine"/>).
+            /// So a failure of the gate names its frame without the trace (<c>--pc-menu-alloc-trace</c>), which the release
+            /// check does not run with.
+            /// </summary>
+            internal readonly int LongestAt;
+            internal readonly double LongestCpu, KeyCpu;
+            internal readonly string LongestFrame, KeyFrameMadeOf, LongestByTheClock;
 
             internal Costs(double gather, double dump, double keyFrame, double box, double submit, double done,
                 List<double> work, List<double> render, List<double> gpu, double wall, double begin, string heavy, string stages, string detail,
-                double held, int heldAt, int heldFrames, double rawLongest, double doneRaw, string graphicsApi = "")
+                double held, int heldAt, int heldFrames, double rawLongest, double doneRaw, string graphicsApi = "",
+                int longestAt = 0, double longestCpu = 0, double keyCpu = 0, string longestFrame = "", string keyFrameMadeOf = "",
+                string longestByTheClock = "")
             {
                 Gather = gather; Dump = dump; KeyFrame = keyFrame; Box = box; Submit = submit; Done = done; Wall = wall;
                 Begin = begin; Heavy = heavy; Stages = stages; Detail = detail;
                 Held = held; HeldAt = heldAt; HeldFrames = heldFrames; RawLongest = rawLongest; DoneRaw = doneRaw;
+                LongestAt = longestAt; LongestCpu = longestCpu; KeyCpu = keyCpu;
+                LongestFrame = longestFrame ?? ""; KeyFrameMadeOf = keyFrameMadeOf ?? "";
+                LongestByTheClock = longestByTheClock ?? "";
                 Frames = work.Count;
                 RenderFrames = render?.Count ?? 0;
                 GpuFrames = gpu?.Count ?? 0;
@@ -275,7 +334,12 @@ namespace FFXU.Runtime
                     DoneRaw - Done >= BoxHold.LeastMs ? string.Format(CultureInfo.InvariantCulture, ", {0:F2} of it from the toast's", DoneRaw - Done) : ""))
                 + string.Format(CultureInfo.InvariantCulture,
                     "; the key's own work in its frame {0:F2} ms ({3}); the stages, in frames after the key: {1}; frames over 20 ms of work (frame: ms): {2}",
-                    Begin, Stages.Length == 0 ? "-" : Stages, Heavy.Length == 0 ? "none" : Heavy, Detail);
+                    Begin, Stages.Length == 0 ? "-" : Stages, Heavy.Length == 0 ? "none" : Heavy, Detail)
+                // lane B567: what the gated frame and the key's frame were made of
+                + (LongestFrame.Length == 0 ? "" : "; " + LongestFrame)
+                + (KeyFrameMadeOf.Length == 0 ? "" : "; " + KeyFrameMadeOf)
+                // lane B567: set when the frame with the most time to it by the clock is not the gated frame
+                + (LongestByTheClock.Length == 0 ? "" : "; " + LongestByTheClock);
         }
 
         private void Awake()
@@ -1332,10 +1396,12 @@ namespace FFXU.Runtime
                 Debug.LogError($"ffx: report: {shown} could not be finished: {error}");
                 UI.Ui.Instance?.Notice("The report could not be saved: " + error);
             }
-            // the toast's own span: of a frame's time only the box's hold is taken out here (it is not a whole frame)
+            // the toast's own span: what the gate reads for a frame (<see cref="BoxHold.OwnWork"/>): the main thread's own CPU
+            // time in it, else its time with the box's hold taken out (the span is not a whole frame)
             _doneRawMs = Ms(Stopwatch.GetTimestamp() - t0);
-            double held = BoxHold.HoldMs(begun, BoxHold.Take(), _doneRawMs);
-            _doneMs = _doneRawMs - (held < BoxHold.LeastMs ? 0 : held);
+            var ended = BoxHold.Take();
+            double held = BoxHold.HoldMs(begun, ended, _doneRawMs);
+            _doneMs = BoxHold.OwnWork(_doneRawMs, held < BoxHold.LeastMs ? 0 : held, BoxHold.ThreadMs(begun, ended));
             StopMeasuring();
             _state = State.Idle;
             if (_trace) ReportTrace.Dump(_keyFrame); // the lines are written now, after the last frame was measured
@@ -1472,6 +1538,16 @@ namespace FFXU.Runtime
             if (_measuring) StopMeasuring();
             _frames.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
             _keyFrameMs = -1; _longestMs = 0; _longestAt = 0; _doneRawMs = 0;
+            // lane B567: the key's frame is counted from here. With the loop (<see cref="UI.PcMenuMeasurements"/>) the samples
+            // read its readings, which bound the key's frame; without it that frame starts from no reading (review of B567,
+            // <see cref="NoReading"/>), and the samples after it read the clock from one to the next
+            _lastReading = NoReading;
+            _lastCollections = GC.CollectionCount(0);
+            _lastAllocated = AllocCounter.TotalBytes();
+            // lane B567: FFXU's parts of the main thread's time for these frames, where the frame-telemetry collector is not
+            // reading the same probe (it resets the parts in its own LateUpdate)
+            _probeBorrowed = !TelemetryProbe.Active && !FrameTelemetryCollector.Collecting;
+            if (_probeBorrowed) { TelemetryProbe.Active = true; TelemetryProbe.ResetFrame(); }
             _keyFrame = Time.frameCount;
             if (_trace)
             {
@@ -1486,7 +1562,9 @@ namespace FFXU.Runtime
         /// <summary>One frame's figures (the profiler's are the last frame's): the main thread's time less its waits, and the
         /// readings around the frame for the box's hold on it (<see cref="MakeCosts"/>): those of the player loop's first step
         /// when the run has <see cref="UI.PcMenuMeasurements"/>, else those taken here. With the trace on
-        /// (<see cref="ReportTrace"/>), the frame's systems are taken here for its line.</summary>
+        /// (<see cref="ReportTrace"/>), the frame's systems are taken here for its line. Lane B567: also what the frame was
+        /// made of (<see cref="FrameCost"/>, <see cref="_parts"/>), for the cost line's word on the key's frame and the
+        /// longest, with or without the trace.</summary>
         private void Sample()
         {
             double present = Math.Max(Ms(_presentWait), Ms(_present)), fps = Ms(_fps), render = Ms(_render), gpu = Ms(_gpu);
@@ -1495,11 +1573,34 @@ namespace FFXU.Runtime
                 double work = Math.Max(0, _main.LastValue * 1e-6 - present - fps);
                 int rel = Time.frameCount - 1 - _keyFrame;
                 UI.PcMenuMeasurements? loop = UI.PcMenuMeasurements.Current;
+                int collections = GC.CollectionCount(0);
+                long allocated = AllocCounter.TotalBytes();
+                // the main thread's clock: the loop's reading of this frame's start, else one taken here
+                BoxHold.Reading end = loop != null ? loop.NowHold : BoxHold.Take();
                 _frames.Add(new FrameCost
                 {
                     Work = work,
-                    Start = loop != null ? loop.LastHold : default, End = loop != null ? loop.NowHold : default,
+                    Start = loop != null ? loop.LastHold : _lastReading,
+                    End = end,
+                    UpdateMs = loop?.LastPhaseMs(0) ?? 0,
+                    LateUpdateMs = loop?.LastPhaseMs(1) ?? 0,
+                    PanelsMs = loop?.LastPhaseMs(2) ?? 0,
+                    RenderMs = loop?.LastPhaseMs(3) ?? 0,
+                    PresentMs = loop?.LastPhaseMs(4) ?? 0,
+                    Collections = Math.Max(0, collections - _lastCollections),
+                    Allocated = allocated < 0 || _lastAllocated < 0 ? -1 : Math.Max(0, allocated - _lastAllocated),
                 });
+                _lastReading = end;
+                _lastCollections = collections;
+                _lastAllocated = allocated;
+                if (_probeBorrowed)
+                {
+                    int at = _frames.Count - 1;
+                    if (at < 256)
+                        for (int part = 0; part < TelemetryPartInfo.WorkPartCount; part++)
+                            _parts[at * TelemetryPartInfo.WorkPartCount + part] = TelemetryProbe.ReadPartMs((TelemetryPart)part);
+                    TelemetryProbe.ResetFrame();
+                }
                 if (work > _longestMs) { _longestMs = work; _longestAt = rel; }
                 if (work > HeavyMs) _heavy.Add("+" + rel + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
                 if (_keyFrameMs < 0) _keyFrameMs = work;
@@ -1515,35 +1616,104 @@ namespace FFXU.Runtime
             if (!_measuring) return;
             _measuring = false;
             LastCosts = MakeCosts();
+            // after the cost line read the probe's parts
+            if (_probeBorrowed) { TelemetryProbe.Active = false; _probeBorrowed = false; }
         }
 
         /// <summary>
-        /// The report's costs, once the last frame was measured: each frame's time without the box's hold on it
-        /// (<see cref="FrameCost"/>, <see cref="BoxHold.HoldMs"/>); the profiler's own figures are kept beside them.
+        /// The report's costs, once the last frame was measured: each frame's own work (<see cref="BoxHold.OwnWork"/>: the
+        /// main thread's CPU time in it, else its time without the box's hold on it, <see cref="FrameCost"/>,
+        /// <see cref="BoxHold.HoldMs"/>); the profiler's own figures are kept beside them. Lane B567: also which frame is the
+        /// longest, and what it and the key's frame were made of (<see cref="FrameLine"/>).
         /// </summary>
         private Costs MakeCosts()
         {
             var work = new List<double>(_frames.Count);
-            double held = 0, raw = 0;
-            int heldAt = 0, heldFrames = 0;
+            double held = 0, raw = 0, longest = -1, longestHold = 0;
+            int heldAt = 0, heldFrames = 0, longestAt = 0, clockAt = 0;
+            double clockHold = 0;
             for (int i = 0; i < _frames.Count; i++)
             {
                 FrameCost f = _frames[i];
                 double hold = f.Bounded ? BoxHold.HoldMs(f.Start, f.End, f.Work) : 0;
-                raw = Math.Max(raw, f.Work);
+                if (f.Work > raw) { raw = f.Work; clockAt = i; clockHold = hold; }
                 if (hold < BoxHold.LeastMs) hold = 0;
                 else
                 {
                     heldFrames++;
                     if (hold > held) { held = hold; heldAt = i; }
                 }
-                work.Add(Math.Max(0, f.Work - hold));
+                double own = BoxHold.OwnWork(f.Work, hold, f.CpuMs);
+                if (own > longest) { longest = own; longestAt = i; longestHold = hold; }
+                work.Add(own);
+            }
+            string longestFrame = "", keyFrame = "", clockFrame = "";
+            double longestCpu = 0, keyCpu = 0;
+            if (_frames.Count > 0)
+            {
+                // the longest is taken per frame, so two frames with one time name the first
+                longestFrame = FrameLine("the longest frame +" + longestAt, longestAt, longestHold);
+                longestCpu = _frames[longestAt].CpuMs;
+                keyFrame = FrameLine("the key's frame", 0, 0);
+                keyCpu = _frames[0].CpuMs;
+                // lane B567: the frame with the most time to it by the clock, when the gate read another: it says whether
+                // the report kept the main thread waiting (a read-back, a file) or the box did (it is raw_longest_ms's frame)
+                if (clockAt != longestAt)
+                    clockFrame = FrameLine("the longest by the clock +" + clockAt, clockAt, clockHold);
             }
             return new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs, work, _renderTimes, _gpuTimes,
                 (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs, string.Join(", ", _heavy), string.Join(", ", _stages),
                 string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}; the longest frame +{5} ({6:F2} ms)",
                     _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs),
-                held, heldAt, heldFrames, raw, _doneRawMs, SystemInfo.graphicsDeviceType.ToString());
+                held, heldAt, heldFrames, raw, _doneRawMs, SystemInfo.graphicsDeviceType.ToString(),
+                longestAt, longestCpu, keyCpu, longestFrame, keyFrame, clockFrame);
+        }
+
+        /// <summary>
+        /// Lane B567: one measured frame of the report for the cost line, named by what the figures say of it: its work as
+        /// the profiler counted it (and the box's hold taken out of it, with that hold), the main thread's own CPU time in it
+        /// (what the gate reads),
+        /// the player loop's phases as <see cref="UI.PcMenuMeasurements"/> timed the frame, the collector's collections in
+        /// it, the bytes every thread allocated in it, and FFXU's parts of the main thread's time, largest first.
+        /// </summary>
+        private string FrameLine(string name, int frame, double holdMs)
+        {
+            FrameCost f = _frames[frame];
+            var c = CultureInfo.InvariantCulture;
+            var b = new StringBuilder(360);
+            b.Append(name).Append(": work ").Append(f.Work.ToString("F2", c)).Append(" ms");
+            if (holdMs >= BoxHold.LeastMs) b.Append(", the box's hold ").Append(holdMs.ToString("F2", c)).Append(" ms of it taken out");
+            // the gate reads the CPU time where it is known (<see cref="BoxHold.OwnWork"/>): what the profiler's figure has
+            // besides it, the thread waited for, or was kept off its processor by the box
+            if (f.CpuMs > 0)
+                b.Append("; the main thread's own CPU ").Append(f.CpuMs.ToString("F2", c)).Append(" ms (the gate's figure; ")
+                    .Append(f.Work - f.CpuMs >= BoxHold.LeastMs ? "the rest of the work it waited, or was kept off its processor" : "it worked")
+                    .Append(')');
+            else b.Append("; the main thread's own CPU not read (the gate read the work)");
+            if (f.UpdateMs + f.LateUpdateMs + f.PanelsMs + f.RenderMs + f.PresentMs > 0)
+                b.Append("; update ").Append(f.UpdateMs.ToString("F2", c)).Append(", late update ").Append(f.LateUpdateMs.ToString("F2", c))
+                    .Append(", panels ").Append(f.PanelsMs.ToString("F2", c)).Append(", render ").Append(f.RenderMs.ToString("F2", c))
+                    .Append(", present ").Append(f.PresentMs.ToString("F2", c)).Append(" ms");
+            b.Append("; ").Append(f.Collections).Append(f.Collections == 1 ? " collection" : " collections");
+            if (f.Allocated >= 0) b.Append(", ").Append((f.Allocated / 1024d).ToString("F0", c)).Append(" KB allocated");
+            if (_probeBorrowed)
+            {
+                // largest first: at most four are named, a part under 0.05 ms is not
+                var named = new List<int>(TelemetryPartInfo.WorkPartCount);
+                for (int part = 0; part < TelemetryPartInfo.WorkPartCount; part++)
+                    if (frame < 256 && _parts[frame * TelemetryPartInfo.WorkPartCount + part] >= 0.05f) named.Add(part);
+                named.Sort((x, y) => _parts[frame * TelemetryPartInfo.WorkPartCount + y].CompareTo(_parts[frame * TelemetryPartInfo.WorkPartCount + x]));
+                if (named.Count > 0)
+                {
+                    b.Append("; FFXU's parts ");
+                    for (int i = 0; i < named.Count && i < 4; i++)
+                    {
+                        if (i > 0) b.Append(", ");
+                        b.Append(TelemetryPartInfo.ShortNames[named[i]]).Append(' ').Append(_parts[frame * TelemetryPartInfo.WorkPartCount + named[i]].ToString("F2", c));
+                    }
+                }
+            }
+            return b.ToString();
         }
 
         // ---- the self-check -----------------------------------------------------------------------------------------------
@@ -2015,16 +2185,17 @@ namespace FFXU.Runtime
     /// a main thread waiting for job workers that do real work on fewer processors than they want is "some" stall for the
     /// whole wait (measured on this kernel: frames of 16 ms of real job work, nothing held, came out at 1.3-2.4 ms with it,
     /// and at their 16 ms with "full"). Under a quota's hold both lines grow alike.</para>
-    /// <para>Linux only, from the main thread only (one buffer), and only in a control group with a CPU quota (its own
-    /// <c>cpu.max</c> or a parent's): without one nothing can hold a frame that way, so no reading is taken at all and the hold
-    /// is exactly 0 (a player's own machine, Windows, macOS, a box without the files). Nothing here allocates after the first
-    /// reading, which finds the kernel's files: a reading is one clock call and one read of a sysfs file.</para>
+    /// <para>Linux only, from the main thread only (one buffer), and the stall only in a control group with a CPU quota (its
+    /// own <c>cpu.max</c> or a parent's): without one nothing can hold a frame that way, so no stall is read and the hold is
+    /// exactly 0 (a player's own machine, Windows, macOS, a box without the files). Lane B567: the main thread's clock is read
+    /// with or without a quota (one call, no file), for the CPU time of a frame. Nothing here allocates after the first
+    /// reading, which finds the kernel's files: a reading is one clock call and, under a quota, one read of a sysfs file.</para>
     /// </summary>
     internal static class BoxHold
     {
         /// <summary>
-        /// A reading: the group's stall time so far in microseconds (<c>cpu.pressure</c>, "full"), the calling thread's CPU time
-        /// so far in nanoseconds, and the frame it was taken in.
+        /// A reading: the group's stall time so far in microseconds (<c>cpu.pressure</c>, "full"; only under a CPU quota), the
+        /// calling thread's CPU time so far in nanoseconds (Linux), and the frame it was taken in.
         /// </summary>
         internal struct Reading
         {
@@ -2072,16 +2243,18 @@ namespace FFXU.Runtime
         /// <summary>
         /// The kernel's figures now. From the main thread only. The first reading finds the control group's files
         /// (<c>/proc/self/cgroup</c> names the group): it allocates a little, so it is taken before any frame is measured.
-        /// Without a CPU quota on the group this returns at once with nothing read.
+        /// Without a CPU quota on the group the stall is not read (nothing can hold a frame that way), and the reading is
+        /// the calling thread's clock alone (lane B567: a frame's own CPU time is known on every Linux box).
         /// </summary>
         internal static Reading Take()
         {
             var reading = new Reading { Frame = Time.frameCount };
             if (_tried == 0) Open();
-            if (_pressure == null) return reading;
-            long began = Stopwatch.GetTimestamp();
+            if (_tried != 1) return reading;
             if (ClockGetTime(ThreadClock, out Timespec now) == 0)
                 reading.ThreadNs = now.Seconds * 1_000_000_000L + now.Nanoseconds;
+            if (_pressure == null) return reading;
+            long began = Stopwatch.GetTimestamp();
             int n = Read(_pressure, _text);
             reading.OutsideMs = (Stopwatch.GetTimestamp() - began) * 1000d / Stopwatch.Frequency;
             long total = n < 0 ? -1 : FullTotal(_text, n);
@@ -2090,6 +2263,22 @@ namespace FFXU.Runtime
             reading.Known = true;
             return reading;
         }
+
+        /// <summary>Lane B567: the main thread's CPU time between two readings (ms); 0 where its clock was not read.</summary>
+        internal static double ThreadMs(Reading from, Reading to) =>
+            to.ThreadNs > from.ThreadNs ? (to.ThreadNs - from.ThreadNs) / 1e6 : 0;
+
+        /// <summary>
+        /// Lane B567: what the gates read for one frame of a report: the main thread's own CPU time where its clock was read
+        /// around the frame, else the profiler's figure less the box's hold on it (lane B140, under a CPU quota). The
+        /// profiler's figure also holds the time the main thread waited for a worker of the job system, or was kept off its
+        /// processor by a busy box, under a quota or without one. That is the box's time and not the report's: releases 261
+        /// and 262 failed their check on it (26.4 and 18.3 ms), and the same stall measured in lane B567's runs is a frame of
+        /// 18.3 ms whose main thread ran 5.6 of it. What the thread did wait for is still said of the frame
+        /// (<see cref="FrameLine"/>).
+        /// </summary>
+        internal static double OwnWork(double profilerMs, double holdMs, double cpuMs) =>
+            cpuMs > 0 ? cpuMs : Math.Max(0, profilerMs - holdMs);
 
         /// <summary>
         /// The "full" line's total in a <c>cpu.pressure</c> file's first <paramref name="n"/> bytes, in microseconds
@@ -2349,15 +2538,20 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>The key's frame: the report is being filed, and nothing is kept from before it.</summary>
+        /// <summary>The key's frame: the report is being filed, and nothing is kept from before it. Lane B567: the counters
+        /// at the key itself (<see cref="_atKey"/>), for the line of the key's own frame.</summary>
         internal static void Begin(int keyFrame)
         {
             _frames = 0; _marksUsed = 0;
             Array.Clear(_systems, 0, MaxFrames);
             _mainThread = Environment.CurrentManagedThreadId;
+            _atKey = new Counters { Ticks = Stopwatch.GetTimestamp(), Hold = BoxHold.Take() };
+            ReadGc(ref _atKey);
+            if (AllocCounter.Available) _atKey.Alloc = AllocCounter.TotalBytes();
             Volatile.Write(ref _frame, keyFrame);
             Volatile.Write(ref _active, 1);
         }
+        private static Counters _atKey;
 
         /// <summary>At each frame's start (the first step of the player loop, through <see cref="PcMenuMeasurements"/>).</summary>
         internal static void FrameStart()
@@ -2516,6 +2710,29 @@ namespace FFXU.Runtime
                 _marks[j + 1] = m;
             }
             int mark = 0;
+            // lane B567: the key's own frame comes first. Its profiler figures and systems are the first sample's (taken in
+            // the next frame's Update, about the frame that just ended); its counters begin at that frame's start, so its
+            // span is from the key itself, and the marks before that start are its own.
+            {
+                Counters k = _counters[0];
+                b.Clear();
+                b.Append("ffx report frame +0 (the key's frame: the profiler's figures are the whole frame's, the span is from the key in its Update): work ")
+                    .Append(F(_work[0], 2)).Append(" ms; from the key to the frame's end ").Append(F((k.Ticks - _atKey.Ticks) * tickMs, 2)).Append(" ms");
+                if (k.Hold.ThreadNs > _atKey.Hold.ThreadNs)
+                    b.Append(", the main thread's own CPU ").Append(F((k.Hold.ThreadNs - _atKey.Hold.ThreadNs) / 1e6, 2)).Append(" ms of it");
+                if (k.GcKnown && _atKey.GcKnown)
+                    b.Append("; collector: ").Append(k.GcNo - _atKey.GcNo).Append(" collections, ").Append(F((k.GcNs - _atKey.GcNs) / 1e6, 2)).Append(" ms in them");
+                if (k.Alloc >= 0 && _atKey.Alloc >= 0) b.Append(", ").Append(F((k.Alloc - _atKey.Alloc) / 1024d, 1)).Append(" KB allocated");
+                b.Append(';');
+                if (_systems[0] is { } keySystems) b.Append(' ').Append(keySystems).Append(';');
+                for (int i = 0; i < marks && _marks[i].At < k.Ticks; i++)
+                {
+                    TraceMark m = _marks[i];
+                    b.Append(m.Worker ? " [w] " : " ").Append(_names[m.Name >> 1]).Append((m.Name & 1) != 0 ? " end" : "")
+                        .Append('@').Append(F((m.At - _atKey.Ticks) * tickMs, 2));
+                }
+                Debug.Log(b.ToString());
+            }
             for (int r = 1; r < frames; r++)
             {
                 bool whole = r < frames - 1;

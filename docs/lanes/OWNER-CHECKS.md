@@ -3567,6 +3567,12 @@ no hitch. Compare page with all four takes (Sprint, Button, Plush, Haniwa), clip
 http://x-boss:10435/ffxu/cactuar-cute/index.html. I picked Button (cutest at the real 64x51 px size; Plush washed
 out on sand, Haniwa read stern, Sprint's eyes vanished). Say if you want another; it is a one-line switch.
 
+### 510. B567 bugreport-gate-flake: a bug report's quick save is quiet
+Build: the first build with B567. In play, file a bug report (Insert): only the report's own toast ("Report saved:
+...") shows, no "Quick saved" toast and no picture beside it. The report's quick save is still in the save list with
+its thumbnail. F6 quick saves still show their toast as before. Say if the report key now feels slower or a second
+toast appears (a report filed from the Esc menu's Saves page may still show "Quick saved"; known, follow-up).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
