@@ -174,9 +174,10 @@ namespace FFXU.Tests
                     mine = Math.Max(mine, 1); // more samples than the buffer holds: this thread did allocate
                 else if (seen <= 0)
                 {
-                    // Process-wide bytes, if any, are another thread's. The shared recorder's count is not
-                    // consulted: that is the count release 244 and 258 accepted.
-                    bytes = 0;
+                    // Nothing of this thread's. Leave the process-wide bytes: Judge already ignores a window
+                    // with bytes and mine 0, and a single stray sample is dropped when the next window is
+                    // another thread's. Zeroing the bytes would make that next window look clean, and Judge
+                    // would keep the stray (a 1376 B finalizer burst in the full suite).
                     mine = 0;
                 }
                 else
@@ -415,7 +416,8 @@ namespace FFXU.Tests
             /// </summary>
             static ProfilerRecorder OpenRecorder()
             {
-                if (_kind < 0) return default;
+                // A miss is this call only. Latching "none" for the session would put every later
+                // window back on the shared recorder, which is the flake the full suite still hit.
                 if (_kind > 0)
                 {
                     if (TryKind(_kind, out ProfilerRecorder known)) return known;
@@ -429,7 +431,6 @@ namespace FFXU.Tests
                         return rec;
                     }
                 }
-                _kind = -1;
                 return default;
             }
 
