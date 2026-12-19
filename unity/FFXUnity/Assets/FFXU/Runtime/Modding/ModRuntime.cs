@@ -3376,9 +3376,9 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B564: when the party's bag is re-read for <c>mix_changed</c>: in battle, before the first good
-        /// read, and every update while some mod handles the event (the native check is one hash of the bag's
-        /// slots, nothing allocated while it is unchanged). With no listener the bag is read in battle only, as
-        /// before.
+        /// read, and every frame (each mods tick) while some mod handles the event — the native check is one hash of
+        /// the bag's slots, nothing allocated while it is unchanged. With no listener the bag is read in battle only,
+        /// as before.
         /// </summary>
         internal static bool MixInventoryWanted(bool battle, bool readOnce, bool listened) =>
             battle || !readOnce || listened;
@@ -3432,7 +3432,7 @@ namespace FFXU.Modding
                 }
             }
 
-            // Read inventory in battle (or before first valid read), and every update while a mod handles
+            // Read inventory in battle (or before first valid read), and every frame while a mod handles
             // mix_changed (lane B564). Native hash check is O(112) with 0 allocs when unchanged. In battle only, a
             // drop that lands after the battle flag falls (on the results page, or as the field returns) was not
             // news until the next battle began: an auto-run that waits for a stock to fill fought one battle too many.

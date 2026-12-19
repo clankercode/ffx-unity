@@ -1509,7 +1509,7 @@ the API 28 additions.
 | --- | --- |
 | `ffxu.state.mix_menu` | `true` while Rikku's Mix item-pick battle list (window kind `0x14`) is open, `false` otherwise. |
 | Event `mix_used(ev)` | Fires once per executed Mix (`MsCheckRikkuLimit` + `MsCommandCueProcess`/`MsSetRikkuLimit`): read-only `{ item_a, item_a_name, item_b, item_b_name, result, result_name, actor, actor_name, update, game_time }`. |
-| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). The host re-reads the bag once per game update while any mod handles this event (lane B564: loot that lands after a battle, on its results page, is news at once), and in battle otherwise; an unchanged bag costs no allocation. |
+| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). The host re-reads the bag every frame (each mods tick, in or out of a game update) while any mod handles this event (lane B564: loot that lands after a battle, on its results page, is news at once), and in battle otherwise; an unchanged bag costs no allocation. |
 | `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
 | `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
 | `ffxu.mix.item_names()` | ([API 53](#api-version-53)) Read-only array of `{ id, name, lower }`: every named item of the game's item table, by name (lower case), then id — a picker's list in one call. |
@@ -2995,10 +2995,15 @@ every named item (`0x2000..0x206f`), held items first, then by name — the host
 goal (two digits typed within 1.5 s of play time make one number), and letters, space and `-` filter the picker
 (Backspace or Delete erases); the keys still reach the game, as with every mod window. The run ends when the item's
 count reaches the goal — on `mix_changed`, wherever the loot lands (a battle's results page included, since the host
-now re-reads the bag every game update while any mod handles that event), never per frame. The stop toast and the
-status row name the item and the count (`Stopped: Potion ×20`); a condition already met when Start is pressed ends
-the run at once, and Start is refused while no item is picked. The choice (`ar_condition`, `ar_item`, `ar_goal`) is
-kept in the mod's store with the other rows.
+now re-reads the bag every frame while any mod handles that event), never per frame. The goal or the item changed
+while a run is on is checked at once: a goal tab clicked down to the count ends the run on that click, and so does
+picking an item that is already at the goal. A key typed while a run is on is the player's own key as well: the host
+ends the run for it (`Stopped: player took over`), so to lower the goal during a run click its `-` tabs rather than
+typing. The stop toast and the status row name the item and the count (`Stopped: Potion ×20`); a condition already
+met when Start is pressed ends the run at once, and Start is refused while no item is picked. A stop that lands while
+a battle is up is a whole stop: nothing resumes when the battle ends. The choice (`ar_condition`, `ar_item`,
+`ar_goal`) is kept in the mod's store with the other rows; a stored item id that is not in the game's item table (an
+older file, a hand edit) is no choice: the row says so and Start asks for an item until one is picked.
 
 ## API version 52
 
@@ -3126,10 +3131,12 @@ end)
   minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's Region window
   migrates to it once (the player's own arena-helper choice wins, nothing moves without the old setting, the dead
   key leaves capture-helper's file).
-- EditMode `AutoRunItemStopTests` (lane B564, API 53): the Auto-run Until window's Item count rows, the stop rule below, at and
-  above the goal, loot ending the run on a battle's results page, the choice kept in the store, no allocation per update while it
-  runs, `ffxu.mix.item_names` from Lua (absent at API 52), and that every call the window makes stays under the budget's free
-  steps with all 112 items named.
+- EditMode `AutoRunItemStopTests` (lane B564, API 53): the Auto-run Until window's Item count rows, the stop rule
+  below, at and above the goal, the goal or the item changed while the run is on, a count that drops to nothing,
+  loot ending the run on a battle's results page and while the battle is up, the choice kept in the store and an
+  old store's unknown item id, no allocation per update while it runs (the host's bag read for `mix_changed`
+  inside the measured window), `ffxu.mix.item_names` from Lua (absent at API 52), and that every call the window
+  makes stays under the budget's free steps with all 112 items named.
 - EditMode `ModdingTests` (`ModdingTests.cs`, `ArenaHelperTests.cs`, `ModdingApi50Tests.cs`, API 52, lane B537,
   arena-region-counts): `ModState.AreaCompletion` on number-only rows (a region with one fiend at 9/10 is not done;
   unknown fiends counted apart; created rows by their win flag; nothing before the list was read),
