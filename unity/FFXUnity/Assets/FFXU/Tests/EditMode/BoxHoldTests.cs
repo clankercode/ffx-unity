@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using FFXU.Runtime;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
@@ -176,6 +178,49 @@ namespace FFXU.Tests.EditMode
             // the toast's own span reads the same clock
             Assert.That(BoxHold.ThreadMs(At(500_000_000, 10), At(501_250_000, 10)), Is.EqualTo(1.25).Within(1e-6));
             Assert.That(BoxHold.ThreadMs(At(0, 10), At(0, 10)), Is.EqualTo(0), "not read: nothing");
+        }
+
+        private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        /// <summary>One of the report's own private methods, on a box built as the editor builds one (<see cref="NewReport"/>).</summary>
+        private static void Call(BugReports report, string method)
+        {
+            var call = typeof(BugReports).GetMethod(method, Private);
+            Assert.That(call, Is.Not.Null, "BugReports." + method);
+            call.Invoke(report, null);
+        }
+
+        /// <summary>A bug report on a plain host: Awake does not run in EditMode, so nothing of a game is behind it.</summary>
+        private static BugReports NewReport(out GameObject host) => (host = new GameObject("bug report key frame test")).AddComponent<BugReports>();
+
+        [Test]
+        public void AReportWithoutTheLoopDoesNotCountTheKeyFrameFromAfterTheKeysWork()
+        {
+            // review of B567: the lane read the main thread's clock at the end of Begin(), after the key's own work, and the
+            // first sample paired that reading with the next frame's. test-box's key frame, 12.04 ms of work with 3.15 of the
+            // key's work before the reading, came out as 8.75 ms of the thread's own CPU, "the rest it waited".
+            Assert.That(FFXU.Runtime.UI.PcMenuMeasurements.Current, Is.Null, "a run with no loop: normal play, the report's own self-check");
+            BugReports report = NewReport(out var host);
+            bool probe = TelemetryProbe.Active;
+            try
+            {
+                Call(report, "StartMeasuring");
+                int keyFrame = (int)typeof(BugReports).GetField("_keyFrame", Private).GetValue(report);
+                var start = (BoxHold.Reading)typeof(BugReports).GetField("_lastReading", Private).GetValue(report);
+                // the first sample comes in the frame after the key's: its reading is a frame later than the key was pressed in
+                var key = new BugReports.FrameCost { Work = 12.04, Start = start, End = At(start.ThreadNs + 8_750_000, keyFrame + 1) };
+                Assert.That(key.CpuKnown, Is.False, "nothing bounds the start of the key's frame without the loop: its CPU time is not read");
+                Assert.That(key.Bounded, Is.False, "and no hold is taken out of it");
+                Assert.That(BoxHold.OwnWork(key.Work, 0, key.CpuMs), Is.EqualTo(12.04).Within(1e-9),
+                    "the gate reads the key's frame's whole work, as before the lane");
+            }
+            finally
+            {
+                Call(report, "StopMeasuring");
+                Call(report, "DisposeRecorders");
+                TelemetryProbe.Active = probe;
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         [Test]
