@@ -1145,6 +1145,10 @@ namespace FFXU.Runtime
     {
         public static FrameTelemetryCollector? Instance { get; private set; }
 
+        /// <summary>Lane B567: whether the collector is reading the probe's parts each frame (the bug report's cost line then
+        /// leaves the probe to it, as its resets would cut the collector's frames in two).</summary>
+        internal static bool Collecting => Instance != null && Instance._active;
+
         public readonly DisplayFrameRing DisplayRing = new DisplayFrameRing(DisplayFrameRing.DefaultCapacity);
         public readonly GameUpdateRing GameRing = new GameUpdateRing(GameUpdateRing.DefaultCapacity);
         public readonly ModTimingRing ModRing = new ModTimingRing();
