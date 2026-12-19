@@ -96,7 +96,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             var board = AirshipMapBoardHost.Instance;
             var ours = AirshipUiBoardScreen.Instance;
             if (board == null) { Finish(false, "--selftest-airship-ui-board needs --airship-map-board"); yield break; }
-            if (ours == null) { Finish(false, "--selftest-airship-ui-board needs --airship-ui=glass|console|readout"); yield break; }
+            if (ours == null) { Finish(false, "--selftest-airship-ui-board needs --airship-ui=glass|readout"); yield break; }
             if (!ReferenceEquals(AirshipMapBoardHost.Screen(), ours)) { Finish(false, "the board does not run our screen"); yield break; }
             ours.ReadDevices = false;
             ours.ShowPointer = true;

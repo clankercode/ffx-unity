@@ -463,8 +463,8 @@ namespace FFXU.Tests
         public void TheSelfTestNamesItsTakes()
         {
             // catches: a misspelt --airship-ui-takes silently showing every take, or a take shown twice
-            Assert.That(AirshipUiSelfTest.Takes(null).Count, Is.EqualTo(3));
-            Assert.That(AirshipUiSelfTest.Takes("console, glass,console"), Is.EqualTo(new[] { AirshipUiTake.Console, AirshipUiTake.Glass }));
+            Assert.That(AirshipUiSelfTest.Takes(null).Count, Is.EqualTo(2));
+            Assert.That(AirshipUiSelfTest.Takes("readout, glass,readout"), Is.EqualTo(new[] { AirshipUiTake.Readout, AirshipUiTake.Glass }));
             Assert.That(AirshipUiSelfTest.Takes("nope").Count, Is.EqualTo(0));
             Assert.That(AirshipUiSelfTest.Name(AirshipUiTake.Readout), Is.EqualTo("readout"));
         }

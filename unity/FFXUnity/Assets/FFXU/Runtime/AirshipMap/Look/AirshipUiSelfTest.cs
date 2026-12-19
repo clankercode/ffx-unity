@@ -71,7 +71,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             MessageView.HideMessageWindow(this, AirshipMapBoardHost.HelpWindow, on);
         }
 
-        /// <summary>The takes this run shows: --airship-ui-takes=glass,console,readout (all by default).</summary>
+        /// <summary>The takes this run shows: --airship-ui-takes=glass,readout (all by default).</summary>
         internal static List<AirshipUiTake> Takes(string? arg)
         {
             var all = (AirshipUiTake[])Enum.GetValues(typeof(AirshipUiTake));
