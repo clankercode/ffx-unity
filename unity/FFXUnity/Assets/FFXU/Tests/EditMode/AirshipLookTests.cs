@@ -468,5 +468,97 @@ namespace FFXU.Tests
             Assert.That(AirshipUiSelfTest.Takes("nope").Count, Is.EqualTo(0));
             Assert.That(AirshipUiSelfTest.Name(AirshipUiTake.Readout), Is.EqualTo("readout"));
         }
+
+        // ---------- the view's move (AirshipHopMath) ----------
+
+        // a camera like the NavMap's: high over the board, looking down and a little north
+        private static readonly Vector3 HopCam = new Vector3(40f, 120f, -95f);
+        private static readonly Quaternion HopRot = Quaternion.Euler(70f, 8f, 0f);
+        private static readonly Matrix4x4 HopProj = Matrix4x4.Perspective(30f, 16f / 9f, 1f, 1000f);
+
+        private static Vector2 HopViewport(Vector3 pos, Quaternion rot, Vector3 world)
+        {
+            var view = Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * Matrix4x4.Rotate(Quaternion.Inverse(rot)) * Matrix4x4.Translate(-pos);
+            Vector4 c = HopProj * view * new Vector4(world.x, world.y, world.z, 1f);
+            return new Vector2(c.x / c.w * 0.5f + 0.5f, c.y / c.w * 0.5f + 0.5f);
+        }
+
+        private static void Near(Vector2 actual, Vector2 expected, float within, string what) =>
+            Assert.That((actual - expected).magnitude, Is.LessThan(within), what + ": " + actual.ToString("F5") + " vs " + expected.ToString("F5"));
+
+        [Test]
+        public void TheViewsRayGoesThroughItsScreenPoint()
+        {
+            // catches: the ray built with a sign or axis wrong (the view space looks down -z), so the held place drifts
+            foreach (var vp in new[] { new Vector2(0.5f, 0.5f), new Vector2(0.62f, 0.54f), new Vector2(0.2f, 0.8f) })
+            {
+                Vector3 ray = AirshipHopMath.Ray(HopRot, HopProj, vp);
+                Vector3 hit = HopCam + ray * 50f;
+                Near(HopViewport(HopCam, HopRot, hit), vp, 1e-4f, vp.ToString());
+            }
+        }
+
+        [Test]
+        public void AFullHopHoldsThePlaceOnTheAnchorAsTheViewTurnsAndClosesIn()
+        {
+            // catches: the turn taken about the camera or the old centre (the place swings off the anchor), or the
+            // zoom taken toward the screen's middle instead of along the anchor's ray
+            var anchor = new Vector2(0.62f, 0.54f);
+            Vector3 ray = AirshipHopMath.Ray(HopRot, HopProj, anchor);
+            var target = new Vector3(18f, 0f, -55f);
+            AirshipHopMath.Pose(HopCam, HopRot, ray, target, 1f, 0f, 0f, out var flat, out _);
+            float far = (flat - target).magnitude;
+            foreach (var (zoom, spin) in new[] { (0f, 0f), (0.34f, 0f), (0f, 14f), (0.34f, 14f), (-0.12f, -20f) })
+            {
+                Assert.That(AirshipHopMath.Pose(HopCam, HopRot, ray, target, 1f, zoom, spin, out var pos, out var rot), Is.True);
+                Near(HopViewport(pos, rot, target), anchor, 1e-3f, $"zoom {zoom} spin {spin}");
+                // a zoom in comes nearer the place by its share, out goes further; a turn alone keeps the height
+                Assert.That((pos - target).magnitude, Is.EqualTo(far * (1f - zoom)).Within(far * 1e-3f), $"zoom {zoom} spin {spin}");
+                if (zoom == 0f) Assert.That(pos.y, Is.EqualTo(HopCam.y).Within(1e-3f));
+            }
+        }
+
+        [Test]
+        public void NoHopLeavesTheGamesViewAndAPartHopGoesPartWay()
+        {
+            // catches: an offset at rest (the game's own view moved while nothing asked), or a pull that overshoots
+            Vector3 ray = AirshipHopMath.Ray(HopRot, HopProj, new Vector2(0.62f, 0.54f));
+            var target = new Vector3(18f, 0f, -55f);
+            Assert.That(AirshipHopMath.Pose(HopCam, HopRot, ray, target, 0f, 0f, 0f, out var pos, out var rot), Is.True);
+            Assert.That((pos - HopCam).magnitude, Is.LessThan(1e-4f));
+            Assert.That(Quaternion.Angle(rot, HopRot), Is.LessThan(1e-3f));
+            float t = -HopCam.y / ray.y;
+            Vector3 under = HopCam + ray * t;
+            AirshipHopMath.Pose(HopCam, HopRot, ray, target, 0.5f, 0f, 0f, out pos, out _);
+            Vector3 meet = pos + ray * t;
+            Near(new Vector2(meet.x, meet.z), Vector2.Lerp(new Vector2(under.x, under.z), new Vector2(target.x, target.z), 0.5f), 1e-3f, "half way");
+            // a ray that never meets the board (looking up) leaves the camera as it is
+            Assert.That(AirshipHopMath.Pose(HopCam, HopRot, Vector3.up, target, 1f, 0.3f, 10f, out pos, out _), Is.False);
+            Assert.That(pos, Is.EqualTo(HopCam));
+        }
+
+        [Test]
+        public void TheViewsSpringLandsWithoutOvershootAndKeepsItsSpeedOnARetarget()
+        {
+            // catches: an under-damped spring (the view bounces past the place), one that never lands, a step length
+            // that changes the path, or a retarget that zeroes the speed (a jerk when the keys step on)
+            float a = 0f, va = 0f, b = 0f, vb = 0f, peak = 0f;
+            for (int i = 0; i < 120; i++)
+            {
+                AirshipHopMath.Spring(ref a, ref va, 1f, 6.5f, 1f / 60f);
+                if (i % 2 == 1) AirshipHopMath.Spring(ref b, ref vb, 1f, 6.5f, 1f / 30f);
+                peak = Mathf.Max(peak, a);
+            }
+            Assert.That(a, Is.EqualTo(1f).Within(1e-3f));
+            Assert.That(peak, Is.LessThanOrEqualTo(1f + 1e-5f));
+            Assert.That(b, Is.EqualTo(a).Within(1e-4f));
+
+            float x = 0f, v = 0f;
+            for (int i = 0; i < 12; i++) AirshipHopMath.Spring(ref x, ref v, 1f, 6.5f, 1f / 60f);
+            float before = v;
+            AirshipHopMath.Spring(ref x, ref v, 2f, 6.5f, 1e-4f);
+            Assert.That(v, Is.EqualTo(before).Within(Mathf.Abs(before) * 0.01f + 1e-3f));
+            Assert.That(before, Is.GreaterThan(0.5f));
+        }
     }
 }
