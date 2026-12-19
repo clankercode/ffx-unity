@@ -681,6 +681,18 @@ namespace FFXU.Runtime.UI
                     _prefs.AutosaveIndicator = i;
                 }, commandLine: autosaveIndicatorCli,
                 description: "What appears at the bottom right while the game autosaves: a chocobo, text or nothing.");
+            // lane B463b (airship-map-design, seam 4): the airship's destination screen: the game's own list, or FFXU's
+            // board on the game's 3D world map in the Glass or Minimal look (the board's V key switches the looks too)
+            bool airshipMapCli = AirshipMap.AirshipMapChoice.Pinned;
+            ChoiceRow(InterfacePage, "Airship map", AirshipMap.AirshipMapChoice.Labels,
+                () => (int)AirshipMap.AirshipMapChoice.Current,
+                i =>
+                {
+                    if (airshipMapCli) return;
+                    _prefs.AirshipMapScreen = (int)AirshipMap.AirshipMapChoice.Clamp(i);
+                    AirshipMap.AirshipMapChoice.FromSettings(AirshipMap.AirshipMapChoice.Clamp(i));
+                }, commandLine: airshipMapCli,
+                description: "Where to fly on the airship: the game's list, or a 3D world map in a glass or minimal look.");
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
