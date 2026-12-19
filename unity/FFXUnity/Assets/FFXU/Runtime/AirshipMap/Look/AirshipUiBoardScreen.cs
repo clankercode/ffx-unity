@@ -7,9 +7,10 @@
 // hands the board the row the player flies to (PlaceConfirmed, an index into World.Places: one place per row). While
 // the board drives the game's cursor to the pick the screen holds still on it (Locked); a refused pick un-chooses it.
 // Back goes to the board's Cancel. The look switch (TakeSwitch) cross-fades to the other take on the same row and
-// choice and keeps the pick in the settings (AirshipMapChoice.Set); a change in Settings switches it the same way. A flight (the game asked, the list went, the room changed) goes to the
-// front of the recent destinations (AirshipUiFlightWatch). The screen is made once per list and shown again on the
-// next open, so opening costs no layout build.
+// choice and keeps the pick in the settings (AirshipMapChoice.Set); a change in Settings switches it the same way. A
+// flight (the game asked, the list went, the room changed) goes to the front of the recent destinations
+// (AirshipUiFlightWatch). The screen is made once per list and shown again on the next open, so opening costs no
+// layout build.
 #nullable enable
 using System;
 using FFXU.Runtime.AirshipMap;
