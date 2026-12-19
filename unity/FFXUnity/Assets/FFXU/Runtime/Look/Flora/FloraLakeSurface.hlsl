@@ -218,10 +218,15 @@ float4 LakeFrag(Varyings v) : SV_Target
     // level ground (the lake, the drifts' tops); walls and steep banks 0. Every term below that needs a surface
     // direction uses the ice's up, never the mesh's facets, so flat-shaded banks keep one smooth tone.
     float level = smoothstep(.6, .95, N.y);
-    // where deep cracks may go: this material's level lake ice, not far above the floor walked on
+    // where deep cracks may go: this material's level lake ice, not far above the floor walked on (lane B558: only the
+    // deep-ice copies have FFXU_LAKE_DEEP; the others have _FloraLakeMat.x 0, so nothing cracks there either way)
+#if FFXU_LAKE_DEEP
     float crackable = level * _FloraLakeMat.x;
     UNITY_BRANCH
     if (crackable * iceW > .001) crackable *= LakeFloorFade(v.world, N.y);
+#else
+    float crackable = 0;
+#endif
     UNITY_BRANCH
     if (_FloraLakeView.z > .5)
     {
@@ -274,6 +279,7 @@ float4 LakeFrag(Varyings v) : SV_Target
     float iceK = iceW * fade;
     float deepK = iceK * crackable;
     float deepS = _FloraLakeParams.y;
+#if FFXU_LAKE_DEEP
     UNITY_BRANCH
     if (deepK * deepS > .005)
     {
@@ -357,6 +363,7 @@ float4 LakeFrag(Varyings v) : SV_Target
         ice = lerp(ice, lineCol, saturate((crack + plate * .5 + feather * .3) * deepS) * .88);
         result = lerp(result, ice, deepK);
     }
+#endif
 
     // ---- the ice's sky sheen: level ice, by the ice's up with a slow swell (never the mesh's facets) -----------------
     float sheenK = iceK * level;

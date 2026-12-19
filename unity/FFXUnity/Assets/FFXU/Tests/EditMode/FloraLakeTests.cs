@@ -237,5 +237,17 @@ namespace FFXU.Tests.EditMode
             }
             Assert.That(count, Is.GreaterThanOrEqualTo(2), "the snakes and the far haze");
         }
+
+        // lane B558: the deep-ice crack network compiles only in the deep-ice copies
+        [Test]
+        public void OnlyDeepIceCopiesCompileTheCrackNetwork()
+        {
+            string dir = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora");
+            string shader = File.ReadAllText(Path.Combine(dir, "Resources", "FloraLakeMap.shader"));
+            var forward = Regex.Match(shader, "\"LightMode\"\\s*=\\s*\"UniversalForward\".*?ENDHLSL", RegexOptions.Singleline).Value;
+            StringAssert.Contains("multi_compile_local_fragment _ " + FloraLake.DeepKeyword, forward, "a fragment-only local keyword");
+            string surface = File.ReadAllText(Path.Combine(dir, "FloraLakeSurface.hlsl"));
+            StringAssert.IsMatch(@"#if FFXU_LAKE_DEEP\s+(UNITY_BRANCH\s+)?if \(deepK \* deepS > \.005\)", surface, "the deep block sits behind the keyword");
+        }
     }
 }
