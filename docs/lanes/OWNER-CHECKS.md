@@ -3552,6 +3552,13 @@ the parallel ridges or ripples along the path should be gone. The snow should re
 drifts, a cool blue in the hollows and a small, rare sparkle, not grey noise or wet ice. Classic should look as before.
 Record page: http://x-boss:10435/ffxu/lake-polish/index.html. Say if any lake room looks worse than before.
 
+### 508. B561 hero-meshes-match: the Macalania ice pieces match the room's colour and texture
+Build: the first build with B561. In Remastered at your usual size: in maca03 the frozen seep is now your option A,
+three frozen ledges with candles; in maca05 the icicle fringe from round 2. Both should take the room's own colour,
+painted texture and texel size, so they read as part of the wall and ice, not as a separate, more saturated blue.
+Classic should look as before. Record page: http://x-boss:10435/ffxu/hero-meshes-match/. Say if either piece still
+looks out of place, too teal or too grey.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
