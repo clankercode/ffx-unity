@@ -1,48 +1,47 @@
-blocked deeed3c43 (draft: Unity checks and the live clip are waiting for B556 x-left Unity runs; memory here stays under 10 GB)
+ready 1842abb77
 
 # B560 cactuar-cute: report
 
 ## Research (nothing copied or traced; all art is drawn by code)
-- https://en.wikipedia.org/wiki/Cactuar: haniwa-like face (two dot eyes + oblong mouth), three yellow quills,
-  posed head-on mid-stride with limbs bent at 90°.
-- https://hobby-genki.com/en/final-fantasy/88094-final-fantasy-cactuar-plush-reissue-4988601325936.html and
-  https://www.amazon.com/Square-Enix-Fantasy-Cactuar-Stuffed/dp/B01BHQRS1O: the official plush has a round body,
-  right-angled stubby limbs and three dark points for a face.
-- https://finalfantasywiki.com/wiki/Cactuar (yellow quills), https://ffcompendium.com/h/espmon/cactuar.shtml
-  ("cute, bemused look").
-- Chibi art: https://www.redbubble.com/i/sticker/Cactuar-Chibi-by-artmonbynaro/52180685.EJUG5,
-  https://www.deviantart.com/lcibos/art/SD-Cactuar-from-FFXII-color-48636648. Cute = big, low, glossy eyes,
-  blush, a round body, short limbs.
+- https://en.wikipedia.org/wiki/Cactuar: a haniwa-like face, three yellow quills, a head-on stride with 90° limbs.
+- https://hobby-genki.com/en/final-fantasy/88094-final-fantasy-cactuar-plush-reissue-4988601325936.html,
+  https://www.amazon.com/Square-Enix-Fantasy-Cactuar-Stuffed/dp/B01BHQRS1O: plush with a round body and stubby limbs.
+- Chibi: https://www.redbubble.com/i/sticker/Cactuar-Chibi-by-artmonbynaro/52180685.EJUG5,
+  https://www.deviantart.com/lcibos/art/SD-Cactuar-from-FFXII-color-48636648. Cute = big low eyes, blush, round body.
 
-## Variants (`AutosaveCactuarSprite.Look`; all face the camera)
-- **Sprint**: B555's look as first shipped, kept for comparison.
-- **Button**: a ball body, big low eyes with a teal lens and two glints, blush, an "o" mouth, three yellow
-  quills, short chunky 90° limbs.
-- **Plush**: a pear body with a belly patch, soft pale palette and thick round limbs.
-- **Haniwa**: a taller body, faint ribs and an oblong haniwa mouth.
-All keep the two-pose sprint with hop and squash. Limb normals now blend across each joint (B555 had a hard seam).
+## Variants (`AutosaveCactuarSprite.Look`, all front-facing)
+- **Sprint**: B555's original look, kept for comparison.
+- **Button**: a ball body; big low eyes with a teal lens and two glints; blush; an "o" mouth; yellow quills; chunky 90° limbs.
+- **Plush**: a pear-shaped body with a belly patch, a soft pale palette and thick limbs.
+- **Haniwa**: a taller body with faint ribs and an oblong mouth.
+
+All four keep the two-pose sprint, and joint normals now blend across each joint.
 
 ## Pick: Button (`Shipped = Look.Button`)
-I compared all four at real size (64×51 px, the owner's 2629×1356 screen at 85% UI) and at 4× beside Sprint.
-Button reads cutest at real size: the eye glints, blush and quills survive the mips, and the round silhouette
-stays clean. Plush washes out pale on sand. Haniwa is the most like the series but darker and stern. Sprint's
-small, high eyes vanish at real size.
+I compared all four at real size (64×51 px: the owner's 2629×1356 screen at 85% UI) and at 4×.
+- **Button** is the cutest at real size: the glints, blush and quills survive the mips.
+- **Plush** washes out on sand.
+- **Haniwa** reads as stern.
+- **Sprint**: the eyes vanish at real size.
 
 ## Page
-http://x-boss:10435/ffxu/cactuar-cute/index.html (compare viewer, stills, 60 fps clips per look, lockstep clip).
+http://x-boss:10435/ffxu/cactuar-cute/index.html: compare viewer, stills, 60 fps clips per look, lockstep clip, live in-game clip.
 
 ## Indicator rules kept
-Same 10-frame 160×128 sheet, 15 anim fps, 3 mips, trilinear. It is drawn once on a worker
-(`FrameWorkers.Run`), with zero per-frame work, and scales with the UI. No changes to AutosaveChocobo.cs.
-Lua: stays C# (a worker-built texture, nothing to script).
+- The sheet is the same: 10 frames of 160×128, 15 fps, 3 mips, trilinear.
+- It is drawn once on a worker, with zero per-frame work, and scales with the UI.
+- AutosaveChocobo.cs unchanged; stays C# (worker-built texture).
 
 ## Tests
-- Design harness (plain .NET): all 4 looks pass the EditMode sheet thresholds, and every joint is 90° and inked.
-- `check-test-filter.py "AutosaveChocobo|Autosave|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard"`: ok.
-- PENDING: `tools/unity.sh check`, `tools/unity.sh test EditMode <filter above>`, `tools/unity.sh build linux64`,
-  and the live hidden clip (devsave 82 to bika02, `--look=classic`, `--mute`). This machine had 3-8 GB free from
-  19:50 to 21:05 (PROMPT gate: 10 GB). They run on x-left once B556 lands (lead 21:0x).
+- Design harness: all 4 looks pass the sheet thresholds.
+- `check-test-filter.py`: ok.
+- `tools/unity.sh check` on x-left: FFXU compile ok.
+- EditMode `AutosaveChocobo|Autosave|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard`:
+  - On x-left, Unity crashed (SIGSEGV) in `SettingsChoiceGroupsTests` SetUp, at `Screen.GetDisplayLayout`. This is a native crash of the headless remote editor, not this lane's code.
+  - Locally: **80/80 passed**.
+- `build linux64` on x-left: Succeeded (0 errors), and the player came home. unity.sh still exits 1: B556's `remote_fetch_player` ends on `[[ -n $old ]] && rm`, which fails when there was no earlier player.
+- Live hidden run on x-left: devsave 82, warp to bika02, `--look=classic`, `--mute`. Self-test PASS, 153 frames at 1920×1080. The Button cactuar is clear in the corner.
 
 ## Notes
-- Tests iterate `AutosaveCactuarSprite.Looks` (TestCaseSource), so a new look needs no new case.
-- Review: the lead's (per RULES).
+- Tests iterate `AutosaveCactuarSprite.Looks`, so a new look needs no new test case.
+- The two B556 problems were sent to the lead.
