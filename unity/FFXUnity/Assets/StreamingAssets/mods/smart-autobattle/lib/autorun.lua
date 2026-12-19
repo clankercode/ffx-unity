@@ -56,7 +56,8 @@ function M.new(app)
     query = "", -- the picker's typed filter
     typed = nil, -- the digits being typed into the goal (at most two)
     typed_at = 0, -- when the last of them was typed (ffxu.state.play_time)
-    catalogue = nil, -- the game's named items by name: { { id, name, lower } }
+    held_bag = {}, -- what the party holds, by item id (held_counts)
+    held_inv = false, -- the inventory table held_bag was read from (false: none yet)
     pick_ids = nil, -- the picker's rows this draw: row -> item id
   }, { __index = M })
 end
@@ -111,34 +112,15 @@ local function held(inv, id)
   return 0
 end
 
--- The game's items by name: every named record of the item table (112 at most), the ones the
--- party holds and the ones it can get. Built once per language: the host's names follow the
--- game's text, so the first entry's name (one read) tells whether they changed. An empty list
--- (no game loaded) is not kept: it is read again next time.
-local function catalogue(self)
-  local cat = self.catalogue
-  if cat and #cat > 0 and cat[1].name == ffxu.mix.item_name(cat[1].id) then return cat end
-  -- Ordered by one text key (the name in lower case, then the id), so table.sort compares strings
-  -- natively: no Lua comparator to run, and the build stays a small call inside the event budget.
-  local keys, by_key, names = {}, {}, {}
-  for id = ITEMS_FIRST, ITEMS_LAST do
-    local name = ffxu.mix.item_name(id)
-    if name and name ~= "" then
-      local key = string.format("%s|%04x", name:lower(), id)
-      keys[#keys + 1] = key
-      by_key[key] = id
-      names[id] = name
-    end
-  end
-  table.sort(keys)
-  local list = {}
-  for i = 1, #keys do
-    local id = by_key[keys[i]]
-    local name = names[id]
-    list[i] = { id = id, name = name, lower = name:lower() }
-  end
-  self.catalogue = list
-  return list
+-- The game's items, ready for a picker: every named record of the item table (112 at most), by name (lower
+-- case, then id). The host reads, sorts and keeps the list per language (ffxu.mix.item_names, API 53) on its
+-- own time. Reading one name per item here was this window's first draw: 112 host calls inside one 4 ms event
+-- call, each charging the mod for the work behind its name, and on a loaded box the call ran past its budget,
+-- which stops the mod (the lane's live run). With no game loaded the list is empty, and read again next time.
+local NO_ITEMS = {}
+
+local function catalogue()
+  return ffxu.mix.item_names() or NO_ITEMS
 end
 
 local function item_label(id)
@@ -179,18 +161,37 @@ function M.stop(self, why)
   ffxu.loop.stop()
 end
 
+-- What the party holds, by item id: a plain table, rebuilt only when the host's inventory is a new one (the
+-- bag's version or the language changed: the same Lua table comes back while neither did). The picker and the
+-- item row read this; one read of the host's bag per entry was the other half of the slow first draw.
+function M.held_counts(self, inv)
+  if inv ~= self.held_inv then
+    local mine = {}
+    if inv then
+      for i = 1, #inv.items do
+        local it = inv.items[i]
+        mine[it.id] = it.count
+      end
+    end
+    self.held_bag, self.held_inv = mine, inv
+  end
+  return self.held_bag
+end
+
 -- The condition's rows (lane B564): the item and its count, the goal and its buttons, the search
 -- line and the picker. Returns what a later draw compares: the watched item as the status line
 -- shows it while a run is on, and everything the rows show that can change.
 local function item_rows(self)
   local rows = {}
   local inv = ffxu.mix.inventory()
-  local list = catalogue(self)
+  local list = catalogue()
+  local mine = self:held_counts(inv)
   local id = chosen_id(self)
   local n = goal(self)
   local item_text = NO_PICK
   if id then
-    local count = held(inv, id)
+    -- nil with no game loaded; an item the party lacks is 0.
+    local count = inv and (mine[id] or 0) or nil
     item_text = item_label(id) .. (count and (" ×" .. count) or "")
   end
   rows[#rows + 1] = { "row", "Item", item_text, id = "ar-item" }
@@ -214,10 +215,9 @@ local function item_rows(self)
   for pass = 1, 2 do
     for i = 1, #list do
       local it = list[i]
-      local count = held(inv, it.id) or 0
-      local mine = count > 0
-      if (pass == 1) == mine and (q == "" or it.lower:find(q, 1, true) ~= nil) then
-        cards[#cards + 1] = { badge = mine and ("×" .. count) or "", title = it.name }
+      local count = mine[it.id]
+      if (pass == 1) == (count ~= nil) and (q == "" or it.lower:find(q, 1, true) ~= nil) then
+        cards[#cards + 1] = { badge = count and ("×" .. count) or "", title = it.name }
         ids[#ids + 1] = it.id
         if it.id == id then selected = #cards end
       end
@@ -336,10 +336,12 @@ function M.default_item(self)
   if condition(self) ~= ITEM or chosen_id(self) then return end
   local inv = ffxu.mix.inventory()
   if not inv then return end
-  local list = catalogue(self)
+  local list = catalogue()
+  local mine = self:held_counts(inv)
   for i = 1, #list do
-    if (held(inv, list[i].id) or 0) > 0 then
-      self.app.store.ar_item = list[i].id
+    local id = list[i].id
+    if mine[id] then
+      self.app.store.ar_item = id
       return
     end
   end
