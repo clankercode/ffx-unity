@@ -215,20 +215,26 @@ remote_sync() {
 # exclusive lock themselves: a caller killed while it waits (a stopped lane, a timeout) leaves nothing on the host
 # and starts no editor nobody is waiting for. A run whose editor is under way when its caller dies finishes by
 # itself and frees the lock then; a hung one has to be ended on the host by its exact PID (the holder file names it).
-# 0: the lock is free. 255: ssh failed (remote_ssh has said so). Any other code: the host could not be probed.
+# 0: the lock is free. 75: another job holds it. 255: ssh failed (remote_ssh has said so). Any other code: the host
+# could not be probed (no flock there, the runs folder cannot be made), which is said once and ends the run: a probe
+# that cannot run must never be read as "held" (it would spin, an ssh a second, and say another job is to blame).
 remote_wait_lock() {
     local lock=$1 wait=0 rc=0 holder
     local probe='lock=$1
         mkdir -p -- "${lock%/*}"
         exec 9>"$lock"
-        flock --shared --wait "$2" 9 && exit 0
+        flock --shared --wait "$2" 9; rc=$?
+        (( rc == 1 )) || exit "$rc"   # 0: free. 1: held. Anything else: the lock could not be looked at.
         cat -- "$lock.holder" 2>/dev/null || true
         exit 75'
     while :; do
         holder="" rc=0
         holder=$(remote_ssh "$remote_host" "bash -c $(remote_quote "$probe") probe $(remote_quote "$lock" "$wait")" </dev/null) || rc=$?
         (( rc == 0 )) && return 0
-        (( rc == 75 )) || return "$rc"
+        if (( rc != 75 )); then
+            printf 'Could not look at the editor lock %s on %s (exit %s): the host needs bash and flock.\n' "$lock" "$remote_host" "$rc" >&2
+            return "$rc"
+        fi
         printf 'Waiting for the other Unity job on %s (held by: %s)...\n' "$remote_host" "${holder:-?}" >&2
         wait=25
     done
@@ -265,17 +271,20 @@ exec nice -n 15 unity "${args[@]}"   # the PID in the holder file is the editor'
 EOF
 )
 # Run one of them on the host as `bash -c script unity-on-host lock who args...` under the host's editor lock and
-# return its exit status. 255 means ssh itself failed.
+# return its exit status. 255 means ssh itself failed. Losing the race for the lock is retried a few times and no
+# more: an exit status is a number an editor could return too, and the loop must end whatever keeps happening.
 remote_under_lock() {
-    local who=$1 script=$2 rc=0
+    local who=$1 script=$2 rc=0 tries=0
     shift 2
     while :; do
         remote_wait_lock "$(remote_lock_file)" || return $?
         rc=0
         remote_ssh "$remote_host" "bash -c $(remote_quote "$script") unity-on-host $(remote_quote "$(remote_lock_file)" "$who" "$@")" </dev/null || rc=$?
-        (( rc == 75 )) && continue
-        return "$rc"
+        if (( rc != 75 )); then return "$rc"; fi
+        (( ++tries < 5 )) || break
     done
+    printf 'Kept losing the race for the editor lock on %s (5 times); another job is always ahead. Try again later.\n' "$remote_host" >&2
+    return 1
 }
 # Run one editor method on the host under its lock. $1 = method, $2 = the local log path, $3 = the success marker
 # the log must carry. The editor log comes home over rsync whatever happened, so the caller judges by it as the

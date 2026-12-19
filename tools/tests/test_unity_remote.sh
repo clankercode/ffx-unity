@@ -146,6 +146,7 @@ echo warm > "$rdir/project/Library/warm.txt"
 echo stale > "$rdir/project/Assets/stale.cs"
 echo keep > "$rdir/other/keep.txt"; echo keep > "$rdir/player/keep.txt"; echo keep > "$base/elsewhere/keep.txt"
 export FFXU_UNITY_HOST=x-left FFXU_XLEFT_BASE="$base" FFXU_UNITY_LIB_ONLY=1
+REAL_FLOCK=$(command -v flock)   # the stubs that stand in for a host's flock hand the rest to the real one
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 ok() { printf 'remote %s: ok\n' "$*"; }
@@ -295,6 +296,29 @@ sleep 1
 (( $(editors) == 0 )) || fail 'an editor nobody waits for was started'
 wait_for 5 session_empty "$p1"
 ok 'lock: a caller killed while it waits leaves nothing on the host and starts no editor'
+# A host where the lock cannot be looked at (no flock there): said once, the run ends, no editor, never "waiting".
+mkdir -p "$tmp/noflock" "$tmp/loserace"
+printf '#!/bin/bash\nexit 127\n' > "$tmp/noflock/flock"
+printf '#!/bin/bash\nfor a in "$@"; do [[ $a == --exclusive ]] && exit 1; done\nexec "$REAL_FLOCK" "$@"\n' > "$tmp/loserace/flock"
+chmod +x "$tmp/noflock/flock" "$tmp/loserace/flock"
+export SIM_NOFLOCK="$tmp/noflock" SIM_LOSERACE="$tmp/loserace" REAL_FLOCK
+: > "$SIM_TIMES"; : > "$SIM_CALLS"
+start "$tmp/nf.out" 'export PATH="$SIM_NOFLOCK:$PATH"; remote_run_method CompileAll "$scratch/unity-nf.log" "compile ok"'
+p1=$caller_pid
+wait_for 10 grep -qF 'Could not look at the editor lock' "$tmp/nf.out"
+finish "$p1"; (( rc == 127 )) || fail "a host without flock returned $rc: $(cat "$tmp/nf.out")"
+! grep -q 'Waiting for the other Unity job' "$tmp/nf.out" || fail 'a host without flock is reported as busy'
+(( $(grep -c 'flock --shared' "$SIM_CALLS") == 1 )) || fail 'the lock was probed again on a host that cannot be probed'
+(( $(editors) == 0 )) || fail 'an editor was started on a host whose lock cannot be looked at'
+ok 'lock: a host without flock ends the run at once with a message (one probe, no editor)'
+# A run that keeps losing the race for the lock (another job takes it between the look and the try) gives up.
+: > "$SIM_TIMES"; : > "$SIM_CALLS"
+start "$tmp/lr.out" 'export PATH="$SIM_LOSERACE:$PATH"; remote_run_method CompileAll "$scratch/unity-lr.log" "compile ok"'
+finish "$caller_pid"; (( rc == 1 )) || fail "a run that keeps losing the lock race returned $rc: $(cat "$tmp/lr.out")"
+grep -qF 'Kept losing the race for the editor lock on x-left (5 times)' "$tmp/lr.out" || fail 'nothing said about losing the race'
+n=$(grep -c 'unity-on-host' "$SIM_CALLS"); (( n == 5 )) || fail "the editor was tried $n times (5 expected)"
+(( $(editors) == 0 )) || fail 'an editor ran although its script never got the lock'
+ok 'lock: a run that keeps losing the race for the lock gives up after 5 tries'
 # --- 5. Verdicts: the exit status and the fetched log tell a failed remote run from a good one -------------------------
 rm -f "$scratch"/unity-v*.log
 run_caller "$tmp/v1.out" 'remote_run_method CompileAll "$scratch/unity-v1.log" "compile ok"'
