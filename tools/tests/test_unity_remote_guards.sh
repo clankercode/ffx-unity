@@ -8,8 +8,9 @@
 #   4. the private display: started for the editor, stopped after it, also at the time limit; off, failing, missing;
 #   5. a crashed editor, a 0-byte, a missing and an unfinished results XML are a clear FAIL;
 #   6. bad settings are refused before anything is taken;
-#   7. the review of B566: the slots are given back when the host turns out busy after the project sync; a queue
-#      of lanes is not told to go away; a slot a caller handed down is neither dropped nor taken again.
+#   7. the review of B566: the slots are given back when the host turns out busy after the project sync; a host
+#      script that fails after it started its display, or whose notes nobody reads, still cleans up; a queue of lanes
+#      is not told to go away; a slot a caller handed down is neither dropped nor taken again.
 set -euo pipefail
 export FAKE_HOST_REAL_LOCKS=1 FFXU_BUILD_SLOTS=1
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib_unity_fake_host.sh"
@@ -268,6 +269,30 @@ grep -qF 'The editor lock on x-left is free after' "$tmp/w3.out" || fail 'the en
     || fail "not two takes and two give-backs after the sync: $(grep -c "pid=$w3" "$log") lines of this caller in the history"
 ok 'slots: given back when the host turns out busy after the project sync, taken again after the wait (2 of each, all given back)'
 
+# The host's script fails after it started its display and its editor (its holder line cannot be written): the run
+# is still ended, the display stopped, the lock free, and one FAIL line at home.
+rm -f -- "$lock.holder"; mkdir -- "$lock.holder"
+start "$tmp/x1.out" 'export FAKE_UNITY_NOXML=1 FAKE_UNITY_HANG=1; main test EditMode QuitCodes'; x1=$caller_pid
+finish "$x1"
+(( rc == 1 )) && grep -qF 'FAIL: the EditMode test on x-left wrote no results XML' "$tmp/x1.out" || fail "a host script that failed after it started its display came home as $rc: $(tail -c 300 "$tmp/x1.out")"
+rmdir -- "$lock.holder"
+grep -qF 'ending what is left of the run' "$tmp/x1.out" || fail 'the editor of a failed host script was not ended'
+wait_for 5 all_dead || fail "the run of a failed host script outlived it: $(recorded_pids | tr '\n' ' ')"
+lock_free || fail 'the host lock stayed held after its script failed'
+# Its notes go to a pipe nobody reads (a caller that is gone): lost, and nothing more.
+mkdir -p "$tmp/noerr"
+cat > "$tmp/noerr/ssh" <<'EOF'
+#!/bin/bash
+# The editor's session has nobody to write its notes to; every other call is the stand-in's own.
+if [[ ${2:-} == *unity-on-host* ]]; then exec "$FAKE_HOST_BIN/ssh" "$@" 2> >(exec true); fi
+exec "$FAKE_HOST_BIN/ssh" "$@"
+EOF
+chmod +x "$tmp/noerr/ssh"
+run "$tmp/x2.out" "export PATH=\"$tmp/noerr:\$PATH\"; main test EditMode QuitCodes"
+(( rc == 0 )) && grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/x2.out")" || fail "a session whose notes nobody reads came home as $rc: $(tail -c 300 "$tmp/x2.out")"
+alive "$(awk '$1 == "start" { print $2 }' "$SIM_XVFB" | tail -1)" && fail 'the Xvfb outlived a run whose notes nobody read'
+ok 'host script: a failure of its own after the display started ends the run and stops the display (one FAIL line); notes nobody reads are only lost'
+
 # A queue of lanes: seven times another job takes the lock in the race and holds it a moment. That is a race lost
 # fairly each time (the wait before every try saw a holder), not a host that keeps saying 75 with nobody ahead.
 mkdir -p "$tmp/racer"
@@ -339,4 +364,4 @@ end_recorded
 kill "$unrelated" 2>/dev/null || true; wait "$unrelated" 2>/dev/null || true
 lock_free || fail 'the host lock is not free at the end'
 [[ -z $(ls "$co/.scratch"/fetch-results.* 2>/dev/null) ]] || fail 'a results fetch folder was left behind'
-echo "unity remote guards test: PASS (settings, slots while waiting and after the sync, lost race and a queue of lanes, time limit, display, crash and XML verdicts, a handed-down slot; real slot functions, $sim_shell as the login shell)"
+echo "unity remote guards test: PASS (settings, slots while waiting and after the sync, lost race and a queue of lanes, time limit, display, crash and XML verdicts, a host script that fails or cannot write, a handed-down slot; real slot functions, $sim_shell as the login shell)"
