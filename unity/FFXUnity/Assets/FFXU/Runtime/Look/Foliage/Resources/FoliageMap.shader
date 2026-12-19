@@ -149,5 +149,9 @@ Shader "FFXU/Foliage/Map"
             #include "../FoliageSurface.hlsl"
             ENDHLSL
         }
+        // lane B563: ClassicMap's named passes, not a second program. A pass whose only program is an
+        // include is dropped (Unity reads #pragma before expanding includes), so FindPass never sees it.
+        UsePass "FFXU/Classic/Map/TARGETMASK"
+        UsePass "FFXU/Classic/Map/TARGETID"
     }
 }

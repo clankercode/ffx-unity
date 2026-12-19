@@ -19,7 +19,6 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
     struct JointPlantItem { float3 position; float seed; float2 uv; float scale; float kind; float4 colour; };
     StructuredBuffer<JointPlantItem> _FloraJointItems;
     int _InstanceBase;
-    float _MaxDistance;
 
     struct JointAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
     struct JointVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float4 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };

@@ -24,7 +24,6 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     struct GrassBlade { float3 position; float seed; float2 uv; uint material; float edge; float4 colour; };
     StructuredBuffer<GrassBlade> _Blades;
     int _InstanceBase;
-    float _MaxDistance, _GrassCut;
     float _FoliageGrassDebug; // global: 1 draws every clump, magenta (--foliage-grass-debug)
 
     struct GrassAttributes { float3 p:POSITION; };
