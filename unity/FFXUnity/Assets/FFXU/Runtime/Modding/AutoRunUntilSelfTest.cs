@@ -403,10 +403,16 @@ namespace FFXU.Modding
             if (!mh.LoopActive) { Finish(false, $"Start did not run the loop ({itemName} x{count}, goal {goal})"); yield break; }
 
             // The run. Battles pause it and it resumes after (lane B553); it ends when the bag reaches the goal.
+            // Lane B564 live round 2: the loot may not bring the item, so the run is ended by a grant — but only
+            // while the loop is truly running in the open field: the leader has walked for a second on end and the
+            // host holds nothing. (Round 2 asked on the seam after a battle, where the flag is off and the results
+            // page not open yet: to the native grant that page is a game menu, and the grant was refused.)
             int battles = 0, resumed = 0, attempts = 0, need = 0;
-            bool inBattle = false, awaitingResume = false, granted = false;
-            double path = 0.0, pathAtBattleEnd = 0.0, nextGrantAt = 0.0;
+            bool inBattle = false, awaitingResume = false, granted = false, wasWalking = false;
+            double path = 0.0, pathAtBattleEnd = 0.0, nextGrantAt = 0.0, grantedAt = -1.0, heldSince = -1.0;
+            double lastMoveAt = -10.0, walkSince = -10.0;
             float px = st.LeaderX, pz = st.LeaderZ;
+            string tailSig = "", lastTail = "";
             double runStart = Time.realtimeSinceStartupAsDouble;
             double deadline = runStart + 240.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < deadline)
@@ -426,11 +432,16 @@ namespace FFXU.Modding
                     awaitingResume = true;
                     pathAtBattleEnd = path;
                 }
+                if (awaitingResume) TraceTail(s, st, ref tailSig, ref lastTail);
                 if (st.HasLeader && !s.World.Battle)
                 {
                     float dx = st.LeaderX - px, dz = st.LeaderZ - pz;
                     double step = Math.Sqrt(dx * dx + dz * dz);
-                    if (step <= MaxStep) path += step;
+                    if (step <= MaxStep)
+                    {
+                        path += step;
+                        if (step > 0.01) lastMoveAt = now;
+                    }
                     if (awaitingResume && path - pathAtBattleEnd > 30.0)
                     {
                         resumed++;
@@ -440,35 +451,61 @@ namespace FFXU.Modding
                     px = st.LeaderX; pz = st.LeaderZ;
                 }
                 if (!mh.LoopActive) break;
+                // Walking: a step in the last quarter second (the game moves the leader at its update rate and this
+                // loop sees every frame). A stretch that has just begun is not the open field yet.
+                bool walking = now - lastMoveAt < 0.25 && !s.World.Battle;
+                if (walking && !wasWalking) walkSince = now;
+                wasWalking = walking;
 
-                // Two battles resumed (or 90 s of the run) and the stock is still short: the loot did not bring
-                // the item. Grant what is missing, in the open field (a grant is applied at the next frame
-                // boundary, never in battle): the same inventory event the loot fires. At most three tries.
-                bool field = !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading && s.World.PlayerControl
-                    && st.Control && s.Messages.Count == 0 && !SceneHold.BattleResultsOpen(s);
-                if (attempts < 3 && now >= nextGrantAt && (resumed >= 2 || now - runStart > 90.0) && field)
+                // Held by something that is not a battle (a results page, lost control) for a minute: that page
+                // waits for the player. Say so now, with the tail's last shape, not at the run's timeout.
+                bool held = mh.LoopPaused && !s.World.Battle;
+                if (held)
+                {
+                    if (heldSince < 0) heldSince = now;
+                    if (now - heldSince > 60.0)
+                    {
+                        string why = st.Results || SceneHold.BattleResultsOpen(s) ? "the results page" : "lost player control";
+                        Debug.Log($"ffx auto-run: held a minute by {why} after battle {battles}; last tail: {(lastTail.Length > 0 ? lastTail : "none traced")}");
+                        Finish(false, $"the run stayed paused ({why}) a minute after battle {battles}: {lastTail}");
+                        yield break;
+                    }
+                }
+                else heldSince = -1.0;
+                // The grant took but the run runs on: the condition did not stop it.
+                if (grantedAt >= 0 && now - grantedAt > 10.0) break;
+
+                // At most three tries, five seconds apart. A grant is applied at the next frame boundary, never
+                // in battle: it fires the same inventory event the loot does.
+                bool open = !held && walking && now - walkSince >= 1.0 && st.Control && !st.Menu && !st.Results
+                    && !s.World.MapChange && !s.World.SceneLoading && s.World.PlayerControl && s.Messages.Count == 0
+                    && !SceneHold.BattleResultsOpen(s);
+                if (grantedAt < 0 && attempts < 3 && now >= nextGrantAt && open)
                 {
                     attempts++;
                     nextGrantAt = now + 5.0;
                     rt.ReadMixInventory(out _, out var before);
-                    need = goal - (before.TryGetValue(itemId, out int held) ? held : 0);
-                    if (need >= 1)
+                    need = goal - (before.TryGetValue(itemId, out int heldNow) ? heldNow : 0);
+                    if (need < 1)
                     {
-                        uint amount = (uint)Math.Min(need, 99);
-                        long ticket = host.Game.GrantItems(new[] { (uint)itemId }, new[] { amount });
-                        if (ticket <= 0) { Finish(false, "GrantItems refused: " + host.Game.LastError); yield break; }
-                        double grantEnd = now + 10.0;
-                        while (!Late() && Time.realtimeSinceStartupAsDouble < grantEnd)
+                        Debug.Log($"ffx auto-run: the bag holds {goal - need} of 0x{itemId:x4} (goal {goal}) and the run is still on");
+                        break;
+                    }
+                    uint amount = (uint)Math.Min(need, 99);
+                    long ticket = host.Game.GrantItems(new[] { (uint)itemId }, new[] { amount });
+                    if (ticket <= 0) { Finish(false, "GrantItems refused: " + host.Game.LastError); yield break; }
+                    double grantEnd = now + 10.0;
+                    while (!Late() && Time.realtimeSinceStartupAsDouble < grantEnd)
+                    {
+                        if (host.Game.GrantItemsResult(ticket, out string json) == FfxGame.GrantState.Done)
                         {
-                            if (host.Game.GrantItemsResult(ticket, out string json) == FfxGame.GrantState.Done)
-                            {
-                                // The native answer: {"ok":true,"items":[{"added":n, ...}]} when the bag took the items.
-                                granted |= json.Contains("\"ok\":true", StringComparison.Ordinal);
-                                Debug.Log($"ffx auto-run selftest: grant #{attempts}: {amount} of 0x{itemId:x4} (held {goal - need}, goal {goal}): {json}");
-                                break;
-                            }
-                            yield return null;
+                            // The native answer: {"ok":true,"items":[{"added":n, ...}]} when the bag took the items.
+                            granted |= json.Contains("\"ok\":true", StringComparison.Ordinal);
+                            if (granted) grantedAt = Time.realtimeSinceStartupAsDouble;
+                            Debug.Log($"ffx auto-run selftest: grant #{attempts}: {amount} of 0x{itemId:x4} (held {goal - need}, goal {goal}): {json}");
+                            break;
                         }
+                        yield return null;
                     }
                 }
             }
