@@ -276,10 +276,12 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>
         /// Lane B558 (B548 review finding 3): the four flora map shaders (lake, moss, path, foliage map) replace ClassicMap
-        /// on the room's own surfaces, so they keep its forward stencil (clear bit 128 only, lane B185) and declare no
-        /// per-material vector outside ClassicSurface.hlsl's UnityPerMaterial (the SRP Batcher needs one layout). The game's
-        /// map keywords stay plain local keywords for both stages: per-stage keywords compiled as many variants and made
-        /// the Vulkan blobs about 5x bigger (lane B558 build logs).
+        /// on the room's own surfaces, so they keep its forward stencil (clear bit 128 only, lane B185): each one's is
+        /// ClassicMap's own block, read from ClassicMap.shader here rather than a second copy of its text. The SRP Batcher
+        /// takes each of them: every Material property a map shader lists (a float, a vector; never its textures or its
+        /// render states) is declared in ClassicSurface.hlsl's UnityPerMaterial, none left loose beside it (a loose vector
+        /// made every copy a batch of its own). The game's map keywords stay plain local keywords for both stages:
+        /// per-stage keywords compiled as many variants and made the Vulkan blobs about 5x bigger (lane B558 build logs).
         /// </summary>
         [Test]
         public void FloraMapShadersKeepClassicMapStencilAndBatching()
@@ -287,22 +289,65 @@ namespace FFXU.Tests.EditMode
             string look = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look");
             string classic = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "ClassicSurface.hlsl"));
             var cbuffer = Regex.Match(classic, "CBUFFER_START\\(UnityPerMaterial\\).*?CBUFFER_END", RegexOptions.Singleline).Value;
-            StringAssert.Contains("_FloraLakeMat", cbuffer, "the lake's per-material vector");
-            StringAssert.Contains("_PathReliefScale", cbuffer, "the path's per-material vector");
+            var declared = new System.Collections.Generic.HashSet<string>();
+            foreach (Match m in Regex.Matches(cbuffer, @"\b(_[A-Za-z0-9]+)\b")) declared.Add(m.Group(1).Value);
+            Assert.IsTrue(declared.Contains("_FloraLakeMat") && declared.Contains("_PathReliefScale"), "the lake's and the path's per-material vectors");
             foreach (var surface in new[] { "Flora/FloraLakeSurface.hlsl", "Flora/FloraMossSurface.hlsl", "Flora/FloraPathSurface.hlsl", "Foliage/FoliageSurface.hlsl" })
             {
                 string text = File.ReadAllText(Path.Combine(look, surface));
                 Assert.IsFalse(Regex.IsMatch(text, @"^\s*float4\s+(_FloraLakeMat|_PathReliefScale)\s*;", RegexOptions.Multiline), surface + ": no loose per-material vector");
             }
+            string classicMap = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "Resources", "ClassicMap.shader"));
+            string stencil = Normalise(ForwardPass(classicMap, @"Stencil\s*\{[^}]*\}"));
+            StringAssert.StartsWith("Stencil", stencil, "ClassicMap's forward pass has a stencil to keep");
+            // textures are not uniforms of the buffer, and the render states are Unity's own
+            var notUniform = new System.Collections.Generic.HashSet<string> { "_Cull", "_ZTest", "_ZWrite", "_SrcBlend", "_DstBlend", "_BlendOp", "_AlphaToMask" };
             foreach (var shader in new[] { "Flora/Resources/FloraLakeMap.shader", "Flora/Resources/FloraMossMap.shader", "Flora/Resources/FloraPathMap.shader", "Foliage/Resources/FoliageMap.shader" })
             {
                 string text = File.ReadAllText(Path.Combine(look, shader));
-                var forward = Regex.Match(text, "\"LightMode\"\\s*=\\s*\"UniversalForward\".*?ENDHLSL", RegexOptions.Singleline).Value;
-                StringAssert.IsMatch(@"Stencil\s*\{\s*Ref 0\s*WriteMask 128\s*Comp Always\s*Pass Replace\s*\}", forward, shader + ": ClassicMap's stencil");
+                string forward = Regex.Match(text, "\"LightMode\"\\s*=\\s*\"UniversalForward\".*?ENDHLSL", RegexOptions.Singleline).Value;
+                Assert.AreEqual(stencil, Normalise(ForwardPass(text, @"Stencil\s*\{[^}]*\}")), shader + ": ClassicMap's own forward stencil");
+                int listed = 0;
+                var properties = Regex.Match(text, @"Properties\s*\{(.*?)\n\s*\}", RegexOptions.Singleline);
+                Assert.IsTrue(properties.Success, shader + ": a Properties block");
+                foreach (Match p in Regex.Matches(properties.Groups[1].Value, @"^\s*(?:\[[^\]]*\]\s*)*(_[A-Za-z0-9]+)\s*\(\s*""[^""]*""\s*,\s*(\w+)", RegexOptions.Multiline))
+                {
+                    string type = p.Groups[2].Value;
+                    if (type == "2D" || type == "Cube" || notUniform.Contains(p.Groups[1].Value)) continue;
+                    listed++;
+                    Assert.IsTrue(declared.Contains(p.Groups[1].Value), shader + ": " + p.Groups[1].Value + " is a Material property outside UnityPerMaterial");
+                }
+                Assert.GreaterOrEqual(listed, 20, shader + ": its Properties block was read");
                 foreach (var k in new[] { "FFX_FOG", "FFX_ALPHA_TEST", "FFX_UV1" })
                     StringAssert.Contains("multi_compile_local _ " + k, forward, shader + ": " + k + " a plain local keyword");
             }
         }
+
+        // lane B558 review: cut (b) skips the long crack's veil where its fade is already 0, which is the whole reason the
+        // cut leaves the picture as it was. The skip's depth bound and the fade's end are two literals in the shader, so
+        // they are pinned together; and cut (c) reads the same cuts flag, so --lake-cuts=off is the whole before picture.
+        [Test]
+        public void TheFarVeilIsSkippedOnlyWhereItsFadeIsZero()
+        {
+            string surface = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "FloraLakeSurface.hlsl"));
+            var skip = Regex.Match(surface, @"if \(\(depth < (\S+) && onLong > 0\) \|\| _FloraLakeView\.w > \.5\)\s*\{(?<veil>[^}]*)\}");
+            Assert.IsTrue(skip.Success, "the far veil's skip, which --lake-cuts=off bypasses");
+            var fade = Regex.Match(skip.Groups["veil"].Value,
+                @"curtain = max\(curtain, onLong \* LakeCurtain\(lngR, [^;]*\* \(1 - smoothstep\(\s*(\S+?),\s*(\S+?),\s*depth\s*\)\)\);");
+            Assert.IsTrue(fade.Success, "what the skip leaves out is the long veil, fading with the view depth");
+            Assert.AreEqual(Number(skip.Groups[1].Value), Number(fade.Groups[2].Value),
+                "the skip starts where the fade reaches 0: earlier thins the veil, later changes nothing");
+            StringAssert.IsMatch(@"float2 LakeWarp\(float2 w, float px\)\s*\{\s*px \*= 1 - _FloraLakeView\.w;", surface,
+                "cut (c) reads the cuts flag: with it on the footprint is 0, and every warp octave is drawn");
+        }
+
+        /// <summary>The first match of <paramref name="pattern"/> in a shader's UniversalForward pass ("" when there is none).</summary>
+        private static string ForwardPass(string shader, string pattern) =>
+            Regex.Match(Regex.Match(shader, "\"LightMode\"\\s*=\\s*\"UniversalForward\".*?ENDHLSL", RegexOptions.Singleline).Value, pattern).Value;
+
+        private static string Normalise(string text) => Regex.Replace(text, @"\s+", " ").Trim();
+
+        private static float Number(string text) => float.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 
         // lane B558: a deep-ice keyword doubled FloraLakeMap's forward variants (512 -> 1024, about +620 s of shader
         // compile CPU per graphics API) for no GPU gain (the dynamic branch already skips the crack network), so the deep
