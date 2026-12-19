@@ -241,7 +241,7 @@ namespace FFXU.Tests.EditMode
             Bag();
             var w = OpenItems(out var host);
             Assert.That(ItemText(w, "ar-item"), Is.EqualTo(("Item", "(pick an item)")));
-            Assert.That(CardTitles(w, "ar-pick"), Is.EqualTo(new[] { "Elixir", "Hi-Remedy", "Phoenix Feather", "Remedy" }),
+            Assert.That(CardTitles(w, "ar-pick"), Is.EqualTo(new[] { "Antidote", "Elixir", "Hi-Remedy", "Phoenix Feather", "Remedy" }),
                 "nothing held: every named item, by name");
             Assert.That(w.Items[FindItem(w, "ar-pick")].Selected, Is.EqualTo(0));
 
@@ -296,7 +296,7 @@ namespace FFXU.Tests.EditMode
             Bag((Remedy, 12));
             var w = OpenItems(out var host);
             host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Elixir")); // not held
-            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Elixir")), "no count for an item the party lacks");
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Elixir ×0")), "an item the party lacks shows that there is none: ×0");
             Type("Digit1"); // the lowest goal there is
             AssertGoal(host, "1");
             Start(host);
@@ -461,7 +461,7 @@ namespace FFXU.Tests.EditMode
             // A row of the picker clicked is the item watched from then on.
             Type("Backspace");
             host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Hi-Remedy"));
-            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Hi-Remedy")));
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Hi-Remedy ×0")));
             Assert.That(Window(host).Items[FindItem(Window(host), "ar-pick")].Selected, Is.EqualTo(CardRow(Window(host), "Hi-Remedy")),
                 "the picker marks the watched item");
 
