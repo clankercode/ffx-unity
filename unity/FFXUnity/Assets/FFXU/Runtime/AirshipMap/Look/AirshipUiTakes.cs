@@ -46,6 +46,7 @@ namespace FFXU.Runtime.AirshipMapLooks
 
             // --- the list in a glass panel ---
             const float px = 48f, py = 178f, pw = 404f, rowH = 38f, pad = 16f;
+            _viewLeft = px + pw + 18f;
             const int visible = 14;
             var panel = GlassPanel(px, py, pw, rowH * visible + 2f * pad, brass: true);
             _uiLayer.Add(panel);
@@ -375,6 +376,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _uiLayer.Add(_help);
 
             const float lx = 40f, ly = 160f, lw = 420f, rowH = 36f;
+            _viewLeft = lx + lw + 30f;
             const int visible = 16;
             _rowDim = UiArt.A(UiArt.White, 0.58f);
             _rowLit = UiArt.White;

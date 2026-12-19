@@ -157,6 +157,18 @@ namespace FFXU.Runtime.AirshipMapLooks
         private Quaternion _lastCamRot;
         private float _lastCamFov;
 
+        // ---- the view (the game's camera, moved by the cursor: AirshipUiCameraHop) ----
+        private AirshipUiCameraHop? _hop;
+        // the cursor last moved with the pointer (a hover holds the view still under it); a place chosen on the map is
+        // held where it was clicked (_pickAnchor, panel units)
+        private bool _byPointer, _pickAnchored;
+        private Vector2 _pickAnchor;
+        // the left edge of the open map (the take's list and its shade end there): the view's eye rests midway to the right
+        private float _viewLeft = 470f;
+        internal const float ViewY = 500f;
+        // how far the view goes: toward a row the keys step to (pull, zoom), and onto a chosen place (with a turn)
+        internal const float StepPull = 0.5f, StepZoom = 0.1f, PickPull = 1f, PickZoom = 0.34f, PickSpin = 14f;
+
         // ---- input ----
         private AirshipUiRepeat _repeat;
         private Vector2? _lastPointer;
@@ -232,6 +244,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _shown.Snap(1f);
             foreach (var m in _marks) { m.Deco.Snap(0f); m.Sel.Snap(0f); m.Vis.Snap(0f); m.Swap.Snap(1f); }
             _avoid = new Rect[_covers.Count + 2 * _marks.Length];
+            if (AirshipUiCameraHop.Enabled) _hop = AirshipUiCameraHop.Ensure();
             PlaceOnMap(force: true);
             Retarget(now, snap: true);
             foreach (var m in _marks) m.Vis.Snap(m.Clear ? 1f : 0f);
@@ -240,6 +253,11 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void OnDestroy()
         {
             if (_settings != null) Destroy(_settings);
+            if (_hop != null)
+            {
+                _hop.Release();
+                if (_hop.Clock == Clock) _hop.Clock = null;
+            }
         }
 
         // ================================================================== input
@@ -253,19 +271,31 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>Up (-1) or down (+1): the keys and the pad.</summary>
         internal void Step(int dir)
         {
-            if (!Locked) Cursor.Step(dir);
+            if (Locked) return;
+            KeysMove();
+            Cursor.Step(dir);
+        }
+
+        /// <summary>The keys, the pad or the wheel move the cursor: the view follows it again.</summary>
+        private void KeysMove()
+        {
+            _byPointer = false;
+            _pickAnchored = false;
         }
 
         /// <summary>The mouse wheel (notches &gt; 0 down).</summary>
         internal void Wheel(int notches)
         {
-            if (!Locked) Cursor.Wheel(notches);
+            if (Locked) return;
+            KeysMove();
+            Cursor.Wheel(notches);
         }
 
         /// <summary>Confirm: choose the cursor's row; confirm a chosen row again to fly there.</summary>
         internal void ConfirmKey()
         {
             if (Locked) return;
+            if (Cursor.Chosen < 0) KeysMove();
             int fly = Cursor.Press();
             if (fly >= 0) Flown?.Invoke(fly);
         }
@@ -285,6 +315,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             To(ref _shown, on ? 1f : 0f, Now, on ? ShowIn : ShowOut, LookCurve.OutCubic, snap);
             if (on) _root.style.display = DisplayStyle.Flex;
             _dirty = true;
+            AimView(Cursor.Index, Cursor.Chosen, true, true);
         }
 
         /// <summary>True while the screen is shown or fading in (not while it fades out).</summary>
@@ -292,7 +323,11 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         /// <summary>Every cursor-driven value straight to where the cursor is (an opening screen starts settled on
         /// the game's own row, not scrolling to it from the top).</summary>
-        internal void SnapToCursor() => Retarget(Now, snap: true);
+        internal void SnapToCursor()
+        {
+            KeysMove();
+            Retarget(Now, snap: true);
+        }
 
         /// <summary>The pointer moved to <paramref name="p"/> (panel units). A resting pointer keeps the cursor where the keys
         /// put it; a moving one takes it to the row or place under it.</summary>
@@ -303,7 +338,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             int under = RowAt(p);
             int next = AirshipMapMath.PointerHover(p, _lastPointer, -1, under);
             _lastPointer = p;
-            if (next >= 0) Cursor.Hover(next);
+            if (next >= 0 && Cursor.Hover(next)) _byPointer = true;
             if (ShowPointer && _pointerMark != null)
             {
                 _pointerMark.style.display = DisplayStyle.Flex;
@@ -315,7 +350,14 @@ namespace FFXU.Runtime.AirshipMapLooks
         internal void Click(Vector2 p)
         {
             if (Locked) return;
-            int fly = Cursor.Click(RowAt(p));
+            int row = RowAt(p);
+            if (row >= 0 && row != Cursor.Chosen)
+            {
+                // a place chosen on the map stays where it was clicked while the view swings in on it
+                _byPointer = true;
+                _pickAnchored = !_listRect.Contains(p) && PlaceAt(row, out _pickAnchor);
+            }
+            int fly = Cursor.Click(row);
             if (fly >= 0) Flown?.Invoke(fly);
         }
 
@@ -446,11 +488,54 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void Update()
         {
             float now = Now;
+            if (_hop != null && _hop.Clock != Clock) _hop.Clock = Clock;
             if (ReadDevices && Shown) ReadInput(now);
-            PlaceOnMap(force: false);
+            // before the view's LateUpdate (AirshipUiCameraHop, 110): a step aims it this frame
             if (Cursor.Version != _seenVersion) Retarget(now, snap: false);
+        }
+
+        // The marks are placed once the drawn camera stands where it is drawn this frame (StateView3D 100, the view 110,
+        // the camera modes 120): placed in Update they trailed a moving view by a frame.
+        private void LateUpdate()
+        {
+            float now = Now;
+            PlaceOnMap(force: false);
             if (_readNameFit) FitReadName();
             if (_dirty || Moving(now)) Pose(now);
+        }
+
+        /// <summary>Where row <paramref name="row"/>'s place stands on screen now (its mark, else its point), false when
+        /// it is not drawn.</summary>
+        private bool PlaceAt(int row, out Vector2 at)
+        {
+            foreach (var m in _marks)
+                if (m.Place.Row == row && m.Front) { at = m.At; return true; }
+            if ((uint)row < (uint)_rowAt.Length && _rowFront[row]) { at = _rowAt[row]; return true; }
+            at = default;
+            return false;
+        }
+
+        /// <summary>
+        /// The view follows the cursor: a row the keys step to draws it part way toward the row's place; a chosen place
+        /// is flown in on with a turn (held where it was clicked, or in the middle of the open map); a hover with the
+        /// pointer holds the view still so nothing slides out from under it; letting a pointer's choice go gives the
+        /// view back to the game. A hidden screen gives it back.
+        /// </summary>
+        private void AimView(int row, int chosen, bool rowMoved, bool choiceChanged)
+        {
+            var hop = _hop;
+            if (hop == null) return;
+            if (!Shown) { hop.Release(); return; }
+            var focus = new Vector2((_viewLeft + PanelSize.x) * 0.5f, ViewY);
+            if (chosen >= 0)
+            {
+                if (choiceChanged && (uint)chosen < (uint)Rows.Length && Rows[chosen].HasUv)
+                    hop.Aim(Rows[chosen].Uv, _pickAnchored ? _pickAnchor : focus, PickPull, PickZoom, PickSpin);
+                return;
+            }
+            if (choiceChanged && _byPointer) { hop.Release(); return; }
+            if ((rowMoved || choiceChanged) && !_byPointer && (uint)row < (uint)Rows.Length && Rows[row].HasUv)
+                hop.Aim(Rows[row].Uv, focus, StepPull, StepZoom, 0f);
         }
 
         /// <summary>
@@ -635,6 +720,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             _seenVersion = Cursor.Version;
             int row = Cursor.Index, chosen = Cursor.Chosen;
+            bool rowMoved = row != _shownRow, choiceChanged = chosen != _shownChosen;
             To(ref _cursorY, row * _rowH, now, CursorMove, LookCurve.OutCubic, snap);
             To(ref _scrollY, Cursor.Top * _rowH, now, ScrollMove, LookCurve.OutCubic, snap);
             To(ref _up, Cursor.Top > 0 ? 1f : 0f, now, 0.2f, LookCurve.OutCubic, snap);
@@ -683,6 +769,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             _shownChosen = chosen;
             _dirty = true;
+            AimView(row, chosen, rowMoved || snap, choiceChanged || snap);
         }
 
         private static void To(ref LookTween tw, float value, float now, float duration, LookCurve curve, bool snap)
