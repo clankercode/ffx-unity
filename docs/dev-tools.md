@@ -261,6 +261,17 @@
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **The rates line of a failing check** (lane B467, `Runtime/SelfTests/SelfTestRates.cs`): a run that ends through `SelfTestExit.Quit` with a non-zero code logs `ffx selftest rates: updates/s <n>, fps <n>, over the last <s> s (and since start: updates/s <n>, fps <n> over <s> s)` right after its FAIL line, so a timeout on a starved box (few frames a second, as the B456 save 72 skip test at about 1.3 fps) reads apart from a real hang; the readings are taken once a second in check runs only, so a player's own launch measures nothing. A check run starts with a flag of Boot's `SelfEndingFlags` (or `--selftest-firstrun`), of `BackgroundPolicy.CheckFlags` or `LoadingScreen.PictureFlags` (for example `--look-test`, `--fx-sandbox`), or with a probe that ends the player itself (`--farplane-probe`, `--falling-water-probe`, `--shadow`, `--loading-check`); `SelfTestRatesTests` keep every check the player has in on that list, and a run that fails through `SelfTestExit.Quit` with none of these flags says `ffx selftest rates: not measured (this run kept no readings)`.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `WaitUntil`) with real-time timeouts across both slow boxes and fast 300 fps boxes. Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
+- **A lost battle fails its self-test at once** (lane B565, `Runtime/SelfTests/SelfTestGameOverWatch.cs`): every
+  `--selftest`, `--selftest-...` and `--selftest=...` run has the one game-over watch (`selftest-gameover: shared`;
+  `SelfTestGameOverCensusTests` keep it the only one, and every battle self-test a self-test run). It ends the run
+  with `ffx selftest: FAIL (game over in battle F,G,N (devsave N): the party lost it, so nothing more can be
+  checked)` as soon as the game's load code is 11 inside a battle, and a new battle self-test gets that without a
+  hand edit. A flee, a won battle and a story loss the script goes on from never trip it.
+  `--selftest-gameover --devsave=7 --battle=3,0,0` proves the other half (PASS `battle 3,0,0 won and left`). With
+  `--selftest-wipe` the watch plants a party wipe instead: the game ends the battle as the party falling
+  (`ffxu_request_battle_lose`, dev builds only, and only with that flag; refused while a command is queued or
+  damage numbers are up, so it is asked again every 20 frames), and the run must FAIL with exit 1 and one FAIL
+  line.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
 ## Display and the load prompt
@@ -1750,8 +1761,9 @@ A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,
 offsets from the party leader, so a picture can frame the leader's shadow on the plants.
 Lane B548: `--foliage-cam-clip=S` also records S seconds of each `--foliage-cam` view at 60 fps with the game running
 (the wind on Macalania's lake), into `<prefix>-<tag>-clip/0000.jpg`... (`ffmpeg -framerate 60`).
-Macalania's frozen lake (B548): `--flora-lake=subtle|strong|ice|wind|snow|a,b,c` sets the deep ice, wind and snow
-strengths (each 0..2, default 1); `--flora-lake=masks` draws the masks instead (red ice, green snow, blue deep cracks);
+Macalania's frozen lake (B548): `--flora-lake=subtle|new|strong|ice|wind|snow|a,b,c` sets the deep ice, wind and snow
+strengths (each 0..2; default the subtle look .6, .55, .65 since B559, `new` = B548's 1, 1, 1);
+`--flora-lake=off` (or `classic`) leaves the game's own lake surfaces; `--flora-lake=masks` draws the masks instead (red ice, green snow, blue deep cracks);
 `--crystal-look=current` brings back round 2's crystal pieces on the lake. `--flora-set-log` adds one
 `ffx flora lake:` line per room (lake or not, materials, triangles and kinds).
 Lane B558: each `--foliage-cost` phase line ends with `draws N, setpass N`, the phase's mean Draw Calls and SetPass
@@ -1775,6 +1787,56 @@ The census measures each texture's `sand_share` and `mean_lum` and each material
 - **Native build metadata paths.** `native/ffx-unity-core/build.rs` resolves `upstream/ffx-rust`'s real HEAD, refs and packed-refs paths with `git rev-parse --git-path`. A worktree's `.git` is a file, so a literal `.git/index` (or another missing metadata path) makes Cargo rerun the script on every build. The script reads no state from this checkout's own index, so it does not watch that index at all; Cargo already tracks the crate's source files. Upstream metadata is still watched, so the embedded ffx-rust commit and symbol table update when the submodule's commit changes.
 - **Native tests (`tools/native.sh test`) and clippy (`tools/native.sh clippy`).** `test` runs `ffx-unity-core`, `ffx-import`, and `ffx-state-cs` tests with `FFX_GAME_DIR` (auto-discovered via `tools/find-game.sh` when unset; fails immediately if configured to a missing/invalid folder; `FFX_GAME_DIR=""` skips game-gated tests and prints `native test: N game-gated tests skipped: no game folder` at the end); pass `linux --test <name>` or `-p <crate>` to narrow the run. The test executables are compiled under the shared Cargo target lock and copied to a private temporary directory; the lock is released while the copies run, with each test's package directory as its working directory and the same arguments, environment and output as Cargo would use. Library doctests are compiled and run under the target lock before it is released; their output is replayed after the unit tests. `clippy` lints the same three crates in one Cargo call (`--all-targets -- -D warnings`).
 - **local-box player hold queue (`tools/test-box.sh (not published)`, `tools/local-box-hold.sh (not published)`, lanes B308/B342).** While the newest `HOLDS`/`RELEASED` line in ffx-multiplayer's queue file (`<projects>/ff33-wt/notes/mp-common/queue-when-24-25-free.md`) is `HOLDS`, at most one FFXU player runs on local-box at a time. Outside a hold, no ticket is taken and each run holds `~/.ffxu-mp-hold.lock` (fd 7) shared (`flock -s`). Under a hold, a waiter takes a monotonic ticket in `~/.ffxu-mp-hold.q/` (`0-<seq>` when `FFXU_XBOSS_PRIORITY=release`, `1-<seq>` otherwise, recording its PID, `/proc` start time, `FFXU_XBOSS_NOTE` / lane name and optional `data_dir`/`player_pid` metadata under a short `.counter.lock` flock). The lowest live ticket takes `~/.ffxu-mp-hold.lock` exclusively (still waiting for any player that started before the hold), records itself as `.holder` and drops its ticket; dead/zombie entries or entries whose `tmc` instance or player PID exited past `FFXU_XBOSS_HOLD_GRACE` (default 15 s) are skipped and removed in the scan, and `EXIT`/`HUP`/`INT`/`TERM` traps remove the waiter's ticket and holder record and close fd 7. On local-box, `tools/test-box.sh (not published)` closes fd 7 in the `tmc` child (`7>&-`), redirects `tmc` output to `$run/runner.{out,err}` while fd 7 is open, caps the held phase at `--timeout` + `FFXU_XBOSS_HOLD_MARGIN` (default 60 s, plus a watchdog), and calls `localbox_hold_release` right after `tmc` returns before replaying `runner.{out,err}` to the ssh pipe with a short flush cap (`FFXU_XBOSS_HOLD_FLUSH_TIMEOUT`, default 5 s). Waiting prints `ffx-multiplayer holds local-box: one FFXU player at a time; you are <N>th in line (next: <note>)`. A `RELEASED` line ends the wait for every queued waiter (they drop their tickets and fall back to the shared lock). `tools/release.sh` sets `FFXU_XBOSS_PRIORITY=release` so release checks run ahead of lane waiters, FIFO among equal priority. Unit tests on scratch files: `bash tools/tests/test_localbox_hold_queue.sh`.
+
+### Building on test-box (lane B556)
+
+`FFXU_UNITY_HOST=test-box tools/unity.sh build linux64` (and `check`, `test EditMode <filter>`, `settings`, `csproj`)
+runs the Unity editor on test-box instead of here, so the editor's memory and CPU come from the host. Unset,
+everything is exactly as before (local editor, mirror, quick check). The run still takes this machine's build and
+Unity slots first, as a local build does: the slots queue is not bypassed (review of B556; whether a remote run
+should skip this machine's Unity slot is the lead's call).
+
+- **What is sent.** The project (`unity/FFXUnity`, the same file set the mirror sync copies: `Assets/`, `Packages/`,
+  `ProjectSettings/`, including the native plug-in under `Assets/FFXU/Plugins/` — the `.so` built here; Rust is
+  never built on the host in this lane) is rsynced to the checkout's folder on the host:
+  `<runs>/<checkout>/project/` (or `$FFXU_XLEFT_DIR` when set, the same folder `tools/test-box.sh (not published)`
+  uses). Its `Library/` stays there and warm between runs; a lane that deletes its folder pays a cold import.
+  `FFXU_UNITY_SOURCE=head` sends the committed project at HEAD, with the working tree's plug-ins, as the mirror
+  does. The folder name must be an absolute path of plain names (letters, digits, `. _ + -`), three folders or
+  more, in `FFXU_XLEFT_DIR` as in `FFXU_XLEFT_BASE`: the sync mirrors the project with `--delete` into it, so an
+  odd name is refused (exit 2) before any lock, sync or ssh.
+- **One editor on the host.** One flock for the whole host, `<runs>/.unity-host.lock` (under
+  `$FFXU_XLEFT_BASE` when set), whatever checkout asks. It is taken inside the editor's own ssh session, so a
+  caller killed here cannot leave it held for ever: an editor already running finishes by itself (nobody on the
+  host is told), and a caller killed while it waits for the lock leaves nothing there and starts no editor. A
+  second run waits and prints who holds the lock; `.unity-host.lock.holder` on the host names the checkout, the
+  method and the editor's own PID and start time. To end a hung editor: read that file and kill exactly that PID
+  on the host. Never touch another user's processes on the host (Trackmania runs there).
+- **Quoting.** ssh joins its arguments with spaces and the host's login shell (zsh on test-box) parses the line
+  again, so every remote argument is single-quoted by `remote_quote` in `tools/unity.sh`. `printf %q` is not
+  safe there (`=ls` becomes a path). New remote calls go through `remote_ssh` and `remote_rsync` only (BatchMode,
+  no prompt to wait on); `tools/tests/test_unity_remote.sh` fails on anything else.
+- **What comes home.** The player (`$FFXU_PLAYER_DIR/linux64`: fetched into `linux64.fetch.*` beside it and
+  swapped in only when the executable and `FFXUnity_Data/Managed` are both there, so a cut-short fetch never
+  replaces the old player and is never stamped as built), the editor log (`.scratch/unity-*.log`, fetched when the
+  run fails too, judged exactly as locally) and the test results XML. Exit codes pass through.
+- **Refused on a remote host** (exit 2, before any lock, sync or ssh): `FFXU_BACKEND=il2cpp` (Mono there; IL2CPP
+  here), `build win64`, `open` and `configure-splash` (no remote form). Differences that are not refusals: there
+  is no quick `dotnet` check on the host (no SDK there), so `check` means the editor on the host; player builds
+  are always full (scripts-only patching compiles against the local generated projects). Warnings the editor
+  writes into the host's copy (`Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset`) never come home; the
+  local tree is untouched by a remote run except `.scratch/` logs, the fetched player and the build stamps.
+- **Release builds.** `FFXU_UNITY_HOST=test-box tools/release.sh NNN SLUG` runs the EditMode tests and the Linux
+  player on test-box (native stays here); the fetched player lands in `.build/release-NNN/linux64` as usual, so the
+  smoke syncs are unchanged. `--dry-run` prints the remote plan line, and only with the variable set.
+- **Fall back here** when the host has no editor/sign-in yet, the host lock queue is long, or a step needs the
+  local-only paths above: just unset `FFXU_UNITY_HOST`. The host's sign-in is the owner's step (the `unity auth`
+  and `unity license` commands on the host); never run those for someone else, and never read the host's sign-in
+  or licence files.
+- Unit tests (`bash tools/tests/test_unity_remote.sh`): the real `tools/unity.sh` against a simulated host (ssh
+  stub that parses the line with a fresh shell, zsh where installed; rsync stub; a fake `unity`; real flock), no
+  box touched. It covers quoting, the file set, the host lock, verdicts, the test filter, the local path without
+  the variable, refusals, the player fetch and the HEAD export.
 
 ## Progress builds (`tools/release.sh`)
 
