@@ -102,6 +102,8 @@ namespace FFXU.Runtime.Saves
         private LoadWait? _firedWait;
         private bool _loading, _classic, _numbered;
         private bool _numberedWrite;
+        /// <summary>Lane B567: the write in flight was asked to be quiet (<see cref="QuietQuickSave"/>).</summary>
+        private bool _quietWrite;
         private SaveEntry? _overwrite;
         private string _pendingLoadKey = "", _lastNumberedKey = "";
         internal SaveLibrary Library => _library;
@@ -130,6 +132,13 @@ namespace FFXU.Runtime.Saves
         internal event Action<SaveEntry?>? QuickSaveDone;
         /// <summary>The picture of the quick save that just finished (PNG), if it has one.</summary>
         internal byte[]? LastPicture { get; private set; }
+        /// <summary>
+        /// Lane B567: set by a caller whose own notice replaces the next quick save's "Quick saved" toast (a bug report's save,
+        /// <c>Ui.QuickSaveForReport</c>: the report's toast says it was made). That save then raises no success notice and has no
+        /// picture (<see cref="LastPicture"/> stays null): its toast's frame was the longest of every report. A refusal of the
+        /// save, or a write that failed, is told as for any other. Taken by the save that starts next.
+        /// </summary>
+        internal bool QuietQuickSave { get; set; }
         private string? _label;
         private byte[]? _png;
         private SaveEntry? _thenLoad;
@@ -224,6 +233,8 @@ namespace FFXU.Runtime.Saves
             _packed = new byte[SaveLibrary.SaveSize];
             _thumbnail = thumbnail;
             _label = label;
+            _quietWrite = QuietQuickSave;
+            QuietQuickSave = false;
         }
 
         internal void Load(SaveEntry entry)
@@ -427,6 +438,14 @@ namespace FFXU.Runtime.Saves
             WaitingOnGame?.Invoke();
         }
 
+        /// <summary>Lane B567: what a finished save tells the player, if anything: a numbered save "Game saved.", a quick save
+        /// its name, and a quiet quick save (<see cref="QuietQuickSave"/>) nothing, the report's own toast saying it.</summary>
+        internal static string? SavedNotice(bool numbered, bool quiet, SaveEntry entry) =>
+            numbered ? "Game saved." : quiet ? null : SaveRules.QuickSavedNotice(entry);
+
+        /// <summary>Lane B567: whether a finished save has a picture to show with its toast (<see cref="LastPicture"/>).</summary>
+        internal static bool HasPicture(bool numbered, bool quiet) => !numbered && !quiet;
+
         private void Drop(string reason)
         {
             _pending = null; _pendingDev = null; _pendingTitle = false; _wait = null;
@@ -462,7 +481,7 @@ namespace FFXU.Runtime.Saves
                     }
                     else
                     {
-                        _thenLoad = null; _thenRead = null;
+                        _thenLoad = null; _thenRead = null; _quietWrite = false;
                         Notice?.Invoke(code == -2 ? "Save details are too large." : metadata);
                         if (!numbered) QuickSaveDone?.Invoke(null);
                     }
@@ -470,11 +489,18 @@ namespace FFXU.Runtime.Saves
             }
             if (_write is { IsCompleted: true } write)
             {
+                using var trace = new FFXU.Runtime.ReportTrace.Span("save: write finished");
                 _write = null;
+                bool quiet = _quietWrite;
+                _quietWrite = false;
                 if (write.IsCompletedSuccessfully)
                 {
-                    LastPicture = _numberedWrite ? null : _png;
-                    Notice?.Invoke(_numberedWrite ? "Game saved." : SaveRules.QuickSavedNotice(write.Result));
+                    LastPicture = HasPicture(_numberedWrite, quiet) ? _png : null;
+                    if (SavedNotice(_numberedWrite, quiet, write.Result) is { } saved)
+                    {
+                        Notice?.Invoke(saved);
+                        FFXU.Runtime.ReportTrace.Mark("save: notice raised");
+                    }
                     if (_numberedWrite)
                     {
                         if (_lastNumberedKey.Length > 0)
@@ -488,6 +514,7 @@ namespace FFXU.Runtime.Saves
                         string quickKey = EquipmentMarks.EquipmentMarksStore.SaveKeyOf(write.Result);
                         if (quickKey.Length > 0)
                             EquipmentMarks.EquipmentMarksStore.Current.SaveCopyTo(quickKey, switchActive: _thenLoad == null);
+                        FFXU.Runtime.ReportTrace.Mark("save: marks copied");
                         if (_thenLoad != null)
                         {
                             _classic = _thenLoad.Classic;
