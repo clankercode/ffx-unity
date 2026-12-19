@@ -13,7 +13,6 @@ Shader "Hidden/FFXU/Look/FloraVine"
     #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
 
     TEXTURE2D(_FloraVineAtlas); SAMPLER(sampler_FloraVineAtlas);
-    float _MaxDistance;
     // lane B404: a region's restyle (Macalania: crystal strands in the room's own crystal colour); w 0 = off
     float4 _VineTint;
     float3 VineTintHue() { return _VineTint.rgb / max(max(_VineTint.r, max(_VineTint.g, _VineTint.b)), 1e-3); }

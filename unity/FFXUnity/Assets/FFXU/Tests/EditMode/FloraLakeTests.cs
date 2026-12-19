@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using FFXU.Runtime.Looks.Flora;
 using FFXU.Runtime.Looks.Foliage;
+using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -321,6 +322,122 @@ namespace FFXU.Tests.EditMode
                 foreach (var k in new[] { "FFX_FOG", "FFX_ALPHA_TEST", "FFX_UV1" })
                     StringAssert.Contains("multi_compile_local _ " + k, forward, shader + ": " + k + " a plain local keyword");
             }
+            // lane B563: the nine other flora shaders' Properties floats moved into the same buffer (a second
+            // UnityPerMaterial is illegal; left loose, the SRP Batcher skips the shader).
+            foreach (var shader in new[]
+            {
+                "Flora/Resources/FloraBush.shader", "Flora/Resources/FloraCover.shader", "Flora/Resources/FloraCrystal.shader",
+                "Flora/Resources/FloraDetail.shader", "Flora/Resources/FloraHero.shader", "Flora/Resources/FloraJointPlant.shader",
+                "Flora/Resources/FloraUnderwater.shader", "Flora/Resources/FloraVine.shader", "Foliage/Resources/FoliageGrass.shader",
+            })
+            {
+                string text = File.ReadAllText(Path.Combine(look, shader));
+                var properties = Regex.Match(text, @"Properties\s*\{(.*?)\n\s*\}", RegexOptions.Singleline);
+                Assert.IsTrue(properties.Success, shader + ": a Properties block");
+                int listed = 0;
+                foreach (Match p in Regex.Matches(properties.Groups[1].Value, @"^\s*(?:\[[^\]]*\]\s*)*(_[A-Za-z0-9]+)\s*\(\s*""[^""]*""\s*,\s*(\w+)", RegexOptions.Multiline))
+                {
+                    string type = p.Groups[2].Value;
+                    if (type == "2D" || type == "Cube" || notUniform.Contains(p.Groups[1].Value)) continue;
+                    listed++;
+                    Assert.IsTrue(declared.Contains(p.Groups[1].Value), shader + ": " + p.Groups[1].Value + " is a Material property outside UnityPerMaterial");
+                }
+                Assert.Greater(listed, 0, shader + ": its Properties block was read");
+                Assert.IsFalse(Regex.IsMatch(text, @"^\s*float[24]?\s+[^=;]*\b(_MaxDistance|_SkinMean|_SkinGlow|_SkinLight|_Textured|_CrystalLook|_TexScale|_UseGreenMask|_GrassCut)\b", RegexOptions.Multiline),
+                    shader + ": a Properties float redeclared beside the shared buffer");
+            }
+        }
+
+        /// <summary>
+        /// Lane B563: every shader that replaces ClassicMap on map geometry has ClassicMap's TargetMask and TargetId
+        /// passes (same names, same LightMode tags, so the outline treats that ground as ClassicMap ground). The set is
+        /// the map family's shader names plus every Resources shader a Look script copies onto a classic material.
+        /// The program is one include, not a copy in each shader.
+        /// </summary>
+        [Test]
+        public void MapReplacingShadersHaveClassicMapTargetPasses()
+        {
+            string runtime = Path.Combine(Application.dataPath, "FFXU", "Runtime");
+            var names = new System.Collections.Generic.HashSet<string>();
+            string map = File.ReadAllText(Path.Combine(runtime, "Map", "MapRenderer.cs"));
+            var of = Regex.Match(map, @"SurfaceKind Of\(Material material\)\s*\{.*?return Of\(", RegexOptions.Singleline);
+            Assert.IsTrue(of.Success, "MapRenderer.Of lists the map family");
+            foreach (Match m in Regex.Matches(of.Value, @"""(FFXU/[^""]+)""")) names.Add(m.Groups[1].Value);
+            foreach (string cs in Directory.GetFiles(Path.Combine(runtime, "Look"), "*.cs", SearchOption.AllDirectories))
+            {
+                string text = File.ReadAllText(cs);
+                // a bake shader loaded beside a copy is not a replacer: only the variable passed to new Material
+                // whose copy then takes the classic material's properties
+                foreach (Match load in Regex.Matches(text, @"(\w+)\s*=\s*Resources\.Load<Shader>\(""([^""]+)""\)"))
+                {
+                    string variable = load.Groups[1].Value;
+                    var made = Regex.Match(text, @"new Material\(\s*" + variable + @"\s*\)");
+                    if (!made.Success) continue;
+                    string after = text.Substring(made.Index, System.Math.Min(400, text.Length - made.Index));
+                    if (after.IndexOf("CopyPropertiesFromMaterial", System.StringComparison.Ordinal) < 0) continue;
+                    names.Add(load.Groups[2].Value);
+                }
+            }
+            foreach (string need in new[] { "FFXU/Classic/Map", "FFXU/Foliage/Map", "FFXU/Flora/MossMap", "FFXU/Flora/PathMap", "FFXU/Flora/LakeMap", "FoliageMap", "FloraMossMap", "FloraPathMap", "FloraLakeMap" })
+                Assert.IsTrue(names.Contains(need), "the census missed " + need);
+            var classic = Resources.Load<Shader>("ClassicMap");
+            Assert.IsNotNull(classic, "ClassicMap");
+            var lightMode = new UnityEngine.Rendering.ShaderTagId("LightMode");
+            var classicMat = new Material(classic);
+            int classicMask = classicMat.FindPass(BattleTargetOutline.MaskPassName);
+            int classicId = classicMat.FindPass(BattleTargetOutline.IdPassName);
+            UnityEngine.Object.DestroyImmediate(classicMat);
+            var maskTag = classic.FindPassTagValue(classicMask, lightMode);
+            var idTag = classic.FindPassTagValue(classicId, lightMode);
+            Assert.AreEqual(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetMask"), maskTag);
+            Assert.AreEqual(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetId"), idTag);
+            string program = File.ReadAllText(Path.Combine(runtime, "Shaders", "Resources", "MapTargetPass.hlsl"));
+            string classicPass = Regex.Match(File.ReadAllText(Path.Combine(runtime, "Shaders", "Resources", "ClassicMap.shader")),
+                "Name \"TargetMask\".*?ENDHLSL", RegexOptions.Singleline).Value;
+            foreach (string k in new[] { "FFX_ALPHA_TEST", "FFX_UV_ANIM", "FFX_UV1", "FFX_UV_MORPH", "FFX_UV_SCROLL", "FFX_MAP" })
+                StringAssert.Contains(k, classicPass, "ClassicMap's TargetMask still has " + k);
+            StringAssert.Contains("#define FFX_MAP 1", program, "the shared program is ClassicMap's map program");
+            var seen = new System.Collections.Generic.HashSet<Shader>();
+            foreach (string name in names)
+            {
+                Shader shader = name.IndexOf('/') >= 0 ? Shader.Find(name) : Resources.Load<Shader>(name);
+                if (shader == null && name.IndexOf('/') >= 0)
+                {
+                    string byName = ShaderFile(runtime, name);
+                    if (byName != null && byName.Replace('\\', '/').Contains("/Resources/"))
+                        shader = Resources.Load<Shader>(Path.GetFileNameWithoutExtension(byName));
+                }
+                Assert.IsNotNull(shader, name);
+                if (!seen.Add(shader)) continue;
+                var mat = new Material(shader);
+                try
+                {
+                    int mask = mat.FindPass(BattleTargetOutline.MaskPassName);
+                    int id = mat.FindPass(BattleTargetOutline.IdPassName);
+                    Assert.GreaterOrEqual(mask, 0, shader.name + " is missing TargetMask");
+                    Assert.GreaterOrEqual(id, 0, shader.name + " is missing TargetId");
+                    Assert.AreEqual(maskTag, shader.FindPassTagValue(mask, lightMode), shader.name + " TargetMask LightMode");
+                    Assert.AreEqual(idTag, shader.FindPassTagValue(id, lightMode), shader.name + " TargetId LightMode");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(mat); }
+                if (shader == classic) continue;
+                string file = ShaderFile(runtime, shader.name);
+                Assert.IsNotNull(file, shader.name + " source");
+                string text = File.ReadAllText(file);
+                Assert.AreEqual(2, Regex.Matches(text, "#include .*MapTargetPass\\.hlsl").Count, shader.name + ": both passes share MapTargetPass.hlsl, not a copied program");
+                Assert.IsFalse(text.Contains("#pragma vertex Vert") && text.Contains("FFXU_TARGET_MASK") && text.Contains("multi_compile_local _ FFX_ALPHA_TEST")
+                    && !text.Contains("MapTargetPass.hlsl"), shader.name + ": the target program was copied instead of included");
+            }
+        }
+
+        private static string ShaderFile(string runtime, string shaderName)
+        {
+            foreach (string file in Directory.GetFiles(runtime, "*.shader", SearchOption.AllDirectories))
+            {
+                string head = File.ReadAllText(file);
+                if (head.Contains("Shader \"" + shaderName + "\"")) return file;
+            }
+            return null;
         }
 
         // lane B558 review: cut (b) skips the long crack's veil where its fade is already 0, which is the whole reason the

@@ -16,7 +16,6 @@ Shader "Hidden/FFXU/Look/FloraDetail"
     struct FloraDetailItem { float3 position; float seed; float2 uv; float scale; float kind; float4 colour; };
     StructuredBuffer<FloraDetailItem> _FloraDetail;
     int _InstanceBase;
-    float _MaxDistance, _UseGreenMask;
 
     struct DetailAttributes { float3 p : POSITION; float4 c : COLOR; };
     struct DetailVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 colour : TEXCOORD1; float nearKeep : TEXCOORD2; };

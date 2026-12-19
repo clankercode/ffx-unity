@@ -220,6 +220,10 @@ UnityPerMaterial. The SRP Batcher takes a shader only when every Material proper
 buffer; left loose beside it, the two vectors made every lake copy a batch of its own. Their eight shared
 FFX keywords stay plain `multi_compile_local`: per-stage keywords compiled as many variants and made the Vulkan
 shader blobs about 5x bigger, and a deep-ice keyword doubled FloraLakeMap's variants for no GPU gain (lane B558).
+Lane B563: those four also carry ClassicMap's TargetMask and TargetId passes, from one include
+(`Shaders/Resources/MapTargetPass.hlsl`), so a battle outline treats replaced ground as ClassicMap ground. The other
+flora shaders' per-material floats (`_MaxDistance`, the crystal and hero skin floats, `_GrassCut`, `_UseGreenMask`)
+sit in the same buffer; instancing offsets and per-draw blocks that are not Properties stay outside it.
 
 ## Settings and flags
 
