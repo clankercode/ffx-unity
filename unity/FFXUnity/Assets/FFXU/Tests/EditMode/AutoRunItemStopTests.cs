@@ -1,9 +1,10 @@
 // FFXU (lane B564, autorun-item-stop): EditMode tests for the Auto-run Until window's third condition,
 // Item count (the bundled smart-autobattle's lib/autorun.lua): the rows it adds and the other conditions
-// keep out, the stop rule (below, at and above the goal; an item the party lacks), the end by the loot of
-// a battle while its results page holds the run (lane B553's pause), the goal's buttons and typed digits,
-// the typed filter over the picker, the choice kept in the mod's store, and that a running item-condition
-// loop allocates nothing per update. And the host's rule for when the bag is re-read for mix_changed.
+// keep out, the stop rule (below, at and above the goal; an item the party lacks; the goal or the item changed while
+// the run is on; a count that drops to nothing), the end by the loot of a battle while its results page holds the run
+// (lane B553's pause) and while the battle itself is up, the goal's buttons and typed digits, the typed filter over the
+// picker, the choice kept in the mod's store (and an old store's unknown item), and that a running item-condition loop
+// allocates nothing per update. And the host's rule for when the bag is re-read for mix_changed.
 // The bag here is the tests' own: real item ids, made-up counts and names.
 using System;
 using System.Collections.Generic;
@@ -374,6 +375,169 @@ namespace FFXU.Tests.EditMode
             Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×12"));
         }
 
+        [Test]
+        public void TheGoalLoweredToTheCountWhileRunningEndsTheRun()
+        {
+            // The goal's tabs are clicked on the window: the way to change the goal while a run is on. (A digit typed
+            // over the window is checked the same way, below; in the game it is the player's own key as well, and the
+            // host ends the run for it first: "player took over".)
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Start(host); // Stop at 99
+            Assert.That(host.LoopActive, Is.True);
+            AssertStatus(host, "Running… · Remedy ×12");
+            for (int i = 0; i < 8; i++) Step(host, "-10"); // 89, 79, … 19
+            AssertGoal(host, "19");
+            Assert.That(host.LoopActive, Is.True, "12 is below 19: the run goes on while the goal is above the count");
+            AssertStatus(host, "Running… · Remedy ×12");
+            Step(host, "-1"); // 18
+            Assert.That(host.LoopActive, Is.True);
+
+            // The goal passes the count: the run ends on that click, not at the next loot.
+            Step(host, "-10"); // 8
+            Assert.That(host.LoopActive, Is.False, "the goal dropped under the count: stopped at once");
+            AssertGoal(host, "8");
+            host.PollLoop(); // the loop_changed echo, as in the game
+            AssertStatus(host, "Stopped: Remedy ×12");
+            Assert.That(ItemText(Window(host), "ar-toggle").Label, Is.EqualTo("Start"));
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×12"),
+                "the toast names the item and the count");
+            Assert.That(_services.Logs("smart-autobattle"),
+                Does.Contain("auto-run: stopped (item count: Remedy 12, the goal being 8)"));
+
+            // Raised again above the count: nothing restarts. A run starts from Start only.
+            Step(host, "+10"); // 18
+            Step(host, "+10"); // 28
+            Assert.That(host.LoopActive, Is.False, "the run stays stopped");
+            AssertStatus(host, "Stopped: Remedy ×12");
+        }
+
+        [Test]
+        public void AGoalTypedWhileRunningIsCheckedTheSameWay()
+        {
+            // The window's on_key path. In the game the typed key is the player's own too, and the host ends the run
+            // for it before this matters; the EditMode host shows the key to the window only, so this pins the mod's
+            // half of the rule: whichever way the goal changed, it is checked at once.
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Start(host);
+            Assert.That(host.LoopActive, Is.True);
+            Type("Digit2"); // Stop at 2
+            AssertGoal(host, "2");
+            Assert.That(host.LoopActive, Is.False, "12 is past 2: stopped as the digit lands");
+            AssertStatus(host, "Stopped: Remedy ×12");
+        }
+
+        [Test]
+        public void TheItemChangedWhileRunningIsWatchedFromThenOn()
+        {
+            Bag((Remedy, 12), (Antidote, 3), (Elixir, 30));
+            OpenItems(out var host); // the default item: Antidote, the party's first by name
+            Type("Digit2", "Digit0"); // Stop at 20
+            Start(host);
+            Assert.That(host.LoopActive, Is.True, "3 of 20: the run goes on");
+            AssertStatus(host, "Running… · Antidote ×3");
+
+            // Another item picked while the run is on: it is the one watched from then on.
+            host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Remedy"));
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Remedy ×12")));
+            Assert.That(host.LoopActive, Is.True, "12 of 20: the new item is below the goal: the run goes on");
+            AssertStatus(host, "Running… · Remedy ×12");
+
+            // The item watched before fills: not a reason to stop any more.
+            Bag((Antidote, 99), (Remedy, 12), (Elixir, 30));
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.True, "only the item watched now is compared with the goal");
+
+            // An item picked that is at the goal already ends the run as it is picked.
+            host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Elixir"));
+            Assert.That(host.LoopActive, Is.False, "30 is past 20: stopped as it is picked");
+            host.PollLoop();
+            AssertStatus(host, "Stopped: Elixir ×30");
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Elixir ×30"));
+        }
+
+        [Test]
+        public void ACountThatDropsToNothingKeepsTheRunGoing()
+        {
+            // The party uses the stock up (or sells it): the count falls, to nothing. Below the goal is below the goal;
+            // the run goes on until the stock is built back to it, and no other count is looked at.
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Type("Digit2", "Digit0"); // Stop at 20
+            Start(host);
+            Bag((Remedy, 2));
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.True, "2 of 20");
+            Bag(); // the last ones used
+            host.Fire(ModEvent.MixChanged);
+            host.Fire(ModEvent.BattleEnd);
+            Assert.That(host.LoopActive, Is.True, "0 of 20: nothing held is not 20");
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Remedy ×0")),
+                "the row says there are none");
+            AssertStatus(host, "Running… · Remedy ×0");
+
+            Bag((Remedy, 19), (Antidote, 40));
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.True, "19 of 20; another item's count is not the watched one");
+            Bag((Remedy, 20), (Antidote, 40));
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.False, "20 of 20");
+            host.PollLoop();
+            AssertStatus(host, "Stopped: Remedy ×20");
+        }
+
+        [Test]
+        public void AStopThatLandsWhileABattleIsUpLeavesNothingHalfStopped()
+        {
+            // Lane B553 pauses a run through a battle. The loot that fills the stock can land while the battle flag is
+            // still up (a Steal; a drop booked before the results page), and the host reads the bag in battle, so the
+            // stop lands there. It has to be a whole stop: no owner and no pause left over, nothing that resumes when
+            // the battle ends, and the reason kept for the window when the field shows it again.
+            Bag((Remedy, 12));
+            OpenItems(out var host);
+            Type("Digit1", "Digit3"); // Stop at 13
+            _state.Update = 100;
+            Start(host);
+            Assert.That(host.LoopActive, Is.True);
+
+            _state.Battle = true; _state.Control = false; _state.Scripted = true;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True);
+            Assert.That(host.LoopPaused, Is.True, "the battle holds the run");
+
+            Bag((Remedy, 13)); // the Steal
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(host.LoopActive, Is.False, "13 of 13: stopped in the battle");
+            Assert.That(host.LoopPaused, Is.False, "nothing is paused any more: there is no run");
+            Assert.That(host.LoopOwner, Is.Null);
+            host.PollLoop(); // the loop_changed echo
+            Assert.That(host.LoopLastEnd, Is.EqualTo("stopped"), "the mod's own stop, as the self-test reads it");
+
+            // The battle ends, the results page waits for the player, the field comes back.
+            _state.Battle = false; _state.Results = true; _state.Control = true;
+            host.PollLoop();
+            _state.Update += 200;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False, "the results page resumes nothing");
+            _state.Scripted = false; _state.Results = false;
+            host.Fire(ModEvent.BattleEnd);
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False, "nor does the field: the party does not walk on");
+            Assert.That(host.LoopPaused, Is.False);
+            Assert.That(host.LoopOwner, Is.Null);
+            Assert.That(ItemText(Window(host), "ar-toggle").Label, Is.EqualTo("Start"));
+            AssertStatus(host, "Stopped: Remedy ×13");
+            Assert.That(_services.Toasts, Does.Contain("Auto-run Until: Remedy ×13"), "the toast says why");
+
+            // Nothing was left behind: the next Start is a new run.
+            Bag((Remedy, 5));
+            host.Fire(ModEvent.MixChanged);
+            Start(host);
+            Assert.That(host.LoopActive, Is.True, "a new run starts");
+            Assert.That(host.LoopPaused, Is.False);
+        }
+
         // ---- the goal and the picker -----------------------------------------------------------------------------
 
         [Test]
@@ -504,6 +668,58 @@ namespace FFXU.Tests.EditMode
             Assert.That(w2.Items[FindItem(w2, "ar-condition")].Selected, Is.EqualTo(3), "Item count is still the condition");
             Assert.That(ItemText(w2, "ar-item"), Is.EqualTo(("Item", "Hi-Remedy ×5")));
             Assert.That(ItemText(w2, "ar-goal"), Is.EqualTo(("Stop at", "50")));
+        }
+
+        /// <summary>
+        /// A store file as an older build or a hand edit may have left it, in the host's own JSON (string keys carry
+        /// the host's <c>s:</c> prefix; ModHost.Api2's Write and ReadJson).
+        /// </summary>
+        private void WriteStore(string json) =>
+            File.WriteAllText(Path.Combine(_storeDir, "smart-autobattle" + ModHost.StoreFileSuffix), json);
+
+        [TestCase("32767", "an id outside the item table", "(pick an item)", false)]
+        [TestCase("\"remedy\"", "a word where the id should be", "(pick an item)", false)]
+        // The range is checked before the floor: 8303.6 is above 0x206f, the table's last id, so it is no item.
+        [TestCase("8303.6", "a number above the table's last id", "(pick an item)", false)]
+        // 8302.6 floors to 0x206e: inside the table, a record the game does not name here.
+        [TestCase("8302.6", "an id inside the table that the game does not name", "item 0x206e ×0", true)]
+        public void AnOldStoreWithAnOddItemIsHandled(string stored, string what, string row, bool isItem)
+        {
+            // The choice is read back as it was written. What is not an item is no choice: the window says so and Start
+            // is refused with the toast. An id inside the table that the game does not name is shown by its number,
+            // with no card for it, and its run goes on as for any item the party lacks. A garbled goal is the default.
+            Bag((Remedy, 12));
+            WriteStore("{\"s:ar_condition\":3,\"s:ar_item\":" + stored + ",\"s:ar_goal\":\"lots\"}");
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            Assert.That(m.Running, Is.True, m.Error);
+            var w = Window(host);
+            Assert.That(w, Is.Not.Null, "the window is up: the condition is still Item count");
+            Assert.That(w.Items[FindItem(w, "ar-condition")].Selected, Is.EqualTo(3));
+            Assert.That(ItemText(w, "ar-item"), Is.EqualTo(("Item", row)), what);
+            AssertGoal(host, "99");
+            Assert.That(w.Items[FindItem(w, "ar-pick")].Selected, Is.EqualTo(0), "no card is the watched item");
+
+            Start(host);
+            if (!isItem)
+            {
+                Assert.That(host.LoopActive, Is.False, "no run without an item to watch");
+                AssertStatus(host, "Stopped: no item picked");
+                Assert.That(_services.Toasts, Does.Contain("Auto-run Until: pick an item first"));
+            }
+            else
+            {
+                // 0 is below every goal: this run would never stop on its own. One click on a card sets that right.
+                Assert.That(host.LoopActive, Is.True, "the goal is 99: the run goes on");
+                AssertStatus(host, "Running… · " + row);
+            }
+
+            // Picking a card is all it takes, between runs and during one.
+            host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Remedy"));
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Remedy ×12")));
+            if (!isItem) Start(host);
+            Assert.That(host.LoopActive, Is.True);
+            AssertStatus(host, "Running… · Remedy ×12");
         }
 
         // ---- the host's list of names (API 53) -------------------------------------------------------------------
@@ -656,6 +872,13 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void ARunningItemConditionLoopAllocatesNothingPerUpdate()
         {
+            // What one game update costs while the item-count condition's run is on. The mod's side is event-driven: it
+            // registers no update or frame handler, so nothing of it runs per update at all. The host's side is what
+            // ModRuntime.Tick does each frame for it (ModRuntime.MixEvents): who handles mix_changed, the gate this
+            // lane added (ModRuntime.MixInventoryWanted), the bag's read, and PollLoop. The game's own read
+            // (FfxGame.MixInventory) needs the native game, which EditMode has not: the fake's read stands in for it
+            // here, and the native call's "0 B while the bag is unchanged" is read off the live --mods-alloc-log
+            // windows with the run walking (lane B564's logs; the B564 review's REVIEW.md).
             Bag((Remedy, 12));
             OpenItems(out var host);
             Start(host);
@@ -665,13 +888,50 @@ namespace FFXU.Tests.EditMode
             Assert.That(host.Handles("smart-autobattle", ModEvent.Update), Is.False, "no update handler (the 0 B/frame rule)");
             Assert.That(host.Handles("smart-autobattle", ModEvent.Frame), Is.False, "no frame handler (the 0 B/frame rule)");
 
+            bool readOnce = false; // the host's _mixInvValid
+            int reads = 0; // bag reads in the window being run (LeastBytes runs its lambda again when a collection
+            // falls in one, so each window counts its own)
+            void SixtyUpdates()
+            {
+                for (int i = 0; i < 60; i++)
+                {
+                    _state.Update++;
+                    // ModRuntime.MixEvents, as far as the tests reach it: the gate, then the read.
+                    if (ModRuntime.MixInventoryWanted(_state.Battle, readOnce, host.Handles(ModEvent.MixChanged)))
+                    {
+                        reads++;
+                        readOnce = _services.ReadMixInventory(out _, out _);
+                    }
+                    host.PollLoop();
+                }
+            }
+
+            // The gate's first use in a process loads once what it needs for the whole run (the host class's statics,
+            // ModRuntime's among them): the game's boot, not an update's cost. It is measured on its own first, so
+            // that the loop is measured clean (lane B562's rule: a later clean window must not hide a lazy path
+            // first used inside the window).
+            long firstUse = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                SixtyUpdates();
+                return AllocCounter.Since(before);
+            });
+            TestContext.WriteLine("B564: the bag gate's first use in this process, with 60 updates: {0} B", firstUse);
+
             long alloc = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
-                for (int i = 0; i < 60; i++) { _state.Update++; host.PollLoop(); }
+                reads = 0;
+                SixtyUpdates();
                 return AllocCounter.Since(before);
             });
-            Assert.That(alloc, Is.EqualTo(0), "a running item-condition loop allocates nothing per update");
+            Assert.That(reads, Is.EqualTo(60),
+                "the bag was read on every one of the 60 updates: a mod handles mix_changed");
+            TestContext.WriteLine("B564: 60 updates of a running item-condition loop, bag read each time: {0} B",
+                alloc);
+            Assert.That(alloc, Is.EqualTo(0),
+                "a running item-condition loop allocates nothing per update: not the mod, "
+                + "not the host's bag read for it");
         }
 
         [Test]
