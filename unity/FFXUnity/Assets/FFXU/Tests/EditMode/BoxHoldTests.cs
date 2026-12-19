@@ -139,5 +139,71 @@ namespace FFXU.Tests.EditMode
             var quiet = new BugReports.Costs(0, 0, 5, 0, 0, 0, work, none, none, 0, 0, "", "", "", 0, 0, 0, 6, 0);
             StringAssert.DoesNotContain("box's hold", quiet.Line(), "a quiet box's line is as it was");
         }
+
+        /// <summary>A reading after <paramref name="cpuNs"/> of the main thread's CPU time, taken in frame <paramref name="frame"/>.</summary>
+        private static BoxHold.Reading At(long cpuNs, int frame) => new BoxHold.Reading { ThreadNs = cpuNs, Frame = frame, Known = true };
+
+        [Test]
+        public void AFrameTheBoxStalledInCountsAsTheTimeTheMainThreadRan()
+        {
+            // lane B567: release 262's failure, measured in the lane's runs: 18.3 ms of frame, the main thread running 5.6 of it
+            Assert.That(BoxHold.OwnWork(18.32, 0, 5.58), Is.EqualTo(5.58).Within(1e-9));
+            // test-box, a quiet box: the main thread waited 7 ms for the job system's workers in a 13.3 ms frame
+            Assert.That(BoxHold.OwnWork(13.30, 0, 3.9), Is.EqualTo(3.9).Within(1e-9));
+        }
+
+        [Test]
+        public void WithoutTheThreadsClockTheProfilersFigureLessTheBoxsHoldStands()
+        {
+            // B140's frame: 20.58 ms, the box's hold 16.58 of it (Windows, macOS: no thread clock is read)
+            Assert.That(BoxHold.OwnWork(20.58, 16.58, 0), Is.EqualTo(4).Within(1e-9));
+            Assert.That(BoxHold.OwnWork(10, 0, 0), Is.EqualTo(10).Within(1e-9));
+            Assert.That(BoxHold.OwnWork(3, 5, 0), Is.EqualTo(0), "never less than nothing");
+        }
+
+        [Test]
+        public void AFramesCpuTimeIsReadFromReadingsOneFrameApartOnly()
+        {
+            var frame = new BugReports.FrameCost { Start = At(500_000_000, 10), End = At(505_580_000, 11) };
+            Assert.That(frame.CpuKnown, Is.True);
+            Assert.That(frame.CpuMs, Is.EqualTo(5.58).Within(1e-6), "the thread's clock at the frame's two ends");
+            // a sample a frame late spans two frames: not one frame's time, so the gate reads the profiler's figure there
+            var skipped = new BugReports.FrameCost { Start = At(500_000_000, 10), End = At(505_580_000, 12) };
+            Assert.That(skipped.CpuKnown, Is.False);
+            Assert.That(skipped.CpuMs, Is.EqualTo(0));
+            // the clock not read
+            Assert.That(new BugReports.FrameCost { Start = At(0, 10), End = At(0, 11) }.CpuKnown, Is.False);
+            // the toast's own span reads the same clock
+            Assert.That(BoxHold.ThreadMs(At(500_000_000, 10), At(501_250_000, 10)), Is.EqualTo(1.25).Within(1e-6));
+            Assert.That(BoxHold.ThreadMs(At(0, 10), At(0, 10)), Is.EqualTo(0), "not read: nothing");
+        }
+
+        [Test]
+        public void TheCostsLineEndsWithWhatTheGatedFrameAndTheKeysFrameWereMadeOf()
+        {
+            var work = new List<double> { 5, 18, 6 };
+            var none = new List<double>();
+            var costs = new BugReports.Costs(0, 0, 5, 0, 0, 0, work, none, none, 0, 0, "", "", "", 0, 0, 0, 18, 0,
+                longestAt: 1, longestCpu: 5.58, keyCpu: 4.6, longestFrame: "the longest frame +1: work 18.32 ms", keyFrameMadeOf: "the key's frame: work 5 ms");
+            Assert.That(costs.LongestAt, Is.EqualTo(1));
+            StringAssert.EndsWith("; the longest frame +1: work 18.32 ms; the key's frame: work 5 ms", costs.Line());
+        }
+
+        [Test]
+        public void ABugReportsQuickSaveIsToldByTheReportAlone()
+        {
+            var entry = new FFXU.Runtime.Saves.SaveEntry { sequence = 3 };
+            Assert.That(entry.ShortName, Is.EqualTo("Q-3"));
+            // a quick save the player made: its toast, and its picture
+            Assert.That(FFXU.Runtime.Saves.SaveController.SavedNotice(numbered: false, quiet: false, entry),
+                Is.EqualTo(FFXU.Runtime.Saves.SaveRules.QuickSavedNotice(entry)));
+            Assert.That(FFXU.Runtime.Saves.SaveController.HasPicture(numbered: false, quiet: false), Is.True);
+            // a bug report's quick save: nothing of its own (the report's toast says it), and no picture
+            Assert.That(FFXU.Runtime.Saves.SaveController.SavedNotice(numbered: false, quiet: true, entry), Is.Null);
+            Assert.That(FFXU.Runtime.Saves.SaveController.HasPicture(numbered: false, quiet: true), Is.False);
+            // a numbered save has no picture and is never quiet
+            Assert.That(FFXU.Runtime.Saves.SaveController.SavedNotice(numbered: true, quiet: true, entry), Is.EqualTo("Game saved."));
+            Assert.That(FFXU.Runtime.Saves.SaveController.HasPicture(numbered: true, quiet: false), Is.False);
+        }
     }
 }
