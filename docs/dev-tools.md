@@ -1754,6 +1754,9 @@ Macalania's frozen lake (B548): `--flora-lake=subtle|strong|ice|wind|snow|a,b,c`
 strengths (each 0..2, default 1); `--flora-lake=masks` draws the masks instead (red ice, green snow, blue deep cracks);
 `--crystal-look=current` brings back round 2's crystal pieces on the lake. `--flora-set-log` adds one
 `ffx flora lake:` line per room (lake or not, materials, triangles and kinds).
+Lane B558: each `--foliage-cost` phase line ends with `draws N, setpass N`, the phase's mean Draw Calls and SetPass
+Calls counts (the SRP Batcher check). `--lake-cuts=off` turns off the lake's far-distance cost cuts, and
+`--lake-warm-gate=off` gives warm ground the lake copy again (before runs).
 Lane B427: `--foliage-after-battle=win|flee|auto|retry|f7|load|leak20|all` (with optional `--foliage-jump=MAP[,ENT]`,
 `--battle=F,G,N`, `--foliage-speed=S`, `--foliage-battle-cost=S`, `--foliage-expect-cold`) tests every battle-return
 path frame-by-frame (Remastered and Classic), writing per-frame CSVs and frame-strip PNGs and verifying that kept field
