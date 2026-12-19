@@ -167,11 +167,12 @@ the room draws that material: texel × colour × the light the room bakes into i
 curve, so it keeps the room's palette, its painted strokes at full contrast and its value range. A wall piece wears
 only the room's wall. Ice (`ice=1`, the default) is that material lit as the room lights its ice (B561; B550 painted a
 flat sky-level colour that read pale and smooth): about 1.5x the material's light in the thick body and 2.1x where
-the mesh's vertex colour says it thins, the core deeper and more saturated (its hue from the lit colour before the
-curve, so a bright skin never clamps grey), and the texture's own brightest colour added before the curve as light
-through it, so thin edges and tips clip to the room's cyan-white: `rim=` on thin edges the eye grazes, `glint=` for
-light through thin ice and a gloss on the lit side, `pale=` for the thin tips, `core=` for the deeper core (each 1 by
-default, 0 off); `tint=` scales the room's light on the piece. `ice=0` draws the room's own lit material and nothing
+the mesh's vertex colour says it thins (its hue from the lit colour before the curve, so a bright skin never clamps
+grey), and the texture's own brightest colour added before the curve as light through it, so thin edges and tips clip
+to the room's cyan-white: `rim=` on thin edges the eye grazes, `glint=` for light through thin ice and a gloss on the
+lit side, `pale=` for the thin tips (each 1 by default, 0 off); `core=` (0 by default, up to 1) makes the thick core
+deeper and more saturated, which Macalania's own ice is not (B561: at equal value its ice has the lit texel's
+saturation); `tint=` scales the room's light on the piece. `ice=0` draws the room's own lit material and nothing
 else. Remastered only and visual only: no collider, walk mesh or camera change. A piece nearer the
 walked floor than its `clear=` distance is not drawn.
 
