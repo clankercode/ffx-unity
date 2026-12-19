@@ -7,7 +7,9 @@
 // The bag here is the tests' own: real item ids, made-up counts and names.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Runtime;
@@ -53,12 +55,7 @@ namespace FFXU.Tests.EditMode
                 LeaderX = 10f, LeaderY = 0f, LeaderZ = 20f,
             };
             _services = new FakeItemServices();
-            // Five named items. By name (lower case) they run: antidote, elixir, hi-remedy, phoenix feather, remedy.
-            _services.Names[Remedy] = "Remedy";
-            _services.Names[HiRemedy] = "Hi-Remedy";
-            _services.Names[PhoenixFeather] = "Phoenix Feather";
-            _services.Names[Antidote] = "Antidote";
-            _services.Names[Elixir] = "Elixir";
+            NameFive();
         }
 
         [TearDown]
@@ -77,6 +74,16 @@ namespace FFXU.Tests.EditMode
             };
             host.LoadAll(_modsDir, BundledModRoot);
             return host;
+        }
+
+        /// <summary>Five named items. By name (lower case) they run: antidote, elixir, hi-remedy, phoenix feather, remedy.</summary>
+        private void NameFive()
+        {
+            _services.Names[Remedy] = "Remedy";
+            _services.Names[HiRemedy] = "Hi-Remedy";
+            _services.Names[PhoenixFeather] = "Phoenix Feather";
+            _services.Names[Antidote] = "Antidote";
+            _services.Names[Elixir] = "Elixir";
         }
 
         /// <summary>the party's bag: an item is held when its count is above zero.</summary>
@@ -499,6 +506,151 @@ namespace FFXU.Tests.EditMode
             Assert.That(ItemText(w2, "ar-goal"), Is.EqualTo(("Stop at", "50")));
         }
 
+        // ---- the host's list of names (API 53) -------------------------------------------------------------------
+
+        /// <summary>A small mod that logs what it sees of <c>ffxu.mix.item_names</c>: at load and on <c>mix_changed</c>.</summary>
+        private void WriteNamesProbe()
+        {
+            string modDir = Path.Combine(_modsDir, "names-probe");
+            Directory.CreateDirectory(modDir);
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"names-probe\"\nname = \"Names Probe\"\nversion = \"1\"\napi = 53\nenabled = true\n");
+            File.WriteAllText(Path.Combine(modDir, "main.lua"),
+                "local function show(tag)\n" +
+                "  local list = ffxu.mix.item_names()\n" +
+                "  local out = {}\n" +
+                "  for i = 1, #list do out[#out + 1] = string.format('0x%04x=%s/%s', list[i].id, list[i].name, list[i].lower) end\n" +
+                "  ffxu.log(tag .. ' n=' .. #list .. ' ' .. table.concat(out, ','))\n" +
+                "  ffxu.log(tag .. ' same=' .. tostring(rawequal(list, ffxu.mix.item_names())))\n" +
+                "  if #list > 0 then\n" +
+                "    local ok, why = pcall(function() list[1].name = 'x' end)\n" +
+                "    ffxu.log(tag .. ' ro=' .. tostring(ok) .. ' ' .. tostring(why))\n" +
+                "  end\n" +
+                "end\n" +
+                "show('load')\n" +
+                "ffxu.on('mix_changed', function() show('again') end)\n");
+            modDir = Path.Combine(_modsDir, "names-old");
+            Directory.CreateDirectory(modDir);
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"names-old\"\nname = \"Names Old\"\nversion = \"1\"\napi = 52\nenabled = true\n");
+            File.WriteAllText(Path.Combine(modDir, "main.lua"), "ffxu.log('names=' .. tostring(ffxu.mix.item_names))\n");
+        }
+
+        [Test]
+        public void ItemNamesIsTheSortedReadOnlyListTheHostKeepsPerLanguage()
+        {
+            // The lane's live run (local-box, 2026-12-20) chose Item count and the mod was stopped: its on_select ran
+            // past the 4 ms event budget, reading one name per item. The names are one host call now (API 53).
+            _services.Names.Clear(); // no game loaded yet: nothing is named
+            WriteNamesProbe();
+            var host = CreateHost();
+            Assert.That(host.Find("names-probe").Running, Is.True, host.Find("names-probe").Error);
+            Assert.That(_services.Logs("names-probe"), Does.Contain("load n=0 ").And.Contain("load same=false"),
+                "no game: an empty list, which is not kept");
+            Assert.That(host.Find("names-old").Running, Is.True, host.Find("names-old").Error);
+            Assert.That(_services.Logs("names-old"), Does.Contain("names=nil"), "a mod at API 52 does not see API 53");
+
+            NameFive();
+            host.Fire(ModEvent.MixChanged);
+            string sorted = "again n=5 0x2004=Antidote/antidote,0x2050=Elixir/elixir,0x2002=Hi-Remedy/hi-remedy,"
+                + "0x2003=Phoenix Feather/phoenix feather,0x2001=Remedy/remedy";
+            var logs = _services.Logs("names-probe");
+            Assert.That(logs, Does.Contain(sorted), "every named item by name (lower case), then id; the unnamed 107 are left out");
+            Assert.That(logs, Does.Contain("again same=true"), "kept: the same Lua table while the language is the same");
+            Assert.That(logs.Any(l => l.StartsWith("again ro=false ", StringComparison.Ordinal)
+                && l.Contains("ffxu.mix.item_names()[1] is read-only")), Is.True, "the rows are read-only");
+
+            // The language changes (the host bumps its text version): the list is read again.
+            _services.Names[Remedy] = "Zebra Tonic";
+            _services.TextVersion++;
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(_services.Logs("names-probe"),
+                Does.Contain(sorted.Replace("0x2001=Remedy/remedy", "0x2001=Zebra Tonic/zebra tonic")));
+
+            // One name for two items: by id.
+            _services.Names[PhoenixFeather] = "Antidote";
+            _services.TextVersion++;
+            host.Fire(ModEvent.MixChanged);
+            Assert.That(_services.Logs("names-probe"), Does.Contain(
+                "again n=5 0x2003=Antidote/antidote,0x2004=Antidote/antidote,0x2050=Elixir/elixir,0x2002=Hi-Remedy/hi-remedy,"
+                + "0x2001=Zebra Tonic/zebra tonic"));
+        }
+
+        // ---- one call's work --------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// The lane's live run (local-box, 2026-12-20) chose Item count and the mod was stopped: its on_select ran past
+        /// the 4 ms event budget. A call is never stopped for time under <see cref="ModBudget.FreeSteps"/> steps,
+        /// however loaded the box (lane B91), so with the game's whole item table named — 112 items, a bag of 40 —
+        /// every call the window makes stays under it: the first draw, a redraw on an event, typed letters and digits,
+        /// a picked card, Start, and the stop.
+        /// </summary>
+        [Test]
+        public void EveryCallStaysUnderTheFreeStepsWithTheWholeItemTableNamed()
+        {
+            // 112 made-up names in a 5 by 26 grid of letters, so that a typed filter keeps a few and drops the rest.
+            for (int i = 0; i < 112; i++) _services.Names[0x2000 + i] = "Thing " + (char)('A' + i / 26) + (char)('a' + i % 26);
+            const int Watched = 0x2000 + 62; // "Thing Ck", which the party lacks
+            var bag = new (int Id, int Count)[40];
+            for (int i = 0; i < bag.Length; i++) bag[i] = (0x2000 + i, 1 + 2 * i);
+            Bag(bag);
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            Assert.That(m.Running, Is.True, m.Error);
+            _host = host; // the typed keys below go to this host's window
+            var work = new List<(string What, long Steps)>();
+            void Measure(string what)
+            {
+                work.Add((what, m.BudgetSteps));
+                TestContext.WriteLine("B564 steps: {0,6}  {1}", m.BudgetSteps, what);
+            }
+
+            var w = Window(host);
+            var clock = Stopwatch.StartNew();
+            host.Click(w, FindItem(w, "ar-condition"), 3);
+            clock.Stop();
+            Measure("the first draw: the names read, sorted and drawn");
+            TestContext.WriteLine("B564: the first draw took {0:0.00} ms on the test machine", clock.Elapsed.TotalMilliseconds);
+            Assert.That(CardTitles(Window(host), "ar-pick"), Has.Length.EqualTo(112));
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Thing Aa ×1")), "the party's first item by name");
+
+            host.Fire(ModEvent.MixChanged);
+            Measure("a redraw on mix_changed");
+            Type("Q");
+            Measure("a typed letter (the filter)");
+            Assert.That(CardTitles(Window(host), "ar-pick"), Has.Length.EqualTo(4));
+            Type("Backspace");
+            Measure("Backspace");
+            host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Thing Ck"));
+            Measure("a picked card");
+            Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Thing Ck ×0")));
+            Type("Digit2", "Digit0");
+            Measure("typed digits");
+            Start(host);
+            Measure("Start");
+            Assert.That(host.LoopActive, Is.True, "0 of 20: the run goes on");
+            host.PollLoop(); // the loop_changed echo
+            Measure("the loop_changed echo");
+            host.Fire(ModEvent.BattleEnd);
+            Measure("battle_end (a forced redraw)");
+            Assert.That(host.LoopActive, Is.True);
+
+            _services.Counts[Watched] = 20;
+            _services.Version++;
+            host.Fire(ModEvent.MixChanged);
+            Measure("the stop on mix_changed");
+            Assert.That(host.LoopActive, Is.False, "20 of 20: stopped");
+            AssertStatus(host, "Stopped: Thing Ck ×20");
+
+            long most = 0;
+            string heaviest = "";
+            foreach (var (what, steps) in work)
+            {
+                if (steps > most) { most = steps; heaviest = what; }
+            }
+            Assert.That(most, Is.LessThan(ModBudget.FreeSteps), heaviest);
+        }
+
         // ---- no per-update work ----------------------------------------------------------------------------------
 
         [Test]
@@ -552,7 +704,8 @@ namespace FFXU.Tests.EditMode
             }
             public string ResolveMixItemName(int itemId) => Names.TryGetValue(itemId, out string name) ? name : "";
             public string ResolveMixCommandName(int commandId) => "";
-            public int MixTextVersion => 1;
+            public int TextVersion = 1; // the language's version: a bump means the names changed
+            public int MixTextVersion => TextVersion;
             public MixTableData ReadMixTable() => null;
         }
     }
