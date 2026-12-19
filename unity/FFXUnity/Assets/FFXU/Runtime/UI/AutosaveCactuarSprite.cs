@@ -1,6 +1,6 @@
-// FFXU (lane B555, cactuar-autosave): original procedural chibi cactuar for the desert autosave indicator.
-// Drawn only from math primitives (signed distance fields with analytic anti-aliasing): nothing in it comes from the
-// game's files, renders or any other art.
+// FFXU (lanes B555 cactuar-autosave and B560 cactuar-cute): original procedural chibi cactuar for the desert autosave
+// indicator. Drawn only from math primitives (signed distance fields with analytic anti-aliasing): nothing in it comes
+// from the game's files, renders or any other art.
 #nullable enable
 using System;
 using UnityEngine;
@@ -14,6 +14,9 @@ namespace FFXU.Runtime.UI
     /// sharp right angles. The run is two stiff poses (one arm up and one down, one knee high and one foot kicked out)
     /// that snap from one to the other on the landing frame and then hold while the body hops. Pure math, no Unity
     /// objects, so it runs on a worker thread like the chocobo's sheet.
+    /// Lane B560 (cactuar-cute) keeps that sprint and ships <see cref="Look.Button"/>: a rounder body with big glossy
+    /// eyes, blush and three yellow quills. The game only ever draws <see cref="Shipped"/> (one sheet, on the worker);
+    /// the other looks exist for tests and for comparison.
     /// </summary>
     internal static class AutosaveCactuarSprite
     {
@@ -776,7 +779,7 @@ namespace FFXU.Runtime.UI
                 }
             }
 
-            // -- ground: shadow, dust kicked up on the landing, speed lines --
+            // -- ground: the shadow, and the dust kicked up on the landing --
 
             private void DrawShadow()
             {

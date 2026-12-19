@@ -2,7 +2,7 @@
 # B560: hidden run (x-left by default, HOST=x-boss to override) of the autosave clip in bika02 (devsave 82), then fetch the frames and encode a 60 fps mp4.
 # Usage: live-clip.sh LOOK(classic|remastered) N
 set -uo pipefail
-cd /data/projects/ffx-unity-wt/cactuar-cute
+cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../.." || { echo "CD FAIL"; exit 1; }
 export FFXU_XLEFT_DIR=/data/shared/ffxu-runs/cactuar-cute
 look=${1:-classic} n=${2:-1}
 out=.scratch/cactuar-cute/clip
