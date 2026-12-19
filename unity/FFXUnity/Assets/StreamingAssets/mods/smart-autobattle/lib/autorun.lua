@@ -446,7 +446,8 @@ function M.check_condition(self)
       local name = item_label(id)
       self.note = "Stopped: " .. name .. " ×" .. count
       ffxu.loop.stop()
-      ffxu.ui.toast("Auto-run Until: " .. name .. " ×" .. count .. " reached")
+      -- No "reached": with the longest item name the row must still hold the item and its count whole.
+      ffxu.ui.toast("Auto-run Until: " .. name .. " ×" .. count)
       ffxu.log(string.format("auto-run: stopped (item count: %s %d, the goal being %d)", name, count, at))
     end
   end
