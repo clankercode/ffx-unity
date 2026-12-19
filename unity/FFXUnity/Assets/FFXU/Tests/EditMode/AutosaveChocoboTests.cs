@@ -357,11 +357,12 @@ namespace FFXU.Tests.EditMode
             Assert.That(AutosaveChocobo.IsDesertRoom(null), Is.False);
         }
 
-        // Lane B555: every look drawn for the owner's pick (Sprint, Mochi, Dash) is a full sheet of green, outlined,
-        // animated frames that stay inside their cells; the shipped one is what BuildPixels() draws.
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
+        // Every cactuar look (B560: all of AutosaveCactuarSprite.Looks, so a new look is covered without a new case).
+        static int[] AllCactuarLooks() => Array.ConvertAll(AutosaveCactuarSprite.Looks, l => (int)l);
+
+        // Lane B555/B560: every look (Sprint as first shipped, B560's Button, Plush and Haniwa) is a full sheet of green,
+        // outlined, animated frames that stay inside their cells; the shipped one is what BuildPixels() draws.
+        [TestCaseSource(nameof(AllCactuarLooks))]
         public void CactuarSheetHasGreenAnimatedFramesWithDarkOutline(int lookIndex)
         {
             var look = (AutosaveCactuarSprite.Look)lookIndex;
@@ -415,6 +416,35 @@ namespace FFXU.Tests.EditMode
             finally { UnityEngine.Object.DestroyImmediate(tex); }
         }
 
+        // Review B560: the look switch is real and complete. Every look of the enum is in Looks (so the sheet tests
+        // above cover it), the shipped one is among them, the game's sheet (BuildPixels()) is the shipped look's and no
+        // other look's, and a cell keeps the chocobo's size and clock whoever draws it.
+        [Test]
+        public void CactuarLooksCoverTheEnumAndTheGameDrawsOnlyTheShippedOne()
+        {
+            var looks = AutosaveCactuarSprite.Looks;
+            Assert.That(looks, Is.Unique);
+            Assert.That(looks.Length, Is.EqualTo(Enum.GetValues(typeof(AutosaveCactuarSprite.Look)).Length),
+                "a look missing from Looks gets no sheet test");
+            Assert.That(looks, Does.Contain(AutosaveCactuarSprite.Shipped));
+            Assert.That(AutosaveCactuarSprite.FrameWidth, Is.EqualTo(AutosaveChocoboSprite.FrameWidth), "same cell width");
+            Assert.That(AutosaveCactuarSprite.FrameHeight, Is.EqualTo(AutosaveChocoboSprite.FrameHeight), "same cell height");
+            Assert.That(AutosaveCactuarSprite.FrameCount, Is.EqualTo(AutosaveChocoboSprite.FrameCount), "same cycle");
+            Assert.That(AutosaveCactuarSprite.StepFrames * 2, Is.EqualTo(AutosaveCactuarSprite.FrameCount), "two steps per cycle");
+
+            var shipped = AutosaveCactuarSprite.BuildPixels();
+            foreach (var look in looks)
+            {
+                var pixels = AutosaveCactuarSprite.BuildPixels(look);
+                bool same = pixels.Length == shipped.Length;
+                for (int i = 0; same && i < pixels.Length; i++)
+                    same = pixels[i].r == shipped[i].r && pixels[i].g == shipped[i].g &&
+                           pixels[i].b == shipped[i].b && pixels[i].a == shipped[i].a;
+                Assert.That(same, Is.EqualTo(look == AutosaveCactuarSprite.Shipped),
+                    $"{look}: BuildPixels() draws {(look == AutosaveCactuarSprite.Shipped ? "" : "not ")}this look");
+            }
+        }
+
         // Lane B555: in a desert room the cactuar runs through a whole autosave window with 0 B allocated per frame, as
         // the chocobo does (the sheet is drawn once, on a worker, when the room is entered).
         [Test]
@@ -445,9 +475,7 @@ namespace FFXU.Tests.EditMode
 
         // Lane B555 (owner: "the distinctive bent limbs (90deg joints)"): every elbow and knee of every look is a right
         // angle on every frame, and the two steps hold different poses (the swap is the run).
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
+        [TestCaseSource(nameof(AllCactuarLooks))]
         public void CactuarElbowsAndKneesAreRightAnglesOnEveryFrame(int lookIndex)
         {
             var look = (AutosaveCactuarSprite.Look)lookIndex;
@@ -465,9 +493,7 @@ namespace FFXU.Tests.EditMode
         // Review B555: the test above checks the pose numbers fed in; this one measures the limbs where the painter
         // puts them (after lean, squash and arm lift), so a transform that bends a drawn joint off 90° goes red, and
         // checks the sheet really is inked at every joint and hand/foot.
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
+        [TestCaseSource(nameof(AllCactuarLooks))]
         public void DrawnElbowsAndKneesAreRightAnglesAndInkedOnEveryFrame(int lookIndex)
         {
             var look = (AutosaveCactuarSprite.Look)lookIndex;
