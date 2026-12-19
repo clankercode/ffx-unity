@@ -19,7 +19,6 @@ Shader "Hidden/FFXU/Look/FloraCover"
     struct FloraCoverItem { float3 position; float seed; float2 uv; float scale; float kind; float4 colour; };
     StructuredBuffer<FloraCoverItem> _FloraItems;
     int _InstanceBase;
-    float _MaxDistance;
 
     struct CoverAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
     struct CoverVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float3 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };

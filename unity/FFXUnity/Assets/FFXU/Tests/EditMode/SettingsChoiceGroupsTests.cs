@@ -239,6 +239,7 @@ namespace FFXU.Tests
             new object[] { OptionsPanel.InterfacePage, "Subtitle background", 2 },
             new object[] { OptionsPanel.InterfacePage, "Subtitle speaker", 4 },
             new object[] { OptionsPanel.InterfacePage, "Autosave indicator", 3 },
+            new object[] { OptionsPanel.InterfacePage, "Airship map", 3 },
 
             new object[] { OptionsPanel.ModsPageIndex, "Lua mods", 2 },
             new object[] { OptionsPanel.ModsPageIndex, "Allow cheat mods", 2 },
