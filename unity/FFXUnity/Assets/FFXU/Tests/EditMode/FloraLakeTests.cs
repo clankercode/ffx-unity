@@ -365,7 +365,8 @@ namespace FFXU.Tests.EditMode
         /// passes (same names, same LightMode tags, so the outline treats that ground as ClassicMap ground). The set is
         /// the map family's comparison in <c>MapSurfaces.Of</c> (not its water early-out: water is not a ClassicMap
         /// copy) plus every Resources shader a Look script copies onto a classic material.
-        /// The program is one include, not a copy in each shader.
+        /// The passes are ClassicMap's, via UsePass. An include-only program is dropped: Unity reads #pragma before
+        /// expanding includes, so FindPass never sees that pass.
         /// </summary>
         [Test]
         public void MapReplacingShadersHaveClassicMapTargetPasses()
@@ -405,12 +406,10 @@ namespace FFXU.Tests.EditMode
             var idTag = classic.FindPassTagValue(classicId, lightMode);
             Assert.AreEqual(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetMask"), maskTag);
             Assert.AreEqual(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetId"), idTag);
-            string program = File.ReadAllText(Path.Combine(runtime, "Shaders", "Resources", "MapTargetPass.hlsl"));
             string classicPass = Regex.Match(File.ReadAllText(Path.Combine(runtime, "Shaders", "Resources", "ClassicMap.shader")),
                 "Name \"TargetMask\".*?ENDHLSL", RegexOptions.Singleline).Value;
             foreach (string k in new[] { "FFX_ALPHA_TEST", "FFX_UV_ANIM", "FFX_UV1", "FFX_UV_MORPH", "FFX_UV_SCROLL", "FFX_MAP" })
                 StringAssert.Contains(k, classicPass, "ClassicMap's TargetMask still has " + k);
-            StringAssert.Contains("#define FFX_MAP 1", program, "the shared program is ClassicMap's map program");
             var seen = new System.Collections.Generic.HashSet<Shader>();
             foreach (string name in names)
             {
@@ -438,9 +437,8 @@ namespace FFXU.Tests.EditMode
                 string file = ShaderFile(runtime, shader.name);
                 Assert.IsNotNull(file, shader.name + " source");
                 string text = File.ReadAllText(file);
-                Assert.AreEqual(2, Regex.Matches(text, "#include .*MapTargetPass\\.hlsl").Count, shader.name + ": both passes share MapTargetPass.hlsl, not a copied program");
-                Assert.IsFalse(text.Contains("#pragma vertex Vert") && text.Contains("FFXU_TARGET_MASK") && text.Contains("multi_compile_local _ FFX_ALPHA_TEST")
-                    && !text.Contains("MapTargetPass.hlsl"), shader.name + ": the target program was copied instead of included");
+                StringAssert.Contains("UsePass \"FFXU/Classic/Map/TARGETMASK\"", text, shader.name + ": TargetMask is ClassicMap's pass");
+                StringAssert.Contains("UsePass \"FFXU/Classic/Map/TARGETID\"", text, shader.name + ": TargetId is ClassicMap's pass");
             }
         }
 
