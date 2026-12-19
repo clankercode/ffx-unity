@@ -54,6 +54,15 @@ Shader "FFXU/Flora/PathMap"
             Blend [_SrcBlend] [_DstBlend]
             BlendOp [_BlendOp]
             AlphaToMask [_AlphaToMask]
+            // lane B558: ClassicMap's stencil (lane B185): clear bit 128 on closer opaque map pixels that overwrite a
+            // character behind them, leaving all other stencil bits (such as bit 64 on FfxuRoomFloor) untouched.
+            Stencil
+            {
+                Ref 0
+                WriteMask 128
+                Comp Always
+                Pass Replace
+            }
             HLSLPROGRAM
             #pragma vertex PathVert
             #pragma fragment PathFrag

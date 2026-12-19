@@ -1005,7 +1005,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 main = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time"),
                 render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
                 wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
-                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread"),
+                // lane B558: draw and SetPass calls per frame (a release player keeps both), so a batching change shows
+                draws = StartRecorder(ProfilerCategory.Render, "Draw Calls Count"),
+                setPass = StartRecorder(ProfilerCategory.Render, "SetPass Calls Count");
             bool wCov = foliage.CoverOn, wMos = foliage.MossOn, wBus = foliage.BushesOn, wUnd = foliage.UnderwaterOn, wDet = foliage.DetailOn;
             bool wGrass = foliage.GrassOn;
             bool r12 = GameSettings.Flag("foliage-r12");
@@ -1070,6 +1073,9 @@ namespace FFXU.Runtime.Looks.Foliage
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
             var gapS = new List<double>[phases.Length];
+            var drawSum = new double[phases.Length];
+            var setPassSum = new double[phases.Length];
+            var countN = new int[phases.Length];
             for (int k = 0; k < phases.Length; k++)
             {
                 gpuS[k] = new List<double>(); mainWorkS[k] = new List<double>();
@@ -1102,6 +1108,10 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (m > 0) mainWorkS[k].Add(Math.Max(0, m - Math.Max(w, gw)));
                         if (r > 0) renderS[k].Add(r);
                         gapS[k].Add(Time.unscaledDeltaTime * 1000);
+                        if (draws.Valid && setPass.Valid && draws.Count > 0)
+                        {
+                            drawSum[k] += draws.LastValue; setPassSum[k] += setPass.LastValue; countN[k]++;
+                        }
                     }
                 }
             }
@@ -1116,6 +1126,8 @@ namespace FFXU.Runtime.Looks.Foliage
             if (render.Valid) render.Dispose();
             if (wait.Valid) wait.Dispose();
             if (gfxWait.Valid) gfxWait.Dispose();
+            if (draws.Valid) draws.Dispose();
+            if (setPass.Valid) setPass.Dispose();
             Application.targetFrameRate = was;
             QualitySettings.vSyncCount = vsync;
             _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
@@ -1128,12 +1140,13 @@ namespace FFXU.Runtime.Looks.Foliage
                 double dGpu = k > 0 ? Mean(gpuS[k]) - Mean(gpuS[k - 1]) : 0;
                 double dMain = k > 0 ? Mean(mainWorkS[k]) - Mean(mainWorkS[k - 1]) : 0;
                 _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "    cost {0,-12}: main-work {1:F3} ms (p95 {2:F3}, p99 {3:F3}, d{4:+0.000;-0.000;0.000}), render {5:F3} ms (p95 {6:F3}, p99 {7:F3}), GPU {8:F3} ms (p95 {9:F3}, p99 {10:F3}, d{11:+0.000;-0.000;0.000}), gap {12:F2} ms (p95 {13:F2}), n={14}",
+                    "    cost {0,-12}: main-work {1:F3} ms (p95 {2:F3}, p99 {3:F3}, d{4:+0.000;-0.000;0.000}), render {5:F3} ms (p95 {6:F3}, p99 {7:F3}), GPU {8:F3} ms (p95 {9:F3}, p99 {10:F3}, d{11:+0.000;-0.000;0.000}), gap {12:F2} ms (p95 {13:F2}), n={14}, draws {15:F0}, setpass {16:F0}",
                     phases[k].Name,
                     Mean(mainWorkS[k]), Percentile(mainWorkS[k], .95), Percentile(mainWorkS[k], .99), dMain,
                     Mean(renderS[k]), Percentile(renderS[k], .95), Percentile(renderS[k], .99),
                     Mean(gpuS[k]), Percentile(gpuS[k], .95), Percentile(gpuS[k], .99), dGpu,
-                    Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count));
+                    Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count,
+                    countN[k] > 0 ? drawSum[k] / countN[k] : 0, countN[k] > 0 ? setPassSum[k] / countN[k] : 0));
             }
             if (r12 && phases.Length >= 4)
             {
