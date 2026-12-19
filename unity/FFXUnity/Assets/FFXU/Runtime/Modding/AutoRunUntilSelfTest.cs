@@ -458,7 +458,8 @@ namespace FFXU.Modding
                 wasWalking = walking;
 
                 // Held by something that is not a battle (a results page, lost control) for a minute: that page
-                // waits for the player. Say so now, with the tail's last shape, not at the run's timeout.
+                // waits for the player (a developer-save run has the results skip Off). Say so now, with the tail's
+                // last shape and the flag that turns the skip on, not at the run's timeout.
                 bool held = mh.LoopPaused && !s.World.Battle;
                 if (held)
                 {
@@ -466,8 +467,10 @@ namespace FFXU.Modding
                     if (now - heldSince > 60.0)
                     {
                         string why = st.Results || SceneHold.BattleResultsOpen(s) ? "the results page" : "lost player control";
-                        Debug.Log($"ffx auto-run: held a minute by {why} after battle {battles}; last tail: {(lastTail.Length > 0 ? lastTail : "none traced")}");
-                        Finish(false, $"the run stayed paused ({why}) a minute after battle {battles}: {lastTail}");
+                        Debug.Log($"ffx auto-run: held a minute by {why} after battle {battles}; last tail: {(lastTail.Length > 0 ? lastTail : "none traced")}"
+                            + " (a developer-save run has the results skip Off: pass --auto-battle-results=on to get past a battle's page)");
+                        Finish(false, $"the run stayed paused ({why}) a minute after battle {battles}: {lastTail}"
+                            + " (pass --auto-battle-results=on to get past a battle's page)");
                         yield break;
                     }
                 }
