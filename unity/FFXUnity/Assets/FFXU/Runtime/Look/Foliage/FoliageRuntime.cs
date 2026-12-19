@@ -1121,6 +1121,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var aboveWalk = new List<float>?[matCount];
             var lightSum = new Vector4[matCount]; // the baked vertex light on each material (rgb sum, w count)
             var lightSamples = new List<Color>?[matCount]; // lane B558: a few of them, for the lake's warm-ground gate
+            var texelMetres = new List<float>?[matCount]; // lane B561: metres of surface per texture repeat (the hero pieces' scale)
             for (int i = 0; i < matCount; i++) { lo[i] = new Vector2(float.MaxValue, float.MaxValue); hi[i] = -lo[i]; }
             var islands = new SceneIslands();
             var r = floor.FieldRect;
@@ -1138,6 +1139,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     var tris = md.SubmeshTris[s];
                     int stride = Math.Max(1, output.MatMeasures[mi].Triangles / 256);
                     bool hasCol = md.Colours.Length == md.Vertices.Length;
+                    var uvs = setup.MatInfos[mi].Uv1 && md.Uv1.Length == md.Vertices.Length ? md.Uv1 : md.Uv0;
+                    bool hasUv = uvs.Length == md.Vertices.Length;
                     for (int t = 0; t + 2 < tris.Length; t += 3)
                     {
                         var a = p.ToWorld.MultiplyPoint3x4(md.Vertices[tris[t]]);
@@ -1161,6 +1164,13 @@ namespace FFXU.Runtime.Looks.Foliage
                             // every 32nd sampled triangle, so the samples spread over the whole material
                             if (ls8.Count < LakeLightSamples && (seen[mi] / stride) % 32 == 1) ls8.Add(vc);
                             else if (ls8.Count == 0) ls8.Add(vc);
+                        }
+                        if (hasUv)
+                        {
+                            // the texture's scale on the room's own surface: world size over texture size (both doubled areas)
+                            Vector2 ua = uvs[tris[t]], ub = uvs[tris[t + 1]], uc = uvs[tris[t + 2]];
+                            float uvArea = Mathf.Abs((ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y));
+                            if (uvArea > 1e-8f) (texelMetres[mi] ??= new List<float>()).Add(Mathf.Sqrt(len / uvArea) * m);
                         }
                         var centre = (a + b + c) * (1f / 3f);
                         var f = floor.SampleField(centre.x, centre.z);
@@ -1230,6 +1240,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         Glow = windows != null ? new Color(Mathf.Clamp01(glow.r * mc.x), Mathf.Clamp01(glow.g * mc.y), Mathf.Clamp01(glow.b * mc.z)) : default,
                         Worn = windows != null ? new Color(Mathf.Clamp01(worn.r * mc.x), Mathf.Clamp01(worn.g * mc.y), Mathf.Clamp01(worn.b * mc.z)) : default,
                         Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
+                        TexelMetres = Median(texelMetres[mi]),
                     });
                 }
             }

@@ -161,13 +161,18 @@ maca05's rock lip and a frozen seep down maca03's gorge wall. The meshes are gen
 r g b` in metres on Unity's axes, `t a b c`), with one line per piece in `placements.txt` (room, name, mesh, position in
 scene units, angles, scale, skin, optional `texscale=`, `tint=`, `rim=`, `glint=`, `pale=`, `core=`, `ice=`,
 `clear=`). Each piece wears one of the room's own materials (ice, snow, crystal or wall, picked by how they look) in
-world space, lit by the light the room bakes into that material; a wall piece wears only the room's wall. Ice takes
-the B548 crystals' rule: the hue of the room's own material (mostly its texture's lit mean, which is steady, plus a
-little of each texel's), at the level of the room's sky rather than its rock, about two thirds of the sky's brightness
-in the deep core, rising to the sky's where the mesh's vertex colour says the ice thins. Over it, the room's sky
-light: `rim=` on thin edges the eye grazes, `glint=` for light through thin ice and a gloss on the lit side, `pale=`
-for pale tips, `core=` for the deeper, more saturated core (each 1 by default, 0 off); `ice=0` draws the room's own
-lit material instead. Remastered only and visual only: no collider, walk mesh or camera change. A piece nearer the
+world space, at the room's own texel density (lane B561: with no `texscale=`, the metres one repeat of that texture
+covers on the room's surfaces, the median over the worker's sampled triangles, held to 1-40 m), and is drawn the way
+the room draws that material: texel × colour × the light the room bakes into it, the room's shadow, fog and colour
+curve, so it keeps the room's palette, its painted strokes at full contrast and its value range. A wall piece wears
+only the room's wall. Ice (`ice=1`, the default) is that material lit as the room lights its ice (B561; B550 painted a
+flat sky-level colour that read pale and smooth): about 1.5x the material's light in the thick body and 2.1x where
+the mesh's vertex colour says it thins, the core deeper and more saturated (its hue from the lit colour before the
+curve, so a bright skin never clamps grey), and the texture's own brightest colour added before the curve as light
+through it, so thin edges and tips clip to the room's cyan-white: `rim=` on thin edges the eye grazes, `glint=` for
+light through thin ice and a gloss on the lit side, `pale=` for the thin tips, `core=` for the deeper core (each 1 by
+default, 0 off); `tint=` scales the room's light on the piece. `ice=0` draws the room's own lit material and nothing
+else. Remastered only and visual only: no collider, walk mesh or camera change. A piece nearer the
 walked floor than its `clear=` distance is not drawn.
 
 Dev flags: `--heroes=off` (none), `--heroes=a,b` (only those), `--hero-dir=DIR` (a folder of placements and meshes
