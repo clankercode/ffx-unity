@@ -467,10 +467,11 @@ namespace FFXU.Tests.EditMode
             string body = "if n % 2 == 1 then ffxu.float_word(20, 'CAPTURED', " + Hold + ") end";
             // LeastBytes counts whatever a lazy path first used inside the window takes, so what a view's first word costs
             // it once is read in a window of its own (logged, not judged) before the windows that must read 0.
-            long Window(Rig rig) => Allocations.LeastBytes(() =>
+            // The two updates are the setup, outside the gate (lane B562 review): inside the window's lambda before the
+            // counter is read, whatever they make is this thread's allocation there, and another thread's bytes inside
+            // the window are then answered as its own.
+            long Window(Rig rig) => Allocations.LeastBytes(() => { rig.Update(); rig.Update(); }, () =>
             {
-                rig.Update();
-                rig.Update();
                 long before = AllocCounter.TotalBytes();
                 for (int f = 0; f < 120; f++) rig.Tick();
                 return AllocCounter.Since(before);
@@ -480,10 +481,8 @@ namespace FFXU.Tests.EditMode
             using (var other = new Rig(this, body))
                 TestContext.WriteLine($"float word: the first view's first word took {firstWord} B in its first 120 frames; "
                     + $"a second view's first word, after that, took {Window(other)} B");
-            long playAlloc = Allocations.LeastBytes(() =>
+            long playAlloc = Allocations.LeastBytes(() => { play.Update(); play.Update(); }, () =>
             {
-                play.Update();
-                play.Update();
                 long before = AllocCounter.TotalBytes();
                 for (int f = 0; f < 120; f++) play.Tick();
                 return AllocCounter.Since(before);
@@ -500,10 +499,8 @@ namespace FFXU.Tests.EditMode
             // The window above is a long word's first 2 s. This one is a whole word each time, on a view that has played
             // it before: the seal, the hold, the fade and the rise, the frame its last letter goes, then idle frames.
             const string body = "if n % 2 == 1 then ffxu.float_word(20, 'CAPTURED', { duration = 0.2, style = 'net' }) end";
-            long Window(Rig rig) => Allocations.LeastBytes(() =>
+            long Window(Rig rig) => Allocations.LeastBytes(() => { rig.Update(); rig.Update(); }, () =>
             {
-                rig.Update();
-                rig.Update();
                 long before = AllocCounter.TotalBytes();
                 for (int f = 0; f < 120; f++) rig.Tick();
                 return AllocCounter.Since(before);
