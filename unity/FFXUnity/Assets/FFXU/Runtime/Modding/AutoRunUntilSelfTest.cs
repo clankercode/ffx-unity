@@ -67,8 +67,13 @@ namespace FFXU.Modding
 
         private void Start()
         {
-            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
-            StartCoroutine(Run());
+            // Lane B543's rule (RULES.md: a self-test ends in its verdict line, never in a silent wait). The steps run
+            // under SelfTestSteps, as the save editor's and the ability curator's do: a throw anywhere in them is a
+            // FAIL line at once with where it was thrown. A coroutine of its own would stop without a word, and the
+            // run would wait out its limit: the item mode (lane B564) reads the window and the bag on its way.
+            double seconds = GameSettings.Int("selftest-timeout", 240);
+            _deadline = Time.realtimeSinceStartupAsDouble + seconds;
+            SelfTestSteps.Start(this, Run(), seconds, detail => Finish(false, detail));
         }
 
         private void OnDestroy() => _input?.Dispose();
