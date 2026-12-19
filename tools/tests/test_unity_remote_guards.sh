@@ -8,7 +8,8 @@
 #   4. the private display: started for the editor, stopped after it, also at the time limit; off, failing, missing;
 #   5. a crashed editor, a 0-byte, a missing and an unfinished results XML are a clear FAIL;
 #   6. bad settings are refused before anything is taken;
-#   7. the review of B566: the slots are given back when the host turns out busy after the project sync.
+#   7. the review of B566: the slots are given back when the host turns out busy after the project sync; a queue
+#      of lanes is not told to go away; a slot a caller handed down is neither dropped nor taken again.
 set -euo pipefail
 export FAKE_HOST_REAL_LOCKS=1 FFXU_BUILD_SLOTS=1
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib_unity_fake_host.sh"
@@ -267,6 +268,65 @@ grep -qF 'The editor lock on x-left is free after' "$tmp/w3.out" || fail 'the en
     || fail "not two takes and two give-backs after the sync: $(grep -c "pid=$w3" "$log") lines of this caller in the history"
 ok 'slots: given back when the host turns out busy after the project sync, taken again after the wait (2 of each, all given back)'
 
+# A queue of lanes: seven times another job takes the lock in the race and holds it a moment. That is a race lost
+# fairly each time (the wait before every try saw a holder), not a host that keeps saying 75 with nobody ahead.
+mkdir -p "$tmp/racer"
+cat > "$tmp/racer/flock" <<'EOF'
+#!/bin/bash
+# The host's flock: the first 7 exclusive tries on the editor lock lose to a rival job, which holds the lock for
+# three seconds: the lane looks again through a login shell after a lost race, and it must still see the rival
+# there (a loss counts only when the wait before the next try saw a holder). The rival has none of this session's
+# pipes: one that kept the output pipe open held the lane itself until it was gone, and the lane never saw it
+# holding. This machine's own slot locks go untouched.
+if [[ $1 == --exclusive && $(readlink "/proc/$$/fd/9" 2>/dev/null || true) == */.unity-host.lock ]]; then
+    n=$(cat "$SIM_RACES" 2>/dev/null || echo 0)
+    if (( n < 7 )); then
+        echo $((n + 1)) > "$SIM_RACES"
+        ( exec 9>"$SIM_HOST_LOCK"; "$REAL_FLOCK" --exclusive 9; sleep 3 ) >/dev/null 2>&1 </dev/null &
+        for ((i = 0; i < 100; i++)); do "$REAL_FLOCK" --shared --nonblock 9 2>/dev/null || break; sleep 0.01; done
+        exit 1
+    fi
+fi
+exec "$REAL_FLOCK" "$@"
+EOF
+chmod +x "$tmp/racer/flock"
+: > "$SIM_CALLS"; : > "$tmp/races"
+export SIM_RACES=$tmp/races SIM_HOST_LOCK=$lock
+run "$tmp/q1.out" "export PATH=\"$tmp/racer:\$PATH\"; main test EditMode QuitCodes"
+(( rc == 0 )) || fail "a lane that lost the race to a real holder seven times gave up: rc=$rc $(grep -F 'Kept losing' "$tmp/q1.out")"
+(( $(session_tries) == 8 )) || fail "the editor was tried $(session_tries) times (8 expected)"
+(( $(logged "$caller_pid" acquired build.lock | wc -l) == 8 && $(logged "$caller_pid" released build.lock | wc -l) == 8 )) \
+    || fail 'a queued lane did not give back and take its slots once per try'
+ok 'queue: a race lost to a real holder does not count toward the limit (7 losses after real waits, then the run)'
+
+# A release runs this script inside the build slot it holds (FFXU_BUILD_LOCKED is handed down). With one slot on the
+# machine, a script that gave that slot back and took a slot again would wait for its own caller for ever.
+cat > "$tmp/i1.sh" <<'EOF'
+export PATH="$SIM_LOSERACE:$PATH"
+take_build_lock
+env -u FFXU_UNITY_LIB_ONLY bash "$SIM_UNITY_SH" test EditMode QuitCodes &   # (the harness exports the library-only switch)
+child=$!
+echo "child $child"
+wait "$child"
+rc=$?
+if ( exec 9>"$shared/.scratch/build.lock.1"; flock --exclusive --nonblock 9 ); then echo PARENT-LOST; else echo PARENT-HOLDS; fi
+drop_build_lock
+exit "$rc"
+EOF
+: > "$tmp/lost"; : > "$SIM_CALLS"   # the queue test's eight tries are not this run's
+export SIM_CALLER_CODE=$tmp/i1.sh
+start "$tmp/i1.out" '. "$SIM_CALLER_CODE"'; i1=$caller_pid
+end=$((SECONDS + 60))
+while kill -0 "$i1" 2>/dev/null && (( SECONDS < end )); do sleep 0.1; done
+kill -0 "$i1" 2>/dev/null && fail 'a script inside its caller'"'"'s only build slot waited for that slot after a lost race'
+finish "$i1"
+(( rc == 0 )) && grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/i1.out")" || fail "a run inside a handed-down build slot returned $rc: $(tail -c 400 "$tmp/i1.out")"
+grep -qF 'PARENT-HOLDS' "$tmp/i1.out" || fail 'the caller lost its build slot while its script ran'
+child=$(sed -n 's/^child //p' "$tmp/i1.out")
+(( $(logged "$child" acquired build.lock | wc -l) == 0 )) || fail 'the script took a build slot of its own behind its caller'"'"'s'
+(( $(session_tries) == 3 )) || fail "the two lost races did not happen (the editor was tried $(session_tries) times, 3 expected)"
+ok 'handed-down slot: a script run inside its caller'"'"'s build slot keeps it through lost races and takes none of its own'
+
 # --- Whole run: every slot taken was given back, nothing of the runs is left, the host lock is free ----------------
 for pid in "${started[@]}"; do
     [[ $pid != "$t2" ]] || continue   # SIGKILL runs no trap: its slot went with its process (the runs after it prove it)
@@ -279,4 +339,4 @@ end_recorded
 kill "$unrelated" 2>/dev/null || true; wait "$unrelated" 2>/dev/null || true
 lock_free || fail 'the host lock is not free at the end'
 [[ -z $(ls "$co/.scratch"/fetch-results.* 2>/dev/null) ]] || fail 'a results fetch folder was left behind'
-echo "unity remote guards test: PASS (settings, slots while waiting and after the sync, lost race, time limit, display, crash and XML verdicts; real slot functions, $sim_shell as the login shell)"
+echo "unity remote guards test: PASS (settings, slots while waiting and after the sync, lost race and a queue of lanes, time limit, display, crash and XML verdicts, a handed-down slot; real slot functions, $sim_shell as the login shell)"

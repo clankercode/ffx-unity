@@ -8,6 +8,7 @@
 # a fresh shell), the rsync stub maps x-left:/path onto a local folder, the fake unity writes the log, results and
 # player a real one would, the fake Xvfb honours -displayfd. The lock is a real flock. The simulated login shell is
 # zsh where it is installed (x-left's shell), else bash.
+# SIM_UNITY_SH is the copy of tools/unity.sh under test, for a test that runs it as a script of its own.
 # Before sourcing: FAKE_HOST_CHECKOUT (default xleft-builds) names the simulated checkout, and with it the run folder
 # it has on the host. FAKE_HOST_REAL_LOCKS=1 keeps tools/shared.sh's real take_build_lock, take_unity_lock and the
 # drop_* functions (their history goes to $FAKE_HOST_LOCK_LOG) instead of stand-ins that only note the call.
@@ -41,7 +42,7 @@ mkdir -p "$p/Assets/Sub" "$p/Assets/FFXU/Plugins/Linux/x86_64" "$p/Library" "$p/
 # test catches there).
 cp "$repo/tools/shared.sh" "$ut/"
 cp "${FAKE_HOST_UNITY_SH:-$repo/tools/unity.sh}" "$ut/unity.sh"
-export PATH="$bin:$PATH" REAL_RSYNC=$real_rsync SIM_HOSTROOT=$hostroot SIM_SHELL=$sim_shell
+export PATH="$bin:$PATH" REAL_RSYNC=$real_rsync SIM_HOSTROOT=$hostroot SIM_SHELL=$sim_shell SIM_UNITY_SH=$ut/unity.sh
 export SIM_CALLS=$tmp/calls SIM_RSYNC=$tmp/rsync-calls SIM_ARGV=$tmp/argv SIM_TIMES=$tmp/times FAKE_UNITY_SLEEP=0.4
 export SIM_XVFB=$tmp/xvfb SIM_DISPLAY=$tmp/display SIM_TREE=$tmp/tree
 export FFXU_BUILD_LOCK_LOG=$tmp/build-lock.log FAKE_HOST_LOCK_LOG=$tmp/build-lock.log
