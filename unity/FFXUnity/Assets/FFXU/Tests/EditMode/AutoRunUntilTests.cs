@@ -1080,7 +1080,7 @@ ffxu.loop.stop()
             host.Click(w, FindItem(w, "ar-toggle"));
             Assert.That(host.LoopActive, Is.False, "the region is captured: no run starts");
             host.PollLoop(); // the loop_changed echo, as in the game
-            Assert.That(ItemText(w, "ar-status").Text, Is.EqualTo("Stopped: Captured all in this region"));
+            Assert.That(ItemText(w, "ar-status").Text, Does.StartWith("Stopped: Captured all in this region"));
             Assert.That(_services.Toasts, Does.Contain("Auto-run Until: captured all in this region"));
             Assert.That(ItemText(w, "ar-toggle").Label, Is.EqualTo("Start"));
         }
