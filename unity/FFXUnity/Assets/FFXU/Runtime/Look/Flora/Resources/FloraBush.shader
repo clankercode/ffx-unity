@@ -16,7 +16,6 @@ Shader "Hidden/FFXU/Look/FloraBush"
     struct FloraBushAnchor { float3 position; float seed; float3 scale; float kind; float4 colour; };
     StructuredBuffer<FloraBushAnchor> _FloraBushes;
     int _InstanceBase;
-    float _MaxDistance;
 
     struct BushAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
     struct BushVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float3 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };
