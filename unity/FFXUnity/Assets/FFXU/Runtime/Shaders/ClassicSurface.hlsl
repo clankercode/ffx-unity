@@ -42,8 +42,9 @@ TEXTURE2D(_FfxuUnderFloor); float _FfxuUnderFloorOn;
 float4 _WaterClarity;
 float _WaterOuterSea; // lane B164: 1 on outer open-sea cylinders/bowls surrounding a level water plane
 // lane B558: the flora map shaders' own per-material vectors (FloraLakeMap x: level lake ice; FloraPathMap relief scale:
-// normal, parallax, ao, spec). Declared here so every shader on this file keeps one UnityPerMaterial layout, which
-// the SRP Batcher needs; the other shaders leave them unused.
+// normal, parallax, ao, spec). Every pass of those shaders includes this file, and the SRP Batcher takes a shader only
+// when the Material properties it lists are declared in one UnityPerMaterial buffer: so they sit here; the other
+// shaders on this file leave them unused.
 float4 _FloraLakeMat, _PathReliefScale;
 #if FFX_CLOTH
 float4 _ClothBase;

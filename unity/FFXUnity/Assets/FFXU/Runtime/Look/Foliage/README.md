@@ -216,7 +216,8 @@ game's`. Ground the mask touches even in a few texels keeps its copy, because th
 `--lake-warm-gate=off` turns the gate off.
 The four flora map shaders (FloraLakeMap, FloraMossMap, FloraPathMap, Foliage/Map) keep ClassicMap's stencil (clear bit
 128, lane B185) and declare their own vectors (`_FloraLakeMat`, `_PathReliefScale`) inside ClassicSurface.hlsl's
-UnityPerMaterial, so every shader on that file has one layout and the SRP Batcher can batch them. Their eight shared
+UnityPerMaterial. The SRP Batcher takes a shader only when every Material property it lists is declared in that one
+buffer; left loose beside it, the two vectors made every lake copy a batch of its own. Their eight shared
 FFX keywords stay plain `multi_compile_local`: per-stage keywords compiled as many variants and made the Vulkan
 shader blobs about 5x bigger, and a deep-ice keyword doubled FloraLakeMap's variants for no GPU gain (lane B558).
 
