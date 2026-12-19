@@ -38,8 +38,6 @@ Shader "Hidden/FFXU/Look/FloraHero"
     #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
 
     float4x4 _HeroToWorld;
-    float4 _SkinMean, _SkinGlow, _SkinLight;
-    float _Textured, _TexScale, _Tint, _Rim, _Glint, _Pale, _Core, _Ice;
 
     struct HeroAttributes { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR; };
     struct HeroVaryings
