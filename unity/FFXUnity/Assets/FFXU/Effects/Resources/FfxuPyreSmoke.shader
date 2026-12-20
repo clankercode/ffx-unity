@@ -394,7 +394,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                 col += rays * exp(-rn / (0.12 + 0.2 * k)) * 0.9 * lerp(warm, 1.0, 0.5);
                 float hk = saturate(a.z * (1.0 / 0.3));
                 col += exp(-Sqr(rn / (0.12 + 0.35 * hk))) * 0.35 * Sqr(1.0 - hk) * lerp(Pal(b.x), 1.0, 0.4);
-                return FinishCol(col * (fade * window));
+                // lane B581: b.z is the flash's light (1, less when its size was capped near the camera)
+                return FinishCol(col * (fade * window * b.z));
             }
             ENDHLSL
         }

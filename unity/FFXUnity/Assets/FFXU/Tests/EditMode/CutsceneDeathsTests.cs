@@ -1,4 +1,5 @@
 // FFXU (lane B447 seymour-pyreflies): the cutscene deaths that release Remastered pyreflies, one table row each.
+using System;
 using FFXU.Api;
 using FFXU.Runtime.Effects.Remaster;
 using NUnit.Framework;
@@ -16,8 +17,10 @@ namespace FFXU.Tests
             Assert.That(row.Map, Is.EqualTo("mtgz02"));
             Assert.That(row.Model, Is.EqualTo("m142"));
             Assert.That(row.Bursts, Is.GreaterThanOrEqualTo(2), "a whole bunch: more than one death's worth");
-            Assert.That(row.Bursts * row.Flies, Is.LessThanOrEqualTo(PyreSmoke.MaxBurstFlies), "within the shared fly budget (B210)");
-            Assert.That(row.Flies, Is.InRange(PyreSmoke.Flies, PyreSmoke.MaxFlies));
+            Assert.That(row.Flies, Is.EqualTo(0), "counted from the body's real size (B581), not a fixed number");
+            int most = CutsceneDeaths.FliesPerBurst(in row);
+            Assert.That(row.Bursts * most, Is.LessThanOrEqualTo(PyreSmoke.MaxBurstFlies), "within the shared fly budget (B210)");
+            Assert.That(most, Is.GreaterThanOrEqualTo(100), "each burst may reach a big body's swarm (B581)");
         }
 
         [Test]
@@ -40,7 +43,8 @@ namespace FFXU.Tests
                 Assert.That(r.Map, Has.Length.EqualTo(6), $"row {i}: a level code such as mtgz02");
                 Assert.That(r.Model, Has.Length.EqualTo(4), $"row {i}: a model code such as m142");
                 Assert.That(r.Bursts, Is.InRange(1, PyreSmoke.Bursts), $"row {i}");
-                Assert.That(r.Bursts * r.Flies, Is.LessThanOrEqualTo(PyreSmoke.MaxBurstFlies), $"row {i}");
+                Assert.That(r.Flies, Is.InRange(0, PyreSmoke.MaxFlies), $"row {i}: 0 = from the body");
+                Assert.That(r.Bursts * Math.Max(r.Flies, CutsceneDeaths.FliesPerBurst(in r)), Is.LessThanOrEqualTo(PyreSmoke.MaxBurstFlies), $"row {i}");
                 Assert.That(r.Spacing, Is.GreaterThan(0f), $"row {i}");
                 Assert.That(CutsceneDeaths.Find(r.Map, r.Model), Is.EqualTo(i), $"row {i} is found as itself");
             }
