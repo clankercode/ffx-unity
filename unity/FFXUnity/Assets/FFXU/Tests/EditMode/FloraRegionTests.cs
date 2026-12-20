@@ -34,6 +34,12 @@ namespace FFXU.Tests.EditMode
         public void MoonflowRoomsTakeTheMoonflowSet(string room) =>
             Assert.AreEqual(FloraSet.Moonflow, FloraRegions.SetFor(room));
 
+        [TestCase(FloraSet.Macalania, true)]
+        [TestCase(FloraSet.Moonflow, false)]
+        [TestCase(FloraSet.Default, false)]
+        public void OnlyMacalaniaReadsTheHeroTable(FloraSet set, bool reads) =>
+            Assert.AreEqual(reads, FloraHeroes.SetHasHeroes(set));
+
         [TestCase("bjyt02")]
         [TestCase("bsil02")]
         [TestCase("kami00")]
