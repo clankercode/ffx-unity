@@ -1691,7 +1691,7 @@ append).
 
 ### Bundled mod: Smarter Autobattle (`smart-autobattle`)
 
-FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 53`, enabled
+FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 55`, enabled
 by default, not a cheat mod). When F4 is on, it claims `ffxu.autobattle` and evaluates its active profile's ordered
 rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`):
 
@@ -1728,6 +1728,17 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   provoked or silenced yet and are not used when all are, the Provoke swap waits while every Malboro is provoked,
   and Hastega is not cast while the party is hasted. The names are the game's displayed enemy names, so a rule on
   one reads them as the set language shows them.
+- **Flee the Magic Urn** (lane B575, [API 55](#api-version-55)): the `flee` action takes the game's own way out of a
+  battle, never a cheat: the actor's usable Flee skill (the game's command `0x3018`), else a usable Smoke Bomb (`0x2028`),
+  with no target (Flee opens no target window). An actor with neither passes the rule over (the reason is in the
+  panel's skipped line), so the profile's next rule takes the turn. Two conditions go with it: `urn_battle` is true
+  only in the two Magic Urn formations (`nagi05_06`, `nagi05_50`, by `ffxu.state.magic_urn.known`), and
+  `mod_off:<id>` / `mod_on:<id>` ask whether another mod is on (`ffxu.mods.enabled`); an id over 64 characters no mod
+  can have, so `mod_on:` of it is never true and `mod_off:` of it always is (the host is not asked). The default
+  profile runs from the urn each turn until the escape lands (the game's roll is about 3 in 4), and Defends when
+  nobody can flee: never a hit on an urn. While the Magic Urn helper mod is on the two rules stand back: a player who
+  turned that helper on chose to fight. A profile saved before this change keeps its own text: Restore defaults, or
+  add the two `urn_` lines, to get the rules.
 - **Decide cost** (lane B523): a rule's `when` is compiled once and the turn's command/enemy facts are gathered once,
   so a rule evaluation is a few table reads; a 120-rule profile on an 8-enemy, 40-command turn stays inside the 4 ms
   event budget (timed in `SmartAutobattle2Tests`).
@@ -3150,6 +3161,27 @@ the only one the option is for), and turning the option's own row off mid-battle
 ask the game itself refused ends the asking for that battle; the host's refusal toast and log line say why
 (the mod adds nothing, since the gate is on). The row's description names the exact switch
 (Settings › Mods › Allow cheat mods).
+
+## API version 55
+
+`api = 55` in `mod.toml` (lane B575, audit-small-fixes; 54 is lane B580's, endgame-battle-ui). Everything in API 1
+to 54 stays; a mod at `api = 54` or lower sees none of the API 55 additions.
+
+### `ffxu.mods.enabled`: whether another mod is on
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.mods.enabled(id)` | `true` when the mod `<id>` is on: the player's switch, as Esc › Mods shows it (or the manifest's default when the player has not chosen). A mod that is off, and a mod that is not installed, are `false`. |
+
+Read-only. No mod could ask this before, so a bundled rule that must stand back while another mod runs had no way
+to know; the first is the Smarter Autobattle default profile's Magic Urn rules (the bundled mod's section above),
+with the `mod_off:<id>` and `mod_on:<id>` conditions. It is the player's switch, not "running": a mod that is on
+and failed to load still counts as on, as the Mods page shows it on.
+
+```lua
+-- stand back while a helper mod is on
+if ffxu.mods.enabled("magic-urn-helper") then return end
+```
 
 ## Live reload
 

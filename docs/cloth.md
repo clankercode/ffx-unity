@@ -42,7 +42,10 @@ that pin.
 - Hair starts where it leaves the skull (B507, `DropSkullLinks`): leading hair joints within `SkullHugRadii` = 1.2
   skull radii of the head joint (skull radius `SkullRadiusOfHeight` = 0.115 of the head's height above the feet) stay
   rigid on the head. Turned with the chain they lifted the crown off the skull on another member's motions
-  (`x2_c201` crown 0.91 → 0.02 of a head radius).
+  (`x2_c201` crown 0.91 → 0.02 of a head radius). From a quarter of a skull radius under the head joint
+  down, a joint counts only inside the skull itself (B577, `SkullLowDepth` = 0.25): Rikku's braids (`c007` Hair.0
+  83, 1.80 from the head joint and 0.80 under it, skull 1.61) start below the head joint but inside the hug margin,
+  and the plain distance rule held them rigid so they stuck out instead of hanging.
 - A chain whose last element the model lacks keeps its end link (B507): the end's rest place comes from the rig map
   (`MapLocalOffset`, then `NodeSpace` into the drawn node's frame) and hangs on a `ClothEnd` node. Without it the last
   panel bone had no link and hung rigid from its parent.
@@ -59,6 +62,11 @@ that pin.
 - `Tick` runs once per drawn frame, after `PoseBatch.Execute` (and after ragdolls), from `StateView3D` (about line
   2607), with **game time**: the drawn frame's game delta, so ×0.25, ×1, ×2 and ×4 all run the same physics per game
   second. Zero allocations.
+- Drapes bend as one sheet (B577, `DrapeMaxBendDeg` = 45, `--no-drape-bend` for the before picture): each substep a
+  draped link turns at most 45 degrees from its parent link's line, so a running panel no longer folds back on itself
+  at a joint (owner, bvyt09: the back panel "a little bit too flexible"; panel fold p95 91 → 61 degrees at ×1, 88 → 45
+  at ×4). 30 and 60 folded more at ×4; blending the rest aim toward the parent link did nothing to the fold and pushed
+  `x2_c201`'s skirt into the leg (walk 0.28 → 0.75), so the limit is on the link itself.
 - Drapes: Verlet at `ClothStepHz` = 120 substeps a second, at most `MaxClothSubsteps` = 16 a frame and
   `MaxStepSeconds` = 0.25 s a frame (B438 review: ×4 at 30 fps is still 1/120 s a substep). The spring is
   time-independent (B438).
@@ -89,6 +97,13 @@ chain link that carries it (the link above the bone, each chain's own, ≤ 60° 
 skinned to two panel ends that pass the shin on either side, and Rikku's side panel is wider than its joint capsule:
 every joint was outside, the skin 0.92-0.93 of a leg radius in.
 
+A link turned about its origin moves skin near that origin hardly at all: a sample under a fifth of the link's reach
+from its pivot is not levered (`SkinMinLever`). B577 sends such a sample's push up the chain to the nearest link above
+it that does lever it (`LeveredKey`, switch `SkinLeverUp`). Before that, a seam just below a short link had no link
+to move it. The wedding dress (c121) was 0.959 of a leg radius in on a walk; it is now 0.536 (census ceiling 0.55).
+What is left is a different fault (follow-up): a back panel between both shins, where the two legs ask one link to
+turn opposite ways. A pass keeps the larger push, and more passes only swing it (8 passes 0.534, 16 passes 0.839).
+
 Which side of a bone a link is pushed to is the part that has broken most:
 
 - **thigh**: the side the joint's authored place is on, read in the **thigh's own frame** (`RestInThigh`, B469). The
@@ -106,7 +121,19 @@ Which side of a bone a link is pushed to is the part that has broken most:
   `LegKeepSide` radii of the part's bounding sphere. Every leg test moves a link only when it is that close, so the
   check changes no joint (`TheLegBroadPhaseChangesNoJoint`); it keeps waist-high ornaments, sleeves and hair from
   paying for three leg capsules every substep and pass.
+- Arms (B577, `ArmLinkClear`): the whole link stays clear of the upper arm and the forearm, as the shin's does
+  (`PushLinkClearOfLimb`). With only the tip tested, a forearm swinging between a waist feather's root and its tip
+  went through the feather (owner, bvyt09).
 - Hair chains collide with a head sphere and shoulder capsules (B185).
+- The walk floor (B514, B577): a draped link's tip stays `FloorClearance` above the walk floor under **that tip**
+  (`OnFloor`), not the plane under the character's root. Every drape chain, every outfit. The walk triangles within
+  the cloth's reach (longest chain × 1.25 + 0.5, gathered a quarter wider) are gathered again only when the root has
+  moved a quarter of that, the floor changed or the cloth grew. A tip further above the root's plane than the highest
+  gathered corner skips the lookup; else it checks its own last triangle (`FloorTri`), then the highest triangle under
+  it below its own joint. With none under it (an edge, a gap) it keeps the root's plane, as before. No allocations.
+  maca01: the train's outer edge sank under a higher stretch of walk mesh, so the under-floor pass (which hides cloth
+  more than 0.4 under the drawn floor) bit it frame to frame. Tests: `AHemRestsOnTheFloorUnderItNotThePlaneUnderTheFeet`
+  (a floor that steps up 1.4 behind the character; 0.867 before) and `AHemOverAGapInTheWalkMeshKeepsTheRootFloor`.
 
 ### Reset
 
@@ -123,8 +150,11 @@ a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the nex
 | Cones | 75° drapes, 45° hair/ornaments | `SpecFor` |
 | Substeps | 120 Hz drapes, ≤ 16 a frame, ≤ 0.25 s a frame | `ClothStepHz`, `MaxClothSubsteps`, `MaxStepSeconds` |
 | Collision | 4 passes; keep side within 1.5 radii; foot 0.7 of shin | `CollidePasses`, `LegKeepSide`, `FootRadiusOfShin` |
-| Skin out of legs | ≤ 768 samples, ¼ shin radius apart, ≤ 60° a pass, 4 passes | `MaxSkinSamples`, `SkinSampleSpacing` |
-| Hair on the skull | 1.2 skull radii; skull 0.115 of head height | `SkullHugRadii`, `SkullRadiusOfHeight` |
+| Skin out of legs | ≤ 768 samples, ¼ shin radius apart, ≤ 60° a pass, 4 passes; push goes up to a link with ≥ 0.2 reach of lever | `MaxSkinSamples`, `SkinSampleSpacing`, `SkinMinLever`, `SkinLeverUp` |
+| Hair on the skull | 1.2 skull radii; skull 0.115 of head height; only inside the skull from 0.25 skull radii under the head | `SkullHugRadii`, `SkullRadiusOfHeight`, `SkullLowDepth` |
+| Drape bend | at most 45 degrees from the parent link | `DrapeMaxBendDeg` |
+| Arms | whole link clear of upper arm and forearm | `ArmLinkClear` |
+| Ragdoll holder | drape along the body, gravity ×0.5, damping ×2.5, ≤ 40 units/s, sleeps after 0.25 s still | `Ragdoll*`, `--no-ragdoll-cloth` |
 | Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
 
 Lua: cloth runs inside the per-frame C# pose batch on the main thread with zero allocations; there is no Lua hook, and

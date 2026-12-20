@@ -332,11 +332,10 @@ namespace FFXU.Tests
                 Assert.That(je.Culled, Is.GreaterThanOrEqualTo(4), "far/behind/inf heads culled");
                 AssertSame(je, me, "far/behind/inf/nan placed");
 
-                // Max capacity: 3 x 64 = 192 burst flies + 256 placed flies (full MaxItems = 456)
+                // Max capacity: 2 x 200 = 400 burst flies + 256 placed flies (B581)
                 smoke.Kill();
-                smoke.Play(new Vector3(-15, 2, 0), 40f, 501u, 0, 1.2f);
-                smoke.Play(new Vector3(0, 2, 0), 40f, 502u, 0, 0.2f); // includes flash
-                smoke.Play(new Vector3(15, 2, 0), 40f, 503u, 0, 2.5f);
+                smoke.Play(new Vector3(-15, 2, 0), 80f, 501u, 0, 1.2f);
+                smoke.Play(new Vector3(15, 2, 0), 80f, 502u, 0, 0.2f); // includes flash
                 Assert.That(smoke.ActiveFlies, Is.EqualTo(PyreSmoke.MaxBurstFlies));
                 var allPlaced = new PyreSmoke.PlacedFlyHandle[PyreSmoke.MaxPlaced];
                 for (int i = 0; i < PyreSmoke.MaxPlaced; i++)
@@ -474,5 +473,88 @@ namespace FFXU.Tests
                 BenchProbe.Reset();
             }
         }
-    }
+    
+        [Test]
+        public void ACameraInsideTheSwarmSeesCappedDimmedFliesTheSameInBothBuilds()
+        {
+            // lane B581 (owner 2026-12-20 sins06 close-up): a battle's close-up camera (16.4 degrees) inside a big death's
+            // swarm; before, a fly a metre off filled the frame with haze. Now no trail is wider than NearMaxHalfPx of
+            // 540 on the screen, no light shows at or before the near plane, and the jobs build agrees with the managed one
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeJobsTests swarm camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                smoke.Play(new Vector3(0, 10, 0), 60f, 7771u, 0, 1.4f);
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.MaxFlies), "a body this big releases the full 200");
+                var camera = MakeCamera(go, new Vector3(0, 30, -200), new Vector3(0, 10, 0));
+                camera.fieldOfView = 16.4f;
+                camera.nearClipPlane = 0.5f;
+                smoke.FlushForTest(camera, gamma: true);
+                // the eye a metre behind a fly that is out and rising, looking along the same line as before
+                Vector3 head = default;
+                bool found = false;
+                for (int b = 0; b < PyreSmoke.Bursts && !found; b++)
+                    for (int f = 20; f < 60 && !found; f++)
+                        found = smoke.Head(b, f, out head);
+                Assert.That(found, "a fly of the burst is out");
+                var forward = (new Vector3(0, 10, 0) - new Vector3(0, 30, -200)).normalized;
+                camera.transform.SetPositionAndRotation(head - forward * 1.0f, Quaternion.LookRotation(forward));
+                var (jobs, managed) = BuildBoth(smoke, camera);
+                AssertSame(jobs, managed, "camera inside the swarm");
+
+                float pxPerDist = PyreSmoke.ViewHeight(camera) / 540f;
+                var eye = camera.transform.position;
+                int ribbons = 0, capped = 0;
+                for (int i = 0; i + 1 < managed.Pos.Count; i += 2)
+                {
+                    // ribbon vertices come in pairs with A.w 0 (quads carry their kind there, 1 or more)
+                    if (managed.A[i].w != 0f || managed.A[i + 1].w != 0f) continue;
+                    ribbons++;
+                    var p = 0.5f * (managed.Pos[i] + managed.Pos[i + 1]);
+                    float depth = Vector3.Dot(p - eye, forward);
+                    float halfPx = managed.B[i].w / (Mathf.Max(0.5f, depth) * pxPerDist);
+                    Assert.That(halfPx, Is.LessThanOrEqualTo(PyreSmokeMath.NearMaxHalfPx * 1.001f), $"ribbon pair {i / 2} at depth {depth:F2}");
+                    if (halfPx > PyreSmokeMath.NearMaxHalfPx * 0.99f) capped++;
+                    if (depth <= camera.nearClipPlane) Assert.That(managed.B[i].z, Is.EqualTo(0f), $"no light at the near plane (pair {i / 2})");
+                    Assert.That(managed.B[i].z, Is.LessThanOrEqualTo(1.0001f).And.GreaterThanOrEqualTo(0f));
+                }
+                Assert.That(ribbons, Is.GreaterThan(100), "the swarm's trails were built");
+                Assert.That(capped, Is.GreaterThan(0), "the camera really is inside the swarm (some trail meets the cap)");
+                for (int i = 0; i < managed.Pos.Count; i++)
+                {
+                    if (managed.A[i].w < 1.5f) continue; // the flash quads (kind 2)
+                    Assert.That(managed.B[i].z, Is.InRange(0f, 1.0001f), "flash light stays within 0-1");
+                }
+                TestContext.WriteLine($"camera in the swarm: {ribbons} ribbon points, {capped} at the {PyreSmokeMath.NearMaxHalfPx} px cap");
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [TestCase(0.1f, 1f, 1f, 80f, 0.1f, 1f)]
+        [TestCase(0.08f, 1f, 1f / 1000f, 80f, 0.08f, 1f)]
+        [TestCase(0.16f, 1f, 1f / 1000f, 80f, 0.08f, 0.5f)]
+        [TestCase(1f, 2f, 1f / 1000f, 80f, 0.16f, 0.16f)]
+        public void NearCapHoldsTheScreenWidthAndDimsByTheSameRatio(float half, float dist, float pxPerDist, float maxPx, float want, float wantDim)
+        {
+            float got = PyreSmokeMath.NearCap(half, dist, pxPerDist, maxPx, out float dim);
+            Assert.That(got, Is.EqualTo(want).Within(1e-5f));
+            Assert.That(dim, Is.EqualTo(wantDim).Within(1e-5f));
+        }
+
+        [Test]
+        public void NearCapAndFadeGuardTheirEdges()
+        {
+            Assert.That(float.IsNaN(PyreSmokeMath.NearCap(float.NaN, 1f, 0.001f, 80f, out float d0)) && d0 == 1f, "NaN passes through");
+            Assert.That(PyreSmokeMath.NearCap(5f, 0f, 0.001f, 80f, out float d1), Is.EqualTo(5f), "no cap at zero reach");
+            Assert.That(d1, Is.EqualTo(1f));
+            Assert.That(PyreSmokeMath.NearFade(0.4f, 0.5f), Is.EqualTo(0f), "before the near plane");
+            Assert.That(PyreSmokeMath.NearFade(0.5f, 0.5f), Is.EqualTo(0f), "at the near plane");
+            Assert.That(PyreSmokeMath.NearFade(0.75f, 0.5f), Is.EqualTo(0.5f).Within(1e-5f), "half way, smooth");
+            Assert.That(PyreSmokeMath.NearFade(1f, 0.5f), Is.EqualTo(1f), "all from twice the near distance");
+            Assert.That(PyreSmokeMath.NearFade(50f, 0.5f), Is.EqualTo(1f));
+            Assert.That(PyreSmokeMath.NearFade(float.NaN, 0.5f), Is.EqualTo(0f));
+            Assert.That(PyreSmokeMath.NearFade(3f, 0f), Is.EqualTo(1f), "no near plane: all");
+        }
+}
 }

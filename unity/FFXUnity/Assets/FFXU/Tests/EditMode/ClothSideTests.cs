@@ -552,6 +552,55 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [Test]
+        public void ASwingingArmNeverPassesThroughASprayLink()
+        {
+            // Owner report bvyt09 (build 216): "the wings on the back of yuna's wedding dress clip through her arms when
+            // she runs". The arm pushed only each feather's tip out of the forearm; a forearm swinging between a feather's
+            // root and tip went straight through the feather. Rule: no point of a spray link comes inside the forearm.
+            float Run(bool linkClear)
+            {
+                bool was = ClothChainDriver.ArmLinkClear;
+                ClothChainDriver.ArmLinkClear = linkClear;
+                var (b, map) = WeddingBothSprays();
+                try
+                {
+                    var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                    var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                    Transform ua = b.ByName[CanonicalRig.LeftUpperArm], la = b.ByName[CanonicalRig.LeftLowerArm],
+                        hand = b.ByName[CanonicalRig.LeftHand];
+                    Transform[] links = { b.ByName["sprayL"], b.ByName["sprayL1"] };
+                    float foreR = 0.2f * Vector3.Distance(la.position, hand.position);
+                    const float dt = 1f / 60f;
+                    cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                    float worst = float.MaxValue;
+                    // A run's arm swing: forward and back across the spray, a little in towards the hips.
+                    for (int f = 1; f <= 240; f++)
+                    {
+                        float ph = 2f * Mathf.PI * f * dt / 0.6f;
+                        ua.localRotation = Quaternion.Euler(50f * Mathf.Sin(ph), 0f, 10f);
+                        cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                        if (f < 30) continue;
+                        for (int k = 0; k <= 16; k++)
+                        {
+                            Vector3 q = Vector3.Lerp(links[0].position, links[1].position, k / 16f);
+                            worst = Mathf.Min(worst, Vector3.Distance(q, Closest(q, la.position, hand.position)) / foreR);
+                        }
+                    }
+                    return worst;
+                }
+                finally
+                {
+                    ClothChainDriver.ArmLinkClear = was;
+                    Object.DestroyImmediate(b.Root);
+                }
+            }
+            float tipOnly = Run(false), whole = Run(true);
+            TestContext.WriteLine($"b577 spray vs forearm: closest {tipOnly:F2} radii tip only, {whole:F2} whole link");
+            Assert.Less(tipOnly, 0.85f, "the rig reproduces the report: with the tip-only rule the forearm crosses the link");
+            Assert.GreaterOrEqual(whole, 0.85f, $"a spray link stays outside the forearm ({whole:F2} radii)");
+        }
+
         /// <summary>
         /// A wedding-dress back panel: a long chain from the hips hanging behind the legs (c121 Cloth.3/Cloth.5 shape:
         /// 1.3-unit links that fan out and back).
@@ -834,6 +883,74 @@ namespace FFXU.Tests.EditMode
             Assert.Less(avg, spot + 6f, $"x{speed}: the panel swings out while she runs along a wall ({avg:F1} vs {spot:F1} deg)");
         }
 
+        /// <summary>Lane B577: the sharpest fold between two neighbouring links of the panel (degrees).</summary>
+        private static float PanelFold(Body b, int[] panel)
+        {
+            float worst = 0f;
+            for (int j = 1; j + 1 < panel.Length; j++)
+                worst = Mathf.Max(worst, Vector3.Angle(b.Bones[panel[j]].position - b.Bones[panel[j - 1]].position,
+                    b.Bones[panel[j + 1]].position - b.Bones[panel[j]].position));
+            return worst;
+        }
+
+        /// <summary>Lane B577: the panel running (both legs striding, root along -z at 30 units/s): the 95th
+        /// percentile over frames of its sharpest fold, and its mean swing from hanging.</summary>
+        internal static (float FoldP95, float Swing) RunPanelFold(float speed, float maxBendDeg)
+        {
+            float was = ClothChainDriver.DrapeMaxBendDeg;
+            ClothChainDriver.DrapeMaxBendDeg = maxBendDeg;
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform lul = b.ByName[CanonicalRig.LeftUpperLeg], lll = b.ByName[CanonicalRig.LeftLowerLeg];
+                Transform rul = b.ByName[CanonicalRig.RightUpperLeg], rll = b.ByName[CanonicalRig.RightLowerLeg];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                var folds = new List<float>();
+                float swing = 0f;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    float ph = 2f * Mathf.PI * t / 0.7f;
+                    lul.localRotation = Quaternion.Euler(32f * Mathf.Sin(ph), 0f, 0f);
+                    lll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                    rul.localRotation = Quaternion.Euler(-32f * Mathf.Sin(ph), 0f, 0f);
+                    rll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph + 1.54f)), 0f, 0f);
+                    b.Root.transform.position = new Vector3(0f, 0f, -30f * t);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < 0.5f) continue;
+                    folds.Add(PanelFold(b, panel));
+                    swing += PanelSwing(b, panel).Mean;
+                }
+                folds.Sort();
+                return (folds[Mathf.Clamp(Mathf.RoundToInt(0.95f * (folds.Count - 1)), 0, folds.Count - 1)],
+                    swing / Mathf.Max(1, folds.Count));
+            }
+            finally
+            {
+                ClothChainDriver.DrapeMaxBendDeg = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressPanelBendsAsOneSheetWhileSheRuns(float speed)
+        {
+            // Owner report 1952_bvyt09_2 (build 216): "her dress looks a little bit too flexible near the back when she
+            // runs". Each draped link sprang toward hanging on its own, so a leg kicking one link folded the panel at that
+            // joint (fold p95 91 deg at x1, 88 at x4). Rule: a running panel's sharpest fold between neighbouring links is
+            // at least a quarter smaller than with the links on their own (lane: 61 and 45 deg), and it still hangs (its
+            // swing from hanging is no larger, give or take a few degrees).
+            var before = RunPanelFold(speed, 0f);
+            var after = RunPanelFold(speed, 45f);
+            Assert.That(ClothChainDriver.DrapeMaxBendDeg, Is.EqualTo(45f), "the game runs with the bend limit tested here");
+            TestContext.WriteLine($"b577 panel x{speed}: fold p95 {before.FoldP95:F1} -> {after.FoldP95:F1} deg, "
+                + $"swing {before.Swing:F1} -> {after.Swing:F1} deg");
+            Assert.Less(after.FoldP95, before.FoldP95 * 0.75f, $"x{speed}: the panel still folds at a joint");
+            Assert.LessOrEqual(after.Swing, before.Swing + 4f, $"x{speed}: the stiffer panel swings out further");
+        }
+
         /// <summary>
         /// Lane B514: the dress panel standing then running (root along -z at 30 units/s) over a flat walk floor at
         /// <paramref name="floorY"/> when <paramref name="withFloor"/>. Returns the lowest joint seen after the first
@@ -901,6 +1018,103 @@ namespace FFXU.Tests.EditMode
             TestContext.WriteLine($"x{speed}: lowest joint {lowest:F3} over a floor at {floorY} (without it {bare:F3}), {contacts} contacts");
             Assert.GreaterOrEqual(lowest, floorY - .02f, $"x{speed}: the hem went through the walk floor");
             Assert.Greater(contacts, 0, $"x{speed}: the hem never touched the floor (it stopped short)");
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void AHemRestsOnTheFloorUnderItNotThePlaneUnderTheFeet(float speed)
+        {
+            // Owner report maca01 (B577): the train's outer edge, several units behind Yuna, was held only to the plane
+            // of the floor under her feet; the walk mesh there was higher, so the edge sank under it and the under-floor
+            // pass cut it away one frame and not the next. Rule: each draped joint rests on the walk floor under that
+            // joint. Here the floor is at 0 under the feet and steps up to 1.4 from z 1.0 back, under the whole hem.
+            const float stepY = 1.4f, stepZ = 1.0f;
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var tris = new[]
+            {
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, stepZ),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, stepZ), new Vector3(-400f, 0f, stepZ),
+                new Vector3(-400f, stepY, stepZ), new Vector3(400f, stepY, stepZ), new Vector3(400f, stepY, 400f),
+                new Vector3(-400f, stepY, stepZ), new Vector3(400f, stepY, 400f), new Vector3(-400f, stepY, 400f),
+            };
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float lowest = float.PositiveInfinity;
+                int over = 0;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < 1f) continue;
+                    foreach (int j in panel)
+                    {
+                        Vector3 p = b.Bones[j].position;
+                        if (p.z <= stepZ + .05f) continue;
+                        over++;
+                        lowest = Mathf.Min(lowest, p.y);
+                    }
+                }
+                TestContext.WriteLine($"x{speed}: lowest joint over the step {lowest:F3} (step at {stepY}), {over} samples");
+                Assert.Greater(over, 0, "no panel joint over the raised floor: the test means nothing");
+                Assert.Less(b.Bones[panel[panel.Length - 1]].position.y, stepY + 1f, "the hem must reach down near the step");
+                Assert.GreaterOrEqual(lowest, stepY - .02f, $"x{speed}: the hem sank through the raised floor behind her");
+            }
+            finally
+            {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void AHemOverAGapInTheWalkMeshKeepsTheRootFloor(float speed)
+        {
+            // Lead condition (B577 per-link floor): a link with no walk triangle under it (the mesh's edge, a gap) rests on
+            // the plane under the root, as before, and never falls away. The floor here is at 0 only for z < 1.0; the
+            // hem behind her hangs over nothing.
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var tris = new[]
+            {
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 1f),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 1f), new Vector3(-400f, 0f, 1f),
+            };
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float lowest = float.PositiveInfinity;
+                int over = 0;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    foreach (int j in panel)
+                    {
+                        Vector3 p = b.Bones[j].position;
+                        Assert.IsTrue(float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z), "a joint went non-finite");
+                        if (t < 1f || p.z <= 1.05f) continue;
+                        over++;
+                        lowest = Mathf.Min(lowest, p.y);
+                    }
+                }
+                TestContext.WriteLine($"x{speed}: lowest joint over the gap {lowest:F3}, {over} samples");
+                Assert.Greater(over, 0, "no panel joint over the gap: the test means nothing");
+                Assert.GreaterOrEqual(lowest, -.02f, $"x{speed}: a joint over the gap fell through the root's floor");
+            }
+            finally
+            {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
         }
 
         [Test]
@@ -1111,5 +1325,121 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        /// <summary>What a fall onto the back does to the chest scarf (B577): the worst joint inside the torso, the
+        /// fastest a joint moved once the body lay still, and the worst joint below the ground.</summary>
+        private static (float inside, float stillSpeed, float below, bool finite) FallOnTheBack(bool aware)
+        {
+            bool was = ClothChainDriver.RagdollAware;
+            ClothChainDriver.RagdollAware = aware;
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var b = ScarfBody(out var scarf);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.0", scarf) })!;
+                cloth.Ragdolled = true;
+                Transform hips = b.ByName[CanonicalRig.Hips], chest = b.ByName[CanonicalRig.Chest];
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float inside = 0f, stillSpeed = 0f, below = 0f;
+                bool finite = true;
+                var jointStill = new float[scarf.Length];
+                var last = new Vector3[scarf.Length];
+                for (int f = 1; f <= 300; f++)
+                {
+                    float t = f * dt;
+                    // stands 0.4 s, falls onto its back in 0.35 s (the root stays on the ground, as a ragdoll's does),
+                    // then lies still
+                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 0.75f, t));
+                    hips.localRotation = Quaternion.Euler(90f * fall, 0f, 0f);
+                    hips.localPosition = new Vector3(0f, Mathf.Lerp(9f, 1.4f, fall), 0f);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    float torsoR = Vector3.Distance(hips.position, chest.position) * 0.32f;
+                    for (int j = 1; j < scarf.Length; j++)
+                    {
+                        Vector3 p = b.Bones[scarf[j]].position;
+                        if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) finite = false;
+                        inside = Mathf.Max(inside, 0.98f * torsoR - Vector3.Distance(p, Closest(p, hips.position, chest.position)));
+                        below = Mathf.Max(below, -p.y);
+                        if (t > 1.6f) jointStill[j] = Mathf.Max(jointStill[j], (p - last[j]).magnitude / dt);
+                        if (t > 1.6f) stillSpeed = Mathf.Max(stillSpeed, jointStill[j]);
+                        last[j] = p;
+                    }
+                }
+                var sb = new System.Text.StringBuilder(aware ? "aware" : "unaware");
+                for (int j = 1; j < scarf.Length; j++)
+                    sb.Append($" j{j} {jointStill[j]:F2}/s at {b.Bones[scarf[j]].position}");
+                sb.Append($" floor contacts {cloth.LastFloorContacts}");
+                TestContext.WriteLine(sb.ToString());
+                return (inside, stillSpeed, below, finite);
+            }
+            finally
+            {
+                ClothChainDriver.RagdollAware = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [Test]
+        public void ARagdollsScarfLiesOnItsBodyAndSettles()
+        {
+            // Owner report nagi00_a (B577): Rikku KO'd, her scarf "explodes": it flicks about on the lying body and never
+            // settles. The drape aimed straight down, into a body lying on its back, so the spring and the body's capsules
+            // fought every frame, and nothing was under it (a battle publishes no walk floor). Rule: a ragdoll's cloth
+            // hangs relative to its body, rests on the ground the body lies on, and settles once the body is still.
+            var before = FallOnTheBack(aware: false);
+            var after = FallOnTheBack(aware: true);
+            TestContext.WriteLine($"before: inside {before.inside:F2}, still speed {before.stillSpeed:F2}/s, below {before.below:F2}");
+            TestContext.WriteLine($"after: inside {after.inside:F2}, still speed {after.stillSpeed:F2}/s, below {after.below:F2}");
+            Assert.That(after.finite, Is.True, "no joint is NaN or infinite");
+            Assert.That(after.inside, Is.LessThanOrEqualTo(0.1f), "no scarf joint inside the torso");
+            Assert.That(after.below, Is.LessThanOrEqualTo(0.05f), "no scarf joint under the ground the body lies on");
+            // a second after the body stops, the scarf is still (a few hundredths of a unit a second: under 1 mm/s)
+            Assert.That(after.stillSpeed, Is.LessThanOrEqualTo(0.5f), "the scarf settles on the still body");
+        }
+
+        [Test]
+        public void ARagdollsClothIsSpeedCapped()
+        {
+            // B577: a tumbling ragdoll's joints snap round; its cloth follows damped and never faster than the cap
+            // against the joint it hangs from (a flick across the screen in one frame read as an explosion).
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var b = ScarfBody(out var scarf);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.0", scarf) })!;
+                cloth.Ragdolled = true;
+                Transform hips = b.ByName[CanonicalRig.Hips];
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float worst = 0f;
+                var lastRel = new Vector3[scarf.Length];
+                for (int f = 1; f <= 180; f++)
+                {
+                    // the body is thrown: it tumbles at up to 12 degrees a frame (720/s), and every half second it
+                    // stops dead and turns back, as a ragdoll hitting the ground does
+                    float tt = f * dt, swing = Mathf.PingPong(tt * 2f, 1f);
+                    hips.localRotation = Quaternion.Euler(-150f * swing, 0f, 100f * Mathf.PingPong(tt * 1.5f, 1f));
+                    hips.localPosition = new Vector3(0f, 9f, 0f);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    for (int j = 1; j < scarf.Length; j++)
+                    {
+                        Vector3 rel = b.Bones[scarf[j]].position - b.Bones[scarf[j - 1]].position;
+                        if (f > 1)
+                        {
+                            // the link's tip against its origin: the cap holds every substep, so a frame moves it at most
+                            // the cap times the frame (plus what the cone and the body take off at once)
+                            float speed = (rel - lastRel[j]).magnitude / dt;
+                            worst = Mathf.Max(worst, speed);
+                        }
+                        lastRel[j] = rel;
+                    }
+                }
+                TestContext.WriteLine($"fastest link against its origin: {worst:F1}/s (cap {ClothChainDriver.RagdollMaxLinkSpeed})");
+                // ×1.25 leaves room for what the cone and the body take off; the old rule (no cap) gives 55/s here,
+                // the capped rule 36/s, so ×2.5 (100/s) passed without the cap
+                Assert.That(worst, Is.LessThanOrEqualTo(ClothChainDriver.RagdollMaxLinkSpeed * 1.25f));
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
     }
 }
