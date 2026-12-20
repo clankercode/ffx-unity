@@ -416,6 +416,11 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Copies stand at least this far apart (metres), and this far from the game's own plants.</summary>
         internal const float CopySpacing = 2.2f, GameSpacing = 1.3f;
         internal const int MaxPlantTriangles = 9000, MaxOverlayVertices = 600000;
+        /// <summary>A donor is at least this tall for its width (an upright plant, not a lying shard).</summary>
+        internal const float MinUpright = .6f;
+        /// <summary>Under every point of the copy's lower part (this share of its height) the ground is at most
+        /// <see cref="MaxGap"/> metres below the copy's base: no blade of it sticks out over a drop.</summary>
+        internal const float LowShare = .4f, MaxGap = .35f;
 
         internal static float Smooth(float a, float b, float x) { float t = Mathf.Clamp01((x - a) / (b - a)); return t * t * (3f - 2f * t); }
 
@@ -425,6 +430,8 @@ namespace FFXU.Runtime.Looks.Flora
             if (c.Tree) return false;
             float h = c.HeightMetres, w = c.WidthMetres;
             if (h < .35f || h > 5f || w > 4.5f || c.Triangles < 4 || c.Triangles > 900) return false;
+            // upright: a flat shard lying on a root is litter, and copied onto a slope one end hangs in the air
+            if (h < MinUpright * w) return false;
             if (surfaces == null) return true;
             var b = c.Base;
             // grounded: a surface just under (or just over) its base
@@ -461,6 +468,19 @@ namespace FFXU.Runtime.Looks.Flora
             // open above: nothing within 2.5 m over the base (not under a root's arch or a branch)
             if (surfaces.CoverAbove(anchor.x, anchor.z, anchor.y + .25f * UnitsPerMetre, out float over) && over < anchor.y + 2.5f * UnitsPerMetre)
                 return "covered";
+            // every point of the copy's lower part has ground just under it: a leaning blade never juts out over a drop
+            if (points.Count > 0)
+            {
+                float top = float.NegativeInfinity;
+                for (int i = 0; i < points.Count; i++) top = Mathf.Max(top, points[i].y);
+                float low = anchor.y + (top - anchor.y) * LowShare, gap = MaxGap * UnitsPerMetre;
+                for (int i = 0; i < points.Count; i++)
+                {
+                    var p = points[i];
+                    if (p.y > low) continue;
+                    if (!surfaces.HeightAt(p.x, p.z, p.y + .5f * UnitsPerMetre, out float g, out _) || g < anchor.y - gap) return "juts";
+                }
+            }
             if (field != null)
             {
                 float clear = ClearMetres * UnitsPerMetre;
@@ -642,7 +662,7 @@ namespace FFXU.Runtime.Looks.Flora
                 placedLights.Add(new CrystalLight
                 {
                     Position = p + Vector3.up * Mathf.Clamp(hm * .35f, .3f, 1.4f) * UnitsPerMetre,
-                    Radius = Mathf.Clamp(1.8f + .8f * hm, 2f, 5f) * UnitsPerMetre,
+                    Radius = Mathf.Clamp(2.6f + 1f * hm, 3f, 6.5f) * UnitsPerMetre,
                     Colour = donor.Glow,
                     Ours = true,
                     Weight = LightWeight(hm, field, p),
@@ -718,7 +738,7 @@ namespace FFXU.Runtime.Looks.Flora
                 all.Add(new CrystalLight
                 {
                     Position = b + Vector3.up * Mathf.Clamp(hm * .35f, .3f, 1.4f) * UnitsPerMetre,
-                    Radius = Mathf.Clamp(1.8f + .8f * Mathf.Min(hm, 4f), 2f, 5f) * UnitsPerMetre,
+                    Radius = Mathf.Clamp(2.6f + 1f * Mathf.Min(hm, 4f), 3f, 6.5f) * UnitsPerMetre,
                     Colour = c.Glow,
                     Weight = LightWeight(hm, field, b),
                 });
@@ -907,7 +927,7 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>The share of its light the room keeps away from the pools (the room gets richer, not brighter).</summary>
         internal const float Dim = .9f;
         /// <summary>A pool's light at its crystal (before the strength), and the bark grain's glow.</summary>
-        internal const float PoolGain = .55f, WoodGain = .32f;
+        internal const float PoolGain = 1.1f, WoodGain = .75f;
 
         private sealed class Draw
         {

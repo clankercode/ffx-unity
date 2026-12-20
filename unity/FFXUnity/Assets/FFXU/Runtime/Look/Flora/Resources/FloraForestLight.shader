@@ -109,15 +109,16 @@ Shader "Hidden/FFXU/Look/FloraForestLight"
         {
             float lum = dot(t.rgb, float3(.299, .587, .114));
             float blur = dot(SAMPLE_TEXTURE2D_BIAS(_Tex, sampler_Tex, i.uv, 3.0).rgb, float3(.299, .587, .114));
-            float grain = saturate((lum - blur) * 5.0 - .04);
-            float patches = smoothstep(.52, .78, ForestNoise(i.world / 28.0) * .7 + ForestNoise(i.world / 9.0) * .3);
-            float along = 1 - smoothstep(2.5, 9.0, i.height);
+            float grain = saturate((lum - blur) * 7.0 - .03);
+            // a few broad patches (about 4 m across, broken up at 1 m), not an even scatter of glints
+            float patches = smoothstep(.55, .75, ForestNoise(i.world / 40.0) * .75 + ForestNoise(i.world / 11.0) * .25);
+            float along = 1 - smoothstep(1.5, 6.5, i.height);
             float below = smoothstep(-8.0, -3.0, i.height);
             float breathe = .8 + .2 * sin(_ffx_time * .45 + ForestNoise(i.world / 40.0) * 6.2832);
             wood = grain * patches * along * below * breathe;
         }
 
-        float3 add = (albedo * .85 + .05) * pool * _ForestParams.x + _ForestWoodColour.rgb * wood * _ForestParams.y;
+        float3 add = (albedo * .8 + .1) * pool * _ForestParams.x + _ForestWoodColour.rgb * wood * _ForestParams.y;
         if (dot(add, add) < 1e-8) clip(-1);
 
         float3 c0 = albedo * i.colour.rgb * (1 + _Emissiveness.rgb);
