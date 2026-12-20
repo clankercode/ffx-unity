@@ -447,8 +447,8 @@ namespace FFXU.Runtime.UI
                 return;
             }
 
-            var kb = Keyboard.current;
-            var pad = Gamepad.current;
+            var kb = FfxuKeys.ScreenKeyboard();
+            var pad = FfxuKeys.ScreenPad();
             var mouse = Mouse.current;
             ButtonGlyphs.Observe(kb, pad, Time.frameCount);
 
