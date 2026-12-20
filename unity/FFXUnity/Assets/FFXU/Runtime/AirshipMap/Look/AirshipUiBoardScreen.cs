@@ -127,6 +127,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             AirshipMapChoice.Changed -= OnChoiceChanged;
             if (Instance == this) Instance = null;
             if (AirshipMapScreens.Factory == Answer) AirshipMapScreens.Factory = _previous;
+            AirshipMapSelection.Clear();
             if (_screen != null) Destroy(_screen.gameObject);
             if (_leaving != null) Destroy(_leaving.gameObject);
         }
@@ -152,6 +153,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _screen.SnapToCursor();
             _screen.Show(true);
             _open = true;
+            PublishSelection();
             return true;
         }
 
@@ -213,6 +215,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             _open = false;
             _locked = false;
+            AirshipMapSelection.Clear();
             if (_screen == null) return;
             _screen.Locked = false;
             _screen.Show(false);
@@ -227,6 +230,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             WatchFlight();
             if (!_open || _screen == null) return;
+            PublishSelection();
             // While the board drives the game's cursor to the pick, the screen holds still on it; when the board takes
             // the list back without a question (the pick was refused, or the cursor stalled), the pick is let go.
             bool driving = AirshipMapBoardHost.Instance is { } host && host.Flow.Phase == BoardPhase.Driving;
@@ -234,6 +238,16 @@ namespace FFXU.Runtime.AirshipMapLooks
             _locked = driving;
             _screen.Locked = driving;
             if (!driving && _screen.Cursor.Chosen >= 0) _screen.Cursor.Back();
+        }
+
+        /// <summary>Lane B572: mods read the row under OUR cursor (ffxu.progress.navmap()), not the game's hidden list
+        /// cursor the board holds still; a handful of int writes a frame.</summary>
+        private void PublishSelection()
+        {
+            if (_screen == null) { AirshipMapSelection.Clear(); return; }
+            int row = _screen.Cursor.Index;
+            var rows = _screen.Rows;
+            AirshipMapSelection.Publish(row, rows.Length, row >= 0 && row < rows.Length ? rows[row].DestId : 0);
         }
 
         /// <summary>The board's phase and the room, each frame: a flight lands in the recent destinations.</summary>

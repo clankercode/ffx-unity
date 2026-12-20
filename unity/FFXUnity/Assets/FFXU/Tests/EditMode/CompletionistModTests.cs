@@ -702,7 +702,8 @@ namespace FFXU.Tests
             Assert.That(win.Anchor, Is.EqualTo(ModAnchor.BottomRight), "the bottom-right edge");
             // A plain translate: on a bottom-right anchor, positive x/y push the window AWAY from the screen
             // (x = 12, y = 120 drew it wholly off-screen on the round-2 player), so the inset is negative:
-            Assert.That((win.X, win.Y, win.Width), Is.EqualTo((-12f, -120f, 280f)), "the pinned placement");
+            // lane B572: raised to y = -200 (from -120), clear of FFXU's airship Destination panel (both looks)
+            Assert.That((win.X, win.Y, win.Width), Is.EqualTo((-12f, -200f, 280f)), "the pinned placement");
             Assert.That(win.Full, Is.False, "inside the safe area, as the helpers are");
             Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
 
