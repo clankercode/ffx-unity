@@ -33,6 +33,13 @@ namespace FFXU.Tests.EditMode
             StringAssert.Contains("ZWrite Off", body, "never the scene's depth");
             StringAssert.DoesNotContain("\"LightMode\"=\"DepthOnly\"", text, "B149/B352: the floor writes no scene depth");
             StringAssert.DoesNotContain("\"LightMode\"=\"UniversalForward\"", text);
+            // Lane B577: only the walk mesh and its inner collar hide (not the fade ring: maca01's train flickered at its
+            // edge). The cut matches RoomGeometry.FloorInnerAlpha, just under it so the collar's own edge counts.
+            var m = System.Text.RegularExpressions.Regex.Match(body, @"clip\(i\.edgeAlpha - ([0-9.]+)\)");
+            Assert.IsTrue(m.Success, "the depth pass cuts by the floor's edge alpha");
+            float cut = float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.That(cut, Is.LessThan(FFXU.Runtime.Rooms3D.RoomGeometry.FloorInnerAlpha), "the inner collar hides");
+            Assert.That(cut, Is.GreaterThan(FFXU.Runtime.Rooms3D.RoomGeometry.FloorInnerAlpha - 0.02f), "the fade ring does not");
         }
 
         [Test]
