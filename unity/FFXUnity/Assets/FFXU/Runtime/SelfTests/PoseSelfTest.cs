@@ -59,7 +59,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
+        private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Right = 0xcd;
         private int _phase, _shots, _reports;
         private double _started, _entered, _readySince = -1, _nextTap, _nextReport;
         private uint _noControlUpdate;
@@ -74,6 +74,15 @@ namespace FFXU.Runtime
         private readonly List<GarmentAudit.Surface> _surfaces = new();
         private readonly StringBuilder _gline = new();
         private uint _aeonSince;
+        // lane B576: --pose-summon-aeon=N (row N of the aeon list), --pose-summon-exit=dismiss|fight|win (how the aeon
+        // leaves, then Yuna must come home); the aeons' places are checked on every --pose-summon
+        private int _summonAeon, _aeonDowns, _exitPresses;
+        private bool _summonOpened, _winAsked;
+        private string? _exit;
+        private Vector3? _partyStart, _yunaStart;
+        private float _yunaFar;
+        private string _exitSeen = "", _exitLogged = "";
+        private double _backSince = -1;
         private float _wait;
         private readonly Queue<int> _then = new();
         private string _thenFrom = "";
@@ -174,6 +183,9 @@ namespace FFXU.Runtime
             _party = GameSettings.Arg("party");
             _summon = GameSettings.Flag("pose-summon");
             _summonLoad = GameSettings.Int("pose-summon-load", 0);
+            _summonAeon = Math.Max(0, GameSettings.Int("pose-summon-aeon", 0));
+            _exit = GameSettings.Arg("pose-summon-exit") is { Length: > 0 } ex ? ex.ToLowerInvariant() : null;
+            if (_exit is not (null or "dismiss" or "fight" or "win")) _exit = "bad";
             _summonLoadTitle = GameSettings.Flag("pose-summon-load-title");
             _wait = GameSettings.Int("pose-wait", 0);
             _watch = GameSettings.Int("pose-watch", 0);
@@ -410,9 +422,15 @@ namespace FFXU.Runtime
                         // another fighter's turn (no Summon): its first command; a list under Summon: its first row
                         int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, "Summon")) : 0;
                         press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
+                        // lane B576: --pose-summon-aeon=N counts N presses down the aeon list from its first row (the
+                        // cursor field stops while a long list scrolls)
+                        if (m.BattleDepth > 0 && _summonOpened && _summonAeon > 0) press = _aeonDowns < _summonAeon ? Down : Confirm;
                         Debug.Log($"ffx pose: window of character {m.BattleCharacter}, level {m.BattleDepth}, cursor {m.BattleCursor}, row wanted {row}: {Rows(m)}");
                     }
                     if (press == 0) break;
+                    // lane B576: where the party and Yuna stood before the summon, for the place and return checks
+                    _partyStart ??= SummonPlaces.PartyCentre(s);
+                    if (_yunaStart == null && BattleHudView.ActorOf(s, SummonPlaces.Yuna) is { } y0) _yunaStart = y0.Position;
                     // a row is confirmed only once the cursor has been seen on it twice
                     string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
                     bool settled = seen == _menuSeen;
@@ -421,6 +439,12 @@ namespace FFXU.Runtime
                     if (press == Confirm && !settled) break;
                     host.TapUpdates(press, 1);
                     _tapAt = s.Update;
+                    if (press == Down && m.BattleDepth > 0 && _summonOpened) _aeonDowns++;
+                    if (press == Confirm && m.BattleDepth == 0)
+                    {
+                        _summonOpened = !m.BattleTarget.Open && Row(m, "Summon") is >= 0 and var r && m.BattleCursor == r;
+                        _aeonDowns = 0;
+                    }
                     break;
                 case 2 when FindAeon(s) != null: Next(now); break;
                 // lane B160: the spike census, fighting (Attack on the first target) so the monsters move and die
@@ -454,6 +478,9 @@ namespace FFXU.Runtime
                         else Finish(verdict == "PASS", what);
                     }
                     break;
+                // lane B576: the aeon leaves (--pose-summon-exit), then Yuna must come back to where she started
+                case 4: SummonExit(host, s, now); break;
+                case 5: SummonReturn(host, s, now); break;
                 // lane B191: back in the field after a battle was left: the next battle on the list
                 case 11 when FieldReady(world, s, now):
                     NextBattle(now);
@@ -503,7 +530,17 @@ namespace FFXU.Runtime
                     if (!drawn) _aeonSince = 0;
                     else if (_aeonSince == 0) _aeonSince = s.Update;
                     if (drawn && s.Update - _aeonSince > 240)
-                        Finish(true, $"summon in {s.World.Level}: {aeon!.Model} drawn from update {_aeonSince}; {_reports} report(s)");
+                    {
+                        // lane B576: every aeon on the stage stands by the party, not at the stage's origin
+                        string places = SummonPlaces.AeonPlaces(s, _partyStart, out bool near);
+                        Debug.Log($"ffx pose: summon places: {places}");
+                        if (!near) { Report(host, s, "aeon-away"); Finish(false, $"summon in {s.World.Level}: an aeon stands away from the party: {places}"); break; }
+                        if (_exit == null) { Finish(true, $"summon in {s.World.Level}: {aeon!.Model} drawn from update {_aeonSince}; {places}; {_reports} report(s)"); break; }
+                        if (_exit == "bad") { Finish(false, "use --pose-summon-exit=dismiss|fight|win"); break; }
+                        Debug.Log($"ffx pose: summon exit {_exit}: aeons by the party ({places}); Yuna started at {_yunaStart}");
+                        Next(now); _fightSince = now;
+                        break;
+                    }
                     else if (now - _entered > 90) Finish(false, $"the aeon {(aeon == null ? "left" : aeon.Model + " was not drawn for 240 updates")}");
                     break;
             }
@@ -1399,6 +1436,104 @@ namespace FFXU.Runtime
             _tapAt = s.Update;
         }
         private string _fightLogged = "";
+
+        /// <summary>Lane B576: the aeon leaves by <c>--pose-summon-exit</c>: Dismiss, a fight to its end, or a forced win.</summary>
+        private void SummonExit(GameHost host, Snapshot s, double now)
+        {
+            TrackYuna(s);
+            var m = s.Menus;
+            var aeon = FindAeon(s);
+            bool gone = aeon == null || !GameStateView.Drawn(aeon) && (_exit != "dismiss" || _exitPresses > 0);
+            if (!s.World.Battle || m.BattleEnd.Open)
+            {
+                // the battle's end (a won fight, a forced win): Yuna never ran off on the way
+                Debug.Log($"ffx pose: summon exit {_exit}: the battle ended at update {s.Update}; Yuna at most {_yunaFar:F0} from her start");
+                Finish(_yunaFar <= SummonPlaces.Reach, $"summon exit {_exit} in {_battle}: the battle ended; Yuna at most {_yunaFar:F0} from her start (limit {SummonPlaces.Reach})");
+                return;
+            }
+            if (gone && _exit != "win")
+            {
+                Debug.Log($"ffx pose: summon exit {_exit}: the aeon left at update {s.Update} after {_exitPresses} press(es)");
+                Report(host, s, "aeon-left");
+                Next(now); _backSince = -1;
+                return;
+            }
+            if (now - _entered > 120) { Report(host, s, "exit-stuck"); Finish(false, $"summon exit {_exit}: the aeon did not leave in 120 s ({_exitPresses} press(es), window {m.BattleWindow}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor})"); return; }
+            switch (_exit)
+            {
+                case "win":
+                    if (!_winAsked) { _winAsked = true; Debug.Log($"ffx pose: summon exit win: battle win {(host.Game!.RequestBattleWin() ? "asked" : "refused")}"); }
+                    break;
+                case "fight":
+                    if (s.Messages.Count > 0) { if (now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 1)) _nextTap = now + 0.45; break; }
+                    if (now >= _nextTap) FightOn(host, s, now);
+                    break;
+                default:
+                    DismissStep(host, s, now);
+                    break;
+            }
+        }
+
+        /// <summary>The aeon's Dismiss through its menu (as the aeon KO check does): Dismiss, Confirm on itself, one settle at a time.</summary>
+        private void DismissStep(GameHost host, Snapshot s, double now)
+        {
+            var m = s.Menus;
+            string state = $"{m.BattleWindow:x}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
+            if (state != _exitLogged) { _exitLogged = state; Debug.Log($"ffx pose: summon exit dismiss: window after {_exitPresses} press(es): {state}: {Rows(m)}"); }
+            if (_exitPresses >= 16 || now < _nextTap || unchecked(s.Update - _tapAt) < 12) return;
+            if (m.BattleWindow == 0 || BattleData.Shared.View.ActingActor != BattleView.NoActor
+                || BattleHudView.ActorOf(s, m.BattleCharacter) is not { Kind: 3 }) return;
+            bool settled = state == _exitSeen;
+            _exitSeen = state;
+            _nextTap = now + 0.5;
+            if (!settled) return;
+            int dismiss = Row(m, "Dismiss");
+            int press;
+            if (m.BattleTarget.Open) press = Confirm;
+            else if (dismiss >= 0) press = m.BattleCursor < dismiss ? Down : m.BattleCursor > dismiss ? Up : Confirm;
+            else if (m.BattleDepth == 0) press = m.BattleCursor != 0 ? Up : Right;
+            else press = Cancel;
+            host.TapUpdates(press, 2);
+            _tapAt = s.Update;
+            _exitPresses++;
+            _exitSeen = "";
+        }
+
+        /// <summary>Lane B576: after the aeon left, Yuna is back at her own spot once the party's window opens again.</summary>
+        private void SummonReturn(GameHost host, Snapshot s, double now)
+        {
+            TrackYuna(s);
+            var m = s.Menus;
+            var yuna = BattleHudView.ActorOf(s, SummonPlaces.Yuna);
+            if (!s.World.Battle || m.BattleEnd.Open)
+            {
+                Finish(_yunaFar <= SummonPlaces.Reach, $"summon exit {_exit} in {_battle}: the battle ended after the aeon left; Yuna at most {_yunaFar:F0} from her start (limit {SummonPlaces.Reach})");
+                return;
+            }
+            bool settled = yuna != null && GameStateView.Drawn(yuna) && m.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor;
+            if (!settled) _backSince = -1;
+            else if (_backSince < 0) _backSince = now;
+            if (settled && now - _backSince > 1.5)
+            {
+                float home = _yunaStart is { } at ? SummonPlaces.Flat(yuna!.Position, at) : float.MaxValue;
+                Report(host, s, "party-back");
+                bool ok = home <= SummonPlaces.Home && _yunaFar <= SummonPlaces.Reach;
+                Finish(ok, $"summon exit {_exit} in {_battle}: Yuna back {home:F0} from her start (limit {SummonPlaces.Home}), at most {_yunaFar:F0} away (limit {SummonPlaces.Reach}); {_reports} report(s)");
+                return;
+            }
+            if (now - _entered > 60)
+            {
+                Report(host, s, "yuna-away");
+                float d = yuna != null && _yunaStart is { } at ? SummonPlaces.Flat(yuna.Position, at) : -1;
+                Finish(false, $"summon exit {_exit} in {_battle}: the party's window did not come back with Yuna home in 60 s (Yuna {d:F0} from her start, at most {_yunaFar:F0})");
+            }
+        }
+
+        private void TrackYuna(Snapshot s)
+        {
+            if (_yunaStart is not { } at || BattleHudView.ActorOf(s, SummonPlaces.Yuna) is not { } y || !GameStateView.Drawn(y)) return;
+            _yunaFar = Math.Max(_yunaFar, SummonPlaces.Flat(y.Position, at));
+        }
         private double _fightSince;
 
         private static UiText? Text => BattleData.Shared.Text;
