@@ -134,6 +134,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheListRowDecidesTheBattlers()
+        {
+            // --pose-summon-aeon=N: row N of the list is battler 8+N only on a save with every aeon before it, as
+            // the list shows the aeons a save owns. So the check takes the battlers from the confirmed row's own id
+            Assert.That(SummonPlaces.BattlersOf(9), Is.EqualTo(new[] { 9 }));                // Ifrit
+            Assert.That(SummonPlaces.BattlersOf(14), Is.EqualTo(new[] { 14 }));              // Anima
+            Assert.That(SummonPlaces.BattlersOf(0x30ff), Is.EqualTo(new[] { 15, 16, 17 })); // the Sisters' row
+            Assert.That(SummonPlaces.BattlersOf(-1), Is.Empty);
+            Assert.That(SummonPlaces.BattlersOf(7), Is.Empty);
+            Assert.That(SummonPlaces.BattlersOf(0x3126), Is.Empty);                         // a command (Fight!)
+            // on the field: the Sisters pass their row, a single aeon's row does not (a lost Down press)
+            var sisters = new FFXU.Api.Snapshot();
+            foreach (byte i in new byte[] { 0, 1, 2, 15, 16, 17 }) sisters.Battlers.Add(new FFXU.Api.Battler { Index = i, Exists = true });
+            Assert.That(SummonPlaces.AeonBattlers(sisters, SummonPlaces.BattlersOf(0x30ff), out bool found), Is.EqualTo("15 16 17"));
+            Assert.That(found, Is.True);
+            SummonPlaces.AeonBattlers(sisters, SummonPlaces.BattlersOf(9), out found);
+            Assert.That(found, Is.False);
+            // a battler that is not on the field does not count
+            var left = new FFXU.Api.Snapshot();
+            left.Battlers.Add(new FFXU.Api.Battler { Index = 9 });
+            Assert.That(SummonPlaces.AeonBattlers(left, SummonPlaces.BattlersOf(9), out found), Is.EqualTo("none"));
+            Assert.That(found, Is.False);
+        }
+
+        [Test]
         public void DistancesAreFlat()
         {
             // height (y) never counts: a flying aeon above its spot is still on it

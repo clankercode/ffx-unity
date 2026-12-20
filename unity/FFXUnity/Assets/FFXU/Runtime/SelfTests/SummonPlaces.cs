@@ -39,6 +39,11 @@ namespace FFXU.Runtime
         /// <summary>True for an aeon's own body actor, drawn or not.</summary>
         public static bool IsAeon(Actor a) => a.Kind == 3 && IsAeonId(a.Id);
 
+        /// <summary>The aeon battlers (the same ten, as battle places 8-17) and the summon list's combined row for the Sisters.</summary>
+        private const int FirstBattler = UI.Battle.AeonPreviewPane.FirstAeon, LastBattler = UI.Battle.AeonPreviewPane.LastAeon,
+            SistersRow = UI.Battle.AeonPreviewPane.MagusSisters, FirstSister = UI.Battle.AeonPreviewPane.FirstSister,
+            LastSister = UI.Battle.AeonPreviewPane.LastSister;
+
         /// <summary>True while any aeon body (not a summon's prop) is drawn.</summary>
         public static bool AnyAeonDrawn(Snapshot s)
         {
@@ -67,6 +72,34 @@ namespace FFXU.Runtime
                 else return unchecked(update - _since) >= GoneUpdates;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// The aeon battlers the summon list's row <paramref name="rowId"/> brings on the field: its own (8-14), the three
+        /// Sisters for their combined row, none for a row that is not an aeon. The list shows only the aeons a save owns,
+        /// so row N is battler 8+N only on a save with every aeon before it.
+        /// </summary>
+        public static IReadOnlyList<int> BattlersOf(int rowId) =>
+            rowId == SistersRow ? new[] { FirstSister, FirstSister + 1, LastSister }
+            : rowId >= FirstBattler && rowId <= LastBattler ? new[] { rowId }
+            : Array.Empty<int>();
+
+        /// <summary>
+        /// The aeon battlers on the field (8-17), for the log; <paramref name="found"/> once one of
+        /// <paramref name="wanted"/> is among them.
+        /// </summary>
+        public static string AeonBattlers(Snapshot s, IReadOnlyList<int> wanted, out bool found)
+        {
+            found = false;
+            var sb = new StringBuilder();
+            foreach (var b in s.Battlers)
+            {
+                if (b.Index < FirstBattler || b.Index > LastBattler || !b.Exists) continue;
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(b.Index);
+                for (int i = 0; i < wanted.Count; i++) if (wanted[i] == b.Index) found = true;
+            }
+            return sb.Length == 0 ? "none" : sb.ToString();
         }
 
         public static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
