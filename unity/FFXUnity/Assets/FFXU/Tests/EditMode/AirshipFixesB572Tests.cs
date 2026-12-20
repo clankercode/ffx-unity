@@ -1,0 +1,229 @@
+// FFXU (lane B572, airship-map-fixes): the owner's reports of 2026-12-20 16:31 on the airship's destination screen.
+// (1) The game's own route marks (the yellow ball trail and the red arrow) still showed under our Glass and Minimal
+// board: they are held out of the frame while the board holds the game's screen, and kept under "The game's".
+// (2) Keys typed into the bug report's box moved the list and picked places under it: every FFXU screen that reads the
+// keyboard or a pad for itself goes through one gate in FfxuKeys, which refuses while a text field has the keys or the
+// bug report box is up; the game's own input is already held by the box's capture.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FFXU.Runtime;
+using FFXU.Runtime.AirshipMap;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed class AirshipFixesB572Tests
+    {
+        [TearDown]
+        public void TearDown()
+        {
+            GameModelHolds.ClearForTest();
+            FfxuKeys.TextFocusOverrideForTest = null;
+            FfxuKeys.BugReportUpOverrideForTest = null;
+        }
+
+        // ---- (1) the game's route marks ---------------------------------------------------------------------------
+
+        [Test]
+        public void AHeldModelIsHiddenUntilItsLastOwnerLetsGo()
+        {
+            var a = new object();
+            var b = new object();
+            Assert.That(GameModelHolds.Any, Is.False);
+            Assert.That(GameModelHolds.Hidden("f110"), Is.False);
+
+            GameModelHolds.Set(a, true, new[] { "f110", "f176" });
+            Assert.That(GameModelHolds.Any, Is.True);
+            Assert.That(GameModelHolds.Hidden("f110"), Is.True);
+            Assert.That(GameModelHolds.Hidden("f176"), Is.True);
+            Assert.That(GameModelHolds.Hidden("f172"), Is.False, "a model nobody holds still draws");
+            Assert.That(GameModelHolds.Hidden(null), Is.False);
+            Assert.That(GameModelHolds.Hidden(""), Is.False);
+
+            GameModelHolds.Set(b, true, new[] { "f110" });
+            GameModelHolds.Set(a, false, null);
+            Assert.That(GameModelHolds.Hidden("f110"), Is.True, "b still holds f110");
+            Assert.That(GameModelHolds.Hidden("f176"), Is.False, "a let f176 go and nobody else holds it");
+
+            GameModelHolds.Set(b, true, Array.Empty<string>());
+            Assert.That(GameModelHolds.Any, Is.False, "an empty hold is no hold");
+            Assert.That(GameModelHolds.Hidden("f110"), Is.False);
+        }
+
+        [Test]
+        public void ANewHoldFromTheSameOwnerReplacesItsOldOne()
+        {
+            var a = new object();
+            GameModelHolds.Set(a, true, new[] { "f110" });
+            GameModelHolds.Set(a, true, new[] { "f176" });
+            Assert.That(GameModelHolds.Hidden("f110"), Is.False);
+            Assert.That(GameModelHolds.Hidden("f176"), Is.True);
+        }
+
+        [Test]
+        public void TheBoardHoldsTheBallTrailAndTheArrowButNotTheShip()
+        {
+            var marks = AirshipMapBoardHost.RouteMarkModels;
+            Assert.That(marks, Does.Contain("f110"), "the yellow ball trail (17 actors on the NavMap)");
+            Assert.That(marks, Does.Contain(AirshipMapArrowProbe.ArrowModel), "the red route arrow");
+            Assert.That(AirshipMapArrowProbe.ArrowModel, Is.EqualTo("f176"));
+            Assert.That(marks, Does.Not.Contain("f172"), "the airship is not a route mark");
+        }
+
+        [Test]
+        public void TheMarksAreHiddenUnderGlassAndMinimalAndKeptUnderTheGames()
+        {
+            // "The game's" look runs the board flow Off: the game's own screen, its own marks
+            Assert.That(AirshipMapBoardHost.RouteMarksHidden(BoardPhase.Off), Is.False);
+            foreach (BoardPhase phase in Enum.GetValues(typeof(BoardPhase)))
+            {
+                if (phase == BoardPhase.Off) continue;
+                Assert.That(AirshipMapBoardHost.RouteMarksHidden(phase), Is.True, phase.ToString());
+            }
+            // the rule is the board's own hold of the game's screen, not a second one beside it
+            foreach (BoardPhase phase in Enum.GetValues(typeof(BoardPhase)))
+                Assert.That(AirshipMapBoardHost.RouteMarksHidden(phase), Is.EqualTo(AirshipMapBoardHost.HoldsGameUi(phase)));
+        }
+
+        // ---- (2) the screen key gate ------------------------------------------------------------------------------
+
+        [Test]
+        public void TheScreenGateRefusesWhileATextFieldHasTheKeysOrTheBugReportIsUp()
+        {
+            Assert.That(FfxuKeys.ScreenInputFree(false, false), Is.True);
+            Assert.That(FfxuKeys.ScreenInputFree(true, false), Is.False, "a focused text field");
+            Assert.That(FfxuKeys.ScreenInputFree(false, true), Is.False, "the bug report box (a cutscene's too)");
+            Assert.That(FfxuKeys.ScreenInputFree(true, true), Is.False);
+
+            FfxuKeys.TextFocusOverrideForTest = () => false;
+            FfxuKeys.BugReportUpOverrideForTest = () => false;
+            Assert.That(FfxuKeys.ScreenInputFree(), Is.True);
+
+            FfxuKeys.TextFocusOverrideForTest = () => true;
+            Assert.That(FfxuKeys.ScreenInputFree(), Is.False);
+            Assert.That(FfxuKeys.ScreenKeyboard(), Is.Null, "no keyboard for a screen while a text field has the keys");
+            Assert.That(FfxuKeys.ScreenPad(), Is.Null);
+
+            FfxuKeys.TextFocusOverrideForTest = () => false;
+            FfxuKeys.BugReportUpOverrideForTest = () => true;
+            Assert.That(FfxuKeys.ScreenInputFree(), Is.False);
+            Assert.That(FfxuKeys.ScreenKeyboard(), Is.Null, "no keyboard for a screen while the bug report is up");
+            Assert.That(FfxuKeys.ScreenPad(), Is.Null);
+        }
+
+        [Test]
+        public void TheGamesOwnInputIsHeldWhileTheBugReportCapturesTheHost()
+        {
+            // The bug report box captures the host while it is up (BugReports.Begin: host.Capture(this, true)); in a
+            // cutscene or event the game's player input is refused all the same, and FFXU's own taps (a skip) go on.
+            var (player, taps) = GameInput.Gates(focused: true, captured: true, pcCaptured: false, holdAll: false, ffxuInput: false);
+            Assert.That(player, Is.False, "no key typed into the box reaches the game");
+            Assert.That(taps, Is.True);
+            Assert.That(GameInput.Gates(true, false, false, false, false).Player, Is.True, "with the box shut the keys go through");
+        }
+
+        [Test]
+        public void TheAirshipScreenReadsItsKeysThroughTheGate()
+        {
+            string src = File.ReadAllText(Path.Combine(RuntimeDir, "AirshipMap", "Look", "AirshipUiScreen.cs"));
+            string body = MethodBody(src, "private void ReadInput(float now)");
+            Assert.That(body, Does.Contain("FfxuKeys.ScreenKeyboard()"));
+            Assert.That(body, Does.Contain("FfxuKeys.ScreenPad()"));
+            Assert.That(body, Does.Contain("FfxuKeys.ScreenInputFree()"), "the mouse waits for the gate too");
+            Assert.That(body, Does.Not.Contain("Keyboard.current"));
+            Assert.That(body, Does.Not.Contain("Gamepad.current"));
+            // Lane B572 (4b): Confirm and Back come from the player's bindings, not a list of their own
+            Assert.That(body, Does.Contain("GameInput.ConfirmPressedThisFrame()"));
+            Assert.That(body, Does.Contain("GameInput.CancelPressedThisFrame()"));
+            Assert.That(body, Does.Not.Contain("cKey"), "C is the game's Confirm by default, read through the bindings");
+            Assert.That(body, Does.Not.Contain("buttonSouth"));
+            Assert.That(body, Does.Not.Contain("buttonEast"));
+        }
+
+        /// <summary>
+        /// The census: every Runtime file that still reads <c>Keyboard.current</c> or <c>Gamepad.current</c> itself, and
+        /// why it is not a screen that should go through the gate. A new screen reading the devices straight fails here:
+        /// read them through <see cref="FfxuKeys.ScreenKeyboard"/> / <see cref="FfxuKeys.ScreenPad"/>, or add it with
+        /// its reason.
+        /// </summary>
+        private static readonly Dictionary<string, string> DirectReaders = new Dictionary<string, string>
+        {
+            // the gate and the game's input feed themselves
+            ["FfxuKeys.cs"] = "the gate; FFXU's hotkeys (HotkeysFree: focus, capture, text focus)",
+            ["GameInput.cs"] = "the game's own input feed (Gates: the bug report's capture holds it)",
+            ["GameHost.cs"] = "focus-key detection",
+            ["BackgroundPower.cs"] = "activity detection only (any key wakes the frame rate)",
+            ["Modding/ModRuntime.cs"] = "mods' bound keys (HotkeysFree)",
+            // text-field owners read their own keys
+            ["Debug/BugReports.cs"] = "the bug report box itself",
+            ["UI/NameEntryView.cs"] = "name entry owns its text field (and stands down under the bug report)",
+            ["UI/BattleMenuView.cs"] = "the gil entry owns its text field",
+            ["UI/Ui.cs"] = "save screen (BugReports.Active / host capture), save rename's text field, button glyphs",
+            // gated by the host capture, HotkeysFree or their own BugReports.Active check
+            ["Cameras/CameraModes.cs"] = "own cameras (HotkeysFree)",
+            ["UI/PauseView.cs"] = "the Esc menu (BugReports.Active, its own capture)",
+            ["UI/Cloister/CloisterView.cs"] = "HotkeysFree",
+            ["UI/OptionsPanel.cs"] = "F11 through FullscreenKeyReady (HotkeysFree)",
+            ["UI/SkipTutorialButton.cs"] = "PadPressedFree (HotkeysFree)",
+            ["UI/Battle/BattleCameraBar.cs"] = "PadPressedFree (HotkeysFree)",
+            ["Media/MovieView.cs"] = "PadMovieSkipPressed (HotkeysFree)",
+            ["Map/MapView.cs"] = "BugReports.Active",
+            ["Operations/OperationsMenu.cs"] = "BugReports.Active",
+            ["FpsOverlay.cs"] = "PressedFree (HotkeysFree)",
+            // developer tools: each checks BugReports.Active or captures the input while up
+            ["Debug/AtelView/AtelView.cs"] = "developer tool (BugReports.Active)",
+            ["Debug/Editors/GameEditorWindow.cs"] = "developer tool (BugReports.Active, its own typing check)",
+            ["Debug/FrameTelemetryView.cs"] = "developer tool (suppressed under the bug report)",
+            ["Debug/Launcher/DebugLauncher.cs"] = "developer tool (BugReports.Active)",
+            ["Debug/RoomGraph/RoomGraphView.cs"] = "developer tool (BugReports.Active)",
+            ["Debug/StateOverlay.cs"] = "developer tool (BugReports.Active)",
+            ["Debug/TestHelper/TestHelper.cs"] = "developer tool (BugReports.Active)",
+        };
+
+        [Test]
+        public void EveryScreenThatReadsTheDevicesItselfIsListedWithItsReason()
+        {
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (string path in Directory.EnumerateFiles(RuntimeDir, "*.cs", SearchOption.AllDirectories))
+            {
+                string rel = path.Substring(RuntimeDir.Length + 1).Replace('\\', '/');
+                string file = Path.GetFileName(path);
+                if (rel.StartsWith("SelfTests/", StringComparison.Ordinal) || file.EndsWith("SelfTest.cs", StringComparison.Ordinal))
+                    continue; // self-tests drive the devices on purpose
+                foreach (string line in File.ReadLines(path))
+                {
+                    string code = line.Contains("//") ? line.Substring(0, line.IndexOf("//", StringComparison.Ordinal)) : line;
+                    if (code.Contains("Keyboard.current") || code.Contains("Gamepad.current")) { found.Add(rel); break; }
+                }
+            }
+            var unlisted = found.Where(f => !DirectReaders.ContainsKey(f)).ToList();
+            Assert.That(unlisted, Is.Empty,
+                "read the devices through FfxuKeys.ScreenKeyboard()/ScreenPad(), or list the file with its reason: "
+                + string.Join(", ", unlisted));
+            var stale = DirectReaders.Keys.Where(f => !found.Contains(f)).ToList();
+            Assert.That(stale, Is.Empty, "listed but no longer a direct reader: " + string.Join(", ", stale));
+            TestContext.Out.WriteLine($"direct readers: {found.Count} (all listed)");
+        }
+
+        private static string RuntimeDir => Path.Combine(Application.dataPath, "FFXU", "Runtime");
+
+        /// <summary>The text of a method from its declaration line to its closing brace (brace counting).</summary>
+        private static string MethodBody(string src, string declaration)
+        {
+            int at = src.IndexOf(declaration, StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), declaration);
+            int open = src.IndexOf('{', at);
+            int depth = 0;
+            for (int i = open; i < src.Length; i++)
+            {
+                if (src[i] == '{') depth++;
+                else if (src[i] == '}' && --depth == 0) return src.Substring(open, i - open + 1);
+            }
+            return src.Substring(open);
+        }
+    }
+}

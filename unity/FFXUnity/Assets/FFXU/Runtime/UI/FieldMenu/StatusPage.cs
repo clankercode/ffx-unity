@@ -536,7 +536,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
 
             if (menuOpen && !effectiveBlocked && !_model.InSubPage && _model.ChrId < 18 && RenameRequested != null
-                && Keyboard.current?.rKey.wasPressedThisFrame == true && !FfxuKeys.TextFieldFocused())
+                && FfxuKeys.ScreenKeyboard()?.rKey.wasPressedThisFrame == true && !FfxuKeys.TextFieldFocused())
             {
                 ClearOwnedTaps(host, TapAll);
                 RenameRequested(_model.ChrId);
@@ -560,7 +560,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void PollSubScrollInput(double now)
         {
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null)
             {
                 if (kb.pageUpKey.wasPressedThisFrame) { _subScrollRepeat.Reset(); StepSubScroll(-Math.Max(1, _subWindow.VisibleLines - 1)); return; }
@@ -574,7 +574,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             if (dir == 0)
             {
-                var pad = Gamepad.current;
+                var pad = FfxuKeys.ScreenPad();
                 if (pad != null)
                 {
                     int padDir = GameInput.HeldPadDir(pad);
@@ -673,13 +673,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         private static bool PlayerPressedNavKey()
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
                 || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame
                 || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
                 || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad != null && (pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
                 || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame
                 || pad.leftStick.ReadValue().sqrMagnitude > 0.25f))
