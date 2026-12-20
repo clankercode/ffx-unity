@@ -135,6 +135,22 @@ and Home's escape not run live (no developer save); (c) a real room-changing sce
 figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
 `TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
 
+## B578 moonflow-flora: LANDED df6d1761d (lane a9013a327, code d4464839e + merge bd0a80163)
+Moonflow region set (every genk room, Remastered; Classic draws none): the room is classed Field, so the generic ferns
+and generated bushes are gone; the room's own repeated small plants are re-instanced (water lilies, blossoms and reeds
+onto still water, bank tufts draped on their banks, never across a step). A still-water sway profile for every room
+with level water (stiffness >= 0.82, 0.35 of the amplitude). Moonflow skips the scene classifier and builds its copies
+on a side worker (SideWork). Lane by Opus high; reviews: Opus high (3 fixes), Opus medium re-review (sunken-pad depth),
+Opus medium r4 (2 fixes). Filter 322/322 after the B549 merge, sweep 3/3, x-left genk01 + mcfr00 pictures. Batch 258.
+Owner check 528.
+Follow-ups (REVIEW + REVIEW-r4 in the ticket log): (a) reed depth: standing water donors copied at their donor's
+absolute foot depth (review 4); (b) OnWater ignores ground between the water level and level+1.5 (review 5);
+(c) copies drawn through FloraDrawPass ignore the foliage distance and fade (review 6); (d) Moonflow ApplyData shares
+asset step 8's timing tag (review 7); (e) r4-1: Moonflow rooms no longer rebuild flora when a hidden rock/soil part
+appears later (no census room does; add a bank-ground test at RawRelevant if one does); (f) r4-3: editor WorkerBytes
+misses the side worker's allocations; (g) late plants in heavy genk rooms under any look: genk09 is entered without
+cover (no hold, ~85 frames), genk01/genk15 workers run past the 2.0 s cover on a busy box.
+
 ## B549 macalania-forest: LANDED 6a7e08b26 (lane 3add174c1, code 2177c7388)
 Macalania Woods (mcfr rooms only, Remastered; Classic draws none): up to 30 copies per room of the room's own crystal
 plant meshes at trunk bases, root joins and path edges (off the walk mesh, thinned within 5 m of the camera); an

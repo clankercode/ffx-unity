@@ -3720,6 +3720,14 @@ as before. Gallery: http://x-boss:10435/ffxu/macalania-forest/index.html. Look f
 or bark where the game draws nothing (the overlay is drawn on both faces; a follow-up).
 Result:
 
+### 528. B578 moonflow-flora: the Moonflow's own plants, calmer water plants
+Build: the first build with B578, Remastered. Walk the Moonflow (genk rooms; developer save 47 starts in genk01): no
+generic Remastered ferns or bushes; more of the room's own water lilies, blossoms and reeds on the still water and its
+own tufts on the banks, nothing foreign. Water plants in any room with still water sway gently (stiffer, about a
+third of the old amplitude). Classic draws none of it. Gallery: http://x-boss:10435/ffxu/moonflow-flora/index.html.
+Look for a plant floating above open water or one hanging over a bank edge.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
