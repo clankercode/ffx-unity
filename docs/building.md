@@ -205,7 +205,7 @@ downloaded file.
 
 ### Publishing on GitHub (by hand)
 
-`package.sh` never publishes. Its last step writes `release-notes.md` beside the packages and prints the exact
+`package.sh` never publishes. Its last step writes `RELEASE-NOTES.md` beside the packages and prints the exact
 `gh release create v<ver> --repo clankercode/ffx-unity --prerelease ...` line with the two single files, the two zips
 and `SHA256SUMS`. The tag must point at the public repo's commit for the packaged source, so run `sync.sh` first and
 pass that commit as `FFXU_PUBLIC_SHA=<sha>` (or `--no-build` again with it set). Without it, `--target` prints as

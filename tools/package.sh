@@ -228,7 +228,7 @@ step "sizes"
 # and prints the command. The tag must point at the public repo's commit for this source (after sync.sh):
 # FFXU_PUBLIC_SHA=<that commit> fills it in.
 step "GitHub release (not run)"
-cat > "$out/release-notes.md" <<EOF || fail "release notes"
+cat > "$out/RELEASE-NOTES.md" <<EOF || fail "release notes"
 FFX Unity $ver: an early, unofficial test release.
 
 FFX Unity (FFXU) is a fan-made engine port: it runs FINAL FANTASY X from your own copy of
@@ -252,7 +252,7 @@ EOF
 target=${FFXU_PUBLIC_SHA:-PUBLIC_COMMIT_OF_$(git rev-parse --short=12 HEAD)}
 printf 'Run by hand after sync.sh (the target is the public commit for HEAD %s):\n\n' "$(git rev-parse --short=12 HEAD)"
 printf 'gh release create v%s --repo clankercode/ffx-unity --prerelease --target %s \\\n' "$ver" "$target"
-printf '  --title %q --notes-file %q \\\n' "FFX Unity $ver" "$out/release-notes.md"
+printf '  --title %q --notes-file %q \\\n' "FFX Unity $ver" "$out/RELEASE-NOTES.md"
 printf '  %q %q %q %q %q\n' "$out/FFXUnity-$ver-linux-x64" "$out/FFXUnity-$ver-windows-x64.exe" \
     "$out/FFXUnity-$ver-linux-x64.zip" "$out/FFXUnity-$ver-windows-x64.zip" "$out/SHA256SUMS"
 [[ -n ${FFXU_PUBLIC_SHA:-} ]] || printf '\n(set FFXU_PUBLIC_SHA=<public commit> to fill in --target)\n'
