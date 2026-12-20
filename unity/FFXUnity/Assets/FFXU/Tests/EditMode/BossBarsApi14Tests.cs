@@ -3788,11 +3788,14 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
             Assert.That(left.Value, Is.EqualTo(5000), "a part never shows more than the HP it had: 59,582 is the boss's number");
             Assert.That(right.Value, Is.EqualTo(5000), "a part never shows more than the HP it had");
             Assert.That(bossSeen && boss.Value == 59582, Is.True, "the boss keeps the whole blow (B338)");
-            // Under its own chip (28 units high, 220 wide, 232 apart), right-aligned with the chip's HP text.
+            // Under its own chip (28 units high, 220 wide, 232 apart), below the chip's HP digits: x counts from
+            // the group's left edge, y up from its bottom edge, which is the chip's bottom edge. The boss band
+            // ends 5 units above the chip and a float sinks from its anchor, so only y < 0 keeps the part's
+            // number out of the band, where the boss's own numbers hang (y = 51 put it 18 units inside the band).
             Assert.That(left.X, Is.EqualTo(206f));
-            Assert.That(left.Y, Is.EqualTo(51f));
+            Assert.That(left.Y, Is.EqualTo(-14f), "a part's number hangs below its chip, never in the boss band");
             Assert.That(right.X, Is.EqualTo(438f));
-            Assert.That(right.Y, Is.EqualTo(51f));
+            Assert.That(right.Y, Is.EqualTo(-14f));
 
             // The game's OVERKILL popup follows a tick later: the word comes, the number stays the part's.
             int before = host.HudFloats.Count;
@@ -3807,6 +3810,18 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
                 Assert.That(t.Value, Is.EqualTo(5000), "the OVERKILL word does not grow a part's number");
             }
             Assert.That(promoted, Is.True, "the part's kill is promoted to an overkill");
+
+            // A later blow listed on the dead part (the model's late kill update) changes nothing either.
+            before = host.HudFloats.Count;
+            host.Fire(ModEvent.Damage, 21, 9999, "hp");
+            host.Fire(ModEvent.Update);
+            for (int i = before; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId != "boss_helpers" || t.Channel != "helper_1") continue;
+                Assert.That(t.Value, Is.EqualTo(5000), "a late blow on a dead part does not grow its number");
+                Assert.That(t.Y, Is.EqualTo(-14f), "a late update stays under the chip");
+            }
         }
 
         // Same rule when the part's HP is read at 0 on the killing tick (the model's other kill path).
@@ -3835,7 +3850,7 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
             Assert.That(seen, Is.True, "the part chip gets its kill number: " + DumpFloats(host));
             Assert.That(left.Value, Is.EqualTo(5000), "not the 63,552 blow that was the boss's number (owner 1655)");
             Assert.That(left.X, Is.EqualTo(206f));
-            Assert.That(left.Y, Is.EqualTo(51f));
+            Assert.That(left.Y, Is.EqualTo(-14f), "below its chip, not in the boss band above it");
         }
     }
 }
