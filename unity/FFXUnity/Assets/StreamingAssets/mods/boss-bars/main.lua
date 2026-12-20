@@ -21,6 +21,15 @@ local DEAD_TEXT       = 0x9AA4B4
 local DEAD_TEXT_BOT   = 0x6E7186
 local OVERKILL_STYLE_MAP = { crimson = 0, gold = 1, ember = 2, split = 3 }
 
+-- Helper (part) chips under the boss bar: each HELPER_W wide, HELPER_GAP apart, HELPER_H high
+-- (sync_helpers). A part's kill number hangs under its own chip (dispatch_floats), placed from the
+-- same numbers: HELPER_FLOAT_X_INSET in from the chip's right edge (right-aligned with its HP digits),
+-- HELPER_FLOAT_Y down from the chip row's top, which is the chip's top. A float is born at its anchor
+-- and rises 30, so 76 has it from 48 to 18 under the 28-high chip. Above the chip is the boss band,
+-- where it would read as the boss's own number (lane B580).
+local HELPER_W, HELPER_GAP, HELPER_H = 220, 12, 28
+local HELPER_FLOAT_X_INSET, HELPER_FLOAT_Y = 14, 76
+
 -- Runtime cached state to avoid redundant draw calls & track created elements
 local active_claims = {}
 local active_fiend_groups = {}
@@ -730,8 +739,8 @@ local function sync_helpers(ending, hp_vis_mode, want_numbers, layout_mode)
     y_off = 118
   end
 
-  local hw = 220
-  local gap = 12
+  local hw = HELPER_W
+  local gap = HELPER_GAP
   local total_w = n * hw + (n - 1) * gap
 
   ffxu.draw.group("boss_helpers", {
@@ -766,7 +775,7 @@ local function sync_helpers(ending, hp_vis_mode, want_numbers, layout_mode)
       x = (i - 1) * (hw + gap),
       y = 0,
       width = hw,
-      height = 28,
+      height = HELPER_H,
       visible = true,
       hide_fill = not hp_vis,
       compact = false,
@@ -900,17 +909,17 @@ local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
   local lead = model.lead(st)
 
   local function emit_float(group_id, channel_id, e, flt_scale, ax, ay)
-  local spec = {
-    channel = channel_id, value = e.value, kind = e.type,
-    overkill_style = ov_style, scale = flt_scale, promote = e.promote == true,
-  }
-  -- B580: with an anchor (a part chip's kill number) the float hangs there instead of over the chip's text
-  if ax then spec.x = ax; spec.y = ay end
-  ffxu.draw.float(group_id, spec)
-  if (e.type == "kill" or e.type == "overkill") and not e.promote then
-    last_kill_route[e.slot] = { group = group_id, channel = channel_id, scale = flt_scale, x = ax, y = ay }
+    local spec = {
+      channel = channel_id, value = e.value, kind = e.type,
+      overkill_style = ov_style, scale = flt_scale, promote = e.promote == true,
+    }
+    -- B580: with an anchor (a part chip's kill number) the float hangs there instead of over the chip's text
+    if ax then spec.x = ax; spec.y = ay end
+    ffxu.draw.float(group_id, spec)
+    if (e.type == "kill" or e.type == "overkill") and not e.promote then
+      last_kill_route[e.slot] = { group = group_id, channel = channel_id, scale = flt_scale, x = ax, y = ay }
+    end
   end
-end
 
   for i = 1, #events do
     local e = events[i]
@@ -944,10 +953,9 @@ end
         if cfg("boss_bar", true) and is_kill then
           for k = 1, #active_helper_slots do
             if active_helper_slots[k] == e.slot then
-              -- B580: under chip k, right-aligned with its HP digits (x from the chip row's left edge, y down from
-              -- its top). A float is born at its anchor and rises 30, so 76 leaves its last position flush under the
-              -- 28-high chip. Above the chip is the boss band, where it would read as the boss's own number.
-              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21, (k - 1) * 232 + 206, 76)
+              -- B580: under chip k, right-aligned with its HP digits (see HELPER_FLOAT_* above)
+              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21,
+                (k - 1) * (HELPER_W + HELPER_GAP) + HELPER_W - HELPER_FLOAT_X_INSET, HELPER_FLOAT_Y)
               break
             end
           end
