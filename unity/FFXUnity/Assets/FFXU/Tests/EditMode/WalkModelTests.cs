@@ -1,6 +1,7 @@
 // FFXU (lane B483, walk-model-mod): the walking-model rules: which model the leader shows for each member and
 // outfit in both looks, which leaders are swapped, the cut-revert gate, pool keys and the choice's validation.
 #nullable enable
+using System.IO;
 using FFXU.Runtime;
 using FFXU.Modding;
 using NUnit.Framework;
@@ -630,6 +631,21 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AResetForgetsTheLeaderLedBefore()
+        {
+            // review (B573) 3: the renderer resets the track when the choice goes off and while a save load is under
+            // way (ASaveLoadStartsTheWalkGateAndTheLeaderTrackOver): after it neither the character id nor the slot
+            // leads until the player is flagged again in the loaded room
+            var t = new WalkModel.LeaderTrack();
+            Lead(t, "sins09", Chr(0, 1, "c001", player: true));
+            t.Reset();
+            Assert.That(t.Id, Is.EqualTo(-1));
+            Assert.That(Lead(t, "sins04", true, Chr(0, 1, "c001")), Is.Null, "the id no longer leads in a walk-in");
+            Assert.That(Lead(t, "sins04", false, Chr(0, 1, "c001")), Is.Null, "nor does the slot");
+            Assert.That(Lead(t, "sins04", false, Chr(2, 1, "c001", player: true))!.Slot, Is.EqualTo(2), "the flag does");
+        }
+
+        [Test]
         public void AShortSceneThatChangesRoomsKeepsTheWalkerForAtMostTheWalkIn()
         {
             // review (B573) 1, the bound left: a scene whose fade comes at once and whose next room shows Tidus
@@ -657,6 +673,38 @@ namespace FFXU.Tests.EditMode
             Assert.That(carried, Is.EqualTo(WalkModel.Gate.WalkInTicks - 1),
                 "the visible frames of the walk-in (its cap counts the room's first update, the fade-in's), then the story's Tidus");
             Assert.That(g.Step(true, false, false, "bvyt04"), Is.True, "control back: the walker");
+        }
+
+        private static string Source(params string[] parts)
+        {
+            var all = new string[parts.Length + 2];
+            all[0] = Application.dataPath;
+            all[1] = "FFXU";
+            System.Array.Copy(parts, 0, all, 2, parts.Length);
+            return File.ReadAllText(Path.Combine(all));
+        }
+
+        [Test]
+        public void ASaveLoadStartsTheWalkGateAndTheLeaderTrackOver()
+        {
+            // review (B573) 3: StateView3D.DecideWalk cannot run in a test, so its wiring is pinned in the source:
+            // while a save load is queued (the cover is opaque from there to the loaded room) the gate and the
+            // leader track start over, as when the choice is off. A load the game refuses (Asked) changes nothing
+            string walk = Source("Runtime", "StateView3D.Walk.cs");
+            int decide = walk.IndexOf("private void DecideWalk(", System.StringComparison.Ordinal);
+            Assert.That(decide, Is.GreaterThanOrEqualTo(0), "DecideWalk");
+            int end = walk.IndexOf("private bool HoldWalker(", System.StringComparison.Ordinal);
+            string body = walk.Substring(decide, end - decide);
+            const string choiceOff = "if (!chosen) { _walkGate.Reset(); _leaderTrack.Reset(); }";
+            StringAssert.Contains(choiceOff, body, "the choice off: both start over");
+            const string queued = "Saves.LoadCover.Rule.Active && !Saves.LoadCover.Rule.Asked";
+            int at = body.IndexOf(queued, System.StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), "DecideWalk reads the load cover's queued state, never Asked alone");
+            string branch = body.Substring(at, body.IndexOf("if (!chosen && previous.Length == 0)", System.StringComparison.Ordinal) - at);
+            StringAssert.Contains("_walkGate.Reset();", branch, "the gate starts over in the loaded room");
+            StringAssert.Contains("_leaderTrack.Reset();", branch, "and the character id led before the load is forgotten");
+            // the mini-game state is read whenever a choice is made, not only without control
+            StringAssert.Contains("game.MinigameState()", body);
         }
 
         [Test]
