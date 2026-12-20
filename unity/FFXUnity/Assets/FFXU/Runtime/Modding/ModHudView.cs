@@ -3245,7 +3245,8 @@ namespace FFXU.Modding
         private readonly Vector2[] _aaC = new Vector2[24];
         private readonly Vector2[] _aaD = new Vector2[24];
 
-        /// <summary>Double-area sign of a polygon in Y-down UI space (negative: clockwise on screen).</summary>
+        /// <summary>Double area by the shoelace sum x_i*y_{i+1} - x_{i+1}*y_i. In this Y-down UI space a polygon that
+        /// winds clockwise on screen (top, right, bottom, left: every shape here) sums positive.</summary>
         private static float PolyArea2(Vector2[] pts, int n)
         {
             float a = 0f;
@@ -3275,9 +3276,11 @@ namespace FFXU.Modding
             }
             if (!(minEdge2 > 1e-8f)) return false;
             cx /= n; cy /= n;
-            // Y-down screen space: the right-hand normal (ey, -ex) of an edge points outward exactly when
-            // the polygon winds clockwise on screen (negative signed double-area); counter-clockwise flips.
-            float sign = PolyArea2(pts, n) < 0f ? 1f : -1f;
+            // Y-down screen space: the normal (ey, -ex) of an edge points outward exactly when the polygon
+            // winds clockwise on screen, which PolyArea2 sums positive; counter-clockwise flips. (Review of
+            // lane B580: the test was inverted, so "shrunk" came back grown: every fill was the grown polygon
+            // drawn hard under an invisible inward ring, half a device pixel too big and not anti-aliased.)
+            float sign = PolyArea2(pts, n) > 0f ? 1f : -1f;
             float d = Mathf.Clamp(dist, -0.25f * Mathf.Sqrt(minEdge2), 0.25f * Mathf.Sqrt(minEdge2));
             if (Mathf.Abs(d) < 1e-5f)
             {
@@ -3300,10 +3303,14 @@ namespace FFXU.Modding
                 float bx = n1x + n2x, by = n1y + n2y;
                 float bl = Mathf.Sqrt(bx * bx + by * by);
                 if (!(bl > 1e-5f) || !float.IsFinite(bl)) return false;
-                // Offset points lie where the shifted edge lines meet: along the bisector by d / cos(half-angle),
-                // cos(half-angle) = bl / 2 for unit normals.
-                float along = 2f * d / bl;
-                float mx = bx * along, my = by * along;
+                // (bx, by) is the un-normalised sum of the two unit normals, |b| = 2 cos(half-angle), so the
+                // point where the shifted edges meet is d / cos(half-angle) out along the unit bisector: the
+                // un-normalised sum times (2 d / bl) / bl. (Review of lane B580: it was times 2 d / bl, which
+                // moves every corner exactly 2 d whatever its angle, so each edge sat 2 d sin(half its interior
+                // angle) out: 1.41 d at a right angle, nearly 2 d at a flat corner, and no ring was half a
+                // device pixel wide.)
+                float miter = 2f * d / (bl * bl);
+                float mx = bx * miter, my = by * miter;
                 float ml = Mathf.Sqrt(mx * mx + my * my);
                 if (ml > maxMiter)
                 {

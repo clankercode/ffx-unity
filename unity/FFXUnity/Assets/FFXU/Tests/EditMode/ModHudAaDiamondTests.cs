@@ -5,6 +5,8 @@
 // the polygon offset half a device pixel outward at alpha 0. These tests read the mesh the view emits and
 // pin that ring: its alphas, its half-device-pixel width at 1x/2x/3x panel scales, its miter bound, its
 // clamp on tiny shapes, and the thinner ring (in panel points) a 4K point scale needs for the same shape.
+// Review of B580 added: the ring fades outward and sits half a device pixel from each edge of the fill at
+// 720p, 1080p and 4K, and one draw of the staged bar allocates nothing.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -71,7 +73,7 @@ namespace FFXU.Tests.EditMode
             try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
         }
 
-        /// <summary>A staged (tapered) boss bar with three form gems: stage 1 of 3, so the gems are spent /
+        /// <summary>A staged (tapered) boss bar with three form gems: stage 2 of 3, so the gems are spent /
         /// current / upcoming, the lozenge seat and all three glow layers are drawn.</summary>
         private ModHudView Rig(float canvasW, float canvasH)
         {
@@ -175,6 +177,77 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             return list;
         }
 
+        // ---- Review of lane B580: the gem rings on their own ----------------------------------------------------------------
+
+        /// <summary>The two plain gem fills at stage 2 of 3: the upcoming gem's dark one and the spent gem's ash
+        /// one. Each is one diamond drawn at full alpha, and nothing else in the mesh has its colour at full
+        /// alpha or alpha 0, so its vertices are only the fill and its coverage ring.</summary>
+        private static readonly Color32[] GemHues =
+        {
+            new Color32(0x0B, 0x0E, 0x18, 255),
+            new Color32(0x3A, 0x3C, 0x48, 255),
+        };
+
+        /// <summary>A diamond is r tall and 0.8 r wide to each side of its centre (DiamondPoints), so an offset of
+        /// half a device pixel moves its top and bottom points 1.601 half-pixels and its side points 1.281: the
+        /// full-alpha corner and its transparent partner sit twice that apart.</summary>
+        private const float GemPairTop = 3.202f, GemPairSide = 2.561f;
+
+        private sealed class GemRing
+        {
+            internal readonly List<Vector3> Fill = new List<Vector3>();
+            internal readonly List<Vector3> Ring = new List<Vector3>();
+            internal Vector3 Centre;
+        }
+
+        /// <summary>One gem fill and its ring from the mesh: the full-alpha vertices of <paramref name="hue"/>
+        /// (the shrunk fill) and, paired to each of them corner for corner, its nearest transparent vertex of
+        /// the same colour (the grown polygon). The centre is the mean of the fill's corners.</summary>
+        private static GemRing GemRingOf(List<PV> mesh, Color32 hue)
+        {
+            var g = new GemRing();
+            var ring = new List<Vector3>();
+            foreach (var pv in mesh)
+            {
+                if (pv.C.r != hue.r || pv.C.g != hue.g || pv.C.b != hue.b) continue;
+                if (pv.C.a == 255) g.Fill.Add(pv.P);
+                else if (pv.C.a == 0) ring.Add(pv.P);
+            }
+            Assert.That(g.Fill.Count, Is.GreaterThanOrEqualTo(4), $"no full-alpha fill of {hue}");
+            Assert.That(ring.Count, Is.EqualTo(g.Fill.Count),
+                $"the transparent ring of the fill {hue} does not match its fill corner for corner");
+            float cx = 0f, cy = 0f;
+            foreach (var p in g.Fill) { cx += p.x; cy += p.y; }
+            g.Centre = new Vector3(cx / g.Fill.Count, cy / g.Fill.Count, 0f);
+            var used = new bool[ring.Count];
+            foreach (var f in g.Fill)
+            {
+                int best = -1;
+                float bd = float.MaxValue;
+                for (int j = 0; j < ring.Count; j++)
+                {
+                    if (used[j]) continue;
+                    float d = Dist(f, ring[j]);
+                    if (d < bd) { bd = d; best = j; }
+                }
+                Assert.That(best, Is.GreaterThanOrEqualTo(0), "unreachable: the ring has a corner for every fill corner");
+                used[best] = true;
+                g.Ring.Add(ring[best]);
+            }
+            return g;
+        }
+
+        /// <summary>Sorted distances from each transparent corner of the gem fill <paramref name="hue"/> to its
+        /// full-alpha partner: the two side corners first, then the top and bottom ones.</summary>
+        private static List<float> GemPairs(List<PV> mesh, Color32 hue)
+        {
+            var g = GemRingOf(mesh, hue);
+            var list = new List<float>(g.Fill.Count);
+            for (int i = 0; i < g.Fill.Count; i++) list.Add(Dist(g.Fill[i], g.Ring[i]));
+            list.Sort();
+            return list;
+        }
+
         [Test]
         public void AaDiamondAddsInnerFullAlphaAndOuterZeroAlphaRings()
         {
@@ -182,7 +255,6 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             var view = Rig(1920f, 1080f);
             var mesh = Mesh(view);
             Assert.That(mesh.Count, Is.GreaterThan(0), "the bar drew nothing");
-
 
             // The current gem is the largest diamond; find its centre as the vertex neighbourhood with the
             // most diamond-coloured vertices: use the first alpha-0 vertex near the bar's top-centre gems.
@@ -198,8 +270,19 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             var pairs = RingPairDistances(mesh);
             Assert.That(pairs.Count, Is.GreaterThanOrEqualTo(4),
                 "alpha-0 ring vertices have no full-alpha partner within 3 pt: no inner/outer coverage ring");
-            Assert.That(pairs[pairs.Count - 1], Is.LessThanOrEqualTo(2.05f),
-                $"widest ring pair at {pairs[pairs.Count - 1]:F3} pt exceeds the diamond miter bound at 1x: not a one-device-pixel ring");
+            // A gem's ring, corner to corner: half a device pixel each side is 1.60 pt through the diamond's
+            // top and bottom miters and 1.28 pt through its side miters at 1x (GemPairTop / GemPairSide).
+            // (Review of B580: the bound was 2.05 pt for any shape. The offset moved every corner exactly
+            // 2 x half a pixel whatever its angle, so every ring measured the same 2.0 pt.)
+            foreach (var hue in GemHues)
+            {
+                var gem = GemPairs(mesh, hue);
+                Assert.That(gem.Count, Is.EqualTo(4), $"the {hue} gem's ring does not pair corner for corner");
+                Assert.That(gem[3], Is.LessThanOrEqualTo(GemPairTop * 0.5f + 0.02f),
+                    $"widest ring pair at {gem[3]:F3} pt exceeds half a device pixel through the miter at 1x: not a one-device-pixel ring");
+                Assert.That(gem[0], Is.GreaterThanOrEqualTo(GemPairSide * 0.5f - 0.02f),
+                    $"narrowest ring pair at {gem[0]:F3} pt is less than half a device pixel through the side miter at 1x");
+            }
         }
 
         [TestCase(1f)]
@@ -211,13 +294,21 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             var view = Rig(1920f, 1080f);
             var mesh = Mesh(view);
             float halfPt = 0.5f / ppp;
-            // The widest pair is the stroke's outer fade to its inner edge: the stroke (1 pt at s=1, the
-            // spent/upcoming outlines use max(1, s)) plus the two half-device-pixel fades, each sharpened
-            // by the diamond's corner miter (x1.25 at the side corners). It must shrink with the scale. and shrink as the scale grows.
+            // The widest pair is a fill ring's transparent corner and its full-alpha partner: half a device
+            // pixel (halfPt) each side through the diamond's sharpest corner miter (x1.6), so 3.2 half-pixels.
+            // It must shrink with the scale. (Review of B580: the bound had a constant 1.3 pt in it, which
+            // swallowed the ring at every scale, and it measured every shape, sharp bar tips included.)
             var pairs = RingPairDistances(mesh);
             Assert.That(pairs.Count, Is.GreaterThanOrEqualTo(4), $"no coverage ring found at {ppp}x");
-            Assert.That(pairs[pairs.Count - 1], Is.LessThanOrEqualTo(1.6f * halfPt + 1.3f),
-                $"widest ring pair at {pairs[pairs.Count - 1]:F3} pt is wider than half a device px each side at {ppp}x");
+            foreach (var hue in GemHues)
+            {
+                var gem = GemPairs(mesh, hue);
+                Assert.That(gem.Count, Is.EqualTo(4), $"the {hue} gem's ring does not pair corner for corner at {ppp}x");
+                Assert.That(gem[3], Is.LessThanOrEqualTo(GemPairTop * halfPt + 0.02f),
+                    $"widest ring pair at {gem[3]:F3} pt is wider than half a device px through the miter at {ppp}x");
+                Assert.That(gem[0], Is.GreaterThanOrEqualTo(GemPairSide * halfPt - 0.02f),
+                    $"narrowest ring pair at {gem[0]:F3} pt is narrower than half a device px through the side miter at {ppp}x");
+            }
         }
 
         [Test]
@@ -280,6 +371,87 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
                 if (best > 1.3f && best <= 3f) far++;
             }
             Assert.That(far, Is.EqualTo(0), "an outer-ring vertex sits more than 1.3 pt from its full-alpha partner at 2x");
+        }
+
+        // Review of lane B580: a fill's coverage ring must fade outward (full alpha on the shrunk polygon,
+        // transparent half a device pixel outside it). OffsetConvexPoly read the winding the wrong way round, so
+        // every "shrunk" fill was the grown polygon drawn hard, and its ring (opaque at the rim, transparent a
+        // pixel inside it) lay unseen over the fill: no fill was anti-aliased and each was half a device pixel
+        // too big. The pair tests above cannot see the direction: a ring measures the same both ways round.
+        [TestCase(1920f, 1080f, 1f)]
+        [TestCase(1280f, 720f, 1f)]
+        [TestCase(3840f, 2160f, 2f)]
+        public void FillRingsFadeOutwardNotInward(float canvasW, float canvasH, float ppp)
+        {
+            // 720p and 1080p at 1 device px per point, 4K at 2: the ring must fade outward at each.
+            ModHudView.DevicePixelsPerPointOverride = ppp;
+            var mesh = Mesh(Rig(canvasW, canvasH));
+            foreach (var hue in GemHues)
+            {
+                var g = GemRingOf(mesh, hue);
+                for (int i = 0; i < g.Fill.Count; i++)
+                {
+                    float df = Dist(g.Fill[i], g.Centre), dr = Dist(g.Ring[i], g.Centre);
+                    Assert.That(dr, Is.GreaterThan(df + 0.3f),
+                        $"a transparent ring vertex of the fill {hue} lies {dr:F2} pt from the centre, its full-alpha partner {df:F2} pt: the ring fades inward");
+                }
+            }
+        }
+
+        // Review of lane B580: a ring is half a device pixel wide when each edge of the fill sits half a pixel
+        // inside the ring, whatever its corners' angles. OffsetConvexPoly moved every corner exactly twice the
+        // distance along its bisector instead of distance / cos(half-angle): at 1x the gem's edges sat 0.62 px
+        // (top and bottom) and 0.78 px (sides) from the nominal edge, so the ring was 1.25-1.56 px wide.
+        [TestCase(1920f, 1080f, 1f)]
+        [TestCase(1280f, 720f, 1f)]
+        [TestCase(3840f, 2160f, 2f)]
+        public void RingSitsHalfADevicePixelFromEachEdgeOfTheGem(float canvasW, float canvasH, float ppp)
+        {
+            ModHudView.DevicePixelsPerPointOverride = ppp;
+            var mesh = Mesh(Rig(canvasW, canvasH));
+            float halfPt = 0.5f / ppp;
+            foreach (var hue in GemHues)
+            {
+                var g = GemRingOf(mesh, hue);
+                int n = g.Fill.Count;
+                float worst = 0f;
+                for (int i = 0; i < n; i++)
+                {
+                    int j = (i + 1) % n;
+                    // Edge i of the nominal diamond joins the midpoints of two ring pairs (the offset is the
+                    // same each way): its fill corners lie half a pixel one side, its ring corners half a
+                    // pixel the other.
+                    var a = 0.5f * (g.Fill[i] + g.Ring[i]);
+                    var b = 0.5f * (g.Fill[j] + g.Ring[j]);
+                    var dir = (b - a).normalized;
+                    var normal = new Vector3(-dir.y, dir.x, 0f);
+                    float fi = Vector3.Dot(g.Fill[i] - a, normal), fj = Vector3.Dot(g.Fill[j] - a, normal);
+                    float ri = Vector3.Dot(g.Ring[i] - a, normal), rj = Vector3.Dot(g.Ring[j] - a, normal);
+                    Assert.That(fi * ri, Is.LessThan(0f), $"the fill and the ring of {hue} are on one side of its edge {i}: the ring fades inward");
+                    Assert.That(fj * rj, Is.LessThan(0f), $"the fill and the ring of {hue} are on one side of its edge {j}: the ring fades inward");
+                    worst = Mathf.Max(worst, Mathf.Max(Mathf.Abs(Mathf.Abs(fi) - halfPt), Mathf.Abs(Mathf.Abs(fj) - halfPt)));
+                    worst = Mathf.Max(worst, Mathf.Max(Mathf.Abs(Mathf.Abs(ri) - halfPt), Mathf.Abs(Mathf.Abs(rj) - halfPt)));
+                }
+                Assert.That(worst, Is.LessThanOrEqualTo(0.02f),
+                    $"a corner of the fill {hue} sits up to {worst:F3} pt off half a device pixel ({halfPt:F2} pt) from its nominal edge at {ppp}x: the ring is not one device pixel wide");
+            }
+        }
+
+        // The ring is built from preallocated scratch arrays and plain struct maths: one draw of the staged
+        // bar (three gems with outlines and glow fans on the lozenge seat) must not allocate.
+        [TestCase(1920f, 1080f, 1f)]
+        [TestCase(3840f, 2160f, 2f)]
+        public void ADiamondDrawAllocatesNothing(float canvasW, float canvasH, float ppp)
+        {
+            ModHudView.DevicePixelsPerPointOverride = ppp;
+            var view = Rig(canvasW, canvasH);
+            double t = 3.0;
+            view.TickDrawForTest(t, canvasW, canvasH, true);
+            int ring = 0;
+            foreach (var pv in Mesh(view)) if (pv.C.a == 0) ring++;
+            Assert.That(ring, Is.GreaterThan(0), "no coverage ring drawn");
+            Allocations.None("boss-bar diamonds: one draw with gems, outlines and glow fans",
+                () => view.TickDrawForTest(t + 1.0, canvasW, canvasH, true));
         }
 
         [Test]
