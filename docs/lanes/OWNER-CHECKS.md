@@ -3678,6 +3678,27 @@ the camera stay thin and fade at the screen edge, and the frame is no longer was
 reproduced in a clip, so the wash fix is tested by rule only; please say if it still happens.
 Result:
 
+### 523. B576 battle-leftovers: the Magus Sisters come back to Yuna at Sanctuary Keeper
+Build: the first build with B576. At Mount Gagazet's Sanctuary Keeper (mtgz08), summon the Magus Sisters, then
+Dismiss them: Yuna walks back to her place (before, the Sisters stood far off and Yuna walked away). Try Fight and a
+win with them too. Shiva at Remiem, both looks: the flicker you reported was not reproduced (only camera cuts and the
+sash change between frames); say if the ice or a face still flickers, and when.
+Result:
+
+### 524. B579 sin-forced-paths: one-way arrows on the room maps
+Build: the first build with B579. Inside Sin (sins02) the room map shows four small blue darts at the drops, and
+Omega Ruins' first drop shows one; the legend says "One way". No other room has one. Walk to Omega Ruins' first drop
+and confirm you cannot climb back across it, and say if a drop you know of has no dart.
+Result:
+
+### 525. B573 walk-model-minigames: the chosen walker stays through Sin and walk-ins
+Build: the first build with B573. Choose Rikku (or HD Auron) as the walker: (1) walk sins09 into sins04 and through
+the Sin challenge loop: the walker stays, no flicker to Tidus; (2) walk the exit 327 to 204: the new room shows the
+walker from the start; (3) play the Jecht Shot on the boat: Tidus kicks, the walker is back when control returns, no
+flip between attempts; (4) ride a chocobo in the Calm Lands: Tidus rides (riding as the walker is a later lane), the
+walker walks before and after; (5) walk the chase of Sin and Home's escape: the walker stays while you walk.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
