@@ -52,8 +52,10 @@ namespace FFXU.Runtime.UI.Text
         // left the label then; the lines are kept while the room stays
         private float _offer = float.NaN, _room = float.NaN;
         // Lane B575: the parents whose geometry is followed (a label only as wide as its content changes shape
-        // when its row does, without a geometry change of its own)
-        private readonly List<VisualElement> _watched = new List<VisualElement>(1);
+        // when its row does, without a geometry change of its own). Each is a ParentWatch, which holds the label's
+        // state and the parent weakly (review of B575): the follow keeps neither alive, a row its hint left nor a
+        // hint taken out of its row.
+        private readonly List<ParentWatch> _watched = new List<ParentWatch>(1);
         private UnityEngine.TextCore.Text.FontAsset _font;
         private TextAnchor _anchor;
 
@@ -152,7 +154,7 @@ namespace FFXU.Runtime.UI.Text
             _label.generateVisualContent = _textDraw;
             _textDraw = null;
             _label.UnregisterCallback(_moved);
-            foreach (VisualElement parent in _watched) parent.UnregisterCallback(_moved);
+            foreach (ParentWatch watch in _watched) watch.Off();
             _watched.Clear();
             _label.RemoveFromClassList(Class);
             _label.enableRichText = _richBefore;
@@ -183,16 +185,16 @@ namespace FFXU.Runtime.UI.Text
             // Lane B575: a label as wide as its text (its lines broken before: as wide as the lines it shows) breaks
             // its lines inside the room its parent leaves it. The room is not in the label's own geometry, so it is
             // read on every call, and its parent's geometry is followed for it (Watch).
-            bool byContent = false, exact = false;
+            bool wraps = Wraps(style), byContent = false, exact = false;
             float room = float.NaN;
-            if (laidOut && Wraps(style))
+            if (laidOut && wraps)
             {
                 exact = AsWideAsItsText(_label);
                 if (exact || SizedByContent(_label))
                 {
                     byContent = true;
                     room = Room(_label);
-                    Watch();
+                    Watch(_label.parent);
                 }
             }
             if (laidOut)
@@ -260,13 +262,70 @@ namespace FFXU.Runtime.UI.Text
         private static bool Wraps(IResolvedStyle style) =>
             style.whiteSpace != WhiteSpace.NoWrap && style.whiteSpace != WhiteSpace.Pre;
 
-        /// <summary>Lane B575: whether <paramref name="e"/>'s parent is followed for its geometry.</summary>
-        private void Watch()
+        /// <summary>Lane B575: follows <paramref name="parent"/>'s geometry, unless it is followed already.</summary>
+        private void Watch(VisualElement parent)
         {
-            var parent = _label.parent;
-            if (parent == null || _watched.Contains(parent)) return;
-            _watched.Add(parent);
-            parent.RegisterCallback(_moved);
+            if (parent == null) return;
+            for (int i = _watched.Count - 1; i >= 0; i--)
+            {
+                if (_watched[i].Is(parent)) return;
+                _watched[i].Off(); // the label sits in another parent now
+                _watched.RemoveAt(i);
+            }
+            var watch = new ParentWatch(parent, this);
+            _watched.Add(watch);
+            parent.RegisterCallback(watch.Moved);
+        }
+
+        /// <summary>
+        /// Lane B575 (review): the geometry of <paramref name="watch"/>'s parent moved. The label is laid out again
+        /// while it shows keys in that parent; a watch whose label was collected, or sits in another parent now, is
+        /// dropped and takes itself off that parent.
+        /// </summary>
+        private void ParentMoved(ParentWatch watch)
+        {
+            if (_active && watch.Is(_label.parent)) Layout(false);
+            else
+            {
+                _watched.Remove(watch);
+                watch.Off();
+            }
+        }
+
+        /// <summary>
+        /// Lane B575 (review): one parent whose geometry a label follows. The parent holds this object through its
+        /// callback, and the label's state holds it while the label sits in that parent; this holds neither strongly:
+        /// a hint taken out of a row that stays (a list's pooled row, a page that rebuilds its footer) is collected
+        /// all the same, and so is a row whose hint left it.
+        /// </summary>
+        private sealed class ParentWatch
+        {
+            private readonly WeakReference<VisualElement> _parent;
+            private readonly WeakReference<KeyRunLabel> _state;
+            public readonly EventCallback<GeometryChangedEvent> Moved;
+
+            public ParentWatch(VisualElement parent, KeyRunLabel state)
+            {
+                _parent = new WeakReference<VisualElement>(parent);
+                _state = new WeakReference<KeyRunLabel>(state);
+                Moved = OnMoved;
+            }
+
+            /// <summary>Whether this watch follows <paramref name="parent"/>.</summary>
+            public bool Is(VisualElement parent) =>
+                parent != null && _parent.TryGetTarget(out var watched) && ReferenceEquals(watched, parent);
+
+            /// <summary>Takes this watch off its parent (a parent that is gone has nothing left to take it off).</summary>
+            public void Off()
+            {
+                if (_parent.TryGetTarget(out var parent)) parent.UnregisterCallback(Moved);
+            }
+
+            private void OnMoved(GeometryChangedEvent _)
+            {
+                if (_state.TryGetTarget(out var state)) state.ParentMoved(this);
+                else Off();
+            }
         }
 
         /// <summary>
