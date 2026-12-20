@@ -1499,7 +1499,10 @@ namespace FFXU.Runtime.Looks.Foliage
                     {
                         Vertices = md.Vertices,
                         Normals = md.Normals.Length == md.Vertices.Length ? md.Normals : null,
-                        Uvs = md.Uv0.Length == md.Vertices.Length ? md.Uv0 : null,
+                        // review: the set the material samples (FFX_UV1 reads the second), as the ground and grass do;
+                        // the copies carry it in both slots and the overlay in its first
+                        Uvs = setup.MatInfos[mi].Uv1 && md.Uv1.Length == md.Vertices.Length ? md.Uv1
+                            : md.Uv0.Length == md.Vertices.Length ? md.Uv0 : null,
                         Colours = md.Colours.Length == md.Vertices.Length ? md.Colours : null,
                         Triangles = md.SubmeshTris[s],
                         ToWorld = p.ToWorld,
