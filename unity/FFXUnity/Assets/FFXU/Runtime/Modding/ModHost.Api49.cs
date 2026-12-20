@@ -262,6 +262,10 @@ namespace FFXU.Modding
                 m.NavValue = NilWhy(ProgressFn + ".navmap", "the NavMap is not open");
                 return m.NavValue;
             }
+            // Lane B572: under FFXU's airship screen (Glass or Minimal) the destination the player is looking at is our
+            // cursor's, not the game's hidden list row the board holds still; "The game's" list publishes nothing, so
+            // there the game's own cursor stands. Same fields, same meaning: no API change.
+            FFXU.Runtime.AirshipMap.AirshipMapSelection.Overlay(m.NavBuffer);
             int row = BitConverter.ToInt32(m.NavBuffer, 4);
             int last = BitConverter.ToInt32(m.NavBuffer, 8);
             int dest = BitConverter.ToInt32(m.NavBuffer, 12);

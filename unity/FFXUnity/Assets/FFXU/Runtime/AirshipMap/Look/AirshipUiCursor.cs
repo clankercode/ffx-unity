@@ -41,29 +41,44 @@ namespace FFXU.Runtime.AirshipMapLooks
             Version++;
         }
 
-        /// <summary>Up (-1) or down (+1) from the keys or the pad, held keys repeating. Stops at the ends; a list
-        /// longer than the view scrolls so the cursor keeps <see cref="Margin"/> rows of room. False when nothing
-        /// moved (at an end, or a choice is being flown).</summary>
-        public bool Step(int delta)
-        {
-            if (Count == 0 || Chosen >= 0 || delta == 0) return false;
-            int next = Clamp(Index + Math.Sign(delta), 0, Count - 1);
-            if (next == Index) return false;
-            Index = next;
-            Follow();
-            Version++;
-            return true;
-        }
+        /// <summary>True when the last <see cref="Step"/> went round the end (top to bottom or bottom to top): a held
+        /// key's repeat pauses there for a beat (<see cref="AirshipUiRepeat.Pause"/>).</summary>
+        public bool LastStepWrapped { get; private set; }
+
+        /// <summary>Up (-1) or down (+1) from the keys or the pad, held keys repeating. The list wraps both ways (lane
+        /// B572: up on the first row goes to the last, down on the last to the first); a list longer than the view
+        /// scrolls so the cursor keeps <see cref="Margin"/> rows of room. False when nothing moved (a one-row list, or a
+        /// choice is being flown).</summary>
+        public bool Step(int delta) => Move(delta, wrap: true);
 
         /// <summary>The mouse wheel: one row per notch, the list following the cursor as for the keys
-        /// (<paramref name="notches"/> &gt; 0 is down).</summary>
+        /// (<paramref name="notches"/> &gt; 0 is down). The wheel stops at the ends: a spun wheel never throws the list
+        /// round to its other end.</summary>
         public bool Wheel(int notches)
         {
             if (notches == 0) return false;
             bool moved = false;
             int n = Math.Min(Math.Abs(notches), Math.Max(1, Count));
-            for (int i = 0; i < n; i++) moved |= Step(Math.Sign(notches));
+            for (int i = 0; i < n; i++) moved |= Move(Math.Sign(notches), wrap: false);
             return moved;
+        }
+
+        private bool Move(int delta, bool wrap)
+        {
+            LastStepWrapped = false;
+            if (Count == 0 || Chosen >= 0 || delta == 0) return false;
+            int next = Index + Math.Sign(delta);
+            if (next < 0 || next >= Count)
+            {
+                if (!wrap) return false;
+                next = next < 0 ? Count - 1 : 0;
+                LastStepWrapped = next != Index;
+            }
+            if (next == Index) return false;
+            Index = next;
+            Follow();
+            Version++;
+            return true;
         }
 
         /// <summary>The mouse is over row <paramref name="row"/> (in the list, or the row's place on the map). Moves
@@ -152,7 +167,7 @@ namespace FFXU.Runtime.AirshipMapLooks
     }
 
     /// <summary>A held key's repeats: the first press at once, then after a pause, then steadily (the game's own lists
-    /// feel).</summary>
+    /// feel); a wrap round the list's end pauses again (<see cref="Pause"/>).</summary>
     internal struct AirshipUiRepeat
     {
         public const float FirstDelay = 0.36f, Interval = 0.085f;
@@ -167,6 +182,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (dir != _dir) { _dir = dir; _next = now + FirstDelay; return dir; }
             if (now >= _next) { _next += Interval; if (_next < now) _next = now + Interval; return dir; }
             return 0;
+        }
+
+        /// <summary>Lane B572: the step just taken went round the list's end, so a held key waits a full
+        /// <see cref="FirstDelay"/> before it repeats again (it never spins past the wrap).</summary>
+        public void Pause(float now)
+        {
+            if (_dir != 0) _next = now + FirstDelay;
         }
     }
 }
