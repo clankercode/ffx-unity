@@ -1,4 +1,4 @@
-# B572 airship-map-fixes: the game's old route marks under our map, keys leaking from the bug report, off-screen routes
+# B572 airship-map-fixes: game route marks under our map, keys leaking from the bug report, off-screen routes, list wrap, Completionist card
 
 Owner reports, build 270, Remastered, Airship bridge (room 382 `hiku21`), destination screen with the Glass look.
 Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or copy a report's saves.
@@ -11,6 +11,11 @@ Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or c
    indicating travel is off the screen, the arrow and path isn't drawn, but should be."
 3. `.scratch/owner-2026-12-20z/reports/2026-12-20_1635_hiku21/`: "pressing 'up' when at top of list of airship
    destinations should go to bottom of list (so the list loops around in both directions)"
+4. Owner, in chat (2026-12-20 ~16:45, no report folder): "the completionist plugin i think says like 'nothing left
+   in this region' for the Sin region. Which is problematic because there are arena captures left to do but also it
+   doesn't update with the destination of the new airship world map selector." The 16:31 and 16:34 screenshots show
+   its "…in Sin / Nothing left in this region." card half hidden under our Destination panel, bottom right, while
+   our selector is on Sanubia Sands / Baaj Temple.
 
 Both screenshots show the game's yellow ball trail and red cone (`f176`, see `AirshipMapArrowProbe`) beside our
 Glass overlay's dotted route and Fahrenheit tag.
@@ -25,6 +30,12 @@ Glass overlay's dotted route and Fahrenheit tag.
 - Keys: `AirshipUiScreen.ReadInput` reads `Keyboard.current` directly (Space/C/Enter confirm, W/S/arrows step,
   Backspace back) with no check of `FfxuKeys.TextFieldFocused()`; the bug report box (UI Toolkit, registered with
   `FfxuKeys`) is open over it. About 42 runtime files read `Keyboard.current` directly.
+
+- Completionist (B400, B554; `StreamingAssets/mods/completionist/main.lua`, `Runtime/Modding/ModHost.Api49.cs`):
+  its NavMap card reads `ffxu.progress.navmap()`, the GAME's list cursor (native `completionist.rs` `navmap`), so
+  with Glass/Minimal it stays on whatever row the game's hidden list sits on. All three arena members are put in
+  region "calm" only (`ModHost.Api49.cs` ~421), so no other region ever lists captures; B537's
+  `ffxu.area_completion` (API 52) already knows each capture area's state.
 
 ## Do
 
@@ -41,14 +52,24 @@ Glass overlay's dotted route and Fahrenheit tag.
    the hop allows. Pick one, say why in the report.
 4. The destination list wraps both ways (up at the top goes to the bottom, down at the bottom to the top), with
    held-key repeat stopping at the wrap for one beat so a held key doesn't spin past it.
-5. Tests that fail first: the list wraps both ways; the game marks hidden for Glass/Minimal and kept for The game's; a key read refused while
+5. Mods follow the destination the player is looking at: `ffxu.progress.navmap()` (and anything else that reads
+   the game's NavMap cursor for a mod) reports our selector's destination while Glass/Minimal is on, the game's
+   row under "The game's"; no API break (bump/changelog per the mod API rules if a field's meaning changes). The
+   Completionist card then follows the hover/selection, and sits clear of our Destination panel and chip in both
+   looks (or its "left here" lines move into our panel; pick one, say why).
+6. Arena captures by region: every region with a capture area lists what is left there (e.g. "Monster Arena:
+   <area> captures, 6/10 fiends at ten"), from `ffxu.area_completion`, the same rule as Arena Helper's; the
+   Calm Lands keeps the creations and the overall rows. "Nothing left in this region" only when that is true.
+   Census: every destination row's card against the save's real state on 2-3 developer saves.
+7. Tests that fail first: the list wraps both ways; navmap() follows our selector; Sin with an unfinished capture
+   area lists it; the game marks hidden for Glass/Minimal and kept for The game's; a key read refused while
    a text field is focused (the shared gate, plus the airship screen); the route drawn with one/both ends off
    screen.
 
 ## Checks
 
 `tools/unity.sh check`; `python3 -I tools/check-test-filter.py "<filter>"` then `tools/unity.sh test EditMode
-"AirshipMap|AirshipUi|FfxuKeys|BugReport|Hotkey"` (adjust to what you touch); `--selftest-airship-ui` and
+"AirshipMap|AirshipUi|FfxuKeys|BugReport|Hotkey|Completionist|ArenaHelper|AreaCompletion"` (adjust to what you touch); `--selftest-airship-ui` and
 `--selftest-airship-ui-board` live with `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/airship-map-fixes`, developer saves
 only: pictures before/after with Glass, Minimal and The game's, a far destination (Besaid Falls, Baaj) with each end
 off screen.
