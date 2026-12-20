@@ -1,38 +1,41 @@
-blocked 3b158fc1b
+ready 403dcbccc
 
-# B579 sin-forced-paths: blocked on where the direction comes from
+# B579 sin-forced-paths: one-way arrows on the room maps
 
-Nothing is committed: I found no rule that provably gives the allowed direction, and the map draws
-nothing it cannot source ("Nothing is guessed").
+**What.** A one-way event line trigger draws a small cornflower dart on the minimap and the room map, the way the
+player may pass. A discovery marker under the fog, like chests and exits; legend "One way".
 
-## Found (evidence in EVIDENCE.md)
-- The walk mesh has no one-way flag. The map id word (260,110 triangles) is kind, encounter, effect,
-  dictionary, water, sound, shade. The water bits are never set; links are asymmetric only as flat
-  slivers, none in sins02.
-- The engine crosses every linked edge both ways: `Sg_IdWalk`'s one height check has a slack of 300
-  field units. Live on x-left (devsave 109): a leader walks down the bank by the chest
-  (t184, t180, t183, t182) until an event takes control.
-- The forced direction is event script. sins02 has four event line triggers (workers of type 2 with
-  a line and no exits, already in the gamedata JSON): 17 low on the chest floor, 18 mid-slope (this
-  bank), 19 and 20 (a second bank). Crossing 17 from the chest side took control and carried the
-  leader up the whole bank to (-116.8, 0, -527.1); walking down crossed 18 at
-  (-145.5, -14.9, -522.7). The owner's bank is climb-only: the reverse of the brief's "down but not
-  up".
-- Census (`tools/trigcensus.py`, `data/trigcensus.tsv`): 140 such lines in 57 events; 62 lie on
-  steep ground in 25 events. Type-2 lines also carry story and exit triggers, so a line plus the
-  slope cannot say which way is allowed, nor whether the place is forced at all.
+**Reader.** `native/ffx-unity-core/src/forced_paths.rs`, modelled on the Atel readers, reads each event line's
+trigger entries. The crossing entries ask the player's worker (the one calling SetPlayer) to move; a line is decided
+when every unconditional carry lands within 100 units of it and its floor is 1 unit clear of both ends.
+`ffxu_forced_lines` exports worker, direction and the first carry's landing place (x, z in thousandths) per decided
+line.
 
-## Blocker (owner or lead decision)
-1. Fund a script reader first (recommended): a native pass over each line's trigger entries that
-   finds the move or stop of the player and exports an allowed direction per line. The map lane is
-   small after that; sins02 lines 17-20 are its test case.
-2. Or accept an approximate rule: non-exit event lines on steep ground, the arrow toward the linked
-   higher floor. That puts unverified arrows in about 24 other events.
+**Census: 140 lines, 57 events, 329 rooms** (`data/forced-census.tsv`). 12 decided, in 5 rooms: Sin `sins0200`
+lines 17-20 drop; Besaid `bsil0300` 18 and `bsil0700` 16 drop; Farplane `ikai0100` 16, 17, 20 climb; Omega Ruins
+`omeg0000` 39, 40 climb and 42 drops. No arrow for 128: 33 nothing, 28 story, 41 conditional, 19 same floor, 3 far
+(`genk0100` 15, `guad0500` 19, `bvyt1100` 54), 4 exits (`bsil0300` 17, `kami0000` 45, `ikai0000` 16, `lchb0301` 44).
 
-## Not done
-No reader, marker, tests, build or live map pictures. No checks to run: the tree is unchanged at
-3b158fc1b. Lua session stopped; run folders removed on x-left and x-boss.
+**Choices.** Field y points down: a carry to greater y is a drop. The map probes the walk mesh 12 units across the
+line; three lines lie level, so there the dart points at the carry's place in the row. Nothing is guessed.
 
-Owner pictures, read by a glm53-flash subagent:
-`.scratch/owner-2026-12-14-h/reports/2026-12-14_2150_sins02/map.png` and `screenshot.png` (the full
-ROOM MAP): one flat teal path, no height cues, five chests, the player near the chest up-left.
+**Checks, on 403dcbccc with ffxu-dev 4ec9852db merged.** Native `forced_paths` 8/8, clippy, build, install. Fail
+first: without the crossing rule 3 of 7 native tests fail; without the carry place 1 of 8 and its EditMode test fail
+(28/29). Unity check ok; filter ok; EditMode 553: 548 passed, 0 failed, 5 skipped (29 `MapForcedLineTests`);
+`build linux64` ok. Live on x-left, devsave 109, three heads: sins02 4 darts, bsil03 1, bsil07 1, ikai01 3,
+omeg00 3.
+
+**Pictures**, read by glm53-flash: all darts on the full maps, legend right; the corner minimap confirms them only
+in ikai01 (elsewhere too small or out of view).
+`.scratch/xleft/shots3-{203,0x29,0x45,0x101,0x102}/{minimap,room,room-above}.png`
+and `.scratch/xleft/fog3/before-{classic,remastered}-{minimap,room,esc}.png`.
+
+**Known.**
+
+- `--map-fog-check` fails on devsave 109 (`walk1=818 hiddenWalk2=818`): the room starts 99.2% revealed, so no cell
+  is new. Not this lane's code.
+- Verdicts are static: conditions and map changes after the first carry are not followed.
+- Commit 8295ad743's message says Bevelle and Omega Ruins where the rooms are Besaid Island and the Farplane.
+
+**Evidence** in `.scratch/sin-forced-paths/`: `native-fail-first.log`, `mutate.sh`, `mutate-native.log`,
+`mutate-editmode.xml`, `chain5-*.log`, `editmode-merged.xml`, `live-lines.txt`.
