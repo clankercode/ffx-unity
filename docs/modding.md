@@ -888,7 +888,7 @@ watermark before it shows, as the bundled `boss-bars` does from the battle's fir
 | `ffxu.draw.bar(id, spec)` | creates or updates a vector gauge inside `group`: `"tapered"` (pointed hexagon blade), `"rounded"`, or `"slanted"` shape; 3-stop vertical or horizontal gradient fill (`fill`, `fill_left`/`fill_right`, `full_color`, `full_glow`); frosted glass (`"glass"`, `"tinted_glass"`) or solid track (`track`); lagging ember chip with rising sparks (`chip`, `chip_sparks`); smooth heal/drain (`smooth_rise`, `smooth_fall`); quarter notches and phase gems (`notches`, `stage`, `stages`, `gems`, `final_form`); form refill & 0-HP shatter triggers (`refill`, `shatter`, `snap`); and `hide_fill = true` to draw frame/track/gems without fill |
 | `ffxu.draw.plate(id, spec)` | creates or updates a compact enemy/helper/co-boss plate (`style = "ink" \| "tile" \| "numbers" \| "bare" \| "co_boss"`) with smooth compact expansion, bottom lip fill, optional gem and Overdrive line, and `hide_fill` |
 | `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing` in design px, `plate_margin`, `min_scale`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
-| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups (until the battle ends or another begins, or another monster takes the slot a float's group followed; lane B472) |
+| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `x` and `y` to hang the cue at a point of its group instead of over an element's text (`x < 0` counts from the group's right edge, `y` up from its bottom edge; lane B580), optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups (until the battle ends or another begins, or another monster takes the slot a float's group followed; lane B472) |
 | `ffxu.draw.update(id, patch)` | patches an existing group, bar, plate, or text without resending unchanged fields |
 | `ffxu.draw.remove(id)` | removes one element (removing a group removes its children and releases its claim) |
 | `ffxu.draw.clear()` | removes all `ffxu.draw` elements owned by this mod (also called automatically on reload, stop, or disable) |
@@ -937,6 +937,15 @@ epithets, form gems, phase transitions, final-form crimson bars, Overdrive gauge
 Peers with R7 threat switching), helper plates, anchored fiend plates with crowd compact mode and HUD avoidance, and
 floating damage/kill/overkill cues. Its Settings › Mods rows include **HP visibility** (`Show all HP` or
 `Only with Sensor/Scan`, which keeps the name, frame, and phase marks while hiding fill and numbers on unscanned foes).
+
+A multi-part boss's parts (helper chips, such as Yu Pagoda's) float only their kill, and since B580 that number is
+the HP the part had, hung under its own chip (float `x`, `y`). The blow's amount can be the boss's own number (one
+all-enemies blow) or a record the game's list carried over from the battle before, and it showed as a boss-sized
+number inside a 5,000 HP chip (owner reports 1650 and 1655). Bosses, co-bosses and fiends keep B338's rule: the
+larger of the blow and the HP the bar had. The bar's diamonds (form gems, the faceted fill, outlines, the lozenge
+seat and the co-boss gem) are anti-aliased in `ModHudView` with a half-device-pixel coverage ring on each side,
+sized from the HUD panel's pixels per point (`ModHudView.DevicePixelsPerPointOverride` pins it for tests), so they
+stay smooth at every UI scale; crack lines, bar tips and flourishes are still hard-edged.
 
 ## API version 15
 
