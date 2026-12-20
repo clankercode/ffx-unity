@@ -336,6 +336,214 @@ namespace FFXU.Tests
             Assert.That(lines[0], Is.EqualTo(0));
         }
 
+        // ---- lane B575 (audit-small-fixes): a hint row never narrows below its text ----
+
+        /// <summary>The Monster Arena's footer hint as its help page writes it: words, then keys (the four arrows,
+        /// confirm, exit).</summary>
+        private const string ArenaHint = "Select: {0b:4f}  Confirm: {0b:31}  Exit: {0b:39}";
+
+        /// <summary>A footer's hint: a label with no width of its own at the end of a row <paramref name="width"/> wide.</summary>
+        private static Label FooterLabel(KeyHintTests.HintPanel panel, float width)
+        {
+            var row = new VisualElement { name = "footer" };
+            row.style.position = Position.Absolute;
+            row.style.left = 20;
+            row.style.top = 20;
+            row.style.width = width;
+            row.style.flexDirection = FlexDirection.Row;
+            panel.Root.Add(row);
+            var label = Ui.Label(row, "battle-help");
+            label.style.maxHeight = StyleKeyword.None;
+            return label;
+        }
+
+        /// <summary>Frames of the panel: each answers the label's geometry change, then lays the tree out.</summary>
+        private static void Settle(KeyHintTests.HintPanel panel, Label label, int frames = 8)
+        {
+            for (int i = 0; i < frames; i++)
+            {
+                KeyRunLabel.RelayoutForTest(label);
+                panel.Layout();
+            }
+        }
+
+        /// <summary>The width of <paramref name="plain"/>'s keys as runs, on one line.</summary>
+        private static float Natural(Label label, string plain)
+        {
+            var mode = VisualElement.MeasureMode.Undefined;
+            return label.MeasureTextSize(KeyRunText.Rich(plain, KeyRunText.KeysOf(plain), false), 0f, mode, 0f, mode).x;
+        }
+
+        /// <summary>
+        /// On a label <paramref name="plain"/> is shown whole: the width of its first two parts (the hint's third part,
+        /// "Exit", begins where the measure ends) and of all of it.
+        /// </summary>
+        private static (float Two, float All) Room(Label label, string plain)
+        {
+            // measured as the footer's label draws it: a label that draws no keys counts the tags as letters
+            label.enableRichText = true;
+            string rich = KeyRunText.Rich(plain, KeyRunText.KeysOf(plain), false);
+            int third = rich.LastIndexOf("Exit:", StringComparison.Ordinal);
+            Assert.That(third, Is.GreaterThan(0), rich);
+            var mode = VisualElement.MeasureMode.Undefined;
+            float two = label.MeasureTextSize(rich.Substring(0, third).TrimEnd(), 0f, mode, 0f, mode).x;
+            float all = label.MeasureTextSize(rich, 0f, mode, 0f, mode).x;
+            Assert.That(all - two, Is.GreaterThan(20f), "the third part has a width of its own");
+            return (two, all);
+        }
+
+        /// <summary>The words of a text: its tags, a key run's padding and its thin spaces gone, its spaces one each.</summary>
+        private static string Words(string text)
+        {
+            var sb = new System.Text.StringBuilder(text.Length);
+            bool space = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '<')
+                {
+                    int close = text.IndexOf('>', i + 1);
+                    if (close >= 0) { i = close; continue; }
+                }
+                if (c == KeyRunText.Pad || c == KeyRunText.Thin) c = ' ';
+                if (c == ' ' || c == '\n') { space = sb.Length > 0; continue; }
+                if (space) sb.Append(' ');
+                space = false;
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string[] Lines(string text) => Array.ConvertAll(text.Split('\n'), Words);
+
+        /// <summary>The words of a plain text with keys as badges: the same as its rich text's (the brackets gone).</summary>
+        private static string Plain(string text) => text.Replace("[", string.Empty).Replace("]", string.Empty);
+
+        /// <summary>
+        /// Lane B575 (the owner's report of 2026-12-17 14:29, build 228, the Monster Arena): a footer's hint with no
+        /// width of its own shows a short line (the fiend list's Back), then the game's longer hint. The longer line is
+        /// shown whole: the row has room for it. Its lines were broken at the short line's width, and every layout
+        /// broke them again at the narrower width they left, down to two letters a line under an empty footer.
+        /// </summary>
+        [TestCase(0.85f, 1920, 1080), TestCase(1f, 1920, 1080), TestCase(1.25f, 1920, 1080),
+         TestCase(0.85f, 2560, 1080), TestCase(1f, 2560, 1080), TestCase(1.25f, 2560, 1080)]
+        public void AShorterLineThenTheGamesHintShowsTheHintWhole(float uiScale, int width, int height)
+        {
+            Vector2Int window = InterfaceScale.WindowForTest;
+            Vector2Int? screen = SubtitleScale.ScreenSizeForTest;
+            try
+            {
+                var size = new Vector2Int(width, height);
+                InterfaceScale.WindowForTest = size;
+                SubtitleScale.ScreenSizeForTest = size;
+                FFXU.Runtime.UserSettings.Current.UiScale = uiScale;
+                using var panel = Panel();
+                panel.Window(size, InterfaceScale.Current);
+                string where = "UI " + uiScale.ToString("0.00", CultureInfo.InvariantCulture) + ", " + width + "x" + height;
+                var label = FooterLabel(panel, panel.Root.style.width.value.value - 40f);
+                string hint = MessageView.Clean(ArenaHint);
+                Show(panel, label, MessageView.Clean(Results));
+                Settle(panel, label);
+                Show(panel, label, hint);
+                Settle(panel, label);
+                Assert.That(label.text, Does.Not.Contain("\n"), where + ": one line, as the row has room for it");
+                Assert.That(label.contentRect.width, Is.GreaterThanOrEqualTo(Natural(label, hint) - 1f),
+                    where + ": as wide as its text");
+                Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _), Is.True, where);
+                Assert.That(boxes.Length, Is.EqualTo(3), where + ": the four arrows, confirm and exit");
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = window;
+                SubtitleScale.ScreenSizeForTest = screen;
+                FFXU.Runtime.UserSettings.Current.UiScale = 1f;
+            }
+        }
+
+        /// <summary>
+        /// Lane B575: a hint a row has no room for on one line is broken at the room the row leaves, by whole hints
+        /// (at its spaces), once. The label is narrower after its lines are broken, and no layout may break them again
+        /// at that width: that narrowed the Monster Arena's hint to two letters a line.
+        /// </summary>
+        [TestCase(0.85f), TestCase(1f), TestCase(1.25f)]
+        public void AHintThatMustWrapKeepsTheLinesOfItsFirstBreak(float uiScale)
+        {
+            Vector2Int window = InterfaceScale.WindowForTest;
+            Vector2Int? screen = SubtitleScale.ScreenSizeForTest;
+            try
+            {
+                var size = new Vector2Int(1920, 1080);
+                InterfaceScale.WindowForTest = size;
+                SubtitleScale.ScreenSizeForTest = size;
+                FFXU.Runtime.UserSettings.Current.UiScale = uiScale;
+                using var panel = Panel();
+                panel.Window(size, InterfaceScale.Current);
+                string where = "UI " + uiScale.ToString("0.00", CultureInfo.InvariantCulture);
+                string hint = MessageView.Clean(ArenaHint);
+                var probe = Help(panel, 2000f);
+                panel.Layout();
+                var widths = Room(probe, hint);
+                probe.parent.RemoveFromHierarchy();
+                // room for two of the hint's three parts, not for all three
+                var label = FooterLabel(panel, widths.Item1 + (widths.Item2 - widths.Item1) * 0.3f);
+                Show(panel, label, hint);
+                Settle(panel, label, 2);
+                string first = label.text;
+                Settle(panel, label, 12);
+                Assert.That(label.text, Is.EqualTo(first), where + ": no later layout breaks the lines again");
+                string[] lines = Lines(first);
+                Assert.That(lines.Length, Is.EqualTo(2), where + ": two lines in a row this narrow: " + first);
+                Assert.That(Words(first), Is.EqualTo(Words(Plain(hint))), where + ": whole hints, broken at their spaces");
+                Assert.That(lines[1], Is.Not.Empty, where);
+                Assert.That(lines[0].Length, Is.GreaterThan(2), where + ": no line of two letters: " + first);
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = window;
+                SubtitleScale.ScreenSizeForTest = screen;
+                FFXU.Runtime.UserSettings.Current.UiScale = 1f;
+            }
+        }
+
+        /// <summary>
+        /// Lane B575: a row that changes its width after its hint wrapped: wider, the hint is one line again; narrower,
+        /// its lines are broken at the new room, by whole hints, and stay.
+        /// </summary>
+        [Test]
+        public void AWrappedHintFollowsItsRowsWidthBothWays()
+        {
+            using var panel = Panel();
+            string hint = MessageView.Clean(ArenaHint);
+            var probe = Help(panel, 2000f);
+            panel.Layout();
+            var widths = Room(probe, hint);
+            probe.parent.RemoveFromHierarchy();
+            float two = widths.Item1, natural = widths.Item2;
+            var label = FooterLabel(panel, two + (natural - two) * 0.3f);
+            var row = label.parent;
+            Show(panel, label, hint);
+            Settle(panel, label);
+            string narrow = label.text;
+            Assert.That(narrow, Does.Contain("\n"), "wrapped in the narrow row");
+
+            row.style.width = natural * 2f;
+            Settle(panel, label);
+            Assert.That(label.text, Does.Not.Contain("\n"), "one line again in the wide row");
+            Assert.That(label.contentRect.width, Is.GreaterThanOrEqualTo(natural - 1f));
+
+            // narrower than the first two parts together, wider than any one part
+            row.style.width = natural * 0.5f;
+            Settle(panel, label, 2);
+            string first = label.text;
+            Settle(panel, label, 12);
+            Assert.That(label.text, Is.EqualTo(first), "no later layout breaks the lines again");
+            string[] lines = Lines(first);
+            Assert.That(lines.Length, Is.GreaterThanOrEqualTo(2));
+            Assert.That(Words(first), Is.EqualTo(Words(Plain(hint))), "whole hints, broken at their spaces");
+            foreach (string line in lines)
+                Assert.That(line.Length, Is.GreaterThan(2), "no line of two letters: " + first);
+        }
+
         /// <summary>
         /// Review of B465: the game's messages are cleaned again at every update while they are shown (MessageView's
         /// blank test), so remembering a text that is remembered already must cost nothing.
