@@ -175,7 +175,8 @@ fn players(script: &Script) -> Vec<usize> {
 }
 
 /// A native call, or a request to a worker's entry, in a worker's code: the constants it was given (`None` where
-/// the script computes them), the entry it is in, and whether a conditional jump comes before it in that entry.
+/// the script computes them), the entry it is in, and whether the entry's straight path from its start does not
+/// reach it: what follows a conditional jump, a `ret` or an `end`, and what an unconditional jump skips.
 #[derive(Debug, Clone, PartialEq)]
 struct Call {
     /// The native; `None` for a request, whose arguments are the worker asked and its entry.
@@ -187,7 +188,10 @@ struct Call {
 
 /// Reads a worker's code straight through, entry by entry, with a small stack of the constants pushed (`pushimm`,
 /// `pushc`, `pushfc`, `neg` and the four sums of two; everything else unknown), as `ffx_import`'s gamedata reader
-/// does for a worker's shape. Returns its calls and its table of the entry each trigger kind asks for.
+/// does for a worker's shape. Returns its calls and its table of the entry each trigger kind asks for. An entry's
+/// straight path follows its fall-through code and its unconditional jumps that land forward inside the entry. Once
+/// a conditional jump, a `ret` or an `end` is read nothing later in the entry counts as unconditional but the code
+/// such a jump lands on: the rest is another block, which the entry reaches only by a jump from somewhere.
 fn calls(script: &Script, w: usize) -> (Vec<Call>, [Option<usize>; 8]) {
     let mut table = DEFAULT_ENTRIES;
     // the worker a request names need not exist (an odd or modded script): nothing to read in it then
@@ -209,12 +213,24 @@ fn calls(script: &Script, w: usize) -> (Vec<Call>, [Option<usize>; 8]) {
     let mut out = Vec::new();
     let mut stack: Vec<Option<f64>> = Vec::new();
     let (mut entry, mut conditional) = (usize::MAX, false);
+    // where an unconditional jump lands inside the entry, with the stack as it was at the jump
+    let mut lands: Option<(u32, Vec<Option<f64>>)> = None;
     for ins in &code {
         let here = entry_of(ins.offset);
         if here != entry {
             entry = here;
             stack.clear();
             conditional = false;
+            lands = None;
+        }
+        if let Some((to, saved)) = lands.take() {
+            if to == ins.offset {
+                // the jump's landing place: the straight path goes on from here
+                stack = saved;
+                conditional = false;
+            } else {
+                lands = Some((to, saved));
+            }
         }
         let op = &OPCODES[usize::from(ins.opcode)];
         let operand = ins.operand;
@@ -241,18 +257,26 @@ fn calls(script: &Script, w: usize) -> (Vec<Call>, [Option<usize>; 8]) {
                 if op.name.starts_with("popa") {
                     stack.pop();
                 }
-                if op.name != "jmp" {
-                    conditional = true;
+                if op.name == "jmp" && !conditional {
+                    // the straight path goes on where an unconditional jump lands, when that is forward and inside
+                    // the entry; the code it skips is another block's
+                    let next = worker.entries.iter().copied().filter(|start| *start > ins.offset).min();
+                    let target = operand.and_then(|i| worker.labels.get(usize::from(i))).copied();
+                    if let Some(to) = target.filter(|to| *to > ins.offset && *to < next.unwrap_or(worker.range.end)) {
+                        lands = Some((to, stack.clone()));
+                    }
                 }
+                conditional = true;
             }
             (_, Operand::Func) => {
                 let native = operand.unwrap_or(0);
                 match ARGS.iter().find(|(n, _)| *n == native).map(|&(_, n)| n) {
-                    Some(n) if stack.len() >= n => {
-                        let args = stack.split_off(stack.len() - n);
+                    // fewer than the native takes when the stack ran unknown: read as unknown arguments
+                    Some(n) => {
+                        let args = stack.split_off(stack.len() - n.min(stack.len()));
                         out.push(Call { native: Some(native), entry, args, conditional });
                     }
-                    _ => stack.clear(),
+                    None => stack.clear(),
                 }
                 // every native pushes its result; `func_facc` pops it into the float accumulator
                 if op.name == "func" {
@@ -281,7 +305,11 @@ fn calls(script: &Script, w: usize) -> (Vec<Call>, [Option<usize>; 8]) {
             }
             ("end" | "endp" | "end_1" | "endp_1" | "op_54", _) => {
                 stack.clear();
-                conditional = false;
+                conditional = true;
+            }
+            ("ret", _) => {
+                stack.clear();
+                conditional = true;
             }
             ("not" | "bnot", _) => {
                 if let Some(top) = stack.last_mut() {
@@ -647,19 +675,22 @@ mod tests {
         assert!(read(&script).is_empty(), "no line of the beach forces a direction");
     }
 
-    /// Besaid, the beach (map 306, `bvyt1100`): line 54 (y -453.1) asks the player's worker entry 6 among four
-    /// requests, and that entry carries the player 295 field units away, 6.9 up: a scene taking the party
-    /// elsewhere, not a step over the line. Read before the reader measured how far a carry goes, it said the
-    /// line was a climb.
+    /// Guadosalam (map 163, `guad0500`): line 19's crossing asks a Logic worker's entry 3, which asks the player's
+    /// worker entry 20 among its requests, and the player is carried 127 field units from the line, 4.6 up: a scene
+    /// taking the party elsewhere, not a step over the line. Read without the reach, it is a climb. (The lane's
+    /// example was Besaid beach `bvyt1100` line 54: its carry lies behind the jump the player's entry takes at its
+    /// start, see `a_request_behind_an_end_or_a_jump_is_not_on_the_straight_path`.)
     #[test]
     fn a_scene_that_takes_the_player_far_from_the_line_gives_no_direction() {
-        let Some(script) = room_script("bvyt1100 scene", 306) else { return };
+        let Some(script) = room_script("guad0500 scene", 163) else { return };
         assert_eq!(players(&script), [0]);
         let lines = scan(&script);
-        let line = lines.iter().find(|line| line.worker == 54).expect("the line");
+        let line = lines.iter().find(|line| line.worker == 19).expect("the line");
         assert_eq!((line.verdict, line.why), (Verdict::Undecided, Undecided::Away));
-        assert!(line.reach.is_some_and(|reach| reach > REACH));
-        assert!((line.target.unwrap_or(0.0) + 460.0).abs() < 0.05);
+        let reach = line.reach.expect("the carry's place");
+        assert!(reach > REACH, "{reach}");
+        assert!((reach - 127.1).abs() < 0.5, "{reach}");
+        assert!((line.target.unwrap_or(0.0) - 4.6).abs() < 0.05);
         assert!(read(&script).is_empty());
     }
 
@@ -771,8 +802,9 @@ mod tests {
     }
 
     /// A decided line's row says where the script's first carry takes the player on the ground, from the line's
-    /// middle: `bsil0300` line 18, whose floor lies level across the line itself (so the walk mesh alone cannot say
-    /// which way), names a fixed place; a `sins02` bank whose script computes the place names none.
+    /// middle: Omega Ruins `omeg0000` line 42 names a fixed place (a slide down); a `sins02` bank whose script
+    /// computes the place names none. (`bsil0300` line 18 was the line with the fixed place until the review: its
+    /// crossing switches its own trigger off, so it is a scene's, see `a_scene_that_fires_once_is_no_way`.)
     #[test]
     fn a_decided_line_says_where_the_carry_lands() {
         let Some(game_dir) = crate::test_support::game_dir("forced lines carry places") else { return };
@@ -786,11 +818,20 @@ mod tests {
             read(script).into_iter().find(|l| l.worker == w).map(|l| l.to)
         };
         let far = |to: [f32; 2]| to[0] * to[0] + to[1] * to[1];
-        let bsil = script(41).expect("the Valley's script");
+        let omeg = script(258).expect("the Omega Ruins' script");
         let sins = script(203).expect("Sin's script");
-        assert!(far(way(&bsil, 18).expect("bsil0300 line 18 is decided")) > 1.0, "its carry's place is fixed");
+        assert!(far(way(&omeg, 42).expect("omeg0000 line 42 is decided")) > 1.0, "its carry's place is fixed");
         assert_eq!(way(&sins, 17), Some([0.0, 0.0]), "sins02 line 17's script computes its place");
         assert!(far(way(&sins, 19).expect("sins02 line 19 is decided")) > 1.0, "line 19's place is fixed");
+    }
+
+    /// The event script of `map`, for the tests that read the game's own rooms.
+    fn room_by_map(test: &str, map: u16) -> Option<ffx_script::Script> {
+        let game_dir = crate::test_support::game_dir(test)?;
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let table = importer.map_table();
+        let event = table.levels.iter().flat_map(|l| l.events.iter()).find(|e| e.map == map)?;
+        Some(ffx_script::Container::parse(importer.read(&event.script).ok()?).ok()?.script)
     }
 
     /// The verdict and the reason of line trigger `w` of `script`.
@@ -933,6 +974,56 @@ mod tests {
         let script = script_of(&[player(), line(vec![], crossing())]);
         assert_eq!(verdict_of(&script, 1), (Verdict::Up, Undecided::Nothing));
         assert_eq!(drawn(&script), [(1, Verdict::Up)]);
+    }
+
+    /// What follows an `end`, a jump or a `ret` in an entry is another block, which the entry reaches only by a jump
+    /// from somewhere: the reader takes no request there as an unconditional carry.
+    #[test]
+    fn a_request_behind_an_end_or_a_jump_is_not_on_the_straight_path() {
+        // the straight path asks entry 5 (empty); entry 6 (the climb) is asked for only behind the first block
+        for (leave, _) in [(END, "end"), (("jmp", Some(0)), "jump"), (("ret", None), "ret")] {
+            let crossing: Code = asks(0, 5).into_iter().chain([leave]).chain(asks(0, 6)).chain([END]).collect();
+            let script = script_of(&[player(), line(vec![], crossing)]);
+            assert_eq!(verdict_of(&script, 1), (Verdict::Undecided, Undecided::Conditional), "behind an {leave:?}");
+        }
+        // Besaid beach `bvyt1100` line 54 asks the player's worker entry 6, which jumps away at its start; the move
+        // 295 units away after that jump is another block's. Read before the review it made the line a scene
+        // "taking the player far away"; the straight path moves nothing, so the line is story.
+        let Some(script) = room_by_map("bvyt1100 straight path", 306) else { return };
+        let line = scan(&script).into_iter().find(|line| line.worker == 54).expect("the line");
+        assert_eq!((line.verdict, line.why), (Verdict::Undecided, Undecided::Story));
+        assert_eq!((line.target, line.reach), (None, None));
+        assert!(read(&script).is_empty());
+    }
+
+    /// The same worker with a jump label at code index `at`.
+    fn with_label(mut worker: WorkerSpec, at: usize) -> WorkerSpec {
+        worker.2.push(at);
+        worker
+    }
+
+    /// An unconditional jump that lands forward inside the entry stays on the entry's straight path: the path goes
+    /// on at the label, with the stack as it was at the jump (the code it skips is another block's, and pushes
+    /// nothing). A jump back, or into another entry's code, ends the straight path at the jump. In `line()`'s
+    /// crossing entry the code after `start` begins at index 10.
+    #[test]
+    fn a_jump_forward_inside_the_entry_stays_on_the_straight_path() {
+        // over a request of entry 5 (empty) to one of entry 6 (the climb)
+        let crossing: Code = [("jmp", Some(0))].into_iter().chain(asks(0, 5)).chain(asks(0, 6)).chain([END]).collect();
+        let script = script_of(&[player(), with_label(line(vec![], crossing), 16)]);
+        let flags: Vec<_> = calls(&script, 1).0.iter().filter(|c| c.native.is_none()).map(|c| (arg(c, 1), c.conditional)).collect();
+        assert_eq!(flags, [(Some(5), true), (Some(6), false)], "forward");
+        // the switch the jump lands on is given the 1 pushed before the jump, not the 0 the skipped code pushes
+        let crossing: Code = asks(0, 6).into_iter().chain([pushimm(1), ("jmp", Some(0)), pushimm(0), native(0x0056), END]).collect();
+        let script = script_of(&[player(), with_label(line(vec![], crossing), 18)]);
+        assert_eq!(verdict_of(&script, 1), (Verdict::Up, Undecided::Nothing), "the stack at the jump");
+        // back to the entry's start: what follows the jump is not on the straight path
+        let crossing: Code = asks(0, 5).into_iter().chain([("jmp", Some(0))]).chain(asks(0, 6)).chain([END]).collect();
+        let script = script_of(&[player(), with_label(line(vec![], crossing.clone()), 10)]);
+        assert_eq!(verdict_of(&script, 1), (Verdict::Undecided, Undecided::Conditional), "back");
+        // into the next entry's code
+        let script = script_of(&[player(), with_label(line(vec![], crossing.clone()), 21)]);
+        assert_eq!(verdict_of(&script, 1), (Verdict::Undecided, Undecided::Conditional), "out of the entry");
     }
 
     /// A request of a worker the script does not have is nothing to read, not a panic in the reader's thread.
