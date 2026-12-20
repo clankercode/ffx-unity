@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# Release packages (lane B574): one self-contained file per platform, plus plain zips.
+#
+#   tools/package.sh VER [--out DIR] [--no-build] [--store]
+#
+# Builds, from this checkout:
+#   - the native plug-ins: the Windows DLL (tools/native.sh build windows) and the Linux .so against Unity's glibc
+#     2.35 sysroot (build linux-portable), each installed into the Unity project, so a package never carries a stale
+#     plug-in; their exported ffxu_ functions must match;
+#   - the release players (FFXU_RELEASE=1): Linux IL2CPP, Windows Mono, into .build/package-player/;
+#   - the launcher (native/ffxu-launcher) for Linux and Windows, and its packer.
+# Then makes, in DIR (default: the main tree's .scratch/release-package/VER):
+#   FFXUnity-VER-linux-x64              one executable file: the launcher with the player appended
+#   FFXUnity-VER-windows-x64.exe        the same for Windows (no console window)
+#   FFXUnity-VER-linux-x64.zip          the player folder, for anyone who would rather not run a self-extractor
+#   FFXUnity-VER-windows-x64.zip
+#   SHA256SUMS, README.txt              README.txt is also inside every package
+# and checks them (the census): each single file is unpacked again (its hash checked) and the result must hold
+# every licence text, no *DoNotShip* folder, no .pdb or IL2CPP symbol files, no file named like or equal to a file
+# of the game (when the game is on this machine), and on Linux no ELF needing glibc newer than 2.35. The zips must
+# list exactly the same files. Sizes are printed at the end.
+#
+# --no-build packs the players already in .build/package-player/ (the census still runs).
+# --store   packs without compression (fast, for trying the script out; never for a release).
+#
+# Each package holds ffxu-build.txt with "number VER", so the in-game bug report names the release.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+FFXU_LOCK_COMMAND="$0 $*"
+# shellcheck source=tools/shared.sh
+. "$root/tools/shared.sh"   # $shared: the main tree
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+ver="" out="" build=1 store=()
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --out) [[ $# -ge 2 ]] || usage; out=$2; shift ;;
+        --no-build) build=0 ;;
+        --store) store=(--store) ;;
+        -h|--help) usage ;;
+        -*) printf 'Unknown option: %s\n' "$1" >&2; usage ;;
+        *) [[ -z $ver ]] || usage; ver=$1 ;;
+    esac
+    shift
+done
+[[ -n $ver ]] || usage
+# A version is a file-name part: digits, letters, dots and dashes ("0.1.0", "0.1.0-rc1").
+[[ $ver =~ ^[0-9A-Za-z][0-9A-Za-z.-]{0,31}$ ]] || { printf 'VER: letters, digits, . and - only (got %s)\n' "$ver" >&2; exit 2; }
+out=${out:-$shared/.scratch/release-package/$ver}
+cd "$root"
+
+step() { printf '\n== %(%H:%M:%S)T %s\n' -1 "$*"; }
+fail() { printf 'package: FAIL: %s\n' "$*" >&2; exit 1; }
+
+players=$root/.build/package-player
+launcher_target=$root/.build/launcher-target
+crate=$root/native/ffxu-launcher
+win_target=x86_64-pc-windows-msvc
+
+for tool in zip unzip zstd objdump; do
+    command -v "$tool" >/dev/null || fail "$tool is not installed"
+done
+
+if (( build )); then
+    # Unity builds take one machine-wide lock (tools/unity.sh); the native and launcher builds are cargo builds under
+    # the shared cap. Each step stops the script on failure with its name.
+    step "native: Windows DLL"
+    tools/native.sh build windows || fail "native build windows"
+    tools/native.sh install-unity windows || fail "native install-unity windows"
+    step "native: Linux .so (glibc 2.35 sysroot)"
+    tools/native.sh build linux-portable || fail "native build linux-portable"
+    tools/native.sh install-unity linux-portable || fail "native install-unity linux-portable"
+fi
+
+step "native: the two plug-ins match"
+dll=unity/FFXUnity/Assets/FFXU/Plugins/Windows/x86_64/ffx_unity_core.dll
+so=unity/FFXUnity/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so
+exports_of() { objdump "$1" "$2" | grep -o 'ffxu_[A-Za-z0-9_]*' | sort -u; }
+dll_exports=$(exports_of -p "$dll") so_exports=$(exports_of -T "$so")
+if [[ "$dll_exports" != "$so_exports" ]]; then
+    diff <(printf '%s\n' "$dll_exports") <(printf '%s\n' "$so_exports") | head -20 >&2
+    fail "the Windows DLL and the Linux .so export different ffxu_ functions (rebuild both: drop --no-build)"
+fi
+printf 'both export the same %s ffxu_ functions\n' "$(grep -c . <<< "$so_exports")"
+for p in windows/ffx_unity_core.dll linux-portable/libffx_unity_core.so; do
+    rev=$(cat ".build/native/$p.rev" 2>/dev/null || echo none)
+    printf '%s built at %s (HEAD %s)\n' "$p" "$rev" "$(git rev-parse --short HEAD)"
+done
+if ! cmp -s ".build/native/windows/ffx_unity_core.dll" "$dll" ||
+   ! cmp -s ".build/native/linux-portable/libffx_unity_core.so" "$so"; then
+    fail "an installed plug-in is not this checkout's last build (tools/native.sh install-unity windows|linux-portable)"
+fi
+
+if (( build )); then
+    step "player: Linux IL2CPP release"
+    FFXU_PLAYER_DIR=$players FFXU_RELEASE=1 FFXU_BACKEND=il2cpp tools/unity.sh build linux64 || fail "player linux64"
+    step "player: Windows Mono release"
+    FFXU_PLAYER_DIR=$players FFXU_RELEASE=1 FFXU_BACKEND=mono tools/unity.sh build win64 || fail "player win64"
+fi
+for p in linux64/FFXUnity.x86_64 win64/FFXUnity.exe; do
+    [[ -f $players/$p ]] || fail "no $players/$p (build the players: drop --no-build)"
+done
+
+step "launcher: tests and builds"
+export CARGO_TARGET_DIR=$launcher_target
+( cd "$crate" && "$root/tools/capped.sh" cargo test --offline --release ) || fail "launcher tests"
+( cd "$crate" && "$root/tools/capped.sh" cargo build --offline --release ) || fail "launcher build linux"
+(
+    cd "$crate"
+    FFX_RUST_DIR=$("$root/tools/ffx-rust-source.sh") || exit 1
+    export PATH="$FFX_RUST_DIR/tools/shims:$PATH"
+    eval "$("$FFX_RUST_DIR/tools/xwin-env.sh" "$win_target")"
+    # The C runtime linked in, as for the plug-in: nothing for the user to install.
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static"
+    "$root/tools/capped.sh" cargo xwin build --offline --release --bin ffxu-launcher --target "$win_target"
+) || fail "launcher build windows"
+unset CARGO_TARGET_DIR
+pack=$launcher_target/release/ffxu-pack
+linux_launcher=$launcher_target/release/ffxu-launcher
+win_launcher=$launcher_target/$win_target/release/ffxu-launcher.exe
+# A GUI-subsystem exe (2) never opens a console window; a console one (3) would.
+subsystem=$(objdump -p "$win_launcher" | awk '/^Subsystem/ {print $2; exit}')
+[[ $subsystem == 00000002 ]] || fail "the Windows launcher is not a GUI program (subsystem $subsystem)"
+
+step "stage"
+stage=$root/.scratch/package-stage
+rm -rf -- "$stage"
+mkdir -p -- "$stage" "$out"
+readme=$stage/README.txt
+sed "s/{VER}/$ver/g" tools/package-README.txt > "$readme"
+for plat in linux64 win64; do
+    dest=$stage/$plat
+    # The player without Burst's debug information (DoNotShip), IL2CPP's symbols (kept outside the player folder by
+    # tools/unity.sh) and .pdb files: a release carries no debug symbols.
+    rsync -a --exclude '*_DoNotShip' --exclude '*_BackUpThisFolder_ButDontShipItWithYourGame' --exclude '*.pdb' \
+        --exclude '.scratch' "$players/$plat/" "$dest/"
+    # The release's own number for the bug report (BuildInfo reads "number").
+    sed -i "s/^number .*/number $ver/" "$dest/ffxu-build.txt"
+    lic=$dest/licenses
+    mkdir -p -- "$lic/launcher"
+    cp -- LICENSE LICENSE-CC0 THIRD-PARTY-NOTICES.md "$readme" "$dest/"
+    # Every licence file THIRD-PARTY-NOTICES.md links to, under the same path beside a copy of it in licenses/, so
+    # its links work there.
+    cp -- THIRD-PARTY-NOTICES.md "$lic/"
+    grep -oE '\]\([^)#]+\)' THIRD-PARTY-NOTICES.md | sed -E 's/^\]\((.*)\)$/\1/' | grep -v '^https\?:' | sort -u |
+        while read -r f; do install -Dm644 -- "$f" "$lic/$f"; done
+    cp -- "$crate/THIRD-PARTY-NOTICES.md" "$lic/launcher/"
+done
+
+step "pack"
+sums=()
+pack_one() { # plat program launcher name
+    local plat=$1 program=$2 launcher=$3 name=$4
+    rm -f -- "$out/$name" "$out/${name%.exe}.zip"
+    "$pack" "$launcher" "$stage/$plat" "$program" "$ver-${plat%64}" "$out/$name" "${store[@]}" ||
+        fail "pack $name"
+    # The zip: the same folder under one top folder, so unzipping never spills files.
+    local top=FFXUnity-$ver-${plat%64}
+    ( cd "$stage" && rm -rf -- "$top" && mv -- "$plat" "$top" && zip -qr -9 -X "$out/${name%.exe}.zip" "$top" &&
+      mv -- "$top" "$plat" ) || fail "zip $name"
+    sums+=("$name" "${name%.exe}.zip")
+}
+pack_one linux64 FFXUnity.x86_64 "$linux_launcher" "FFXUnity-$ver-linux-x64"
+pack_one win64 FFXUnity.exe "$win_launcher" "FFXUnity-$ver-windows-x64.exe"
+cp -- "$readme" "$out/README.txt"
+( cd "$out" && sha256sum -- "${sums[@]}" README.txt > SHA256SUMS ) || fail "SHA256SUMS"
+
+step "census"
+check=$root/.scratch/package-census
+rm -rf -- "$check"
+mkdir -p -- "$check"
+game=$(tools/find-game.sh 2>/dev/null || true)
+census_one() { # plat package
+    local plat=$1 package=$2 got=$check/$1 bad=0
+    "$pack" --extract "$out/$package" "$got" || fail "unpack $package"
+    # The zip must hold exactly what the single file holds.
+    diff <(cd "$got" && find . -type f | sed 's|^\./||' | sort) \
+         <(unzip -Z1 "$out/${package%.exe}.zip" | grep -v '/$' | sed 's|^[^/]*/||' | sort) >/dev/null ||
+        { printf '  %s: the zip and the single file hold different files\n' "$package"; bad=1; }
+    for f in LICENSE LICENSE-CC0 THIRD-PARTY-NOTICES.md README.txt licenses/launcher/THIRD-PARTY-NOTICES.md \
+             ffxu-build.txt; do
+        [[ -s $got/$f ]] || { printf '  %s: no %s\n' "$package" "$f"; bad=1; }
+    done
+    local found
+    found=$(cd "$got" && find . \( -iname '*DoNotShip*' -o -iname '*.pdb' -o -iname '*.debug' -o -iname '*.dbg' \
+        -o -iname '*_BackUpThisFolder*' -o -path '*/.scratch*' \) -print)
+    [[ -z $found ]] || { printf '  %s: debug or do-not-ship files:\n%s\n' "$package" "$found"; bad=1; }
+    grep -q "^number $ver$" "$got/ffxu-build.txt" || { printf '  %s: ffxu-build.txt is not number %s\n' "$package" "$ver"; bad=1; }
+    if [[ $plat == linux64 ]]; then
+        # Every ELF: no symbol from glibc newer than 2.35 (weak ones are optional and do not count).
+        local elf newest
+        while IFS= read -r elf; do
+            newest=$(objdump -T "$elf" 2>/dev/null | grep -v ' w ' | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            if [[ -n $newest && $(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1) != GLIBC_2.35 ]]; then
+                printf '  %s: %s needs %s\n' "$package" "${elf#"$got"/}" "$newest"; bad=1
+            fi
+        done < <(find "$got" -type f -exec sh -c 'head -c4 "$1" | grep -q "ELF"' _ {} \; -print)
+    fi
+    if [[ -n $game ]]; then
+        # Nothing of the game: no file with a game file's name (other than names any program has) and none with
+        # a game file's content.
+        local names hits
+        names=$(cd "$game" && find . -type f -printf '%f\n' | tr '[:upper:]' '[:lower:]' | sort -u)
+        hits=$(cd "$got" && find . -type f -printf '%f\n' | tr '[:upper:]' '[:lower:]' | sort -u |
+            comm -12 - <(printf '%s\n' "$names") | grep -vxE 'license(\.txt)?|readme(\.txt)?|unityplayer\.dll|unitycrashhandler64\.exe|.*\.dll' || true)
+        [[ -z $hits ]] || { printf '  %s: files named like game files:\n%s\n' "$package" "$hits"; bad=1; }
+        hits=$(comm -12 <(cd "$got" && find . -type f -size +0 -exec sha256sum {} + | cut -c1-64 | sort -u) \
+                        <(find "$game" -type f -size -64M -size +0 -exec sha256sum {} + | cut -c1-64 | sort -u) || true)
+        [[ -z $hits ]] || { printf '  %s: %s files equal to game files\n' "$package" "$(grep -c . <<< "$hits")"; bad=1; }
+    else
+        printf '  %s: the game is not on this machine: name and content checks against it skipped\n' "$package"
+    fi
+    (( bad == 0 )) || fail "census $package"
+    printf '  %s: OK (%s files)\n' "$package" "$(find "$got" -type f | grep -c .)"
+}
+census_one linux64 "FFXUnity-$ver-linux-x64"
+census_one win64 "FFXUnity-$ver-windows-x64.exe"
+rm -rf -- "$check" "$stage"
+
+step "sizes"
+( cd "$out" && ls -l -- "${sums[@]}" README.txt SHA256SUMS | awk '{printf "%-44s %8.1f MB\n", $NF, $5 / 1048576}' )
+printf '\npackage %s: done in %s\n' "$ver" "$out"
