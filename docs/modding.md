@@ -888,7 +888,7 @@ watermark before it shows, as the bundled `boss-bars` does from the battle's fir
 | `ffxu.draw.bar(id, spec)` | creates or updates a vector gauge inside `group`: `"tapered"` (pointed hexagon blade), `"rounded"`, or `"slanted"` shape; 3-stop vertical or horizontal gradient fill (`fill`, `fill_left`/`fill_right`, `full_color`, `full_glow`); frosted glass (`"glass"`, `"tinted_glass"`) or solid track (`track`); lagging ember chip with rising sparks (`chip`, `chip_sparks`); smooth heal/drain (`smooth_rise`, `smooth_fall`); quarter notches and phase gems (`notches`, `stage`, `stages`, `gems`, `final_form`); form refill & 0-HP shatter triggers (`refill`, `shatter`, `snap`); and `hide_fill = true` to draw frame/track/gems without fill |
 | `ffxu.draw.plate(id, spec)` | creates or updates a compact enemy/helper/co-boss plate (`style = "ink" \| "tile" \| "numbers" \| "bare" \| "co_boss"`) with smooth compact expansion, bottom lip fill, optional gem and Overdrive line, and `hide_fill` |
 | `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing` in design px, `plate_margin`, `min_scale`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
-| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups (until the battle ends or another begins, or another monster takes the slot a float's group followed; lane B472) |
+| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `x` and `y` to hang the cue at a point of its group instead of over an element's text (`x` counts from the group's left edge, or from its right edge when `x < 0`; `y` counts down from the group's top edge; lane B580), optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups (until the battle ends or another begins, or another monster takes the slot a float's group followed; lane B472) |
 | `ffxu.draw.update(id, patch)` | patches an existing group, bar, plate, or text without resending unchanged fields |
 | `ffxu.draw.remove(id)` | removes one element (removing a group removes its children and releases its claim) |
 | `ffxu.draw.clear()` | removes all `ffxu.draw` elements owned by this mod (also called automatically on reload, stop, or disable) |
@@ -937,6 +937,15 @@ epithets, form gems, phase transitions, final-form crimson bars, Overdrive gauge
 Peers with R7 threat switching), helper plates, anchored fiend plates with crowd compact mode and HUD avoidance, and
 floating damage/kill/overkill cues. Its Settings › Mods rows include **HP visibility** (`Show all HP` or
 `Only with Sensor/Scan`, which keeps the name, frame, and phase marks while hiding fill and numbers on unscanned foes).
+
+A multi-part boss's parts (helper chips, such as Yu Pagoda's) float only their kill, and since B580 that number is
+the HP the part had, hung under its own chip (float `x`, `y`). The blow's amount can be the boss's own number (one
+all-enemies blow) or a record the game's list carried over from the battle before, and it showed as a boss-sized
+number inside a 5,000 HP chip (owner reports 1650 and 1655). Bosses, co-bosses and fiends keep B338's rule: the
+larger of the blow and the HP the bar had. The bar's diamonds (form gems, the faceted fill, outlines, the lozenge
+seat and the co-boss gem) are anti-aliased in `ModHudView` with a half-device-pixel coverage ring on each side,
+sized from the HUD panel's pixels per point (`ModHudView.DevicePixelsPerPointOverride` pins it for tests), so they
+stay smooth at every UI scale; crack lines, bar tips and flourishes are still hard-edged.
 
 ## API version 15
 
@@ -2106,7 +2115,7 @@ mod's, and goes when the mod stops.
 | Name | What it does |
 | --- | --- |
 | `ffxu.field.set_leader_model(id[, outfit])` | Chooses the member `id` (`"tidus"`, `"yuna"`, `"auron"`, `"wakka"`, `"lulu"`, `"kimahri"`, `"rikku"`; any case) and, optionally, one of their outfits (`ffxu.field.members()` lists them). `nil` or `"tidus"` puts the story's leader back. Returns `true`, or `false, why` for an unknown member or outfit (the last choice stays). An `id` or `outfit` that is neither a string nor `nil` throws. Strings are cut to 32 letters. Costs 4. |
-| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"minigame"`, `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
+| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"minigame"` (a mini-game swapped the leader's model: the chocobo), `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
 | `ffxu.field.members()` | Read-only rows `{ id, name, outfits = { { id, name, needs_x2 } } }` in the party's order, Tidus first. Costs 8. |
 | `ffxu.on("leader_changed", fn)` | `fn(shown_model, status)` when the model drawn on the leader, or the reason, changes; never for the state the mod loaded in. |
 
@@ -2122,13 +2131,22 @@ The rules:
   sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
   Only a story scene — the script directs the shot, with a camera cut or a screen fade that lasts while the player
   has no control — puts the story's Tidus back, half a second after it (a fade that merely ends is no scene), and
-  control back brings the walker back. A room
-  change keeps it (a walked exit's fade is no scene; in a new room cuts and fades count from the player's first
-  control there).
-  Battles, blitzball and the mini-games (the Jecht Shot,
-  chocobo and other timed games, the conveyor) always draw the game's own party; the Thunder Plains lightning dodge
-  is plain field walking, so the walker stays up there too. When the walker goes, it stays drawn until the story's
-  Tidus is ready (a few frames at most), so the leader never vanishes.
+  control back brings the walker back. A room change keeps it, a walk-in without control too (lane B573: right
+  after a walked exit, the leader is found by the character the player led in the room before, while it walks or
+  runs; a scene that fades into another room, or the room after a battle, gets the story's Tidus); a walked exit's
+  fade is no scene, nor is a new room's entry (its fade-in and camera cut); a cut or a lasting fade after the entry
+  still is. Battles and blitzball always draw the game's own party. Mini-games are judged by the leader, not by the
+  game's state (lane B573): a game that takes the leader over swaps its model (the chocobo in the Calm Lands and
+  the Remiem race), so the game's own is drawn (status `"minigame"` while the game's clock runs a race, `"story"`
+  while just riding); the Jecht Shot's raw-pad loop plays Tidus's kicks, so the story's Tidus is drawn whatever
+  the player flag says (status `"minigame"`), from the loop's first update until the player has control again, so
+  a loop that leaves and returns between kicks never flips the leader; the loops the player walks Tidus through
+  (Sin's icicles, Gagazet's ring throw, the Macalania Temple patrol, the butterfly and cactuar hunts, the Bevelle
+  conveyor, the Thunder Plains lightning dodge) keep the walker, control or not. The maps where the PC port's own
+  speed booster stays off (the chase of Sin, Home's escape) swap no model either: the walker stays while the player
+  walks Tidus there. A save load starts its room over: the story's Tidus is drawn there until the player is flagged
+  in the loaded room. When the walker goes, it stays drawn until the story's Tidus is ready (a few frames at
+  most), so the leader never vanishes.
 - **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
   field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
 - **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume
@@ -3107,6 +3125,52 @@ for pass = 1, 2 do
 end
 ```
 
+## API version 54
+
+`api = 54` in `mod.toml` (lane B580, endgame-battle-ui). Everything in API 1 to 53 stays; a mod at
+`api = 53` or lower sees none of the API 54 additions.
+
+### `ffxu.cheats.clear_eternal_autolife`: take away a battle's eternal Auto-Life grant
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.clear_eternal_autolife([done])` | Clears the party's eternal Auto-Life grant in battle: the actor byte `+0x3b` the battle script set (the final battle's `MsSetEternalRelife`) and, while it was set, the statuses-2 (`+0x616`) Auto-Life bit `0x200`, on the party's actors (`0x00..0x13`) only. Queued on the game thread at the next frame boundary through `ffxu_clear_party_eternal_autolife`. Returns `true` (queued) or `false, reason` under the usual cheat gate (`cheats = true` and Settings › Mods › Allow cheat mods); refused outside a battle. `done({ ok, error? })` is called with the answer when given. A queued clear is silent (no toast, no log line), so a mod may ask every update; a refused ask is one log line and one toast as for the other cheats. |
+
+Only the script's eternal grant is removed: Auto-Life from the spell, from gear or from an auto-ability
+(actor byte `+0x3b` clear) keeps its bit, so a player who casts it later still gets it — for one
+knockout, as Auto-Life normally works. Enemies are never touched: Yu Yevon's own auto-revive and the
+pagodas' Auto-Life on it belong to the battle script and stay. The clear is idempotent: asking again
+once nothing holds the grant does nothing.
+
+```lua
+-- the final battle without its free revives
+ffxu.on("update", function()
+  if not ffxu.state.battle then return end
+  for _, e in ipairs(ffxu.state.enemies) do
+    if e.monster_id == 0x1000 + 176 and not e.dead then -- Yu Yevon
+      ffxu.cheats.clear_eternal_autolife()
+    end
+  end
+end)
+```
+
+### The bundled mod: No eternal Auto-Life
+
+`StreamingAssets/mods/no-auto-life` (`api = 54`, on by default, `cheats = true`) holds the option for the
+Yu Yevon battle. In Settings › Mods it adds one bool row, **No eternal Auto-Life (Yu Yevon)** (default
+off: the base game, nothing is cleared). With the row on — and Settings › Mods › **Allow cheat mods** on
+too, as for every cheat — the mod calls `ffxu.cheats.clear_eternal_autolife()` on every update while Yu
+Yevon (`monster_id` `0x1000 + 176`) is up in the battle, so a knocked-out party member stays down unless
+Auto-Life comes from a spell, gear or an auto-ability. With cheat mods off the mod checks
+`ffxu.cheats.allowed()` first: it shows one short toast the pickup row shows whole ("No eternal
+Auto-Life needs cheat mods on.") and writes one log line, once a battle, and asks nothing while the gate is
+off — so the battle plays as the base game and is never spammed with refusals. It keeps looking at the gate
+every update: turning **Allow cheat mods** on mid-battle applies from the next update (the Yu Yevon battle is
+the only one the option is for), and turning the option's own row off mid-battle stops the clears. Only an
+ask the game itself refused ends the asking for that battle; the host's refusal toast and log line say why
+(the mod adds nothing, since the gate is on). The row's description names the exact switch
+(Settings › Mods › Allow cheat mods).
+
 ## API version 55
 
 `api = 55` in `mod.toml` (lane B575, audit-small-fixes; 54 is lane B580's, endgame-battle-ui). Everything in API 1
@@ -3173,6 +3237,19 @@ end)
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
   gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `NoAutoLifeApi54Tests` (API 54, lane B580): `ffxu.cheats.clear_eternal_autolife` absent at API 53;
+  refused without `cheats = true` and with Allow cheat mods off (nothing reaches the game, one log line
+  and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
+  The bundled `no-auto-life` mod: off by default (the base game: Yu Yevon up, no call), the clear each
+  update with its row on, never outside that battle (in the field, another battle, Yu Yevon down) and,
+  with cheat mods off, exactly one ask-free toast and one log line over twenty updates (the toast latches
+  per battle, cleared at battle end or by an update with no battle; a refused ask with the gate on latches
+  too, with one toast: the host's refusal, naming the reason; with the gate on: one ask per update, no
+  toast; the toast is asserted whole by `ModHost.ModToast`, uncut). The row off mid-battle stops the asks;
+  the gate turned on mid-battle starts them at the next update, and off again stays silent.
+  Native `actor_hsv` test: the slice rule
+  clears `+0x3b` and the statuses-2 bit only where the eternal grant was set (spell/gear Auto-Life keeps
+  its bit), idempotent.
 - EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 50, lane B506, arena-helper): the bundled Arena helper — the
   Arena window opens only with its setting on and is field-only, draggable, remembered, closable and collapsible, no
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where

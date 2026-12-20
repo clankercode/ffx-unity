@@ -121,6 +121,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 26) Api26Cheats(m, cheats);
             if (m.Manifest.Api >= 30) Api30Cheats(m, cheats); // lane B431
             if (m.Manifest.Api >= 34) Api34Cheats(m, cheats); // lane B445 (room-flags)
+            if (m.Manifest.Api >= 54) Api54Cheats(m, cheats); // lane B580 (endgame-battle-ui)
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 

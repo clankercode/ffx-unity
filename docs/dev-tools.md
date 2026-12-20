@@ -2399,7 +2399,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere|rooms --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2473,10 +2473,28 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   `moved`, `shapes`, `motions` and `endedFree`. `--walk-talks=a,b-c` (or `all`) names the workers,
   `--walk-extra=a,b-c` adds ids the game does not list (a save sphere's: find it by trying ids), `--walk-skip`
   drops some and `--walk-census-max=S` caps each event (default 40 s). Observations only: the run passes when it
-  started and stops at a room change or an event that outlasts its cap.
+  started and stops at a room change or an event that outlasts its cap. `--walk-census-shots` (lane B573) takes each
+  event's pictures: `census-wN-1-touch` (its first window), `census-wN-swap-MODEL` (2 s after the game first draws
+  a leader it swapped, as the chocobo `f051` on devsave 82's worker 20) and `census-wN-3-end`.
 - `sphere` (`--walk-sphere=WORKER`, a save sphere's id as `census` lists it): touches it, confirms its window,
   cancels out of the save screen and waits for control: every frame the game draws the leader must show the
   walker. Pictures `sphere-1-touch`, `sphere-2-menu` and `sphere-3-end.png`.
+- `rooms` (lane B573; `--walk-rooms=MAP,ENT;MAP,ENT;...`, `--walk-exit=MAP`, `--walk-choice=NAME`, default
+  `rikku`, `--walk-seconds=S`, default 12): walks the save's own room; with `--walk-exit` it then walks out by that
+  room's exit to MAP (click to move onto the exit's middle, as the player leaves a room); then it jumps to each listed
+  room. In each room it walks with the stick, turning every 1.5 s. Counted from what the renderer draws each frame
+  (its walk slot, whenever the game shows Tidus on stage), one line per room: the entry before control (visible
+  frames the walker was drawn; those with no leader found, while the walker's model was still loading or handed
+  back by the gate; and the frames under a fade, logged only), the frames drawn as the walker while walking (and
+  those that waited for its model), the frames the game's own Tidus was drawn under control, the flips between the
+  two (counted only under control and outside battle; a battle's report is left out), the frames of a leader the
+  game swapped (the chocobo `f051`) and every mini-game state seen. It fails on a Tidus frame under control, a
+  flip, a walked exit's visible entry frame that was not the walker, or a room it could not reach or count.
+  `--walk-choice=story` is the comparison run: it counts nothing. Pictures `room-MAP-CHOICE.png`.
+  Example (the owner's Sin walk): `--devsave=110 --selftest-walk-model=rooms --walk-exit=204 --walk-rooms="324,0"`.
+  That walk cannot be driven today (2026-12-20: 15 click walks and 15 stick pushes, no room change in 60 s, the
+  same without the walker; the exit's event-line trigger is one-way, B579), so the example ends `walk-exit 204:
+  room 327 did not change in 60 s` and fails; the warp `--walk-rooms="204,0"` is the evidence until it can.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,

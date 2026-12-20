@@ -234,6 +234,7 @@ namespace FFXU.Runtime.Looks.Foliage
         // Lane B550: the region's few authored hero pieces (Macalania's frozen fall, lake ice, root crystal)
         private FloraHeroes? _heroes;
         private FloraMoonflow? _moonflow;
+        private FloraForest? _forest; // lane B549
         private string _room = "";
         private IReadOnlyList<ClassicLibrary.Part>? _partsRef;
         // Lane B427: pre-battle field room foliage kept parked (hidden, not destroyed) while in /btlmap/.
@@ -328,6 +329,9 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B578: the Moonflow's copies of its own plants, and their triangles.</summary>
         public int MoonflowCopies => ActiveReady ? (_moonflow?.Copies ?? 0) : 0;
         public int MoonflowTriangles => ActiveReady ? (_moonflow?.Triangles ?? 0) : 0;
+        public int ForestPlants => ActiveReady ? (_forest?.Plants ?? 0) : 0;
+        public int ForestLights => ActiveReady ? (_forest?.Lights ?? 0) : 0;
+        public int ForestWoodMats => ActiveReady ? (_forest?.WoodMats ?? 0) : 0;
         public int MossMaterials => ActiveReady ? (_moss?.MaterialCount ?? 0) : 0;
         /// <summary>Lane B548: the room's lake materials (Macalania's frozen lake: deep ice, snow, wind), 0 elsewhere.</summary>
         public int LakeMaterials => ActiveReady ? (_lake?.MaterialCount ?? 0) : 0;
@@ -457,6 +461,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _crystal = new FloraMacalania();
                 _heroes = new FloraHeroes();
                 _moonflow = new FloraMoonflow();
+                _forest = new FloraForest();
             }
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
@@ -493,6 +498,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _crystal?.Dispose();
             _heroes?.Dispose();
             _moonflow?.Dispose();
+            _forest?.Dispose();
             FloraTextures.Dispose();
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
@@ -1354,14 +1360,17 @@ namespace FFXU.Runtime.Looks.Foliage
 
             // Lane B548: a frozen lake (Macalania's set, a lake's level ice, no crystal trees) wears the lake on its own
             // ice, snow and banks instead of the B404 pieces; --crystal-look=current|frost|rooted|accents keeps the old.
-            int iceTris = 0, crystalTrees = 0;
+            int iceTris = 0, crystalTrees = 0, crystalPlants = 0;
             for (int mi = 0; mi < matCount; mi++)
             {
                 if (kinds[mi] == SceneKind.GroundIce) iceTris += allTris[mi];
                 else if (kinds[mi] == SceneKind.CrystalTree) crystalTrees++;
+                else if (kinds[mi] == SceneKind.CrystalFoliage && allTris[mi] > 0) crystalPlants++;
             }
             bool lakeRoom = FloraLake.IsLakeRoom(setup.RegionSet, iceTris, crystalTrees);
-            var look = FloraMacalania.RoomLook(lakeRoom, FloraMacalania.LookArg);
+            // lane B549: the forest rooms (crystal trees or a few crystal plant mats, not a lake) wear FloraForest instead
+            bool forestRoom = FloraMacalania.IsForestRoom(setup.RegionSet, lakeRoom, crystalTrees, crystalPlants);
+            var look = FloraMacalania.RoomLook(lakeRoom, forestRoom, FloraMacalania.LookArg);
             var lakeKinds = new Dictionary<SceneKind, (int Mats, int Deep)>();
             int lakeMats = 0, lakeDeep = 0, lakeTris = 0, lakeWarm = 0;
             if (look == FloraMacalania.CrystalLook.Lake && setup.LakeSupported && setup.FoliageBuilt)
@@ -1538,6 +1547,91 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 output.Heroes = FloraHeroes.PlanRoom(setup.Room, setup.HeroPlacements, setup.HeroMeshTexts, skins, Field);
             }
+
+            // Lane B549: the forest's crystal plants, their light, the living wood and the air (mcfr rooms).
+            if (look == FloraMacalania.CrystalLook.Forest && setup.FoliageBuilt && !FloraForest.IsOff(FloraForest.Arg))
+            {
+                ct.ThrowIfCancellationRequested();
+                output.Forest = FloraForest.ComputeData(ForestInputs(setup, kinds, allTris, visible, output, floor, accept, tiles));
+                output.RegionLog = (output.RegionLog ?? "") + "\n" + output.Forest.Log;
+            }
+        }
+
+        /// <summary>Lane B549: what FloraForest's worker needs of the room (its visible map surfaces, materials and walk).</summary>
+        private static FloraForest.Inputs ForestInputs(RoomSetup setup, SceneKind[] kinds, int[] allTris, bool[] visible,
+            WorkerOutput output, RoomMap.WalkGeometry floor, Func<Vector3, bool> accept, Color32[]?[] tiles)
+        {
+            int matCount = setup.MatInfos.Count;
+            var inputs = new FloraForest.Inputs
+            {
+                Room = setup.Room ?? "",
+                Materials = new FloraForest.MatFacts[matCount],
+                Accept = accept,
+                Strengths = FloraForest.Strengths,
+                High = setup.High,
+            };
+            for (int mi = 0; mi < matCount; mi++)
+            {
+                var info = setup.MatInfos[mi];
+                var x = output.MatMeasures[mi];
+                var facts = new FloraForest.MatFacts
+                {
+                    Kind = kinds[mi],
+                    Saturation = x.Saturation,
+                    Luminance = x.MeanLum,
+                    Opaque = info.IsClassicMap && info.DstBlend < .5f && info.ZWrite > .5f,
+                };
+                if (FloraForest.IsCrystal(kinds[mi]) && info.TextureIndex >= 0 && info.TextureIndex < tiles.Length
+                    && tiles[info.TextureIndex] is { } texels)
+                {
+                    FloraMacalania.TextureWindows(texels, ProbeSize, info.AlphaTest ? info.AlphaThreshold : 0f, out var glow, out _);
+                    var mc = info.MaterialColour;
+                    facts.Glow = new Color(Mathf.Clamp01(glow.r * mc.x), Mathf.Clamp01(glow.g * mc.y), Mathf.Clamp01(glow.b * mc.z));
+                }
+                inputs.Materials[mi] = facts;
+            }
+            for (int pi = 0; pi < setup.Parts.Count; pi++)
+            {
+                var p = setup.Parts[pi];
+                if (p.IsSky || (!p.Visible && !LegacyPlacement)) continue;
+                var md = p.MeshData;
+                int subCount = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
+                for (int s = 0; s < subCount; s++)
+                {
+                    int mi = p.MatIndices[s];
+                    if (mi < 0 || mi >= matCount || !setup.MatInfos[mi].IsClassicMap || allTris[mi] == 0 || !visible[mi]) continue;
+                    inputs.Sources.Add(new FloraForest.SourceMesh
+                    {
+                        Vertices = md.Vertices,
+                        Normals = md.Normals.Length == md.Vertices.Length ? md.Normals : null,
+                        // review: the set the material samples (FFX_UV1 reads the second), as the ground and grass do;
+                        // the copies carry it in both slots and the overlay in its first
+                        Uvs = setup.MatInfos[mi].Uv1 && md.Uv1.Length == md.Vertices.Length ? md.Uv1
+                            : md.Uv0.Length == md.Vertices.Length ? md.Uv0 : null,
+                        Colours = md.Colours.Length == md.Vertices.Length ? md.Colours : null,
+                        Triangles = md.SubmeshTris[s],
+                        ToWorld = p.ToWorld,
+                        MaterialIndex = mi,
+                        Kind = kinds[mi],
+                    });
+                }
+            }
+            if (floor.FloorVertices.Length > 0)
+            {
+                var r = floor.FieldRect;
+                RoomMap.WalkGeometry walk = floor;
+                inputs.Field = (px, pz) =>
+                {
+                    var f = walk.SampleField(px, pz);
+                    float dx = Mathf.Max(0, Mathf.Max(r.x - px, px - (r.x + r.z)));
+                    float dz = Mathf.Max(0, Mathf.Max(r.y - pz, pz - (r.y + r.w)));
+                    return new Vector2(f.x + Mathf.Sqrt(dx * dx + dz * dz), f.y);
+                };
+                var fv = floor.FloorVertices;
+                for (int t = 0; t + 2 < fv.Length && t + 2 < floor.FloorColours.Length; t += 3)
+                    if (floor.FloorColours[t].r == 0) inputs.WalkPoints.Add((fv[t] + fv[t + 1] + fv[t + 2]) / 3f);
+            }
+            return inputs;
         }
 
         /// <summary>
@@ -1684,6 +1778,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (CrystalOn) _crystal?.QueueDraws(_floraPass);
                         if (HeroesOn) _heroes?.QueueDraws(_floraPass, camera);
                         if (MoonflowOn) _moonflow?.QueueDraws(_floraPass, camera);
+                        if (ForestOn) _forest?.QueueDraws(_floraPass, camera);
                     }
                     if (_vinesActive) _vines?.QueueDraws(_floraPass);
                     if (_pathActive) _jointPlants?.QueueDraws(_floraPass);
@@ -1739,6 +1834,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public bool MoonflowOn = GameSettings.Arg("flora-moonflow") != "off" && !GameSettings.Flag("flora-r6-only");
         /// <summary>Lane B550: the region's hero pieces; <c>--heroes=off</c> for a run, <c>--heroes=a,b</c> for some.</summary>
         public bool HeroesOn = !FloraHeroes.NoneWanted(FloraHeroes.Only) && !GameSettings.Flag("flora-r6-only");
+        /// <summary>Lane B549: the forest's plants, light, wood and air (--flora-forest=off hides them).</summary>
+        public bool ForestOn = !FloraForest.IsOff(FloraForest.Arg) && !GameSettings.Flag("flora-r6-only");
         /// <summary>
         /// Lane B548: Macalania's frozen lake on its own ice and snow (<c>--flora-lake=off</c> or <c>classic</c> for a run
         /// leaves the game's surfaces; <c>subtle|new|strong|ice|wind|snow|a,b,c</c> set the strengths, see
@@ -1906,6 +2003,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public FloraHeroes.Plan? Heroes;
             // Lane B578: the Moonflow's own plants re-instanced (copies of the room's lilies, blossoms, reeds, bank plants)
             public FloraMoonflow.BuiltData? Moonflow;
+            public FloraForest.BuiltData? Forest; // lane B549
         }
 
         private sealed class RoomSetup
@@ -3806,6 +3904,13 @@ namespace FFXU.Runtime.Looks.Foliage
                         Debug.Log(heroes.Log);
                     }
                     else _heroes?.Clear();
+                    // lane B549: the forest's plants, crystal light, living wood and air
+                    if (output.Forest is { IsEmpty: false } forest)
+                    {
+                        _forest ??= new FloraForest();
+                        _forest.ApplyData(forest, setup.Materials, FloraForest.Strengths);
+                    }
+                    else _forest?.Clear();
                     break;
                 case 9:
                     // lane B578: the Moonflow's copies of its own plants, each in the room's own foliage copy of its material
@@ -4232,6 +4337,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _crystal?.Clear();
             _heroes?.Clear();
             _moonflow?.Clear();
+            _forest?.Clear();
             _ground.Clear();
             _plantIslands.Clear();
             _treeCanopies.Clear();

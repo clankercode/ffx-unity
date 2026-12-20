@@ -30,7 +30,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -2473,6 +2473,16 @@ namespace FFXU.Modding
 
         /// <summary>Settings › Mods › Allow cheat mods, or <c>--allow-cheat-mods</c> for this run.</summary>
         public bool CheatsAllowed => UserSettings.Current.AllowCheatMods || GameSettings.Flag("allow-cheat-mods");
+
+        /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
+        public bool ClearPartyEternalAutolife(out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return false; }
+            if (game.ClearPartyEternalAutolife()) return true;
+            error = game.LastError;
+            return false;
+        }
 
         public long GrantAp(uint mask, uint amount, out string error)
         {
