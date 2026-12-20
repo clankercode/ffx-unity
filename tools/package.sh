@@ -60,6 +60,13 @@ win_target=x86_64-pc-windows-msvc
 for tool in zip unzip zstd objdump; do
     command -v "$tool" >/dev/null || fail "$tool is not installed"
 done
+# A release is built from a commit: the players from HEAD (FFXU_UNITY_SOURCE=head), the plug-ins and the launcher from
+# this checkout, which must therefore match HEAD (untracked files such as PROMPT.md do not count).
+dirty=$(git status --porcelain --untracked-files=no) || fail "git status"
+[[ -z $dirty ]] || { printf '%s\n' "$dirty" >&2; fail "uncommitted changes: commit them first (a release is built from HEAD)"; }
+# No build machine's paths in anything shipped: the Cargo home and the checkouts become short names (tools/native.sh
+# does the same for the plug-ins; the census below fails on any that are left).
+remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$root=ffxu --remap-path-prefix=$shared=ffxu"
 
 if (( build )); then
     # Unity builds take one machine-wide lock (tools/unity.sh); the native and launcher builds are cargo builds under
@@ -85,6 +92,10 @@ printf 'both export the same %s ffxu_ functions\n' "$(grep -c . <<< "$so_exports
 for p in windows/ffx_unity_core.dll linux-portable/libffx_unity_core.so; do
     rev=$(cat ".build/native/$p.rev" 2>/dev/null || echo none)
     printf '%s built at %s (HEAD %s)\n' "$p" "$rev" "$(git rev-parse --short HEAD)"
+    # Stale: the plug-in's sources or its build script changed since it was built (the launcher is not part of it).
+    git rev-parse -q --verify "$rev^{commit}" >/dev/null || fail "$p: built at an unknown commit ($rev): drop --no-build"
+    git diff --quiet "$rev" HEAD -- native ':!native/ffxu-launcher' tools/native.sh tools/ffx-rust-source.sh docs/upstream ||
+        fail "$p was built at $rev and its sources changed since: drop --no-build"
 done
 if ! cmp -s ".build/native/windows/ffx_unity_core.dll" "$dll" ||
    ! cmp -s ".build/native/linux-portable/libffx_unity_core.so" "$so"; then
@@ -93,9 +104,11 @@ fi
 
 if (( build )); then
     step "player: Linux IL2CPP release"
-    FFXU_PLAYER_DIR=$players FFXU_RELEASE=1 FFXU_BACKEND=il2cpp tools/unity.sh build linux64 || fail "player linux64"
+    FFXU_UNITY_SOURCE=head FFXU_PLAYER_DIR=$players FFXU_RELEASE=1 FFXU_BACKEND=il2cpp tools/unity.sh build linux64 ||
+        fail "player linux64"
     step "player: Windows Mono release"
-    FFXU_PLAYER_DIR=$players FFXU_RELEASE=1 FFXU_BACKEND=mono tools/unity.sh build win64 || fail "player win64"
+    FFXU_UNITY_SOURCE=head FFXU_PLAYER_DIR=$players FFXU_RELEASE=1 FFXU_BACKEND=mono tools/unity.sh build win64 ||
+        fail "player win64"
 fi
 for p in linux64/FFXUnity.x86_64 win64/FFXUnity.exe; do
     [[ -f $players/$p ]] || fail "no $players/$p (build the players: drop --no-build)"
@@ -103,15 +116,15 @@ done
 
 step "launcher: tests and builds"
 export CARGO_TARGET_DIR=$launcher_target
-( cd "$crate" && "$root/tools/capped.sh" cargo test --offline --release ) || fail "launcher tests"
-( cd "$crate" && "$root/tools/capped.sh" cargo build --offline --release ) || fail "launcher build linux"
+( cd "$crate" && RUSTFLAGS=$remap "$root/tools/capped.sh" cargo test --offline --release ) || fail "launcher tests"
+( cd "$crate" && RUSTFLAGS=$remap "$root/tools/capped.sh" cargo build --offline --release ) || fail "launcher build linux"
 (
     cd "$crate"
     FFX_RUST_DIR=$("$root/tools/ffx-rust-source.sh") || exit 1
     export PATH="$FFX_RUST_DIR/tools/shims:$PATH"
     eval "$("$FFX_RUST_DIR/tools/xwin-env.sh" "$win_target")"
     # The C runtime linked in, as for the plug-in: nothing for the user to install.
-    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static"
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static $remap"
     "$root/tools/capped.sh" cargo xwin build --offline --release --bin ffxu-launcher --target "$win_target"
 ) || fail "launcher build windows"
 unset CARGO_TARGET_DIR
@@ -122,6 +135,14 @@ win_launcher=$launcher_target/$win_target/release/ffxu-launcher.exe
 # awk reads to the end: an early exit would SIGPIPE objdump and, under pipefail, end the script silently.
 subsystem=$(objdump -p "$win_launcher" | awk '/^Subsystem/ && !s {s = $2} END {print s}')
 [[ $subsystem == 00000002 ]] || fail "the Windows launcher is not a GUI program (subsystem $subsystem)"
+# The Linux launcher runs before anything is unpacked: it too must need nothing newer than glibc 2.35.
+newest=$(objdump -T "$linux_launcher" | { grep -v ' w ' || true; } | { grep -o 'GLIBC_[0-9.]*' || true; } | sort -uV | tail -1)
+[[ -n $newest && $(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1) == GLIBC_2.35 ]] ||
+    fail "the Linux launcher needs ${newest:-no versioned glibc?} (more than glibc 2.35)"
+printf 'Linux launcher needs at most %s\n' "$newest"
+# The launchers are not inside the unpacked folders the census reads: check them for build paths here.
+leaks=$(grep -laF -e "$HOME/" -e "$root/" -e "$shared/" -- "$linux_launcher" "$win_launcher" || true)
+[[ -z $leaks ]] || fail "build paths inside: $leaks"
 
 step "stage"
 stage=$root/.scratch/package-stage
@@ -200,6 +221,15 @@ census_one() { # plat package
             fi
         done < <(find "$got" -type f -exec sh -c 'head -c4 "$1" | grep -q "ELF"' _ {} \; -print)
     fi
+    # No build machine's paths, user name or machine names in any shipped file (panic messages, PDB paths,
+    # [CallerFilePath] strings). Fixed strings, so random bytes of compressed data can't match.
+    local leaks user pats=(-e "$HOME/" -e "$root/" -e "$shared/")
+    user=$(id -un)
+    (( ${#user} >= 5 )) && pats+=(-e "$user")   # a short name would match by chance
+    # Machine names as whole words ("ffx-bossbars" is a crate name, not x-boss).
+    leaks=$( { grep -rlaF "${pats[@]}" -- "$got"; grep -rlaE '(^|[^[:alnum:]_-])(x-boss|x-left)([^[:alnum:]_-]|$)' -- "$got"; } |
+        sort -u || true)
+    [[ -z $leaks ]] || { printf '  %s: files holding a local path, user or machine name:\n%s\n' "$package" "$leaks"; bad=1; }
     if [[ -n $game ]]; then
         # Nothing of the game: no file with a game file's name (other than names any program has) and none with
         # a game file's content.
@@ -247,14 +277,22 @@ Saves, settings, mods and the log live in:
 - Windows: \`%USERPROFILE%\\AppData\\LocalLow\\ffx-unity\\FFX Unity\\\`
 - Linux: \`~/.config/unity3d/ffx-unity/FFX Unity/\`
 
+To uninstall, delete the downloaded file and the cache folder; delete the folder above too to remove saves and
+settings.
+
+FFXU's own code is under the Unlicense or CC0 1.0; code ported from gd-ffx and ffx-rust keeps its MIT OR Apache-2.0
+licence, and bundled libraries and fonts keep theirs (THIRD-PARTY-NOTICES.md and \`licenses/\` inside each package).
+FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd.
+
 Check the downloads with \`SHA256SUMS\` (\`sha256sum -c SHA256SUMS\`). README.txt has the rest.
 EOF
 target=${FFXU_PUBLIC_SHA:-PUBLIC_COMMIT_OF_$(git rev-parse --short=12 HEAD)}
 printf 'Run by hand after sync.sh (the target is the public commit for HEAD %s):\n\n' "$(git rev-parse --short=12 HEAD)"
 printf 'gh release create v%s --repo clankercode/ffx-unity --prerelease --target %s \\\n' "$ver" "$target"
 printf '  --title %q --notes-file %q \\\n' "FFX Unity $ver" "$out/RELEASE-NOTES.md"
-printf '  %q %q %q %q %q\n' "$out/FFXUnity-$ver-linux-x64" "$out/FFXUnity-$ver-windows-x64.exe" \
-    "$out/FFXUnity-$ver-linux-x64.zip" "$out/FFXUnity-$ver-windows-x64.zip" "$out/SHA256SUMS"
+# Every file SHA256SUMS lists is uploaded with it, so `sha256sum -c SHA256SUMS` passes on a full download.
+printf '  %q %q %q %q %q %q\n' "$out/FFXUnity-$ver-linux-x64" "$out/FFXUnity-$ver-windows-x64.exe" \
+    "$out/FFXUnity-$ver-linux-x64.zip" "$out/FFXUnity-$ver-windows-x64.zip" "$out/README.txt" "$out/SHA256SUMS"
 [[ -n ${FFXU_PUBLIC_SHA:-} ]] || printf '\n(set FFXU_PUBLIC_SHA=<public commit> to fill in --target)\n'
 
 printf '\npackage %s: done in %s\n' "$ver" "$out"
