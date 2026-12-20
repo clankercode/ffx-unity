@@ -655,7 +655,7 @@ namespace FFXU.Runtime.UI.Shop
             if (_model.SellMarkedCount > 0)
             {
                 bool keyPressed = FfxuKeys.Pressed(FfxuAction.EquipMark);
-                var pad = Gamepad.current;
+                var pad = FfxuKeys.ScreenPad();
                 bool padPressed = pad != null && pad.buttonWest.wasPressedThisFrame;
                 if (keyPressed || padPressed)
                 {
@@ -771,8 +771,8 @@ namespace FFXU.Runtime.UI.Shop
 
         private void ReadOwnModalInput()
         {
-            var kb = Keyboard.current;
-            var pad = Gamepad.current;
+            var kb = FfxuKeys.ScreenKeyboard();
+            var pad = FfxuKeys.ScreenPad();
             var heldDir = GameInput.ReadHeldDirection();
             bool dirEdge = heldDir != _ownModalLastDir;
             _ownModalLastDir = heldDir;
@@ -1371,7 +1371,7 @@ namespace FFXU.Runtime.UI.Shop
         private static bool PlayerActedThisFrame()
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
                 || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
                 || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
@@ -1380,7 +1380,7 @@ namespace FFXU.Runtime.UI.Shop
                 || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame
                 || kb.escapeKey.wasPressedThisFrame))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad != null && (pad.dpad.up.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame
                 || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
                 || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
