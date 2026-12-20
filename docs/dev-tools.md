@@ -1745,6 +1745,9 @@ Lane B404: in a room with a region set (Macalania's crystal pieces), `--foliage-
 the set is off in every phase before it, so `+crystal` minus `+detail` is the set's own cost. `--flora-crystal=off`
 (the set off), `--flora-set=default` (the general flora in a region that has its own set) and `--flora-set-log` (one
 `ffx flora set:` line per material: kind, facts, pieces) are in `Runtime/Look/Foliage/README.md`.
+Lane B578: the Moonflow (`genk*`) has its own set: `--moonflow-look=native|lush|field` (the room's own lilies,
+blossoms, reeds and bank plants re-instanced; twice as many plus generated clumps; none), `--flora-moonflow=off` (the
+copies off) and its `moonflow <look>:` log line are in `Runtime/Look/Foliage/README.md`.
 Lane B550: in a room with hero pieces (`Resources/Heroes/placements.txt`), `--foliage-cost` adds a last `+heroes` phase:
 the pieces are off in every phase before it, so `+heroes` minus the phase before is their own cost.
 `--heroes=off|a,b` and `--hero-dir=DIR` are in `Runtime/Look/Foliage/README.md`.

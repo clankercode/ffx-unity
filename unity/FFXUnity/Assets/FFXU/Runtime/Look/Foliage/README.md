@@ -237,6 +237,30 @@ shaders sets its values through a MaterialPropertyBlock, and Unity keeps a draw 
 the move alone changes no SetPass calls (none measured: the lane's report has after numbers only). Instancing offsets
 and per-draw values that are not Properties stay outside the buffer.
 
+### The Moonflow set (`Look/Flora/FloraMoonflow.cs`)
+
+Lane B578. The Moonflow's rooms (`genk*`, region `moonflow`) take their own set: the generic Remastered ferns and
+meadow clumps do not belong on its dark still water, and the room's own plants (lily pads lying in the surface,
+moonflow blossoms and reeds standing in the shallows, small tufts on the banks) are the right ones. The set:
+
+- classes the room as Field (no generic ferns), draws no generated bushes, and keeps only the Forest-density
+  wildflowers and grass;
+- copies the room's own small plant islands (`ClassifyIsland`: at most 48 triangles and 2.5 m tall; a water plant by
+  `FoliageRules.IsStillWaterPlant`, a bank plant a grass or leaf card 0.2-2.5 m tall above the water) as world-baked
+  meshes with their own material copy (`CreatedPlantMats`), texture, baked light and sway weights. A water copy is set
+  near another water plant, at its donor's height, only where the water lies over no ground; a bank copy is set near
+  another bank plant on the ground (`FloraGroundSupport`). Copies keep 0.8 m off the walked floor (water copies up to
+  32 m out, bank copies up to 7 m), one per 0.4 m (water) or 0.5 m (bank) cell, each turned, sized 0.85-1.15 and
+  given its own sway seed. Low quality makes half as many; at most 2400 copies (900 on Low) and 200,000 vertices.
+- Every water plant in every room (not only here) takes the still-water sway profile (`FoliageRules.StillWaterProfile`):
+  tree-like stiffness and a third of the amplitude, so lilies drift instead of fluttering.
+
+Visual only: no collider, walk mesh or game state. The copies are drawn in the flora pass (and its depth-normals
+prepass), frustum-culled per material, with no shadow caster. `--moonflow-look=native|lush|field` picks the look
+(native, the default: the copies as above; lush: twice the copies plus the generated meadow clumps; field: no
+copies), `--flora-moonflow=off` turns the copies off, and `--flora-set=default` gives the general flora back. The
+log prints `moonflow <look>: N water + M bank donor(s) -> ... cop(ies), draw(s), triangle(s)` per room.
+
 ## Settings and flags
 
 - "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low drops near-camera detail and drifting underwater motes, and reduces grass, ground-cover, bush and seabed density.
