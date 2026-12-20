@@ -223,16 +223,19 @@ namespace FFXU.Tests
             // catches: a change the screen never redraws for, or a redraw every frame for nothing
             var c = new AirshipUiCursor(5, 3);
             int v = c.Version;
-            c.Step(-1);
             c.Hover(0);
             c.Wheel(0);
-            Assert.That(c.Version, Is.EqualTo(v));
+            c.Wheel(-1);
+            Assert.That(c.Version, Is.EqualTo(v), "hover on the row it is on, no wheel and the wheel at the top");
             c.Step(1);
             Assert.That(c.Version, Is.EqualTo(v + 1));
             c.Press();
             Assert.That(c.Version, Is.EqualTo(v + 2));
             c.Back();
             Assert.That(c.Version, Is.EqualTo(v + 3));
+            c.Step(-1);
+            c.Step(-1);
+            Assert.That(c.Version, Is.EqualTo(v + 5), "up at the top wraps to the bottom (B572), a change");
         }
 
         [Test]
