@@ -997,9 +997,10 @@ namespace FFXU.Runtime
         /// Lane B569: taps the real T key (a keyboard of the self-test's own) and checks the panel follows it while
         /// the title names it, and is left alone while somebody else holds T (the title and the button leave "[T]" out
         /// then). The owner's report of 2026-12-18: "[T] key doesn't work for grid stats" (a mod's pause key had T, and
-        /// the title still said "[T]"). With <c>--mods</c> the bundled Smarter Autobattle is on: T is the grid's. With
-        /// <c>--bind=free-camera:T</c> it is somebody else's. The same rule covers G: Auto-fill names it only while it
-        /// is the grid's.
+        /// the title still said "[T]"). With <c>--mods</c> the bundled Smarter Autobattle is on: T is the grid's. T is
+        /// somebody else's when the saved settings put another holder on it (the EditMode test moves the free camera's
+        /// key there). <c>--bind=</c> does not count for that: it changes where an action listens in this run only,
+        /// the rule that asks who holds a key reads the saved settings, and so does this round.
         /// </summary>
         private IEnumerator StatsKeyRound(SphereGridView grid)
         {
