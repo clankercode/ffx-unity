@@ -79,6 +79,9 @@ namespace FFXU.Runtime.Rooms3D
         private readonly HashSet<int> _floorsTried = new HashSet<int>();
         /// <summary>Lane B514: each scene's walkable floor triangles in world space (three corners each), for cloth.</summary>
         private readonly Dictionary<int, Vector3[]> _floorTris = new Dictionary<int, Vector3[]>();
+        /// <summary>Lane B577: the floor alpha from which the floor counts for cloth: the inner collar's, the cut the
+        /// under-floor depth pass makes (FfxuRoomFloor.shader, <c>clip(i.edgeAlpha - .849)</c>).</summary>
+        internal const float FloorCut = RoomGeometry.FloorInnerAlpha - 0.001f;
         private readonly Transform _root;
         private readonly List<Source> _pending = new List<Source>();
         private readonly List<Vector3> _vertices = new List<Vector3>(), _normals = new List<Vector3>(), _planeVertices = new List<Vector3>();
@@ -531,17 +534,19 @@ namespace FFXU.Runtime.Rooms3D
             r.reflectionProbeUsage = ReflectionProbeUsage.Off;
             r.enabled = false;
             _floors[scene] = (go, mesh, r);
-            // lane B514: the walkable triangles (the core, before the soft skirt) in world space, for cloth to rest on
+            // lane B514: the walkable triangles in world space, for cloth to rest on. Lane B577: the walk mesh and its inner
+            // collar, the same region the under-floor depth pass hides cloth below (FloorCut); with the core alone the
+            // collar hid a train's edge that nothing held up (maca01's dark wedges).
             int core = 0;
             for (int i = 0; i + 2 < _triangles.Count; i += 3)
-                if (_floorColors[_triangles[i]].a >= .999f && _floorColors[_triangles[i + 1]].a >= .999f
-                    && _floorColors[_triangles[i + 2]].a >= .999f) core += 3;
+                if (_floorColors[_triangles[i]].a >= FloorCut && _floorColors[_triangles[i + 1]].a >= FloorCut
+                    && _floorColors[_triangles[i + 2]].a >= FloorCut) core += 3;
             var tris = new Vector3[core];
             var toWorld = go.transform.localToWorldMatrix;
             for (int i = 0, k = 0; i + 2 < _triangles.Count; i += 3)
             {
-                if (_floorColors[_triangles[i]].a < .999f || _floorColors[_triangles[i + 1]].a < .999f
-                    || _floorColors[_triangles[i + 2]].a < .999f) continue;
+                if (_floorColors[_triangles[i]].a < FloorCut || _floorColors[_triangles[i + 1]].a < FloorCut
+                    || _floorColors[_triangles[i + 2]].a < FloorCut) continue;
                 tris[k++] = toWorld.MultiplyPoint3x4(_vertices[_triangles[i]]);
                 tris[k++] = toWorld.MultiplyPoint3x4(_vertices[_triangles[i + 1]]);
                 tris[k++] = toWorld.MultiplyPoint3x4(_vertices[_triangles[i + 2]]);
