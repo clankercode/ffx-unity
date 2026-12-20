@@ -1298,8 +1298,8 @@ namespace FFXU.Runtime.UI
             if (!ReserveOpen || _reserveIntent.Target < 0) return;
             var host = GameHost.Instance;
             if (host == null || !PanelOpen) { _reserveIntent.Clear(); return; }
-            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
-                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0)
+            if (FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
+                || FfxuKeys.ScreenPad() is { } pad && GameInput.PressedPad(pad) != 0)
             { _reserveIntent.Clear(); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _reserveLastRequest > 2.0 || _reserveAttempts > 16) { _reserveIntent.Clear(); return; }
@@ -1808,8 +1808,8 @@ namespace FFXU.Runtime.UI
             if (_aim.Want < 0 && !_aim.ConfirmLocked) return;
             var host = GameHost.Instance;
             if (host == null) return;
-            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
-                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0
+            if (FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
+                || FfxuKeys.ScreenPad() is { } pad && GameInput.PressedPad(pad) != 0
                 || UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true)
             { _aim.Cancel(); return; }
             var s = _shown;

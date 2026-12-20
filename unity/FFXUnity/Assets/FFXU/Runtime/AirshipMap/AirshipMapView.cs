@@ -424,8 +424,8 @@ namespace FFXU.Runtime.AirshipMap
 
         private void ReadInput()
         {
-            var kb = Keyboard.current;
-            var pad = Gamepad.current;
+            var kb = FfxuKeys.ScreenKeyboard();
+            var pad = FfxuKeys.ScreenPad();
             var mouse = Mouse.current;
 
             Vector2 dir = Vector2.zero;

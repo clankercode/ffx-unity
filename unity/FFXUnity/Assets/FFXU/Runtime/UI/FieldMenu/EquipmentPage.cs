@@ -616,7 +616,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>A key or button the player pressed this frame (lane B211's pages share it).</summary>
         internal static bool PlayerActedThisFrame(bool withoutPageKeys = false)
         {
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
                 || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
                 || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
@@ -626,7 +626,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     && (kb.pageUpKey.wasPressedThisFrame || kb.pageDownKey.wasPressedThisFrame))
                 || kb.escapeKey.wasPressedThisFrame))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad != null && (pad.dpad.up.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame
                 || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
                 || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
@@ -759,7 +759,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 || (s.Menus.MainMask & (1u << Bit)) == 0 || FfxuKeys.TextFieldFocused())
                 return;
             bool keyPressed = FfxuKeys.Pressed(FfxuAction.EquipMark);
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             bool padPressed = pad != null && pad.buttonWest.wasPressedThisFrame;
             if (!keyPressed && !padPressed) return;
             if (keyPressed)

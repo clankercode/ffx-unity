@@ -580,6 +580,7 @@ namespace FFXU.Runtime
             _assumeFocus = false;
             TextFocusOverrideForTest = null;
             BindingOverrideForTest = null;
+            BugReportUpOverrideForTest = null;
         }
 
         private static bool AssumeFocus()
@@ -835,6 +836,29 @@ namespace FFXU.Runtime
             }
             return false;
         }
+
+        // ---- the screen key gate (lane B572) ------------------------------------------------------------------------
+        // An FFXU screen that reads the keyboard itself (its list keys, Confirm/Back, letter shortcuts) reads it through
+        // here, so a key typed into a text field (the bug report's box, a mod window's field) never also steps a list or
+        // picks a destination under it. The text field's owner (name entry, the save rename, the bug report, the editors)
+        // reads its own keys as before.
+
+        /// <summary>Test seam: stands in for "the bug report box is up" (null: <see cref="BugReports.Active"/>).</summary>
+        internal static Func<bool>? BugReportUpOverrideForTest;
+
+        /// <summary>The one rule for whether a screen may read its own keys this frame. Pure, for EditMode tests.</summary>
+        internal static bool ScreenInputFree(bool textFocused, bool bugReportUp) => !textFocused && !bugReportUp;
+
+        /// <summary>True while no visible text field has the keys and the bug report box is not up. Allocation 0.</summary>
+        internal static bool ScreenInputFree() =>
+            ScreenInputFree(TextFieldFocused(), BugReportUpOverrideForTest != null ? BugReportUpOverrideForTest() : BugReports.Active);
+
+        /// <summary>The keyboard for a screen's own key reads: null while <see cref="ScreenInputFree()"/> is false, so a
+        /// screen that tests <c>kb != null</c> takes no key typed into a text field.</summary>
+        internal static Keyboard? ScreenKeyboard() => ScreenInputFree() ? Keyboard.current : null;
+
+        /// <summary>The pad for a screen's own reads, null while the bug report box or a text field has the input.</summary>
+        internal static Gamepad? ScreenPad() => ScreenInputFree() ? Gamepad.current : null;
 
         /// <summary>The one rule for whether non-capturing FFXU hotkeys may fire. Pure, for EditMode tests.</summary>
         internal static bool HotkeysFree(bool focused, bool captured, bool textFocused) =>

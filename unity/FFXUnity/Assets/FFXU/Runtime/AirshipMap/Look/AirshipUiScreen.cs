@@ -394,26 +394,38 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         private void ReadInput(float now)
         {
-            var kb = Keyboard.current;
-            var pad = Gamepad.current;
-            var mouse = Mouse.current;
+            // Lane B572: through the shared screen gate, so a key typed into the bug report's box (or any focused text
+            // field) never steps the list or picks a place under it. Update calls this only while the gate is open;
+            // these reads say so again for the devices themselves.
+            var kb = FfxuKeys.ScreenKeyboard();
+            var pad = FfxuKeys.ScreenPad();
+            // the bug report's own window takes the mouse too: no click or wheel picks a place under it
+            var mouse = FfxuKeys.ScreenInputFree() ? Mouse.current : null;
             int dir = 0;
+            bool confirm = false, back = false;
             if (kb != null)
             {
                 if (kb.upArrowKey.isPressed || kb.wKey.isPressed) dir = -1;
                 else if (kb.downArrowKey.isPressed || kb.sKey.isPressed) dir = 1;
-                if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame
-                    || kb.cKey.wasPressedThisFrame) ConfirmKey();
-                if (kb.escapeKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame) BackKey();
+                confirm |= kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame;
+                back |= kb.escapeKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame;
             }
             if (pad != null)
             {
                 float y = pad.leftStick.ReadValue().y;
                 if (pad.dpad.up.isPressed || y > 0.55f) dir = -1;
                 else if (pad.dpad.down.isPressed || y < -0.55f) dir = 1;
-                if (pad.buttonSouth.wasPressedThisFrame) ConfirmKey();
-                if (pad.buttonEast.wasPressedThisFrame) BackKey();
             }
+            if (kb != null || pad != null)
+            {
+                // Lane B572 (4b): Confirm and Back are whatever the game's own screens take as them, from the player's
+                // bindings (keyboard C / X or their rebinding in Settings › Controls, the pad's Confirm / Cancel buttons),
+                // not a second hard-coded list; Enter, Space, Esc and Backspace stay as this screen's own extras.
+                confirm |= GameInput.ConfirmPressedThisFrame();
+                back |= GameInput.CancelPressedThisFrame();
+            }
+            if (confirm) ConfirmKey();
+            if (back) BackKey();
             ReadExtraKeys(kb, pad);
             int step = _repeat.Update(dir, now);
             if (step != 0) Step(step);
