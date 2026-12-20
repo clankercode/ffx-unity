@@ -1,6 +1,6 @@
-ready 128a46fb3
+ready 03dc49175
 
-B568 walk-model-auron. Code commits: 02fd5d379, b311e307d, ddc5cb14e, 128a46fb3. `git merge ffxu-dev`: up to date.
+B568 walk-model-auron. Code commits: 02fd5d379, b311e307d, ddc5cb14e, 128a46fb3. Merged ffxu-dev (B569) at 03dc49175; no lane file touched.
 
 ## Causes and fixes (applies to every member, not just Auron)
 - **Fast arm.** The walker's own stand was stretched over the leader's stand (Tidus's is 40 frames), so Auron's long
@@ -29,6 +29,7 @@ B568 walk-model-auron. Code commits: 02fd5d379, b311e307d, ddc5cb14e, 128a46fb3.
 - Fail-first: 3 of 4 new tests failed (`tests/failfirst.log`); the RetargetClipPose one passed (code came first).
 - `tools/unity.sh check`: ok. Player build: 0 errors. `check-test-filter.py`: ok, selects all 3.
 - Filtered EditMode: 351 passed, 0 failed, 28 skipped. Full EditMode: 6900 passed, 0 failed, 50 skipped.
+- After the merge: compile ok, filtered EditMode 351/0/28.
 - `tools/xleft.sh sweep 7 15 27`: 3/3 PASS, exact.
 - Both boxes cleaned with `clean --all`.
 
