@@ -417,6 +417,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             ReadExtraKeys(kb, pad);
             int step = _repeat.Update(dir, now);
             if (step != 0) Step(step);
+            if (step != 0 && Cursor.LastStepWrapped) _repeat.Pause(now);
             if (mouse != null && _root.panel != null)
             {
                 Vector2 sp = mouse.position.ReadValue();

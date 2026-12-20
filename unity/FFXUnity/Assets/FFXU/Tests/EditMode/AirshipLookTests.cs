@@ -92,24 +92,63 @@ namespace FFXU.Tests
         // ---------- the one cursor ----------
 
         [Test]
-        public void StepsStopAtTheEndsAndScrollWithARowOfRoom()
+        public void StepsScrollWithARowOfRoomAndWrapBothWays()
         {
-            // catches: a cursor that wraps or runs off the list, or a list that scrolls only once the cursor hits its edge
+            // catches (lane B572, owner 2026-12-20 16:35): up on the first row staying put instead of going to the last
+            // row, a wrap that leaves the list scrolled away from the cursor, or a list that scrolls only at its edge
             var c = new AirshipUiCursor(24, 10);
-            Assert.That(c.Step(-1), Is.False, "nothing above the first row");
             for (int i = 0; i < 8; i++) Assert.That(c.Step(1), Is.True);
             Assert.That(c.Index, Is.EqualTo(8));
             Assert.That(c.Top, Is.EqualTo(0), "row 8 of 10 still has a row below it in view");
             c.Step(1);
             Assert.That(c.Index, Is.EqualTo(9));
             Assert.That(c.Top, Is.EqualTo(1), "the next row stays in view");
-            for (int i = 0; i < 30; i++) c.Step(1);
+            for (int i = 0; i < 14; i++) c.Step(1);
             Assert.That(c.Index, Is.EqualTo(23));
             Assert.That(c.Top, Is.EqualTo(14), "the last page, no empty rows under it");
-            Assert.That(c.Step(1), Is.False);
-            for (int i = 0; i < 30; i++) c.Step(-1);
+            Assert.That(c.LastStepWrapped, Is.False);
+
+            Assert.That(c.Step(1), Is.True, "down on the last row goes round");
             Assert.That(c.Index, Is.EqualTo(0));
-            Assert.That(c.Top, Is.EqualTo(0));
+            Assert.That(c.Top, Is.EqualTo(0), "the list scrolls back to the top with it");
+            Assert.That(c.LastStepWrapped, Is.True);
+
+            Assert.That(c.Step(-1), Is.True, "up on the first row goes to the last");
+            Assert.That(c.Index, Is.EqualTo(23));
+            Assert.That(c.Top, Is.EqualTo(14), "the list shows the last page");
+            Assert.That(c.LastStepWrapped, Is.True);
+
+            c.Step(-1);
+            Assert.That(c.Index, Is.EqualTo(22));
+            Assert.That(c.LastStepWrapped, Is.False, "an ordinary step is no wrap");
+        }
+
+        [Test]
+        public void AOneRowListAndAChoiceNeverWrap()
+        {
+            // catches: a one-row list counting a "wrap" onto itself (a held key pausing for nothing), or a wrap that
+            // drags the cursor off a place being flown to
+            var one = new AirshipUiCursor(1, 10);
+            Assert.That(one.Step(-1), Is.False);
+            Assert.That(one.Step(1), Is.False);
+            Assert.That(one.LastStepWrapped, Is.False);
+            var c = new AirshipUiCursor(5, 3);
+            c.Press();
+            Assert.That(c.Step(-1), Is.False, "a choice holds the cursor, wrap or not");
+            Assert.That(c.Index, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheWheelStopsAtTheEnds()
+        {
+            // catches: a spun wheel throwing the list round to its other end
+            var c = new AirshipUiCursor(24, 10);
+            Assert.That(c.Wheel(-1), Is.False, "nothing above the first row for the wheel");
+            Assert.That(c.Index, Is.EqualTo(0));
+            c.Wheel(40);
+            Assert.That(c.Index, Is.EqualTo(23));
+            Assert.That(c.Wheel(1), Is.False);
+            Assert.That(c.Index, Is.EqualTo(23));
         }
 
         [Test]
@@ -226,6 +265,36 @@ namespace FFXU.Tests
             Assert.That(r.Update(0, 2f), Is.EqualTo(0));
             Assert.That(r.Update(-1, 2.01f), Is.EqualTo(-1), "a new press is at once");
             Assert.That(r.Update(1, 2.02f), Is.EqualTo(1), "and so is a change of direction");
+        }
+
+        [Test]
+        public void AHeldKeyPausesABeatAtTheWrap()
+        {
+            // catches (lane B572): a held key spinning round the list's end and on into the other end at full repeat
+            // speed, so the player overshoots the first or last row
+            var c = new AirshipUiCursor(4, 10);
+            var r = new AirshipUiRepeat();
+            int wraps = 0;
+            float wrapAt = -1f, afterWrap = -1f;
+            for (float t = 0f; t < 1.5f; t += 1f / 60f)
+            {
+                int step = r.Update(1, t);
+                if (step == 0) continue;
+                c.Step(step);
+                if (wrapAt >= 0f && afterWrap < 0f) afterWrap = t;
+                if (c.LastStepWrapped)
+                {
+                    wraps++;
+                    if (wrapAt < 0f) wrapAt = t;
+                    r.Pause(t);
+                }
+            }
+            Assert.That(wraps, Is.GreaterThanOrEqualTo(1), "a held key reaches the wrap within 1.5 s on four rows");
+            Assert.That(afterWrap - wrapAt, Is.GreaterThanOrEqualTo(AirshipUiRepeat.FirstDelay - 1e-3f),
+                "the step after the wrap waits a full first delay, not one repeat interval");
+            r.Update(0, 2f);
+            r.Pause(2f);
+            Assert.That(r.Update(1, 2.01f), Is.EqualTo(1), "a pause with no key held does not delay the next press");
         }
 
         // ---------- the list and the places ----------
