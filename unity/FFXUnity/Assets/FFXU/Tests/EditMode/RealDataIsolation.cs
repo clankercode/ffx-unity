@@ -128,7 +128,10 @@ public sealed class RealDataIsolation
         AssertUnchanged(RunHeadline, RunLiveHeadline, Baseline, after, RunStartUtc);
     }
 
-    internal const string TestHeadline = "a test changed the machine's real settings files";
+    /// <summary>The mod load budget every EditMode test starts with (the game's is 100 ms; see ResetRuntime).</summary>
+    internal const double TestLoadBudgetMs = 500;
+
+    internal const string TestHeadline ="a test changed the machine's real settings files";
     internal const string TestLiveHeadline = "the real settings changed while a live FFXU player was active on the real "
         + "data folder; the change cannot be told apart from the player's own save";
     internal const string RunHeadline = "the EditMode run changed the machine's real data folder";
@@ -196,6 +199,11 @@ public sealed class RealDataIsolation
         // every later test's rigs (and AllowInClassic on).
         FFXU.Runtime.Animation.ClipOverrides.ResetForTest();
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
+        // The mod load budget is wall-clock time. On a loaded test box (load avg 14, a release beside lanes) loading a
+        // bundled mod such as smart-autobattle took over the game's 100 ms and stopped it, failing tests about something
+        // else (B575 review, batch 252, release 273). Tests run with a roomier load budget; tests about the budget itself
+        // set their own (ModdingTests) and an endless loop still stops, after 500 ms instead of 100.
+        FFXU.Modding.ModHost.LoadBudgetMs = TestLoadBudgetMs;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
         SkipCutsceneButton.ForcedEnabled = null;

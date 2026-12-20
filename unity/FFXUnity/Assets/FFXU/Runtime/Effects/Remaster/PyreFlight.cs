@@ -68,8 +68,13 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int g = 1; g < main; g++) { float gap = Gap(g); total += gap; if (g <= index) upTo += gap; }
             float at = 0.06f + (total > 0 ? 1.15f * upTo / total : 0);
             if (index >= main) at += (index - main + 1) * (0.25f + 0.2f * Rand(seed, (uint)index, 41));
-            return at * Mathf.Sqrt(Mathf.Max(1, count) / (float)PyreSmoke.Flies);
+            // B581: the release stretches with the count up to the old 64-fly cap (about 2.8 s); a bigger body's
+            // swarm leaves denser over the same time rather than trickling out for five seconds
+            return at * Mathf.Sqrt(Mathf.Clamp(count, 1, StretchCap) / (float)PyreSmoke.Flies);
         }
+
+        /// <summary>The count past which a burst's release no longer lasts longer (B581: the pre-B581 fly cap).</summary>
+        public const int StretchCap = 64;
 
         /// <summary>The <paramref name="index"/>th of <paramref name="count"/> flies of a burst at <paramref name="centre"/>.</summary>
         public static PyreFly Make(Vector3 centre, float radius, Vector3 start, uint seed, int index, int count)

@@ -82,6 +82,21 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B581 endgame-pyreflies: LANDED 65f3e16bc (lane 11e0ae73e)
+Owner reports 2026-12-20 (sins06). (1) Count: a held or cutscene death keeps its slot's last body sample
+(`KeepBody`/`TakeKeptBody`), so Braska's Final Aeon's real kill goes 12 -> 139; the cap a death is 200 (was 64) by
+radius (`CountForRadius`: 12 to r 10, +4 a unit, 200 at r >= 57), 400 on screen in all; census 33/33 boss battles,
+the 24 bodies with r >= 23 rise to 71-200, none fall. (2) Near camera: each ribbon held to 80 px half-width (flash 160)
+on a 540-line screen, light dimmed by the same ratio and faded to 0 at the near plane (`NearCap`/`NearFade` shared by
+jobs and managed). Cost at 200 flies +1.16 ms GPU (x-left), main and render thread flat. Lane by Opus high; Opus high
+review: land with follow-ups, 1 fix (census self-test steps under `SelfTestSteps.Start`, 9454d8a05); EditMode 117/117,
+caps and near rule reverted 15/86 fail. Batch 253. Owner check 522.
+Follow-ups (review: `.scratch/landed/endgame-pyreflies/REVIEW.md` or the ticket log): (a) a before/after clip of the
+sins06 close-up itself: the lane's near stills did not reproduce the owner's wash, so the fix is shown by rule only;
+(b) retake the BFA kill clip a few frames before the game's death fade (both sides black now); (c) `MakeRoom` can end
+an overlapping burst before it was ever drawn (Sin's fins, Omnis): prefer ending drawn bursts; (d) the 400-fly GPU cost
+(~2.3 ms) is estimated from 200, not measured.
+
 ## B575 audit-small-fixes: LANDED 63979d727 (lane 676936170)
 Report audit (2026-12-20) items. (1) Hint rows: the shared `KeyRunLabel` rule now breaks a label as wide as its text
 inside the room its parent leaves it, and keeps the broken lines while the room stays (Arena footer was squeezed to

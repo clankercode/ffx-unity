@@ -3670,6 +3670,14 @@ Bomb) and gets out; with Magic Urn Helper on, the profile stands back. An older 
 defaults to get the urn rules.
 Result:
 
+### 522. B581 endgame-pyreflies: more pyreflies for big deaths, no white wash in close-ups
+Build: the first build with B581. (1) Braska's Final Aeon (and other big aeons and bosses): its death releases about
+140 pyreflies (was about 12); Sin's fins and core, Oblitzerator, Evrae, Omnis and Gui release 170-200. Small fiends
+are unchanged. (2) The Seymour/Maester close-up at Dream's End (sins06, your report 2026-12-20 17:14): pyreflies near
+the camera stay thin and fade at the screen edge, and the frame is no longer washed white-grey. This scene was not
+reproduced in a clip, so the wash fix is tested by rule only; please say if it still happens.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
