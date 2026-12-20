@@ -2843,6 +2843,12 @@ its own region, `sin` (the row is the game's "Sin"); Bevelle's members (`region 
 treasure, Primer XXII) sit under destination 18 (Highbridge), the row a player picks for Bevelle. Cached the same way;
 `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
 
+"The cursor" is the one the player is moving (lane B572): with Settings › Interface › Airship map on Glass or Minimal,
+FFXU's own destination screen covers the game's list and holds the game's list cursor still, so every field (`row`,
+`last_row`, `destination`, `map`, `region`) follows FFXU's cursor instead; on "The game's" list it is the game's own
+cursor, as before. Same fields, same meaning (the destination the player is looking at): no API version change. The
+rows are the game's own list in the game's order under every look, so a `row` means the same row in each.
+
 ## API version 50
 
 `api = 50` in `mod.toml` (lane B506, arena-helper). Everything in API 1 to 49 stays; a mod at `api = 49` or lower sees
