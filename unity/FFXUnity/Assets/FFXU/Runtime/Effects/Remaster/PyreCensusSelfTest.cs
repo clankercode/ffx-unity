@@ -67,8 +67,11 @@ namespace FFXU.Runtime.Effects.Remaster
 
         private void Start()
         {
-            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 600);
-            StartCoroutine(Run());
+            int seconds = GameSettings.Int("selftest-timeout", 600);
+            _deadline = Time.realtimeSinceStartupAsDouble + seconds;
+            // review (B581): the steps run under SelfTestSteps (RULES, B543): a throw is a FAIL line at once, never a
+            // silent wait until the run's limit
+            SelfTestSteps.Start(this, Run(), seconds, detail => Finish(false, detail));
         }
 
         private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
