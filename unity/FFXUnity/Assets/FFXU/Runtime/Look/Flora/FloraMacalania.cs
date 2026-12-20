@@ -32,17 +32,20 @@ namespace FFXU.Runtime.Looks.Flora
         /// Accents: the room's own crystal kept, with only small flowers, small shards and motes added.
         /// Lane B548: Lake: no pieces at all; the frozen lake's own ice and snow wear deep ice, snow and wind instead
         /// (<see cref="FloraLake"/>). The default in frozen-lake rooms; the other rooms keep Current.
+        /// Lane B549: Forest: no pieces either; the forest gets more of the game's own crystal plants, light pools of each
+        /// crystal's colour, living wood and a few motes instead (<see cref="FloraForest"/>). The default in crystal-forest
+        /// rooms (mcfr*).
         /// </summary>
-        internal enum CrystalLook { Current = 0, Frost = 1, Rooted = 2, Accents = 3, Lake = 4 }
+        internal enum CrystalLook { Current = 0, Frost = 1, Rooted = 2, Accents = 3, Lake = 4, Forest = 5 }
 
         /// <summary>
-        /// The look asked for on the command line (<c>--crystal-look=current|frost|rooted|accents|lake</c>), null when
+        /// The look asked for on the command line (<c>--crystal-look=current|frost|rooted|accents|lake|forest</c>), null when
         /// none (or <c>auto</c>): each room then takes its own (<see cref="RoomLook"/>).
         /// </summary>
         internal static readonly CrystalLook? LookArg = ParseLookArg(GameSettings.Arg("crystal-look"));
 
-        /// <summary>The look the pieces are drawn in (the asked look, or Current; a lake room with the Lake look has none).</summary>
-        internal static CrystalLook Look = LookArg is { } asked && asked != CrystalLook.Lake ? asked : CrystalLook.Current;
+        /// <summary>The look the pieces are drawn in (the asked look, or Current; a lake or forest room in its own look has none).</summary>
+        internal static CrystalLook Look = LookArg is { } asked && asked != CrystalLook.Lake && asked != CrystalLook.Forest ? asked : CrystalLook.Current;
 
         internal static CrystalLook ParseLook(string? value) => ParseLookArg(value) ?? CrystalLook.Current;
 
@@ -53,6 +56,7 @@ namespace FFXU.Runtime.Looks.Flora
             "rooted" => CrystalLook.Rooted,
             "accents" => CrystalLook.Accents,
             "lake" => CrystalLook.Lake,
+            "forest" => CrystalLook.Forest,
             _ => null,
         };
 
@@ -60,11 +64,26 @@ namespace FFXU.Runtime.Looks.Flora
         /// Lane B548: a room's look. A frozen lake takes Lake unless an old look is asked for (they stay for comparison);
         /// every other room takes the asked look, or Current, and never Lake (the lake needs a lake).
         /// </summary>
-        internal static CrystalLook RoomLook(bool lakeRoom, CrystalLook? asked)
+        internal static CrystalLook RoomLook(bool lakeRoom, CrystalLook? asked) => RoomLook(lakeRoom, false, asked);
+
+        /// <summary>
+        /// Lane B549: a room's look with the forest. A frozen lake takes Lake, a crystal forest takes Forest, unless an old
+        /// look (current, frost, rooted, accents) is asked for; asking for lake or forest never moves a room to the other's
+        /// look (each needs its own room), so those rooms keep their own and the rest keep Current.
+        /// </summary>
+        internal static CrystalLook RoomLook(bool lakeRoom, bool forestRoom, CrystalLook? asked)
         {
-            if (asked is { } a && a != CrystalLook.Lake) return a;
-            return lakeRoom ? CrystalLook.Lake : CrystalLook.Current;
+            if (asked is { } a && a != CrystalLook.Lake && a != CrystalLook.Forest) return a;
+            if (lakeRoom) return CrystalLook.Lake;
+            return forestRoom ? CrystalLook.Forest : CrystalLook.Current;
         }
+
+        /// <summary>
+        /// Lane B549: a crystal forest: Macalania's set, not a frozen lake, with the game's own crystal trees or at least
+        /// three crystal-plant materials (mcfr00-04 and mcfr12-14; the lake rooms have none or one).
+        /// </summary>
+        internal static bool IsForestRoom(FloraSet set, bool lakeRoom, int crystalTreeMats, int crystalPlantMats) =>
+            set == FloraSet.Macalania && !lakeRoom && (crystalTreeMats >= 1 || crystalPlantMats >= 3);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Item
@@ -430,7 +449,7 @@ namespace FFXU.Runtime.Looks.Flora
             CrystalLook look = CrystalLook.Current)
         {
             var result = new BuiltData();
-            if (set != FloraSet.Macalania || look == CrystalLook.Lake || anchors == null || anchors.Count == 0 || palette == null || palette.IsEmpty
+            if (set != FloraSet.Macalania || look == CrystalLook.Lake || look == CrystalLook.Forest || anchors == null || anchors.Count == 0 || palette == null || palette.IsEmpty
                 || floor == null || floor.FieldSize <= 0)
                 return result;
             float quality = high ? 1f : LowRateScale;
