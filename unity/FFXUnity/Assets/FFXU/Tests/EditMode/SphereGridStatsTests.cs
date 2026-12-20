@@ -159,6 +159,35 @@ namespace FFXU.Tests
             Assert.That(button.text, Is.EqualTo("Stats [T]"));
         }
 
+        // Lane B569 review: Auto-fill's label names G by the same rule (FfxuKeys.ScreenKeyFree). The free camera's key
+        // moves onto G: the button drops its hint, and the stats labels keep theirs.
+        [Test]
+        public void AutoFillNamesItsKeyOnlyWhileItIsTheGrids()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new FFXU.Runtime.UI.SphereGridView(root);
+            Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill [G]"), "G free: the button names it");
+            var prefs = FFXU.Runtime.UserSettings.Current;
+            var action = FFXU.Runtime.FfxuAction.FreeCamera;
+            var was = FFXU.Runtime.FfxuKeys.KeyOf(prefs, action);
+            Assert.That(FFXU.Runtime.FfxuKeys.Bind(prefs, action, UnityEngine.InputSystem.Key.G, out var conflict), Is.True, conflict);
+            try
+            {
+                Assert.That(FFXU.Runtime.UI.SphereGridView.AutoKeyFreeForTest, Is.False, "an FFXU action on G: the grid gives the key up");
+                Assert.That(FFXU.Runtime.UI.SphereGridView.StatsKeyFreeForTest, Is.True, "T is still the grid's");
+                view.RefreshKeyHintsForTest();
+                Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill"), "the button names a key only when it works");
+                Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▸ Grid Stats [T]"), "and the stats labels keep theirs");
+                Assert.That(view.StatsButtonTextForTest, Is.EqualTo("Stats [T]"));
+            }
+            finally
+            {
+                Assert.That(FFXU.Runtime.FfxuKeys.Bind(prefs, action, was, out var back), Is.True, back);
+            }
+            view.RefreshKeyHintsForTest();
+            Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill [G]"), "G the grid's again: the hint is back");
+        }
+
         [Test]
         public void AbilitiesSplitByGlyphColour()
         {
