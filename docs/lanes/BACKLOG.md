@@ -82,6 +82,19 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B571 hd-menu-figure-poses: LANDED c61870c1c (lane 5d8114b5b)
+B570 follow-ups (1) and (2). Menu figures never show the field-only HD Auron (c103): the party picker and formation
+keep c003 (`ResolveMenuModel` battleHd:false), reserve portraits follow the battle rule (only c102/c107), and the
+loading showcase stages c001-c007 from `PartyModelCache`; checked on x-boss (devsaves 82/52, Remastered, HD field
+models on). So no runtime change and no shared helper; a tripwire test instead,
+`ModelDetailTests.MenuFiguresNeverShowTheFieldOnlyHdModel` (every party model, classic/HD/X-2 Yuna). New HD census
+cache `.scratch/landed/hd-census-cache/chr/` (rig map format 3, x2 models; old cache kept): census + lane classes
+428/427/1/0. Lane by Opus; Opus medium review in the lane: land with follow-ups, fix e1eb3d53f (guard loops over every
+party model, not only c003). Batch 246 POSTLAND OK 94/87/0/7. Follow-up: (1) cloth lane:
+`ClothChainCensusTests.OutfitChainsKeepTheCrownTheLegsAndTheirSideCensus` fails with the new cache, c121 dress walks
+0.959 of a leg radius into the leg on c001/c002 (limit 0.25); pre-existing (B534 follow-up 1). Use
+`FFXU_HD_CENSUS_DIR=.scratch/landed/hd-census-cache/chr` for census runs from now on.
+
 ## B570 hd-auron-arm: LANDED 4508b62c8 (lane a94683045)
 B568 follow-up (1): under the leader's motion HD Auron (c103) rested in the battle idle, so his hand hung open below
 the coat. `ModelRetarget` now records which pose set the HD mesh skins (computed from the low model's per-set bones
