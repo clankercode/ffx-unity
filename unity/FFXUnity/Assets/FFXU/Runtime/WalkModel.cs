@@ -546,8 +546,11 @@ namespace FFXU.Runtime
         /// walk, run, a turn: <see cref="MoveOf(uint)"/>), and its slot only for as long as the walk-in lasts and it
         /// plays them. Review (B573): outside a walk-in (the scene after a battle, a story scene entered long after
         /// control) no flag means no leader, so the story's Tidus is drawn as before; a story scene that fades into
-        /// another room like a walked exit plays the scene's own motions there, which no field move matches. Allocation-free:
-        /// <see cref="Begin"/>, <see cref="Offer"/> for each actor, then <see cref="End"/>.
+        /// another room like a walked exit plays the scene's own motions there, which no field move matches. What is
+        /// remembered lasts no longer than the choice and the save: the renderer calls <see cref="Reset"/> when the
+        /// choice goes off and while a save load is queued, so a loaded room starts as the boot load of that save
+        /// does (the story's Tidus until the player is flagged there). Allocation-free: <see cref="Begin"/>,
+        /// <see cref="Offer"/> for each actor, then <see cref="End"/>.
         /// </summary>
         public sealed class LeaderTrack
         {

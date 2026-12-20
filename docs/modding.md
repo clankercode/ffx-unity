@@ -2121,8 +2121,9 @@ The rules:
   while just riding); the Jecht Shot's raw-pad loop plays Tidus's kicks, so the story's Tidus is drawn whatever
   the player flag says (status `"minigame"`); the loops the player walks Tidus through (Sin's icicles, Gagazet's
   ring throw, the Macalania Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor, the Thunder
-  Plains lightning dodge) keep the walker, control or not. When the walker goes, it stays drawn until the story's
-  Tidus is ready (a few frames at most), so the leader never vanishes.
+  Plains lightning dodge) keep the walker, control or not. A save load starts its room over: the story's Tidus is
+  drawn there until the player is flagged in the loaded room. When the walker goes, it stays drawn until the
+  story's Tidus is ready (a few frames at most), so the leader never vanishes.
 - **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
   field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
 - **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume

@@ -36,6 +36,16 @@ namespace FFXU.Runtime
             if (_library == null) return;
             bool chosen = WalkModel.Chosen;
             if (!chosen) { _walkGate.Reset(); _leaderTrack.Reset(); }
+            // review (B573): a save load starts its room over, as the boot load of the same save does. The gate is
+            // off there until the player controls the leader, and the leader, its slot and the character id led
+            // before the load are not carried into the loaded room (a save made in a scene would otherwise show
+            // the walker for its walk-in). Queued only: from there the cover is opaque, and a load the game
+            // refuses (Asked) leaves the room and its walker as they are.
+            else if (Saves.LoadCover.Rule.Active && !Saves.LoadCover.Rule.Asked)
+            {
+                _walkGate.Reset();
+                _leaderTrack.Reset();
+            }
             // nothing chosen and no walker left on the leader: nothing to do (the mod off costs nothing)
             if (!chosen && previous.Length == 0)
             {
