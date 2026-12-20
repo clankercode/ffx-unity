@@ -1283,6 +1283,8 @@ namespace FFXU.Tests
         {
             var e = PyreCensusSelfTest.ParseEntries("12:81,0,0; 5:82,0,8;bad;0:1,2,3;7:1,2;9:x,0,0");
             Assert.That(e, Is.EqualTo(new List<(int, int, int, int)> { (12, 81, 0, 0), (5, 82, 0, 8) }));
+            Assert.That(PyreCensusSelfTest.ParseEntries("110:1,0,1+110:81,0,0;110:82,0,8"),
+                Is.EqualTo(new List<(int, int, int, int)> { (110, 1, 0, 1), (110, 81, 0, 0), (110, 82, 0, 8) }), "'+' splits too");
             Assert.That(PyreCensusSelfTest.CountBefore(60f), Is.EqualTo(64), "before B581: capped at 64");
             Assert.That(PyreSmoke.CountForRadius(60f), Is.EqualTo(PyreSmoke.MaxFlies));
         }
