@@ -345,6 +345,9 @@ namespace FFXU.Runtime.UI.Text
         /// Lane B575: how wide <paramref name="e"/>'s content is, in points: a label's text on one line (its lines'
         /// widest), a box's children side by side (a row) or over one another (a column), inside its padding and
         /// border. A child with a width of its own counts as that width. NaN when a text cannot be measured yet.
+        /// (Review of B575: a column's frame is added to its widest child, not lost: a padded column sized by its
+        /// content was taken for a box with a width of its own, and the Sphere Grid's footer hints were broken at the
+        /// width of the line before them.)
         /// </summary>
         private static float NaturalWidth(VisualElement e)
         {
@@ -364,7 +367,7 @@ namespace FFXU.Runtime.UI.Text
                 if (cs.display == DisplayStyle.None || cs.position == Position.Absolute) continue;
                 float inner = NoWidthOfItsOwn(c) ? NaturalWidth(c) : c.layout.width;
                 float outer = inner + cs.marginLeft + cs.marginRight;
-                natural = row ? natural + outer : Mathf.Max(natural, outer);
+                natural = row ? natural + outer : Mathf.Max(natural, frame + outer);
             }
             return natural;
         }
