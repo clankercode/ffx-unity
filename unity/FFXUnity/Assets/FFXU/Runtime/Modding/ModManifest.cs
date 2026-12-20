@@ -26,7 +26,8 @@ namespace FFXU.Modding
         // 52 B537 (arena-region-counts: ffxu.area_completion, an area by the completion rule; area_names
         // covers all thirteen areas),
         // 53 B564 (autorun-item-stop: ffxu.mix.item_names, every named item sorted for a picker).
-        public const int CurrentApi = 53;
+        // 54 B580 (endgame-battle-ui: ffxu.cheats.clear_eternal_autolife, the final battle Auto-Life option).
+        public const int CurrentApi = 54;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

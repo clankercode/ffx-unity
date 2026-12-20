@@ -39,4 +39,14 @@ int32_t ffxu_dev_set_battle_status(
     uint32_t stone,
     uint32_t status2);
 
+/* Lane B580 (endgame-battle-ui): queues clearing the party's eternal
+ * Auto-Life on the game main thread at the next frame boundary: actor byte
+ * +0x3b and the statuses-2 (+0x616) Auto-Life bit 0x200, on allies
+ * 0x00..0x13 only, and only where +0x3b was set (Auto-Life from the spell,
+ * gear or an auto-ability keeps its bit). The final battle's script grants
+ * the eternal Auto-Life; this is how the no-auto-life mod's option removes
+ * it. Refused outside a battle. Returns 1 when queued, else 0 with
+ * ffxu_last_error set. */
+int32_t ffxu_clear_party_eternal_autolife(ffxu_game *g);
+
 #endif

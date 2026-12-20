@@ -201,7 +201,7 @@ namespace FFXU.Tests.EditMode
         {
             var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(53)); // 53 B564 (autorun-item-stop); 52 B537 (arena-region-counts); 51 B524 (auto-run-until); 50 is arena-helper (B506)
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(54)); // 54 B580 (endgame-battle-ui); 53 B564 (autorun-item-stop); 52 B537 (arena-region-counts); 51 B524 (auto-run-until); 50 is arena-helper (B506)
             Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
         }
 
