@@ -74,8 +74,9 @@ namespace FFXU.Runtime
         private readonly List<GarmentAudit.Surface> _surfaces = new();
         private readonly StringBuilder _gline = new();
         private uint _aeonSince;
-        private SummonPlaces.Gone _gone;
         private bool _aeonChecked;
+        private int _summonRowId = -1;
+        private SummonPlaces.Gone _gone;
         // lane B576: --pose-summon-aeon=N (row N of the aeon list), --pose-summon-exit=dismiss|fight|win (how the aeon
         // leaves, then Yuna must come home); the aeons' places are checked on every --pose-summon
         private int _summonAeon, _aeonDowns, _exitPresses;
@@ -441,6 +442,11 @@ namespace FFXU.Runtime
                     if (press == Confirm && !settled) break;
                     host.TapUpdates(press, 1);
                     _tapAt = s.Update;
+                    // lane B576 review: the id of the aeon list's row the confirm lands on (the list shows only the aeons a
+                    // save owns, so row N is another aeon's on a save without all of them); not the target window's confirm
+                    if (press == Confirm && !m.BattleTarget.Open && m.BattleDepth > 0 && _summonOpened && m.BattleCursor >= 0
+                        && 2 * m.BattleCursor + 1 < m.BattleIds.Length)
+                        _summonRowId = Id(m, m.BattleCursor);
                     if (press == Down && m.BattleDepth > 0 && _summonOpened) _aeonDowns++;
                     if (press == Confirm && m.BattleDepth == 0)
                     {
@@ -533,15 +539,23 @@ namespace FFXU.Runtime
                     // in turn, so waiting for 240 drawn updates in a row would miss the bug
                     string aeonsAt = SummonPlaces.AeonPlaces(s, _partyStart, out _, out bool away);
                     if (away) { Report(host, s, "aeon-away"); Finish(false, $"summon in {s.World.Level}: an aeon stands away from the party: {aeonsAt}"); break; }
-                    // lane B576: --pose-summon-aeon=N must have brought aeon battler 8+N (a lost Down press would
-                    // summon another and pass with the bug present)
+                    // lane B576: --pose-summon-aeon=N must have brought the aeon its row lists (a lost Down press would
+                    // summon another and pass with the bug present). Review: the list's own row id decides the battler, as
+                    // the list holds only the aeons a save owns; 8+N when no row id was seen
                     if (_summonAeon > 0 && !_aeonChecked && drawn)
                     {
-                        int want = AeonPreviewPane.FirstAeon + _summonAeon;
-                        string on = AeonBattlers(s, want, out bool right);
-                        if (!right) { Finish(false, $"--pose-summon-aeon={_summonAeon} wanted aeon battler {want}, on the field: {on}"); break; }
+                        var wanted = SummonPlaces.BattlersOf(_summonRowId);
+                        if (wanted.Count == 0) wanted = new[] { AeonPreviewPane.FirstAeon + _summonAeon };
+                        string on = SummonPlaces.AeonBattlers(s, wanted, out bool right);
+                        string who = wanted.Count == 1 ? wanted[0].ToString() : string.Join("/", wanted);
+                        string row = _summonRowId < 0 ? "unseen" : $"0x{_summonRowId:x}";
+                        if (!right)
+                        {
+                            Finish(false, $"--pose-summon-aeon={_summonAeon} (list row {row}) wanted aeon battler {who}, on the field: {on}");
+                            break;
+                        }
                         _aeonChecked = true;
-                        Debug.Log($"ffx pose: summon: aeon battler {want} on the field ({on})");
+                        Debug.Log($"ffx pose: summon: aeon battler {who} on the field ({on})");
                     }
                     if (!drawn) _aeonSince = 0;
                     else if (_aeonSince == 0) _aeonSince = s.Update;
@@ -1262,7 +1276,7 @@ namespace FFXU.Runtime
             return null;
         }
 
-        /// Lane B325 (<c>--pose-wait-max-hp=N</c>): fights through boss phases using Supercharge + AutoBattle + 8x
+        /// <summary>Lane B325 (<c>--pose-wait-max-hp=N</c>): fights through boss phases using Supercharge + AutoBattle + 8x
         /// speed until a living enemy has <c>MaxHp &gt;= N</c>, then turns off AutoBattle, settles at the command
         /// window, and shoots same-frame Remastered and Classic wide + close-up pictures.
         /// </summary>
@@ -1460,7 +1474,7 @@ namespace FFXU.Runtime
             TrackYuna(s);
             var m = s.Menus;
             // lane B576: gone = no aeon body drawn for 60 updates in a row (the Sisters hide and show in turn mid-fight,
-            // so one undrawn actor is not a departure); a dismiss needs its own press first
+            // so one undrawn actor is not a departure); a dismiss needs its own press first. SummonPlaces.Gone holds the rule
             bool hidden = !SummonPlaces.AnyAeonDrawn(s) && (_exit != "dismiss" || _exitPresses > 0);
             bool gone = _gone.Step(hidden, s.Update);
             if (!s.World.Battle || m.BattleEnd.Open)
