@@ -1,5 +1,5 @@
 // FFXU (lane B432, smart-autobattle): live player self-test for Smarter Autobattle (API 31).
-// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest | modoff | loadmid
+// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest | modoff | loadmid | pausekey
 #nullable enable
 using System;
 using System.Collections;
@@ -12,6 +12,8 @@ using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using Debug = UnityEngine.Debug;
 
 namespace FFXU.Modding
@@ -20,6 +22,8 @@ namespace FFXU.Modding
     /// Lane B432 live self-test:
     /// <c>--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid</c>
     /// with <c>--devsave=N --battle=F,G,N [--party=HEX16] [--mods|--no-mods] [--smart-ab-shots=DIR] [--smart-ab-trace=FILE]</c>.
+    /// Lane B569: <c>pausekey</c> checks the panel names the pause key the mod was given and that the real key pauses
+    /// and resumes in battle (T and G are the Sphere Grid's, so the mod's pause key is a later choice).
     /// </summary>
     [DefaultExecutionOrder(1106)]
     internal sealed class SmartAutobattleSelfTest : MonoBehaviour
@@ -307,6 +311,7 @@ namespace FFXU.Modding
                 case "chest": yield return RunChest(host); break;
                 case "modoff": yield return RunModOff(host); break;
                 case "loadmid": yield return RunLoadMid(host); break;
+                case "pausekey": yield return RunPauseKey(host); break;
                 default: Finish(false, "unknown mode: " + _mode); break;
             }
         }
@@ -455,6 +460,76 @@ namespace FFXU.Modding
 
             WriteTrace(actions);
             Finish(true, $"actions={actions.Count} drag=({boundBefore.Value.x:F0},{boundBefore.Value.y:F0})->({boundAfter.Value.x:F0},{boundAfter.Value.y:F0}) logLines={logLines} file={Path.GetFileName(latestLog)}");
+        }
+
+        // Lane B569: the panel names the pause key the mod was given, and that key pauses and resumes in battle. The
+        // owner's report of 2026-12-18: the mod's pause key had T (P is the free camera's, T was its next choice), so
+        // "[T] key didn't work for grid stats". T and G are the Sphere Grid's now; the key is pressed for real.
+        private IEnumerator RunPauseKey(GameHost host)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null) { Finish(false, "ModRuntime not active (pass --mods)"); yield break; }
+            var mod = rt.Host.Find("smart-autobattle");
+            if (mod == null || !mod.Running) { Finish(false, $"smart-autobattle not running: {mod?.Error ?? "missing"}"); yield break; }
+            ModKeys.Entry? pause = null;
+            foreach (var e in ModKeys.Entries) if (e.ModId == "smart-autobattle" && e.Name == "pause") pause = e;
+            if (pause == null) { Finish(false, "the mod has no pause key: every choice of its own was refused"); yield break; }
+            // The class, not three keys: the key the mod was given is one nobody keeps under the run's settings (P is an
+            // FFXU action's as shipped; T and G are two of FfxuKeys.ScreenKeys), so any holder fails this, and is named.
+            string? held = FfxuKeys.ModConflict(UserSettings.Effective(), pause.Key);
+            if (held != null)
+            {
+                Finish(false, $"the pause key is {pause.Key}, which is not the mod's to take: {held}");
+                yield break;
+            }
+            string pauseKey = FfxuKeys.KeyName(pause.Key);
+            string want = "[" + pauseKey + "]";
+
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            double wStart = Time.realtimeSinceStartupAsDouble;
+            while (!Late() && rt.DrawnTitle("smart-autobattle", "panel") == null && Time.realtimeSinceStartupAsDouble - wStart < 10.0)
+                yield return null;
+            if (rt.DrawnTitle("smart-autobattle", "panel") == null) { Finish(false, "panel window did not open"); yield break; }
+            yield return WaitFrames(8);
+            ModWindow? panel = null;
+            foreach (var w in mod.OpenWindows) if (w.Id == "panel") panel = w;
+            if (panel == null) { Finish(false, "panel window object missing"); yield break; }
+            int pauseBtn = -1;
+            for (int i = 0; i < panel.Count; i++) if (panel.Items[i].Id == "pause") pauseBtn = i;
+            if (pauseBtn < 0) { Finish(false, "panel has no pause button (id=pause)"); yield break; }
+            string text = panel.Items[pauseBtn].Text;
+            Debug.Log($"ffx smart-ab: pause key {pauseKey}, panel says '{text}'");
+            if (!text.EndsWith(want, StringComparison.Ordinal))
+            {
+                Finish(false, $"the panel says '{text}' for the pause key {pauseKey}");
+                yield break;
+            }
+            yield return CapturePng("pausekey_panel");
+
+            var keyboard = InputSystem.AddDevice<Keyboard>("FFXU smart-autobattle pause key self-test");
+            try
+            {
+                keyboard.MakeCurrent();
+                yield return WaitFrames(2); // the new keyboard current with nothing pressed, before the first tap
+                for (int tap = 1; tap <= 2; tap++)
+                {
+                    bool wasResume = text.StartsWith("Resume", StringComparison.Ordinal);
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(pause.Key));
+                    yield return WaitFrames(6);
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    yield return WaitFrames(10);
+                    text = panel.Items[pauseBtn].Text;
+                    if (text.StartsWith("Resume", StringComparison.Ordinal) == wasResume || !text.EndsWith(want, StringComparison.Ordinal))
+                    {
+                        Finish(false, $"tap {tap} of {pauseKey}: the panel still says '{text}'");
+                        yield break;
+                    }
+                    yield return CapturePng(wasResume ? "pausekey_resumed" : "pausekey_paused");
+                }
+            }
+            finally { InputSystem.RemoveDevice(keyboard); }
+            Finish(true, $"pause key [{pauseKey}]: the panel names it, and it pauses and resumes (panel '{text}')");
         }
 
         // lane B464: the profile manager, the rule editor and the live rule-flow chart mid-battle —
