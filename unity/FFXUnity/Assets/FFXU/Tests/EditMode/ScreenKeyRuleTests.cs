@@ -150,18 +150,6 @@ namespace FFXU.Tests.EditMode
             @"^\s+(?:(?:public|internal|private|protected|static|override|sealed|async|partial|virtual|unsafe|extern)\s+)+[\w<>\[\],\.\?\s]*?\s*(?!(?:return|await|throw|yield|if|else|while|for|foreach|switch|using|catch|lock|new|do|fixed)\b)([A-Za-z_]\w*)\s*\(",
             RegexOptions.Compiled);
 
-        /// <summary>The method the line at <paramref name="index"/> is in: the nearest declaration above it. Empty
-        /// outside any method (a field's initialiser).</summary>
-        private static string EnclosingMethod(string[] lines, int index)
-        {
-            for (int i = index; i >= 0; i--)
-            {
-                var declaration = Declaration.Match(lines[i]);
-                if (declaration.Success) return declaration.Groups[1].Value;
-            }
-            return "";
-        }
-
         /// <summary>
         /// A read that only asks whether the player did something (so an automatic walk gives way): the key is not
         /// the screen's there. Every other read of the same key is still counted; the census fails on a key that is
@@ -222,11 +210,16 @@ namespace FFXU.Tests.EditMode
                 files++;
                 string rel = path.Substring(RuntimeDir.Length + 1).Replace('\\', '/');
                 string[] lines = File.ReadAllLines(path);
+                // The enclosing method is the last declaration at or above the line: carried down in one pass (a
+                // search back from every line was quadratic and ran past the 180 s timeout on a loaded box).
+                string method = "";
                 for (int i = 0; i < lines.Length; i++)
                 {
                     string line = lines[i];
+                    var declaration = Declaration.Match(line);
+                    if (declaration.Success) method = declaration.Groups[1].Value;
                     if (line.TrimStart().StartsWith("//", StringComparison.Ordinal)) continue;
-                    bool activity = ActivityCheck(EnclosingMethod(lines, i));
+                    bool activity = ActivityCheck(method);
                     string code = line.Contains("//") ? line.Substring(0, line.IndexOf("//", StringComparison.Ordinal)) : line;
                     string where = $"{rel}:{i + 1}";
                     foreach (Match m in RawRead.Matches(code))
