@@ -230,6 +230,13 @@ namespace FFXU.Runtime.Looks.Flora
             lock (Parsed) Parsed.Clear();
         }
 
+        /// <summary>Whether a flora set has hero pieces at all. Only Macalania does (B550); other sets skip reading the
+        /// table, whose first read cost 13-52 ms of main-thread setup (once per process, on the first Moonflow room; B578).</summary>
+        internal static bool SetHasHeroes(FloraSet set) => set == FloraSet.Macalania;
+
+        /// <summary>A developer's <c>--hero-dir</c> (dev builds): read in every region set, so a piece can be authored anywhere.</summary>
+        internal static bool DevDir => BuildFlavor.IsDev && GameSettings.Arg("hero-dir") is { Length: > 0 };
+
         /// <summary>The pieces to draw: <c>--heroes=off</c> none, <c>--heroes=a,b</c> only those names, else all.</summary>
         internal static readonly string? Only = GameSettings.Arg("heroes");
 

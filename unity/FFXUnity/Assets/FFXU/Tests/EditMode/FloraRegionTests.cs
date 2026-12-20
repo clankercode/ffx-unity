@@ -26,8 +26,21 @@ namespace FFXU.Tests.EditMode
         public void KilikaKeepsTheDefaultSet(string room) =>
             Assert.AreEqual(FloraSet.Default, FloraRegions.SetFor(room));
 
-        [TestCase("bjyt02")]
+        [TestCase("genk00")]
+        [TestCase("genk01")]
+        [TestCase("genk15")]
         [TestCase("genk16")]
+        [TestCase("/map/genk/genk01/")]
+        public void MoonflowRoomsTakeTheMoonflowSet(string room) =>
+            Assert.AreEqual(FloraSet.Moonflow, FloraRegions.SetFor(room));
+
+        [TestCase(FloraSet.Macalania, true)]
+        [TestCase(FloraSet.Moonflow, false)]
+        [TestCase(FloraSet.Default, false)]
+        public void OnlyMacalaniaReadsTheHeroTable(FloraSet set, bool reads) =>
+            Assert.AreEqual(reads, FloraHeroes.SetHasHeroes(set));
+
+        [TestCase("bjyt02")]
         [TestCase("bsil02")]
         [TestCase("kami00")]
         [TestCase("")]
@@ -42,6 +55,15 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(FloraSet.Macalania, FloraRegions.SetFor("mcfr00", "auto"));
             Assert.AreEqual(FloraSet.Macalania, FloraRegions.SetFor("mcfr00", null));
             Assert.AreEqual(FloraSet.Default, FloraRegions.SetFor("klyt00", "auto"));
+            Assert.AreEqual(FloraSet.Default, FloraRegions.SetFor("genk01", "default"));
+            Assert.AreEqual(FloraSet.Moonflow, FloraRegions.SetFor("genk01", "auto"));
         }
+
+        // lane B578: only Macalania's set reads the scene classifier; the Moonflow's rooms skip that worker pass
+        [TestCase(FloraSet.Macalania, true)]
+        [TestCase(FloraSet.Moonflow, false)]
+        [TestCase(FloraSet.Default, false)]
+        public void OnlyMacalaniaClassifiesTheScene(FloraSet set, bool classifies) =>
+            Assert.AreEqual(classifies, FloraRegions.ClassifiesScene(set));
     }
 }

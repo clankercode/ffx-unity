@@ -16,18 +16,30 @@ namespace FFXU.Runtime.Looks.Flora
         Default = 0,
         /// <summary>Macalania woods, lake and temple road: crystal undergrowth from the room's own cards, crystal strands, shards, motes.</summary>
         Macalania = 1,
+        /// <summary>
+        /// Lane B578: the Moonflow (<c>genk*</c>): no generic ferns (the bank takes grass clumps and tufts), and more of the
+        /// room's own lilies, moonflow blossoms and reeds re-instanced on its still water and banks.
+        /// </summary>
+        Moonflow = 2,
     }
 
     public static class FloraRegions
     {
         /// <summary>
         /// The one explicit table: region id (<see cref="RoomGraphRegions"/>) to its flora set. A region not listed keeps
-        /// <see cref="FloraSet.Default"/>. Baaj and the Moonflow are the next regions on the same classifier.
+        /// <see cref="FloraSet.Default"/>. Baaj is the next region on the same classifier.
         /// </summary>
         private static readonly Dictionary<string, FloraSet> SetByRegion = new Dictionary<string, FloraSet>(StringComparer.OrdinalIgnoreCase)
         {
             { "macalania", FloraSet.Macalania },
+            { "moonflow", FloraSet.Moonflow },
         };
+
+        /// <summary>
+        /// Lane B578: whether a set reads the room through the scene classifier (crystal pieces, the frozen lake, crystal
+        /// vines). The Moonflow does not: its copies come from its own plants, so its rooms skip that worker step.
+        /// </summary>
+        public static bool ClassifiesScene(FloraSet set) => set == FloraSet.Macalania;
 
         /// <summary>The flora set of a room (a level path like <c>/map/mcfr/mcfr00/</c>, a map key or an area code).</summary>
         public static FloraSet SetFor(string? room) => SetFor(room, null);
