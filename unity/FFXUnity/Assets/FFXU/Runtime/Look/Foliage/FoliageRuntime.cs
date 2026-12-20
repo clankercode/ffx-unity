@@ -233,6 +233,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private FloraMacalania? _crystal;
         // Lane B550: the region's few authored hero pieces (Macalania's frozen fall, lake ice, root crystal)
         private FloraHeroes? _heroes;
+        private FloraMoonflow? _moonflow;
         private string _room = "";
         private IReadOnlyList<ClassicLibrary.Part>? _partsRef;
         // Lane B427: pre-battle field room foliage kept parked (hidden, not destroyed) while in /btlmap/.
@@ -322,6 +323,9 @@ namespace FFXU.Runtime.Looks.Foliage
         public int HeroCount => ActiveReady ? (_heroes?.Count ?? 0) : 0;
         public int HeroTriangles => ActiveReady ? (_heroes?.Triangles ?? 0) : 0;
         public string HeroNames => ActiveReady ? (_heroes?.Names ?? "") : "";
+        /// <summary>Lane B578: the Moonflow's copies of its own plants, and their triangles.</summary>
+        public int MoonflowCopies => ActiveReady ? (_moonflow?.Copies ?? 0) : 0;
+        public int MoonflowTriangles => ActiveReady ? (_moonflow?.Triangles ?? 0) : 0;
         public int MossMaterials => ActiveReady ? (_moss?.MaterialCount ?? 0) : 0;
         /// <summary>Lane B548: the room's lake materials (Macalania's frozen lake: deep ice, snow, wind), 0 elsewhere.</summary>
         public int LakeMaterials => ActiveReady ? (_lake?.MaterialCount ?? 0) : 0;
@@ -450,6 +454,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _detail = new FloraDetail();
                 _crystal = new FloraMacalania();
                 _heroes = new FloraHeroes();
+                _moonflow = new FloraMoonflow();
             }
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
@@ -485,6 +490,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _detail?.Dispose();
             _crystal?.Dispose();
             _heroes?.Dispose();
+            _moonflow?.Dispose();
             FloraTextures.Dispose();
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
@@ -1103,6 +1109,56 @@ namespace FFXU.Runtime.Looks.Foliage
             return n + "/" + all;
         }
 
+        /// <summary>Lane B578: the Moonflow's copies: water from the room's level water triangles, banks from solid ground.</summary>
+        private static FloraMoonflow.BuiltData ComputeMoonflow(RoomSetup setup, RoomMap.WalkGeometry floor, FloraGroundSupport? support,
+            List<FloraMoonflow.Donor> donors)
+        {
+            long began = Stopwatch.GetTimestamp();
+            FloraUnderwater.WaterSurface? surface = null;
+            if (setup.WaterLevel != null)
+            {
+                surface = new FloraUnderwater.WaterSurface();
+                for (int pi = 0; pi < setup.Parts.Count; pi++)
+                {
+                    var wp = setup.Parts[pi];
+                    if (!wp.IsLevelWater) continue;
+                    var wmd = wp.MeshData;
+                    int limit = Math.Min(wmd.SubmeshTris.Length, wp.MatIndices.Length);
+                    for (int s = 0; s < limit; s++)
+                    {
+                        int mi = wp.MatIndices[s];
+                        if (mi >= 0 && setup.MatInfos[mi].IsWater) surface.AddMesh(wmd.Vertices, wmd.SubmeshTris[s], wp.ToWorld);
+                    }
+                }
+                if (!surface.HasTriangles) surface = null;
+            }
+            var wl = setup.WaterLevel;
+            var area = setup.WaterArea;
+            var r = floor.FieldRect;
+            float FromWalk(Vector3 at)
+            {
+                var f = floor.SampleField(at.x, at.z);
+                float dx = Mathf.Max(0, Mathf.Max(r.x - at.x, at.x - (r.x + r.z)));
+                float dz = Mathf.Max(0, Mathf.Max(r.y - at.z, at.z - (r.y + r.w)));
+                return f.x + Mathf.Sqrt(dx * dx + dz * dz);
+            }
+            var site = new FloraMoonflow.Site
+            {
+                FromWalk = FromWalk,
+                // on the room's own water (a water triangle over the point) and no bank rising out of it there
+                OnWater = at => surface != null && wl is { } level
+                    && surface.TryWaterAbove(at.x, level - 30f, at.z, 0f, out float wy) && Mathf.Abs(wy - level) < 15f
+                    && (support == null || !support.TryFindGround(new Vector3(at.x, level + FloraGroundSupport.MinAboveWater, at.z), null,
+                        default, out _, 0f, 30f)),
+                Ground = at => support != null && support.TryFindGround(at, wl, area, out float gy, 15f, 10f) ? gy : (float?)null,
+            };
+            uint seed = FloraRng.Hash((uint)StringComparer.Ordinal.GetHashCode(setup.Room ?? ""));
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.Look, setup.High, site, seed);
+            data.Log = "ffx flora set: " + setup.Room + ": " + data.Log + ", worker "
+                + ((Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " ms";
+            return data;
+        }
+
         private static void ComputeRegionSet(RoomSetup setup, WorkerOutput output, RoomMap.WalkGeometry? floor, bool indoorRoom,
             Func<Vector3, bool> accept, Color32[]?[] tiles, CancellationToken ct)
         {
@@ -1578,6 +1634,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (DetailOn && high) _detail?.QueueDraws(_floraPass);
                         if (CrystalOn) _crystal?.QueueDraws(_floraPass);
                         if (HeroesOn) _heroes?.QueueDraws(_floraPass, camera);
+                        if (MoonflowOn) _moonflow?.QueueDraws(_floraPass, camera);
                     }
                     if (_vinesActive) _vines?.QueueDraws(_floraPass);
                     if (_pathActive) _jointPlants?.QueueDraws(_floraPass);
@@ -1629,6 +1686,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public bool DetailOn = GameSettings.Arg("flora-detail") != "off" && !GameSettings.Flag("flora-r6-only");
         /// <summary>Lane B404: the region set's pieces (Macalania's crystal set); <c>--flora-crystal=off</c> for a run.</summary>
         public bool CrystalOn = GameSettings.Arg("flora-crystal") != "off" && !GameSettings.Flag("flora-r6-only");
+        /// <summary>Lane B578: the Moonflow's copies of its own plants; <c>--flora-moonflow=off</c> for a run.</summary>
+        public bool MoonflowOn = GameSettings.Arg("flora-moonflow") != "off" && !GameSettings.Flag("flora-r6-only");
         /// <summary>Lane B550: the region's hero pieces; <c>--heroes=off</c> for a run, <c>--heroes=a,b</c> for some.</summary>
         public bool HeroesOn = !FloraHeroes.NoneWanted(FloraHeroes.Only) && !GameSettings.Flag("flora-r6-only");
         /// <summary>
@@ -1794,6 +1853,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public string? RegionLog;
             // Lane B550: the region's hero pieces this room draws, and the log line saying which and why
             public FloraHeroes.Plan? Heroes;
+            // Lane B578: the Moonflow's own plants re-instanced (copies of the room's lilies, blossoms, reeds, bank plants)
+            public FloraMoonflow.BuiltData? Moonflow;
         }
 
         private sealed class RoomSetup
@@ -2896,6 +2957,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     TallLeafMats = biomeTallLeafMats,
                     TallLeafTris = biomeTallLeafTris,
                 });
+            // Lane B578: the Moonflow takes the open-field rules (no generated ferns: the owner found them foreign there)
+            if (!LegacyBiome && setup.RegionSet == FloraSet.Moonflow) output.Biome = FloraBiome.Field;
             output.NaturalPlantMats = naturalPlantMats;
             output.NaturalPlantTris = naturalPlantTris;
             output.GroundMatCount = groundMatCount;
@@ -3015,6 +3078,9 @@ namespace FFXU.Runtime.Looks.Foliage
             var vineParts = setup.VinesBuilt ? new List<FloraVines.ExtractedVinePart>() : null;
             float jointDensityScale = LegacyJoints ? 1f : PathPavingRules.ComputeJointPlantDensityScale(naturalRoom, output.IndoorFactor);
             var pathSources = setup.PathDetailBuilt && jointDensityScale > 0f ? new List<FloraJointPlants.ExtractedPathSource>() : null;
+            // Lane B578: the Moonflow re-instances its own plants (not indoors, not in the field-only look)
+            var moonflowDonors = setup.FoliageBuilt && setup.RegionSet == FloraSet.Moonflow && !indoorRoom && floor != null
+                && FloraMoonflow.Look != FloraMoonflow.MoonflowLook.Field ? new List<FloraMoonflow.Donor>() : null;
 
             for (int pi = 0; pi < setup.Parts.Count; pi++)
             {
@@ -3107,6 +3173,10 @@ namespace FFXU.Runtime.Looks.Foliage
                             FoliageRules.Weights(md.Vertices, tris, kinds[s], p.LossyScaleY, partBuf,
                                 p.Visible || LegacyPlacement ? output.PlantIslands : null,
                                 p.ToWorld, hasCols ? md.Colours : null, texMeans[s], setup.WaterLevel, setup.WaterArea);
+                            // lane B578: the Moonflow's own small plants, the donors its copies are made from
+                            if (moonflowDonors != null && p.Visible && s < p.MatIndices.Length && p.MatIndices[s] >= 0)
+                                FloraMoonflow.CollectDonors(md.Vertices, md.Normals, md.Uv0, md.Uv1, hasCols ? md.Colours : null, tris,
+                                    partBuf, p.ToWorld, p.MatIndices[s], kinds[s], setup.WaterLevel, setup.WaterArea, moonflowDonors);
                             for (int k = 0; k < tris.Length; k++) weights[tris[k]] = partBuf[tris[k]];
                             plan.PlantSubmeshes.Add(s);
                             plan.PlantTriangles += tris.Length / 3;
@@ -3270,7 +3340,8 @@ namespace FFXU.Runtime.Looks.Foliage
 
             // 7. Bushes, grass, ground cover, and detail — all pure C# off the main thread!
             ct.ThrowIfCancellationRequested();
-            if (setup.FoliageBuilt && output.PlantIslands.Count > 0 && (naturalRoom || LegacyPlacement))
+            bool moonflowBushes = setup.RegionSet != FloraSet.Moonflow || FloraMoonflow.GeneratedBushes(FloraMoonflow.Look);
+            if (setup.FoliageBuilt && output.PlantIslands.Count > 0 && (naturalRoom || LegacyPlacement) && moonflowBushes)
                 output.Bushes = FloraBushes.ComputeData(output.PlantIslands, setup.High, 2400, bushFilter, bushGroundHeight, bushAudit, LegacyPlacement, output.Biome);
 
             if (placementLogs != null)
@@ -3291,7 +3362,9 @@ namespace FFXU.Runtime.Looks.Foliage
             ct.ThrowIfCancellationRequested();
             var canopies = naturalRoom || LegacyPlacement ? (IReadOnlyList<Vector3>)output.TreeCanopies : Array.Empty<Vector3>();
             if (setup.FoliageBuilt && setup.High && (groundSources.Count > 0 || canopies.Count > 0))
-                output.Detail = FloraDetail.ComputeData(groundSources, leafParts!, canopies, groundFilter, setup.WaterLevel, plantMatIndices, output.Biome);
+                output.Detail = FloraDetail.ComputeData(groundSources, leafParts!, canopies, groundFilter, setup.WaterLevel, plantMatIndices,
+                    // lane B578: the Moonflow's banks keep the forest's few wildflowers (the field's meadow is too bright there)
+                    setup.RegionSet == FloraSet.Moonflow ? FloraBiome.Forest : output.Biome);
 
             ct.ThrowIfCancellationRequested();
             if (setup.VinesBuilt && vineParts != null && vineParts.Count > 0)
@@ -3307,6 +3380,11 @@ namespace FFXU.Runtime.Looks.Foliage
                 output.JointPlants = FloraJointPlants.ComputeData(pathSources, floor, setup.WaterLevel,
                     !setup.FoliageBuilt || setup.High, 9000, groundFilter, jointDensityScale, output.Biome);
             }
+
+            // Lane B578: the Moonflow's copies of its own plants, on its still water and solid banks, off the walk
+            ct.ThrowIfCancellationRequested();
+            if (moonflowDonors != null && moonflowDonors.Count > 0 && floor != null)
+                output.Moonflow = ComputeMoonflow(setup, floor, support, moonflowDonors);
 
             // Lane B404: the region's flora set (Macalania's crystal set) on the natural ground the scene classifier finds
             ct.ThrowIfCancellationRequested();
@@ -3666,6 +3744,14 @@ namespace FFXU.Runtime.Looks.Foliage
                         Debug.Log(heroes.Log);
                     }
                     else _heroes?.Clear();
+                    // lane B578: the Moonflow's copies of its own plants, each in the room's own foliage copy of its material
+                    if (output.Moonflow is { } moonflow)
+                    {
+                        _moonflow ??= new FloraMoonflow();
+                        _moonflow.ApplyData(moonflow, setup.CreatedPlantMats);
+                        Debug.Log(moonflow.Log);
+                    }
+                    else _moonflow?.Clear();
                     break;
             }
         }
@@ -4078,6 +4164,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _detail?.Clear();
             _crystal?.Clear();
             _heroes?.Clear();
+            _moonflow?.Clear();
             _ground.Clear();
             _plantIslands.Clear();
             _treeCanopies.Clear();
