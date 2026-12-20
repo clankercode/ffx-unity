@@ -899,19 +899,18 @@ local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
   local layout_mode = (#bosses > 1 and cfg("multiboss_layout", "lead_row") == "peers") and "peers" or "lead_row"
   local lead = model.lead(st)
 
-  local function emit_float(group_id, channel_id, e, flt_scale)
-    ffxu.draw.float(group_id, {
-      channel = channel_id,
-      value = e.value,
-      kind = e.type,
-      overkill_style = ov_style,
-      scale = flt_scale,
-      promote = e.promote == true,
-    })
-    if (e.type == "kill" or e.type == "overkill") and not e.promote then
-      last_kill_route[e.slot] = { group = group_id, channel = channel_id, scale = flt_scale }
-    end
+  local function emit_float(group_id, channel_id, e, flt_scale, ax, ay)
+  local spec = {
+    channel = channel_id, value = e.value, kind = e.type,
+    overkill_style = ov_style, scale = flt_scale, promote = e.promote == true,
+  }
+  -- B580: with an anchor (a part chip's kill number) the float hangs there instead of over the chip's text
+  if ax then spec.x = ax; spec.y = ay end
+  ffxu.draw.float(group_id, spec)
+  if (e.type == "kill" or e.type == "overkill") and not e.promote then
+    last_kill_route[e.slot] = { group = group_id, channel = channel_id, scale = flt_scale, x = ax, y = ay }
   end
+end
 
   for i = 1, #events do
     local e = events[i]
@@ -920,7 +919,7 @@ local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
         and model.is_hp_visible(hp_vis_mode, e.revealed) then
       if e.promote == true and last_kill_route[e.slot] then
         local r = last_kill_route[e.slot]
-        emit_float(r.group, r.channel, e, r.scale)
+        emit_float(r.group, r.channel, e, r.scale, r.x, r.y)
       elseif e.role == "main" or e.role == "co" then
         if cfg("boss_bar", true) then
           if layout_mode == "peers" then
@@ -945,7 +944,7 @@ local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
         if cfg("boss_bar", true) and is_kill then
           for k = 1, #active_helper_slots do
             if active_helper_slots[k] == e.slot then
-              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21)
+              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21, (k - 1) * 232 + 206, 51)  -- B580: under chip k
               break
             end
           end

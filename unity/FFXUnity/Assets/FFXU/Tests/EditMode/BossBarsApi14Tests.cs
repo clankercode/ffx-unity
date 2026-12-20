@@ -3738,5 +3738,103 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
                 view.Dispose();
             }
         }
+
+        private static string DumpFloats(ModHost host)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var t in host.HudFloats)
+                sb.Append(t.GroupId).Append('/').Append(t.Channel).Append('=').Append(t.Value).Append('@').Append(t.X).Append(',').Append(t.Y).Append(' ');
+            var m = host.Find("boss-bars");
+            return "running=" + (m != null && m.Running) + " error=" + (m != null ? m.Error : "no mod") + " floats: " + sb;
+        }
+
+        // Lane B580 (owner, 2026-12-20: "yu pagoda left shows -59k damage which was the damage auron just did to
+        // the boss", and "old damage numbers in gray once again drawn via bossbars"): a part chip stands for one
+        // part of a multi-part boss. Its kill number is the HP that part had, and it hangs under its own chip.
+        [Test]
+        public void APartChipsKillNumberIsTheHpItLostAndHangsUnderItsOwnChip()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 5000, MaxHp = 5000, Targetable = true },
+                new ModBattler { Index = 22, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 173, Hp = 5000, MaxHp = 5000, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            // One all-enemies blow: the game lists the same 59,582 on the boss and on both 5,000-HP parts.
+            host.Fire(ModEvent.Damage, 20, 59582, "hp");
+            host.Fire(ModEvent.Damage, 21, 59582, "hp");
+            host.Fire(ModEvent.Damage, 22, 59582, "hp");
+            int first = host.HudFloats.Count;
+            // Both parts leave the battler list in the same tick (their HP is never read at 0).
+            _state.Battlers.Clear();
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 418, MaxHp = 60000, Targetable = true });
+            host.Fire(ModEvent.Update);
+
+            ModHudFloatTrigger left = default, right = default, boss = default;
+            bool bossSeen = false, leftSeen = false, rightSeen = false;
+            for (int i = first; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId == "boss_helpers" && t.Channel == "helper_1") { left = t; leftSeen = true; }
+                else if (t.GroupId == "boss_helpers" && t.Channel == "helper_2") { right = t; rightSeen = true; }
+                else if (t.GroupId == "boss") { boss = t; bossSeen = true; }
+            }
+            Assert.That(leftSeen, Is.True, "the left part chip gets its kill number: " + DumpFloats(host));
+            Assert.That(rightSeen, Is.True, "the right part chip gets its kill number");
+            Assert.That(left.Value, Is.EqualTo(5000), "a part never shows more than the HP it had: 59,582 is the boss's number");
+            Assert.That(right.Value, Is.EqualTo(5000), "a part never shows more than the HP it had");
+            Assert.That(bossSeen && boss.Value == 59582, Is.True, "the boss keeps the whole blow (B338)");
+            // Under its own chip (28 units high, 220 wide, 232 apart), right-aligned with the chip's HP text.
+            Assert.That(left.X, Is.EqualTo(206f));
+            Assert.That(left.Y, Is.EqualTo(51f));
+            Assert.That(right.X, Is.EqualTo(438f));
+            Assert.That(right.Y, Is.EqualTo(51f));
+
+            // The game's OVERKILL popup follows a tick later: the word comes, the number stays the part's.
+            int before = host.HudFloats.Count;
+            host.Fire(ModEvent.Damage, 21, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            bool promoted = false;
+            for (int i = before; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId != "boss_helpers" || t.Channel != "helper_1") continue;
+                promoted = true;
+                Assert.That(t.Value, Is.EqualTo(5000), "the OVERKILL word does not grow a part's number");
+            }
+            Assert.That(promoted, Is.True, "the part's kill is promoted to an overkill");
+        }
+
+        // Same rule when the part's HP is read at 0 on the killing tick (the model's other kill path).
+        [Test]
+        public void APartChipReadAtZeroHpShowsTheHpItHad()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 5000, MaxHp = 5000, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            _state.Battlers[1] = new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 0, MaxHp = 5000, Dead = true, Targetable = true };
+            host.Fire(ModEvent.Damage, 21, 63552, "hp");
+            int first = host.HudFloats.Count;
+            host.Fire(ModEvent.Update);
+
+            ModHudFloatTrigger left = default;
+            bool seen = false;
+            for (int i = first; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId == "boss_helpers" && t.Channel == "helper_1") { left = t; seen = true; }
+            }
+            Assert.That(seen, Is.True, "the part chip gets its kill number: " + DumpFloats(host));
+            Assert.That(left.Value, Is.EqualTo(5000), "not the 63,552 blow that was the boss's number (owner 1655)");
+            Assert.That(left.X, Is.EqualTo(206f));
+            Assert.That(left.Y, Is.EqualTo(51f));
+        }
     }
 }
