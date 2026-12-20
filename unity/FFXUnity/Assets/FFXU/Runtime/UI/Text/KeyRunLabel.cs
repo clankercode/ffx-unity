@@ -204,9 +204,10 @@ namespace FFXU.Runtime.UI.Text
                     && (!byContent || Same(room, _room)))
                     return;
                 _width = width; _size = size; _perPoint = perPoint; _font = font; _anchor = anchor;
-                // a label set never to break its lines keeps them; one that breaks them has them broken here, where
-                // they fit
-                _wraps = true;
+                // a label set never to break its lines (NoWrap, Pre: the Abilities and Items pages' hints) keeps them,
+                // as before this lane; one that breaks them has them broken here, where they fit (review of B575:
+                // the lane broke a never-breaking label's lines too, the comment above notwithstanding)
+                _wraps = wraps;
                 if (byContent)
                 {
                     if (!(room > 1f) || !float.IsFinite(room)) laidOut = false; // its parent is not laid out yet
