@@ -118,9 +118,12 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 0; i < _pending.Count; i++)
             {
                 var p = _pending[i];
+                bool fallback = IsFallbackDeath(p.Event);
+                // lane B581: a fallback death goes off once the game stopped drawing the body, so its body is kept
+                // while it is still drawn (before and during the hold); the burst then leaves from it, sized by it
+                if (fallback && p.Handler is PyreSmoke keeper) keeper.KeepBody((ushort)p.Event.Slot, s.Update);
                 double due = p.Event.Update + 0.5;
                 if (_clock.Shown < due && due - _clock.Shown < 90) { _pending[kept++] = p; continue; }
-                bool fallback = IsFallbackDeath(p.Event);
                 var release = FallbackRelease.Fire;
                 bool bodyDrawn = false, gameDissolves = false;
                 if (fallback)
@@ -139,6 +142,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (release == FallbackRelease.Hold) { _pending[kept++] = p; continue; }
                     if (release == FallbackRelease.Drop || release == FallbackRelease.Undone)
                     {
+                        (p.Handler as PyreSmoke)?.ForgetKeptBody(p.Event.Slot);
                         _test?.Released(p.Event, release, bodyDrawn, gameDissolves);
                         continue;
                     }
