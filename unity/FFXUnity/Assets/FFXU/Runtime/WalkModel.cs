@@ -514,24 +514,25 @@ namespace FFXU.Runtime
         /// and a state that toggles cannot make it flicker (owner, 2026-12-20, sins05). Battles and blitzball
         /// (<paramref name="battle"/>) draw the game's own party; story scenes are the gate's (<paramref name="gateOn"/>).
         /// <paramref name="minigameState"/> names the reason a swapped leader is shown as the game's, and the Jecht
-        /// Shot's raw-pad loop (<see cref="RawPadReason"/>) without control drops the walker.
+        /// Shot's raw-pad loop (<see cref="RawPadReason"/>) draws the story's Tidus whatever the player flag says.
         /// </summary>
-        public static string Decide(bool chosen, bool gateOn, bool battle, uint minigameState, string leaderModel,
-            bool playerControl = true)
+        public static string Decide(bool chosen, bool gateOn, bool battle, uint minigameState, string leaderModel)
         {
             if (!chosen) return StatusOff;
             if (battle) return StatusBattle;
             bool tidus = IsSwappableLeader(leaderModel);
-            // review (B573): the Jecht Shot's raw-pad loop plays Tidus without control and may never cut or fade
-            bool played = !playerControl && (minigameState & 0xff) == RawPadReason;
+            // review (B573): the Jecht Shot's raw-pad loop plays Tidus's kicks and may never cut or fade; the player
+            // flag is not read (no run of swin00/swin02 shows whether the loop keeps it, and no other event has such a
+            // loop under control: the census of the 329 event scripts finds the dodge's, which is reason 10)
+            bool played = (minigameState & 0xff) == RawPadReason;
             if (gateOn && tidus && !played) return StatusShown;
             return (!tidus || played) && IsMinigame(minigameState) ? StatusMinigame : StatusStory;
         }
 
         /// <summary>
         /// The native mini-game reason of a raw-pad loop (1: the Jecht Shot in swin00/swin02, whose kicks play the
-        /// story's Tidus without control). Review (B573): while control is off it drops the walker as a scene would,
-        /// as nothing promises the loop a camera cut or a lasting fade.
+        /// story's Tidus). Review (B573): it drops the walker as a scene would, as nothing promises the loop a camera
+        /// cut or a lasting fade.
         /// </summary>
         public const uint RawPadReason = 1;
 

@@ -65,11 +65,11 @@ namespace FFXU.Runtime
             }
             string story = leader.Model;
             if (battle) { _walkHeld = 0; WalkModel.Report(story, story, WalkModel.StatusBattle); return; }
-            // the mini-game state is read only when it can matter, once a frame: to name why a leader the game swapped
-            // (a chocobo) shows its own model, and for the Jecht Shot's raw-pad loop, which plays Tidus without control
-            uint state = chosen && (!control || !WalkModel.IsSwappableLeader(story)) && GameHost.Instance?.Game is { } game
-                ? game.MinigameState() : 0;
-            string verdict = WalkModel.Decide(chosen, on, false, state, story, control);
+            // review (B573): the mini-game state is read whenever a choice is made, once a frame (one native read, as
+            // PauseView's): to name why a leader the game swapped (a chocobo) shows its own model, and for the Jecht
+            // Shot's raw-pad loop, which plays Tidus's kicks (WalkModel.Decide)
+            uint state = chosen && GameHost.Instance?.Game is { } game ? game.MinigameState() : 0;
+            string verdict = WalkModel.Decide(chosen, on, false, state, story);
             if (verdict != WalkModel.StatusShown)
             {
                 if (!HoldWalker(leader.Slot, slot, story, previous)) WalkModel.Report(story, story, verdict);

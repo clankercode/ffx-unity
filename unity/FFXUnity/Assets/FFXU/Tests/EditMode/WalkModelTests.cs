@@ -366,7 +366,9 @@ namespace FFXU.Tests.EditMode
         // player walks Tidus through are 5 (the butterfly and cactuar hunts on foot), 7 (Gagazet's ring throw,
         // Sin's icicles), 8 (the Macalania Temple patrol), 9 (the Bevelle conveyor) and 10 (the lightning dodge);
         // the games that take the leader over swap its model (5's chocobo trainer and Remiem race: f051) or are
-        // battles (2, 4, blitzball 3/6); 1 (the Jecht Shot) is a scripted scene the gate hands back on.
+        // battles (2, 4, blitzball 3/6). Review (B573): only reason 1 (the Jecht Shot's raw-pad loop, which plays
+        // the story's Tidus) is read, and it drops the walker; 3 (the booster map: blitzball's pool, Sin's chase,
+        // Home's escape) is not, as those games swap the model or take the leader away.
         private const uint ChallengeLoop = 0x00070007u;
 
         [Test]
@@ -374,6 +376,8 @@ namespace FFXU.Tests.EditMode
         {
             for (uint reason = 0; reason <= 11; reason++)
             {
+                // the one reason that is not a loop the player walks Tidus through (TheJechtShotDropsTheWalker)
+                if (reason == WalkModel.RawPadReason) continue;
                 uint state = 0x00070000u | reason;
                 Assert.That(WalkModel.Decide(true, true, false, state, "c001"), Is.EqualTo(WalkModel.StatusShown),
                     $"Tidus walked with control through reason {reason}");
@@ -465,8 +469,8 @@ namespace FFXU.Tests.EditMode
                 Assert.That(leader, Is.Not.Null, "the leader is found by the character id led before");
                 Assert.That(leader!.Id, Is.EqualTo(1));
             }
-            Assert.That(WalkModel.Decide(true, g.On, false, ChallengeLoop, "c001", playerControl: false),
-                Is.EqualTo(WalkModel.StatusShown));
+            Assert.That(WalkModel.Decide(true, g.On, false, ChallengeLoop, "c001"), Is.EqualTo(WalkModel.StatusShown),
+                "no control yet in the new room: the walk-in keeps the walker");
             Assert.That(g.Step(true, false, false, "sins04"), Is.True, "control in the new room");
             Assert.That(g.WalkIn, Is.False, "control ends the walk-in");
         }
@@ -579,17 +583,80 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void TheJechtShotDropsTheWalkerWithoutControl()
+        public void TheJechtShotDropsTheWalkerWhateverThePlayerFlagSays()
         {
             // review (B573) 3: the raw-pad loop (reason 1) kicks the ball as the story's Tidus; nothing promises it a
-            // cut or a lasting fade, so the reason itself drops the walker while control is off
+            // cut or a lasting fade, so the reason itself drops the walker. The player flag is not read: no run of
+            // swin00/swin02 shows whether the loop keeps it, and reading it would flicker if the loop cleared it
+            // part-way (the owner, 2026-12-20, sins05)
             const uint JechtShot = 0x00010001u;
-            Assert.That(WalkModel.Decide(true, true, false, JechtShot, "c001", playerControl: false),
-                Is.EqualTo(WalkModel.StatusMinigame));
-            Assert.That(WalkModel.Decide(true, true, false, JechtShot, "c001", playerControl: true),
-                Is.EqualTo(WalkModel.StatusShown), "with control it is walking");
-            Assert.That(WalkModel.Decide(true, true, false, ChallengeLoop, "c001", playerControl: false),
-                Is.EqualTo(WalkModel.StatusShown), "Sin's icicle loop between beats keeps it");
+            Assert.That(WalkModel.Decide(true, true, false, JechtShot, "c001"), Is.EqualTo(WalkModel.StatusMinigame));
+            Assert.That(WalkModel.Decide(true, true, false, 0xffff0001u, "c101"), Is.EqualTo(WalkModel.StatusMinigame),
+                "HD Tidus, worker and pad bits above the reason");
+            // the gate off (a scene, a battle just over): the state alone names it, as before the lane; either
+            // way the story's Tidus is drawn
+            Assert.That(WalkModel.Decide(true, false, false, JechtShot, "c001"), Is.EqualTo(WalkModel.StatusMinigame));
+            Assert.That(WalkModel.Decide(true, false, false, ChallengeLoop, "c001"), Is.EqualTo(WalkModel.StatusStory),
+                "Sin's challenge loop is a scene there, not a mini-game");
+            Assert.That(WalkModel.Decide(true, true, false, ChallengeLoop, "c001"), Is.EqualTo(WalkModel.StatusShown),
+                "Sin's icicle loop keeps the walker, control or not");
+            Assert.That(WalkModel.Decide(true, true, false, 0x00000011u, "c001"), Is.EqualTo(WalkModel.StatusShown),
+                "reason 17 is not reason 1");
+            Assert.That(WalkModel.Decide(true, true, false, WalkModel.LightningReason, "c001"),
+                Is.EqualTo(WalkModel.StatusShown), "the lightning dodge's raw-pad loop is field walking");
+        }
+
+        [Test]
+        public void ThePerFrameWalkRuleAllocatesNothing()
+        {
+            // review (B573) 4: the pure part of StateView3D.DecideWalk, once a frame: the gate's step, the leader
+            // track over a room's actors and the verdict (the renderer's own work is measured by the live windows)
+            var track = new WalkModel.LeaderTrack();
+            var gate = new WalkModel.Gate();
+            var actors = new[]
+            {
+                Chr(0, 1, "c001", player: true), Chr(4, 0x2005, "n005"), Chr(5, 0x2006, "n006"), Chr(6, 1, "c001", hidden: 1),
+            };
+            uint update = 1;
+            Allocations.None("walk rule: one frame (gate, leader track, verdict)", () =>
+            {
+                bool on = gate.Step(true, false, false, "sins05", false, false, update++);
+                track.Begin("sins05");
+                foreach (var a in actors) track.Offer(a);
+                var leader = track.End(gate.WalkIn);
+                string verdict = WalkModel.Decide(true, on, false, ChallengeLoop, leader!.Model);
+                WalkModel.Report(leader.Model, "c007", verdict);
+            });
+        }
+
+        [Test]
+        public void AShortSceneThatChangesRoomsKeepsTheWalkerForAtMostTheWalkIn()
+        {
+            // review (B573) 1, the bound left: a scene whose fade comes at once and whose next room shows Tidus
+            // walking by field moves looks like a walked exit to the gate (control lost, a lasting fade, the room
+            // changes within the exit's window), so the leader is found by its id there. It cannot be told apart
+            // before the player gets control back, so the carry is capped: it ends with the walk-in
+            // (<see cref="WalkModel.Gate.WalkInTicks"/>) or at the scene's first cut after the entry
+            var t = new WalkModel.LeaderTrack();
+            var g = new WalkModel.Gate();
+            Lead(t, "bvyt03", g.WalkIn, Chr(0, 1, "c001", player: true));
+            g.Step(true, false, false, "bvyt03");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks + 5; i++) g.Step(false, false, false, "bvyt03", fading: true);
+            Assert.That(g.On, Is.False, "the fade handed back");
+            g.Step(false, false, true, "bvyt03");
+            for (int i = 0; i < 20; i++) g.Step(false, false, false, "bvyt04", fading: true);
+            Assert.That(g.On, Is.True, "carried, as a walked exit is");
+            int carried = 0;
+            for (int i = 0; i < WalkModel.Gate.WalkInTicks + 10; i++)
+            {
+                g.Step(false, false, false, "bvyt04");
+                bool leader = Lead(t, "bvyt04", g.WalkIn, Chr(0, 1, "c001")) != null;
+                if (leader) carried++;
+                else Assert.That(g.WalkIn, Is.False, $"the walk-in is over, {i}");
+            }
+            Assert.That(carried, Is.EqualTo(WalkModel.Gate.WalkInTicks - 1),
+                "the visible frames of the walk-in (its cap counts the room's first update, the fade-in's), then the story's Tidus");
+            Assert.That(g.Step(true, false, false, "bvyt04"), Is.True, "control back: the walker");
         }
 
         [Test]
