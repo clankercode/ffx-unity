@@ -538,7 +538,12 @@ e50ee99ec/4cfefdd04/d8326abfa: room-warp self-test waits outlast the foliage rev
 587/0/1; x-left devsave 7 paused write 0 updates over 38 frames, room-warp self-test exit 0. Batch 213 POSTLAND OK. No
 owner check. Follow-ups: (a) CopyTable's one-pass list detection assumes MoonSharp's enumeration order; (b)
 WarpWait.CoverUp does not check RevealHolding either (class fix for other warp waiters); (c) over_ms includes overhead
-outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes were not run.
+outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes were not run; (e) release 274
+(2026-12-21): on x-left the loops that grow a table stopped 20-61 ms over, at load 0.5 and 25 per 16 cores alike, with
+the thread on its CPU and no collection: one growth step (a rehash of a long table) is a single Lua step the clock check
+cannot split. TheBudgetStopsWithinFiveMsOfItsLimit now holds those loops to 200 ms ("does not hang") and the others to
+5 ms on a box under 0.75 runnable per core. Fix: cap a session table's growth or check the clock around a rehash, then
+put the growing loops back under 5 ms.
 
 ## B554 completionist-regions: LANDED c36e20f01 (lane 1c8dfe0ea)
 Every region card on the airship's destination screen says what is left to do there; Sin, Bevelle/Highbridge and Calm
