@@ -506,17 +506,19 @@ namespace FFXU.Runtime
         /// <summary>
         /// Lane B573: this frame's verdict for the chosen model on a leader whose game model is
         /// <paramref name="leaderModel"/>: <see cref="StatusShown"/> when the choice applies (the renderer may still
-        /// wait for it to load), else why not. The rule reads the leader's state, never a mini-game's: a game that
-        /// really takes the leader over swaps its model (the chocobo <c>f051</c>, the blitzball players, the
-        /// airship), and only Tidus (<see cref="IsSwappableLeader"/>) is drawn as the choice. Background loops the
-        /// player walks Tidus through with control (Sin's icicle and Gagazet's ring challenge loops, the Macalania
-        /// Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor, the lightning dodge) keep the walker,
-        /// and a state that toggles cannot make it flicker (owner, 2026-12-20, sins05). Battles and blitzball
-        /// (<paramref name="battle"/>) draw the game's own party; story scenes are the gate's (<paramref name="gateOn"/>).
-        /// <paramref name="minigameState"/> names the reason a swapped leader is shown as the game's, and the Jecht
-        /// Shot's raw-pad loop (<see cref="RawPadReason"/>) draws the story's Tidus whatever the player flag says.
+        /// wait for it to load), else why not. The rule reads the leader's state, never a mini-game's but one: a
+        /// game that really takes the leader over swaps its model (the chocobo <c>f051</c>, the blitzball players,
+        /// the airship), and only Tidus (<see cref="IsSwappableLeader"/>) is drawn as the choice. Background loops
+        /// the player walks Tidus through with control (Sin's icicle and Gagazet's ring challenge loops, the
+        /// Macalania Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor, the lightning dodge) keep
+        /// the walker, and a state that toggles cannot make it flicker (owner, 2026-12-20, sins05). Battles and
+        /// blitzball (<paramref name="battle"/>) draw the game's own party; story scenes are the gate's
+        /// (<paramref name="gateOn"/>). The one reason read is the Jecht Shot's raw-pad loop
+        /// (<see cref="RawPadReason"/>), which draws the story's Tidus whatever the player flag says; the gate holds
+        /// it for the whole game (<see cref="Gate.RawPad"/>, <paramref name="rawPad"/>), so it cannot flicker either.
+        /// <paramref name="minigameState"/> only names why a swapped leader is shown as the game's.
         /// </summary>
-        public static string Decide(bool chosen, bool gateOn, bool battle, uint minigameState, string leaderModel)
+        public static string Decide(bool chosen, bool gateOn, bool battle, bool rawPad, uint minigameState, string leaderModel)
         {
             if (!chosen) return StatusOff;
             if (battle) return StatusBattle;
@@ -524,15 +526,15 @@ namespace FFXU.Runtime
             // review (B573): the Jecht Shot's raw-pad loop plays Tidus's kicks and may never cut or fade; the player
             // flag is not read (no run of swin00/swin02 shows whether the loop keeps it, and no other event has such a
             // loop under control: the census of the 329 event scripts finds the dodge's, which is reason 10)
-            bool played = (minigameState & 0xff) == RawPadReason;
-            if (gateOn && tidus && !played) return StatusShown;
-            return (!tidus || played) && IsMinigame(minigameState) ? StatusMinigame : StatusStory;
+            if (gateOn && tidus && !rawPad) return StatusShown;
+            return rawPad || !tidus && IsMinigame(minigameState) ? StatusMinigame : StatusStory;
         }
 
         /// <summary>
         /// The native mini-game reason of a raw-pad loop (1: the Jecht Shot in swin00/swin02, whose kicks play the
         /// story's Tidus). Review (B573): it drops the walker as a scene would, as nothing promises the loop a camera
-        /// cut or a lasting fade.
+        /// cut or a lasting fade. The gate reads it (<see cref="Gate.Step"/>), so the drop lasts the whole game
+        /// (<see cref="Gate.RawPad"/>).
         /// </summary>
         public const uint RawPadReason = 1;
 
@@ -695,14 +697,16 @@ namespace FFXU.Runtime
         /// fade while the player has no control) puts the story's Tidus back, once it lasts (<see cref="ConfirmTicks"/>).
         /// In a room the player has controlled the leader in, any such scene counts; in a room just entered, only
         /// one after its entry (<see cref="EntryTicks"/>). Never in battle (the battle draws the game's own party).
-        /// Lane B573: mini-games are not read here (<see cref="Decide"/>).
+        /// Lane B573: mini-games are not read here (<see cref="Decide"/>), but for one: review (B573), the Jecht
+        /// Shot's raw-pad loop (<see cref="RawPadReason"/> in the mini-game state <see cref="Step"/> takes) drops
+        /// the walker for the whole game (<see cref="RawPad"/>).
         /// </summary>
         public sealed class Gate
         {
-            private bool _on, _armed, _cut, _carry;
+            private bool _on, _armed, _cut, _carry, _rawPadSticky;
             private string _level = "";
             private uint _update;
-            private int _pending, _exit, _entry, _walkIn, _sinceControl = NoControlLong;
+            private int _pending, _exit, _entry, _walkIn, _sinceControl = NoControlLong, _rawPad;
 
             /// <summary>Ticks without control that count as "long ago" (and after a battle).</summary>
             private const int NoControlLong = 1 << 20;
@@ -746,6 +750,12 @@ namespace FFXU.Runtime
             /// </summary>
             public const int WalkInTicks = 90;
 
+            /// <summary>
+            /// Review (B573): game updates the Jecht Shot's drop outlasts a raw-pad loop that ran while the player kept
+            /// control (no event of the game is known to run one that way): a kick's animation between two polls.
+            /// </summary>
+            public const int RawPadHold = 60;
+
             public bool On => _on;
 
             /// <summary>
@@ -755,16 +765,28 @@ namespace FFXU.Runtime
             public bool WalkIn => _on && _walkIn > 0;
 
             /// <summary>
+            /// Review (B573): the Jecht Shot's raw-pad loop drops the walker this update (<see cref="Decide"/>): seen
+            /// while the player had no control, until the player has control again (the loop leaves and returns
+            /// between kicks and attempts: the leader must not flip with it); seen with control, for
+            /// <see cref="RawPadHold"/> updates after it was last seen. A battle or another room ends it.
+            /// </summary>
+            public bool RawPad => _rawPad > 0;
+
+            /// <summary>
             /// One game update (<paramref name="update"/>, the snapshot's update number): the same update drawn
             /// again counts nothing, and updates skipped between two drawn frames count as that many ticks.
+            /// <paramref name="minigameState"/>: this update's native mini-game state, read for its raw-pad loop. It
+            /// is required here (review, B573): with a default, a call that passes only the update number bound to
+            /// the one-tick overload and read the number as the state.
             /// </summary>
             public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool cut, bool fading,
-                uint update)
+                uint update, uint minigameState)
             {
                 long gap = (long)update - (long)_update;
                 if (gap == 0) return _on;
                 _update = update;
-                return Advance(playerControl, battle, mapChange, level, cut, fading, gap < 0 || gap > 60 ? 1 : (int)gap);
+                return Advance(playerControl, battle, mapChange, level, cut, fading,
+                    gap < 0 || gap > 60 ? 1 : (int)gap, minigameState);
             }
 
             /// <summary>
@@ -772,16 +794,29 @@ namespace FFXU.Runtime
             /// <paramref name="cut"/> (a camera cut) and <paramref name="fading"/> (a screen fade) are a scene's
             /// direction while the player has no control (<see cref="IsScene"/>). Windows and motions are not read:
             /// every interaction has them too. Another room (also after a battle's) starts with its entry
-            /// (<see cref="EntryTicks"/>), so its fade-in is no scene.
+            /// (<see cref="EntryTicks"/>), so its fade-in is no scene. <paramref name="minigameState"/>: the
+            /// mini-game state of this tick (no update number here: that is the eight-argument <see cref="Step"/>).
             /// </summary>
             public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool cut = false,
-                bool fading = false) =>
-                Advance(playerControl, battle, mapChange, level, cut, fading, 1);
+                bool fading = false, uint minigameState = 0) =>
+                Advance(playerControl, battle, mapChange, level, cut, fading, 1, minigameState);
 
             private bool Advance(bool playerControl, bool battle, bool mapChange, string level, bool cut, bool fading,
-                int ticks)
+                int ticks, uint minigameState)
             {
                 bool sameRoom = level == _level;
+                // review (B573): the Jecht Shot's drop lasts the whole game (RawPad): without control, until the
+                // player has control again; with control, RawPadHold updates after the loop was last seen
+                if (!sameRoom || battle) { _rawPad = 0; _rawPadSticky = false; }
+                else if ((minigameState & 0xff) == RawPadReason) { _rawPad = RawPadHold; _rawPadSticky |= !playerControl; }
+                else if (_rawPad > 0)
+                {
+                    if (_rawPadSticky)
+                    {
+                        if (playerControl && !mapChange) { _rawPad = 0; _rawPadSticky = false; }
+                    }
+                    else _rawPad = Math.Max(0, _rawPad - ticks);
+                }
                 // a walked exit: the fade handed back, the map changes a moment later, the walker goes with the player
                 // (settled one update on, when a battle's level is known to be one)
                 if (!sameRoom && _exit > 0) _carry = true;
@@ -834,6 +869,7 @@ namespace FFXU.Runtime
             {
                 _on = false; _armed = false; _cut = false; _carry = false;
                 _pending = 0; _exit = 0; _entry = 0; _walkIn = 0; _sinceControl = NoControlLong; _level = "";
+                _rawPad = 0; _rawPadSticky = false;
             }
         }
     }

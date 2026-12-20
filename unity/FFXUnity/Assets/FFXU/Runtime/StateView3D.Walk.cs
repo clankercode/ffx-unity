@@ -55,13 +55,17 @@ namespace FFXU.Runtime
             }
             bool battle = IsBattleSnapshot(s) || UI.MessageView.IsBlitzEvent(s.World.Event);
             bool control = SceneHold.PlayerControl(s.World);
+            // review (B573): the mini-game state is read whenever a choice is made, once a frame (one native read, as
+            // PauseView's): the gate reads its raw-pad reason, the Jecht Shot's loop, which plays Tidus's kicks and
+            // drops the walker for the whole game (WalkModel.Gate.RawPad, WalkModel.Decide)
+            uint state = chosen && GameHost.Instance?.Game is { } game ? game.MinigameState() : 0;
             // Lane B541: a story scene (the script directs the shot: a camera cut or a fade while the player has no
             // control) is the only control-loss that puts Tidus back. Talks, chests, save spheres, shops and other
             // interactions keep the walker; windows and motions no longer tell them apart (the census found the same
             // shape in all of them). The gate counts game updates, not drawn frames. Lane B573: mini-games are not
             // read: a game that takes the leader over swaps its model (WalkModel.Decide).
             bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, view.Cut,
-                s.World.Fading, s.Update);
+                s.World.Fading, s.Update, state);
             // Lane B541/B573: the flagged player, else the actor on its last flagged slot in this room, else (only in
             // a walked exit's walk-in, the gate's WalkIn) the visible actor with the character id the player led before
             _leaderTrack.Begin(s.World.Level);
@@ -75,11 +79,7 @@ namespace FFXU.Runtime
             }
             string story = leader.Model;
             if (battle) { _walkHeld = 0; WalkModel.Report(story, story, WalkModel.StatusBattle); return; }
-            // review (B573): the mini-game state is read whenever a choice is made, once a frame (one native read, as
-            // PauseView's): to name why a leader the game swapped (a chocobo) shows its own model, and for the Jecht
-            // Shot's raw-pad loop, which plays Tidus's kicks (WalkModel.Decide)
-            uint state = chosen && GameHost.Instance?.Game is { } game ? game.MinigameState() : 0;
-            string verdict = WalkModel.Decide(chosen, on, false, state, story);
+            string verdict = WalkModel.Decide(chosen, on, false, _walkGate.RawPad, state, story);
             if (verdict != WalkModel.StatusShown)
             {
                 if (!HoldWalker(leader.Slot, slot, story, previous)) WalkModel.Report(story, story, verdict);
