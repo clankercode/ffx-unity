@@ -98,6 +98,42 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AnyAeonDrawnNeedsABodyNotAProp()
+        {
+            // the Sisters hide and show in turn: one hidden Sister with another drawn is not "none drawn"
+            var s = Field(Summon(0x3009, Vector3.zero, drawn: false), Summon(0x300a, Vector3.zero));
+            Assert.That(SummonPlaces.AnyAeonDrawn(s), Is.True);
+            s.Actors[1].Hidden = 1;
+            Assert.That(SummonPlaces.AnyAeonDrawn(s), Is.False);
+            // a drawn piece (the Sisters' entrance shows them at the origin) is not a body
+            s.Actors.Add(Summon(0x301b, Vector3.zero));
+            Assert.That(SummonPlaces.AnyAeonDrawn(s), Is.False);
+            Assert.That(SummonPlaces.AnyAeonDrawn(Field()), Is.False);
+        }
+
+        [Test]
+        public void GoneNeedsSixtyUpdatesWithNoBodyDrawn()
+        {
+            var gone = new SummonPlaces.Gone();
+            // hidden from update 1000: not gone on the 59th update, gone on the 60th
+            for (uint u = 1000; u < 1000 + SummonPlaces.GoneUpdates; u++) Assert.That(gone.Step(true, u), Is.False, $"update {u}");
+            Assert.That(gone.Step(true, 1000 + SummonPlaces.GoneUpdates), Is.True);
+            // the Sisters in a fight: a one-update hide (round 9's false FAIL), a show, then the exit: the count starts again
+            gone = new SummonPlaces.Gone();
+            Assert.That(gone.Step(true, 5000), Is.False);
+            Assert.That(gone.Step(false, 5001), Is.False);
+            for (uint u = 5002; u < 5062; u++) Assert.That(gone.Step(true, u), Is.False, $"update {u}");
+            Assert.That(gone.Step(true, 5062), Is.True);
+            // a body drawn in the middle restarts the count
+            gone = new SummonPlaces.Gone();
+            for (uint u = 1000; u < 1050; u++) Assert.That(gone.Step(true, u), Is.False, $"update {u}");
+            Assert.That(gone.Step(false, 1050), Is.False);
+            Assert.That(gone.Step(true, 1051), Is.False);
+            Assert.That(gone.Step(true, 1110), Is.False, "59 updates after the restart");
+            Assert.That(gone.Step(true, 1111), Is.True);
+        }
+
+        [Test]
         public void DistancesAreFlat()
         {
             // height (y) never counts: a flying aeon above its spot is still on it
