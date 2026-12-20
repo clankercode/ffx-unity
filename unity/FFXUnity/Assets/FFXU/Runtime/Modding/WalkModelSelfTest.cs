@@ -17,7 +17,7 @@ using Snapshot = FFXU.Api.Snapshot;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-walk-model=walk|cutscene|wall|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+    /// <c>--selftest-walk-model=walk|cutscene|wall|event|census|sphere|rooms --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
     /// [--walk-jump=MAP,ENTRANCE]</c>: copies the bundled <c>walk-model</c> mod (enabled) into a private folder and
     /// drives its Settings › Mods row as the player does.
     /// <list type="bullet">
@@ -56,6 +56,12 @@ namespace FFXU.Modding
     /// <item><c>sphere</c> (lane B541; <c>--walk-sphere=WORKER</c>, a save sphere's worker id as the census lists it):
     /// touches it, confirms its window, cancels out of the save screen and waits for control: every frame the game
     /// draws the leader it must be drawn as the walker (pictures <c>sphere-*.png</c>).</item>
+    /// <item><c>rooms</c> (lane B573; <c>--walk-rooms=MAP,ENT;MAP,ENT;...</c>, <c>--walk-choice=NAME</c>, default
+    /// <c>rikku</c>): jumps to each room in turn and walks there with the stick (<c>--walk-seconds=S</c>, default 12,
+    /// turning every 1.5 s). From the renderer's own report each frame it logs the room's entry (frames the walker
+    /// stayed drawn before control) and, under control, the frames a Tidus leader was drawn as the game's own and
+    /// the flips between the two, with every mini-game state seen. It fails on any such frame under control (a leader
+    /// the game swapped, the chocobo, is reported, not judged; pictures <c>room-MAP-*.png</c>).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -130,7 +136,8 @@ namespace FFXU.Modding
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
             StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host)
-                : _mode == "hair" ? Hair(host) : _mode == "event" ? Event(host) : _mode == "census" ? Census(host) : _mode == "sphere" ? Sphere(host) : Unknown());
+                : _mode == "hair" ? Hair(host) : _mode == "event" ? Event(host) : _mode == "census" ? Census(host) : _mode == "sphere" ? Sphere(host)
+                : _mode == "rooms" ? Rooms(host) : Unknown());
         }
 
         private IEnumerator Unknown()
@@ -1480,6 +1487,126 @@ namespace FFXU.Modding
             Finish(true, $"census of {workers} interactions in map {map}: {kept} kept the walker, {handed} handed it back, "
                 + $"{nothing} raised nothing; {stop}{log.Summary()}");
         }
+
+        /// <summary>
+        /// Lane B573: one room of <see cref="Rooms"/>, counted from the renderer's report (<see cref="WalkModel.Status"/>):
+        /// it reads the leader the renderer found, by flag, slot or character id, so a walk-in counts too.
+        /// </summary>
+        private sealed class RoomTally
+        {
+            public int EntryFrames, EntryShown, Frames, Shown, StoryUnderControl, Flips, Swapped;
+            public string SwappedModel = "", States = "", LastStatus = "";
+            private readonly HashSet<uint> _states = new HashSet<uint>();
+
+            public void Count(GameHost host, bool entry)
+            {
+                if (host.View.Current is not { } s || s.World.Battle) return;
+                string status = WalkModel.Status;
+                bool tidus = WalkModel.IsSwappableLeader(WalkModel.StoryModel);
+                uint mg = host.Game?.MinigameState() ?? 0;
+                if ((mg & 0xff) != 0 && _states.Add(mg))
+                    States += (States.Length > 0 ? "," : "") + $"0x{mg:x8}";
+                bool shown = status == WalkModel.StatusShown || status == WalkModel.StatusLoading;
+                if (entry)
+                {
+                    EntryFrames++;
+                    if (shown) EntryShown++;
+                    return;
+                }
+                Frames++;
+                if (!tidus && WalkModel.StoryModel.Length > 0) { Swapped++; SwappedModel = WalkModel.StoryModel; }
+                if (shown) Shown++;
+                else if (tidus && SceneHold.PlayerControl(s.World)) StoryUnderControl++;
+                if (tidus && LastStatus.Length > 0 && (LastStatus == WalkModel.StatusShown) != (status == WalkModel.StatusShown)
+                    && status != WalkModel.StatusLoading && LastStatus != WalkModel.StatusLoading) Flips++;
+                if (status != WalkModel.StatusLoading) LastStatus = status;
+            }
+        }
+
+        private IEnumerator Rooms(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            string choice = GameSettings.Arg("walk-choice") is { Length: > 0 } c ? c.Trim().ToLowerInvariant() : "rikku";
+            if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            yield return Until(WalkerDrawn, 15, choice + " drawn");
+            if (!_waitOk) yield break;
+            double walkSeconds = Math.Clamp(GameSettings.Float("walk-seconds", 12f), 2f, 120f);
+            var rooms = new List<(int Map, int Entrance)>();
+            foreach (var part in (GameSettings.Arg("walk-rooms") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var p = part.Split(',');
+                if (!int.TryParse(p[0], out int m) || (p.Length > 1 && !int.TryParse(p[1], out _)))
+                { Finish(false, $"bad --walk-rooms part '{part}' (use MAP,ENTRANCE;...)"); yield break; }
+                rooms.Add((m, p.Length > 1 ? int.Parse(p[1]) : 0));
+            }
+            // the start room counts too: the save's own room, walked
+            rooms.Insert(0, (-1, 0));
+            bool bad = false;
+            foreach (var (map, entrance) in rooms)
+            {
+                var t = new RoomTally();
+                if (map >= 0)
+                {
+                    _jumpMap = map;
+                    _jumpEntrance = entrance;
+                    yield return Jump(host);
+                    if (!_waitOk) { _lines.Add($"room {map}: the jump was refused"); continue; }
+                    double entryEnd = Time.realtimeSinceStartupAsDouble + 120;
+                    while (!FieldReady() && Time.realtimeSinceStartupAsDouble < entryEnd && !_finish)
+                    {
+                        t.Count(host, entry: true);
+                        if (host.View.Current is { } bs && bs.World.Battle && Time.realtimeSinceStartupAsDouble > _nextTap)
+                            if (DriveBattle(host, bs)) _nextTap = Time.realtimeSinceStartupAsDouble + 0.6;
+                        yield return null;
+                    }
+                    if (!FieldReady()) { _lines.Add($"room {map}: no control within 120 s ({Describe()})"); continue; }
+                }
+                int here = host.View.Current!.World.Map;
+                string level = host.View.Current.World.Level;
+                var dirs = new[] { new Vector2(0.15f, 1f), new Vector2(1f, -0.1f), new Vector2(-0.15f, -1f), new Vector2(-1f, 0.1f) };
+                double start = Time.realtimeSinceStartupAsDouble;
+                bool shot = false;
+                while (Time.realtimeSinceStartupAsDouble - start < walkSeconds && !_finish)
+                {
+                    int leg = (int)((Time.realtimeSinceStartupAsDouble - start) / 1.5);
+                    GameInput.SyntheticStick = dirs[leg % dirs.Length] * 0.6f;
+                    var now = host.View.Current;
+                    // a jump the room's own script turned into another room, or a battle: counted no further
+                    if (now == null || now.World.Map != here) break;
+                    if (now.World.Battle)
+                    {
+                        GameInput.SyntheticStick = Vector2.zero;
+                        if (Time.realtimeSinceStartupAsDouble > _nextTap && DriveBattle(host, now)) _nextTap = Time.realtimeSinceStartupAsDouble + 0.6;
+                        yield return null;
+                        continue;
+                    }
+                    t.Count(host, entry: false);
+                    if (!shot && Time.realtimeSinceStartupAsDouble - start > 1.0 && FieldReady())
+                    {
+                        GameInput.SyntheticStick = Vector2.zero;
+                        shot = true;
+                        yield return Shot($"room-{here}-{choice}");
+                        if (_finish) yield break;
+                        continue;
+                    }
+                    yield return null;
+                }
+                GameInput.SyntheticStick = Vector2.zero;
+                string line = $"room {here} {level}: entry {t.EntryShown}/{t.EntryFrames} frames drawn as the walker; walking "
+                    + $"{t.Shown}/{t.Frames} drawn as the walker, {t.StoryUnderControl} Tidus frames under control, {t.Flips} flips"
+                    + $"{(t.Swapped > 0 ? $", {t.Swapped} frames of a leader the game swapped ({t.SwappedModel}, status {WalkModel.Status})" : "")}"
+                    + $"; mini-game states [{t.States}]";
+                _lines.Add(line);
+                Debug.Log("ffx selftest walk-model: " + line);
+                if (t.StoryUnderControl > 0 || t.Flips > 0) bad = true;
+            }
+            Finish(!bad, string.Join("; ", _lines));
+        }
+
+        private double _nextTap;
 
         /// <summary>
         /// Touches one worker (<c>--walk-sphere</c>, a save sphere), confirms its window, cancels out of the save

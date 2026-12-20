@@ -2095,7 +2095,7 @@ mod's, and goes when the mod stops.
 | Name | What it does |
 | --- | --- |
 | `ffxu.field.set_leader_model(id[, outfit])` | Chooses the member `id` (`"tidus"`, `"yuna"`, `"auron"`, `"wakka"`, `"lulu"`, `"kimahri"`, `"rikku"`; any case) and, optionally, one of their outfits (`ffxu.field.members()` lists them). `nil` or `"tidus"` puts the story's leader back. Returns `true`, or `false, why` for an unknown member or outfit (the last choice stays). An `id` or `outfit` that is neither a string nor `nil` throws. Strings are cut to 32 letters. Costs 4. |
-| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"minigame"`, `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
+| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"minigame"` (a mini-game swapped the leader's model: the chocobo), `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
 | `ffxu.field.members()` | Read-only rows `{ id, name, outfits = { { id, name, needs_x2 } } }` in the party's order, Tidus first. Costs 8. |
 | `ffxu.on("leader_changed", fn)` | `fn(shown_model, status)` when the model drawn on the leader, or the reason, changes; never for the state the mod loaded in. |
 
@@ -2111,12 +2111,14 @@ The rules:
   sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
   Only a story scene — the script directs the shot, with a camera cut or a screen fade that lasts while the player
   has no control — puts the story's Tidus back, half a second after it (a fade that merely ends is no scene), and
-  control back brings the walker back. A room
-  change keeps it (a walked exit's fade is no scene; in a new room cuts and fades count from the player's first
-  control there).
-  Battles, blitzball and the mini-games (the Jecht Shot,
-  chocobo and other timed games, the conveyor) always draw the game's own party; the Thunder Plains lightning dodge
-  is plain field walking, so the walker stays up there too. When the walker goes, it stays drawn until the story's
+  control back brings the walker back. A room change keeps it, a walk-in without control too (lane B573: the
+  leader is found by the character the player led in the room before); a walked exit's fade is no scene, nor is a
+  new room's entry (its fade-in and camera cut); a cut or a lasting fade after the entry still is.
+  Battles and blitzball always draw the game's own party. Mini-games are judged by the leader, not by the game's
+  state (lane B573): a game that takes the leader over swaps its model (the chocobo in the Calm Lands and the Remiem
+  race: status `"minigame"`), so the game's own is drawn; the loops the player walks Tidus through with control (Sin's
+  icicles, Gagazet's ring throw, the Macalania Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor,
+  the Thunder Plains lightning dodge) keep the walker. When the walker goes, it stays drawn until the story's
   Tidus is ready (a few frames at most), so the leader never vanishes.
 - **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
   field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
