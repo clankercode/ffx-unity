@@ -1,4 +1,5 @@
--- Completionist (FFXU's own Lua mod, API 49): the save's completion checklist. Eleven groups from
+-- Completionist (FFXU's own Lua mod, API 52: 49 the checklist, 50 the arena's area names, 52 its area counts):
+-- the save's completion checklist. Eleven groups from
 -- ffxu.progress.read() — Al Bhed Primers, Celestial Weapons, Jecht Spheres, Aeons, Dark Aeons, Cloister Treasures,
 -- Lightning Dodger, Chocobo Courses, Cactuar Village, Monster Arena, Airship Destinations — as a collapsible list
 -- over the Esc menu ("Title (done/total)", one row a group, its members under it when opened: done ✓, to-do ·,
@@ -50,6 +51,20 @@ local ROMAN = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI
   "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI" }
 local CHOCOBO = { "Wobbly", "Dodger", "Hyper Dodger", "Catcher" }
 local ARENA = { "First capture", "Every fiend at ten", "Every Arena Creation beaten" }
+
+-- Lane B572: the arena's captures by region. Each Area Conquest area (2..14, the arena list's own grouping) belongs
+-- to one region key of the API's (the NavMap row its fiends are caught from): 2 Besaid, 3 Kilika, 4 Mi'ihen,
+-- 5 Mushroom Rock, 6 Djose, 7 Thunder Plains, 8 Macalania, 9 Bikanel, 10 Calm Lands, 11 Mt. Gagazet, 12 the Cavern
+-- of the Stolen Fayth (reached from the Calm Lands row, as the API's own Cavern members are), 13 Inside Sin,
+-- 14 Omega. The order is the game's (lane B537's live census: 11 Mt. Gagazet, 13 Inside Sin, 14 Omega; B506's tests:
+-- 2 Besaid), and the mod logs the game's own name of each area once (`arena areas: ...`) so a run checks the table.
+-- A card lists an area while some fiend of it is not at ten, by the same rule as Arena Helper's region counts
+-- (ffxu.area_completion, API 52). The Calm Lands keeps the creations and the overall rows (the members above).
+local AREA_REGION = {
+  [2] = "besaid", [3] = "kilika", [4] = "miihen", [5] = "mushroom", [6] = "djose", [7] = "thunder",
+  [8] = "macalania", [9] = "bikanel", [10] = "calm", [11] = "gagazet", [12] = "calm", [13] = "sin", [14] = "omega",
+}
+local AREA_FIRST, AREA_LAST = 2, 14
 
 -- Lane B554: every member line says what is left, not only whose. The owner's "· Tribus" under Zanarkand Ruins
 -- said nothing: it was Tidus's celestial weapon (Caladbolg, whose crest lies in the Dome) still to do. So each
@@ -372,6 +387,37 @@ local function in_also(m, key)
   return false
 end
 
+-- Lane B572: the region's Area Conquest areas not yet done (some fiend under ten), one line each, appended to
+-- `rows`: "Monster Arena: <area> captures, 6/10 fiends at ten". The area's name is the game's own (the keeper
+-- screens and the room census, ffxu.state.arena.area_names), else "Area N" as Arena Helper says it. Nothing is
+-- added while the arena list is unread (the count would be a guess). The census line is logged once per load.
+local areas_logged = false
+local function arena_rows(region, rows)
+  local arena = ffxu.state.arena
+  if arena == nil or not arena.known then return end
+  local names = arena.area_names
+  if not areas_logged then
+    areas_logged = true
+    local parts = {}
+    for area = AREA_FIRST, AREA_LAST do
+      local done, total = ffxu.area_completion(area)
+      parts[#parts + 1] = string.format("%d=%s:%s %d/%d", area, AREA_REGION[area], names and names[area] or "",
+        done, total)
+    end
+    ffxu.log("arena areas: " .. table.concat(parts, "; ")) -- census evidence: the table against the game's names
+  end
+  for area = AREA_FIRST, AREA_LAST do
+    if AREA_REGION[area] == region then
+      local done, total = ffxu.area_completion(area)
+      if total > 0 and done < total then
+        local name = names and names[area]
+        if name == nil or name == "" then name = "Area " .. area end
+        rows[#rows + 1] = string.format("· Monster Arena: %s captures, %d/%d fiends at ten", name, done, total)
+      end
+    end
+  end
+end
+
 function show_nav(st, nav)
   fresh_labels()
   -- The window title names the highlighted row the way the game's list does (DEST_NAME, by the API's destination
@@ -389,6 +435,7 @@ function show_nav(st, nav)
       end
     end
   end
+  arena_rows(nav.region, rows)
   if #rows == 0 then rows[1] = "Nothing left in this region." end
   -- Self-test/review evidence, once per cursor move: the row, its destination id, map and region key, the row
   -- count and the first row (the self-test checks the title and this line against its own table).
