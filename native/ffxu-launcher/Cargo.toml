@@ -1,0 +1,44 @@
+# Lane B574 (release-package): the one-file launcher. Its own workspace (no ffx-rust, no game code), so it builds
+# in seconds for Linux and Windows and its dependency list stays short: every crate here is MIT or Apache-2.0.
+[workspace]
+
+[package]
+name = "ffxu-launcher"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The shipped part: finds the player appended to its own file, extracts it once, runs it.
+[[bin]]
+name = "ffxu-launcher"
+path = "src/main.rs"
+
+# Packaging only (never shipped): appends a player folder to a launcher.
+[[bin]]
+name = "ffxu-pack"
+path = "src/bin/pack.rs"
+
+[dependencies]
+# zstd decoder in pure Rust (MIT); the pack side compresses with the zstd command-line tool at package time.
+ruzstd = { version = "=0.7.3", default-features = false, features = ["std"] }
+# SHA-256 of the payload (MIT OR Apache-2.0)
+sha2 = "=0.10.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.59.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
