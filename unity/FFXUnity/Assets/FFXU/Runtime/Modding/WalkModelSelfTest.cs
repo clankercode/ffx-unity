@@ -1557,23 +1557,60 @@ namespace FFXU.Modding
             // an exit line sits at the walk mesh's edge, often just off it: every goal is snapped onto open floor (the
             // path finder refuses a goal off the mesh), and the walk tries the line's middle, then its ends, then between
             var tries = new[] { x.Middle, x.A, x.B, Vector3.Lerp(x.A, x.B, 0.25f), Vector3.Lerp(x.A, x.B, 0.75f) };
-            int from = s0.World.Map, next = 0, started = 0, refused = 0;
+            int from = s0.World.Map, next = 0, started = 0, refused = 0, pushes = 0;
             string last = "";
-            for (double end = Time.realtimeSinceStartupAsDouble + 60; Time.realtimeSinceStartupAsDouble < end && !_finish;)
+            double pushUntil = 0;
+            try
             {
-                var now = host.View.Current;
-                if (now == null || now.World.Map != from) { _waitOk = true; yield break; }
-                if (FieldReady() && !ctrl.IsWalking)
+                for (double end = Time.realtimeSinceStartupAsDouble + 60; Time.realtimeSinceStartupAsDouble < end && !_finish;)
                 {
-                    if (started > 0) last = ctrl.LastStopReason.ToString();
-                    Vector3 goal = tries[next++ % tries.Length];
-                    if (ctrl.Nav is { } nav && nav.NearestOpenPoint(goal, 40f, out Vector3 open, out _)) goal = open;
-                    if (ctrl.StartWalkToWorldPoint(goal)) started++; else refused++;
+                    var now = host.View.Current;
+                    if (now == null || now.World.Map != from) { _waitOk = true; yield break; }
+                    double t = Time.realtimeSinceStartupAsDouble;
+                    if (t < pushUntil)
+                    {
+                        // live 2026-12-20: click walks to sins09's exit all stopped Stuck at the mesh edge, short of the
+                        // exit line the game's trigger checks; the stick then walks on across it, as the owner did
+                        GameInput.SyntheticStick = FieldReady() ? StickToward(x.Middle) : Vector2.zero;
+                    }
+                    else if (FieldReady() && !ctrl.IsWalking)
+                    {
+                        if (GameInput.SyntheticStick != Vector2.zero) GameInput.SyntheticStick = Vector2.zero;
+                        else if (started > 0 && pushes < started)
+                        {
+                            last = ctrl.LastStopReason.ToString();
+                            pushes++;
+                            pushUntil = t + 3.0;
+                        }
+                        else
+                        {
+                            Vector3 goal = tries[next++ % tries.Length];
+                            if (ctrl.Nav is { } nav && nav.NearestOpenPoint(goal, 40f, out Vector3 open, out _)) goal = open;
+                            if (ctrl.StartWalkToWorldPoint(goal)) started++; else refused++;
+                        }
+                    }
+                    yield return null;
                 }
-                yield return null;
             }
+            finally { GameInput.SyntheticStick = Vector2.zero; }
             _lines.Add($"walk-exit {toMap}: room {from} did not change in 60 s (walks {started} started, {refused} refused, "
-                + $"last stop {(last.Length > 0 ? last : "none")}; {Describe()})");
+                + $"{pushes} stick pushes, last stop {(last.Length > 0 ? last : "none")}; {Describe()})");
+        }
+
+        /// <summary>A full left stick toward <paramref name="target"/> from the leader, in the drawn camera's frame.</summary>
+        private static Vector2 StickToward(Vector3 target)
+        {
+            var cam = StateView3D.ClassicCamera;
+            if (cam == null) return Vector2.zero;
+            Vector3 at = Vector3.zero;
+            bool found = false;
+            foreach (var a in GameHost.Instance!.View.Actors())
+                if (a.Actor.Player) { at = a.Root.Origin; found = true; break; }
+            if (!found) return Vector2.zero;
+            var d = new Vector2(target.x - at.x, target.z - at.z);
+            if (d.sqrMagnitude < 1e-4f) return Vector2.zero;
+            return FFXU.Runtime.Field.ClickToMove.ClickToMoveMath.StickForDirection(d.normalized, 100f,
+                FFXU.Runtime.Cameras.CameraMath.Flat(cam.transform.forward), FFXU.Runtime.Cameras.CameraMath.Flat(cam.transform.right), false);
         }
 
         private IEnumerator Rooms(GameHost host)
