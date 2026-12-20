@@ -952,9 +952,11 @@ spot(s); aeon places past it moved in: 0xf 7->0, ...`. `--no-aeon-place` turns t
 The pose check's `--pose-summon` now logs every drawn aeon's place (`ffx pose: summon places:`) and fails when one
 stands more than 400 units (flat) from the party's centre before the summon. Options:
 
-- `--pose-summon-aeon=N`: summon row N of the aeon list (N presses down from the first row).
+- `--pose-summon-aeon=N`: summon row N of the aeon list (N presses down from the first row); fails unless aeon
+  battler 8+N comes on the field. Only aeon bodies (ids 0x3001-0x3012) count, not a summon's props.
 - `--pose-summon-exit=dismiss|fight|win`: then make the aeon leave (its Dismiss command; Attack until the fight ends;
-  the dev battle win) and require Yuna back within 40 of her start, never more than 400 away on the way.
+  the dev battle win). Gone = no aeon body drawn for 60 updates. When the party's window is back, Yuna must be
+  within 40 of her start; when the battle ends instead, only "never more than 400 away" is checked.
 
 Sanctuary Keeper with the Sisters: `--devsave=109 --battle=68,0,0 --party=01000406ff020305 --selftest-pose
 --pose-summon --pose-summon-aeon=7 --pose-summon-exit=dismiss`.

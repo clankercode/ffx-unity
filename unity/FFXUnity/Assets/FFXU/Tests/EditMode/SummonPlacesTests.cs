@@ -47,6 +47,20 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OnlyAeonBodiesCountNotSummonProps()
+        {
+            // the review's case: the Sisters' entrance props s026-s028 (0x301a-c) are kind 3 and drawn at the origin
+            Assert.That(SummonPlaces.IsAeonId(0x3002), Is.True);   // Ifrit
+            Assert.That(SummonPlaces.IsAeonId(0x3009), Is.True);   // Cindy
+            Assert.That(SummonPlaces.IsAeonId(0x300b), Is.True);   // Mindy
+            Assert.That(SummonPlaces.IsAeonId(0x301a), Is.False);  // a Sisters' prop
+            Assert.That(SummonPlaces.IsAeonId(0x301c), Is.False);
+            Assert.That(SummonPlaces.IsAeon(new FFXU.Api.Actor { Kind = 3, Id = 0x301b }), Is.False);
+            Assert.That(SummonPlaces.IsAeon(new FFXU.Api.Actor { Kind = 3, Id = 0x300a }), Is.True);
+            Assert.That(SummonPlaces.IsAeon(new FFXU.Api.Actor { Kind = 1, Id = 0x300a }), Is.False);
+        }
+
+        [Test]
         public void DistancesAreFlat()
         {
             // height (y) never counts: a flying aeon above its spot is still on it
