@@ -3610,6 +3610,16 @@ walking model and walk while the leader runs, turns, stops and plays scripted mo
 tucked hand should stay curled at the coat edge, never hang open by the hip. Known: menu figures (party picker,
 reserve portrait) may still show HD Auron's arm out of the coat (follow-up). Say if the hand hangs anywhere.
 
+### 518. B572 airship-map-fixes: airship screen keys, route marks, off-screen course, Completionist
+Build: the first build with B572. On the airship destination screen (Glass and Minimal): hold Down past the last row;
+it wraps to the first and pauses a beat. Keyboard X, the pad's circle and the mouse back button go Back. Open the bug
+report box there, on the Aeons page, in the Shop and in battle; type, press Enter, Esc and X, click inside the box:
+nothing behind it moves. Pick a far place: the course stops at the screen edge with an arrow and the place's name; no
+yellow ball trail and no red cone under Glass or Minimal ("The game's" shows them). With mods on, the Completionist
+card lists Sin's and the Calm Lands' captures and sits clear of the Destination panel. Known: clicking a battler through
+the box in battle can still pick it (older); at 4:3 with both ends off screen only the first stretch of a course draws.
+Say if any key leaks through the box, or a card says "Nothing left" while captures remain.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
