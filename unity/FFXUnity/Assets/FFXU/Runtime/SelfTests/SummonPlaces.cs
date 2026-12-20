@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -37,6 +38,36 @@ namespace FFXU.Runtime
 
         /// <summary>True for an aeon's own body actor, drawn or not.</summary>
         public static bool IsAeon(Actor a) => a.Kind == 3 && IsAeonId(a.Id);
+
+        /// <summary>True while any aeon body (not a summon's prop) is drawn.</summary>
+        public static bool AnyAeonDrawn(Snapshot s)
+        {
+            foreach (var a in s.Actors) if (IsAeon(a) && GameStateView.Drawn(a)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// How long no aeon body may be drawn before the aeon counts as gone. The Sisters hide and show in turn mid-fight,
+        /// so one undrawn actor, or a few undrawn updates, is not a departure.
+        /// </summary>
+        public const uint GoneUpdates = 60;
+
+        /// <summary>
+        /// Lane B576: "the aeon is gone" once no aeon body has been drawn for <see cref="GoneUpdates"/> updates in a row
+        /// (feed it <see cref="AnyAeonDrawn"/>'s opposite every update). A drawn body restarts the count.
+        /// </summary>
+        public struct Gone
+        {
+            private uint _since;
+
+            public bool Step(bool hidden, uint update)
+            {
+                if (!hidden) _since = 0;
+                else if (_since == 0) _since = update;
+                else return unchecked(update - _since) >= GoneUpdates;
+                return false;
+            }
+        }
 
         public static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
 

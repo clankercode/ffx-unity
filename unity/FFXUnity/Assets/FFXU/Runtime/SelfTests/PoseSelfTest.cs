@@ -73,7 +73,8 @@ namespace FFXU.Runtime
         private string? _shotDir, _battle, _party, _garments;
         private readonly List<GarmentAudit.Surface> _surfaces = new();
         private readonly StringBuilder _gline = new();
-        private uint _aeonSince, _aeonGoneSince;
+        private uint _aeonSince;
+        private SummonPlaces.Gone _gone;
         private bool _aeonChecked;
         // lane B576: --pose-summon-aeon=N (row N of the aeon list), --pose-summon-exit=dismiss|fight|win (how the aeon
         // leaves, then Yuna must come home); the aeons' places are checked on every --pose-summon
@@ -1261,29 +1262,6 @@ namespace FFXU.Runtime
             return null;
         }
 
-        /// <summary>Lane B576: true while any aeon body (not a summon's prop) is drawn.</summary>
-        private static bool AnyAeonDrawn(Snapshot s)
-        {
-            foreach (var a in s.Actors) if (SummonPlaces.IsAeon(a) && GameStateView.Drawn(a)) return true;
-            return false;
-        }
-
-        /// <summary>Lane B576: the aeon battlers on the field (8-17), for the log and the right-aeon check.</summary>
-        private static string AeonBattlers(Snapshot s, int want, out bool found)
-        {
-            found = false;
-            var sb = new StringBuilder();
-            foreach (var b in s.Battlers)
-            {
-                if (b.Index < AeonPreviewPane.FirstAeon || b.Index > AeonPreviewPane.LastAeon || !b.Exists) continue;
-                if (sb.Length > 0) sb.Append(' ');
-                sb.Append(b.Index);
-                if (b.Index == want) found = true;
-            }
-            return sb.Length == 0 ? "none" : sb.ToString();
-        }
-
-        /// <summary>
         /// Lane B325 (<c>--pose-wait-max-hp=N</c>): fights through boss phases using Supercharge + AutoBattle + 8x
         /// speed until a living enemy has <c>MaxHp &gt;= N</c>, then turns off AutoBattle, settles at the command
         /// window, and shoots same-frame Remastered and Classic wide + close-up pictures.
@@ -1483,10 +1461,8 @@ namespace FFXU.Runtime
             var m = s.Menus;
             // lane B576: gone = no aeon body drawn for 60 updates in a row (the Sisters hide and show in turn mid-fight,
             // so one undrawn actor is not a departure); a dismiss needs its own press first
-            bool hidden = !AnyAeonDrawn(s) && (_exit != "dismiss" || _exitPresses > 0);
-            if (!hidden) _aeonGoneSince = 0;
-            else if (_aeonGoneSince == 0) _aeonGoneSince = s.Update;
-            bool gone = hidden && unchecked(s.Update - _aeonGoneSince) >= 60;
+            bool hidden = !SummonPlaces.AnyAeonDrawn(s) && (_exit != "dismiss" || _exitPresses > 0);
+            bool gone = _gone.Step(hidden, s.Update);
             if (!s.World.Battle || m.BattleEnd.Open)
             {
                 // the battle's end (a won fight, a forced win): Yuna never ran off on the way
