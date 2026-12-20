@@ -1,4 +1,4 @@
-ready d4464839e
+ready bd0a80163
 
 # B578 moonflow-flora
 
@@ -544,6 +544,24 @@ COST c2 DONE
 | 109 | /map/sins/sins02/ | status 0 stamp 20261221-063010-3785530 | /map/sins/sins02/ (High, Field): 0 plant part(s), 0 triangles [], 0 still-water island(s); 0 grassy ground part(s), 0 blade(s), 0 fern(s) + 0 tall-tuft(s) + 0 clover(s), 0 bush(es) + 0 bush-fern(s) + 0 bush-grass(es), mo |
 | 78 | /map/stbv/stbv01/ | status 0 stamp 20261221-063010-3785531 | /map/stbv/stbv01/ (High, Field): 2 plant part(s), 200 triangles [Leaf 3], 0 still-water island(s); 0 grassy ground part(s), 0 blade(s), 0 fern(s) + 0 tall-tuft(s) + 0 clover(s), 0 bush(es) + 0 bush-fern(s) + 0 bush-grass |
 | 103 | /map/zkrn/zkrn01/ | status 0 stamp 20261221-063326-3880674 | /map/zkrn/zkrn01/ (High, Field): 0 plant part(s), 0 triangles [], 0 still-water island(s); 0 grassy ground part(s), 0 blade(s), 0 fern(s) + 0 tall-tuft(s) + 0 clover(s), 0 bush(es) + 0 bush-fern(s) + 0 bush-grass(es), mo |
+
+## Merge with B549 macalania-forest (ffxu-dev 6a7e08b26)
+
+- Merge bd0a80163 takes ffxu-dev after "land lane/macalania-forest". Every conflict was two parallel additions, so
+  both sides are kept: in FoliageRuntime.cs the `_moonflow` lines come first, then `_forest` (field, getters,
+  new/Dispose/Clear, QueueDraws, BuiltData); in FoliageSelfTest.cs the `+moonflow` phase block comes before
+  `+forest`, and each records its phase index as `phases.Length - 1` when appended, so both indices stay right.
+  B549's code is otherwise untouched. The Moonflow early return in the region worker does not reach the forest,
+  which needs Macalania's Forest look (Macalania still runs the scene classifier).
+- `tools/unity.sh check`: FFXU compile ok at bd0a80163 (x-boss).
+- Filtered EditMode `FloraMoonflowTests|FloraRegionTests|FoliageSideWorkTests|FoliageRules|Foliage|Flora|FloraForest|ShadowRule`:
+  **322/322** at bd0a80163, 0 failed, 0 skipped.
+- x-left pictures, player built from bd0a80163 (remote build, synced), Remastered:
+  - Moonflow genk01 (devsave 47, jump 105): log `moonflow native: 465 water + 33 bank donor(s) -> 465 water + 25 bank
+    cop(ies)`; `runs/merge-genk01/shots/00-map-genk-genk01-{foliage,plants,classic}.png`.
+  - Macalania forest mcfr00 (devsave 54, jump 110): log `flora forest: plants 30 added (683 tris, 24 donor(s) of
+    286 game crystal plant(s); refused 83), lights 32, wood mats 15`, the same counts as B549's census;
+    `runs/merge-mcfr00/shots/00-map-mcfr-mcfr00-{foliage,plants,classic}.png`.
 
 ## Checks
 
