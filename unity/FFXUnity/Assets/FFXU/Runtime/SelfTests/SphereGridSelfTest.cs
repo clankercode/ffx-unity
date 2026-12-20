@@ -995,18 +995,25 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B569: taps the real T key (a keyboard of the self-test's own) and checks the panel follows it while
-        /// the title names it, and is left alone while somebody else holds T (the title leaves "[T]" out then). The
-        /// owner's report of 2026-12-18: "[T] key doesn't work for grid stats" (a mod's pause key had T, and the
-        /// title still said "[T]"). With <c>--mods</c> the bundled Smarter Autobattle is on: T is the grid's.
+        /// the title names it, and is left alone while somebody else holds T (the title and the button leave "[T]" out
+        /// then). The owner's report of 2026-12-18: "[T] key doesn't work for grid stats" (a mod's pause key had T, and
+        /// the title still said "[T]"). With <c>--mods</c> the bundled Smarter Autobattle is on: T is the grid's. With
+        /// <c>--bind=free-camera:T</c> it is somebody else's. The same rule covers G: Auto-fill names it only while it
+        /// is the grid's.
         /// </summary>
         private IEnumerator StatsKeyRound(SphereGridView grid)
         {
             bool open = grid.StatsPanelOpen;
             bool free = SphereGridView.StatsKeyFreeForTest;
+            bool autoFree = SphereGridView.AutoKeyFreeForTest;
             string header = grid.StatsHeaderTextForTest;
-            if (header.EndsWith("[T]", StringComparison.Ordinal) != free)
+            string button = grid.StatsButtonTextForTest;
+            string auto = grid.AutoButtonTextForTest;
+            if (header.EndsWith("[T]", StringComparison.Ordinal) != free
+                || button.EndsWith("[T]", StringComparison.Ordinal) != free
+                || auto.EndsWith("[G]", StringComparison.Ordinal) != autoFree)
             {
-                Finish(false, $"stats key check: title '{header}' but T free={free}");
+                Finish(false, $"stats key check: title '{header}', button '{button}', Auto-fill '{auto}' but T free={free}, G free={autoFree}");
                 yield break;
             }
             var keyboard = InputSystem.AddDevice<Keyboard>("FFXU sphere grid stats key self-test");
@@ -1021,9 +1028,14 @@ namespace FFXU.Runtime
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                     yield return WaitFrames(4);
                     bool now = grid.StatsPanelOpen;
-                    if (now == open)
+                    // T the grid's: each tap flips the panel. Somebody else's: the grid leaves the panel alone. (The
+                    // lane's round failed the second case, reading "left alone" as a key that did nothing wrong.)
+                    bool followed = free ? now != open : now == open;
+                    if (!followed)
                     {
-                        Finish(false, $"stats key check: T (free={free}, header '{header}') left the panel {now} open on tap {tap + 1}");
+                        Finish(false, free
+                            ? $"stats key check: T is the grid's (header '{header}') but tap {tap + 1} left the panel {(now ? "open" : "closed")}"
+                            : $"stats key check: T is somebody else's (header '{header}') but tap {tap + 1} {(now ? "opened" : "closed")} the panel");
                         yield break;
                     }
                     open = now;
