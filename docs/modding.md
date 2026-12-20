@@ -3143,9 +3143,13 @@ too, as for every cheat — the mod calls `ffxu.cheats.clear_eternal_autolife()`
 Yevon (`monster_id` `0x1000 + 176`) is up in the battle, so a knocked-out party member stays down unless
 Auto-Life comes from a spell, gear or an auto-ability. With cheat mods off the mod checks
 `ffxu.cheats.allowed()` first: it shows one short toast the pickup row shows whole ("No eternal
-Auto-Life needs cheat mods on."), writes one log line, and stops asking for the rest of that battle — a
-new battle asks once more — so the battle plays as the base game and is never spammed with refusals. The
-row's description names the exact switch (Settings › Mods › Allow cheat mods).
+Auto-Life needs cheat mods on.") and writes one log line, once a battle, and asks nothing while the gate is
+off — so the battle plays as the base game and is never spammed with refusals. It keeps looking at the gate
+every update: turning **Allow cheat mods** on mid-battle applies from the next update (the Yu Yevon battle is
+the only one the option is for), and turning the option's own row off mid-battle stops the clears. Only an
+ask the game itself refused ends the asking for that battle; the host's refusal toast and log line say why
+(the mod adds nothing, since the gate is on). The row's description names the exact switch
+(Settings › Mods › Allow cheat mods).
 
 ## Live reload
 
@@ -3197,9 +3201,11 @@ end)
   and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
   The bundled `no-auto-life` mod: off by default (the base game: Yu Yevon up, no call), the clear each
   update with its row on, never outside that battle (in the field, another battle, Yu Yevon down) and,
-  with cheat mods off, exactly one ask-free toast and one log line over twenty updates (a per-battle latch,
-  cleared at battle end or by an update with no battle; a refused ask with the gate on latches too; with
-  the gate on: one ask per update, no toast; the toast is asserted whole by `ModHost.ModToast`, uncut).
+  with cheat mods off, exactly one ask-free toast and one log line over twenty updates (the toast latches
+  per battle, cleared at battle end or by an update with no battle; a refused ask with the gate on latches
+  too, with one toast: the host's refusal, naming the reason; with the gate on: one ask per update, no
+  toast; the toast is asserted whole by `ModHost.ModToast`, uncut). The row off mid-battle stops the asks;
+  the gate turned on mid-battle starts them at the next update, and off again stays silent.
   Native `actor_hsv` test: the slice rule
   clears `+0x3b` and the statuses-2 bit only where the eternal grant was set (spell/gear Auto-Life keeps
   its bit), idempotent.

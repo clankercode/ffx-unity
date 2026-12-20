@@ -9,8 +9,10 @@
 -- pagodas' Auto-Life on it belong to the battle script and stay.
 --
 -- The option needs Settings > Mods > "Allow cheat mods" too (the clear is a cheat). Without it the
--- first refused ask says so once — one toast, naming the switch — and the mod stops asking for the
--- rest of that battle (a new battle asks once more), so a whole battle is never spammed.
+-- mod says so once a battle — one toast, naming the switch, and one log line — and keeps looking, so
+-- turning the switch on mid-battle applies at once (this is the only battle the option is for); a
+-- whole battle is never spammed. If the game itself refuses an ask with the gate on, the host has
+-- already said why in its own refusal toast, and the mod asks no more in that battle.
 
 local YU_YEVON = 0x1000 + 176 -- monster_id of Yu Yevon in ffxu.state.enemies
 
@@ -27,6 +29,10 @@ local function yu_yevons_up()
   return false
 end
 
+-- Two separate things a battle remembers: whether the "needs cheat mods" toast was shown (the gate
+-- is still looked at every update after it, so a mid-battle switch-on is not a dead end), and whether
+-- the game itself refused an ask (then no more asks until the battle ends).
+local said_this_battle = false
 local refused_this_battle = false
 
 local function say_why()
@@ -38,10 +44,10 @@ end
 -- One call where the option is on and Yu Yevon is in the battle. The clear is queued on the game
 -- thread at the next boundary and is a no-op once nothing holds the grant, so asking each update is
 -- cheap and silent while the cheat gate is on. When the gate is off, allowed() says so before any ask:
--- the mod shows its one toast and latches, so the host's per-ask refusal (one log line and toast each)
--- never fires at all, and the player is told exactly what to switch on.
+-- the mod shows its one toast and asks nothing, so the host's per-ask refusal (one log line and toast
+-- each) never fires at all, and the player is told exactly what to switch on.
 ffxu.on("update", function()
-  if not ffxu.state.battle then refused_this_battle = false return end
+  if not ffxu.state.battle then said_this_battle = false refused_this_battle = false return end
   if refused_this_battle then return end
   if not cfg("no_eternal_autolife", false) then return end
   if not yu_yevons_up() then return end
@@ -49,18 +55,21 @@ ffxu.on("update", function()
   if allowed then
     local ok, refused = ffxu.cheats.clear_eternal_autolife()
     if not ok then
+      -- The host's refusal already said why (one toast naming the reason, one log line); the "needs
+      -- cheat mods" toast would be wrong here, the gate is on.
       refused_this_battle = true
-      ffxu.log("clear refused: " .. tostring(refused) .. " (this battle only; turning Allow cheat mods on mid-battle applies from the next battle)")
-      say_why()
+      ffxu.log("clear refused: " .. tostring(refused) .. " (no more asks this battle)")
     end
     return
   end
-  refused_this_battle = true
-  ffxu.log("not asking: " .. tostring(why) .. " (this battle only)")
+  if said_this_battle then return end
+  said_this_battle = true
+  ffxu.log("not asking: " .. tostring(why) .. " (until Allow cheat mods is on or the battle ends)")
   say_why()
 end)
 
 ffxu.on("battle_end", function()
+  said_this_battle = false
   refused_this_battle = false
 end)
 
