@@ -1735,5 +1735,31 @@ namespace FFXU.Tests.EditMode
                 ModelDetailSettings.PoolKey("c007", ModelDetailSettings.ResolveModel("c007", inBattle: true));
             });
         }
+
+        /// <summary>
+        /// Lane B571: the menu figures (party picker, formation: <see cref="ModelDetailSettings.ResolveMenuModel"/>; the
+        /// battle's reserve portraits: the battle rule) never show HD Auron (<c>c103</c>), the one field-only HD model
+        /// (B570's census: <c>FixedPoseSet</c> Field). Their idle is the battle idle and their parts the battle set, which
+        /// c103's mesh cannot show (the tucked arm left in the coat). Should a rule ever put it there, the figure must take
+        /// its idle and parts from <c>WalkModel.WalkerPoseSet</c> as the walker does.
+        /// </summary>
+        [Test]
+        public void MenuFiguresNeverShowTheFieldOnlyHdModel()
+        {
+            foreach (bool classic in new[] { false, true })
+                foreach (bool hd in new[] { false, true })
+                    foreach (string yuna in new[] { ModelDetailSettings.OutfitFfx, ModelDetailSettings.OutfitX2YunaGunner })
+                    {
+                        string tag = $" classic={classic} hd={hd} yuna={yuna}";
+                        LiveLook.ResetForTest(classic, pinned: false);
+                        ModelDetailSettings.OverrideForTest(smoothHands: null, highDetailField: hd);
+                        ModelDetailSettings.OverrideX2ForTest(yuna, ModelDetailSettings.OutfitFfx, x2Available: true);
+                        Assert.AreEqual("c003", ModelDetailSettings.ResolveMenuModel("c003"), "menu figure" + tag);
+                        Assert.AreEqual("c003", ModelDetailSettings.ResolveModel("c003", inBattle: true), "reserve portrait" + tag);
+                        // the field is where c103 is drawn, and only there (the walker follows its fixed set)
+                        Assert.AreEqual(hd && !classic ? "c103" : "c003", ModelDetailSettings.ResolveModel("c003", inBattle: false),
+                            "field" + tag);
+                    }
+        }
     }
 }
