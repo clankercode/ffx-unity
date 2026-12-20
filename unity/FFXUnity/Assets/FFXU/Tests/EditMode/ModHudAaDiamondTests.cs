@@ -189,10 +189,10 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
         };
 
         /// <summary>A diamond is r tall and 0.8 r wide to each side of its centre (DiamondPoints): its left and
-        /// right points are its blunt corners (103 degrees, miter 1.601) and its top and bottom points its sharp
-        /// ones (77 degrees, miter 1.281). An offset of half a device pixel moves a corner miter x half a pixel
+        /// right points are its blunt corners (103 degrees, miter 1.281) and its top and bottom points its sharp
+        /// ones (77 degrees, miter 1.601). An offset of half a device pixel moves a corner miter x half a pixel
         /// along its bisector, so the full-alpha corner and its transparent partner sit twice that apart: the
-        /// widest pair through a blunt corner, the narrowest through a sharp one.</summary>
+        /// widest pair through a sharp corner, the narrowest through a blunt one.</summary>
         private const float GemPairTop = 3.202f, GemPairSide = 2.561f;
 
         private sealed class GemRing
@@ -289,9 +289,9 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
                 var gem = GemPairs(mesh, hue);
                 Assert.That(gem.Count, Is.EqualTo(4), $"the {hue} gem's ring does not pair corner for corner");
                 Assert.That(gem[3], Is.LessThanOrEqualTo(GemPairTop * 0.5f + 0.02f),
-                    $"widest ring pair at {gem[3]:F3} pt exceeds half a device pixel through the blunt corners at 1x: not a one-device-pixel ring");
+                    $"widest ring pair at {gem[3]:F3} pt exceeds half a device pixel through the sharp corners at 1x: not a one-device-pixel ring");
                 Assert.That(gem[0], Is.GreaterThanOrEqualTo(GemPairSide * 0.5f - 0.02f),
-                    $"narrowest ring pair at {gem[0]:F3} pt is less than half a device pixel through the sharp corners at 1x");
+                    $"narrowest ring pair at {gem[0]:F3} pt is less than half a device pixel through the blunt corners at 1x");
             }
         }
 
@@ -305,7 +305,7 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             var mesh = Mesh(view);
             float halfPt = 0.5f / ppp;
             // The widest pair is a fill ring's transparent corner and its full-alpha partner: half a device
-            // pixel (halfPt) each side through the diamond's blunt corners (x1.6, its left and right points),
+            // pixel (halfPt) each side through the diamond's sharp corners (x1.6, its top and bottom points),
             // so 3.2 half-pixels. It must shrink with the scale. (Review of B580: the bound had a constant
             // 1.3 pt in it, which swallowed the ring at every scale, and it measured every shape, sharp bar
             // tips included.)
@@ -316,9 +316,9 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
                 var gem = GemPairs(mesh, hue);
                 Assert.That(gem.Count, Is.EqualTo(4), $"the {hue} gem's ring does not pair corner for corner at {ppp}x");
                 Assert.That(gem[3], Is.LessThanOrEqualTo(GemPairTop * halfPt + 0.02f),
-                    $"widest ring pair at {gem[3]:F3} pt is wider than half a device px through the blunt corners at {ppp}x");
+                    $"widest ring pair at {gem[3]:F3} pt is wider than half a device px through the sharp corners at {ppp}x");
                 Assert.That(gem[0], Is.GreaterThanOrEqualTo(GemPairSide * halfPt - 0.02f),
-                    $"narrowest ring pair at {gem[0]:F3} pt is narrower than half a device px through the sharp corners at {ppp}x");
+                    $"narrowest ring pair at {gem[0]:F3} pt is narrower than half a device px through the blunt corners at {ppp}x");
             }
         }
 
