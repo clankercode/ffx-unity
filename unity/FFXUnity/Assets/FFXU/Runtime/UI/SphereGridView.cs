@@ -297,6 +297,9 @@ namespace FFXU.Runtime.UI
         private int _footerActMask = int.MinValue;
         private string _footerLang = "";
         private int _footerKeys = -1;
+        // Lane B569: when the labels that name G and T were last checked (RefreshKeyHints), and the last answer.
+        private int _keyHintsFfxu = int.MinValue, _keyHintsMods = int.MinValue, _keyHintsFrame = int.MinValue;
+        private bool _autoKeyFree = true, _statsKeyFree = true;
         private bool _hoverVisible;
         private float _lastHoverTx = float.NaN;
         private float _lastHoverTy = float.NaN;
@@ -639,7 +642,7 @@ namespace FFXU.Runtime.UI
             _btnSweep.AddToClassList("sg-btn");
             _btnSweep.AddToClassList("sg-btn-primary");
             actions.Add(_btnSweep);
-            _btnAuto = new Button(PreviewAutoFill) { name = "sphere-auto-fill", text = "Auto-fill [G]", focusable = false };
+            _btnAuto = new Button(PreviewAutoFill) { name = "sphere-auto-fill", text = "Auto-fill" + AutoKeyHint(), focusable = false };
             _btnAuto.AddToClassList("sg-btn");
             actions.Add(_btnAuto);
 
@@ -864,7 +867,7 @@ namespace FFXU.Runtime.UI
             _btnRegions.AddToClassList("sg-tool-btn");
             _toolbar.Add(_btnRegions);
 
-            _btnStats = new Button(ToggleStatsPanel) { name = "sphere-stats-btn", text = "Stats [T]", focusable = false };
+            _btnStats = new Button(ToggleStatsPanel) { name = "sphere-stats-btn", text = "Stats" + StatsKeyHint(), focusable = false };
             _btnStats.AddToClassList("sg-tool-btn");
             _btnStats.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             _toolbar.Add(_btnStats);
@@ -1102,6 +1105,14 @@ namespace FFXU.Runtime.UI
         internal void ToggleStatsTypeForTest(string name) => ToggleStatsType(name);
         internal string StatsSummaryTextForTest => _statsSummary.text;
         internal string StatsHeaderTextForTest => _statsToggle.text;
+        // Lane B569: the labels that name the keys, whether the keys are this screen's, and the G and T reads apart
+        // from the rest (a test presses them on a view with no game snapshot behind it).
+        internal string StatsButtonTextForTest => _btnStats.text;
+        internal string AutoButtonTextForTest => _btnAuto.text;
+        internal static bool StatsKeyFreeForTest => StatsKeyFree();
+        internal static bool AutoKeyFreeForTest => AutoKeyFree();
+        internal void RefreshKeyHintsForTest() => UpdateKeyHints(Time.frameCount);
+        internal bool ReadLetterKeysForTest() => ReadLetterKeys();
 
         internal bool HandlePanelWheelForTest(float deltaY) => StepPanelWheel(deltaY);
         internal bool ClickCommandForTest() => RequestOpenCommandMenu();
@@ -1194,11 +1205,14 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Runs inside <c>GameHost.Update</c> BEFORE <see cref="GameInput.Poll"/> so Sphere Grid shortcuts (Square
         /// Move &amp; Sweep in Move mode, Numpad +/- zoom) are withheld on frame 0 without leaking to FFX or
-        /// triggering <see cref="GameInput.LastPollHadRealKey"/> self-cancellation.
+        /// triggering <see cref="GameInput.LastPollHadRealKey"/> self-cancellation. G and T are read in
+        /// <see cref="ReadLetterKeys"/> (lane B569), each only while the key is this screen's.
         /// </summary>
         internal void ReadPrePollShortcuts(Snapshot s, bool blocked)
         {
-            if (!_open || blocked || s == null || !s.SphereGrid.Open || FfxuKeys.TextFieldFocused()) return;
+            if (!_open) return;
+            RefreshKeyHints(); // lane B569: the labels that name G and T follow their key
+            if (blocked || s == null || !s.SphereGrid.Open || FfxuKeys.TextFieldFocused()) return;
 
             var kb = Keyboard.current;
             if (kb != null)
@@ -1230,18 +1244,7 @@ namespace FFXU.Runtime.UI
                 }
                 return;
             }
-            if (kb != null && kb.gKey.wasPressedThisFrame && CanPlanFill && AutoKeyFree())
-            {
-                GameInput.WithholdUntilReleased(0x22);
-                PreviewAutoFill();
-                return;
-            }
-            if (kb != null && kb.tKey.wasPressedThisFrame && !_driver.Active && StatsKeyFree())
-            {
-                GameInput.WithholdUntilReleased(0x14);
-                ToggleStatsPanel();
-                return;
-            }
+            if (ReadLetterKeys()) return;
             if (_driver.Active || _pickMuted || _mode != SphereGridMode.ChooseMoveTarget) return;
             if (_previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford || _previewSweep.AllLights.Count == 0)
                 return;
@@ -2215,7 +2218,7 @@ namespace FFXU.Runtime.UI
             }
 
             Ui.Show(_btnAuto, CanPlanFill);
-            _btnAuto.text = AutoKeyFree() ? "Auto-fill [G]" : "Auto-fill";
+            _btnAuto.text = "Auto-fill" + AutoKeyHint();
             _inspActionsRow.ResetForContentChange();
 
             // Checkbox under Move & Sweep: "Stop before a skipped node (missing sphere)" (persisted in UserSettings).
@@ -3187,11 +3190,79 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private static bool AutoKeyFree() => FfxuKeys.ModConflict(UserSettings.Current, Key.G) == null
-            && ModKeys.Holder(Key.G) == null;
+        /// <summary>
+        /// G is this screen's while no mod holds it and no FFXU action or game key sits on it. The key is in
+        /// <see cref="FfxuKeys.ScreenKeys"/> with T, so every mod's bind is refused with this screen named as the
+        /// holder (<c>FfxuKeys.ModConflict</c>); <see cref="FfxuKeys.ScreenKeyFree"/> leaves the screen's own claim
+        /// out, or the key would refuse itself.
+        /// </summary>
+        private static bool AutoKeyFree() => FfxuKeys.ScreenKeyFree(UserSettings.Current, Key.G);
 
-        private static bool StatsKeyFree() => FfxuKeys.ModConflict(UserSettings.Current, Key.T) == null
-            && ModKeys.Holder(Key.T) == null;
+        /// <summary>T is this screen's: see <see cref="AutoKeyFree"/>.</summary>
+        private static bool StatsKeyFree() => FfxuKeys.ScreenKeyFree(UserSettings.Current, Key.T);
+
+        /// <summary>The hint that names the key, or nothing while the key is someone else's (lane B569: the stats
+        /// panel's title and its toolbar button kept "[T]" after a mod had taken T). Labels come from these two.
+        /// </summary>
+        private static string AutoKeyHint() => AutoKeyFree() ? " [G]" : "";
+        private static string StatsKeyHint() => StatsKeyFree() ? " [T]" : "";
+
+        /// <summary>
+        /// Keeps the labels that name G and T (the Auto-fill button, the stats panel's title, its toolbar button and
+        /// the footer's hint line) in step with the key while the grid is open. Checked when FFXU's or the mods' key
+        /// tables change and otherwise once in 30 frames (a game key moved onto T shows the same way); the labels are
+        /// written only when a key's holder changes.
+        /// </summary>
+        private void RefreshKeyHints()
+        {
+            int frame = Time.frameCount;
+            if (FfxuKeys.Version == _keyHintsFfxu && ModKeys.Version == _keyHintsMods && (uint)(frame - _keyHintsFrame) < 30u)
+                return;
+            UpdateKeyHints(frame);
+        }
+
+        private void UpdateKeyHints(int frame)
+        {
+            _keyHintsFrame = frame;
+            _keyHintsFfxu = FfxuKeys.Version;
+            _keyHintsMods = ModKeys.Version;
+            bool auto = AutoKeyFree(), stats = StatsKeyFree();
+            if (auto == _autoKeyFree && stats == _statsKeyFree) return;
+            _autoKeyFree = auto;
+            _statsKeyFree = stats;
+            ApplyKeyHints();
+        }
+
+        private void ApplyKeyHints()
+        {
+            _btnAuto.text = "Auto-fill" + AutoKeyHint();
+            _statsToggle.text = (_statsOpen ? "▾ " : "▸ ") + "Grid Stats" + StatsKeyHint();
+            _btnStats.text = "Stats" + StatsKeyHint();
+            _footerKeys = ~ButtonGlyphs.Version; // not the current stamp: the footer writes its hint line again
+        }
+
+        /// <summary>
+        /// Lane B569: G previews Auto-fill and T toggles the stats panel, each only while the key is this screen's
+        /// (a mod's key, an FFXU action or a game key on it keeps it). True when one of them acted.
+        /// </summary>
+        private bool ReadLetterKeys()
+        {
+            var kb = Keyboard.current;
+            if (kb == null) return false;
+            if (kb.gKey.wasPressedThisFrame && CanPlanFill && AutoKeyFree())
+            {
+                GameInput.WithholdUntilReleased(0x22);
+                PreviewAutoFill();
+                return true;
+            }
+            if (kb.tKey.wasPressedThisFrame && !_driver.Active && StatsKeyFree())
+            {
+                GameInput.WithholdUntilReleased(0x14);
+                ToggleStatsPanel();
+                return true;
+            }
+            return false;
+        }
 
         internal void PreviewAutoFill()
         {
@@ -3374,7 +3445,7 @@ namespace FFXU.Runtime.UI
 
         private void ApplyStatsPanelVisibility()
         {
-            _statsToggle.text = (_statsOpen ? "▾ " : "▸ ") + "Grid Stats [T]";
+            _statsToggle.text = (_statsOpen ? "▾ " : "▸ ") + "Grid Stats" + StatsKeyHint();
             Ui.Show(_statsBody, _statsOpen);
             _btnStats?.EnableInClassList("sg-tool-btn-on", _statsOpen);
         }
