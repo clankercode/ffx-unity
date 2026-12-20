@@ -243,6 +243,134 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             Assert.That(_services.Submissions[3].Target, Is.EqualTo(22), "Auron targets armored fiend first");
         }
 
+        // ---- 3b. Lane B575 (audit-small-fixes): the `flee` action, the Magic Urn rules, API 54 ----------------
+
+        /// <summary>Lane B575: the owner (2026-12-18) runs from the Magic Urn in the default profile. `flee` is the
+        /// game's own way out, never a cheat: the usable Flee skill (0x3018), else a usable Smoke Bomb (0x2028), with
+        /// no target (Flee opens no window). Without either the rule is passed over with its reason, so the next rule
+        /// (Defend) takes the turn: never a hit on an urn. In any other battle the urn rules are passed over without
+        /// a reason (as a chest term is with no chest), so they never fill the two-slot "why skipped" list of a fight
+        /// that is not an urn's. The rules need two facts a profile could not ask before: `urn_battle` (API 46's own
+        /// read of the two urn formations) and `mod_off:&lt;id&gt;` (API 54).</summary>
+        [Test]
+        public void FleeTakesTheGamesOwnWayOutOfAUrnBattle()
+        {
+            string log = RunRules(@"
+local list, problems = rules.parse_profile('on urn_flee | any | urn_battle + mod_off:magic-urn-helper | flee | default\non urn_hold | any | urn_battle + mod_off:magic-urn-helper | defend | default\n')
+ffxu.log('parsed ' .. #list .. ' ' .. #problems)
+local function cmd(id, name, usable) return { id = id, parent_id = 7, name = name, usable = usable } end
+local function turn(cmds, opts)
+  local d = rules.decide(list, { actor = 0, commands = cmds }, {}, {}, 1, 1, nil, nil, opts)
+  local why = {}
+  for i, sk in ipairs(d.skipped) do why[#why + 1] = sk.id .. ':' .. sk.why end
+  ffxu.log(d.mode .. '/' .. tostring(d.command) .. '/' .. tostring(d.target) .. '/' .. d.rule_id
+    .. '/' .. tostring(d.parent) .. '/' .. tostring(d.label) .. ' [' .. table.concat(why, '; ') .. ']')
+end
+local urn = { urn_battle = true }
+local helper_on = { urn_battle = true, mod_on = function(id) return id == 'magic-urn-helper' end }
+turn({ cmd(0x3000, 'Attack', true), cmd(0x3018, 'Flee', true) }, urn)
+turn({ cmd(0x2028, 'Smoke Bomb', true) }, urn)
+turn({ cmd(0x3018, 'Flee', false), cmd(0x2028, 'Smoke Bomb', false) }, urn)
+turn({ cmd(0x3018, 'Flee', true) }, { urn_battle = false })
+turn({ cmd(0x3018, 'Flee', true) }, helper_on)
+turn({ cmd(0x3018, 'Flee', true) }, nil)
+turn({ cmd(0x3018, 'Flee', true) }, { urn_battle = true, mod_on = function() return false end })
+");
+            TestContext.WriteLine(log);
+            // the host's own line about a loaded mod is no rule's, and may come anywhere
+            string[] lines = Array.FindAll(log.Split('\n'), line => !line.StartsWith("loaded ", StringComparison.Ordinal));
+            Assert.That(string.Join("\n", lines), Is.EqualTo(string.Join("\n", new[]
+            {
+                "parsed 2 0",
+                "command/12312/nil/urn_flee/7/Flee []",
+                "command/8232/nil/urn_flee/7/Smoke Bomb []",
+                "defend/nil/nil/urn_hold/nil/Defend [urn_flee:no usable Flee or Smoke Bomb]",
+                "fallback/nil/nil/fallback/nil/Fallback (vanilla) []",
+                "fallback/nil/nil/fallback/nil/Fallback (vanilla) [urn_flee:magic-urn-helper is on; urn_hold:magic-urn-helper is on]",
+                "fallback/nil/nil/fallback/nil/Fallback (vanilla) []",
+                "command/12312/nil/urn_flee/7/Flee []",
+            })));
+        }
+
+        /// <summary>Lane B575: the bundled default profile parses with no dropped line, and holds the two urn rules
+        /// (its 13 rules and these 2) after its auto-revive rule. Before this lane `flee` was an unknown action and the
+    /// lines were dropped.</summary>
+        [Test]
+        public void TheDefaultProfileParsesWithTheUrnRules()
+        {
+            string text = File.ReadAllText(Path.Combine(BundledModRoot, "smart-autobattle", "profiles", "default.txt"));
+            string log = RunRules("local rules, problems = rules.parse_profile([==[" + text + "]==])\n"
+                + "local ids = {}\nfor i = 1, #rules do ids[#ids + 1] = rules[i].id end\n"
+                + "ffxu.log(#rules .. ' ' .. table.concat(problems, '; ') .. ' ' .. table.concat(ids, ' '))\n");
+            string[] parts = log.Split(' ');
+            Assert.That(parts[0], Is.EqualTo("15"), "the default profile's 15 rules: " + log);
+            Assert.That(parts[1], Is.EqualTo(""), "no dropped line: " + log);
+            Assert.That(log, Does.Contain(" auto_revive urn_flee urn_hold "), "the urn rules follow auto-revive: " + log);
+        }
+
+        /// <summary>An urn formation, as the game's own facts tell the mod: true only in nagi05_06 and nagi05_50.</summary>
+        private void UrnBattle()
+        {
+            _state.MagicUrnKnown = true;
+            _state.MagicUrnScene = 0x01AE0006;
+            SeedPartyAndEnemies((20, "Magic Urn", false, false, false, false, 9999, 9999, true));
+        }
+
+        private (AutoBattleCommand cmd, string name)[] AttackAndFlee() => new[]
+        {
+            Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1), Cmd(0x3018, 1, "Flee"),
+        };
+
+        /// <summary>Lane B575, the bundled mod end to end: in an urn formation (API 46's fact) the party's first turn
+        /// submits the game's own Flee, once (it opens no target window): never a hit on an urn.</summary>
+        [Test]
+        public void TheBundledModFleesTheMagicUrn()
+        {
+            UrnBattle();
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            _services.SetTurn(1, actor: 0, AttackAndFlee());
+            DecideTurn(host, 1, 0);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1), "Flee names no target: the command alone is submitted");
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeCommand));
+            Assert.That(_services.Submissions[0].Parent, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3018), "the game's Flee: never a hit on an urn");
+        }
+
+        /// <summary>Lane B575: with the Magic Urn helper mod on (a stand-in mod under its id) the player chose to
+        /// fight, and the urn rules stand back: the turn is the vanilla pick.</summary>
+        [Test]
+        public void WithTheUrnHelperOnTheRulesStandBack()
+        {
+            WriteMod("magic-urn-helper", 31, "");
+            UrnBattle();
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            _services.SetTurn(1, actor: 0, AttackAndFlee());
+            DecideTurn(host, 1, 0);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeFallback), "the helper is on: vanilla");
+        }
+
+        /// <summary>Lane B575: API 54's <c>ffxu.mods.enabled(id)</c> is the player's switch for a mod, as the Mods page
+        /// shows it: a mod that is off, or no mod at all, is false. A mod at API 53 has no <c>ffxu.mods</c>.</summary>
+        [Test]
+        public void Api54TellsAModWhetherAnotherModIsOn()
+        {
+            WriteMod("helper-on", 31, "");
+            WriteMod("helper-off", 31, "");
+            WriteMod("probe53", 31, "ffxu.on('update', function() ffxu.log('mods ' .. tostring(ffxu.mods)) end)\n");
+            WriteMod("probe54", 54, "ffxu.on('update', function()\n"
+                + "  ffxu.log(tostring(ffxu.mods ~= nil) .. ' ' .. tostring(ffxu.mods.enabled('helper-on')) .. ' '\n"
+                + "    .. tostring(ffxu.mods.enabled('helper-off')) .. ' ' .. tostring(ffxu.mods.enabled('nobody')))\nend)\n");
+            var host = CreateHost(includeBundled: false, choice: id => id == "helper-off" ? false : (bool?)null);
+            Assert.That(host.Find("probe54").Running, Is.True, host.Find("probe54").Error);
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(string.Join("\n", _services.Logs("probe54")), Does.Contain("true true false false"));
+            Assert.That(string.Join("\n", _services.Logs("probe53")), Does.Contain("mods nil"));
+        }
+
         // ---- 4. All rules off -> plain vanilla fallback -------------------------------------------------------------
 
         [Test]

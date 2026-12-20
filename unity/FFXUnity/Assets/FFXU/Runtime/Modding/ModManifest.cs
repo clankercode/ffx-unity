@@ -25,8 +25,9 @@ namespace FFXU.Modding
         // 51 B524 (auto-run-until: ffxu.loop, the field auto-run circle a mod drives, and loop_changed),
         // 52 B537 (arena-region-counts: ffxu.area_completion, an area by the completion rule; area_names
         // covers all thirteen areas),
-        // 53 B564 (autorun-item-stop: ffxu.mix.item_names, every named item sorted for a picker).
-        public const int CurrentApi = 53;
+        // 53 B564 (autorun-item-stop: ffxu.mix.item_names, every named item sorted for a picker),
+        // 54 B575 (audit-small-fixes: ffxu.mods.enabled, whether another mod is on).
+        public const int CurrentApi = 54;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

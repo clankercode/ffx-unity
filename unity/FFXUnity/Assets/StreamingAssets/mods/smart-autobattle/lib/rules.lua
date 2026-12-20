@@ -48,7 +48,8 @@ function M.actor_name(idx, battlers)
 end
 
 -- Parse a plain-text profile file into an ordered list of rule tables.
-local KNOWN_ACTIONS = { fallback = true, defend = true, ["swap:thief"] = true, steal_chest = true, steal_prefer_mug = true, auto_revive = true }
+local KNOWN_ACTIONS = { fallback = true, defend = true, ["swap:thief"] = true, steal_chest = true, steal_prefer_mug = true, auto_revive = true,
+  flee = true }
 
 -- A known action may also be a routine verb with an argument: swap_has:<command> (lane B523) swaps in a
 -- reserve member known to have that command.
@@ -58,6 +59,12 @@ local function known_action(act_l)
   local what = act_l:match("^swap_has:(.+)$")
   return what ~= nil and #what > 0
 end
+
+-- Lane B575: the `flee` action takes the game's own way out, never a cheat: the Flee skill (kernel command
+-- 0x3018, on each character's second page once learnt; "Aid party's escape from battle") or, without it, a
+-- Smoke Bomb (item 0x2028). Both are flown through the real command window, as a player's pick is.
+M.FLEE_COMMAND = 0x3018
+M.SMOKE_BOMB = 0x2028
 
 -- Parses a profile. Returns the rules and, second, the lines that were dropped and why
 -- ("line 12 unknown action \"xyz\""): a typo must be told, never silently ignored.
@@ -235,6 +242,17 @@ function M.find_steal_command(commands, prefer_mug)
   end
   if prefer_mug then return mug_cmd or steal_only end
   return steal_only or mug_cmd
+end
+
+-- Lane B575: the actor's own way out for the `flee` action: the usable Flee skill, else a usable Smoke Bomb;
+-- nil when the actor has neither (not learnt, none left, or a battle that allows no escape and greys it).
+-- <by_id> is the turn's map of usable commands (command_maps), as find_command takes.
+function M.find_flee_command(commands, by_id)
+  local flee = M.find_command(commands, M.FLEE_COMMAND, nil, by_id)
+  if flee then return flee, "Flee" end
+  local bomb = M.find_command(commands, M.SMOKE_BOMB, nil, by_id)
+  if bomb then return bomb, "Smoke Bomb" end
+  return nil
 end
 
 -- Build enriched living enemy list combining ffxu.state.enemies and ffxu.autobattle.state().enemies.
@@ -524,6 +542,16 @@ local function compile_term(term)
   sid = tl:match("^ally_not_status:([a-z_]+)$")
   if sid then return { kind = "ally_not_status", id = sid, text = t } end
 
+  -- Lane B575: `urn_battle` is true in a Magic Urn battle (API 46's own read of the two urn formations);
+  -- `mod_on:<id>` / `mod_off:<id>` ask whether another mod is on (API 54).
+  if tl == "urn_battle" then return { kind = "urn_battle", text = t } end
+
+  -- (a Lua pattern has no alternation: one pattern for each of the two)
+  local mod_id = tl:match("^mod_on:([a-z0-9_%-]+)$")
+  if mod_id then return { kind = "mod_on", id = mod_id, text = t } end
+  mod_id = tl:match("^mod_off:([a-z0-9_%-]+)$")
+  if mod_id then return { kind = "mod_off", id = mod_id, text = t } end
+
   local cmd_name = t:match("^[Cc][Mm][Dd]_[Aa][Vv][Aa][Ii][Ll][Aa][Bb][Ll][Ee]:(.+)$")
   if cmd_name then return { kind = "cmd_available", want = trim(cmd_name), text = t } end
 
@@ -676,6 +704,9 @@ local function eval_compiled(term, ctx)
     end
     return false
   end
+  if kind == "urn_battle" then return ctx.urn_battle == true end
+  if kind == "mod_on" then return ctx.mod_on ~= nil and ctx.mod_on(term.id) == true end
+  if kind == "mod_off" then return ctx.mod_on == nil or ctx.mod_on(term.id) ~= true end
   if kind == "cmd_available" then
     return M.find_command(ctx.commands, term.want, ctx.cmd_by_name, ctx.cmd_by_id) ~= nil
   end
@@ -781,6 +812,13 @@ local function skip_reason(term, ctx)
   if term:sub(1, 12) == "ally_status:" then return "none has " .. term:sub(13) end
   if term:sub(1, 6) == "enemy_" then return "no such enemy" end
   if term:sub(1, 14) == "cmd_available:" then return "no " .. term:sub(15) .. " command" end
+  local tl = lower(term)
+  -- Lane B575: an urn rule in any other battle is merely out of place, as a chest term is with no chest: the
+  -- default profile's two urn rules must not fill the two-slot list in every fight that is not an urn's.
+  if tl == "urn_battle" and ctx.urn_battle ~= true then return nil end
+  if tl == "urn_battle" then return "not a Magic Urn battle" end
+  if tl:sub(1, 7) == "mod_on:" then return tl:sub(8) .. " is off" end
+  if tl:sub(1, 8) == "mod_off:" then return tl:sub(9) .. " is on" end
   return term .. " is false"
 end
 
@@ -953,6 +991,8 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     reserve_thief = M.find_healthy_reserve_thief(ab_state),
     skipped = {},
     chest_given_up = M.chest_wait_exhausted(memo, stealable_chest),
+    urn_battle = opts ~= nil and opts.urn_battle == true,
+    mod_on = opts and opts.mod_on or nil,
   }
   -- ctx.knows is memo.knows itself when the memo carries one (preview_memo shares it): learning is a fact
   -- about the party, not a turn count, so it is kept either way. Only a memo with none gets the new table.
@@ -986,6 +1026,22 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
           return { mode = "fallback", rule_id = r.id, label = "Fallback (vanilla)" }
         elseif act_l == "defend" then
           return { mode = "defend", rule_id = r.id, label = "Defend" }
+        elseif act_l == "flee" then
+          -- The game's own pick, with no target: Flee opens none. Without a way out the rule is passed over
+          -- (the reason is noted), so the profile's next rule takes the turn.
+          local cmd, how = M.find_flee_command(commands, cmd_by_id)
+          if not cmd then note_skip(ctx, r.id, "no usable Flee or Smoke Bomb") end
+          if cmd then
+            return {
+              mode = "command",
+              command = cmd.id,
+              parent = cmd.parent_id,
+              target = nil,
+              rule_id = r.id,
+              label = how,
+              is_flee = true,
+            }
+          end
         elseif act_l == "auto_revive" then
           -- The standard revive routine (lib/std.lua): Phoenix Down first, then Life at 1 MP. The battle
           -- panel's Auto-revive checkbox (opts.auto_revive) is the one switch for it (lane B523, owner:
