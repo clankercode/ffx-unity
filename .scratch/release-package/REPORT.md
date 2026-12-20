@@ -117,7 +117,7 @@ in `--target` (a `--no-build` rerun takes 4 minutes and about 3 GB). Nothing was
   bytes always reuse one. The marker `.ffxu-complete` holds the full hash and is written last; extraction goes to a
   `.tmp-*` folder that is renamed into place, so a killed extract never looks complete (tested, and live above).
 - **Keep the newest two builds** (`FFXU_LAUNCHER_KEEP`, default 2); never prunes the one being started or a `.tmp-`
-  folder another launcher is still writing (younger than an hour).
+  folder another launcher is still writing (all of it runs under one cache lock; review correction).
 - **Exit code 120 on a launcher error** (bad/truncated package, no space), with a message box (Windows) / stderr +
   zenity if a display is there (Linux); otherwise the player's own exit code is returned unchanged.
 - **Progress after ~1 s only:** a small native window on Windows; a terminal line or a zenity progress window on
