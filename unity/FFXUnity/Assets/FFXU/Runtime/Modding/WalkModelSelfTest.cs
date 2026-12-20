@@ -1621,8 +1621,12 @@ namespace FFXU.Modding
             if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
             yield return Until(FieldReady, 120, "the field with the player's control");
             if (!_waitOk) yield break;
-            yield return Until(WalkerDrawn, 15, choice + " drawn");
-            if (!_waitOk) yield break;
+            // "story" (the game's own Tidus) is the comparison run for the walked exit: no walker to wait for
+            if (choice != "story")
+            {
+                yield return Until(WalkerDrawn, 15, choice + " drawn");
+                if (!_waitOk) yield break;
+            }
             double walkSeconds = Math.Clamp(GameSettings.Float("walk-seconds", 12f), 2f, 120f);
             var rooms = new List<(int Map, int Entrance)>();
             foreach (var part in (GameSettings.Arg("walk-rooms") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
