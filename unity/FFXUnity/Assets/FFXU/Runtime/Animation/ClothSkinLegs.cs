@@ -42,6 +42,8 @@ namespace FFXU.Runtime.Animation
         private SkinSample[]? _skinSamples;
         /// <summary>Skin bones that are chain links, by link index (top of each chain first).</summary>
         private int[]? _skinOrder;
+        /// <summary>Lane B577: each chain's link entries (the <see cref="SkinBone.Key"/> of link l), -1 for none.</summary>
+        private int[][]? _skinLinkKeys;
         private bool[]? _skinStepped;
         /// <summary>Leg skin radii in mesh units: left thigh, left shin, right thigh, right shin.</summary>
         private readonly float[] _legSkinR = new float[4];
@@ -59,6 +61,10 @@ namespace FFXU.Runtime.Animation
         /// pivot. Nearer, a small push needs a large turn that swings the whole chain (Auron's coat strip on another
         /// member's motions, whose first link has no length: 30-123 degrees a pass, 62 side flips a minute walking).</summary>
         internal static float SkinMinLever = 0.2f;
+
+        /// <summary>Lane B577: a push its own link has no leverage for goes to the nearest levered link above (off only in
+        /// the test that shows the fault without it).</summary>
+        internal static bool SkinLeverUp = true;
 
         /// <summary>Lane B507: the skin pass (off only in tests that show the fault without it).</summary>
         internal static bool SkinLegs = true;
@@ -199,6 +205,36 @@ namespace FFXU.Runtime.Animation
                 if (!keyOf.TryGetValue((sb.Chain, sb.Link), out int key)) { key = e; keyOf[(sb.Chain, sb.Link)] = e; order.Add(e); }
                 sb.Key = key;
             }
+            // Lane B577: every link above a sampled one gets an entry too, so a push its own link has no leverage for can
+            // go to the nearest link up the chain that has (LeveredKey).
+            var linkKeys = new int[_chains.Length][];
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                linkKeys[c] = new int[st.LinkCount];
+                for (int l = 0; l < st.LinkCount; l++) linkKeys[c][l] = -1;
+            }
+            int deepest(int c) { int d = -1; foreach (var kv in keyOf) if (kv.Key.Item1 == c) d = Math.Max(d, kv.Key.Item2); return d; }
+            var extra = new List<SkinBone>(_skinBones);
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                int d = deepest(c);
+                for (int l = 0; l <= d && l < linkKeys[c].Length; l++)
+                {
+                    if (!keyOf.TryGetValue((c, l), out int key))
+                    {
+                        var link = _chains[c].Transforms[l];
+                        if (link == null) continue;
+                        key = extra.Count;
+                        extra.Add(new SkinBone { T = link, Bind = Matrix4x4.identity, Chain = c, Link = l, Key = key });
+                        keyOf[(c, l)] = key;
+                        order.Add(key);
+                    }
+                    linkKeys[c][l] = key;
+                }
+            }
+            _skinBones = extra.ToArray();
+            _skinLinkKeys = linkKeys;
             var sorted = _skinBones;
             order.Sort((x, y) => sorted[x].Link.CompareTo(sorted[y].Link));
             _skinOrder = order.ToArray();
@@ -260,9 +296,11 @@ namespace FFXU.Runtime.Animation
                     if (movable < 0.05f) continue;
                     Vector3 d = normal * Mathf.Min(need / movable, 2f * need + 1e-4f);
                     float dl = d.magnitude;
-                    if (top0 >= 0 && dl > bones[top0].PushLen && Levered(bones[top0], p))
+                    if (top0 >= 0) top0 = LeveredKey(bones, top0, p);
+                    if (top1 >= 0) top1 = LeveredKey(bones, top1, p);
+                    if (top0 >= 0 && dl > bones[top0].PushLen)
                     { bones[top0].Push = d; bones[top0].PushLen = dl; bones[top0].PushAt = p; any = true; }
-                    if (top1 >= 0 && dl > bones[top1].PushLen && Levered(bones[top1], p))
+                    if (top1 >= 0 && top1 != top0 && dl > bones[top1].PushLen)
                     { bones[top1].Push = d; bones[top1].PushLen = dl; bones[top1].PushAt = p; any = true; }
                 }
                 if (!any) return;
@@ -304,6 +342,27 @@ namespace FFXU.Runtime.Animation
             Vector3 o = link.position;
             float reach = (st.CurTip[st.LinkCount - 1] - o).magnitude;
             return (p - o).sqrMagnitude >= SkinMinLever * SkinMinLever * reach * reach;
+        }
+
+        /// <summary>
+        /// Lane B577: the link that pushes skin at <paramref name="p"/> for <paramref name="key"/>'s chain: that link if it
+        /// has leverage on the skin (<see cref="Levered"/>), else the nearest link above it in the chain that has; -1 if
+        /// none has. The wedding dress (c121) hangs on 7-link panels and the shin walks into a seam one link below link
+        /// 1's pivot: under a fifth of the chain's reach, so link 1 could not push it and nothing did (0.959 of a leg
+        /// radius in, walking). Link 0 turns the panel from the waist and moves that skin with leverage.
+        /// </summary>
+        private int LeveredKey(SkinBone[] bones, int key, Vector3 p)
+        {
+            var sb = bones[key];
+            var keys = _skinLinkKeys;
+            if (!SkinLeverUp || keys == null || sb.Chain < 0 || sb.Chain >= keys.Length) return Levered(sb, p) ? key : -1;
+            var chain = keys[sb.Chain];
+            for (int l = Math.Min(sb.Link, chain.Length - 1); l >= 0; l--)
+            {
+                int k = chain[l];
+                if (k >= 0 && Levered(bones[k], p)) return k;
+            }
+            return -1;
         }
 
         private static Vector3 Skin(SkinBone[] bones, ref SkinSample sm, int b, float w) =>

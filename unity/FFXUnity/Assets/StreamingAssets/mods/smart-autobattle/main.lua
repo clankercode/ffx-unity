@@ -563,8 +563,16 @@ function app:release_turn(turn_seq, actor, sliced)
   -- profile is in use when the walk resumes -- an edit in between bumps rules_version and is picked up by
   -- that walk whole, as an edit before meant.
   if sliced and not pause() then return done() end
+  -- Lane B575: two more facts a profile may ask for (the Magic Urn rules): whether this is an urn battle, by
+  -- API 46's own read, and which mods are on (API 55: asked only when a `mod_on:` or `mod_off:` term is met).
+  local urn = ffxu.state.magic_urn
+  local opts = {
+    auto_revive = self.auto_revive,
+    urn_battle = urn ~= nil and urn.known == true,
+    mod_on = ffxu.mods and ffxu.mods.enabled or nil,
+  }
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
-    preview_memo(), sliced and pause or nil, { auto_revive = self.auto_revive })
+    preview_memo(), sliced and pause or nil, opts)
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's
   -- In a task the walk and the tail (the submit, the log line and the panel) are two resumes, always, so no
   -- resume carries both: a 119-rule profile's last slice with them on top of it was 18,000 steps, most of an
@@ -609,10 +617,17 @@ function app:release_turn(turn_seq, actor, sliced)
     member = decision.member,
   })
   if not ok then
-    ffxu.log("choose rejected (" .. tostring(why) .. "), using fallback")
-    decision = { mode = "fallback", rule_id = "fallback", label = "Fallback", fallback = true }
+    if decision.is_flee then
+      -- A refused Flee must not turn into the vanilla pick: on a Magic Urn that is a hit (lane B575). Defend.
+      ffxu.log("choose rejected (" .. tostring(why) .. "), defending")
+      decision = { mode = "defend", rule_id = decision.rule_id, rule_index = decision.rule_index,
+        label = "Defend (flee refused)" }
+    else
+      ffxu.log("choose rejected (" .. tostring(why) .. "), using fallback")
+      decision = { mode = "fallback", rule_id = "fallback", label = "Fallback", fallback = true }
+    end
     note_flow(decision)
-    ok = ffxu.autobattle.choose(turn_seq, { mode = "fallback" })
+    ok = ffxu.autobattle.choose(turn_seq, { mode = decision.mode })
   end
 
   if ok then
