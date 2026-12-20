@@ -22,7 +22,13 @@ local NAVMAP_ID = 382 -- the airship's destination screen (hiku21)
 local AIRSHIP_WIDTH = 368 -- Airship Helper's window on the NavMap (top right, y 76)
 local PRIMER_TOP = 120 -- Primer Helper's window on the NavMap (top right, under its HELP bar)
 local NAV_WIDTH = 280
-local NAV_MAX_HEIGHT = 760 -- panel units: a region with every to-do left still fits; a taller one scrolls its body
+-- Lane B572: the card sits bottom right ABOVE FFXU's airship screen's Destination panel (Glass: its top edge 137
+-- mod units up at 16:9, 183 at 4:3; Minimal: 124 / 165) and stops short of the look chip at the top right (its bottom
+-- edge 60 units down). y = -200 clears the panel at every aspect; 440 tall keeps the card's top under the chip
+-- (720 - 200 - 440 = 80 > 60). A region with more to-dos scrolls the card's body. The game's own list ("The game's")
+-- gets the same place: clear of its footer hints too.
+local NAV_Y = -200
+local NAV_MAX_HEIGHT = 440
 
 -- The groups in the API's order, with FFXU's own titles (docs/modding.md, API 49).
 local GROUPS = {
@@ -353,8 +359,9 @@ function sync_action()
   end
 end
 
--- The NavMap window: the selected destination's undone members, following the cursor. The window sits bottom
--- right, clear of Airship Helper (top right, y 76) and Primer Helper (top right, y 120) in both looks. Bottom/right
+-- The NavMap window: the selected destination's undone members, following the cursor (FFXU's own cursor under the
+-- Glass and Minimal airship screens, lane B572). The window sits bottom right, clear of Airship Helper (top right,
+-- y 76), Primer Helper (top right, y 120) and FFXU's Destination panel and look chip (NAV_Y). Bottom/right
 -- anchors inset with NEGATIVE offsets: positive x/y translate away from the screen (the window once drew fully
 -- off-screen with x = 12, y = 120).
 -- Does the member also lie in this region (the API's `also`: a primer's desert copy, a weapon's crest or sigil)?
@@ -401,7 +408,7 @@ function show_nav(st, nav)
     anchor = "bottom_right",
     area = "safe",
     x = -12,
-    y = -120, -- inset left/up; above the game's own footer hints
+    y = NAV_Y, -- inset left/up (see NAV_Y)
     width = NAV_WIDTH,
     max_height = NAV_MAX_HEIGHT,
     items = items,
