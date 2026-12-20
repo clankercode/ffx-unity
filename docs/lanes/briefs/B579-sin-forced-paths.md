@@ -28,3 +28,12 @@ a report's saves.
 `tools/unity.sh check`; filtered EditMode (`Map|Minimap|Fog`) with `tools/check-test-filter.py`; native tests if the
 reader is native; live map pictures with `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/sin-forced-paths`, developer saves only
 (Sin rooms by `--warp`/room-warp if no devsave).
+
+## Decision 2026-12-20 (lead, after the lane's blocked report 19858c595)
+
+The walk mesh has no one-way data; event line triggers force the move (sins02 lines 17-20; the owner's bank is
+climb-only). Option 1, no guessing: build a reader of each event line's trigger entries (native, next to the Atel
+readers: B68 atel-view, C2 atel-vm, `docs/` Atel notes) that finds the player move or stop and exports the allowed
+direction per line, with the census of all 140 lines in 57 events (which ones force, which are story or exit). Tests
+that fail first: sins02 lines 17-20 give the directions seen live; a story trigger gives none. Then draw the arrows
+(item 2 above). If the reader can't decide a line, the line gets no arrow and goes in the REPORT.
