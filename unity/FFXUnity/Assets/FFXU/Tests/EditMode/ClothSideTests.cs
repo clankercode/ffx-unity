@@ -1435,7 +1435,9 @@ namespace FFXU.Tests.EditMode
                     }
                 }
                 TestContext.WriteLine($"fastest link against its origin: {worst:F1}/s (cap {ClothChainDriver.RagdollMaxLinkSpeed})");
-                Assert.That(worst, Is.LessThanOrEqualTo(ClothChainDriver.RagdollMaxLinkSpeed * 2.5f));
+                // ×1.25 leaves room for what the cone and the body take off; the old rule (no cap) gives 55/s here,
+                // the capped rule 36/s, so ×2.5 (100/s) passed without the cap
+                Assert.That(worst, Is.LessThanOrEqualTo(ClothChainDriver.RagdollMaxLinkSpeed * 1.25f));
             }
             finally { Object.DestroyImmediate(b.Root); }
         }
