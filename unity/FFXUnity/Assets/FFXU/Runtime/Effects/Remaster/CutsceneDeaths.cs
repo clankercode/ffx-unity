@@ -29,13 +29,21 @@ namespace FFXU.Runtime.Effects.Remaster
         }
 
         /// <summary>
-        /// The table. Seymour Flux on Mt. Gagazet (owner report 2026-12-16_0640_mtgz02, "a whole bunch"): three
-        /// 64-light bursts, the shared budget's whole (<see cref="PyreSmoke.MaxBurstFlies"/>), a third of a second apart.
+        /// The table. Seymour Flux on Mt. Gagazet (owner report 2026-12-16_0640_mtgz02, "a whole bunch"): three bursts a
+        /// third of a second apart. Lane B581: a row's <see cref="Row.Flies"/> 0 counts each burst's lights from the body's
+        /// own size (<see cref="PyreSmoke.CountForRadius"/>, as a battle death's), held to the row's share of the shared
+        /// budget (<see cref="FliesPerBurst"/>), so a big body's end releases 100-200 lights in all.
         /// </summary>
         public static readonly Row[] Rows =
         {
-            new Row("mtgz02", "m142", 3, PyreSmoke.MaxFlies, 0.35f),
+            new Row("mtgz02", "m142", 3, 0, 0.35f),
         };
+
+        /// <summary>
+        /// Lane B581: the most lights one burst of <paramref name="r"/> releases: its own count, or (0) the body's, never
+        /// more than its share of <see cref="PyreSmoke.MaxBurstFlies"/> so the row's bursts all show at once.
+        /// </summary>
+        public static int FliesPerBurst(in Row r) => Math.Max(PyreSmoke.Flies, PyreSmoke.MaxBurstFlies / Math.Max(1, r.Bursts));
 
         /// <summary>The row for this room and model, or -1.</summary>
         public static int Find(string? map, string? model)
@@ -109,9 +117,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 int due = BurstsDue(in row, _since);
                 while (_fired < due)
                 {
-                    int points = camera != null ? smoke.TriggerFromRig((ushort)_slot, camera, _seed + (uint)_fired * 7919u, row.Flies, holdBody: true) : 0;
+                    int points = camera != null ? smoke.TriggerFromRig((ushort)_slot, camera, _seed + (uint)_fired * 7919u, row.Flies, holdBody: true, most: FliesPerBurst(in row)) : 0;
                     _fired++; Played++;
-                    Debug.Log($"ffxu cutscene death: burst {_fired}/{row.Bursts} of {row.Flies} lights from {points} body points");
+                    Debug.Log($"ffxu cutscene death: burst {_fired}/{row.Bursts} of {smoke.LastFlyCount} lights from {points} body points (body {smoke.LastBodyRadius:F1})");
                 }
                 // review (B447): the last burst lets the kept body go
                 if (_fired >= row.Bursts) { _fading = false; _done = true; smoke.ForgetHeldBody(); }
