@@ -124,6 +124,70 @@ namespace FFXU.Tests
             Assert.That(panel.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
         }
 
+        // Lane B569: the panel's title and its toolbar button name T only while T is the grid's (they kept "[T]"
+        // after a mod had taken T). The player moves the free camera's key onto T and back.
+        [Test]
+        public void StatsLabelsNameTheKeyOnlyWhileItIsTheGrids()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new FFXU.Runtime.UI.SphereGridView(root);
+            var button = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, "sphere-stats-btn");
+            Assert.That(button, Is.Not.Null);
+            var prefs = FFXU.Runtime.UserSettings.Current;
+            var action = FFXU.Runtime.FfxuAction.FreeCamera;
+            var was = FFXU.Runtime.FfxuKeys.KeyOf(prefs, action);
+            Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▸ Grid Stats [T]"), "T free: the title names it");
+            Assert.That(button!.text, Is.EqualTo("Stats [T]"), "and the button");
+            view.StatsPanelOpen = true;
+            Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▾ Grid Stats [T]"));
+            Assert.That(FFXU.Runtime.FfxuKeys.Bind(prefs, action, UnityEngine.InputSystem.Key.T, out var conflict), Is.True, conflict);
+            try
+            {
+                Assert.That(FFXU.Runtime.UI.SphereGridView.StatsKeyFreeForTest, Is.False, "an FFXU action on T: the grid gives the key up");
+                Assert.That(FFXU.Runtime.UI.SphereGridView.AutoKeyFreeForTest, Is.True, "G is still the grid's");
+                view.RefreshKeyHintsForTest();
+                Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▾ Grid Stats"), "the title names a key only when it works");
+                Assert.That(button.text, Is.EqualTo("Stats"), "the button too");
+                Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill [G]"), "and Auto-fill keeps its hint");
+            }
+            finally
+            {
+                Assert.That(FFXU.Runtime.FfxuKeys.Bind(prefs, action, was, out var back), Is.True, back);
+            }
+            view.RefreshKeyHintsForTest();
+            Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▾ Grid Stats [T]"), "T the grid's again: the hint is back");
+            Assert.That(button.text, Is.EqualTo("Stats [T]"));
+        }
+
+        // Lane B569 review: Auto-fill's label names G by the same rule (FfxuKeys.ScreenKeyFree). The free camera's key
+        // moves onto G: the button drops its hint, and the stats labels keep theirs.
+        [Test]
+        public void AutoFillNamesItsKeyOnlyWhileItIsTheGrids()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new FFXU.Runtime.UI.SphereGridView(root);
+            Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill [G]"), "G free: the button names it");
+            var prefs = FFXU.Runtime.UserSettings.Current;
+            var action = FFXU.Runtime.FfxuAction.FreeCamera;
+            var was = FFXU.Runtime.FfxuKeys.KeyOf(prefs, action);
+            Assert.That(FFXU.Runtime.FfxuKeys.Bind(prefs, action, UnityEngine.InputSystem.Key.G, out var conflict), Is.True, conflict);
+            try
+            {
+                Assert.That(FFXU.Runtime.UI.SphereGridView.AutoKeyFreeForTest, Is.False, "an FFXU action on G: the grid gives the key up");
+                Assert.That(FFXU.Runtime.UI.SphereGridView.StatsKeyFreeForTest, Is.True, "T is still the grid's");
+                view.RefreshKeyHintsForTest();
+                Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill"), "the button names a key only when it works");
+                Assert.That(view.StatsHeaderTextForTest, Is.EqualTo("▸ Grid Stats [T]"), "and the stats labels keep theirs");
+                Assert.That(view.StatsButtonTextForTest, Is.EqualTo("Stats [T]"));
+            }
+            finally
+            {
+                Assert.That(FFXU.Runtime.FfxuKeys.Bind(prefs, action, was, out var back), Is.True, back);
+            }
+            view.RefreshKeyHintsForTest();
+            Assert.That(view.AutoButtonTextForTest, Is.EqualTo("Auto-fill [G]"), "G the grid's again: the hint is back");
+        }
+
         [Test]
         public void AbilitiesSplitByGlyphColour()
         {

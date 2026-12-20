@@ -11,6 +11,8 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.SphereGrid;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime
 {
@@ -925,6 +927,8 @@ namespace FFXU.Runtime
                 + $"pct={direct.ActivatedPercent:0.0} anyone={direct.ActivatedByAnyone} empty={direct.EmptyNodes} filledAtMost={direct.PlayerFilledMax} "
                 + $"locks=[{direct.Locks[1]},{direct.Locks[2]},{direct.Locks[3]},{direct.Locks[4]}] keys=[{direct.KeysHeld[1]},{direct.KeysHeld[2]},{direct.KeysHeld[3]},{direct.KeysHeld[4]}] "
                 + $"summary='{grid.StatsSummaryTextForTest}'");
+            // Lane B569: the T key itself closes and opens the panel while T is the grid's.
+            yield return StatsKeyRound(grid);
             // Expand every type with per-amount data (the stills show the panel all-expanded).
             string first = "", second = "";
             int expandCount = 0;
@@ -987,6 +991,60 @@ namespace FFXU.Runtime
             }
             else Debug.Log("ffx selftest sphere-grid: stats switch skipped: only one joined character");
             Finish(true, $"stats pass: chr={chr} activated={direct.ActivatedByCharacter}/{direct.TotalNodes} types={direct.Types.Count} shots={_shotsTaken}");
+        }
+
+        /// <summary>
+        /// Lane B569: taps the real T key (a keyboard of the self-test's own) and checks the panel follows it while
+        /// the title names it, and is left alone while somebody else holds T (the title and the button leave "[T]" out
+        /// then). The owner's report of 2026-12-18: "[T] key doesn't work for grid stats" (a mod's pause key had T, and
+        /// the title still said "[T]"). With <c>--mods</c> the bundled Smarter Autobattle is on: T is the grid's. T is
+        /// somebody else's when the saved settings put another holder on it (the EditMode test moves the free camera's
+        /// key there). <c>--bind=</c> does not count for that: it changes where an action listens in this run only,
+        /// the rule that asks who holds a key reads the saved settings, and so does this round.
+        /// </summary>
+        private IEnumerator StatsKeyRound(SphereGridView grid)
+        {
+            bool open = grid.StatsPanelOpen;
+            bool free = SphereGridView.StatsKeyFreeForTest;
+            bool autoFree = SphereGridView.AutoKeyFreeForTest;
+            string header = grid.StatsHeaderTextForTest;
+            string button = grid.StatsButtonTextForTest;
+            string auto = grid.AutoButtonTextForTest;
+            if (header.EndsWith("[T]", StringComparison.Ordinal) != free
+                || button.EndsWith("[T]", StringComparison.Ordinal) != free
+                || auto.EndsWith("[G]", StringComparison.Ordinal) != autoFree)
+            {
+                Finish(false, $"stats key check: title '{header}', button '{button}', Auto-fill '{auto}' but T free={free}, G free={autoFree}");
+                yield break;
+            }
+            var keyboard = InputSystem.AddDevice<Keyboard>("FFXU sphere grid stats key self-test");
+            try
+            {
+                keyboard.MakeCurrent();
+                yield return WaitFrames(2); // the new keyboard current with nothing pressed, before the first tap
+                for (int tap = 0; tap < (free ? 2 : 1); tap++)
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.T));
+                    yield return WaitFrames(6);
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    yield return WaitFrames(4);
+                    bool now = grid.StatsPanelOpen;
+                    // T the grid's: each tap flips the panel. Somebody else's: the grid leaves the panel alone. (The
+                    // lane's round failed the second case, reading "left alone" as a key that did nothing wrong.)
+                    bool followed = free ? now != open : now == open;
+                    if (!followed)
+                    {
+                        Finish(false, free
+                            ? $"stats key check: T is the grid's (header '{header}') but tap {tap + 1} left the panel {(now ? "open" : "closed")}"
+                            : $"stats key check: T is somebody else's (header '{header}') but tap {tap + 1} {(now ? "opened" : "closed")} the panel");
+                        yield break;
+                    }
+                    open = now;
+                }
+                Debug.Log($"ffx selftest sphere-grid: stats key T free={free} panel back to {grid.StatsPanelOpen} header='{grid.StatsHeaderTextForTest}' "
+                    + $"button='{grid.StatsButtonTextForTest}' auto='{grid.AutoButtonTextForTest}'");
+            }
+            finally { InputSystem.RemoveDevice(keyboard); }
         }
 
         private void StockLateUpdate(GameHost host, Ui ui, double now)
