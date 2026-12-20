@@ -3056,8 +3056,9 @@ the save-screen place the room lies in) — or, where no label binds, the place 
 copied into FFXU. The bundled Arena helper shows these names in its Regions tab and Region counter, and counts
 every region by the completion rule. The bundled Completionist mod (`api = 52`, lane B572) uses the same names and
 rule on the airship's "Left in <region>" card: each region with an unfinished capture area lists a line such as
-"Monster Arena: Inside Sin captures, 6/10 fiends at ten" (area 12, the Stolen Fayth Cavern, is listed under the
-Calm Lands row; an unread name reads "Area N"). It logs one `arena areas: ...` line with its area-to-region table.
+"Monster Arena: Inside Sin captures, 6/10 fiends at ten" (area 9, the Stolen Fayth Cavern, is listed under the
+Calm Lands row and area 4, Djose Road, under the Djose Highroad row; an unread name reads "Area N"). It logs one
+`arena areas: ...` line with its area-to-region table beside the game's own name of each area, so a run checks it.
 
 ```lua
 -- every Area Conquest area by name and completion

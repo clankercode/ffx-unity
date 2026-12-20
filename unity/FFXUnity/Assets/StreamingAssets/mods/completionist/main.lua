@@ -53,16 +53,17 @@ local CHOCOBO = { "Wobbly", "Dodger", "Hyper Dodger", "Catcher" }
 local ARENA = { "First capture", "Every fiend at ten", "Every Arena Creation beaten" }
 
 -- Lane B572: the arena's captures by region. Each Area Conquest area (2..14, the arena list's own grouping) belongs
--- to one region key of the API's (the NavMap row its fiends are caught from): 2 Besaid, 3 Kilika, 4 Mi'ihen,
--- 5 Mushroom Rock, 6 Djose, 7 Thunder Plains, 8 Macalania, 9 Bikanel, 10 Calm Lands, 11 Mt. Gagazet, 12 the Cavern
--- of the Stolen Fayth (reached from the Calm Lands row, as the API's own Cavern members are), 13 Inside Sin,
--- 14 Omega. The order is the game's (lane B537's live census: 11 Mt. Gagazet, 13 Inside Sin, 14 Omega; B506's tests:
--- 2 Besaid), and the mod logs the game's own name of each area once (`arena areas: ...`) so a run checks the table.
+-- to one region key of the API's (the NavMap row its fiends are caught from). The ids are the keeper grid's own, as
+-- the game names them (devsave 108's live census, `arena areas: ...`): 2 Besaid, 3 Mi'ihen Highroad, 4 Djose Road
+-- (caught on the Djose Highroad row), 5 Macalania, 6 Calm Lands, 7 Mushroom Rock Road, 8 Thunder Plains, 9 the
+-- Cavern of the Stolen Fayth (reached from the Calm Lands row, as the API's own Cavern members are), 10 Bikanel,
+-- 11 Mt. Gagazet, 12 Kilika (docs: `area_names[12]` is "Kilika"), 13 Inside Sin, 14 Omega. The mod logs the game's
+-- own name of each area once (`arena areas: ...`) so every run checks the table against the game.
 -- A card lists an area while some fiend of it is not at ten, by the same rule as Arena Helper's region counts
 -- (ffxu.area_completion, API 52). The Calm Lands keeps the creations and the overall rows (the members above).
 local AREA_REGION = {
-  [2] = "besaid", [3] = "kilika", [4] = "miihen", [5] = "mushroom", [6] = "djose", [7] = "thunder",
-  [8] = "macalania", [9] = "bikanel", [10] = "calm", [11] = "gagazet", [12] = "calm", [13] = "sin", [14] = "omega",
+  [2] = "besaid", [3] = "miihen", [4] = "djose", [5] = "macalania", [6] = "calm", [7] = "mushroom",
+  [8] = "thunder", [9] = "calm", [10] = "bikanel", [11] = "gagazet", [12] = "kilika", [13] = "sin", [14] = "omega",
 }
 local AREA_FIRST, AREA_LAST = 2, 14
 
