@@ -383,12 +383,12 @@ fn launcher_recovers_from_a_killed_first_extract() {
         let tmp = fs::read_dir(&cache).ok().and_then(|rd| {
             rd.flatten().find(|e| e.file_name().to_string_lossy().starts_with(".tmp-")).map(|e| e.path())
         });
-        if let Some(tmp) = tmp {
-            if fs::read_dir(tmp.join("Game_Data/many")).map(|rd| rd.count() > 20).unwrap_or(false) {
-                child.kill().unwrap(); // SIGKILL: no clean-up runs
-                killed_mid_way = true;
-                break;
-            }
+        if let Some(tmp) = tmp
+            && fs::read_dir(tmp.join("Game_Data/many")).map(|rd| rd.count() > 20).unwrap_or(false)
+        {
+            child.kill().unwrap(); // SIGKILL: no clean-up runs
+            killed_mid_way = true;
+            break;
         }
         if child.try_wait().unwrap().is_some() {
             break;

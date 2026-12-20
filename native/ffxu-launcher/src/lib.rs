@@ -633,7 +633,7 @@ pub fn prune(cache: &Path, current: &str, keep: usize) -> Vec<PathBuf> {
             Some((t, e.path()))
         })
         .collect();
-    others.sort_by(|a, b| b.0.cmp(&a.0));
+    others.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut removed = Vec::new();
     for (_, path) in others.into_iter().skip(keep.saturating_sub(1)) {
         if fs::remove_dir_all(&path).is_ok() {
