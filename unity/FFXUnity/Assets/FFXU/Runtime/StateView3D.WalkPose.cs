@@ -44,6 +44,11 @@ namespace FFXU.Runtime
         private readonly WalkOwnPose _walkOwn = new WalkOwnPose();
         /// <summary>Lane B514 (<c>--no-walk-own-moves</c>): the walker keeps the leader's retargeted motion (before/after pictures).</summary>
         private readonly bool _noWalkOwnMoves = GameSettings.Flag("no-walk-own-moves");
+        /// <summary>
+        /// Lane B570 (<c>--walk-leader-motion</c>): the walker keeps the leader's retargeted motion for its field moves too,
+        /// its own bones still taking its own rest (pictures of that path, which every scripted motion takes).
+        /// </summary>
+        private readonly bool _walkLeaderMotion = GameSettings.Flag("walk-leader-motion");
 
         /// <summary>Self-check: the own move the walker showed last frame ("c002 0x1045"), or "" for the leader's retargeted motion.</summary>
         internal string WalkOwnMoveForTest =>
@@ -63,7 +68,7 @@ namespace FFXU.Runtime
         /// <paramref name="motion"/> (its hidden parts follow: <see cref="WalkModel.WalkerHiddenParts"/>).
         /// </summary>
         private bool WalkerPlaysOwnMove(string visual, uint motion) =>
-            !_noWalkOwnMoves && !Looks.LiveLook.Classic && WalkModel.TryOwnMotion(visual, motion, out _, out _);
+            !_noWalkOwnMoves && !_walkLeaderMotion && !Looks.LiveLook.Classic && WalkModel.TryOwnMotion(visual, motion, out _, out _);
 
         /// <summary>
         /// Lane B568: gives <paramref name="pose"/> the clip tracks of <paramref name="clipModel"/> (the shown character's
@@ -159,7 +164,7 @@ namespace FFXU.Runtime
                 }
                 if (st.Pose != null)
                 {
-                    if (WalkModel.TryOwnMotion(n.Model, a.Motion, out string clipModel, out int motion)
+                    if (!_walkLeaderMotion && WalkModel.TryOwnMotion(n.Model, a.Motion, out string clipModel, out int motion)
                         && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
                     {
                         source = motion;

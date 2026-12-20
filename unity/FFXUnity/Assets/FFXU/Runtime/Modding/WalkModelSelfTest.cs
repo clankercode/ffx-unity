@@ -738,6 +738,12 @@ namespace FFXU.Modding
                                             + $"{ov.WalkOwnTrackCount} own-bone frames {ov.WalkOwnBoneFrames} own-move frames {ov.WalkOwnFrames}");
                                     yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}");
                                 }
+                                // lane B570: and one standing, near the stand's end (the walker at rest)
+                                if (!shot && phase == "stand" && end - Time.realtimeSinceStartupAsDouble < 0.4)
+                                {
+                                    shot = true;
+                                    yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}-stand");
+                                }
                             }
                             GameInput.SyntheticStick = Vector2.zero;
                         }
