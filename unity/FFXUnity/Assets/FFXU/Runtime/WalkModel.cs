@@ -377,15 +377,61 @@ namespace FFXU.Runtime
         /// battle idle, of the same pose set as the parts it shows then (<see cref="WalkerHiddenParts"/>: Auron's free arm
         /// with its battle hand). False for a model that is not a party member with a move set.
         /// </summary>
-        public static bool TryOwnRest(string? visual, out string model, out int motion)
+        public static bool TryOwnRest(string? visual, out string model, out int motion) =>
+            TryOwnRest(visual, PoseSet.Battle, out model, out motion);
+
+        /// <summary>
+        /// Lane B570: a character's two pose sets. Auron's standard model carries both arms and shows one by the set it is
+        /// posed in (<see cref="HiddenParts.PoseParts"/>): the free arm on battle poses, the arm tucked in his coat on field
+        /// poses. His HD model (<c>c103</c>) has only the tucked arm as mesh, so it is a field-only model.
+        /// </summary>
+        public enum PoseSet { Battle, Field }
+
+        /// <summary>
+        /// Lane B570: <see cref="TryOwnRest"/> for pose set <paramref name="set"/>: the battle idle, or for a field-only
+        /// model (<see cref="PoseSet.Field"/>) the member's field stand, so the parts that model carries (HD Auron's tucked
+        /// arm) rest in a pose of their own set under the leader's motion.
+        /// </summary>
+        public static bool TryOwnRest(string? visual, PoseSet set, out string model, out int motion)
         {
             model = "";
             motion = 0;
             int si = SetIndex(CharacterOf(visual));
             if (si < 0) return false;
             model = MoveSets[si].Model;
-            motion = ReserveIdle.BattleIdle(model);
+            motion = set == PoseSet.Field ? MoveSets[si].Stand : ReserveIdle.BattleIdle(model);
             return motion > 0;
+        }
+
+        /// <summary>
+        /// Lane B570: the pose set the walker is in: <paramref name="fixedSet"/> for a model whose mesh carries the parts of
+        /// one set only (<see cref="Looks.ModelDetail.SkeletonRetargetMap.FixedPoseSet"/>), else its own field move's
+        /// (<paramref name="ownMove"/>) or the leader's retargeted motion's (battle: the free arm that motion moves).
+        /// </summary>
+        public static PoseSet WalkerPoseSet(bool ownMove, PoseSet? fixedSet) =>
+            fixedSet ?? (ownMove ? PoseSet.Field : PoseSet.Battle);
+
+        /// <summary>
+        /// Lane B570 (B568's own-pose choice): what poses the walker <paramref name="visual"/> this frame. Its own field
+        /// move for leader motion <paramref name="leaderMotion"/> when <paramref name="ownMoves"/> and the clip is read
+        /// (returns that motion, <paramref name="clipModel"/> its model, <paramref name="clip"/> the clip); otherwise 0, the
+        /// leader's retargeted motion, with <paramref name="rest"/> the clip its own bones rest in (the set's rest,
+        /// <see cref="TryOwnRest(string?, PoseSet, out string, out int)"/>; null while it is read or when it has none).
+        /// </summary>
+        internal static int WalkerClips(string? visual, uint leaderMotion, bool ownMoves, PoseSet? fixedSet,
+            out string clipModel, out ReserveIdle.Clip? clip, out ReserveIdle.Clip? rest, out int restMotion)
+        {
+            rest = null;
+            restMotion = 0;
+            if (ownMoves && TryOwnMotion(visual, leaderMotion, out clipModel, out int motion)
+                && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
+                return motion;
+            clipModel = "";
+            clip = null;
+            if (TryOwnRest(visual, WalkerPoseSet(false, fixedSet), out string restModel, out restMotion)
+                && ReserveIdle.TryClip(restModel, restMotion, out var r))
+                rest = r;
+            return 0;
         }
 
         /// <summary>

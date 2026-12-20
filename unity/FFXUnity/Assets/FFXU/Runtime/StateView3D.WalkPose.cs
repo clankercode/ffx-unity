@@ -18,6 +18,8 @@ namespace FFXU.Runtime
             public Animation.RetargetClipPose? Pose;
             /// <summary>The (clip model, instance) pair a pose could not be built for: not retried every frame.</summary>
             public string FailedModel = "";
+            /// <summary>Lane B570: the one pose set the shown model's mesh carries (a field-only HD Auron), or null.</summary>
+            public WalkModel.PoseSet? FixedSet;
             /// <summary>What was shown last frame: 0 the leader's retargeted motion, else the own motion number.</summary>
             public int Source = -1;
             public string SourceModel = "";
@@ -44,6 +46,11 @@ namespace FFXU.Runtime
         private readonly WalkOwnPose _walkOwn = new WalkOwnPose();
         /// <summary>Lane B514 (<c>--no-walk-own-moves</c>): the walker keeps the leader's retargeted motion (before/after pictures).</summary>
         private readonly bool _noWalkOwnMoves = GameSettings.Flag("no-walk-own-moves");
+        /// <summary>
+        /// Lane B570 (<c>--walk-leader-motion</c>): the walker keeps the leader's retargeted motion for its field moves too,
+        /// its own bones still taking its own rest (pictures of that path, which every scripted motion takes).
+        /// </summary>
+        private readonly bool _walkLeaderMotion = GameSettings.Flag("walk-leader-motion");
 
         /// <summary>Self-check: the own move the walker showed last frame ("c002 0x1045"), or "" for the leader's retargeted motion.</summary>
         internal string WalkOwnMoveForTest =>
@@ -63,7 +70,7 @@ namespace FFXU.Runtime
         /// <paramref name="motion"/> (its hidden parts follow: <see cref="WalkModel.WalkerHiddenParts"/>).
         /// </summary>
         private bool WalkerPlaysOwnMove(string visual, uint motion) =>
-            !_noWalkOwnMoves && !Looks.LiveLook.Classic && WalkModel.TryOwnMotion(visual, motion, out _, out _);
+            !_noWalkOwnMoves && !_walkLeaderMotion && !Looks.LiveLook.Classic && WalkModel.TryOwnMotion(visual, motion, out _, out _);
 
         /// <summary>
         /// Lane B568: gives <paramref name="pose"/> the clip tracks of <paramref name="clipModel"/> (the shown character's
@@ -154,18 +161,21 @@ namespace FFXU.Runtime
                 {
                     st.Pose = Animation.RetargetClipPose.TryCreate(ownModel, n.Model, bones, _library, out _);
                     if (st.Pose != null) SetWalkerOwnTracks(st.Pose, ownModel, n.Model, bones);
+                    // lane B570: the pose set the shown model's mesh carries, from the same (cached) match. Review B570: only
+                    // for the member's own HD model (c00N -> c10N), as SetWalkerOwnTracks: an outfit (c002 -> c121) has no
+                    // bone match with the standard model, and building one would log and cache a meaningless map
+                    st.FixedSet = st.Pose != null && !string.Equals(ownModel, n.Model, System.StringComparison.OrdinalIgnoreCase)
+                        && WalkModel.PartyCharacter(ownModel) == WalkModel.PartyCharacter(n.Model)
+                        ? BuildModelRetarget(ownModel, n.Model)?.FixedPoseSet : null;
                     // the clip model's import may still be on its way: only a model the library gave up on is not retried
                     if (st.Pose == null && _library != null && _library.Failed("chr", ownModel)) st.FailedModel = ownModel;
                 }
                 if (st.Pose != null)
                 {
-                    if (WalkModel.TryOwnMotion(n.Model, a.Motion, out string clipModel, out int motion)
-                        && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
-                    {
-                        source = motion;
-                        sourceModel = clipModel;
-                    }
-                    else if (!ReserveIdle.TryClip(ownModel, restMotion, out rest)) rest = null;
+                    // lane B570: under the leader's motion the own bones rest in the set the shown mesh carries
+                    source = WalkModel.WalkerClips(n.Model, a.Motion, !_walkLeaderMotion, st.FixedSet,
+                        out string clipModel, out clip, out rest, out _);
+                    if (source > 0) sourceModel = clipModel;
                 }
             }
 

@@ -4,13 +4,18 @@
 using FFXU.Runtime;
 using FFXU.Modding;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
     public sealed class WalkModelTests
     {
         [TearDown]
-        public void TearDown() => WalkModel.ResetForTest();
+        public void TearDown()
+        {
+            WalkModel.ResetForTest();
+            ReserveIdle.ResetForTests();
+        }
 
         [Test]
         public void EveryMemberShowsTheirOwnModelOnTidus()
@@ -513,17 +518,106 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void TheWalkersOwnBonesRestOnItsOwnBattleIdle()
+        public void TheWalkersOwnBonesRestOnItsSetsRest()
         {
             // Lane B568: under the leader's retargeted motion the walker's bones no member shares (Kimahri's tail, fingers)
-            // take its own battle idle: the pose set of the parts it shows then
+            // rest in its own battle idle. Lane B570: a field-only model (HD Auron, whose mesh has only the arm tucked in
+            // his coat) rests in its member's field stand instead, so that arm stays in the coat.
             Assert.That(WalkModel.TryOwnRest("c004", out string model, out int motion), Is.True);
-            Assert.That(model, Is.EqualTo("c004"));
-            Assert.That(motion, Is.EqualTo(0x1006));
-            Assert.That(WalkModel.TryOwnRest("c103", out model, out motion), Is.True, "the HD model's motions are its member's");
-            Assert.That(model, Is.EqualTo("c003"));
-            Assert.That(motion, Is.EqualTo(0x1000));
+            Assert.That((model, motion), Is.EqualTo(("c004", 0x1006)), "the one-set default is the battle idle");
+            Assert.That(WalkModel.TryOwnRest("c004", WalkModel.PoseSet.Battle, out model, out motion), Is.True);
+            Assert.That((model, motion), Is.EqualTo(("c004", 0x1006)));
+            Assert.That(WalkModel.TryOwnRest("c004", WalkModel.PoseSet.Field, out model, out motion), Is.True);
+            Assert.That((model, motion), Is.EqualTo(("c004", 0x1028)), "the field set rests in the field stand");
+            Assert.That(WalkModel.TryOwnRest("c103", WalkModel.PoseSet.Battle, out model, out motion), Is.True);
+            Assert.That((model, motion), Is.EqualTo(("c003", 0x1000)), "the HD model's motions are its member's");
+            Assert.That(WalkModel.TryOwnRest("c103", WalkModel.PoseSet.Field, out model, out motion), Is.True);
+            Assert.That((model, motion), Is.EqualTo(("c003", 0x1064)), "HD Auron rests in Auron's field stand");
+            Assert.That(WalkModel.TryOwnRest("n001", WalkModel.PoseSet.Field, out _, out _), Is.False);
             Assert.That(WalkModel.TryOwnRest("n001", out _, out _), Is.False);
+        }
+
+        [Test]
+        public void TheWalkersPoseSetIsTheMeshsOneSetElseTheClipsSet()
+        {
+            // Lane B570: a model whose mesh carries one pose set only stays in it, whatever it plays; any other model is in
+            // its own field move's set or the leader's motion's (battle) set
+            Assert.That(WalkModel.WalkerPoseSet(true, null), Is.EqualTo(WalkModel.PoseSet.Field));
+            Assert.That(WalkModel.WalkerPoseSet(false, null), Is.EqualTo(WalkModel.PoseSet.Battle));
+            Assert.That(WalkModel.WalkerPoseSet(true, WalkModel.PoseSet.Field), Is.EqualTo(WalkModel.PoseSet.Field));
+            Assert.That(WalkModel.WalkerPoseSet(false, WalkModel.PoseSet.Field), Is.EqualTo(WalkModel.PoseSet.Field),
+                "HD Auron under the leader's motion keeps the tucked arm's set");
+            Assert.That(WalkModel.WalkerPoseSet(true, WalkModel.PoseSet.Battle), Is.EqualTo(WalkModel.PoseSet.Battle));
+            Assert.That(WalkModel.WalkerPoseSet(false, WalkModel.PoseSet.Battle), Is.EqualTo(WalkModel.PoseSet.Battle));
+        }
+
+        [Test]
+        public void WithoutItsOwnClipTheWalkersFingersTakeItsRest()
+        {
+            // B568 review follow-up, as behaviour: the walker's own walk is missing from the archive, so it plays the
+            // leader's retargeted motion and its own bones (a finger the canonical rig leaves unmapped) take its rest clip
+            var curl = Quaternion.AngleAxis(60f, Vector3.forward);
+            var reads = new System.Collections.Generic.List<(string, int)>();
+            ReserveIdle.ReadOverride = (m, motion) =>
+            {
+                reads.Add((m, motion));
+                return motion == 0x1006 || motion == 0x1064 ? FingerClipBytes(curl) : System.Array.Empty<byte>();
+            };
+            var node = new GameObject("b570-own-rest");
+            try
+            {
+                var pose = ReserveIdleTests.OwnTrackRig(node, out var driver, out _, out _, out var finger);
+                pose.SetOwnTracks(new[] { -1, -1, -1, -1, 4 }, null, null, clipPositions: true);
+
+                int source = WalkModel.WalkerClips("c004", Tidus(0x1094), ownMoves: true, fixedSet: null,
+                    out string clipModel, out var clip, out var rest, out int restMotion);
+                Assert.That(reads, Does.Contain(("c004", 0x1024)), "the own walk was asked for");
+                Assert.That(source, Is.EqualTo(0), "no own walk: the leader's motion");
+                Assert.That(clip, Is.Null);
+                Assert.That(clipModel, Is.Empty);
+                Assert.That(restMotion, Is.EqualTo(0x1006), "Kimahri rests in his battle idle");
+                Assert.That(rest, Is.Not.Null);
+                Assert.That(Quaternion.Angle(finger.localRotation, Quaternion.identity), Is.LessThan(1f), "bind pose before");
+                Assert.That(pose.PoseOwnBones(rest!, 0f, driver), Is.EqualTo(1));
+                Assert.That(Quaternion.Angle(finger.localRotation, curl), Is.LessThan(0.5f), "the finger takes the idle");
+
+                // a field-only model rests in its member's field stand, on its own moves or the leader's
+                WalkModel.WalkerClips("c103", Tidus(0x1094), ownMoves: false, WalkModel.PoseSet.Field,
+                    out _, out _, out rest, out restMotion);
+                Assert.That(restMotion, Is.EqualTo(0x1064));
+                Assert.That(rest, Is.Not.Null);
+                WalkModel.WalkerClips("c103", Tidus(0x1094), ownMoves: false, null, out _, out _, out _, out restMotion);
+                Assert.That(restMotion, Is.EqualTo(0x1000), "no fixed set: the leader's motion rests in the battle idle");
+            }
+            finally
+            {
+                Object.DestroyImmediate(node);
+            }
+        }
+
+        /// <summary>A 2-frame, 5-bone clip in the export's bytes that curls the finger (bone 4) by <paramref name="curl"/>.</summary>
+        private static byte[] FingerClipBytes(Quaternion curl)
+        {
+            const int frames = 2, bones = 5;
+            var vals = new float[frames * bones * ReserveIdle.Clip.Stride];
+            var pos = new[] { new Vector3(0f, -8f, 0f), new Vector3(1.5f, -3f, 0f), new Vector3(2f, 0f, 0f),
+                new Vector3(2f, 0f, 0f), new Vector3(0.5f, 0f, 0f) };
+            for (int f = 0; f < frames; f++)
+                for (int b = 0; b < bones; b++)
+                {
+                    // the export is glTF right-handed: Parse mirrors x (position -x, rotation (x, -y, -z, w))
+                    var q = b == 4 ? curl : Quaternion.identity;
+                    int o = (f * bones + b) * ReserveIdle.Clip.Stride;
+                    vals[o] = -pos[b].x; vals[o + 1] = pos[b].y; vals[o + 2] = pos[b].z;
+                    vals[o + 3] = q.x; vals[o + 4] = -q.y; vals[o + 5] = -q.z; vals[o + 6] = q.w;
+                    vals[o + 7] = vals[o + 8] = vals[o + 9] = 1f;
+                }
+            var bytes = new byte[12 + vals.Length * 4];
+            System.BitConverter.GetBytes(frames).CopyTo(bytes, 0);
+            System.BitConverter.GetBytes(bones).CopyTo(bytes, 4);
+            System.BitConverter.GetBytes(30f).CopyTo(bytes, 8);
+            System.Buffer.BlockCopy(vals, 0, bytes, 12, vals.Length * 4);
+            return bytes;
         }
 
         [Test]
