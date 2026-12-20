@@ -258,3 +258,15 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Release launcher crates
+
+The single-file release launcher (`native/ffxu-launcher/`, lane B574) links the
+Rust crates [ruzstd](https://github.com/KillingSpark/zstd-rs) 0.7.3 (zstd
+decoding; MIT, copyright (c) 2019 Moritz Borcherding),
+[sha2](https://github.com/RustCrypto/hashes) 0.10.8 and its RustCrypto
+dependencies (MIT OR Apache-2.0), libc (Linux) and windows-sys (Windows; MIT OR
+Apache-2.0, copyright (c) Microsoft Corporation). FFXU uses each under MIT. The
+crate list, every copyright line and the MIT text are in
+[native/ffxu-launcher/THIRD-PARTY-NOTICES.md](native/ffxu-launcher/THIRD-PARTY-NOTICES.md),
+which every release package carries as `licenses/launcher/THIRD-PARTY-NOTICES.md`.
