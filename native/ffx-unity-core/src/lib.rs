@@ -10,6 +10,7 @@ mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
+mod forced_paths; // lane B579 (sin-forced-paths): which event lines force the player's direction
 mod audio;
 mod autobattle; // lane B432 (smart-autobattle): battle-pad takeover & command inspection for Lua API 31
 mod battle;

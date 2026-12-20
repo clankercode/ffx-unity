@@ -88,4 +88,21 @@ int32_t ffxu_jecht_spheres(ffxu_game *g, uint16_t map, ffxu_jecht_sphere *out, u
  * scene's own exit writes). Returns 1 on success, 0 before the game runs. */
 int32_t ffxu_jecht_sphere_progress(ffxu_game *g, int32_t *taken, int32_t *total, uint32_t *mask, int32_t *tenth);
 
+/* Lane B579 (sin-forced-paths): one event line trigger of room `map` whose script forces the player's
+ * direction. An event line trigger is a worker of kind 2 with a line and no exits (the line itself is in the
+ * room's game data JSON, workers[w].line); the room's event script says which way the player may pass it. */
+typedef struct {
+    uint32_t worker;    /* the worker's index in the room's event script */
+    int32_t direction;  /* 1: to the higher floor only (a climb); 2: to the lower floor only (a drop) */
+    int32_t to_x, to_z; /* where the script's first carry takes the player: x and z in thousandths of a field unit,
+                         * from the line's middle (0, 0 when the script computes them): the way, when the floor lies
+                         * level across the line itself */
+} ffxu_forced_line;
+
+/* Lane B579 (sin-forced-paths): copies up to cap forced lines of room `map` into out, read from the room's
+ * event script in the classic archive (on a thread the first time a map is asked for). Returns the room's
+ * count (0 or more; a line the reader cannot decide is not listed), -1 before the game runs or without the
+ * archive, -2 while the room's script is still being read (ask again). */
+int32_t ffxu_forced_lines(ffxu_game *g, uint16_t map, ffxu_forced_line *out, uint32_t cap);
+
 #endif
