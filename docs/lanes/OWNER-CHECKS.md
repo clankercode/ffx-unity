@@ -3604,6 +3604,12 @@ his coat, also right after a room load. Then pick Kimahri: his tail hangs and cu
 on the HD Auron model the tucked hand still hangs by the hip (the HD model has only the in-coat arm; B570 is on it).
 Say if the arm still races, or a hand or tail looks wrong on anyone else.
 
+### 515. B570 hd-auron-arm: HD Auron's tucked hand on the walking model
+Build: the first build with B570. Remastered with HD field models on and the walk-model mod on: pick Auron as the
+walking model and walk while the leader runs, turns, stops and plays scripted moves (e.g. nagi05 at ×1 and ×4). His
+tucked hand should stay curled at the coat edge, never hang open by the hip. Known: menu figures (party picker,
+reserve portrait) may still show HD Auron's arm out of the coat (follow-up). Say if the hand hangs anywhere.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -82,6 +82,21 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B570 hd-auron-arm: LANDED 4508b62c8 (lane a94683045)
+B568 follow-up (1): under the leader's motion HD Auron (c103) rested in the battle idle, so his hand hung open below
+the coat. `ModelRetarget` now records which pose set the HD mesh skins (computed from the low model's per-set bones
+and the high skin, no character IDs; c003→c103 battle=False field=True, fixed=Field; other HD members none), and
+`WalkModel.TryOwnRest(set)` / `WalkerPoseSet` / `WalkerClips` rest a field-only HD model in its member's field stand
+(0x1064). Standard c003 unchanged (≤0.18% px). The brief's premise was wrong: the tucked hand was already mapped;
+the 35 unmatched skinned bones are face bones (pinned by a test). Lane by Opus; Opus high review: land with
+follow-ups, fix d97c084fc (an unreadable mod skin no longer caches a null bone match; FixedSet only for the member's
+own HD model, not outfits). Lane: filtered 237/0/27, full EditMode 6966: 6913/0/53. Review filtered 264/237/0/27.
+Batch 245 POSTLAND OK 311/284/0/27. Follow-ups (review: `.scratch/landed/hd-auron-arm/REVIEW.md`): (1) re-export the
+hd-sleeves census cache (x2 models, rig map format 3): 5 env-only census failures are stale-cache; (2) menu figures
+(party picker, reserve portrait, loading showcase, B511/B542 `MenuFigure.PoseOf`, `PartyPickerStage.ResolveIdleModel`)
+should use the same pose-set rule: HD c103 likely gets the c003 battle idle there; check with one party-picker
+picture first; (3) nit: the census test hard-codes c001-c008, extend when outfits get pose sets.
+
 ## B568 walk-model-auron: LANDED bae6e3176 (lane a92ced121)
 Owner reports (build 246, nagi05, Remastered ×4): Auron's arm raced through an animation on the walking model, it
 ended up in two places, both hands looked wrong, and Kimahri's tail stuck out straight. Causes (all members): the
