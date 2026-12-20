@@ -223,4 +223,38 @@ rm -rf -- "$check" "$stage"
 
 step "sizes"
 ( cd "$out" && ls -l -- "${sums[@]}" README.txt SHA256SUMS | awk '{printf "%-44s %8.1f MB\n", $NF, $5 / 1048576}' )
+
+# The GitHub release (brief B574, owner 2026-12-20): the lead publishes it by hand, so this only writes the notes
+# and prints the command. The tag must point at the public repo's commit for this source (after sync.sh):
+# FFXU_PUBLIC_SHA=<that commit> fills it in.
+step "GitHub release (not run)"
+cat > "$out/release-notes.md" <<EOF || fail "release notes"
+FFX Unity $ver: an early, unofficial test release.
+
+FFX Unity (FFXU) is a fan-made engine port: it runs FINAL FANTASY X from your own copy of
+FINAL FANTASY X/X-2 HD Remaster, inside a new Unity front end. It contains no game files: you need the
+Steam version of FINAL FANTASY X/X-2 HD Remaster installed. It is not made, endorsed or supported by Square Enix.
+
+- **Linux** (desktop or Steam Deck desktop mode): \`FFXUnity-$ver-linux-x64\`, then \`chmod +x\` and run it.
+- **Windows**: \`FFXUnity-$ver-windows-x64.exe\`. It is not code-signed, so SmartScreen warns
+  ("More info", then "Run anyway"). The Windows build is less tested than the Linux one.
+- The \`.zip\` files hold the same program as a plain folder.
+
+The first start unpacks the program into a cache folder (Windows \`%LOCALAPPDATA%\\FFXUnity\\\`,
+Linux \`~/.cache/ffxunity/\`); later starts go straight in.
+
+Saves, settings, mods and the log live in:
+- Windows: \`%USERPROFILE%\\AppData\\LocalLow\\ffx-unity\\FFX Unity\\\`
+- Linux: \`~/.config/unity3d/ffx-unity/FFX Unity/\`
+
+Check the downloads with \`SHA256SUMS\` (\`sha256sum -c SHA256SUMS\`). README.txt has the rest.
+EOF
+target=${FFXU_PUBLIC_SHA:-PUBLIC_COMMIT_OF_$(git rev-parse --short=12 HEAD)}
+printf 'Run by hand after sync.sh (the target is the public commit for HEAD %s):\n\n' "$(git rev-parse --short=12 HEAD)"
+printf 'gh release create v%s --repo clankercode/ffx-unity --prerelease --target %s \\\n' "$ver" "$target"
+printf '  --title %q --notes-file %q \\\n' "FFX Unity $ver" "$out/release-notes.md"
+printf '  %q %q %q %q %q\n' "$out/FFXUnity-$ver-linux-x64" "$out/FFXUnity-$ver-windows-x64.exe" \
+    "$out/FFXUnity-$ver-linux-x64.zip" "$out/FFXUnity-$ver-windows-x64.zip" "$out/SHA256SUMS"
+[[ -n ${FFXU_PUBLIC_SHA:-} ]] || printf '\n(set FFXU_PUBLIC_SHA=<public commit> to fill in --target)\n'
+
 printf '\npackage %s: done in %s\n' "$ver" "$out"
