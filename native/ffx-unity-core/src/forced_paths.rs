@@ -190,7 +190,10 @@ struct Call {
 /// does for a worker's shape. Returns its calls and its table of the entry each trigger kind asks for.
 fn calls(script: &Script, w: usize) -> (Vec<Call>, [Option<usize>; 8]) {
     let mut table = DEFAULT_ENTRIES;
-    let worker = &script.workers()[w];
+    // the worker a request names need not exist (an odd or modded script): nothing to read in it then
+    let Some(worker) = script.workers().get(w) else {
+        return (Vec::new(), table);
+    };
     let Ok(code) = script.decode(worker.range.clone()) else {
         return (Vec::new(), table);
     };
@@ -322,7 +325,7 @@ fn is_request(name: &str) -> bool {
 
 /// The line trigger `w` is, when it is one: its line, and what crossing it does.
 fn line(script: &Script, w: usize, players: &[usize]) -> Option<Line> {
-    if script.workers()[w].kind != LINE_TRIGGER {
+    if script.workers().get(w)?.kind != LINE_TRIGGER {
         return None;
     }
     let (calls, table) = calls(script, w);
@@ -519,14 +522,22 @@ pub(crate) fn room(map: u16) -> Option<RoomLines> {
             let spawned = std::thread::Builder::new()
                 .name("ffxu forced lines".into())
                 .spawn(move || {
-                    lock(rooms()).insert(map, Room::Read(read_room(map)));
+                    // a panic in the reader must not leave the room asked for good: the map would ask again four
+                    // times a second for as long as it shows
+                    let read = std::panic::catch_unwind(|| read_room(map)).unwrap_or_else(|_| nothing());
+                    lock(rooms()).insert(map, Room::Read(read));
                 });
             if spawned.is_err() {
-                lock(rooms()).insert(map, Room::Read(RoomLines { available: false, lines: Vec::new().into() }));
+                lock(rooms()).insert(map, Room::Read(nothing()));
             }
             None
         }
     }
+}
+
+/// What a room whose script could not be read has: nothing to draw, and not available (the map then stops asking).
+fn nothing() -> RoomLines {
+    RoomLines { available: false, lines: Vec::new().into() }
 }
 
 fn read_room(map: u16) -> RoomLines {
@@ -546,9 +557,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CROSSINGS, DEFAULT_ENTRIES, REACH, SET_LINE, SET_MOVE_TARGET, START_MOVE, Undecided, Verdict, arg, calls,
-        players, read, scan,
+        CROSSINGS, DEFAULT_ENTRIES, REACH, SET_LINE, SET_MOVE_TARGET, SET_PLAYER, START_MOVE, Undecided, Verdict, arg,
+        calls, players, read, scan,
     };
+    use ffx_script::{Instr, Script};
 
     /// Sin (map 203, `sins0200`): the two banks the owner walked, one by the chest. Walked live on 2026-12-20
     /// (developer save 109). Field y is down: the chest floor (y -41.6) is the top of the bank and y 0 its foot.
@@ -779,5 +791,169 @@ mod tests {
         assert!(far(way(&bsil, 18).expect("bsil0300 line 18 is decided")) > 1.0, "its carry's place is fixed");
         assert_eq!(way(&sins, 17), Some([0.0, 0.0]), "sins02 line 17's script computes its place");
         assert!(far(way(&sins, 19).expect("sins02 line 19 is decided")) > 1.0, "line 19's place is fixed");
+    }
+
+    /// The verdict and the reason of line trigger `w` of `script`.
+    fn verdict_of(script: &Script, w: usize) -> (Verdict, Undecided) {
+        let line = scan(script).into_iter().find(|l| l.worker == w).expect("the line trigger");
+        (line.verdict, line.why)
+    }
+
+    /// The lines of `script` the map draws.
+    fn drawn(script: &Script) -> Vec<(usize, Verdict)> {
+        read(script).iter().map(|l| (l.worker, l.verdict)).collect()
+    }
+
+    type Code = Vec<(&'static str, Option<u16>)>;
+
+    /// A worker of a test script: its kind, the indices in its code of its entry points and labels, its float
+    /// constants and its code (names of `ffx_script`'s opcode table, each with its operand).
+    type WorkerSpec = (u16, Vec<usize>, Vec<usize>, Vec<f32>, Code);
+
+    /// A script block for the tests, laid out as `ffx_script`'s header says. No game needed.
+    fn script_of(workers: &[WorkerSpec]) -> Script {
+        use ffx_script::opcode::by_name;
+        fn put(b: &mut [u8], at: usize, bytes: &[u8]) {
+            b[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        // every worker's code first: its entry points and labels as code offsets
+        let code: Vec<(Vec<u8>, Vec<u32>, Vec<u32>)> = workers
+            .iter()
+            .map(|(_, entries, labels, _, code)| {
+                let mut bytes = Vec::new();
+                let mut starts = Vec::new();
+                for (name, operand) in code {
+                    starts.push(bytes.len() as u32);
+                    Instr { offset: 0, opcode: by_name(name).expect("an opcode"), operand: *operand }.encode(&mut bytes);
+                }
+                let at = |i: usize| starts[i];
+                (bytes, entries.iter().map(|&i| at(i)).collect(), labels.iter().map(|&i| at(i)).collect())
+            })
+            .collect();
+        let n = workers.len();
+        let headers_at = 0x38 + 4 * n;
+        let mut tables_at = vec![0; n];
+        let mut at = headers_at + 0x34 * n;
+        for (w, (_, entries, labels, floats, _)) in workers.iter().enumerate() {
+            tables_at[w] = at;
+            at += 4 * (entries.len() + labels.len() + floats.len());
+        }
+        let code_at = at;
+        let code_len: usize = code.iter().map(|c| c.0.len()).sum();
+        let block_len = code_at + code_len;
+        let mut b = vec![0u8; block_len];
+        put(&mut b, 0x00, &(code_len as u32).to_le_bytes());
+        put(&mut b, 0x10, &(block_len as u32).to_le_bytes());
+        put(&mut b, 0x30, &(code_at as u32).to_le_bytes());
+        put(&mut b, 0x34, &(n as u16).to_le_bytes());
+        let (mut header, mut start) = (headers_at, 0usize);
+        for (w, (_, entries, labels, floats, _)) in workers.iter().enumerate() {
+            let floats_at = tables_at[w];
+            let entries_at = floats_at + 4 * floats.len();
+            let labels_at = entries_at + 4 * entries.len();
+            put(&mut b, 0x38 + 4 * w, &(header as u32).to_le_bytes());
+            put(&mut b, header, &workers[w].0.to_le_bytes());
+            put(&mut b, header + 0x06, &(floats.len() as u16).to_le_bytes());
+            put(&mut b, header + 0x08, &(entries.len() as u16).to_le_bytes());
+            put(&mut b, header + 0x0a, &(labels.len() as u16).to_le_bytes());
+            put(&mut b, header + 0x1c, &(floats_at as u32).to_le_bytes());
+            put(&mut b, header + 0x20, &(entries_at as u32).to_le_bytes());
+            put(&mut b, header + 0x24, &(labels_at as u32).to_le_bytes());
+            for (i, f) in floats.iter().enumerate() {
+                put(&mut b, floats_at + 4 * i, &f.to_bits().to_le_bytes());
+            }
+            let base = start as u32;
+            for (i, e) in code[w].1.iter().enumerate() {
+                put(&mut b, entries_at + 4 * i, &(e + base).to_le_bytes());
+            }
+            for (i, l) in code[w].2.iter().enumerate() {
+                put(&mut b, labels_at + 4 * i, &(l + base).to_le_bytes());
+            }
+            put(&mut b, code_at + start, &code[w].0);
+            start += code[w].0.len();
+            header += 0x34;
+        }
+        Script::parse(b).expect("a well-formed script")
+    }
+
+    fn pushimm(v: i16) -> (&'static str, Option<u16>) {
+        ("pushimm", Some(v as u16))
+    }
+
+    fn native(n: u16) -> (&'static str, Option<u16>) {
+        ("func_facc", Some(n))
+    }
+
+    const END: (&str, Option<u16>) = ("end", None);
+
+    /// A request (`req0`) of worker `w`, entry `e`, at level 1, as a script writes it.
+    fn asks(w: u16, e: u16) -> Code {
+        vec![pushimm(1), pushimm(w as i16), pushimm(e as i16), ("req0", None), ("popfacc", None)]
+    }
+
+    /// The player's worker (an Actor): entry 0 takes the player (`SetPlayer`), entries 1-5 are empty, entry 6 walks
+    /// it to (10, -30, 10), entry 7 is empty. Field y is down: -30 is the floor above a line at y 0.
+    fn player() -> WorkerSpec {
+        let mut code: Code = vec![native(SET_PLAYER), END];
+        code.extend(std::iter::repeat_n(END, 5));
+        let at6 = code.len();
+        code.extend([pushimm(10), pushimm(-30), pushimm(10), native(SET_MOVE_TARGET), pushimm(0), pushimm(0), pushimm(1), native(START_MOVE), END]);
+        let at7 = code.len();
+        code.push(END);
+        (1, vec![0, 2, 3, 4, 5, 6, at6, at7], vec![], vec![], code)
+    }
+
+    /// A line trigger from (0, 0, 0) to (0, 0, 40): entry 0 sets the line, then runs `start`; entries 1-3 are empty;
+    /// entry 4 (the crossing) is `crossing`; entries 5-7 are empty.
+    fn line(start: Code, crossing: Code) -> WorkerSpec {
+        let mut code: Code = (0..6).map(|i| ("pushfc", Some(i))).collect();
+        code.push(native(SET_LINE));
+        code.extend(start);
+        let mut entries = vec![0];
+        for _ in 0..3 {
+            entries.push(code.len());
+            code.push(END);
+        }
+        entries.push(code.len());
+        code.extend(crossing);
+        for _ in 0..3 {
+            entries.push(code.len());
+            code.push(END);
+        }
+        (2, entries, vec![], vec![0.0, 0.0, 0.0, 0.0, 0.0, 40.0], code)
+    }
+
+    /// A crossing entry that asks the player's worker for entry 6: the shape every script here has.
+    fn crossing() -> Code {
+        asks(0, 6).into_iter().chain([END]).collect()
+    }
+
+    #[test]
+    fn a_crossing_that_carries_the_player_up_is_a_climb() {
+        let script = script_of(&[player(), line(vec![], crossing())]);
+        assert_eq!(verdict_of(&script, 1), (Verdict::Up, Undecided::Nothing));
+        assert_eq!(drawn(&script), [(1, Verdict::Up)]);
+    }
+
+    /// A request of a worker the script does not have is nothing to read, not a panic in the reader's thread.
+    #[test]
+    fn a_request_of_a_worker_that_is_not_there_is_nothing() {
+        let crossing: Code = asks(9, 6).into_iter().chain([END]).collect();
+        let script = script_of(&[player(), line(vec![], crossing)]);
+        assert_eq!(verdict_of(&script, 1), (Verdict::Undecided, Undecided::Story));
+    }
+
+    /// A room is read once: after the first ask the answer comes, and every later ask gets it at once.
+    #[test]
+    fn a_room_is_read_once() {
+        assert!(super::room(65000).is_none(), "the first ask starts the read");
+        let answered = (0..400).find_map(|i| {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            super::room(65000)
+        });
+        assert!(answered.is_some(), "the read ends");
+        assert!(super::room(65000).is_some(), "and stays answered");
     }
 }
