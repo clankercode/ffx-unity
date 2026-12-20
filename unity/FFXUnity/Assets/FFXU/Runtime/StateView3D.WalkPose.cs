@@ -161,8 +161,11 @@ namespace FFXU.Runtime
                 {
                     st.Pose = Animation.RetargetClipPose.TryCreate(ownModel, n.Model, bones, _library, out _);
                     if (st.Pose != null) SetWalkerOwnTracks(st.Pose, ownModel, n.Model, bones);
-                    // lane B570: the pose set the shown model's mesh carries, from the same (cached) match
+                    // lane B570: the pose set the shown model's mesh carries, from the same (cached) match. Review B570: only
+                    // for the member's own HD model (c00N -> c10N), as SetWalkerOwnTracks: an outfit (c002 -> c121) has no
+                    // bone match with the standard model, and building one would log and cache a meaningless map
                     st.FixedSet = st.Pose != null && !string.Equals(ownModel, n.Model, System.StringComparison.OrdinalIgnoreCase)
+                        && WalkModel.PartyCharacter(ownModel) == WalkModel.PartyCharacter(n.Model)
                         ? BuildModelRetarget(ownModel, n.Model)?.FixedPoseSet : null;
                     // the clip model's import may still be on its way: only a model the library gave up on is not retried
                     if (st.Pose == null && _library != null && _library.Failed("chr", ownModel)) st.FailedModel = ownModel;

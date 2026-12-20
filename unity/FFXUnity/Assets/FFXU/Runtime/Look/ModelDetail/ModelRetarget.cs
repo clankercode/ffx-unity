@@ -140,7 +140,13 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     // with pose sets only: Auron)
                     ulong battleParts = poseParts & ~HiddenParts.BattleDefault(lowModel);
                     ulong fieldParts = poseParts & HiddenParts.BattleDefault(lowModel);
-                    SetPoseSetsSkinned(map, ReadSkinBonesByModel(lowGlbPath), battleParts, fieldParts);
+                    // review B570: a skin this reader cannot take (a mod's glb) leaves the sets unknown (null: the walker
+                    // follows the clip it plays), never the whole bone match null
+                    try { SetPoseSetsSkinned(map, ReadSkinBonesByModel(lowGlbPath), battleParts, fieldParts); }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning($"ffx model-detail: retarget {lowModel}->{highModel}: pose sets unread: {e.Message}");
+                    }
                 }
                 Debug.Log(
                     $"ffx model-detail: retarget {lowModel}->{highModel}: exact={map.ExactMatches}, chain={map.ChainMatches}, " +
