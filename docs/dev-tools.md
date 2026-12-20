@@ -2400,7 +2400,8 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   travel (world), tip swing (from the strand's root: what the eye reads as the hair moving), head step, offset-chain
   change, head tilt and offset from rest (mean, p95, max), with a picture mid-walk. `--walk-hair-max=U` fails a frame
   whose swing is over U units (0 only measures). `--walk-probe=MODEL` measures, for `story`, a non-player actor drawn as
-  MODEL (developer save 73: real story Yuna, `c102`). `--walk-cam=behind|side|front` puts a close camera on the walker and
+  MODEL (developer save 73: real story Yuna, `c102`). `--walk-cam=behind|side|front` puts a close camera on the walker (lane B570: a second picture near the stand's end,
+  `hair-CHOICE-xSPEED-stand.png`; `--walk-leader-motion` keeps the leader's retargeted motion for field moves too) and
   `--walk-clip=DIR` records a 60 fps clip with `trace.csv` (one row per frame) and `hair-CHOICE-xSPEED.rec` (the
   probed strands' solver inputs and outputs per step, for offline replays). `--walk-stick=F` as for `wall`.
   Review (B534): each C# cloth surface of the walker's hang from vertical is logged per window (`walk start`: the
