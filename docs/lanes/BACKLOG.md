@@ -82,6 +82,31 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B582 cutscene-speed-hang: LANDED cb4393416 (lane 37cf51fce)
+Owner report: cutscenes at ×2/×3 hung on a silent wait after each voiced line. The voice-end hold (B294/B307) is
+gone from `msg_skip.rs`: a voiced line at ×N is now up 1/N of its ×1 time and ends with its voice; the per-page
+Confirm lock for long unvoiced boxes stays; B380's exclusions now only decide what `ffxu_message_voice_x1_ms`
+reports (cap renamed `VOICE_X1_CAP_MS`). Lane by Opus; glm54 high review: land with follow-ups, 2 fixes (page tests
++ rename 41b920633, self-test clip wait 119b6aca9). native 1149/0/4, clippy clean, EditMode 382/382. Batch 251
+POSTLAND OK. Owner check 520; checks 273 and 283 (1) corrected. Follow-ups: (a) room load about 4.5 s at every
+speed; (b) `IWK_us.webm` refuses catch-up and draws at 5-25 fps on x-left; (c) the 40 s watchdog line from
+upstream's `check_hang` while a report pauses the player; (d) whether any voiced box has `{01}` pages (the game's
+script closes those); (e) `TrackVoiceLinger` would FAIL a scene whose script keeps a voiced box up on purpose (dev
+self-test only); (f) `--skip-wav` allocates its capture buffer on the main thread (dev self-test only).
+
+## B577 cloth-round: LANDED 431f7bce2 (lane 9e73d868b)
+Report-audit cloth round: wedding train edge in maca01 (floor cut, hem rests on the floor under it), Bevelle feathers
+clear of the arms, ragdoll scarf speed cap (40/s against its origin joint, only while ragdolled) and sleep, Rikku's
+braids released below the skull (`SkullLowDepth` 0.25), c121 hem lever (0.971 → 0.536, ceiling 0.55). Lane by
+Opus; Opus high review: land with follow-ups, fix 9144bd30a (speed-cap test now fails without the cap). Real
+fail-first against ffxu-dev rules 346/336/10; HEAD 346/346. Batch 251 POSTLAND OK. Owner check 519. Follow-ups:
+(a) Lulu (c006) legs walk 0.959 against its 0.96 ceiling (was 0.888): find which of bend cap, arm clear or skull
+rule moved it and win the margin back; (b) c121 back panel between both shins; (c) maca01 frames 314-315: part of
+the train draws darker (under-floor depth pass or shading?); (d) `tools/unity.sh` `remote_env` should forward
+`FFXU_HD_CENSUS_DIR` (census tests skip silently on x-left); (e) cost: paired interleaved runs before quoting the
+main-thread drop, quote `pose/actors_total` for cloth; (f) walk self-test leader never moves; hiku02 hem; (g)
+process: run fail-first against the base branch's rules.
+
 ## B583 bsyt06-fayth-model: LANDED a68239613 (lane 07d591c99, report only)
 Owner report (bsyt06, tan wedges beside the fayth relief). Not ours: the wedges are tips of the game's own relief
 (room mesh 0) standing in front of the `bsyt06-fp3` rock layer (texture 14848_19, flags 0x9, LessEqual, no depth write),

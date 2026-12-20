@@ -108,7 +108,7 @@ Shader "FFXU/Rooms3D/Floor"
         {
             // lane B514: drawn only by RoomUnderFloor into its private texture (its tag is in none of the pipeline's
             // lists): the floor's eye depth, nearest kept. Characters and cloth behind it are not drawn (ClassicSurface).
-            // The whole floor counts, skirt included, inside the painting's bounds.
+            // The walk mesh and its inner collar count (lane B577), inside the painting's bounds.
             Name "UnderFloorDepth"
             Tags { "LightMode"="FFXU_UnderFloorDepth" }
             ZTest Always
@@ -129,8 +129,10 @@ Shader "FFXU/Rooms3D/Floor"
             float Frag(V i) : SV_Target
             {
                 InPainting(i);
-                // the fading outer ring is where the walk mesh's edge is not sure: only its inner part hides
-                clip(i.edgeAlpha - .5);
+                // lane B577: only the walk mesh and its inner collar (alpha 1 down to RoomGeometry.FloorInnerAlpha, 3.5
+                // units out) hide. The fade ring beyond slopes up to 0.35 and reaches 9 units out: a train swinging over the
+                // walk mesh's edge was cut by it there one frame and not the next (maca01, B514 follow-up 1).
+                clip(i.edgeAlpha - .849);
                 return -TransformWorldToView(i.world).z;
             }
             ENDHLSL

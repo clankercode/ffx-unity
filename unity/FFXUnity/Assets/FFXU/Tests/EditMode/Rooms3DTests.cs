@@ -356,6 +356,58 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void EveryRoomsWalkMeshIsTheFloorUnderARebuiltRoomsOwn()
+        {
+            // Lane B577 (owner, maca01: "we should do this for all walkable surfaces"): cloth rested only on a rebuilt 2D
+            // room's floor. Every room's walk mesh is now a base floor (open triangles only), and a rebuilt room's own
+            // floor wins over it while it draws.
+            WalkFloor.ResetForTest();
+            try
+            {
+                var walk = new FFXU.Runtime.RoomMap.WalkMesh
+                {
+                    // two triangles side by side at field y 0; the second is kind 1 (closed to everyone)
+                    Vertices = new float[] { 0, 0, 0, 100, 0, 0, 0, 0, 100, 100, 0, 100 },
+                    Triangles = new[] { 0, 1, 2, -1, -1, -1, 0, 1, 3, 2, -1, -1, -1, 1 },
+                };
+                var tris = WalkMeshFloor.OpenTriangles(walk);
+                Assert.That(tris.Length, Is.EqualTo(3), "the closed triangle is no floor");
+                var baseOwner = new object();
+                WalkFloor.SetBase(baseOwner, tris, tris.Length);
+                Assert.That(WalkFloor.Active, "the walk mesh is a floor with no rebuilt room");
+                Vector3 centre = (tris[0] + tris[1] + tris[2]) / 3f;
+                Assert.That(WalkFloor.TryPlaneUnder(centre + Vector3.up * .5f, out var plane), "a point over the walk mesh finds it");
+                Assert.That(plane.GetDistanceToPoint(centre), Is.EqualTo(0f).Within(.05f));
+                // a rebuilt room's floor, a unit higher: it wins while published
+                var room = new object();
+                var raised = new[] { tris[0] + Vector3.up, tris[1] + Vector3.up, tris[2] + Vector3.up };
+                int version = WalkFloor.Version;
+                WalkFloor.Set(room, raised, raised.Length);
+                Assert.That(WalkFloor.Version, Is.Not.EqualTo(version));
+                Assert.That(WalkFloor.TryPlaneUnder(centre + Vector3.up * 1.5f, out plane));
+                Assert.That(plane.GetDistanceToPoint(centre + Vector3.up), Is.EqualTo(0f).Within(.05f), "the rebuilt room's floor wins");
+                WalkFloor.Clear(room);
+                Assert.That(WalkFloor.TryPlaneUnder(centre + Vector3.up * .5f, out plane), "back to the walk mesh");
+                Assert.That(plane.GetDistanceToPoint(centre), Is.EqualTo(0f).Within(.05f));
+                WalkFloor.ClearBase(new object());
+                Assert.That(WalkFloor.Active, "another owner cannot withdraw the base floor");
+                WalkFloor.ClearBase(baseOwner);
+                Assert.That(WalkFloor.Active, Is.False);
+            }
+            finally { WalkFloor.ResetForTest(); }
+        }
+
+        [Test]
+        public void TheRebuiltRoomsClothFloorReachesTheCollarTheDepthPassCuts()
+        {
+            // Lane B577 (maca01 flicker): the under-floor depth hides cloth below the walk mesh and its inner collar
+            // (floor alpha >= FloorInnerAlpha); cloth rested only on the core (alpha 1), so a train over the collar was
+            // cut and nothing held it up. Both now use the same edge.
+            Assert.That(RebuiltRoom.FloorCut, Is.LessThan(RoomGeometry.FloorInnerAlpha));
+            Assert.That(RebuiltRoom.FloorCut, Is.GreaterThan(RoomGeometry.FloorInnerAlpha - 0.01f));
+        }
+
         private struct ColourStub : RoomUnderFloor.IColourSize
         {
             public Vector2Int Size;
