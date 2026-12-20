@@ -82,6 +82,13 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B583 bsyt06-fayth-model: LANDED a68239613 (lane 07d591c99, report only)
+Owner report (bsyt06, tan wedges beside the fayth relief). Not ours: the wedges are tips of the game's own relief
+(room mesh 0) standing in front of the `bsyt06-fp3` rock layer (texture 14848_19, flags 0x9, LessEqual, no depth write),
+the same in both looks; our fp3 draw state matches the game's flags, and B552's overlay pull already hides most of
+it. No code change; REPORT only (987baf03b). Lane by Opus; lead review: land. Batch 250 POSTLAND OK. Follow-up: a
+per-room hide only if the owner asks for it (pushing the overlay pull further would change every LessEqual overlay).
+
 ## B574 release-package: LANDED b0c5ef5cf (lane c19197c60)
 Owner request: one file per platform for the first public pre-release. A Rust self-extracting launcher
 (native/ffxu-launcher: checked trailer, SHA-256 before the done marker, `.tmp-*` then rename, one cache lock, prune
