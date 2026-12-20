@@ -640,7 +640,8 @@ namespace FFXU.Runtime.Effects.Remaster
                             float3 d0 = s0 - view * (math.dot(s0, view) * invViewSqr);
                             float3 d1 = s1 - view * (math.dot(s1, view) * invViewSqr);
                             float l0 = math.length(d0), l1 = math.length(d1);
-                            if (l0 > 1e-5f && l1 > 1e-5f)
+                            float least = PyreSmokeMath.TurnMinSegment(math.length(p));
+                            if (l0 > least && l1 > least)
                             {
                                 float3 u0 = d0 / l0, u1 = d1 / l1;
                                 float turn = Atan2(math.length(math.cross(u0, u1)), math.dot(u0, u1));
@@ -883,6 +884,14 @@ namespace FFXU.Runtime.Effects.Remaster
             float t = (depth - near) / (far - near);
             return t * t * (3f - 2f * t);
         }
+
+        /// <summary>
+        /// Lane B581: the shortest trail segment whose direction counts for the turn cap, at <paramref name="distFromOrigin"/>
+        /// from the world origin. A shorter one (a tail tip a few ten-thousandths of a second long) is float rounding more
+        /// than direction: its turn, and the width cap from it, came out differently in the jobs and managed builds (0.55 px
+        /// at a 124-fly burst's tail tip). About 1000 float steps at that distance; under a millimetre near the origin.
+        /// </summary>
+        internal static float TurnMinSegment(float distFromOrigin) => 1e-5f + 1e-4f * distFromOrigin;
 
         internal static float LightQuadYScale(float kind, float extent)
             => kind > 0.5f && kind < 1.5f && extent > LightQuadReach ? LightQuadReach / extent : 1f;
