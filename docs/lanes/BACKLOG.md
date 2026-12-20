@@ -82,6 +82,80 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B575 audit-small-fixes: LANDED 63979d727 (lane 676936170)
+Report audit (2026-12-20) items. (1) Hint rows: the shared `KeyRunLabel` rule now breaks a label as wide as its text
+inside the room its parent leaves it, and keeps the broken lines while the room stays (Arena footer was squeezed to
+two letters a line). (2) "|||" is the game's Roman III (US text bytes), no change. (3) Smarter Autobattle: new `flee`
+action (the game's Flee, else a Smoke Bomb; no cheat) and default-profile rules `urn_flee` / `urn_hold` for Magic Urn
+battles with `magic-urn-helper` off; `ffxu.mods.enabled(id)` is mod API 55 (B580 brings 54). (4) Airship music not
+solved, no cause found. Lane by glm54; glm54 medium review: land with follow-ups, 6 fixes (weak parent watch
+d18112d71, never-breaking labels kept c729a238b, padded column frame 953ec5d35, census rewritten to really measure
+squeezing 62dbc1422, mod ids over 64 chars answered at parse d4cef8fca, API number in the report 55c220a60).
+EditMode 623/621/1 fail/1 skip (the 100 ms mod-load budget under load; class rerun clean). Batch 252. Owner check 521.
+Follow-ups (review: `.scratch/landed/audit-small-fixes/REVIEW.md` or the ticket log): (a) item 4 airship music: a
+bus dump in a plain run on the bridge (map 194) and the deck; (b) when B580 lands, keep both API 54 and 55;
+(c) an EditMode GC check on a VisualElement must dispose its panel; (d) no IL2CPP build was made of the new
+`ParentWatch` (weak references only, by the rule IL2CPP-safe).
+
+## B582 cutscene-speed-hang: LANDED cb4393416 (lane 37cf51fce)
+Owner report: cutscenes at ×2/×3 hung on a silent wait after each voiced line. The voice-end hold (B294/B307) is
+gone from `msg_skip.rs`: a voiced line at ×N is now up 1/N of its ×1 time and ends with its voice; the per-page
+Confirm lock for long unvoiced boxes stays; B380's exclusions now only decide what `ffxu_message_voice_x1_ms`
+reports (cap renamed `VOICE_X1_CAP_MS`). Lane by Opus; glm54 high review: land with follow-ups, 2 fixes (page tests
++ rename 41b920633, self-test clip wait 119b6aca9). native 1149/0/4, clippy clean, EditMode 382/382. Batch 251
+POSTLAND OK. Owner check 520; checks 273 and 283 (1) corrected. Follow-ups: (a) room load about 4.5 s at every
+speed; (b) `IWK_us.webm` refuses catch-up and draws at 5-25 fps on x-left; (c) the 40 s watchdog line from
+upstream's `check_hang` while a report pauses the player; (d) whether any voiced box has `{01}` pages (the game's
+script closes those); (e) `TrackVoiceLinger` would FAIL a scene whose script keeps a voiced box up on purpose (dev
+self-test only); (f) `--skip-wav` allocates its capture buffer on the main thread (dev self-test only).
+
+## B577 cloth-round: LANDED 431f7bce2 (lane 9e73d868b)
+Report-audit cloth round: wedding train edge in maca01 (floor cut, hem rests on the floor under it), Bevelle feathers
+clear of the arms, ragdoll scarf speed cap (40/s against its origin joint, only while ragdolled) and sleep, Rikku's
+braids released below the skull (`SkullLowDepth` 0.25), c121 hem lever (0.971 → 0.536, ceiling 0.55). Lane by
+Opus; Opus high review: land with follow-ups, fix 9144bd30a (speed-cap test now fails without the cap). Real
+fail-first against ffxu-dev rules 346/336/10; HEAD 346/346. Batch 251 POSTLAND OK. Owner check 519. Follow-ups:
+(a) Lulu (c006) legs walk 0.959 against its 0.96 ceiling (was 0.888): find which of bend cap, arm clear or skull
+rule moved it and win the margin back; (b) c121 back panel between both shins; (c) maca01 frames 314-315: part of
+the train draws darker (under-floor depth pass or shading?); (d) `tools/unity.sh` `remote_env` should forward
+`FFXU_HD_CENSUS_DIR` (census tests skip silently on x-left); (e) cost: paired interleaved runs before quoting the
+main-thread drop, quote `pose/actors_total` for cloth; (f) walk self-test leader never moves; hiku02 hem; (g)
+process: run fail-first against the base branch's rules.
+
+## B583 bsyt06-fayth-model: LANDED a68239613 (lane 07d591c99, report only)
+Owner report (bsyt06, tan wedges beside the fayth relief). Not ours: the wedges are tips of the game's own relief
+(room mesh 0) standing in front of the `bsyt06-fp3` rock layer (texture 14848_19, flags 0x9, LessEqual, no depth write),
+the same in both looks; our fp3 draw state matches the game's flags, and B552's overlay pull already hides most of
+it. No code change; REPORT only (987baf03b). Lane by Opus; lead review: land. Batch 250 POSTLAND OK. Follow-up: a
+per-room hide only if the owner asks for it (pushing the overlay pull further would change every LessEqual overlay).
+
+## B574 release-package: LANDED b0c5ef5cf (lane c19197c60)
+Owner request: one file per platform for the first public pre-release. A Rust self-extracting launcher
+(native/ffxu-launcher: checked trailer, SHA-256 before the done marker, `.tmp-*` then rename, one cache lock, prune
+keeps 2), tools/package.sh (players from HEAD, refuses a dirty tree or stale plug-in, census for game files and local
+paths, prints the `gh release create` line, never runs it), portable Linux plug-in (GLIBC check) and static-CRT
+Windows DLL. Lane by Opus high; Opus high review: land with follow-ups, 6 fixes (build paths remapped out of every
+binary: `--remap-path-prefix`, C# `-pathmap` for release builds; dirty-tree refusal; `--no-build` plug-in rev check;
+README.txt uploaded; notes gain uninstall/licences/trademark; clippy). Batch 248 POSTLAND OK. Follow-ups: (1)
+per-crate licence notice for the plug-in's Rust crates (cargo-about) by 0.2.0; (2) launcher: refuse Windows reserved
+names, require an absolute `FFXU_LAUNCHER_CACHE`, Windows job object so the player dies with the launcher, prune never
+removes a build another launcher runs; (3) census: hash files over 64 MB and look inside Unity bundles. Owner checks
+516-517.
+
+## B572 airship-map-fixes: LANDED 0c0f101f0 (lane be9fd1504)
+Owner reports: Completionist "Nothing left in this region" for Sin and stale against the new airship selector, keys
+leaking from the bug report box, the game's route marks under our looks, the course off screen. The list wraps with a
+beat; the game's route marks are held hidden by model under Glass/Minimal (`GameModelHolds`); the course clips at the
+screen edge with an arrow and name; one key gate in `FfxuKeys` that every screen reader and the shared `GameInput`
+helpers ask while a text field has focus; navmap() reports our selector (`AirshipMapSelection`, cleared on close); the
+Completionist maps the game's arena areas to regions and lists unread names. Lane by glm54; glm54 high review: land
+with follow-ups, fixes 5a4117767 (the gate in GameInput's shared helpers, FfxuKeys one-argument Pressed/Held, airship
+mouse, battle menu mouse-back) + 3a173ce05 (clip test at 4:3 and 21:9). Batch 247 POSTLAND OK 1738/1735/0/3. Follow-ups:
+(1) battle menu body pick under the bug report box (InputSystem.onEvent, older); (2) AirshipMapView keeps its own
+Esc/Enter/C list; (3) Completionist says "Nothing left in this region." while the arena list is unread (should say
+captures not counted yet); (4) at 4:3 with both course ends off screen only the first stretch draws; (5)
+PcMenuRouting.MouseBack reads the mouse raw. Owner check 518.
+
 ## B571 hd-menu-figure-poses: LANDED c61870c1c (lane 5d8114b5b)
 B570 follow-ups (1) and (2). Menu figures never show the field-only HD Auron (c103): the party picker and formation
 keep c003 (`ResolveMenuModel` battleHd:false), reserve portraits follow the battle rule (only c102/c107), and the

@@ -2171,6 +2171,9 @@ namespace FFXU.Runtime
                 bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
                     || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
+                // Lane B572: a model one of our screens stands in for (the NavMap's route marks under our board) is held
+                // out of the frame; the game's actor itself is untouched
+                if (GameModelHolds.Any && GameModelHolds.Hidden(a.Model)) shown = false;
                 // Lane B482: B302's hide of Rikku's claw on her FFX-2 swaps is gone; the swap's forearm is collapsed instead
                 // (CollapseHiddenParts), as the game hides c007's forearm while the claw replaces it.
                 bool portraitOnly = !shown && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
@@ -2696,6 +2699,9 @@ namespace FFXU.Runtime
             _clothLastGameTime = drawnTime;
             float alpha = view.Cut ? 1f : view.Alpha;
             var clothView = Effects.EffectsRuntime.Instance?.Cloth;
+            // Lane B577: the room's walk mesh as the floor draped cloth rests on, in every room (a rebuilt 2D room's own
+            // floor wins while it draws).
+            Rooms3D.WalkMeshFloor.Tick(cur.World.Level, cur.World.Map, IsBattleSnapshot(cur));
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
@@ -2706,6 +2712,8 @@ namespace FFXU.Runtime
                 // identity rig seam) keeps the world's step, as before the lane.
                 if (_reserveHolderNodes.Contains(kv.Key)
                     && _reserveHolderCache.TryGetValue(kv.Key, out var reserve) && reserve.Figure?.Chains != null) continue;
+                // Lane B577: a body whose override owns the root is a ragdoll (KO'd, thrown): its cloth hangs along it.
+                n.ClothChains.Ragdolled = n.Override is { OwnsRoot: true };
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
             }
         }
@@ -4016,6 +4024,7 @@ namespace FFXU.Runtime
         {
             if (Instance == this)
             {
+                Rooms3D.WalkMeshFloor.Clear();
                 HasGameViewProjection = false;
                 GameViewProjection = Matrix4x4.identity;
                 _gameVpCurrentUpdate = -1;

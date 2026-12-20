@@ -630,7 +630,7 @@ namespace FFXU.Runtime.UI
             // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
             bool msgSkipFast = MessageSkip.Active;
             if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }
-            // Review B294: no voice hold while the cutscene skip runs (native msg_skip::voice_hold_allowed).
+            // Review B294 + lane B344: the native message skip and pacer follow the cutscene skip.
             bool cutsceneSkip = Pause != null && Pause.Skipping;
             if (_cutsceneSkipActive != cutsceneSkip) { _cutsceneSkipActive = cutsceneSkip; game.SetCutsceneSkipActive(cutsceneSkip); }
             // Optional full-party AP share: push Off/On into the native core on startup and live changes.
