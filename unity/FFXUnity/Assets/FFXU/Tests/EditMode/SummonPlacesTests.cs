@@ -49,15 +49,52 @@ namespace FFXU.Tests
         [Test]
         public void OnlyAeonBodiesCountNotSummonProps()
         {
-            // the review's case: the Sisters' entrance props s026-s028 (0x301a-c) are kind 3 and drawn at the origin
-            Assert.That(SummonPlaces.IsAeonId(0x3002), Is.True);   // Ifrit
-            Assert.That(SummonPlaces.IsAeonId(0x3009), Is.True);   // Cindy
-            Assert.That(SummonPlaces.IsAeonId(0x300b), Is.True);   // Mindy
-            Assert.That(SummonPlaces.IsAeonId(0x301a), Is.False);  // a Sisters' prop
-            Assert.That(SummonPlaces.IsAeonId(0x301c), Is.False);
+            // the review's case: the Sisters' entrance pieces s026-s028 (0x301a-c) are kind 3 and drawn at the origin.
+            // The ten bodies are the models the game keeps under chr/sum for the aeons, s001-s004 and s006-s011 (s005
+            // and s012 are not there); s013-s031 are the other summon models, any summon's pieces among them
+            int[] bodies = { 0x3001, 0x3002, 0x3003, 0x3004, 0x3006, 0x3007, 0x3008, 0x3009, 0x300a, 0x300b };
+            int[] others = { 0x3000, 0x3005, 0x300c, 0x300d, 0x3012, 0x3018, 0x301a, 0x301b, 0x301c, 0x3026, 0x3031 };
+            foreach (int id in bodies) Assert.That(SummonPlaces.IsAeonId(id), Is.True, $"0x{id:x}");
+            foreach (int id in others) Assert.That(SummonPlaces.IsAeonId(id), Is.False, $"0x{id:x}");
             Assert.That(SummonPlaces.IsAeon(new FFXU.Api.Actor { Kind = 3, Id = 0x301b }), Is.False);
             Assert.That(SummonPlaces.IsAeon(new FFXU.Api.Actor { Kind = 3, Id = 0x300a }), Is.True);
             Assert.That(SummonPlaces.IsAeon(new FFXU.Api.Actor { Kind = 1, Id = 0x300a }), Is.False);
+        }
+
+        // a kind-3 actor as the snapshot lists it: the Drawn rule wants the flag, no hide byte, alpha and a matrix
+        // that is not all zero
+        private static FFXU.Api.Actor Summon(int id, Vector3 at, bool drawn = true) => new()
+        {
+            Kind = 3, Id = (ushort)id, Model = "s0" + (id & 0xfff).ToString("00"), Position = at, Drawn = drawn, Alpha = 1f,
+            Hidden = drawn ? (byte)0 : (byte)1,
+            World = new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },
+        };
+
+        private static FFXU.Api.Snapshot Field(params FFXU.Api.Actor[] actors)
+        {
+            var s = new FFXU.Api.Snapshot();
+            s.Actors.AddRange(actors);
+            return s;
+        }
+
+        [Test]
+        public void APropAtTheOriginIsNotAwayABodyIs()
+        {
+            var origin = new Vector3(0f, 0f, 0f);
+            // the Sisters' entrance: pieces drawn at the stage's origin and no body yet. The first check counted
+            // them and failed a good build
+            var props = Field(Summon(0x301a, origin), Summon(0x301b, origin), Summon(0x300d, origin));
+            string text = SummonPlaces.AeonPlaces(props, Party, out bool near, out bool away);
+            Assert.That(away, Is.False, text);
+            Assert.That(near, Is.False, "no aeon body drawn is not a pass");
+            // one body at the origin: the bug (report mtgz08), seen at once
+            var bug = Field(Summon(0x3009, new Vector3(1206f, -30f, -1142f)), Summon(0x301b, origin), Summon(0x300a, origin));
+            SummonPlaces.AeonPlaces(bug, Party, out near, out away);
+            Assert.That(away, Is.True);
+            Assert.That(near, Is.False);
+            // a body listed but not drawn does not count
+            SummonPlaces.AeonPlaces(Field(Summon(0x3009, origin, drawn: false)), Party, out near, out away);
+            Assert.That(away, Is.False);
         }
 
         [Test]

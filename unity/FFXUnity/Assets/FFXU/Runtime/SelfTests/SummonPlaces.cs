@@ -27,14 +27,15 @@ namespace FFXU.Runtime
         /// <summary>How near her own spot Yuna must be once the party's window is back.</summary>
         public const float Home = 40f;
 
-        /// <summary>The aeons' own character ids (s001-s018); the summons' props (the Sisters' entrance pieces, 0x301a-c)
-        /// are kind-3 actors too but stand at the origin by design.</summary>
-        public const int FirstAeonId = 0x3001, LastAeonId = 0x3012;
+        /// <summary>
+        /// The aeons' own bodies: the ten models the game keeps under <c>chr/sum</c> for them, s001-s004 and s006-s011
+        /// (Ifrit is s002, the Sisters s009-s011). s005 and s012 are not there, and s013-s031 are the other summon
+        /// models (the Sisters' entrance pieces s026-s028 among them): kind-3 actors too, standing where the summon
+        /// puts them (often the origin), not on an aeon's place.
+        /// </summary>
+        public static bool IsAeonId(int id) => id is >= 0x3001 and <= 0x3004 or >= 0x3006 and <= 0x300b;
 
-        /// <summary>True for an aeon's own body, not a summon's prop.</summary>
-        public static bool IsAeonId(int id) => id >= FirstAeonId && id <= LastAeonId;
-
-        /// <summary>True for a drawn-or-not aeon body actor.</summary>
+        /// <summary>True for an aeon's own body actor, drawn or not.</summary>
         public static bool IsAeon(Actor a) => a.Kind == 3 && IsAeonId(a.Id);
 
         public static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
