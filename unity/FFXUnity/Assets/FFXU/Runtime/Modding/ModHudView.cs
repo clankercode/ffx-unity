@@ -3237,7 +3237,8 @@ namespace FFXU.Modding
         private float AaHalfPoint => 0.5f / DevicePixelsPerPoint;
 
         // Offset scratch rings (convex polygons only; the miter offset is exact there). _aaIn/_aaOut hold the
-        // rings for the fill and the facet edge; _aaA.._aaD hold the four stroke rings. Fixed sizes: no growth.
+        // rings for the fill and the facet edge; _aaA.._aaD hold the four stroke rings, A innermost and D
+        // outermost. Fixed sizes: no growth.
         private readonly Vector2[] _aaIn = new Vector2[24];
         private readonly Vector2[] _aaOut = new Vector2[24];
         private readonly Vector2[] _aaA = new Vector2[24];
@@ -3325,7 +3326,9 @@ namespace FFXU.Modding
 
         /// <summary>Emit one fan/strip quad between ring <paramref name="inner"/> (full colour) and ring
         /// <paramref name="outer"/> (transparent) as a triangle strip. Both rings have <paramref name="n"/>
-        /// vertices in the same order.</summary>
+        /// vertices in the same order. The canvas draws one winding only, the fill's: the strip is seen only
+        /// while <paramref name="inner"/> lies inside <paramref name="outer"/>; the other way round every
+        /// triangle faces away and nothing is drawn (EveryTriangleFacesTheWayTheFillDoes).</summary>
         private void AddAaRingStrip(Vector2[] inner, Vector2[] outer, int n, Color32 innerCol)
         {
             if (n < 3 || innerCol.a == 0) return;
@@ -3386,8 +3389,11 @@ namespace FFXU.Modding
             }
             float half = AaHalfPoint;
             float halfW = 0.5f * width;
-            if (!OffsetConvexPoly(pts, n, halfW + half, _aaA) || !OffsetConvexPoly(pts, n, halfW, _aaB)
-                || !OffsetConvexPoly(pts, n, -halfW, _aaC) || !OffsetConvexPoly(pts, n, -halfW - half, _aaD))
+            // Half a device pixel inside the stroke, the stroke's inner edge, its outer edge, half a device
+            // pixel outside it: innermost to outermost. A positive offset grows the polygon (OffsetConvexPoly),
+            // and each strip shows only while its first ring lies inside its second.
+            if (!OffsetConvexPoly(pts, n, -halfW - half, _aaA) || !OffsetConvexPoly(pts, n, -halfW, _aaB)
+                || !OffsetConvexPoly(pts, n, halfW, _aaC) || !OffsetConvexPoly(pts, n, halfW + half, _aaD))
             {
                 AddPolyOutline(pts, n, width, col);
                 return;
