@@ -250,6 +250,71 @@ public sealed class ReserveIdleTests
         Assert.That(clip, Is.Null);
     }
 
+    /// <summary>
+    /// Lane B568: a 5-bone walker under <paramref name="node"/>: hips, right upper arm, lower arm, hand (canonical, mapped)
+    /// and a finger (bone 4, element 4) the canonical rig leaves unmapped; the clip pose that drives it.
+    /// </summary>
+    internal static FFXU.Runtime.Animation.RetargetClipPose OwnTrackRig(GameObject node, out StateView3D.BoneDriver driver,
+        out FFXU.Runtime.Animation.RetargetRig rig, out Transform hand, out Transform finger)
+    {
+        var rootGo = new GameObject("model");
+        rootGo.transform.SetParent(node.transform, false);
+        rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+        Transform Bone(int e, Transform parent, Vector3 p)
+        {
+            var t = new GameObject("SkeletonNode_" + e).transform;
+            t.SetParent(parent, false);
+            t.localPosition = p;
+            return t;
+        }
+        var hips = Bone(0, rootGo.transform, new Vector3(0f, -8f, 0f));
+        var upper = Bone(1, hips, new Vector3(1.5f, -3f, 0f));
+        var lower = Bone(2, upper, new Vector3(2f, 0f, 0f));
+        hand = Bone(3, lower, new Vector3(2f, 0f, 0f));
+        finger = Bone(4, hand, new Vector3(0.5f, 0f, 0f));
+        var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+        skin.bones = new[] { hips, upper, lower, hand, finger };
+        var inst = new ClassicLibrary.Instance(rootGo);
+        inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+        driver = new StateView3D.BoneDriver(inst);
+
+        var gameBones = new[]
+        {
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips, 0, new Vector3(0f, -8f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Spine, 0, new Vector3(0f, -9f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Chest, 0, new Vector3(0f, -10f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Neck, 0, new Vector3(0f, -12f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Head, 0, new Vector3(0f, -13f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperArm, 0, new Vector3(1.5f, -11f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerArm, 0, new Vector3(3.5f, -11f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftHand, 0, new Vector3(5.5f, -11f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperArm, 1, new Vector3(-1.5f, -11f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, 2, new Vector3(-3.5f, -11f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightHand, 3, new Vector3(-5.5f, -11f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperLeg, 0, new Vector3(1f, -7f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerLeg, 0, new Vector3(1f, -3.5f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftFoot, 0, new Vector3(1f, 0f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperLeg, 0, new Vector3(-1f, -7f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerLeg, 0, new Vector3(-1f, -3.5f, 0f), Quaternion.identity),
+            new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightFoot, 0, new Vector3(-1f, 0f, 0f), Quaternion.identity),
+        };
+        var gameMap = FFXU.Runtime.Animation.RigMap.Create(
+            "c003", FFXU.Runtime.Animation.RigKind.Person, "test", 5, 14f, 0f, 8f,
+            gameBones, Array.Empty<FFXU.Runtime.Animation.RigMap.Chain>(), Array.Empty<FFXU.Runtime.Animation.RigMap.Socket>(), out string err);
+        Assert.That(gameMap, Is.Not.Null, err);
+        // the finger (bone 4) has no canonical name: the rig leaves it unmapped
+        var shownNames = new string?[]
+        {
+            FFXU.Runtime.Animation.CanonicalRig.Hips, FFXU.Runtime.Animation.CanonicalRig.RightUpperArm,
+            FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, FFXU.Runtime.Animation.CanonicalRig.RightHand, null,
+        };
+        rig = FFXU.Runtime.Animation.RetargetRig.Build(gameMap!, shownNames, driver.Descs, rootGo.transform.localRotation,
+            1f, Vector3.zero, FFXU.Runtime.Animation.HipsScaling.LegLength);
+        Assert.That(rig.Bones[4].Slot, Is.LessThan(0), "the finger is not a canonical bone");
+        var topo = FFXU.Runtime.Animation.GameSkeletonTopology.FromParents(new[] { -1, 0, 1, 2, 3 }, new[] { 0f, 2f, 2f, 2f, 0.5f });
+        return new FFXU.Runtime.Animation.RetargetClipPose(rig, topo);
+    }
+
     [Test]
     public void TheOwnClipPosesTheBonesTheCanonicalRigLeavesUnmapped()
     {
@@ -260,62 +325,7 @@ public sealed class ReserveIdleTests
         var node = new GameObject("b568-own-tracks");
         try
         {
-            var rootGo = new GameObject("model");
-            rootGo.transform.SetParent(node.transform, false);
-            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
-            Transform Bone(int e, Transform parent, Vector3 p)
-            {
-                var t = new GameObject("SkeletonNode_" + e).transform;
-                t.SetParent(parent, false);
-                t.localPosition = p;
-                return t;
-            }
-            var hips = Bone(0, rootGo.transform, new Vector3(0f, -8f, 0f));
-            var upper = Bone(1, hips, new Vector3(1.5f, -3f, 0f));
-            var lower = Bone(2, upper, new Vector3(2f, 0f, 0f));
-            var hand = Bone(3, lower, new Vector3(2f, 0f, 0f));
-            var finger = Bone(4, hand, new Vector3(0.5f, 0f, 0f));
-            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
-            skin.bones = new[] { hips, upper, lower, hand, finger };
-            var inst = new ClassicLibrary.Instance(rootGo);
-            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
-            var driver = new StateView3D.BoneDriver(inst);
-
-            var gameBones = new[]
-            {
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips, 0, new Vector3(0f, -8f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Spine, 0, new Vector3(0f, -9f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Chest, 0, new Vector3(0f, -10f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Neck, 0, new Vector3(0f, -12f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Head, 0, new Vector3(0f, -13f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperArm, 0, new Vector3(1.5f, -11f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerArm, 0, new Vector3(3.5f, -11f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftHand, 0, new Vector3(5.5f, -11f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperArm, 1, new Vector3(-1.5f, -11f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, 2, new Vector3(-3.5f, -11f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightHand, 3, new Vector3(-5.5f, -11f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperLeg, 0, new Vector3(1f, -7f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerLeg, 0, new Vector3(1f, -3.5f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftFoot, 0, new Vector3(1f, 0f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperLeg, 0, new Vector3(-1f, -7f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerLeg, 0, new Vector3(-1f, -3.5f, 0f), Quaternion.identity),
-                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightFoot, 0, new Vector3(-1f, 0f, 0f), Quaternion.identity),
-            };
-            var gameMap = FFXU.Runtime.Animation.RigMap.Create(
-                "c003", FFXU.Runtime.Animation.RigKind.Person, "test", 5, 14f, 0f, 8f,
-                gameBones, Array.Empty<FFXU.Runtime.Animation.RigMap.Chain>(), Array.Empty<FFXU.Runtime.Animation.RigMap.Socket>(), out string err);
-            Assert.That(gameMap, Is.Not.Null, err);
-            // the finger (bone 4) has no canonical name: the rig leaves it unmapped
-            var shownNames = new string?[]
-            {
-                FFXU.Runtime.Animation.CanonicalRig.Hips, FFXU.Runtime.Animation.CanonicalRig.RightUpperArm,
-                FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, FFXU.Runtime.Animation.CanonicalRig.RightHand, null,
-            };
-            var rig = FFXU.Runtime.Animation.RetargetRig.Build(gameMap!, shownNames, driver.Descs, rootGo.transform.localRotation,
-                1f, Vector3.zero, FFXU.Runtime.Animation.HipsScaling.LegLength);
-            Assert.That(rig.Bones[4].Slot, Is.LessThan(0), "the finger is not a canonical bone");
-            var topo = FFXU.Runtime.Animation.GameSkeletonTopology.FromParents(new[] { -1, 0, 1, 2, 3 }, new[] { 0f, 2f, 2f, 2f, 0.5f });
-            var pose = new FFXU.Runtime.Animation.RetargetClipPose(rig, topo);
+            var pose = OwnTrackRig(node, out var driver, out var rig, out var hand, out var finger);
 
             // a clip that curls the finger 60 degrees about z
             var curl = Quaternion.AngleAxis(60f, Vector3.forward);
