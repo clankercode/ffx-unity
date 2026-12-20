@@ -2445,13 +2445,19 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
 - `rooms` (lane B573; `--walk-rooms=MAP,ENT;MAP,ENT;...`, `--walk-exit=MAP`, `--walk-choice=NAME`, default
   `rikku`, `--walk-seconds=S`, default 12): walks the save's own room; with `--walk-exit` it then walks out by that
   room's exit to MAP (click to move onto the exit's middle, as the player leaves a room); then it jumps to each listed
-  room. In each room it walks with the stick, turning every 1.5 s. Read from the renderer's report each frame, one
-  line per room: the entry (frames the game drew Tidus before control, and how many were the walker), the frames
-  drawn as the walker while walking, the frames a Tidus leader was drawn as the game's own under control, the flips
-  between the two (counted only under control and outside battle), the frames of a leader the game swapped (the
-  chocobo `f051`) and every mini-game state seen. It fails on a Tidus frame under control, a flip, a walked exit's
-  entry frame that was not the walker, or a room it could not reach or count. Pictures `room-MAP-CHOICE.png`.
+  room. In each room it walks with the stick, turning every 1.5 s. Counted from what the renderer draws each frame
+  (its walk slot, whenever the game shows Tidus on stage), one line per room: the entry before control (visible
+  frames the walker was drawn; those with no leader found, while the walker's model was still loading or handed
+  back by the gate; and the frames under a fade, logged only), the frames drawn as the walker while walking (and
+  those that waited for its model), the frames the game's own Tidus was drawn under control, the flips between the
+  two (counted only under control and outside battle; a battle's report is left out), the frames of a leader the
+  game swapped (the chocobo `f051`) and every mini-game state seen. It fails on a Tidus frame under control, a
+  flip, a walked exit's visible entry frame that was not the walker, or a room it could not reach or count.
+  `--walk-choice=story` is the comparison run: it counts nothing. Pictures `room-MAP-CHOICE.png`.
   Example (the owner's Sin walk): `--devsave=110 --selftest-walk-model=rooms --walk-exit=204 --walk-rooms="324,0"`.
+  That walk cannot be driven today (2026-12-20: 15 click walks and 15 stick pushes, no room change in 60 s, the
+  same without the walker; the exit's event-line trigger is one-way, B579), so the example ends `walk-exit 204:
+  room 327 did not change in 60 s` and fails; the warp `--walk-rooms="204,0"` is the evidence until it can.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
