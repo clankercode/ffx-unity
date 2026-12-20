@@ -170,6 +170,101 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>
+        /// Item 6: an arena whose fiends lie in areas 10 (Calm Lands), 12 (the Cavern, reached from the Calm Lands
+        /// row), 13 (Inside Sin) and 2 (Besaid). Area 13: 6 of 10 at ten (one unknown); area 2: all three at ten;
+        /// area 10: 1 of 2; area 12: 0 of 1. Names as the keeper screens and the room census give them.
+        /// </summary>
+        private void ArenaByRegion(bool named)
+        {
+            _state.ArenaKnown = true;
+            int row = 0;
+            void Add(int area, int captures) { _state.ArenaAreas[row] = area; _state.ArenaCaptures[row] = captures; row++; }
+            for (int i = 0; i < 10; i++) Add(13, i < 6 ? 10 : (i == 9 ? 0 : 4));
+            for (int i = 0; i < 3; i++) Add(2, 10);
+            Add(10, 10); Add(10, 7);
+            Add(12, 2);
+            if (named)
+            {
+                _state.ArenaAreaNames[2] = "Besaid";
+                _state.ArenaAreaNames[10] = "Calm Lands";
+                _state.ArenaAreaNames[12] = "Stolen Fayth Cavern";
+                _state.ArenaAreaNames[13] = "Inside Sin";
+            }
+        }
+
+        [Test]
+        public void CompletionistSinWithAnUnfinishedCaptureAreaListsIt()
+        {
+            ArenaByRegion(named: true);
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            svc.SetNav(0, 24, 16, 255); // Sin
+            EnterNavMap(host);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Sin"));
+            var lines = CardLines(mod.OpenWindows[0]);
+            Assert.That(lines, Does.Contain("· Monster Arena: Inside Sin captures, 6/10 fiends at ten"),
+                "Sin's capture area is unfinished: the card says so (the old card said nothing is left)");
+            Assert.That(lines, Does.Not.Contain("Nothing left in this region."), "never while an area is unfinished");
+
+            // the Calm Lands: its own area and the Cavern's, beside the overall arena rows it keeps
+            svc.SetNav(20, 24, 13, 223);
+            host.Fire(ModEvent.Update);
+            lines = CardLines(mod.OpenWindows[0]);
+            Assert.That(lines, Does.Contain("· Monster Arena: Calm Lands captures, 1/2 fiends at ten"));
+            Assert.That(lines, Does.Contain("· Monster Arena: Stolen Fayth Cavern captures, 0/1 fiends at ten"),
+                "the Cavern is reached from the Calm Lands row");
+            Assert.That(string.Join("\n", lines), Does.Contain("Monster Arena: Every fiend at ten"),
+                "the Calm Lands keeps the overall arena rows");
+
+            // Besaid: every fiend at ten, so no arena row; the region's own members decide the rest
+            svc.SetNav(2, 24, 2, 17);
+            host.Fire(ModEvent.Update);
+            Assert.That(string.Join("\n", CardLines(mod.OpenWindows[0])), Does.Not.Contain("Besaid captures"),
+                "a finished area is not listed");
+        }
+
+        [Test]
+        public void CompletionistArenaRowsNameUnreadAreasAndWaitForTheList()
+        {
+            ArenaByRegion(named: false);
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            svc.SetNav(0, 24, 16, 255);
+            EnterNavMap(host);
+            Assert.That(CardLines(mod.OpenWindows[0]), Does.Contain("· Monster Arena: Area 13 captures, 6/10 fiends at ten"),
+                "an area the game names nowhere yet reads 'Area N', as Arena Helper says it");
+
+            // an unread arena list adds nothing: Sin then has nothing left (a guessed count would be wrong)
+            _state.ArenaKnown = false;
+            svc.SetNav(19, 24, 18, 208);
+            host.Fire(ModEvent.Update);
+            svc.SetNav(0, 24, 16, 255);
+            host.Fire(ModEvent.Update);
+            Assert.That(CardLines(mod.OpenWindows[0]), Does.Contain("Nothing left in this region."));
+        }
+
+        [Test]
+        public void CompletionistAreaTableCoversEveryAreaConquestAreaOnce()
+        {
+            // the mod's AREA_REGION names a region key for each of 2..14, every key one the API gives members
+            string lua = File.ReadAllText(Path.Combine(Application.streamingAssetsPath, "mods", "completionist", "main.lua"));
+            var block = Regex.Match(lua, @"local AREA_REGION = \{(?<b>[^}]*)\}");
+            Assert.That(block.Success, Is.True);
+            var keys = new System.Collections.Generic.Dictionary<int, string>();
+            foreach (Match m in Regex.Matches(block.Groups["b"].Value, @"\[(\d+)\]\s*=\s*""([a-z_]+)"""))
+                keys.Add(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), m.Groups[2].Value);
+            Assert.That(keys.Keys, Is.EquivalentTo(new[] { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 }));
+            string api = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Modding", "ModHost.Api49.cs"));
+            foreach (var kv in keys)
+                Assert.That(api, Does.Contain("\"" + kv.Value + "\""), $"area {kv.Key}'s region '{kv.Value}' is one of the API's");
+            Assert.That(keys[13], Is.EqualTo("sin"), "B537's census: 13 is Inside Sin");
+            Assert.That(keys[14], Is.EqualTo("omega"), "14 is the Omega Ruins");
+            Assert.That(keys[11], Is.EqualTo("gagazet"), "11 is Mt. Gagazet");
+            string toml = File.ReadAllText(Path.Combine(Application.streamingAssetsPath, "mods", "completionist", "mod.toml"));
+            Assert.That(toml, Does.Match(@"(?m)^api = 5[2-9]$"), "area_completion is API 52");
+        }
+
         private static float LuaNumber(string lua, string name)
         {
             var m = Regex.Match(lua, @"(?m)^local\s+" + name + @"\s*=\s*(-?[0-9.]+)");

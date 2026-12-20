@@ -3054,7 +3054,10 @@ too now, in the player's language and from the game's own data: the label the ke
 once it is unlocked, bound to its id through the game's rooms (the fiends each room rolls, the area they belong to,
 the save-screen place the room lies in) — or, where no label binds, the place name of the area's rooms. No text is
 copied into FFXU. The bundled Arena helper shows these names in its Regions tab and Region counter, and counts
-every region by the completion rule.
+every region by the completion rule. The bundled Completionist mod (`api = 52`, lane B572) uses the same names and
+rule on the airship's "Left in <region>" card: each region with an unfinished capture area lists a line such as
+"Monster Arena: Inside Sin captures, 6/10 fiends at ten" (area 12, the Stolen Fayth Cavern, is listed under the
+Calm Lands row; an unread name reads "Area N"). It logs one `arena areas: ...` line with its area-to-region table.
 
 ```lua
 -- every Area Conquest area by name and completion
