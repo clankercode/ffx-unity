@@ -738,6 +738,12 @@ namespace FFXU.Modding
                                             + $"{ov.WalkOwnTrackCount} own-bone frames {ov.WalkOwnBoneFrames} own-move frames {ov.WalkOwnFrames}");
                                     yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}");
                                 }
+                                // lane B570: and one standing, near the stand's end (the walker at rest)
+                                if (!shot && phase == "stand" && end - Time.realtimeSinceStartupAsDouble < 0.4)
+                                {
+                                    shot = true;
+                                    yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}-stand");
+                                }
                             }
                             GameInput.SyntheticStick = Vector2.zero;
                         }
@@ -820,7 +826,7 @@ namespace FFXU.Modding
             float height = Mathf.Max(2f, head.y - root.position.y);
             Vector3 at = Vector3.Lerp(hips, head, 0.35f);
             // the retargeted rig root faces away from the face here (a "-fwd" camera showed the front)
-            Vector3 dir = mode == "side" ? Vector3.Cross(Vector3.up, fwd) : fwd;
+            Vector3 dir = mode == "side" ? Vector3.Cross(Vector3.up, fwd) : mode == "front" ? -fwd : fwd;
             world.CloseUpFov = 30f;
             world.CloseUp = (at + (dir + Vector3.up * 0.25f).normalized * height * 2.6f, at);
         }

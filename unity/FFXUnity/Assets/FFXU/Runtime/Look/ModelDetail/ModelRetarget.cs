@@ -36,6 +36,22 @@ namespace FFXU.Runtime.Looks.ModelDetail
         public Quaternion LowJawRestLocal = Quaternion.identity;
         public Quaternion HighJawRestLocal = Quaternion.identity;
         public int ExactMatches, ChainMatches, FingerMatches, JawMatches, EyeballRestFixes, UnmatchedSkinned;
+        /// <summary>
+        /// Lane B570: whether the high model's skin carries the parts of each of the low model's pose sets
+        /// (<see cref="HiddenParts.PoseParts"/>): a high bone mapped from a low bone only that set's parts weight is in the
+        /// skin. Null for a low model without pose sets. HD Auron (<c>c103</c>): battle false (the free arm is bones only),
+        /// field true (the arm tucked in his coat).
+        /// </summary>
+        public bool? BattleSetSkinned, FieldSetSkinned;
+
+        /// <summary>
+        /// Lane B570: the one pose set the high model's mesh carries, when it carries exactly one (a field-only HD Auron);
+        /// null when it carries both, neither, or the low model has no pose sets: it then follows the pose it plays.
+        /// </summary>
+        public WalkModel.PoseSet? FixedPoseSet =>
+            BattleSetSkinned == true && FieldSetSkinned == false ? WalkModel.PoseSet.Battle
+            : BattleSetSkinned == false && FieldSetSkinned == true ? WalkModel.PoseSet.Field
+            : null;
 
         public SkeletonRetargetMap(string lowModel, string highModel)
         {
@@ -117,10 +133,28 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 }
 
                 var map = BuildFromBones(lowModel, lowBones, highModel, highBones, retargetFingers, retargetJaw);
+                ulong poseParts = HiddenParts.PoseParts(lowModel);
+                if (poseParts != 0UL)
+                {
+                    // lane B570: which pose set's parts the high model's skin carries (read once per pair, low models
+                    // with pose sets only: Auron)
+                    ulong battleParts = poseParts & ~HiddenParts.BattleDefault(lowModel);
+                    ulong fieldParts = poseParts & HiddenParts.BattleDefault(lowModel);
+                    // review B570: a skin this reader cannot take (a mod's glb) leaves the sets unknown (null: the walker
+                    // follows the clip it plays), never the whole bone match null
+                    try { SetPoseSetsSkinned(map, ReadSkinBonesByModel(lowGlbPath), battleParts, fieldParts); }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning($"ffx model-detail: retarget {lowModel}->{highModel}: pose sets unread: {e.Message}");
+                    }
+                }
                 Debug.Log(
                     $"ffx model-detail: retarget {lowModel}->{highModel}: exact={map.ExactMatches}, chain={map.ChainMatches}, " +
                     $"fingers={map.FingerMatches}, jaw={map.JawMatches} (H[{map.JawHighElement}]<-L[{map.JawLowElement}]), " +
-                    $"eye_rest_fix={map.EyeballRestFixes}, unmatched_skinned={map.UnmatchedSkinned}");
+                    $"eye_rest_fix={map.EyeballRestFixes}, unmatched_skinned={map.UnmatchedSkinned}" +
+                    (map.BattleSetSkinned != null
+                        ? $", pose sets skinned battle={map.BattleSetSkinned} field={map.FieldSetSkinned} fixed={map.FixedPoseSet?.ToString() ?? "none"}"
+                        : ""));
                 Cache[key] = map;
                 return map;
             }
@@ -1018,6 +1052,81 @@ namespace FFXU.Runtime.Looks.ModelDetail
             trans = t;
             rot = r;
             return Matrix4x4.TRS(t, r, s);
+        }
+
+        /// <summary>
+        /// Lane B570: records on <paramref name="map"/> whether the high model's skin carries each pose set's parts. A set's
+        /// parts are the low models in its mask; its own bones are those only its parts weigh (in
+        /// <paramref name="lowBonesByModel"/>: low model id to the elements its skin weights, none of another model's). The
+        /// set is skinned when a high bone mapped from one of them is in the high model's skin; unknown (null) when the set
+        /// has no bones of its own.
+        /// </summary>
+        internal static void SetPoseSetsSkinned(SkeletonRetargetMap map, Dictionary<int, HashSet<int>> lowBonesByModel,
+            ulong battleParts, ulong fieldParts)
+        {
+            map.BattleSetSkinned = SetSkinned(map, lowBonesByModel, battleParts);
+            map.FieldSetSkinned = SetSkinned(map, lowBonesByModel, fieldParts);
+        }
+
+        private static bool? SetSkinned(SkeletonRetargetMap map, Dictionary<int, HashSet<int>> lowBonesByModel, ulong parts)
+        {
+            if (parts == 0UL) return null;
+            var own = new HashSet<int>();
+            foreach (var kv in lowBonesByModel)
+                if (kv.Key >= 0 && kv.Key < 64 && (parts & (1UL << kv.Key)) != 0UL)
+                    own.UnionWith(kv.Value);
+            foreach (var kv in lowBonesByModel)
+                if (!(kv.Key >= 0 && kv.Key < 64 && (parts & (1UL << kv.Key)) != 0UL))
+                    own.ExceptWith(kv.Value);
+            if (own.Count == 0) return null;
+            foreach (var kv in map.HighToLowElement)
+                if (own.Contains(kv.Value) && map.HighBindPoses.TryGetValue(kv.Key, out var bp) && bp.Skinned)
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B570: the elements each model id (<c>ffx_model_id</c> of a primitive) of <paramref name="glbPath"/> weighs
+        /// in its skin. Empty when the file has none.
+        /// </summary>
+        internal static Dictionary<int, HashSet<int>> ReadSkinBonesByModel(string glbPath)
+        {
+            var result = new Dictionary<int, HashSet<int>>();
+            HighDetailClothRetarget.ReadGlb(glbPath, out JObject root, out byte[] bin);
+            if (root["nodes"] is not JArray nodes || root["meshes"] is not JArray meshes || root["skins"] is not JArray skins)
+                return result;
+            foreach (var nv in nodes)
+            {
+                if (nv is not JObject node) continue;
+                int meshIdx = GltfExtras.Integer(node["mesh"], -1), skinIdx = GltfExtras.Integer(node["skin"], -1);
+                if ((uint)meshIdx >= (uint)meshes.Count || (uint)skinIdx >= (uint)skins.Count) continue;
+                if (skins[skinIdx]?["joints"] is not JArray joints || meshes[meshIdx]?["primitives"] is not JArray prims) continue;
+                var jointElements = new int[joints.Count];
+                for (int j = 0; j < joints.Count; j++)
+                {
+                    int ni = GltfExtras.Integer(joints[j], -1);
+                    jointElements[j] = (uint)ni < (uint)nodes.Count
+                        && StateView3D.BoneDriver.TryParseSkeletonElement(GltfExtras.Str(nodes[ni]?["name"]), out int e) ? e : -1;
+                }
+                foreach (var pv in prims)
+                {
+                    if (pv is not JObject prim || prim["attributes"] is not JObject attrs) continue;
+                    int model = GltfExtras.Integer(prim["extras"]?["ffx_model_id"], -1);
+                    if (model < 0) continue;
+                    var jts = HighDetailClothRetarget.ReadJoints4(root, bin, GltfExtras.Integer(attrs["JOINTS_0"], -1));
+                    var wts = HighDetailClothRetarget.ReadVec4(root, bin, GltfExtras.Integer(attrs["WEIGHTS_0"], -1));
+                    if (jts.Length != 4 * wts.Length) continue;
+                    if (!result.TryGetValue(model, out var set)) result[model] = set = new HashSet<int>();
+                    for (int v = 0; v < wts.Length; v++)
+                        for (int k = 0; k < 4; k++)
+                        {
+                            if (!(wts[v][k] > 0f)) continue;
+                            int j = jts[4 * v + k];
+                            if ((uint)j < (uint)jointElements.Length && jointElements[j] >= 0) set.Add(jointElements[j]);
+                        }
+                }
+            }
+            return result;
         }
 
         private static string ReadGlbJson(string path)
