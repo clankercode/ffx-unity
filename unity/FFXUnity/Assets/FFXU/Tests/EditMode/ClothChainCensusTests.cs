@@ -642,6 +642,11 @@ namespace FFXU.Tests.EditMode
                 if (r.WalkDepth > WalkDepthLimit(r.Name)) problems.Add(FormattableString.Invariant($"{r.Name}: cloth {r.WalkDepth:F3} of a leg radius into the leg walking, limit {WalkDepthLimit(r.Name):F2} ({r.WalkDepthChain})"));
                 if (r.IdleDepth > DepthLimit) problems.Add(FormattableString.Invariant($"{r.Name}: cloth {r.IdleDepth:F3} of a leg radius into the leg in the idle ({r.IdleDepthChain})"));
                 if (r.FlipsPerMinute > FlipLimit) problems.Add(FormattableString.Invariant($"{r.Name}: {r.FlipChain} flips side {r.FlipsPerMinute:F1} times a minute in the idle"));
+                // Lane B577 (owner report 1716_znkd06: Rikku's braids "still don't act like hair"): the skull rule held
+                // braid joints 81-83 with the head and left Hair.0 one 0.7-unit link (84) to swing. The braid leaves the
+                // skull at 83, so the chain drives 83 and 84.
+                if (r.Name.StartsWith("c007 ", StringComparison.Ordinal) && !r.ChainList.Contains("Hair.0[83 84"))
+                    problems.Add($"{r.Name}: Rikku's braid chain starts below 83 ({r.ChainList.Trim()})");
             }
             TestContext.WriteLine(report.ToString());
             Debug.Log("cloth chain census:\n" + report);

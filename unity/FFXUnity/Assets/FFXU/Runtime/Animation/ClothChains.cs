@@ -816,10 +816,21 @@ namespace FFXU.Runtime.Animation
         {
             if (bones.Count == 0) return;
             var rest = RestGlobals(driver);
-            if (!SkullOf(driver, rig, rest, out Vector3 head, out float reach)) return;
+            if (!SkullOf(driver, rig, rest, out Vector3 head, out float reach, out Vector3 up)) return;
+            float skull = reach / SkullHugRadii;
+            float below = SkullLowDepth * skull;
             int last = -1;
             for (int i = 0; i < bones.Count; i++)
-                if (((Vector3)rest[bones[i]].GetColumn(3) - head).sqrMagnitude <= reach * reach) last = i;
+            {
+                Vector3 off = (Vector3)rest[bones[i]].GetColumn(3) - head;
+                // Lane B577 (owner report 1716_znkd06: Rikku's braids "still don't act like hair"): the hug margin
+                // (SkullHugRadii) is for hair lying over the crown; a quarter of a skull radius under the head joint and lower,
+                // a joint is on the head only inside the skull itself. c007's braid joint 83 (1.80 from the head joint,
+                // 0.80 under it, skull 1.61) was held rigid with the head and left the braid one short link to swing.
+                float d2 = off.sqrMagnitude;
+                bool low = Vector3.Dot(off, up) < -below;
+                if (d2 <= (low ? skull * skull : reach * reach)) last = i;
+            }
             if (last >= 0) bones.RemoveRange(0, last + 1);
         }
 
@@ -836,13 +847,14 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B507: the head joint's rest place and the reach of the skull round it
         /// (<see cref="SkullHugRadii"/> × <see cref="SkullRadiusOfHeight"/> × the head joint's height above the toes).</summary>
         private static bool SkullOf(StateView3D.BoneDriver driver, RetargetRig rig, Matrix4x4[] rest, out Vector3 head,
-            out float reach)
+            out float reach, out Vector3 up)
         {
             head = default;
             reach = 0f;
+            up = Vector3.up;
             if (!rig.ByName.TryGetValue(CanonicalRig.Head, out int hb) || hb < 0 || hb >= rest.Length) return false;
             head = rest[hb].GetColumn(3);
-            Vector3 up = rig.Bones.Length > 0 && rig.ByName.TryGetValue(CanonicalRig.Hips, out int hips) && hips >= 0
+            up = rig.Bones.Length > 0 && rig.ByName.TryGetValue(CanonicalRig.Hips, out int hips) && hips >= 0
                 && hips < rest.Length ? (head - (Vector3)rest[hips].GetColumn(3)).normalized : Vector3.up;
             float low = float.PositiveInfinity;
             foreach (var name in Feet)
@@ -862,6 +874,10 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>Lane B507: hair joints within this many skull radii of the head joint lie on the skull.</summary>
         internal const float SkullHugRadii = 1.2f;
+
+        /// <summary>Lane B577: this many skull radii under the head joint and lower, a hair joint is on the head only inside
+        /// the skull (not the hug margin).</summary>
+        internal const float SkullLowDepth = 0.25f;
 
         private static Matrix4x4[] RestGlobals(StateView3D.BoneDriver driver)
         {
