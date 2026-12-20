@@ -118,7 +118,8 @@ pub const FAST_LOCK_DIVISOR: u32 = 10;
 pub const FLOOR_MS: u64 = 150;
 /// Lane B294: the game's updates per second at ×1 (a voiced line's ×1 time on screen is its updates over this).
 pub const X1_UPDATES_PER_SECOND: u64 = 30;
-/// Lane B294: the longest a voice's end is held back above ×1 (real milliseconds).
+/// Lane B307: the longest ×1 voice time [`voice_x1_ms`] reports (real milliseconds). Lane B582: no longer a hold;
+/// the voice's end is never held, at any speed.
 pub const VOICE_HOLD_CAP_MS: u64 = 4000;
 /// Lane B380: maximum game ticks a window may sit silent before claiming a voice stream
 /// (real voiced dialogue opens within ~15 ticks of `Native_VoiceStart_End`; stale windows
@@ -157,7 +158,8 @@ fn hooks_on() -> bool {
     fast_enabled() || cutscene_skip_active()
 }
 
-/// Review B294: tells the voice hold that FFXU's cutscene skip runs (`true`) or not (`false`).
+/// Review B294 + lane B344: tells `msg_skip` that FFXU's cutscene skip runs (`true`) or not (`false`): the per-page
+/// lock is waived while it does, and `crate::cutscene_skip`'s pacer presses.
 pub fn set_cutscene_skip_active(active: bool) {
     let was = CUTSCENE_SKIP_ACTIVE.swap(active, Ordering::AcqRel);
     if active && !was {
@@ -166,17 +168,6 @@ pub fn set_cutscene_skip_active(active: bool) {
     } else if !active && was {
         crate::cutscene_skip::stopped();
     }
-}
-
-/// Review B294 + lane B307: whether a voiced line's end may be held (see `Slot::hold_voice_end`):
-/// only on an eligible field dialogue window (`is_dialogue_window`, sharing the per-page lock's
-/// battle, `MENU_MAIN_MASK`, tutorial/dummy-controller, movie-subtitle, choice/number and bank
-/// checks), and never while FFXU's cutscene skip runs (the skip asks to get through the scene fast,
-/// and the scene's script waits on the same voice state `Native_SoundWait_Poll`). A speed picked
-/// by hand keeps the hold.
-#[must_use]
-pub const fn voice_hold_allowed(e: Eligibility, cutscene_skip: bool) -> bool {
-    !cutscene_skip && is_dialogue_window(e)
 }
 
 /// Lane B307 + B311: voiced line's ×1 duration in ms (capped at [`VOICE_HOLD_CAP_MS`]) for window `win`.
@@ -455,8 +446,7 @@ pub struct Eligibility {
 }
 
 /// Shared scope predicate for eligible field dialogue windows (lane B307), used by the unvoiced
-/// per-page lock (`is_eligible`, `on_control_message_window`) and the voiced-line end hold
-/// (`voice_hold_allowed`). Excludes battle (`BTL_STATUS`), menus and tutorials (`MENU_MAIN_MASK` /
+/// per-page lock (`is_eligible`, `on_control_message_window`). Excludes battle (`BTL_STATUS`), menus and tutorials (`MENU_MAIN_MASK` /
 /// `TkMenuCtrlTuto`, `MENU_DUMMY_CONTROLER_FLAG`, non-zero `ATEL_BANK`), movie subtitles
 /// (`MESSAGE_WINDOW_MODE`), corner-anchored borderless HUD labels (lane B380: `borderless_label`,
 /// e.g. airship NavMap Help bar and route-map place names), choice/number windows (`atel_flags`,
@@ -532,14 +522,10 @@ pub struct Slot {
     /// Lane B294: the page the lock belongs to (`+0x94`, its first byte); a
     /// new value is a new page with its own lock.
     pub page_ptr: u32,
-    /// Lane B294: `SndGetStreamState` said the line's voice plays (its end can be held).
+    /// Lane B294: `SndGetStreamState` said the line's voice plays.
     pub voice_heard: bool,
     /// Lane B307: `ticks_open` when `SndGetStreamState` first returned 0 after `voice_heard` (0 while playing).
     pub voice_end_ticks: u32,
-    /// Lane B294: when (wall ms) a held voice end is let through; 0 until the voice first ends.
-    pub voice_hold_until_ms: u64,
-    /// Lane B294: Confirm was pressed on the voiced line (voice playing or end held): never hold its end.
-    pub voice_released: bool,
 }
 
 impl Slot {
@@ -617,8 +603,6 @@ impl Slot {
         self.fast_ticks = compute_fast_lock_ticks(classic_ticks);
         self.voice_heard = false;
         self.voice_end_ticks = 0;
-        self.voice_hold_until_ms = 0;
-        self.voice_released = false;
     }
 
     /// Lane B307: records the first update the line's voice reads as ended (at any speed).
@@ -638,35 +622,6 @@ impl Slot {
         let x1_ms =
             (u64::from(self.voice_end_ticks) * 1000 / X1_UPDATES_PER_SECOND).clamp(1, VOICE_HOLD_CAP_MS);
         Some(u32::try_from(x1_ms).unwrap_or(u32::MAX))
-    }
-
-    /// Lane B294: Confirm while this voiced line is up (its voice playing or its end held): its end is never held
-    /// after that, so one press closes one line, as at ×1.
-    pub const fn on_confirm(&mut self) {
-        if self.active && self.voice_heard {
-            self.voice_released = true;
-        }
-    }
-
-    /// Lane B294: whether the end of this line's voice must still read as playing. The game closes a voiced line
-    /// when its voice ends, after the same game updates at any speed; above ×1 that is less real time (×2 half,
-    /// ×4 a quarter: "Yeah!" 0.60 s at ×1, 0.15 s at ×4). So above ×1, from the first time the voice reads as
-    /// ended, the end is held until the line has been up as long as at ×1 (its updates so far over
-    /// [`X1_UPDATES_PER_SECOND`], at most [`VOICE_HOLD_CAP_MS`]) or Confirm releases it. At ×1 never.
-    pub fn hold_voice_end(&mut self, now_ms: u64, speed: f64) -> bool {
-        if !self.active || !self.voice_heard || self.voice_released || speed <= 1.01 {
-            return false;
-        }
-        if self.voice_hold_until_ms == 0 {
-            let ticks = if self.voice_end_ticks != 0 {
-                self.voice_end_ticks
-            } else {
-                self.ticks_open
-            };
-            let x1_ms = u64::from(ticks) * 1000 / X1_UPDATES_PER_SECOND;
-            self.voice_hold_until_ms = self.opened_ms.saturating_add(x1_ms.min(VOICE_HOLD_CAP_MS)).max(1);
-        }
-        now_ms < self.voice_hold_until_ms
     }
 }
 
@@ -712,8 +667,6 @@ impl Tracker {
             page_ptr: 0,
             voice_heard: false,
             voice_end_ticks: 0,
-            voice_hold_until_ms: 0,
-            voice_released: false,
         }
     }
 
@@ -916,63 +869,20 @@ fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         return ret;
     }
-    // Lane B294 + B307: record when a voiced window's voice ends (at any speed) and, above ×1,
-    // hold the voice end on eligible field dialogue windows (`voice_hold_allowed`) until the line
-    // has been up as long as at ×1.
-    let candidates = {
-        let mut t = lock();
-        let mut mask = 0u8;
-        for (i, s) in t.slots.iter_mut().enumerate() {
-            if s.active && s.voice_heard {
-                s.note_voice_end();
-                if !s.voice_released {
-                    mask |= 1u8 << i;
-                }
-            }
-        }
-        mask
-    };
-    let cutscene_skip = CUTSCENE_SKIP_ACTIVE.load(Ordering::Acquire);
-    let speed = crate::media::requested_speed();
-    if cutscene_skip || speed <= 1.01 || candidates == 0 {
-        return ret;
-    }
-    let mut allowed = 0u8;
-    for i in 0..8u32 {
-        if candidates & (1u8 << i) != 0
-            && voice_hold_allowed(read_eligibility(e, i, 0, false), cutscene_skip)
-        {
-            allowed |= 1u8 << i;
+    // Lane B307: record when a voiced window's voice ends (at any speed), for `voice_x1_ms`.
+    // Lane B582: the voice's end is never held. B294 held it above ×1 until the line had been up as long as at ×1
+    // (up to 4 s): the voice plays sped up (B24), so the scene's script, which waits on this same state
+    // (`Native_SoundWait_Poll`, `Native_VoiceIsPlaying`), sat through silence after every voiced line until the hold
+    // ran out or Confirm released it (the owner, 2026-12-20, bsvr01 at ×2: "should not cause the scene to hang or
+    // take longer"). Now a voiced line ends when its sped-up voice does: the game's own updates, at every speed.
+    let mut t = lock();
+    for s in &mut t.slots {
+        if s.active && s.voice_heard {
+            s.note_voice_end();
         }
     }
-    if allowed == 0 {
-        return ret;
-    }
-    let now_ms = wall_ms();
-    let mut held = None;
-    {
-        let mut t = lock();
-        for (i, s) in t.slots.iter_mut().enumerate() {
-            if allowed & (1u8 << i) == 0 {
-                continue;
-            }
-            let first = s.voice_hold_until_ms == 0;
-            if s.hold_voice_end(now_ms, speed) {
-                held = Some((i, first, s.ticks_open, s.voice_hold_until_ms.saturating_sub(s.opened_ms)));
-                break;
-            }
-        }
-    }
-    let Some((w, first, ticks, x1_ms)) = held else {
-        return ret;
-    };
-    if first && trace_enabled() {
-        let (tick, upd) = tick_and_update(e);
-        eprintln!(
-            "ffxu msg-trace: VOICE_HOLD tick={tick} upd={upd} ms={now_ms} w={w} ticks_open={ticks} x1_ms={x1_ms} speed={speed:.2}"
-        );
-    }
-    Ret::eax(1)
+    drop(t);
+    ret
 }
 
 /// Lane B294: the game's crawl lock (in game ticks) of the page message record `mw` shows now:
@@ -1440,13 +1350,6 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
         t.block_pad_mask = 0;
         if voice {
             t.mark_all_voiced();
-        }
-        // Lane B294: Confirm on a voiced line (while its voice plays or its end is held) lets the end through, as
-        // a press during the voice does at ×1: the line closes then, never a second press for one line.
-        if mem.read::<u16>(TO_PAD_TRIG) & 0x20 != 0 {
-            for s in &mut t.slots {
-                s.on_confirm();
-            }
         }
         for i in 0..8usize {
             if !t.slots[i].active {
@@ -2032,18 +1935,8 @@ mod tests {
         }
     }
 
-    fn base_voiced_dialogue() -> Eligibility {
-        Eligibility {
-            fast_mode: false,
-            voice_active: true,
-            atel_type: 0x2002,
-            classic_ticks: 0,
-            ..base_eligible()
-        }
-    }
-
     /// Sets up a `test_exec` with window 0 as a live voiced field dialogue window whose voice just
-    /// ended (`SndGetStreamState` raw returns 0) at `speed`, with 60 ticks open (2 s ×1 hold).
+    /// ended (`SndGetStreamState` raw returns 0) at `speed`, with 60 ticks open (2 s at ×1).
     fn setup_voiced_dialogue_exec(speed: f64) -> Exec {
         let mut table = ffx_host::ports::table();
         register(&mut table);
@@ -2147,233 +2040,117 @@ mod tests {
         ]));
     }
 
-    #[test]
-    fn a_voiced_line_stays_up_as_long_as_at_x1_above_x1() {
-        // "Tidus: Yeah!" (nagi00): the game closes it when the voice ends, 18 updates after it opened.
-        let mut s = Slot {
-            active: true,
-            voice_heard: true,
-            ticks_open: 18,
-            opened_ms: 10_000,
-            ..Slot::default()
-        };
-        // ×1: never held (the game's own timing).
-        let mut x1 = s;
-        assert!(!x1.hold_voice_end(10_600, 1.0));
-        // ×2: the voice ends after 0.3 s real; held until 0.6 s (18 updates at ×1), then let through.
-        assert!(s.hold_voice_end(10_300, 2.0));
-        assert_eq!(s.voice_hold_until_ms, 10_600);
-        assert!(s.hold_voice_end(10_599, 2.0));
-        assert!(!s.hold_voice_end(10_600, 2.0));
-        // ×4 likewise; Confirm releases it at once.
-        let mut q = Slot {
-            active: true,
-            voice_heard: true,
-            ticks_open: 16,
-            opened_ms: 0,
-            ..Slot::default()
-        };
-        assert!(q.hold_voice_end(150, 4.0));
-        q.voice_released = true;
-        assert!(!q.hold_voice_end(160, 4.0));
-        // An unvoiced line, or one long past the cap, is never held past the cap.
-        let mut u = Slot { active: true, ticks_open: 90, ..Slot::default() };
-        assert!(!u.hold_voice_end(100, 2.0));
-        let mut long = Slot { active: true, voice_heard: true, ticks_open: 600, ..Slot::default() };
-        assert!(long.hold_voice_end(3999, 4.0));
-        assert!(!long.hold_voice_end(VOICE_HOLD_CAP_MS, 4.0));
-    }
+    /// Lane B582: every place the B294/B307/B380 hold used to apply (eligible field dialogue, a centred style-1
+    /// cutscene subtitle, a corner HUD label, a menu, a tutorial, battle, the cutscene skip, a stale window), each at
+    /// ×1, ×2, ×3, ×4 and ×8.
+    type ScopeSetup = (&'static str, fn(&mut Exec));
 
-    #[test]
-    fn voice_hold_holds_eligible_dialogue_window() {
-        let _guard = HookTestGuard::acquire();
-        // Voiced field dialogue (0x2002, Classic or Fast, outside menus/tutorials/battle/skip) is held.
-        assert!(voice_hold_allowed(base_voiced_dialogue(), false));
-        // End-to-end hook at ×2 and at a hand-picked ×8 speed keeps the hold.
-        for speed in [2.0, 8.0] {
-            let mut exec = setup_voiced_dialogue_exec(speed);
-            assert_eq!(
-                exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-                1,
-                "eligible voiced dialogue must be held at speed={speed}"
-            );
-        }
-    }
-
-    #[test]
-    fn voice_hold_does_not_hold_menu_window() {
-        let _guard = HookTestGuard::acquire();
-        assert!(!voice_hold_allowed(
-            Eligibility {
-                menu_active: true,
-                ..base_voiced_dialogue()
-            },
-            false
-        ));
-        let mut exec = setup_voiced_dialogue_exec(2.0);
-        exec.mem().write(MENU_MAIN_MASK, 0x2u32);
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "menu window (MENU_MAIN_MASK != 0) must not be held"
-        );
-    }
-
-    #[test]
-    fn voice_hold_does_not_hold_tutorial_window() {
-        let _guard = HookTestGuard::acquire();
-        // Dummy-controller tutorial alone, menu bank 1 alone, and full TkMenuCtrlTuto (slot 0x16 + dummy + bank 1).
-        assert!(!voice_hold_allowed(
-            Eligibility {
-                dummy_controller: true,
-                ..base_voiced_dialogue()
-            },
-            false
-        ));
-        assert!(!voice_hold_allowed(
-            Eligibility {
-                bank: 1,
-                ..base_voiced_dialogue()
-            },
-            false
-        ));
-        assert!(!voice_hold_allowed(
-            Eligibility {
-                menu_active: true,
-                dummy_controller: true,
-                bank: 1,
-                ..base_voiced_dialogue()
-            },
-            false
-        ));
-        // End-to-end: dummy-controller tutorial outside MENU_MAIN_MASK is not held.
-        let mut exec = setup_voiced_dialogue_exec(2.0);
-        exec.mem().write(MENU_DUMMY_CONTROLER_FLAG, 1u8);
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "tutorial window (dummy controller) must not be held"
-        );
-        // End-to-end: TkMenuCtrlTuto (slot 0x16 + dummy controller + bank 1) is not held.
-        let mut exec_tuto = setup_voiced_dialogue_exec(2.0);
-        {
-            let mut m = exec_tuto.mem();
-            m.write(MENU_MAIN_MASK, 1u32 << 0x16);
-            m.write(MENU_DUMMY_CONTROLER_FLAG, 1u8);
-            m.write(ATEL_BANK, 1i8);
-        }
-        assert_eq!(
-            exec_tuto.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "TkMenuCtrlTuto window must not be held"
-        );
-    }
-
-    #[test]
-    fn voice_hold_does_not_hold_in_battle() {
-        let _guard = HookTestGuard::acquire();
-        assert!(!voice_hold_allowed(
-            Eligibility {
-                in_battle: true,
-                ..base_voiced_dialogue()
-            },
-            false
-        ));
-        let mut exec = setup_voiced_dialogue_exec(2.0);
-        exec.mem().write(BTL_STATUS, 1u8);
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "battle window (BTL_STATUS != 0) must not be held"
-        );
-    }
-
-    #[test]
-    fn voice_hold_does_not_hold_while_cutscene_skip_runs() {
-        let _guard = HookTestGuard::acquire();
-        // Review B294: the skip at ×8 held three voiced lines of devsave 6's scene for their ×1 time.
-        assert!(!voice_hold_allowed(base_voiced_dialogue(), true));
-        assert!(!voice_hold_allowed(
-            Eligibility {
-                in_battle: true,
-                ..base_voiced_dialogue()
-            },
-            true
-        ));
-        let mut exec = setup_voiced_dialogue_exec(8.0);
-        set_cutscene_skip_active(true);
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "cutscene skip at ×8 must not hold voice end"
-        );
-    }
-
-    #[test]
-    fn voice_hold_does_not_hold_borderless_hud_label() {
-        let _guard = HookTestGuard::acquire();
-        // B380: hiku21 Window 1 (Help bar: style/kind 1, anchor 0 top-left, 0x3002) stays open while
-        // Cid's uncaptioned voice plays; holding voice end stalls map change for up to 4 s at ×3.
-        let mut exec = setup_voiced_dialogue_exec(3.0);
-        let to_win: u32 = 0x0200_1000;
-        let mw: u32 = 0x0200_0000;
-        {
-            let mut m = exec.mem();
-            m.write(ATEL_MSG_WINDOWS + 0x18, 0x3002u32);
-            m.write(mw + 0x18, 0u16); // anchor 0 (top-left)
-            m.write(TO_WINDOWS, to_win);
-            m.write(to_win, 1u16); // active
-            m.write(to_win + 4, 1i16); // kind 1 (borderless pop label)
-        }
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "corner-anchored borderless HUD label (kind 1, anchor 0) must not hold voice end at ×3"
-        );
-    }
-
-    #[test]
-    fn voice_hold_keeps_centered_style1_voiced_subtitle() {
-        let _guard = HookTestGuard::acquire();
-        // Cutscene subtitles (e.g. bsvr0002/djyt0300) use style/kind 1 with anchor 4 (centred).
-        let mut exec = setup_voiced_dialogue_exec(3.0);
-        let to_win: u32 = 0x0200_1000;
-        let mw: u32 = 0x0200_0000;
-        {
-            let mut m = exec.mem();
-            m.write(mw + 0x18, 4u16); // anchor 4 (centred subtitle)
+    fn voice_end_scopes() -> Vec<ScopeSetup> {
+        fn none(_: &mut Exec) {}
+        fn subtitle(e: &mut Exec) {
+            let (to_win, mw) = (0x0200_1000u32, 0x0200_0000u32);
+            let mut m = e.mem();
+            m.write(mw + 0x18, 4u16);
             m.write(TO_WINDOWS, to_win);
             m.write(to_win, 1u16);
             m.write(to_win + 4, 1i16);
         }
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            1,
-            "centred style-1 voiced subtitle (anchor 4) must still hold voice end at ×3"
-        );
-    }
-
-    #[test]
-    fn voice_hold_ignores_stale_window_open_long_before_voice_starts() {
-        let _guard = HookTestGuard::acquire();
-        // B380: a window already open for 3 s (90 ticks) with no voice when an uncaptioned voice clip
-        // starts playing must not claim that voice and hold SndGetStreamState after it finishes.
-        let mut exec = setup_voiced_dialogue_exec(3.0);
-        {
+        fn hud_label(e: &mut Exec) {
+            let (to_win, mw) = (0x0200_1000u32, 0x0200_0000u32);
+            let mut m = e.mem();
+            m.write(ATEL_MSG_WINDOWS + 0x18, 0x3002u32);
+            m.write(mw + 0x18, 0u16);
+            m.write(TO_WINDOWS, to_win);
+            m.write(to_win, 1u16);
+            m.write(to_win + 4, 1i16);
+        }
+        fn menu(e: &mut Exec) {
+            e.mem().write(MENU_MAIN_MASK, 0x2u32);
+        }
+        fn tutorial(e: &mut Exec) {
+            e.mem().write(MENU_DUMMY_CONTROLER_FLAG, 1u8);
+        }
+        fn battle(e: &mut Exec) {
+            e.mem().write(BTL_STATUS, 1u8);
+        }
+        fn skip(_: &mut Exec) {
+            set_cutscene_skip_active(true);
+        }
+        fn stale(_: &mut Exec) {
             let mut t = lock();
             t.slots[0].voice_heard = false;
             t.slots[0].ticks_open = 90;
         }
-        // Voice starts (raw SndGetStreamState returns 1 because SND_VOICE_FLAGS[0] != 0).
+        vec![
+            ("field dialogue", none),
+            ("centred cutscene subtitle", subtitle),
+            ("corner HUD label", hud_label),
+            ("menu", menu),
+            ("tutorial", tutorial),
+            ("battle", battle),
+            ("cutscene skip", skip),
+            ("stale window", stale),
+        ]
+    }
+
+    #[test]
+    fn a_voiced_line_ends_when_its_voice_does_at_every_speed() {
+        // Lane B582 (the owner, bsvr01 at ×2, 2026-12-20: "with sped up cutscenes, the audio should also be sped up
+        // and should not cause the scene to hang or take longer"). The voice plays at the game's speed (B24), so its
+        // end comes after the game's own updates at any speed; `SndGetStreamState` must say so. Before, above ×1 it
+        // kept saying "playing" for up to 4 s after the voice had ended, and the scene's script (which waits on the
+        // same state) sat through the silence unless Confirm was pressed. This test fails on that code: ×2 returned 1.
+        let _guard = HookTestGuard::acquire();
+        for (scope, setup) in voice_end_scopes() {
+            for speed in [1.0, 2.0, 3.0, 4.0, 8.0] {
+                let mut exec = setup_voiced_dialogue_exec(speed);
+                setup(&mut exec);
+                assert_eq!(
+                    exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+                    0,
+                    "{scope} at ×{speed}: an ended voice must read as ended"
+                );
+                set_cutscene_skip_active(false);
+            }
+        }
+    }
+
+    #[test]
+    fn an_ended_voice_reads_as_ended_on_every_later_poll() {
+        // Lane B582: the script polls the voice state every update; none of the polls after the end (here 120, 4 s
+        // at ×1, longer than the old 4 s cap at any speed) may say "playing", and Confirm is never needed.
+        let _guard = HookTestGuard::acquire();
+        for speed in [2.0, 3.0, 4.0] {
+            let mut exec = setup_voiced_dialogue_exec(speed);
+            for poll in 0..120 {
+                assert_eq!(
+                    exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+                    0,
+                    "×{speed}: poll {poll} after the voice ended"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_playing_voice_still_reads_as_playing_and_its_end_is_recorded() {
+        // The hook passes the game's own answer through both ways, and still records the line's ×1 voice time
+        // (B307's `voice_x1_ms`, which `MsgPagesTest` reads) at the first poll that sees the end.
+        let _guard = HookTestGuard::acquire();
+        let mut exec = setup_voiced_dialogue_exec(2.0);
+        {
+            let mut t = lock();
+            t.slots[0].voice_heard = false;
+            t.slots[0].ticks_open = 3;
+        }
         exec.mem().write(SND_VOICE_FLAGS, 1u32);
-        assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 1);
-        // Voice ends (raw returns 0); the stale window must not hold it.
+        assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 1, "a playing voice reads as playing");
+        assert!(lock().slots[0].voice_heard, "the window heard its voice");
+        assert_eq!(voice_x1_ms(0, false), 0, "still playing: no ×1 time yet");
+        lock().slots[0].ticks_open = 18;
         exec.mem().write(SND_VOICE_FLAGS, 0u32);
-        assert_eq!(
-            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
-            0,
-            "stale window open 90 ticks before voice must not hold voice end"
-        );
+        assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 0, "the voice's end passes straight through");
+        assert_eq!(voice_x1_ms(0, false), 600, "the end is recorded at 18 updates (0.6 s at ×1)");
     }
 
     #[test]
@@ -2420,22 +2197,10 @@ mod tests {
     }
 
     #[test]
-    fn confirm_while_the_voice_plays_closes_the_line_with_one_press() {
-        // ×2 run 1: "So, we are officially traitors" took two presses: the first came while the voice played.
-        let mut s = Slot { active: true, voice_heard: true, ticks_open: 94, ..Slot::default() };
-        s.on_confirm();
-        assert!(!s.hold_voice_end(1_000, 2.0));
-        // A new page starts with no voice state.
+    fn a_new_page_starts_with_no_voice_state() {
+        let mut s = Slot { active: true, voice_heard: true, voice_end_ticks: 40, ticks_open: 94, ..Slot::default() };
         s.start_page(0x10, 2_000, 30);
-        assert!(
-            !s.voice_heard
-                && s.voice_end_ticks == 0
-                && !s.voice_released
-                && s.voice_hold_until_ms == 0
-        );
-        // No voice heard yet: Confirm does not release a later voice.
-        s.on_confirm();
-        assert!(!s.voice_released);
+        assert!(!s.voice_heard && s.voice_end_ticks == 0 && s.ticks_open == 0);
     }
 
     fn noop_port(_: &mut Exec, _: &Args) -> Ret {
