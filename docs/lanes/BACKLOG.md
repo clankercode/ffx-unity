@@ -82,6 +82,26 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B583 bsyt06-fayth-model: LANDED a68239613 (lane 07d591c99, report only)
+Owner report (bsyt06, tan wedges beside the fayth relief). Not ours: the wedges are tips of the game's own relief
+(room mesh 0) standing in front of the `bsyt06-fp3` rock layer (texture 14848_19, flags 0x9, LessEqual, no depth write),
+the same in both looks; our fp3 draw state matches the game's flags, and B552's overlay pull already hides most of
+it. No code change; REPORT only (987baf03b). Lane by Opus; lead review: land. Batch 250 POSTLAND OK. Follow-up: a
+per-room hide only if the owner asks for it (pushing the overlay pull further would change every LessEqual overlay).
+
+## B574 release-package: LANDED b0c5ef5cf (lane c19197c60)
+Owner request: one file per platform for the first public pre-release. A Rust self-extracting launcher
+(native/ffxu-launcher: checked trailer, SHA-256 before the done marker, `.tmp-*` then rename, one cache lock, prune
+keeps 2), tools/package.sh (players from HEAD, refuses a dirty tree or stale plug-in, census for game files and local
+paths, prints the `gh release create` line, never runs it), portable Linux plug-in (GLIBC check) and static-CRT
+Windows DLL. Lane by Opus high; Opus high review: land with follow-ups, 6 fixes (build paths remapped out of every
+binary: `--remap-path-prefix`, C# `-pathmap` for release builds; dirty-tree refusal; `--no-build` plug-in rev check;
+README.txt uploaded; notes gain uninstall/licences/trademark; clippy). Batch 248 POSTLAND OK. Follow-ups: (1)
+per-crate licence notice for the plug-in's Rust crates (cargo-about) by 0.2.0; (2) launcher: refuse Windows reserved
+names, require an absolute `FFXU_LAUNCHER_CACHE`, Windows job object so the player dies with the launcher, prune never
+removes a build another launcher runs; (3) census: hash files over 64 MB and look inside Unity bundles. Owner checks
+516-517.
+
 ## B572 airship-map-fixes: LANDED 0c0f101f0 (lane be9fd1504)
 Owner reports: Completionist "Nothing left in this region" for Sin and stale against the new airship selector, keys
 leaking from the bug report box, the game's route marks under our looks, the course off screen. The list wraps with a
