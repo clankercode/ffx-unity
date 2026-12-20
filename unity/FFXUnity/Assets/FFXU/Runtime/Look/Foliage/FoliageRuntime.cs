@@ -2095,7 +2095,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 SkyRenderers = skyRenderers;
                 WindStrength = windStrength;
                 RegionSet = FloraRegions.SetFor(room, GameSettings.Arg("flora-set"));
-                if (RegionSet != FloraSet.Default)
+                if (FloraHeroes.SetHasHeroes(RegionSet))
                 {
                     // lane B550: the room's hero pieces and their meshes' text, read here on the main thread (Resources)
                     var table = FloraHeroes.Load();
