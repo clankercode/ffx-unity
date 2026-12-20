@@ -91,6 +91,7 @@ mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census
 mod sensor; // lane B48 (sensor)
+mod aeon_place; // lane B576 (battle-leftovers): every aeon stands on one of its stage's aeon spots
 mod summon_trace; // lane B434 (evrae-summon-stuck): --summon-trace command-state trace
 mod summon_wait; // lane B434 (evrae-summon-stuck): a summoner's approach that cannot arrive ends after a bound
 mod shop; // lane B102 (shop)
