@@ -232,6 +232,62 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AShoreTuftJustAboveTheWaterIsNotAWaterDonor()
+        {
+            // review: a tuft whose foot is 0.6 m above the water (inside the water's rectangle) is a bank plant
+            var role = FloraMoonflow.ClassifyIsland(new Vector3(0, Level + 6f, 0), new Vector3(4, Level + 14f, 4), 4, FoliageKind.Grass, Level, Area);
+            Assert.AreNotEqual(FloraMoonflow.Role.Water, role);
+        }
+
+        [Test]
+        public void AWideCardOnTheWaterIsNotAWaterDonor()
+        {
+            var role = FloraMoonflow.ClassifyIsland(new Vector3(0, -27f, 0), new Vector3(FloraMoonflow.MaxWaterWidth + 5f, -26f, 4), 2,
+                FoliageKind.Leaf, Level, Area);
+            Assert.AreEqual(FloraMoonflow.Role.None, role);
+        }
+
+        [Test]
+        public void AWaterDonorThatIsNotOnOpenWaterIsNeverCopied()
+        {
+            // the pond's lilies plus a family of water-role plants whose feet lie on the bank side (x < 0)
+            var donors = Pond();
+            for (int i = 0; i < 6; i++) donors.Add(Quad(FloraMoonflow.Role.Water, 6, new Vector3(-40, Level - 1, i * 9), .5f));
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.MoonflowLook.Lush, true, OpenSite(-10f), 17u);
+            Assert.AreEqual(6, data.Ashore, data.Log);
+            Assert.AreEqual(20, data.WaterDonors, data.Log);
+            foreach (var g in data.Groups) Assert.AreNotEqual(6, g.MaterialIndex, "a plant ashore was copied onto the water");
+        }
+
+        [Test]
+        public void AWideWaterCopyNeverReachesTheBankOrTheWalk()
+        {
+            // 1.6 m wide lily cards near the shore (x = 0): many placements would hang a corner over the bank
+            var donors = new List<FloraMoonflow.Donor>();
+            for (int i = 0; i < 20; i++)
+            {
+                var foot = new Vector3(12 + (i % 4) * 6, Level - 1, i * 9);
+                var d = Quad(FloraMoonflow.Role.Water, 5, foot, .5f);
+                d.Vertices = new[] { foot + new Vector3(-8, 0, -8), foot + new Vector3(8, 0, -8), foot + new Vector3(8, .5f, 8), foot + new Vector3(-8, .5f, 8) };
+                donors.Add(d);
+            }
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.MoonflowLook.Lush, true, OpenSite(-10f), 29u);
+            Assert.Greater(data.OffWater, 0, data.Log);
+            foreach (var g in data.Groups)
+                foreach (var v in g.Vertices)
+                    Assert.Greater(v.x, 0f, "a water copy's corner over the bank: " + v);
+        }
+
+        [Test]
+        public void TheRoomSeedIsStable()
+        {
+            // FNV-1a then FloraRng.Hash: the same on every runtime (a change would move every copy in the room)
+            Assert.AreEqual(1435081367u, FloraMoonflow.RoomSeed("genk01"));
+            Assert.AreNotEqual(FloraMoonflow.RoomSeed("genk00"), FloraMoonflow.RoomSeed("genk01"));
+            Assert.AreEqual(FloraMoonflow.RoomSeed(null), FloraMoonflow.RoomSeed(""));
+        }
+
+        [Test]
         public void DonorsAreCutFromASubmeshByIsland()
         {
             // two lily pads apart (one quad each) and one tall tree card in the same submesh
