@@ -1735,17 +1735,25 @@ namespace FFXU.Runtime.Animation
         private const float LegKeepSide = 1.5f;
         private const int CollidePasses = 4;
 
+        /// <summary>Lane B577: links kept clear of the arm along their length (off only in tests that show the old rule).</summary>
+        internal static bool ArmLinkClear = true;
+
         private static bool PushOutArm(ref Vector3 tip, Vector3 origin, Vector3 authoredTip, Vector3 upper, Vector3 lower,
             Vector3 hand, float worldScale)
         {
             float upperLen = Vector3.Distance(upper, lower);
             float upperR = Mathf.Clamp(upperLen * 0.22f, 0.05f * worldScale, 0.9f * worldScale);
             bool pushed = PushOutCapsule(ref tip, origin, authoredTip, upper, lower, upperR);
+            // Lane B577 (owner report bvyt09: the wedding feathers "clip through her arms when she runs"): the whole link
+            // stays clear of the arm, as it does of the shin (B469). Only the tip was tested, so a feather whose root and
+            // tip sat either side of a swinging forearm passed straight through it.
+            if (ArmLinkClear) pushed |= PushLinkClearOfLimb(ref tip, origin, upper, lower, upperR);
             float foreLen = Vector3.Distance(lower, hand);
             if (foreLen > 1e-4f)
             {
                 float foreR = Mathf.Clamp(foreLen * 0.20f, 0.04f * worldScale, 0.8f * worldScale);
                 pushed |= PushOutCapsule(ref tip, origin, authoredTip, lower, hand, foreR);
+                if (ArmLinkClear) pushed |= PushLinkClearOfLimb(ref tip, origin, lower, hand, foreR);
             }
             return pushed;
         }
