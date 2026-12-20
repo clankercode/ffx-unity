@@ -17,7 +17,10 @@ pub struct FfxuForcedLine {
     pub worker: u32,
     /// 1: to the higher floor only (a climb); 2: to the lower floor only (a drop).
     pub direction: i32,
-    pub pad: i32,
+    /// Where the script's first carry takes the player: x and z, in thousandths of a field unit, from the line's
+    /// middle; 0, 0 when the script computes it.
+    pub to_x: i32,
+    pub to_z: i32,
 }
 
 impl From<Verdict> for i32 {
@@ -28,6 +31,11 @@ impl From<Verdict> for i32 {
             Verdict::Undecided => 0,
         }
     }
+}
+
+/// A field length in thousandths of a field unit, as the row's int says it.
+fn thousandths(v: f32) -> i32 {
+    (v * 1000.0).round().clamp(i32::MIN as f32, i32::MAX as f32) as i32
 }
 
 /// Lane B579 (sin-forced-paths): copies up to `cap` forced lines of room `map` into `out`, read from the room's
@@ -62,7 +70,8 @@ pub unsafe extern "C" fn ffxu_forced_lines(
                     *out.add(i) = FfxuForcedLine {
                         worker: u32::try_from(line.worker).unwrap_or(u32::MAX),
                         direction: i32::from(line.verdict),
-                        pad: 0,
+                        to_x: thousandths(line.to[0]),
+                        to_z: thousandths(line.to[1]),
                     };
                 }
             }

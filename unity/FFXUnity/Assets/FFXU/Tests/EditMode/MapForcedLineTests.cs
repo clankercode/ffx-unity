@@ -60,14 +60,30 @@ namespace FFXU.Tests.EditMode
           ]}}
         }";
 
+        // A level floor with one event line on it: the walk mesh alone cannot say which way the line lets the player pass.
+        private const string FlatRoom = @"{
+          ""level"": ""/map/test/test00/"", ""key"": ""test00"",
+          ""events"": [
+            {""name"": ""test0000"", ""map"": 70, ""mapFile"": ""a/mapout.vpa"", ""script"": {
+              ""entrances"": [], ""workers"": [
+                {""index"": 10, ""type"": 2, ""line"": [[20, 0, 16], [180, 0, 16]]}
+              ]}}
+          ],
+          ""mapFiles"": {""a/mapout.vpa"": {""sections"": [], ""cameras"": [], ""walkMeshes"": [
+            {""page"": 0, ""version"": 4611, ""scale"": 10,
+             ""vertices"": [-50,0,50.5, 250,0,5.5, 250,0,-200, -50,0,-200],
+             ""triangles"": [0,1,2, -1,-1,1, 0,  0,2,3, 0,-1,-1, 0]}
+          ]}}
+        }";
+
         private static MapData Data(string json = Room, int map = 70) => MapData.Parse(json, map)!;
 
         private static void Near(Vector3 expected, Vector3 actual, string? because = null) =>
             Assert.That(Vector3.Distance(expected, actual), Is.LessThan(1e-3f), because ?? $"expected {expected:F2}, got {actual:F2}");
 
-        /// <summary>The reader's rows for one line: worker, direction, pad.</summary>
+        /// <summary>The reader's row for one line: worker, direction, and no named carry place.</summary>
         private static MapForcedLine[] Resolve(MapData data, int worker, int direction) =>
-            MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { worker, direction, 0 }, 1);
+            MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { worker, direction, 0, 0 }, 1);
 
         // ---- the room's data --------------------------------------------------------------------------------------
 
@@ -94,7 +110,7 @@ namespace FFXU.Tests.EditMode
             var data = Data();
             // the reader decided workers 10 (a drop) and 11 (a climb); 12 is a story line and gets no row
             var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk,
-                new[] { 10, MapForcedLines.Down, 0, 11, MapForcedLines.Up, 0 }, 2);
+                new[] { 10, MapForcedLines.Down, 0, 0, 11, MapForcedLines.Up, 0, 0 }, 2);
             Assert.That(arrows.Length, Is.EqualTo(2), "two arrows: none for the story line, none for the exit");
             Assert.That(arrows[0].Worker, Is.EqualTo(10));
             Near(new Vector3(100, 50, 100), arrows[0].Position);
@@ -129,10 +145,10 @@ namespace FFXU.Tests.EditMode
             var data = Data(Room, 71);
             Assert.That(data.EventLines, Is.Empty);
             Assert.That(data.Walk, Is.Not.Null, "the room shares the level's floor");
-            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 2, 0, 0, 1, 0 }, 2), Is.Empty);
+            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 2, 0, 0, 0, 1, 0, 0 }, 2), Is.Empty);
             // nor without a floor to ask
-            Assert.That(MapForcedLines.Resolve(Data().EventLines, null, new[] { 10, 2, 0 }, 1), Is.Empty);
-            Assert.That(MapForcedLines.Resolve(null, Data().Walk, new[] { 10, 2, 0 }, 1), Is.Empty);
+            Assert.That(MapForcedLines.Resolve(Data().EventLines, null, new[] { 10, 2, 0, 0 }, 1), Is.Empty);
+            Assert.That(MapForcedLines.Resolve(null, Data().Walk, new[] { 10, 2, 0, 0 }, 1), Is.Empty);
         }
 
         [Test]
@@ -141,10 +157,10 @@ namespace FFXU.Tests.EditMode
             var data = Data();
             // 13 is the exit's line, 14 the box trigger and 99 no worker of this script; a row needs a direction the map knows
             var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk,
-                new[] { 13, 1, 0, 14, 2, 0, 99, 1, 0, 10, 0, 0, 10, 3, 0, -1, 1, 0 }, 6);
+                new[] { 13, 1, 0, 0, 14, 2, 0, 0, 99, 1, 0, 0, 10, 0, 0, 0, 10, 3, 0, 0, -1, 1, 0, 0 }, 6);
             Assert.That(arrows, Is.Empty);
             // beside a decided row such rows add nothing
-            var two = MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 13, 1, 0, 10, 2, 0, 99, 2, 0, 14, 1, 0 }, 4);
+            var two = MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 13, 1, 0, 0, 10, 2, 0, 0, 99, 2, 0, 0, 14, 1, 0, 0 }, 4);
             Assert.That(two.Length, Is.EqualTo(1));
             Assert.That(two[0].Worker, Is.EqualTo(10));
         }
@@ -175,6 +191,33 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ALevelLineWhoseRowNamesTheCarrysPlacePointsThere()
+        {
+            var data = Data(FlatRoom);
+            var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk,
+                new[] { 10, MapForcedLines.Up, 0, 60_000 }, 1);
+            Assert.That(arrows.Length, Is.EqualTo(1), "level across the line: the carry's place says the way");
+            var way = FFXU.Runtime.GameStateView.FieldPoint(new Vector3(0, 0, 60)) - FFXU.Runtime.GameStateView.FieldPoint(Vector3.zero);
+            way.y = 0;
+            Near(way.normalized, arrows[0].Allowed, "towards +z in the field, 60 units from the line's middle");
+            Assert.That(arrows[0].Direction, Is.EqualTo(MapForcedLines.Up));
+            Near(new Vector3(100, 0, 16), arrows[0].Position);
+        }
+
+        [Test]
+        public void ALevelLineWithNoNamedCarrysPlaceOrATooNearOneGivesNoArrow()
+        {
+            var data = Data(FlatRoom);
+            var noSide = new System.Collections.Generic.List<int>();
+            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, MapForcedLines.Down, 0, 0 }, 1, noSide), Is.Empty,
+                "the script computes the place: no way named");
+            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk,
+                new[] { 10, MapForcedLines.Down, 3_000, -2_000 }, 1, noSide), Is.Empty,
+                "a place too near the line's middle says no way");
+            Assert.That(noSide, Is.EqualTo(new[] { 10, 10 }));
+        }
+
+        [Test]
         public void ALineWithNoLengthOnTheGroundGivesNoArrow()
         {
             var data = Data(Room.Replace(WestLine, "[[100, -50, 100], [100, -50, 100]]"));
@@ -186,7 +229,7 @@ namespace FFXU.Tests.EditMode
         public void TwoRowsForOneLineGiveOneArrow()
         {
             var data = Data();
-            var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 2, 0, 10, 1, 0 }, 2);
+            var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 2, 0, 0, 10, 1, 0, 0 }, 2);
             Assert.That(arrows.Length, Is.EqualTo(1), "the first row wins");
             Assert.That(arrows[0].Direction, Is.EqualTo(MapForcedLines.Down));
         }
@@ -196,7 +239,7 @@ namespace FFXU.Tests.EditMode
         {
             var data = Data(Room.Replace(Ramps, "0,-50,0, 200,-50,0, 200,-50,200, 0,-50,200,  300,-50,0, 500,-50,0, 500,-50,200, 300,-50,200"));
             var noSide = new System.Collections.Generic.List<int>();
-            var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 1, 0, 10, 2, 0 }, 2, noSide);
+            var arrows = MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 1, 0, 0, 10, 2, 0, 0 }, 2, noSide);
             Assert.That(arrows, Is.Empty, "flat ground: neither row makes an arrow");
             Assert.That(noSide, Is.EqualTo(new[] { 10 }), "said once: the second row names a line asked already");
         }
@@ -210,9 +253,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, null, count), Is.Empty);
             Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new int[0], count), Is.Empty);
             Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10 }, count), Is.Empty, "not one whole row");
-            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 1 }, count), Is.Empty, "no pad: no row");
+            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 1 }, count), Is.Empty, "not one whole row: none");
             // more rows said than the buffer holds: what is there is used
-            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 2, 0 }, 99).Length, Is.EqualTo(1));
+            Assert.That(MapForcedLines.Resolve(data.EventLines, data.Walk, new[] { 10, 2, 0, 0 }, 99).Length, Is.EqualTo(1));
         }
 
         [Test]
@@ -339,7 +382,7 @@ namespace FFXU.Tests.EditMode
             var data = Data();
             var view = View();
             Show(view, data);
-            Assert.That(view.ApplyForcedLines(new[] { 10, MapForcedLines.Down, 0, 11, MapForcedLines.Up, 0, 13, 1, 0 }, 3), Is.EqualTo(2), "the exit's row is no event line");
+            Assert.That(view.ApplyForcedLines(new[] { 10, MapForcedLines.Down, 0, 0, 11, MapForcedLines.Up, 0, 0, 13, 1, 0, 0 }, 3), Is.EqualTo(2), "the exit's row is no event line");
             Assert.That(view.ForcedLinesForChecks.Length, Is.EqualTo(2));
             var list = new MapMarkerList(8);
             Assert.That(view.OwnMarkersForChecks(list), Is.EqualTo(3), "the exit, then the two arrows");
@@ -432,7 +475,7 @@ namespace FFXU.Tests.EditMode
             if (!AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
             var view = View();
             Show(view, Data());
-            view.ApplyForcedLines(new[] { 10, MapForcedLines.Down, 0, 11, MapForcedLines.Up, 0 }, 2);
+            view.ApplyForcedLines(new[] { 10, MapForcedLines.Down, 0, 0, 11, MapForcedLines.Up, 0, 0 }, 2);
             long bytes = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();

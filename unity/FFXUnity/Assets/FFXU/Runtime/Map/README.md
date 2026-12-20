@@ -280,14 +280,16 @@ Markers come only from the game's live state and the room's own script. Nothing 
   - *The lines* are the event's line triggers: workers of type 2 with a line and no exits (`MapData.EventLines`), read
     from the same game data as the exits. A line that changes the map is an exit, not an event line.
   - *The verdict* comes from the native reader of the room's script (`ffxu_forced_lines`): one row per decided line,
-    naming its worker and the floor the player is carried to, 1 = the higher floor only, 2 = the lower floor only. A
-    line the reader cannot decide is not listed and draws nothing.
+    naming its worker, the floor the player is carried to (1 = the higher floor only, 2 = the lower floor only) and
+    where its first carry lands, x and z from the line's middle, when the script fixes them. A line the reader cannot
+    decide is not listed and draws nothing.
   - *The arrow* stands at the line's middle and points towards that floor. Which side of the line lies higher is read
     from the walk mesh, exactly (`MapFloorNear`): the floor's height 12 units on either side of the line across it, at
     nine points along the line; the middle's own answer when it has one, else the side more points agree on. A rise
-    under a fifth of the way (2.4 units) is flat to the map. A line whose floor says nothing (flat across it, no floor
-    within 12 units of a side, or points that disagree) draws nothing: its worker is named in the room's
-    `ffx: map: ... forced lines:` log line, once per room.
+    under a fifth of the way (2.4 units) is flat to the map. A line whose floor says nothing across it (flat, no floor
+    within 12 units of a side, or points that disagree) points towards the place its first carry lands, when the row
+    names one at least 8 units from the line's middle; with neither it draws nothing, and its worker is named in the
+    room's `ffx: map: ... forced lines:` log line, once per room.
   - It is a ground marker like an exit: never pinned to the rim, spread from other markers and the player's arrow, left
     under that arrow when the player stands on it; found with the fog like a chest; in the legend as "One way", only in
     a room that has one. The verdict is asked for once the room is in (again every quarter of a second while the
