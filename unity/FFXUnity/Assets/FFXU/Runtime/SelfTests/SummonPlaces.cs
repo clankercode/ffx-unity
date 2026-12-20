@@ -27,6 +27,16 @@ namespace FFXU.Runtime
         /// <summary>How near her own spot Yuna must be once the party's window is back.</summary>
         public const float Home = 40f;
 
+        /// <summary>The aeons' own character ids (s001-s018); the summons' props (the Sisters' entrance pieces, 0x301a-c)
+        /// are kind-3 actors too but stand at the origin by design.</summary>
+        public const int FirstAeonId = 0x3001, LastAeonId = 0x3012;
+
+        /// <summary>True for an aeon's own body, not a summon's prop.</summary>
+        public static bool IsAeonId(int id) => id >= FirstAeonId && id <= LastAeonId;
+
+        /// <summary>True for a drawn-or-not aeon body actor.</summary>
+        public static bool IsAeon(Actor a) => a.Kind == 3 && IsAeonId(a.Id);
+
         public static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
 
         /// <summary>The centre of the drawn party members, or null when none is drawn.</summary>
@@ -64,7 +74,7 @@ namespace FFXU.Runtime
             var sb = new StringBuilder();
             foreach (var a in s.Actors)
             {
-                if (a.Kind != 3 || !GameStateView.Drawn(a)) continue;
+                if (!IsAeon(a) || !GameStateView.Drawn(a)) continue;
                 places.Add(a.Position);
                 if (sb.Length > 0) sb.Append(", ");
                 sb.Append(a.Model).Append('#').Append(a.Slot).Append(" at (")

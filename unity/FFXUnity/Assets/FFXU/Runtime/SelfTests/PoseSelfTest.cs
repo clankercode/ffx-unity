@@ -73,7 +73,8 @@ namespace FFXU.Runtime
         private string? _shotDir, _battle, _party, _garments;
         private readonly List<GarmentAudit.Surface> _surfaces = new();
         private readonly StringBuilder _gline = new();
-        private uint _aeonSince;
+        private uint _aeonSince, _aeonGoneSince;
+        private bool _aeonChecked;
         // lane B576: --pose-summon-aeon=N (row N of the aeon list), --pose-summon-exit=dismiss|fight|win (how the aeon
         // leaves, then Yuna must come home); the aeons' places are checked on every --pose-summon
         private int _summonAeon, _aeonDowns, _exitPresses;
@@ -531,6 +532,16 @@ namespace FFXU.Runtime
                     // in turn, so waiting for 240 drawn updates in a row would miss the bug
                     string aeonsAt = SummonPlaces.AeonPlaces(s, _partyStart, out _, out bool away);
                     if (away) { Report(host, s, "aeon-away"); Finish(false, $"summon in {s.World.Level}: an aeon stands away from the party: {aeonsAt}"); break; }
+                    // lane B576: --pose-summon-aeon=N must have brought aeon battler 8+N (a lost Down press would
+                    // summon another and pass with the bug present)
+                    if (_summonAeon > 0 && !_aeonChecked && drawn)
+                    {
+                        int want = AeonPreviewPane.FirstAeon + _summonAeon;
+                        string on = AeonBattlers(s, want, out bool right);
+                        if (!right) { Finish(false, $"--pose-summon-aeon={_summonAeon} wanted aeon battler {want}, on the field: {on}"); break; }
+                        _aeonChecked = true;
+                        Debug.Log($"ffx pose: summon: aeon battler {want} on the field ({on})");
+                    }
                     if (!drawn) _aeonSince = 0;
                     else if (_aeonSince == 0) _aeonSince = s.Update;
                     if (drawn && s.Update - _aeonSince > 240)
@@ -1244,8 +1255,32 @@ namespace FFXU.Runtime
 
         private static Actor? FindAeon(Snapshot s)
         {
+            // lane B576: an aeon's own body first; a summon's prop (kind 3 too) only when no body is listed
+            foreach (var a in s.Actors) if (SummonPlaces.IsAeon(a)) return a;
             foreach (var a in s.Actors) if (a.Kind == 3) return a;
             return null;
+        }
+
+        /// <summary>Lane B576: true while any aeon body (not a summon's prop) is drawn.</summary>
+        private static bool AnyAeonDrawn(Snapshot s)
+        {
+            foreach (var a in s.Actors) if (SummonPlaces.IsAeon(a) && GameStateView.Drawn(a)) return true;
+            return false;
+        }
+
+        /// <summary>Lane B576: the aeon battlers on the field (8-17), for the log and the right-aeon check.</summary>
+        private static string AeonBattlers(Snapshot s, int want, out bool found)
+        {
+            found = false;
+            var sb = new StringBuilder();
+            foreach (var b in s.Battlers)
+            {
+                if (b.Index < AeonPreviewPane.FirstAeon || b.Index > AeonPreviewPane.LastAeon || !b.Exists) continue;
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(b.Index);
+                if (b.Index == want) found = true;
+            }
+            return sb.Length == 0 ? "none" : sb.ToString();
         }
 
         /// <summary>
@@ -1446,8 +1481,12 @@ namespace FFXU.Runtime
         {
             TrackYuna(s);
             var m = s.Menus;
-            var aeon = FindAeon(s);
-            bool gone = aeon == null || !GameStateView.Drawn(aeon) && (_exit != "dismiss" || _exitPresses > 0);
+            // lane B576: gone = no aeon body drawn for 60 updates in a row (the Sisters hide and show in turn mid-fight,
+            // so one undrawn actor is not a departure); a dismiss needs its own press first
+            bool hidden = !AnyAeonDrawn(s) && (_exit != "dismiss" || _exitPresses > 0);
+            if (!hidden) _aeonGoneSince = 0;
+            else if (_aeonGoneSince == 0) _aeonGoneSince = s.Update;
+            bool gone = hidden && unchecked(s.Update - _aeonGoneSince) >= 60;
             if (!s.World.Battle || m.BattleEnd.Open)
             {
                 // the battle's end (a won fight, a forced win): Yuna never ran off on the way
