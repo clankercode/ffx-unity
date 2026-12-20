@@ -40,11 +40,16 @@ namespace FFXU.Runtime.Effects.Remaster
             t.Parse(GameSettings.Arg("pyre-census-battles") ?? "");
         }
 
-        /// <summary>Parses <c>SAVE:F,G,N</c> entries split by <c>;</c>; bad entries are skipped.</summary>
+        /// <summary>
+        /// Parses <c>SAVE:F,G,N</c> entries split by <c>;</c> or <c>+</c> (a hidden x-left run passes its arguments through
+        /// tmc, which keeps only the text before the first <c>;</c>); bad entries are skipped.
+        /// </summary>
+        private static readonly char[] EntrySeparators = { ';', '+' };
+
         internal static List<(int Save, int F, int G, int N)> ParseEntries(string arg)
         {
             var list = new List<(int, int, int, int)>();
-            foreach (var tok in arg.Split(';'))
+            foreach (var tok in arg.Split(EntrySeparators))
             {
                 var p = tok.Trim().Split(':');
                 if (p.Length != 2 || !int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int s) || s <= 0) continue;
