@@ -1352,7 +1352,7 @@ namespace FFXU.Modding
         private IEnumerator Follow(GameHost host, EventLog log, EventTally t, double seconds, string shots)
         {
             double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
-            bool shotHold = shots.Length == 0, shotMenu = shots.Length == 0;
+            bool shotHold = shots.Length == 0, shotMenu = shots.Length == 0, shotSwap = shots.Length == 0;
             _won = false;
             while (Time.realtimeSinceStartupAsDouble - t0 < seconds && !_finish)
             {
@@ -1374,6 +1374,16 @@ namespace FFXU.Modding
                         continue;
                     }
                     if (!shotMenu && t.GameMenu) { shotMenu = true; yield return Shot(shots + "-2-menu", scene: true); continue; }
+                    // lane B573: the first frame the game draws a leader it swapped (the chocobo f051), settled 2 s
+                    if (!shotSwap && WalkModel.StoryModel.Length > 0 && !WalkModel.IsSwappableLeader(WalkModel.StoryModel)
+                        && !s.World.Fading && !s.World.MapChange && !s.World.Battle)
+                    {
+                        shotSwap = true;
+                        Debug.Log($"ffx walk-census: swapped leader {WalkModel.StoryModel} status {WalkModel.Status}");
+                        yield return new WaitForSecondsRealtime(2f);
+                        yield return Shot(shots + "-swap-" + WalkModel.StoryModel, scene: true);
+                        continue;
+                    }
                     if (s.World.Battle) { if (DriveBattle(host, s)) nextTap = now + 0.6; if (_won) t.Won = true; }
                     else if (!s.World.MapChange && now > nextTap)
                     {
@@ -1473,7 +1483,8 @@ namespace FFXU.Modding
                     if (kind == 0) Debug.Log($"ffx walk-census: target w={id} type=0 (extra)");
                     visited.Add(id);
                     var t = new EventTally { Kind = kind, Story = story };
-                    yield return CensusTalk(host, log, id, t);
+                    // lane B573: --walk-census-shots takes the event's pictures (window, swapped leader, end)
+                    yield return CensusTalk(host, log, id, t, GameSettings.Flag("walk-census-shots") ? $"census-w{id}" : "");
                     if (_finish) yield break;
                     line = t.Line(id);
                     _lines.Add(line);

@@ -2436,7 +2436,9 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   `moved`, `shapes`, `motions` and `endedFree`. `--walk-talks=a,b-c` (or `all`) names the workers,
   `--walk-extra=a,b-c` adds ids the game does not list (a save sphere's: find it by trying ids), `--walk-skip`
   drops some and `--walk-census-max=S` caps each event (default 40 s). Observations only: the run passes when it
-  started and stops at a room change or an event that outlasts its cap.
+  started and stops at a room change or an event that outlasts its cap. `--walk-census-shots` (lane B573) takes each
+  event's pictures: `census-wN-1-touch` (its first window), `census-wN-swap-MODEL` (2 s after the game first draws
+  a leader it swapped, as the chocobo `f051` on devsave 82's worker 20) and `census-wN-3-end`.
 - `sphere` (`--walk-sphere=WORKER`, a save sphere's id as `census` lists it): touches it, confirms its window,
   cancels out of the save screen and waits for control: every frame the game draws the leader must show the
   walker. Pictures `sphere-1-touch`, `sphere-2-menu` and `sphere-3-end.png`.
