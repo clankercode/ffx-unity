@@ -259,7 +259,7 @@ namespace FFXU.Runtime
         /// Lane B293 review: whether the player pressed, this frame, a key or pad button the game would take as
         /// Confirm (after the player's bindings and own-mode keys). Zero allocation.
         /// </summary>
-        internal static bool ConfirmPressedThisFrame() => ScanConfirm(withhold: false, includeHeld: false);
+        internal static bool ConfirmPressedThisFrame() => FfxuKeys.ScreenInputFree() && ScanConfirm(withhold: false, includeHeld: false);
 
         /// <summary>
         /// Keeps every Confirm control pressed this frame from the game until it is let go (a page that answers the
@@ -274,7 +274,7 @@ namespace FFXU.Runtime
         internal static void WithholdHeldConfirm() => ScanConfirm(withhold: true, includeHeld: true);
 
         /// <summary>Lane B392: whether the player pressed a game Cancel key or pad button this frame. Zero allocation.</summary>
-        internal static bool CancelPressedThisFrame() => ScanCancel(withhold: false);
+        internal static bool CancelPressedThisFrame() => FfxuKeys.ScreenInputFree() && ScanCancel(withhold: false);
 
         /// <summary>Lane B392: keeps every Cancel control pressed this frame from the game until released. Call before <see cref="Poll"/>.</summary>
         internal static void WithholdCancelPress() => ScanCancel(withhold: true);
@@ -293,6 +293,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static int ReadShoulderPress(bool withhold, bool includeHeld = false)
         {
+            if (!FfxuKeys.ScreenInputFree()) return 0; // lane B572 review: the screen gate
             int dir = 0;
             var prefs = UserSettings.Current;
             var kb = Keyboard.current;
@@ -353,6 +354,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static int ReadPagePress(bool withhold)
         {
+            if (!FfxuKeys.ScreenInputFree()) return 0; // lane B572 review: the screen gate
             int dir = 0;
             var prefs = UserSettings.Current;
             var kb = Keyboard.current;
@@ -524,6 +526,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static UI.FieldMenu.MenuNavDirection ReadHeldDirection()
         {
+            if (!FfxuKeys.ScreenInputFree()) return UI.FieldMenu.MenuNavDirection.None; // lane B572 review: the screen gate
             bool up = false, dn = false, lt = false, rt = false;
             var kb = Keyboard.current;
             var prefs = UserSettings.Current;

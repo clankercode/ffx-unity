@@ -2853,6 +2853,12 @@ its own region, `sin` (the row is the game's "Sin"); Bevelle's members (`region 
 treasure, Primer XXII) sit under destination 18 (Highbridge), the row a player picks for Bevelle. Cached the same way;
 `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
 
+"The cursor" is the one the player is moving (lane B572): with Settings › Interface › Airship map on Glass or Minimal,
+FFXU's own destination screen covers the game's list and holds the game's list cursor still, so every field (`row`,
+`last_row`, `destination`, `map`, `region`) follows FFXU's cursor instead; on "The game's" list it is the game's own
+cursor, as before. Same fields, same meaning (the destination the player is looking at): no API version change. The
+rows are the game's own list in the game's order under every look, so a `row` means the same row in each.
+
 ## API version 50
 
 `api = 50` in `mod.toml` (lane B506, arena-helper). Everything in API 1 to 49 stays; a mod at `api = 49` or lower sees
@@ -3058,7 +3064,11 @@ too now, in the player's language and from the game's own data: the label the ke
 once it is unlocked, bound to its id through the game's rooms (the fiends each room rolls, the area they belong to,
 the save-screen place the room lies in) — or, where no label binds, the place name of the area's rooms. No text is
 copied into FFXU. The bundled Arena helper shows these names in its Regions tab and Region counter, and counts
-every region by the completion rule.
+every region by the completion rule. The bundled Completionist mod (`api = 52`, lane B572) uses the same names and
+rule on the airship's "Left in <region>" card: each region with an unfinished capture area lists a line such as
+"Monster Arena: Inside Sin captures, 6/10 fiends at ten" (area 9, the Stolen Fayth Cavern, is listed under the
+Calm Lands row and area 4, Djose Road, under the Djose Highroad row; an unread name reads "Area N"). It logs one
+`arena areas: ...` line with its area-to-region table beside the game's own name of each area, so a run checks it.
 
 ```lua
 -- every Area Conquest area by name and completion
