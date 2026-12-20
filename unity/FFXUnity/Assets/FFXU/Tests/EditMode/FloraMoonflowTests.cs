@@ -151,6 +151,23 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void OnlyPlantsTheRoomRepeatsAreCopiedNeverAOneOffPiece()
+        {
+            var donors = Pond();
+            // a one-off clump on the water (another material, its own shape) and a far lily family
+            var clump = Quad(FloraMoonflow.Role.Water, 7, new Vector3(80, Level - 1, 40), 14f);
+            donors.Add(clump);
+            for (int i = 0; i < 6; i++) donors.Add(Quad(FloraMoonflow.Role.Water, 5, new Vector3(5000 + i * 9, Level - 1, 0), .5f));
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.MoonflowLook.Lush, true, OpenSite(-10f), 11u);
+            Assert.AreEqual(20, data.WaterDonors, data.Log);
+            Assert.AreEqual(7, data.OneOffs, data.Log);
+            foreach (var g in data.Groups) Assert.AreNotEqual(7, g.MaterialIndex, "the one-off clump was copied");
+            var kept = FloraMoonflow.Families(new List<FloraMoonflow.Donor> { clump, clump, clump }, null, 100f, out int left);
+            Assert.AreEqual(0, kept.Count);
+            Assert.AreEqual(3, left);
+        }
+
+        [Test]
         public void DonorsAreCutFromASubmeshByIsland()
         {
             // two lily pads apart (one quad each) and one tall tree card in the same submesh
