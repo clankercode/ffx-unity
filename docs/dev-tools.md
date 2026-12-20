@@ -2663,13 +2663,17 @@ tools/test-box.sh (not published) --host local-box run --headless --timeout 150 
 ## One-way line triggers on the room map (lane B579)
 
 The room map's one-way arrows come from the game's own event scripts, read by `native/ffx-unity-core/src/forced_paths.rs`
-(modelled on the Atel readers above; lane B579). An event line trigger is a type-2 worker with a `TriggerSetLine`
-and no map change in its worker; crossing it runs the crossing entry (trigger kinds 4-6) of every worker. Along at most
-3 requests the reader follows what those entries ask of the player's worker (the one that called `SetPlayer`): a
-`MoveSetTarget` that a `MoveStart` follows, or a position set. When that place is within 100 field units (x and z) of
-the line and its floor is clear of both ends of the line, the line is one way towards that floor: crossing it from
-either side leaves the player there. Anything else draws nothing: a story scene, a request behind a condition, a
-scene that takes the player elsewhere, the same floor level, a room exit, or an unread request.
+(modelled on the Atel readers above; lane B579). An event line trigger is a type-2 worker with a `TriggerSetLine` and
+no map change in its worker; crossing it runs its crossing entry (trigger kinds 4-6: the line crossed; a touch
+beginning or a crossing without one; after such a crossing, or a touch ending). Along at most 3 requests the reader
+follows what those entries ask of the player's worker (the one that called `SetPlayer`): a `MoveSetTarget` that a
+`MoveStart` follows, or a position set. When that place is within 100 field units (x and z) of the line and its floor
+is clear of both ends of the line, the line is one way towards that floor: crossing it from either side leaves the
+player there. The trigger must also be on whenever the room runs: a line whose script switches its own trigger off
+once it has fired (a scene's line), or on only in one story state, or that another worker leaves off, is no way.
+Anything else draws nothing: a story scene, a request behind a condition or off the entry's straight path (after a
+jump, a `ret` or an `end`), a scene that takes the player elsewhere, the same floor level, a room exit, or an unread
+request.
 
 - **Export (`native/include/ffx_unity_map.h`):** `ffxu_forced_lines(g, map, out, cap)` fills rows of
   `worker, direction, to_x, to_z` (`1` towards the floor above the line, `2` towards the floor below; field y is down;
@@ -2678,14 +2682,16 @@ scene that takes the player elsewhere, the same floor level, a room exit, or an 
   the floor lies level across the line itself. It returns `-1` before the game runs or without the classic
   archive, and `-2` while the room's script is still being read.
 - **Tests:** `tools/native.sh test linux -p ffx-unity-core forced_paths -- --nocapture`. `sins02` (map 203) lines
-  17-20 give the drops seen live; a story trigger, a follower's walk and a far scene give no direction.
+  17-20 give the drops seen live; a story trigger, a follower's walk and a far scene give no direction; so does a
+  line that fires once, one that a story state switches on, a request after a jump, a `ret` or an `end`, and a
+  request of a worker the script does not have (19 tests; the lane's 8 and the review's 11).
 - **Census** (`FFXU_FORCED_CENSUS=<file>` writes one row a line: map, event, the player's workers, worker, the line's
   ends, verdict, why, whether the gamedata reader has it, the carry's height, its distance from the line, and what
-  the crossings ask): 329 rooms, 140 lines in 57 events. 5 go up and 7 down, in 5 rooms: Sin `sins0200` 4 drops, the
-  Farplane `ikai0100` 3 up, Omega Ruins `omeg0000` 2 up and 1 slide down, Besaid Island `bsil0300` and `bsil0700` a
-  drop each.
-  128 draw nothing: 33 ask for nothing, 28 are story scenes, 41 ask behind a condition, 19 carry to the same floor,
-  4 are room exits, 3 are scenes that take the player elsewhere.
+  the crossings ask): 329 rooms, 140 lines in 57 events. 5 are decided, all drops, in 2 rooms: Sin `sins0200` lines
+  17-20 and Omega Ruins `omeg0000` line 42.
+  135 draw nothing: 19 ask for nothing, 20 are switched (a scene's line, or on in one story state only), 36 are story
+  scenes, 43 ask behind a condition, 11 carry to the same floor, 3 are room exits, 3 are scenes that take the player
+  elsewhere. Read before the review (which added the switch rule and the straight path) 12 were decided.
 - **Drawing:** `unity/FFXUnity/Assets/FFXU/Runtime/Map/README.md`: arrows on the minimap and the full map, revealed
   with the fog.
 
