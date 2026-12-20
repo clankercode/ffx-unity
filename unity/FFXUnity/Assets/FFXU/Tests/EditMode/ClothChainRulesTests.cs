@@ -471,6 +471,93 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SkinBelowAShortLinkIsPushedByTheLinkAbove()
+        {
+            // Lane B577 (census c121): the wedding dress's panels hang on 7-link chains, and the shin walks into a hem seam
+            // carried by link 1, one short link below that link's pivot: under a fifth of the chain's reach, so link 1
+            // had no leverage on it (review B507's rule) and nothing pushed it (0.959 of a leg radius in, walking). Link
+            // 0 turns the panel from the waist and has the leverage: the push goes to the nearest link up the chain that
+            // has it. The two panels hang either side of the leg, clear of it, and the leg swings forward between them
+            // through the seam.
+            (float Worst, int Pushes) Walk(bool leverUp)
+            {
+                var b = Build(body =>
+                {
+                    var hips = body.ByName[CanonicalRig.Hips];
+                    // either side of the left shin (x -0.66), 0.92 apart: every seam point is at most 1.10 from both
+                    // panels' link-1 pivots, under a fifth of link 1's 6.6 reach (1.32)
+                    foreach (var (name, x) in new[] { ("centre", -0.2f), ("side", -1.12f) })
+                    {
+                        var n0 = Node(body, name + "0", hips, new Vector3(x, -0.3f, 0.9f));
+                        var n1 = Node(body, name + "1", n0, new Vector3(0f, -4.1f, 0f));
+                        var n2 = Node(body, name + "2", n1, new Vector3(0f, -0.6f, 0f));
+                        // long links below the short one: link 1 reaches 6.6 to the tip, so every seam point (at most
+                        // 1.10 from its pivot) is under a fifth of that and link 1 alone has no leverage on it
+                        var n3 = Node(body, name + "3", n2, new Vector3(0f, -2f, 0f));
+                        var n4 = Node(body, name + "4", n3, new Vector3(0f, -2f, 0f));
+                        Node(body, name + "5", n4, new Vector3(0f, -2f, 0f));
+                    }
+                });
+                bool was = ClothChainDriver.SkinLeverUp;
+                try
+                {
+                    ClothChainDriver.SkinLeverUp = leverUp;
+                    // The seam row at the short link's end (carried by link 1), from one panel to the other across the shin.
+                    var cloth = new List<(Vector3 P, string A, float WA, string B)>();
+                    for (int k = 0; k <= 8; k++)
+                    {
+                        float t = k / 8f;
+                        cloth.Add((Vector3.Lerp(b.ByName["centre2"].position, b.ByName["side2"].position, t), "centre2", 1f - t, "side2"));
+                    }
+                    Skin(b, cloth);
+                    _bind.Clear();
+                    foreach (var key in new[] { "centre2", "side2" })
+                        _bind[key] = b.ByName[key].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                    var map = Map(b, Chain(b, "Cloth.4", "centre0", "centre1", "centre2", "centre3", "centre4", "centre5"),
+                        Chain(b, "Cloth.6", "side0", "side1", "side2", "side3", "side4", "side5"));
+                    var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                    Assert.That(specs.Count, Is.EqualTo(2));
+                    var drv = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                    Assert.Greater(drv.SkinSampleCount, 0, "the seam is sampled");
+                    var thigh = b.ByName[CanonicalRig.LeftUpperLeg];
+                    var shinBone = b.ByName[CanonicalRig.LeftLowerLeg];
+                    var footBone = b.ByName[CanonicalRig.LeftFoot];
+                    Quaternion thighRest = thigh.localRotation;
+                    float worst = float.NegativeInfinity;
+                    int pushes = 0;
+                    const float shinR = 0.7f;
+                    Run(drv, b, 240, f =>
+                    {
+                        // a straight leg striding forward (-x turns it to +z, the panels' side) and back
+                        float s = Mathf.Sin(f / 60f * Mathf.PI * 1.8f);
+                        thigh.localRotation = Quaternion.AngleAxis(-28f * s, Vector3.right) * thighRest;
+                    }, after: f =>
+                    {
+                        pushes += drv.LastSkinPushes;
+                        if (f < 30) return;
+                        foreach (var (p, a, wa, c) in cloth)
+                        {
+                            Vector3 q = wa * Pose(b, a, p) + (1f - wa) * Pose(b, c, p);
+                            worst = Mathf.Max(worst, (shinR - DistToSegment(q, shinBone.position, footBone.position)) / shinR);
+                        }
+                    });
+                    return (worst, pushes);
+                }
+                finally
+                {
+                    ClothChainDriver.SkinLeverUp = was;
+                    Object.DestroyImmediate(b.Root);
+                }
+            }
+            var (own, ownPushes) = Walk(false);
+            var (up, upPushes) = Walk(true);
+            Debug.Log($"b577 lever up: seam {own:F2} of the shin's radius with its own link only ({ownPushes} pushes), "
+                + $"{up:F2} with the link above ({upPushes} pushes)");
+            Assert.Greater(own, 0.25f, $"with its own link only the seam goes into the shin ({own:F2} of its radius)");
+            Assert.Less(up, 0.25f, $"the link above keeps the seam out of the shin ({up:F2} of its radius; {own:F2} own link only)");
+        }
+
+        [Test]
         public void SkinNearAChainsPivotDoesNotSwingTheWholeChain()
         {
             // Review B507: Auron's (c003) unmapped coat strip [29 30 31] on Tidus's walk: 29 and 30 share a place, so

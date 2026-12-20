@@ -4,6 +4,12 @@
 # Lane B523 owner rules: revive first; the named-fiend rules sit after the chest/rikku rules so the
 # two-slot skipped-reason list reaches the Mug rules first (their reasons are the useful ones).
 on auto_revive      | any   | ally_ko                                       | auto_revive        | ko
+# Lane B575 (owner, 2026-12-18): the Magic Urn fights (nagi05_06, nagi05_50) pay only by the helper's rule, so
+# the party runs from them: the game's own Flee, else a Smoke Bomb, each turn until it lands (the game's roll
+# is 3 in 4). While the Magic Urn helper mod is on the player chose to fight, and the two rules stand back.
+# Nobody left who can flee: Defend, never a hit on an urn.
+on urn_flee          | any   | urn_battle + mod_off:magic-urn-helper         | flee              | default
+on urn_hold          | any   | urn_battle + mod_off:magic-urn-helper         | defend            | default
 on chest_steal    | any   | chest_stealable                     | steal_chest | chest
 on chest_swap     | any   | chest_needs_thief                   | swap:thief  | default
 on chest_protect  | any   | chest_last_fiend                    | defend      | default
