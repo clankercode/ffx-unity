@@ -59,12 +59,15 @@ namespace FFXU.Modding
     /// <item><c>rooms</c> (lane B573; <c>--walk-rooms=MAP,ENT;MAP,ENT;...</c>, <c>--walk-exit=MAP</c>,
     /// <c>--walk-choice=NAME</c>, default <c>rikku</c>): with <c>--walk-exit</c> first walks out of the save's room by its
     /// exit to MAP (click to move), then jumps to each room in turn, and walks there with the stick
-    /// (<c>--walk-seconds=S</c>, default 12, turning every 1.5 s). From the renderer's own report each frame it logs
-    /// the room's entry (frames the game drew Tidus before control, and how many were the walker) and, under control,
-    /// the frames a Tidus leader was drawn as the game's own and the flips between the two, with every mini-game
-    /// state seen. It fails on any such frame under control, on a walked exit's entry frame that was not the walker,
-    /// and on a room it could not reach or count (a leader the game swapped, the chocobo, is reported, not judged;
-    /// pictures <c>room-MAP-*.png</c>).</item>
+    /// (<c>--walk-seconds=S</c>, default 12, turning every 1.5 s). Counted from what the renderer draws each frame
+    /// (its walk slot, <see cref="StateView3D.WalkSlotForTest"/>) whenever the game shows Tidus on stage: the room's
+    /// entry before control (visible frames: how many drew the walker, found no leader, waited for the walker's
+    /// model or were handed back; frames under a fade are logged, not judged) and, outside battle, the frames drawn
+    /// as the walker, the frames under control that showed the game's own Tidus, and the flips between the two while
+    /// control lasted, with every mini-game state seen. It fails on any Tidus frame under control, on a flip, on a
+    /// walked exit's visible entry frame that was not the walker, and on a room it could not reach or count (a
+    /// leader the game swapped, the chocobo, is reported, not judged; pictures <c>room-MAP-*.png</c>).
+    /// <c>--walk-choice=story</c> is the comparison run: it counts nothing.</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -1503,46 +1506,76 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// Lane B573: one room of <see cref="Rooms"/>, counted from the renderer's report (<see cref="WalkModel.Status"/>):
-        /// it reads the leader the renderer found, by flag, slot or character id, so a walk-in counts too. Review
-        /// (B573): only frames under control and outside battle count toward flips (a battle's own "battle" report and a
-        /// scene's hand-back are not flicker); the entry is judged by the room's mode (a walked exit's walk-in must stay
-        /// the walker, a jump's entry is only logged).
+        /// Lane B573: one room of <see cref="Rooms"/>, counted from what the renderer draws: the slot it draws as the
+        /// walker (<see cref="StateView3D.WalkSlotForTest"/>), so a leader found by character id in a walk-in counts
+        /// too. Review (B573): a frame is the walker's by that slot, never by <see cref="WalkModel.Status"/>
+        /// (<c>"loading"</c> is also the story's Tidus on screen while the walker is read), and a frame counts
+        /// whenever the game shows Tidus at all, whether or not the renderer found a leader: the bug this test is for
+        /// (owner, 2026-12-20, sins04) drew Tidus because none was found, which the status alone could not see. A
+        /// frame without the walker says why: no leader was found, the walker's model was still loading, or the gate
+        /// handed the leader back. Only frames under control and outside battle count toward a Tidus frame or a flip
+        /// (a battle's own report and a scene's hand-back are not flicker), and the entry is judged by the room's
+        /// mode (a walked exit's visible walk-in frames must all be the walker; a jump's entry is only logged).
         /// </summary>
         private sealed class RoomTally
         {
-            public int EntryFrames, EntryShown, Frames, Shown, StoryUnderControl, Flips, Swapped;
-            public string SwappedModel = "", States = "", LastStatus = "";
+            public int EntryFrames, EntryShown, EntryNoLeader, EntryLoading, EntryHanded, EntryFadingFrames,
+                EntryFadingShown;
+            public int Frames, Shown, Loading, StoryUnderControl, Flips, Swapped;
+            public string SwappedModel = "", States = "";
+            private bool _seenWalker, _lastWalker;
             private readonly HashSet<uint> _states = new HashSet<uint>();
+
+            /// <summary>The story's Tidus is on the leader while the walker's own model is not ready.</summary>
+            private static bool WalkerLoading =>
+                WalkModel.Status == WalkModel.StatusLoading || WalkModel.Status == WalkModel.StatusNoRig;
 
             public void Count(GameHost host, bool entry)
             {
+                // the story's own Tidus (the choice "story"): nothing to judge
+                if (!WalkModel.Chosen) return;
                 if (host.View.Current is not { } s || s.World.Battle) return;
-                string status = WalkModel.Status;
-                if (status == WalkModel.StatusBattle) return;
-                bool tidus = WalkModel.IsSwappableLeader(WalkModel.StoryModel);
+                if (WalkModel.Status == WalkModel.StatusBattle) return;
                 uint mg = host.Game?.MinigameState() ?? 0;
                 if ((mg & 0xff) != 0 && _states.Add(mg))
                     States += (States.Length > 0 ? "," : "") + $"0x{mg:x8}";
-                bool shown = status == WalkModel.StatusShown || status == WalkModel.StatusLoading;
+                bool walker = StateView3D.Instance is { } view && view.WalkSlotForTest >= 0;
                 if (entry)
                 {
-                    // a walk-in frame counts only while the game still draws the leader (a story leader: c001/c101)
-                    if (!tidus) return;
+                    if (!TidusShown(host)) return;
+                    // a frame under a fade is logged, not judged: what the owner can see is the frame after it
+                    if (s.World.Fading) { EntryFadingFrames++; if (walker) EntryFadingShown++; return; }
                     EntryFrames++;
-                    if (shown) EntryShown++;
+                    if (walker) EntryShown++;
+                    else if (WalkModel.StoryModel.Length == 0) EntryNoLeader++;
+                    else if (WalkerLoading) EntryLoading++;
+                    // any other such frame: the gate's verdict handed the leader back (status "story" or "minigame")
+                    else EntryHanded++;
                     return;
                 }
                 Frames++;
+                bool tidus = WalkModel.IsSwappableLeader(WalkModel.StoryModel);
                 if (!tidus && WalkModel.StoryModel.Length > 0) { Swapped++; SwappedModel = WalkModel.StoryModel; }
-                if (shown) Shown++;
+                if (walker) Shown++;
+                else if (WalkerLoading) Loading++;
                 bool control = SceneHold.PlayerControl(s.World);
-                if (!shown && tidus && control) StoryUnderControl++;
-                if (!control) return;
-                if (tidus && LastStatus.Length > 0 && (LastStatus == WalkModel.StatusShown) != (status == WalkModel.StatusShown)
-                    && status != WalkModel.StatusLoading && LastStatus != WalkModel.StatusLoading) Flips++;
-                if (status != WalkModel.StatusLoading) LastStatus = status;
+                if (control && !walker && TidusShown(host)) StoryUnderControl++;
+                if (!control) { _seenWalker = false; return; }
+                if (_seenWalker && walker != _lastWalker) Flips++;
+                _seenWalker = true;
+                _lastWalker = walker;
             }
+        }
+
+        /// <summary>
+        /// Review (B573): the game shows Tidus this frame (the leader's model, c001/c101, not hidden or culled),
+        /// whether or not the renderer found him.
+        /// </summary>
+        private static bool TidusShown(GameHost host)
+        {
+            foreach (var f in host.View.Actors())
+                if (f.Shown && f.Actor.Hidden == 0 && WalkModel.IsSwappableLeader(f.Actor.Model)) return true;
+            return false;
         }
 
         /// <summary>
@@ -1681,7 +1714,8 @@ namespace FFXU.Modding
                         yield return null;
                     }
                     if (!FieldReady()) { _lines.Add($"room {map}: no control within 120 s ({Describe()})"); bad = true; continue; }
-                    // a walked exit's walk-in keeps the walker on every frame the game draws Tidus walking in
+                    // a walked exit's walk-in keeps the walker on every visible frame the game shows Tidus walking in
+                    // (frames under the fade-in are logged, not judged)
                     if (walked && t.EntryShown < t.EntryFrames) bad = true;
                 }
                 int here = host.View.Current!.World.Map;
@@ -1715,13 +1749,21 @@ namespace FFXU.Modding
                     yield return null;
                 }
                 GameInput.SyntheticStick = Vector2.zero;
-                string line = $"room {here} {level}{(walked ? " (walked in)" : "")}: entry {t.EntryShown}/{t.EntryFrames} frames drawn as the walker; walking "
-                    + $"{t.Shown}/{t.Frames} drawn as the walker, {t.StoryUnderControl} Tidus frames under control, {t.Flips} flips"
+                string entered = $"entry {t.EntryShown}/{t.EntryFrames} visible frames drawn as the walker"
+                    + (t.EntryNoLeader > 0 ? $" ({t.EntryNoLeader} with no leader found)" : "")
+                    + (t.EntryLoading > 0 ? $" ({t.EntryLoading} while the walker's model loaded)" : "")
+                    + (t.EntryHanded > 0 ? $" ({t.EntryHanded} handed back)" : "")
+                    + (t.EntryFadingFrames > 0 ? $", {t.EntryFadingShown}/{t.EntryFadingFrames} while fading" : "");
+                string line = $"room {here} {level}{(walked ? " (walked in)" : "")}: {entered}"
+                    + $"; walking {t.Shown}/{t.Frames} drawn as the walker"
+                    + (t.Loading > 0 ? $" ({t.Loading} while the walker's model loaded)" : "")
+                    + $", {t.StoryUnderControl} Tidus frames under control, {t.Flips} flips"
                     + $"{(t.Swapped > 0 ? $", {t.Swapped} frames of a leader the game swapped ({t.SwappedModel}, status {WalkModel.Status})" : "")}"
                     + $"; mini-game states [{t.States}]";
                 _lines.Add(line);
                 Debug.Log("ffx selftest walk-model: " + line);
-                if (t.StoryUnderControl > 0 || t.Flips > 0 || t.Frames == 0) bad = true;
+                // the choice "story" counts nothing (it is the comparison run)
+                if (WalkModel.Chosen && (t.StoryUnderControl > 0 || t.Flips > 0 || t.Frames == 0)) bad = true;
             }
             Finish(!bad, string.Join("; ", _lines));
         }
