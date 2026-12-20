@@ -1128,7 +1128,9 @@ namespace FFXU.Runtime.Looks.Foliage
             /// <summary>Whether a frame worker (not the joining thread) ran the work.</summary>
             internal bool RanBeside { get; private set; }
 
-            internal void Start() => FrameWorkers.Run(() => Claim(true));
+            /// <summary>Queues the work on a frame worker. A cancelled room never starts it there (review r4 #2): a worker that
+            /// picks it up after the cancel leaves it, and a later Join (if the room still gets one) runs it itself.</summary>
+            internal void Start(CancellationToken ct) => FrameWorkers.Run(() => { if (!ct.IsCancellationRequested) Claim(true); }, ct);
 
             private void Claim(bool beside)
             {
@@ -3369,7 +3371,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 var mfFloor = floor;
                 var mfSupport = support;
                 moonflowWork = new SideWork<FloraMoonflow.BuiltData>(() => ComputeMoonflow(setup, mfFloor, mfSupport, moonflowDonors));
-                moonflowWork.Start();
+                moonflowWork.Start(ct);
             }
 
             var wlOpt = setup.WaterLevel;
