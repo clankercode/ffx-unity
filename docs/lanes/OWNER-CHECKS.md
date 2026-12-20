@@ -3612,7 +3612,7 @@ reserve portrait) may still show HD Auron's arm out of the coat (follow-up). Say
 
 ### 516. B574 release-package: run the Windows exe on a Windows PC
 Files: `FFXUnity-0.1.0-windows-x64.exe`, `SHA256SUMS` and `README.txt` from the main tree's
-`.scratch/release-package/0.1.0/` (copy them to the PC; Steam with FINAL FANTASY X/X-2 HD Remaster installed there).
+`.scratch/release-package/0.1.0/` after the full post-review rebuild (`tools/package.sh 0.1.0`; copy them to the PC; Steam with FINAL FANTASY X/X-2 HD Remaster installed there).
 1. `certutil -hashfile FFXUnity-0.1.0-windows-x64.exe SHA256` matches its line in `SHA256SUMS`.
 2. Double-click the exe. SmartScreen may say "Windows protected your PC" (the file is not signed): More info, Run anyway.
    No console window should appear; a small "Unpacking FFX Unity" window shows for a few seconds, then the game starts.
@@ -3637,6 +3637,16 @@ into Downloads; Desktop Mode, with the game installed through Steam).
 5. (Optional, Deck) Add the file to Steam as a non-Steam game and start it from Game Mode.
 Say if it fails to start (copy any terminal output), if a glibc or "version not found" error shows, or if the pad
 does not work. Known: built against glibc 2.35 (SteamOS 3.5+ and Ubuntu 22.04+ are newer).
+
+### 518. B572 airship-map-fixes: airship screen keys, route marks, off-screen course, Completionist
+Build: the first build with B572. On the airship destination screen (Glass and Minimal): hold Down past the last row;
+it wraps to the first and pauses a beat. Keyboard X, the pad's circle and the mouse back button go Back. Open the bug
+report box there, on the Aeons page, in the Shop and in battle; type, press Enter, Esc and X, click inside the box:
+nothing behind it moves. Pick a far place: the course stops at the screen edge with an arrow and the place's name; no
+yellow ball trail and no red cone under Glass or Minimal ("The game's" shows them). With mods on, the Completionist
+card lists Sin's and the Calm Lands' captures and sits clear of the Destination panel. Known: clicking a battler through
+the box in battle can still pick it (older); at 4:3 with both ends off screen only the first stretch of a course draws.
+Say if any key leaks through the box, or a card says "Nothing left" while captures remain.
 
 ## Done
 

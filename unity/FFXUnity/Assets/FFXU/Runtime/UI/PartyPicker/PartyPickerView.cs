@@ -790,19 +790,19 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private static bool ConfirmHeld()
         {
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.enterKey.isPressed || kb.numpadEnterKey.isPressed || kb.cKey.isPressed)) return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             return pad != null && pad.buttonSouth.isPressed;
         }
 
         private static bool PlayerActedNonDirectional(bool confirmTaken)
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.xKey.isPressed || kb.escapeKey.isPressed)) return true;
             if (!confirmTaken && ConfirmHeld()) return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             return pad != null && (pad.buttonEast.isPressed
                 || pad.buttonWest.isPressed || pad.buttonNorth.isPressed
                 || pad.leftShoulder.isPressed || pad.rightShoulder.isPressed);
@@ -811,7 +811,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private static bool PlayerActed()
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.upArrowKey.isPressed || kb.downArrowKey.isPressed
                 || kb.leftArrowKey.isPressed || kb.rightArrowKey.isPressed
                 || kb.wKey.isPressed || kb.aKey.isPressed
@@ -819,7 +819,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 || kb.enterKey.isPressed || kb.numpadEnterKey.isPressed
                 || kb.cKey.isPressed || kb.xKey.isPressed || kb.escapeKey.isPressed))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             return pad != null && (pad.dpad.up.isPressed || pad.dpad.down.isPressed
                 || pad.dpad.left.isPressed || pad.dpad.right.isPressed
                 || pad.buttonSouth.isPressed || pad.buttonEast.isPressed
