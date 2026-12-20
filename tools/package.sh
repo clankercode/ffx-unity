@@ -167,6 +167,8 @@ cp -- "$readme" "$out/README.txt"
 ( cd "$out" && sha256sum -- "${sums[@]}" README.txt > SHA256SUMS ) || fail "SHA256SUMS"
 
 step "census"
+# One byte order for every sort and comm below (comm misses matches when their collations differ).
+export LC_ALL=C
 check=$root/.scratch/package-census
 rm -rf -- "$check"
 mkdir -p -- "$check"
