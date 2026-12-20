@@ -2003,9 +2003,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      open to the wind); say if you'd rather it were bare (a "no sky" rule would also strip some open-water rooms).
      Result:
 273. **Message pages at ×2** (B294 dialogue-pages, 15bab781f). At ×2, talk to someone with a long message: each page stays until
-     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: each line
-     stays up about as long as at ×1 and one press moves on. The cutscene skip in a voiced scene still runs as fast as
-     before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
+     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: since B582
+     each line ends with its voice (half its ×1 time) and needs no press (check 520). The cutscene skip in a voiced
+     scene still runs as fast as before.
      Result:
 
 274. **Mod actions: Grant AP** (B290 mod-actions, 5db202f89). Load a save, open Esc › Mods (or F10 › Settings ›
@@ -2077,10 +2077,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      its own fly-off.
      Result:
 
-283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) At ×2, voiced story lines (devsave 6,
-     the Rikku/Blitzball talk) stay up as long as at ×1, as since B294; voiced field talk (Belgemine before her aeon
-     tutorial) still holds. (2) Windows in menus and tutorial panels (the aeon tutorial's own boxes, Esc menus) no
-     longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
+283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) Since B582 no voiced line
+     holds: story lines at ×2 (devsave 6, the Rikku/Blitzball talk) and field talk (Belgemine before her aeon
+     tutorial) end with their voice, half their ×1 time (check 520). (2) Windows in menus and tutorial panels (the
+     aeon tutorial's own boxes, Esc menus) no longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
      in a tutorial panel: it should not hang on after a sound ends.
      Result:
 
@@ -3610,6 +3610,34 @@ walking model and walk while the leader runs, turns, stops and plays scripted mo
 tucked hand should stay curled at the coat edge, never hang open by the hip. Known: menu figures (party picker,
 reserve portrait) may still show HD Auron's arm out of the coat (follow-up). Say if the hand hangs anywhere.
 
+### 516. B574 release-package: run the Windows exe on a Windows PC
+Files: `FFXUnity-0.1.0-windows-x64.exe`, `SHA256SUMS` and `README.txt` from the main tree's
+`.scratch/release-package/0.1.0/` after the full post-review rebuild (`tools/package.sh 0.1.0`; copy them to the PC; Steam with FINAL FANTASY X/X-2 HD Remaster installed there).
+1. `certutil -hashfile FFXUnity-0.1.0-windows-x64.exe SHA256` matches its line in `SHA256SUMS`.
+2. Double-click the exe. SmartScreen may say "Windows protected your PC" (the file is not signed): More info, Run anyway.
+   No console window should appear; a small "Unpacking FFX Unity" window shows for a few seconds, then the game starts.
+3. The first-run screen finds the game in your Steam library (or lets you pick the folder). Start a new game or load a
+   save, play a minute, quit from the menu.
+4. Run the exe again: no unpacking window this time, it starts straight away.
+5. Check `%LOCALAPPDATA%\FFXUnity\` holds one `0.1.0-win-...` folder, nothing was written beside the exe, and saves
+   are in `%USERPROFILE%\AppData\LocalLow\ffx-unity\FFX Unity\documents\`.
+6. (Optional) Delete `%LOCALAPPDATA%\FFXUnity\` and run again: it unpacks again and your saves are still there.
+Say if any step differs, especially a missing DLL or "VCRUNTIME" error, a console window, or the game not found.
+Known: wine only proved a headless boot; this is the first real Windows run.
+
+### 517. B574 release-package: run the Linux file on the Steam Deck or a desktop
+Files: `FFXUnity-0.1.0-linux-x64`, `SHA256SUMS` and `README.txt` from the same folder (copy them to the Deck, e.g.
+into Downloads; Desktop Mode, with the game installed through Steam).
+1. In Konsole: `sha256sum -c --ignore-missing SHA256SUMS` says OK for the file.
+2. `chmod +x FFXUnity-0.1.0-linux-x64`, then double-click it in Dolphin (or run `./FFXUnity-0.1.0-linux-x64`). The
+   first run unpacks for a few seconds (a progress window, or a progress line in the terminal), then the game starts.
+3. The first-run screen finds the game in your Steam library. Load a save, play a minute, quit from the menu.
+4. Run it again: it starts straight away. `~/.cache/ffxunity/` holds one `0.1.0-linux-...` folder; saves are in
+   `~/.config/unity3d/ffx-unity/FFX Unity/documents/`.
+5. (Optional, Deck) Add the file to Steam as a non-Steam game and start it from Game Mode.
+Say if it fails to start (copy any terminal output), if a glibc or "version not found" error shows, or if the pad
+does not work. Known: built against glibc 2.35 (SteamOS 3.5+ and Ubuntu 22.04+ are newer).
+
 ### 518. B572 airship-map-fixes: airship screen keys, route marks, off-screen course, Completionist
 Build: the first build with B572. On the airship destination screen (Glass and Minimal): hold Down past the last row;
 it wraps to the first and pauses a beat. Keyboard X, the pad's circle and the mouse back button go Back. Open the bug
@@ -3619,6 +3647,20 @@ yellow ball trail and no red cone under Glass or Minimal ("The game's" shows the
 card lists Sin's and the Calm Lands' captures and sits clear of the Destination panel. Known: clicking a battler through
 the box in battle can still pick it (older); at 4:3 with both ends off screen only the first stretch of a course draws.
 Say if any key leaks through the box, or a card says "Nothing left" while captures remain.
+
+### 519. B577 cloth-round: wedding train edge, feathers, KO scarf, braids
+Build: the first build with B577. Macalania (maca01): walk Yuna in the wedding dress along the left edge; the train
+edge stays whole, with no flicker and no dark patch (the review saw part of the train draw darker for two frames:
+say if you see it). Bevelle: run in the feathered outfit; the feathers stay out of the swinging arms. Battle: let
+Rikku get KO'd; her scarf lies on her body and settles, not standing up. Anywhere with Rikku: her braids hang and
+swing from below the head. Lulu walking: her skirt cuts her shins no more than before.
+Result:
+
+### 520. B582 cutscene-speed-hang: voiced lines end with their voice above ×1
+Build: the first build with B582. At ×2 and ×3 on devsave 6 (Besaid's arrival): every voiced line ends with its
+voice, with no silent wait and no Confirm needed. A long unvoiced talk box (a Kilika villager) still takes one
+Confirm per page. Say whether ×4 is too quick to read ("Yeah!" is up 0.15 s there).
+Result:
 
 ## Done
 
