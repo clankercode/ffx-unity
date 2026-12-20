@@ -605,6 +605,13 @@ differs by more than 0.02 or a vertex moves more than half a pixel. The same A/B
 opening (`--intro-pyrefly-bench=FILE --intro-jobs-ab`: pauses one second after the start frame, keeps
 `opening-ab-managed.png` and `-jobs.png` next to FILE).
 
+**Pyrefly census (lane B581).** `--selftest-pyre-census=OUT.tsv --pyre-census-battles=SAVE:F,G,N;SAVE:F,G,N;...`
+(dev builds, `PyreCensusSelfTest`) loads each developer save, starts the battle, waits for the monsters' models and
+4 s more, then samples every monster's posed body as a death would (`BodySampler`) and writes one TSV row per monster:
+battle, slot, model, points, bulk radius, AABB radius, flies before B581 (the 64 cap) and after. It harms no one, so a
+boss that ends in a cutscene is measured too. A battle that cannot be reached is a row with its reason
+(`devsave_refused`, `battle_timeout`, ...). Passes when at least one body was measured; log lines `ffx pyre-census:`.
+
 **Farplane probe (lanes B249, B262).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` or
 `--devsave` save with the player's control (optionally warping first with `--farplane-warp=MAP[:ENT]`, dwelling with
 `--farplane-dwell=S`, or proceeding without control via `--farplane-no-control`), or with

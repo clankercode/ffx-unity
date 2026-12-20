@@ -82,6 +82,61 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B581 endgame-pyreflies: LANDED 65f3e16bc (lane 11e0ae73e)
+Owner reports 2026-12-20 (sins06). (1) Count: a held or cutscene death keeps its slot's last body sample
+(`KeepBody`/`TakeKeptBody`), so Braska's Final Aeon's real kill goes 12 -> 139; the cap a death is 200 (was 64) by
+radius (`CountForRadius`: 12 to r 10, +4 a unit, 200 at r >= 57), 400 on screen in all; census 33/33 boss battles,
+the 24 bodies with r >= 23 rise to 71-200, none fall. (2) Near camera: each ribbon held to 80 px half-width (flash 160)
+on a 540-line screen, light dimmed by the same ratio and faded to 0 at the near plane (`NearCap`/`NearFade` shared by
+jobs and managed). Cost at 200 flies +1.16 ms GPU (x-left), main and render thread flat. Lane by Opus high; Opus high
+review: land with follow-ups, 1 fix (census self-test steps under `SelfTestSteps.Start`, 9454d8a05); EditMode 117/117,
+caps and near rule reverted 15/86 fail. Batch 253. Owner check 522.
+Follow-ups (review: `.scratch/landed/endgame-pyreflies/REVIEW.md` or the ticket log): (a) a before/after clip of the
+sins06 close-up itself: the lane's near stills did not reproduce the owner's wash, so the fix is shown by rule only;
+(b) retake the BFA kill clip a few frames before the game's death fade (both sides black now); (c) `MakeRoom` can end
+an overlapping burst before it was ever drawn (Sin's fins, Omnis): prefer ending drawn bursts; (d) the 400-fly GPU cost
+(~2.3 ms) is estimated from 200, not measured.
+
+## B575 audit-small-fixes: LANDED 63979d727 (lane 676936170)
+Report audit (2026-12-20) items. (1) Hint rows: the shared `KeyRunLabel` rule now breaks a label as wide as its text
+inside the room its parent leaves it, and keeps the broken lines while the room stays (Arena footer was squeezed to
+two letters a line). (2) "|||" is the game's Roman III (US text bytes), no change. (3) Smarter Autobattle: new `flee`
+action (the game's Flee, else a Smoke Bomb; no cheat) and default-profile rules `urn_flee` / `urn_hold` for Magic Urn
+battles with `magic-urn-helper` off; `ffxu.mods.enabled(id)` is mod API 55 (B580 brings 54). (4) Airship music not
+solved, no cause found. Lane by glm54; glm54 medium review: land with follow-ups, 6 fixes (weak parent watch
+d18112d71, never-breaking labels kept c729a238b, padded column frame 953ec5d35, census rewritten to really measure
+squeezing 62dbc1422, mod ids over 64 chars answered at parse d4cef8fca, API number in the report 55c220a60).
+EditMode 623/621/1 fail/1 skip (the 100 ms mod-load budget under load; class rerun clean). Batch 252. Owner check 521.
+Follow-ups (review: `.scratch/landed/audit-small-fixes/REVIEW.md` or the ticket log): (a) item 4 airship music: a
+bus dump in a plain run on the bridge (map 194) and the deck; (b) when B580 lands, keep both API 54 and 55;
+(c) an EditMode GC check on a VisualElement must dispose its panel; (d) no IL2CPP build was made of the new
+`ParentWatch` (weak references only, by the rule IL2CPP-safe).
+
+## B582 cutscene-speed-hang: LANDED cb4393416 (lane 37cf51fce)
+Owner report: cutscenes at ×2/×3 hung on a silent wait after each voiced line. The voice-end hold (B294/B307) is
+gone from `msg_skip.rs`: a voiced line at ×N is now up 1/N of its ×1 time and ends with its voice; the per-page
+Confirm lock for long unvoiced boxes stays; B380's exclusions now only decide what `ffxu_message_voice_x1_ms`
+reports (cap renamed `VOICE_X1_CAP_MS`). Lane by Opus; glm54 high review: land with follow-ups, 2 fixes (page tests
++ rename 41b920633, self-test clip wait 119b6aca9). native 1149/0/4, clippy clean, EditMode 382/382. Batch 251
+POSTLAND OK. Owner check 520; checks 273 and 283 (1) corrected. Follow-ups: (a) room load about 4.5 s at every
+speed; (b) `IWK_us.webm` refuses catch-up and draws at 5-25 fps on x-left; (c) the 40 s watchdog line from
+upstream's `check_hang` while a report pauses the player; (d) whether any voiced box has `{01}` pages (the game's
+script closes those); (e) `TrackVoiceLinger` would FAIL a scene whose script keeps a voiced box up on purpose (dev
+self-test only); (f) `--skip-wav` allocates its capture buffer on the main thread (dev self-test only).
+
+## B577 cloth-round: LANDED 431f7bce2 (lane 9e73d868b)
+Report-audit cloth round: wedding train edge in maca01 (floor cut, hem rests on the floor under it), Bevelle feathers
+clear of the arms, ragdoll scarf speed cap (40/s against its origin joint, only while ragdolled) and sleep, Rikku's
+braids released below the skull (`SkullLowDepth` 0.25), c121 hem lever (0.971 → 0.536, ceiling 0.55). Lane by
+Opus; Opus high review: land with follow-ups, fix 9144bd30a (speed-cap test now fails without the cap). Real
+fail-first against ffxu-dev rules 346/336/10; HEAD 346/346. Batch 251 POSTLAND OK. Owner check 519. Follow-ups:
+(a) Lulu (c006) legs walk 0.959 against its 0.96 ceiling (was 0.888): find which of bend cap, arm clear or skull
+rule moved it and win the margin back; (b) c121 back panel between both shins; (c) maca01 frames 314-315: part of
+the train draws darker (under-floor depth pass or shading?); (d) `tools/unity.sh` `remote_env` should forward
+`FFXU_HD_CENSUS_DIR` (census tests skip silently on x-left); (e) cost: paired interleaved runs before quoting the
+main-thread drop, quote `pose/actors_total` for cloth; (f) walk self-test leader never moves; hiku02 hem; (g)
+process: run fail-first against the base branch's rules.
+
 ## B583 bsyt06-fayth-model: LANDED a68239613 (lane 07d591c99, report only)
 Owner report (bsyt06, tan wedges beside the fayth relief). Not ours: the wedges are tips of the game's own relief
 (room mesh 0) standing in front of the `bsyt06-fp3` rock layer (texture 14848_19, flags 0x9, LessEqual, no depth write),
@@ -483,7 +538,11 @@ e50ee99ec/4cfefdd04/d8326abfa: room-warp self-test waits outlast the foliage rev
 587/0/1; x-left devsave 7 paused write 0 updates over 38 frames, room-warp self-test exit 0. Batch 213 POSTLAND OK. No
 owner check. Follow-ups: (a) CopyTable's one-pass list detection assumes MoonSharp's enumeration order; (b)
 WarpWait.CoverUp does not check RevealHolding either (class fix for other warp waiters); (c) over_ms includes overhead
-outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes were not run.
+outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes were not run; (e) release 274
+(2026-12-21): on x-left at load 25 on 16 cores TheBudgetStopsWithinFiveMsOfItsLimit came in 40-61 ms over, even on
+runs with the thread on its CPU and no collection (one table-growth step overruns on a full box). The test now skips
+above 0.75 runnable per core; re-measure on a quiet box and consider a clock check inside native helpers and table
+growth so the stop holds on a busy one.
 
 ## B554 completionist-regions: LANDED c36e20f01 (lane 1c8dfe0ea)
 Every region card on the airship's destination screen says what is left to do there; Sin, Bevelle/Highbridge and Calm

@@ -162,7 +162,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 Items = _jItems, Samples = _jSamples, Planes = _jPlanes,
                 EyeAt = eyeAt, Forward = forward, Right = right, Up = up,
-                KindPlaced = PlacedKind, FarFade = FarFlyFade ? 1 : 0, PxPerDist = pxPerDist, MinDepth = minDepth,
+                KindPlaced = PlacedKind, FarFade = FarFlyFade ? 1 : 0, PxPerDist = pxPerDist, MinDepth = minDepth, Near = camera.nearClipPlane,
                 Scratch = _jScratch, Trail = _jTrail, Side = _jSide, Ages = _jAges, Lights = _jLights, Half = _jHalf,
                 Counts = _jCounts,
             }.Schedule(count, 4);
@@ -341,6 +341,8 @@ namespace FFXU.Runtime.Effects.Remaster
             [ReadOnly] public NativeArray<float4> Planes;
             public float3 EyeAt, Forward, Right, Up;
             public float PxPerDist, MinDepth;
+            // lane B581: the camera's near plane, for the near-camera fade
+            public float Near;
             // lane B249: the placed fly's light-quad kind and the far-fly rule, copied in by the managed side (a static of the
             // jobs' math class would have Burst compile its constructor, and the rule reads the command line)
             public float KindPlaced;
@@ -358,7 +360,10 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (it.Kind == KindFlash)
                 {
                     float k = it.Age / PyreFlight.Flash;
-                    Quad(vb + ItemQuadAt, it.Centre, it.Radius * (1.4f + 0.6f * k), new float4(0, 0, it.Age, 2), new float4(it.Hue, it.Seed, 1, 0));
+                    // lane B581: never wider than FlashMaxHalfPx on the screen, and gone at the near plane
+                    float depth = math.dot((float3)it.Centre - EyeAt, Forward);
+                    float half = PyreSmokeMath.NearCap(it.Radius * (1.4f + 0.6f * k), MaxF(0.5f, depth), PxPerDist, PyreSmokeMath.FlashMaxHalfPx, out float dim);
+                    Quad(vb + ItemQuadAt, it.Centre, half, new float4(0, 0, it.Age, 2), new float4(it.Hue, it.Seed, dim * PyreSmokeMath.NearFade(depth, Near), 0));
                     c.y = 2;
                 }
                 else if (it.Kind == KindFly)
@@ -379,7 +384,9 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (!(light <= 0))
                     {
                         float3 head = Head(it.Fly, it.Centre, it.Radius, age);
-                        float dist = MaxF(0.5f, math.dot(head - EyeAt, Forward));
+                        float depth = math.dot(head - EyeAt, Forward);
+                        light *= PyreSmokeMath.NearFade(depth, Near);
+                        float dist = MaxF(0.5f, depth);
                         float px = dist * PxPerDist;
                         float share = it.Radius / MaxF(1e-3f, dist * PxPerDist * 540f);
                         float size = 32 * it.Fly.Size * Clamp(share / DesignFlight, 0.55f, 1.2f);
@@ -415,7 +422,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (it.Light > 0.002f && headInFront)
                     {
                         PyreSmokeMath.PlacedGlow(rawQuadPx, it.Size, FarFade != 0, out float quadPx, out float extent);
-                        Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light, extent), farWarm);
+                        Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light * PyreSmokeMath.NearFade(depth, Near), extent), farWarm);
                         c.y = 1; c.z = 1;
                     }
                 }
@@ -633,7 +640,8 @@ namespace FFXU.Runtime.Effects.Remaster
                             float3 d0 = s0 - view * (math.dot(s0, view) * invViewSqr);
                             float3 d1 = s1 - view * (math.dot(s1, view) * invViewSqr);
                             float l0 = math.length(d0), l1 = math.length(d1);
-                            if (l0 > 1e-5f && l1 > 1e-5f)
+                            float least = PyreSmokeMath.TurnMinSegment(math.length(p));
+                            if (l0 > least && l1 > least)
                             {
                                 float3 u0 = d0 / l0, u1 = d1 / l1;
                                 float turn = Atan2(math.length(math.cross(u0, u1)), math.dot(u0, u1));
@@ -659,14 +667,19 @@ namespace FFXU.Runtime.Effects.Remaster
                     float3 p = Trail[sb + i];
                     float3 view = p - EyeAt;
                     float share = Clamp01((age - Ages[sb + i]) * invHistory);
-                    float dist = MaxF(0.5f, math.dot(view, Forward));
+                    float depth = math.dot(view, Forward);
+                    float dist = MaxF(0.5f, depth);
                     float half = MaxF(Half[sb + i], (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist);
+                    // lane B581: no wider than NearMaxHalfPx on the screen (its light drops with the width cut), and
+                    // gone at the near plane
+                    half = PyreSmokeMath.NearCap(half, dist, PxPerDist, PyreSmokeMath.NearMaxHalfPx, out float nearDim);
                     float3 side = Side[sb + i];
                     var a = new Vector4(-half, share, Ages[sb + i], 0);
                     // lane B249: a placed fly's trail keeps its few pixels at any distance; its light follows the width it has
                     float floorPx = (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist;
                     float light = Lights[sb + i];
                     if (attenuate && FarFade != 0 && Half[sb + i] < floorPx) light *= Half[sb + i] / floorPx;
+                    light *= nearDim * PyreSmokeMath.NearFade(depth, Near);
                     var bb = new Vector4(hue, seed, light, half);
                     int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
                     float3 delta = Trail[sb + i0] - Trail[sb + i1];
@@ -832,6 +845,53 @@ namespace FFXU.Runtime.Effects.Remaster
             float t = Clamp01(1f - sizeShare);
             return MaxFarWarmth * t * t * (3f - 2f * t);
         }
+
+        /// <summary>
+        /// Lane B581 (owner 2026-12-20, close-ups "jank"): the widest a pyrefly's smoke ribbon may be on the screen, as a
+        /// half-width in px of a 540-line picture. A trail's width is in world units, so one passing close to the camera
+        /// (more so in a narrow close-up shot) spread into a haze over the whole frame. Past this the ribbon keeps this
+        /// width and its light drops by the same ratio (<see cref="NearCap"/>). A death seen from a battle's own camera
+        /// stays under it.
+        /// </summary>
+        internal const float NearMaxHalfPx = 80f;
+        /// <summary>Lane B581: the same for the death's flash at the body's centre (half-size, px of 540).</summary>
+        internal const float FlashMaxHalfPx = 160f;
+        /// <summary>Lane B581: lights fade in from the near plane to this many times its distance (no pop at the plane).</summary>
+        internal const float NearFadeFrom = 2f;
+
+        /// <summary>
+        /// Lane B581: <paramref name="half"/> (world units, at <paramref name="dist"/> from the eye) held to at most
+        /// <paramref name="maxPx"/> px of 540 on the screen; <paramref name="dim"/> is the share of the light kept (the
+        /// capped width over the asked one, 1 under the cap). A NaN passes through unchanged.
+        /// </summary>
+        internal static float NearCap(float half, float dist, float pxPerDist, float maxPx, out float dim)
+        {
+            float most = maxPx * dist * pxPerDist;
+            if (!(half > most) || !(most > 0f)) { dim = 1f; return half; }
+            dim = most / half;
+            return most;
+        }
+
+        /// <summary>
+        /// Lane B581: how much of a light at <paramref name="depth"/> along the view is kept: none at or before the near
+        /// plane, all from <see cref="NearFadeFrom"/> times its distance, smooth between (and none for a NaN depth).
+        /// </summary>
+        internal static float NearFade(float depth, float near)
+        {
+            if (!(depth > near)) return 0f;
+            float far = near * NearFadeFrom;
+            if (!(far > near) || depth >= far) return 1f;
+            float t = (depth - near) / (far - near);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>
+        /// Lane B581: the shortest trail segment whose direction counts for the turn cap, at <paramref name="distFromOrigin"/>
+        /// from the world origin. A shorter one (a tail tip a few ten-thousandths of a second long) is float rounding more
+        /// than direction: its turn, and the width cap from it, came out differently in the jobs and managed builds (0.55 px
+        /// at a 124-fly burst's tail tip). About 1000 float steps at that distance; under a millimetre near the origin.
+        /// </summary>
+        internal static float TurnMinSegment(float distFromOrigin) => 1e-5f + 1e-4f * distFromOrigin;
 
         internal static float LightQuadYScale(float kind, float extent)
             => kind > 0.5f && kind < 1.5f && extent > LightQuadReach ? LightQuadReach / extent : 1f;

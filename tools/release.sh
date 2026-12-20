@@ -251,9 +251,13 @@ fail() { step "FAIL $*"; summary; exit 1; }
 waitmem() { while [[ $(free -g | awk '/^Mem:/{print $7}') -lt 8 ]]; do sleep 30; done; }
 export CARGO_BUILD_JOBS=4
 
+# .scratch/release-NNN.pid marks a running build for the land batch (.scratch/land-batch.sh waits while one is live):
+# landing mid-build moves HEAD and fails the release (273). Written here, removed on any exit.
+pidfile=$scratch/release-$n.pid
+printf '%s\n' "$$" > "$pidfile"
 # The build lock once for every build step (the nested tools inherit it), first in line (tools/shared.sh); given back
 # before the smoke checks, which don't build. A release that ends early drops its place in line too.
-trap build_lock_exit EXIT
+trap 'build_lock_exit; rm -f "$pidfile"' EXIT
 begin build lock
 take_build_lock --priority 2>> "$log"; end   # not in a pipe: the lock (fd 8) and its export stay in this shell
 step "native: $native_plan: $why_native"
