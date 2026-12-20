@@ -679,6 +679,11 @@ namespace FFXU.Tests
             // 8.9 ms over: each call allocates, and one collection of the editor's heap (a full one took 638 ms there)
             // is a pause no budget check can split. So each run starts on a freshly collected heap, and a run that met
             // a collection anyway is not judged; the best of the runs without one keeps the 5 ms bound (RULES B557).
+            // Release 274 run 10: the dump loop still stopped 9.2 and 11.4 ms over at 20 ms (0 at 50 ms), with no
+            // collection: a call is excused until it has done ModBudget.FreeSteps of work (lane B91), a host call counts
+            // HostCallSteps, and about 1,250 dumps took longer than 20 ms on x-left, so the stop came at FreeSteps, not
+            // at the deadline. That is the excuse working as meant; the host-call loops now spend FreeSteps first in
+            // plain Lua (well under a millisecond), so the 5 ms bound measures the stop itself.
             double perCore = LoadPerCore();
             bool quiet = perCore <= 0.75;
             TestContext.WriteLine("load " + perCore.ToString("0.00") + " per core");
@@ -688,8 +693,8 @@ namespace FFXU.Tests
                 "while true do end",
                 "local t = {}\nwhile true do t[#t + 1] = 1 end",
                 "local t = {}\nwhile true do t[#t + 1] = {} end",
-                "while true do ffxu.dev.dump(0x1000, 64) end",
-                "while true do local _ = ffxu.state.map end",
+                PastFreeSteps + "while true do ffxu.dev.dump(0x1000, 64) end",
+                PastFreeSteps + "while true do local _ = ffxu.state.map end",
             };
             foreach (string loop in loops)
             foreach (int budget in new[] { 20, 50 })
@@ -723,6 +728,10 @@ namespace FFXU.Tests
                                           + best.ToString("0.0") + " ms over\n" + loop + " @" + budget + " ms");
             }
         }
+
+        /// <summary>Plain Lua that does more than <see cref="ModBudget.FreeSteps"/> of work (about 2 instructions a turn)
+        /// before a loop starts, so the loop's stop is judged against the deadline and not against the B91 excuse.</summary>
+        private static readonly string PastFreeSteps = "for _ = 1, " + ModBudget.FreeSteps + " do end\n";
 
         /// <summary>The one-minute load average per logical core (Linux /proc/loadavg), or 0 where it cannot be read.</summary>
         private static double LoadPerCore()
