@@ -621,6 +621,13 @@ pub fn clear_party_eternal_autolife(exec: &mut Exec) -> Result<usize, String> {
         if !arena.is_mapped(actor, BTL_ACTOR_SIZE as usize) {
             continue;
         }
+        // The mod asks on every update while the option is on, and after the first
+        // clear no actor holds the grant: read the one-byte mark first and copy a
+        // record only where there is something to clear, so an ask that changes
+        // nothing allocates nothing.
+        if u8_at(&read, actor.wrapping_add(BTL_ETERNAL_AUTOLIFE)).unwrap_or(0) == 0 {
+            continue;
+        }
         let mut record = vec![0u8; BTL_ACTOR_SIZE as usize];
         arena.read_bytes(actor, &mut record);
         if !clear_eternal_autolife_in(&mut record) {
