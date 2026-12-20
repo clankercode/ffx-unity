@@ -9,15 +9,20 @@
 //!
 //! An event line trigger is a worker of type 2 (`LineTrigger`) that sets a line (`TriggerSetLine`) and changes
 //! no map (a line that does is a room exit). Crossing the line asks the worker to run its crossing entry (trigger
-//! kinds 4-6: crossed, crossed without a touch, after the crossing; script.md, "Trigger entries"). There the
-//! script takes control and, along at most [`REQUEST_DEPTH`] requests, asks an entry of the player's worker (the
-//! one that called `SetPlayer`) to move: a `MoveSetTarget` that a `MoveStart` follows, or a `SetPos`. The player
-//! is then on the floor of that place, from whichever side the line was crossed: the line lets the player pass
-//! one way only, towards that floor. A request to any other worker is followed only for a request back to the
-//! player's worker: an NPC's walk is not the player's carry. The line is one way when the place is within
-//! [`REACH`] of the line and its floor is [`FLOOR_GAP`] clear of both ends of the line: above them
-//! [`Verdict::Up`], below [`Verdict::Down`]. Anything else (a story entry, a scene taking the player elsewhere,
-//! a carry along the line's own floor, code this reader cannot read) is [`Verdict::Undecided`] and draws nothing.
+//! kinds 4-6: the line crossed; a touch beginning or a crossing without one; after such a crossing, or a touch
+//! ending; script.md, "Trigger entries"). There the script takes control and, along at most [`REQUEST_DEPTH`] requests, asks an entry of the
+//! player's worker (the one that called `SetPlayer`) to move: a `MoveSetTarget` that a `MoveStart` follows, or a
+//! `SetPos`. The player is then on the floor of that place, from whichever side the line was crossed: the line
+//! lets the player pass one way only, towards that floor. A request to any other worker is followed only for a
+//! request back to the player's worker: an NPC's walk is not the player's carry. The line is one way when the
+//! place is within [`REACH`] of the line and its floor is [`FLOOR_GAP`] clear of both ends of the line: above them
+//! [`Verdict::Up`], below [`Verdict::Down`]. Anything else (a story entry, a scene taking the player elsewhere, a
+//! carry along the line's own floor, code this reader cannot read) is [`Verdict::Undecided`] and draws nothing.
+//!
+//! The trigger must also be there to cross whenever the room runs. Most lines that carry the player are a scene's:
+//! the crossing entry switches its own trigger off once it has fired, or the room's start switches it on only in
+//! one story state. Such a line is off when the player walks there in free play, so it is no way over anything
+//! ([`Undecided::Switched`], [`Undecided::Gated`]), whatever its carry would be.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -37,6 +42,13 @@ const SET_POS: [u16; 2] = [0x0126, 0x0013];
 const SET_PLAYER: u16 = 0x0043;
 /// The worker type of line triggers.
 const LINE_TRIGGER: u16 = 2;
+/// `TriggerSetActive` and `TriggerSetActive2`: switch the worker's own trigger off (0) or on (1).
+const SET_ACTIVE: [u16; 2] = [0x0056, 0x005c];
+/// `WorkerTriggerSetActive`: switches another worker's trigger off or on.
+const WORKER_SET_ACTIVE: [u16; 2] = [0x0132, 0x0133];
+/// `DisableTrigger`: switches one trigger kind of the worker's own trigger off (`EnableTrigger`, `0x34`, only switches
+/// one on, so the reader need not read it).
+const DISABLE_KIND: u16 = 0x0035;
 /// The entry each trigger kind asks a line trigger to run, by kind 0-7 (`None`: no request): FFX.exe's default
 /// table for types 2 and 3, until `SetTriggerEntry` (opcode `79`) changes one.
 const DEFAULT_ENTRIES: [Option<usize>; 8] = [Some(2), Some(3), None, Some(5), Some(4), Some(6), Some(7), Some(1)];
@@ -51,22 +63,27 @@ const FLOOR_GAP: f64 = 1.0;
 const REACH: f64 = 100.0;
 /// The natives whose argument count this reads (script.md, "Natives", and `ffx_import`'s gamedata table); a
 /// native not here leaves the stack unknown.
-const ARGS: [(u16, usize); 21] = [
+const ARGS: [(u16, usize); 26] = [
     (0x0013, 3), // setPosition
     (0x0014, 2), // MoveTargetXZ
     (0x0015, 3), // MoveSetTarget
     (0x0016, 1), // MoveSetSpeed
     (0x0018, 3), // MoveStart
     (0x001a, 0), // MoveWait
+    (0x0034, 1), // EnableTrigger
+    (0x0035, 1), // DisableTrigger
     (0x0036, 1), // WorkerStopMoveAll
     (0x0037, 1), // WorkerStopTurnAll
     (0x0054, 6), // TriggerSetLine
+    (0x0056, 1), // TriggerSetActive
+    (0x005c, 1), // TriggerSetActive2
     (0x005d, 0), // ControlEnable
     (0x005e, 0), // ControlDisable
     (0x005f, 0), // WaitForever
     (0x007a, 2), // LineExtend
     (0x0126, 3), // SetPos
     (0x0132, 2), // WorkerTriggerSetActive
+    (0x0133, 2), // WorkerTriggerSetActive
     (0x0042, 1), // SetPartyIndex
     (0x0043, 0), // SetPlayer
     (0x0011, 2), // MapChange: map, entrance
@@ -82,16 +99,24 @@ pub enum Verdict {
     Up,
     /// Crossing the line, from either side, leaves the player on the floor below it: the way down.
     Down,
-    /// The crossing is story, a scene taking the player elsewhere, a carry along the line's own floor, or could
-    /// not be read: no arrow.
+    /// The crossing is story, a scene taking the player elsewhere, a carry along the line's own floor, could not
+    /// be read, or its trigger is not on whenever the room runs: no arrow.
     Undecided,
 }
 
-/// Why a line trigger got no verdict.
+/// Why a line trigger got no verdict. A line whose trigger a scene switches also has a crossing the reader may have
+/// read or not: when the crossing itself says nothing (no request, one behind a condition, a carry to the same
+/// floor...), that reason is kept, and the switch is named only when the crossing alone would have decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Undecided {
     /// No crossing entry asks for anything.
     Nothing,
+    /// The line's own script leaves its trigger off: switched off once a crossing has fired, or on only in a story
+    /// state. A scene's line: off whenever the player may walk there freely.
+    Switched,
+    /// Another worker's script leaves the trigger off: it switches it off for good, by a condition, or to a state
+    /// the script computes.
+    Gated,
     /// The crossing entries ask other workers only (a scene): nothing moves the player.
     Story,
     /// The carry takes the player to a place far from the line ([`REACH`]): a scene, not a way across.
@@ -357,6 +382,7 @@ fn line(script: &Script, w: usize, players: &[usize]) -> Option<Line> {
         return None;
     }
     let (calls, table) = calls(script, w);
+    let switched = switched_off(script, w, &calls);
     // a line that changes the map is a room exit
     if calls.iter().any(|c| c.native.is_some_and(|n| MAP_CHANGES.contains(&n))) {
         return None;
@@ -434,12 +460,69 @@ fn line(script: &Script, w: usize, players: &[usize]) -> Option<Line> {
     if why == Undecided::Nothing && target.is_none() && asked > 0 {
         why = Undecided::Story;
     }
+    // a scene's line is no way over anything, whatever its carry would be
+    if let Some(reason) = switched {
+        why = why.at_least(reason);
+    }
     let verdict = if why == Undecided::Nothing && !floors.is_empty() && floors.iter().all(|f| *f == floors[0]) {
         if floors[0] { Verdict::Up } else { Verdict::Down }
     } else {
         Verdict::Undecided
     };
     Some(Line { worker: w, ends, verdict, why, target, reach, place })
+}
+
+/// Why the player cannot cross line trigger `w` whenever the room runs, when its script switches the trigger itself:
+/// a scene's line, off until its story state or once it has fired, is no way over anything. `None` for a trigger no
+/// entry of the room leaves off.
+fn switched_off(script: &Script, w: usize, own: &[Call]) -> Option<Undecided> {
+    // its own `TriggerSetActive`, and a `DisableTrigger` of a crossing kind (`EnableTrigger` only switches on)
+    let own_switches = || {
+        own.iter().filter_map(|c| {
+            match c.native {
+                Some(n) if SET_ACTIVE.contains(&n) => Some(arg(c, 0)),
+                Some(DISABLE_KIND) if arg(c, 0).is_none_or(|kind| CROSSINGS.contains(&kind)) => Some(Some(0)),
+                _ => None,
+            }
+            .map(|on| (c.entry, c.conditional, on))
+        })
+    };
+    if left_off(own_switches()) {
+        return Some(Undecided::Switched);
+    }
+    (0..script.workers().len())
+        .filter(|&other| other != w)
+        .find_map(|other| {
+            let (calls, _) = calls(script, other);
+            let of_this = || {
+                calls
+                    .iter()
+                    .filter(|c| c.native.is_some_and(|n| WORKER_SET_ACTIVE.contains(&n)) && arg(c, 0) == Some(w))
+                    .map(|c| (c.entry, c.conditional, arg(c, 1)))
+            };
+            left_off(of_this()).then_some(Undecided::Gated)
+        })
+}
+
+/// Whether one worker's switches of a trigger, read in code order, leave it off: an entry that ends with the trigger
+/// off (the next entry need never run), or any switch a condition, a jump or the script's own sums decides.
+fn left_off(switches: impl IntoIterator<Item = (usize, bool, Option<usize>)>) -> bool {
+    let (mut entry, mut off) = (usize::MAX, false);
+    for (at, conditional, on) in switches {
+        if at != entry {
+            // the entry just left ends with its trigger off: the next entry need never run
+            if off {
+                return true;
+            }
+            entry = at;
+        }
+        off = match if conditional { None } else { on } {
+            Some(0) => true,
+            Some(1) => false,
+            _ => return true,
+        };
+    }
+    off
 }
 
 /// A carry to a height, with its x and z when they are known.
@@ -845,6 +928,82 @@ mod tests {
         read(script).iter().map(|l| (l.worker, l.verdict)).collect()
     }
 
+    /// A line whose crossing entry switches its own trigger off fires once: `TriggerSetActive` (`0x56`) sets the
+    /// trigger's active bit. Besaid Island `bsil0300` 18 and `bsil0700` 16 (each a drop) and Omega Ruins `omeg0000`
+    /// 39 and 40 (each a climb) end their crossing entries with `pushimm 0; func_facc 0x0056`: after that scene the
+    /// player walks both ways there. Read before the reader looked at the switches (review of lane B579,
+    /// 2026-12-20) they drew arrows: 4 of the lane's 12. `bsil0300` 18's carry lands 221 units away (a scene that
+    /// takes the player elsewhere), which the reader names before the switch; for the other three the carry alone
+    /// would have decided, so the switch is the reason.
+    #[test]
+    fn a_scene_that_fires_once_is_no_way() {
+        let rooms: [(&str, u16, &[usize], Undecided); 3] = [
+            ("bsil0300 once", 41, &[18], Undecided::Away),
+            ("bsil0700 once", 69, &[16], Undecided::Switched),
+            ("omeg0000 once", 258, &[39, 40], Undecided::Switched),
+        ];
+        for (test, map, lines, why) in rooms {
+            let Some(script) = room_by_map(test, map) else { return };
+            for &w in lines {
+                let (calls, _) = calls(&script, w);
+                assert!(
+                    calls.iter().any(|c| c.native == Some(0x0056) && !c.conditional && CROSSINGS.contains(&c.entry)),
+                    "{test} line {w} switches itself off when crossed: {calls:?}"
+                );
+                assert_eq!(verdict_of(&script, w), (Verdict::Undecided, why), "{test} line {w}");
+            }
+            let arrows: Vec<_> = drawn(&script).into_iter().filter(|(w, _)| lines.contains(w)).collect();
+            assert!(arrows.is_empty(), "{test}: {arrows:?}");
+        }
+    }
+
+    /// A line the room's start switches on only in a story state is no way outside it: Farplane `ikai0100` lines 16,
+    /// 17 and 20 (each a climb) begin `pushv v0; pushimm 1132; eq` (1138, 1154): on while the story variable has that
+    /// one value, off afterwards; their crossing entries switch them off again once fired. Read before the review
+    /// they drew arrows: the lane's other 3.
+    #[test]
+    fn a_line_a_story_state_switches_on_is_no_way() {
+        let Some(script) = room_by_map("ikai0100 story state", 257) else { return };
+        for w in [16, 17, 20] {
+            let (calls, _) = calls(&script, w);
+            assert!(calls.iter().any(|c| c.native == Some(0x0056) && c.entry == 0), "line {w}: its start switches it");
+            assert!(calls.iter().any(|c| c.native == Some(0x0056) && c.entry == 4), "line {w}: its crossing switches it");
+            assert_eq!(verdict_of(&script, w), (Verdict::Undecided, Undecided::Switched), "line {w}");
+        }
+        assert!(drawn(&script).iter().all(|(w, _)| ![16, 17, 20].contains(w)), "{:?}", drawn(&script));
+    }
+
+    /// Omega Ruins `omeg0000` line 42 stays a way down: the box trigger beside it (worker 41) switches it off and, on
+    /// the same straight path, on again while its own scene runs, as Sin's `sins02` lines 17 and 19 do to 18 and 20.
+    #[test]
+    fn a_line_another_scene_turns_off_and_back_stays_a_way() {
+        let Some(script) = room_by_map("omeg0000 box", 258) else { return };
+        let (box_calls, _) = calls(&script, 41);
+        let switches: Vec<_> = box_calls.iter().filter(|c| c.native == Some(0x0132)).collect();
+        assert_eq!(switches.len(), 2, "the box trigger switches one trigger off, then on");
+        assert!(switches.iter().all(|c| c.entry == 4 && arg(c, 0) == Some(42) && !c.conditional), "{switches:?}");
+        assert_eq!((arg(switches[0], 1), arg(switches[1], 1)), (Some(0), Some(1)), "{switches:?}");
+        assert_eq!(verdict_of(&script, 42), (Verdict::Down, Undecided::Nothing));
+        let Some(sins) = room_by_map("sins02 twins", 203) else { return };
+        assert_eq!(drawn(&sins), [(17, Verdict::Down), (18, Verdict::Down), (19, Verdict::Down), (20, Verdict::Down)]);
+    }
+
+    /// Whether one worker's switches leave a trigger off: only an off that the same entry's straight path takes back
+    /// is harmless.
+    #[test]
+    fn only_a_taken_back_off_leaves_a_trigger_on() {
+        use super::left_off;
+        let off = Some(0);
+        let on = Some(1);
+        assert!(!left_off([(4, false, off), (4, false, on)]), "off, then on in the same entry");
+        assert!(!left_off([(4, false, on)]), "on");
+        assert!(left_off([(4, false, off)]), "off, never on again");
+        assert!(left_off([(4, false, off), (4, true, on)]), "the on sits behind a jump");
+        assert!(left_off([(4, false, off), (5, false, on)]), "the on sits in another entry");
+        assert!(left_off([(4, false, off), (4, false, None)]), "the script computes the state");
+        assert!(left_off([(4, true, on)]), "a switch behind a jump");
+    }
+
     type Code = Vec<(&'static str, Option<u16>)>;
 
     /// A worker of a test script: its kind, the indices in its code of its entry points and labels, its float
@@ -964,6 +1123,12 @@ mod tests {
         (2, entries, vec![], vec![0.0, 0.0, 0.0, 0.0, 0.0, 40.0], code)
     }
 
+    /// Another worker of the room (an Actor) whose entry 0 is `code`.
+    fn actor(code: Code) -> WorkerSpec {
+        let code = code.into_iter().chain([END]).collect();
+        (1, vec![0], vec![], vec![], code)
+    }
+
     /// A crossing entry that asks the player's worker for entry 6: the shape every script here has.
     fn crossing() -> Code {
         asks(0, 6).into_iter().chain([END]).collect()
@@ -974,6 +1139,40 @@ mod tests {
         let script = script_of(&[player(), line(vec![], crossing())]);
         assert_eq!(verdict_of(&script, 1), (Verdict::Up, Undecided::Nothing));
         assert_eq!(drawn(&script), [(1, Verdict::Up)]);
+    }
+
+    /// A line's own script may leave its trigger off: a crossing entry that switches it off (`TriggerSetActive` 0)
+    /// fires once; a start that switches it on only behind a condition has it on in one story state only; a
+    /// `DisableTrigger` of a crossing kind is the same. A start that switches it on outright, or enables its
+    /// crossing kinds, leaves it a way.
+    #[test]
+    fn a_line_whose_own_script_leaves_its_trigger_off_is_no_way() {
+        let once: Code = [pushimm(0), native(0x0056)].into_iter().chain(crossing()).collect();
+        let script = script_of(&[player(), line(vec![], once)]);
+        assert_eq!(verdict_of(&script, 1), (Verdict::Undecided, Undecided::Switched), "off once it has fired");
+        assert!(drawn(&script).is_empty());
+        let with_start = |start: Code| verdict_of(&script_of(&[player(), line(start, crossing())]), 1);
+        let (off, way) = ((Verdict::Undecided, Undecided::Switched), (Verdict::Up, Undecided::Nothing));
+        assert_eq!(with_start(vec![pushimm(1), ("jz", Some(0)), pushimm(1), native(0x0056)]), off, "on behind a condition");
+        assert_eq!(with_start(vec![pushimm(4), native(0x0035)]), off, "its crossing kinds switched off");
+        assert_eq!(with_start(vec![pushimm(1), native(0x0056)]), way, "switched on outright");
+        assert_eq!(with_start(vec![pushimm(4), native(0x0034)]), way, "its crossing kinds enabled");
+    }
+
+    /// Another worker may turn a line off for the time of its own scene, as long as the same entry's straight path
+    /// takes it back.
+    #[test]
+    fn another_workers_switches_count_only_when_they_leave_the_line_off() {
+        let off: Code = [pushimm(1), pushimm(0), native(0x0133)].to_vec();
+        let on: Code = [pushimm(1), pushimm(1), native(0x0132)].to_vec();
+        let scene: Code = asks(0, 6);
+        let of = |other: &Code| verdict_of(&script_of(&[player(), line(vec![], crossing()), actor(other.clone())]), 1);
+        let pair: Code = off.iter().copied().chain(scene.iter().copied().chain(on.iter().copied())).collect();
+        assert_eq!(of(&pair), (Verdict::Up, Undecided::Nothing), "off, then on");
+        let for_good: Code = off.iter().copied().chain(scene.iter().copied()).collect();
+        assert_eq!(of(&for_good), (Verdict::Undecided, Undecided::Gated), "off for good");
+        let behind: Code = off.iter().copied().chain(scene.iter().copied().chain([("jz", Some(0))]).chain(on.iter().copied())).collect();
+        assert_eq!(of(&behind), (Verdict::Undecided, Undecided::Gated), "the on sits behind a jump");
     }
 
     /// What follows an `end`, a jump or a `ret` in an entry is another block, which the entry reaches only by a jump
