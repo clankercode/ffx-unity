@@ -353,6 +353,55 @@ namespace FFXU.Runtime
         public static bool Loops(Move move) => move == Move.Stand || move == Move.Walk || move == Move.Run;
 
         /// <summary>
+        /// Lane B568: where the shown character's own clip for leader move <paramref name="move"/> is at the drawn moment,
+        /// in seconds. Steps (walk, run) and turns keep the leader's timing (<see cref="OwnClipSeconds"/>). A stand has no
+        /// steps to keep in time, so it plays at its own rate on game time <paramref name="gameTime"/>: one game update
+        /// of 1/30 s moves it 1/30 s at any game speed. Stretched over the leader's stand (Tidus's is 40 frames), Auron's
+        /// long stand ran several times too fast, his arm swinging through it.
+        /// </summary>
+        public static float OwnClipTime(Move move, double gameTime, float frame0, float frame1, bool samePrevious,
+            float alpha, float start, float length, int clipFrames, float clipFps)
+        {
+            if (move != Move.Stand)
+                return OwnClipSeconds(frame0, frame1, samePrevious, alpha, start, length, clipFrames, clipFps, Loops(move));
+            if (clipFrames <= 1 || !(clipFps > 0f) || !double.IsFinite(gameTime)) return 0f;
+            double len = clipFrames / (double)clipFps;
+            double t = gameTime % len;
+            if (t < 0) t += len;
+            return (float)t;
+        }
+
+        /// <summary>
+        /// Lane B568: the shown character's own model (its standard field model, where its motions are) and the motion its
+        /// bones the leader's retargeted motion cannot reach (a tail, an arm, fingers) take while that motion plays: its
+        /// battle idle, of the same pose set as the parts it shows then (<see cref="WalkerHiddenParts"/>: Auron's free arm
+        /// with its battle hand). False for a model that is not a party member with a move set.
+        /// </summary>
+        public static bool TryOwnRest(string? visual, out string model, out int motion)
+        {
+            model = "";
+            motion = 0;
+            int si = SetIndex(CharacterOf(visual));
+            if (si < 0) return false;
+            model = MoveSets[si].Model;
+            motion = ReserveIdle.BattleIdle(model);
+            return motion > 0;
+        }
+
+        /// <summary>
+        /// Lane B568: the models the walking model <paramref name="visual"/> hides, by the pose set it plays: its own
+        /// field move (<paramref name="ownMove"/>) takes its field parts (Auron's arm tucked in his coat), the leader's
+        /// retargeted motion its battle parts (his free arm, which that motion moves). The game's hidden models of the
+        /// leader are another character's and never apply. Only the member's standard model splits its parts by model
+        /// id; its HD and outfit models hide none.
+        /// </summary>
+        public static ulong WalkerHiddenParts(string? visual, bool ownMove)
+        {
+            if (string.IsNullOrEmpty(visual)) return 0UL;
+            return HiddenParts.ForPose(0UL, visual!, battlePose: !ownMove);
+        }
+
+        /// <summary>
         /// Lane B514: how long (game seconds) the walker fades from its last pose into a new source (its own clip, another
         /// own clip, or the leader's retargeted motion): the game's own blend length (<paramref name="hokan"/> updates of
         /// 1/30 s) when it blends, else four updates.

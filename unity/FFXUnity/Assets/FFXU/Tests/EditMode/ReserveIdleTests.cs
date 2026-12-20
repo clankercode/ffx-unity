@@ -251,6 +251,133 @@ public sealed class ReserveIdleTests
     }
 
     [Test]
+    public void TheOwnClipPosesTheBonesTheCanonicalRigLeavesUnmapped()
+    {
+        // Lane B568 (owner, build 246): the walking model plays its own character's clip through the canonical rig, which
+        // carries only the bones every member shares. Auron's tucked arm, every finger and Kimahri's tail sat at their
+        // bind pose: a stiff splayed glove, a hand hanging by the hip, a tail out straight. With the clip's own tracks the
+        // unmapped bones take the clip's local pose, under the leader's retargeted motion too (PoseOwnBones).
+        var node = new GameObject("b568-own-tracks");
+        try
+        {
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+            Transform Bone(int e, Transform parent, Vector3 p)
+            {
+                var t = new GameObject("SkeletonNode_" + e).transform;
+                t.SetParent(parent, false);
+                t.localPosition = p;
+                return t;
+            }
+            var hips = Bone(0, rootGo.transform, new Vector3(0f, -8f, 0f));
+            var upper = Bone(1, hips, new Vector3(1.5f, -3f, 0f));
+            var lower = Bone(2, upper, new Vector3(2f, 0f, 0f));
+            var hand = Bone(3, lower, new Vector3(2f, 0f, 0f));
+            var finger = Bone(4, hand, new Vector3(0.5f, 0f, 0f));
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = new[] { hips, upper, lower, hand, finger };
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+            var driver = new StateView3D.BoneDriver(inst);
+
+            var gameBones = new[]
+            {
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips, 0, new Vector3(0f, -8f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Spine, 0, new Vector3(0f, -9f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Chest, 0, new Vector3(0f, -10f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Neck, 0, new Vector3(0f, -12f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Head, 0, new Vector3(0f, -13f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperArm, 0, new Vector3(1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerArm, 0, new Vector3(3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftHand, 0, new Vector3(5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperArm, 1, new Vector3(-1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, 2, new Vector3(-3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightHand, 3, new Vector3(-5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperLeg, 0, new Vector3(1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerLeg, 0, new Vector3(1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftFoot, 0, new Vector3(1f, 0f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperLeg, 0, new Vector3(-1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerLeg, 0, new Vector3(-1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightFoot, 0, new Vector3(-1f, 0f, 0f), Quaternion.identity),
+            };
+            var gameMap = FFXU.Runtime.Animation.RigMap.Create(
+                "c003", FFXU.Runtime.Animation.RigKind.Person, "test", 5, 14f, 0f, 8f,
+                gameBones, Array.Empty<FFXU.Runtime.Animation.RigMap.Chain>(), Array.Empty<FFXU.Runtime.Animation.RigMap.Socket>(), out string err);
+            Assert.That(gameMap, Is.Not.Null, err);
+            // the finger (bone 4) has no canonical name: the rig leaves it unmapped
+            var shownNames = new string?[]
+            {
+                FFXU.Runtime.Animation.CanonicalRig.Hips, FFXU.Runtime.Animation.CanonicalRig.RightUpperArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, FFXU.Runtime.Animation.CanonicalRig.RightHand, null,
+            };
+            var rig = FFXU.Runtime.Animation.RetargetRig.Build(gameMap!, shownNames, driver.Descs, rootGo.transform.localRotation,
+                1f, Vector3.zero, FFXU.Runtime.Animation.HipsScaling.LegLength);
+            Assert.That(rig.Bones[4].Slot, Is.LessThan(0), "the finger is not a canonical bone");
+            var topo = FFXU.Runtime.Animation.GameSkeletonTopology.FromParents(new[] { -1, 0, 1, 2, 3 }, new[] { 0f, 2f, 2f, 2f, 0.5f });
+            var pose = new FFXU.Runtime.Animation.RetargetClipPose(rig, topo);
+
+            // a clip that curls the finger 60 degrees about z
+            var curl = Quaternion.AngleAxis(60f, Vector3.forward);
+            var vals = new float[2 * 5 * ReserveIdle.Clip.Stride];
+            void Write(int f, int b, Vector3 p, Quaternion r)
+            {
+                int o = (f * 5 + b) * ReserveIdle.Clip.Stride;
+                vals[o] = p.x; vals[o + 1] = p.y; vals[o + 2] = p.z;
+                vals[o + 3] = r.x; vals[o + 4] = r.y; vals[o + 5] = r.z; vals[o + 6] = r.w;
+                vals[o + 7] = 1f; vals[o + 8] = 1f; vals[o + 9] = 1f;
+            }
+            for (int f = 0; f < 2; f++)
+            {
+                Write(f, 0, new Vector3(0f, -8f, 0f), Quaternion.identity);
+                Write(f, 1, new Vector3(1.5f, -3f, 0f), Quaternion.identity);
+                Write(f, 2, new Vector3(2f, 0f, 0f), Quaternion.identity);
+                Write(f, 3, new Vector3(2f, 0f, 0f), Quaternion.identity);
+                Write(f, 4, new Vector3(0.5f, 0f, 0f), curl);
+            }
+            var clip = new ReserveIdle.Clip(2, 5, 30f, vals);
+
+            // without the own tracks (before B568) the finger keeps its bind pose
+            pose.Evaluate(clip, 0f, driver);
+            Assert.That(Quaternion.Angle(finger.localRotation, Quaternion.identity), Is.LessThan(1f), "bind pose before");
+
+            // the clip is the shown model's own: the finger takes its track
+            pose.SetOwnTracks(new[] { -1, -1, -1, -1, 4 }, null, null, clipPositions: true);
+            Assert.That(pose.OwnTrackCount, Is.EqualTo(1));
+            pose.Evaluate(clip, 0f, driver);
+            Assert.That(Quaternion.Angle(finger.localRotation, curl), Is.LessThan(0.5f), "the own clip curls the finger");
+            Assert.That(Vector3.Distance(finger.localPosition, new Vector3(0.5f, 0f, 0f)), Is.LessThan(1e-3f));
+
+            // under another source (the leader's retargeted motion) only the own-track bones are posed
+            finger.localRotation = Quaternion.identity;
+            var handBefore = hand.localRotation;
+            int posed = pose.PoseOwnBones(clip, 0f, driver);
+            Assert.That(posed, Is.EqualTo(1));
+            Assert.That(Quaternion.Angle(finger.localRotation, curl), Is.LessThan(0.5f), "the finger takes the own clip");
+            Assert.That(hand.localRotation, Is.EqualTo(handBefore), "the shared bones keep the leader's pose");
+
+            // the HD model's bones sit turned against the standard model's: the rest offsets turn the track
+            var post = Quaternion.AngleAxis(90f, Vector3.up);
+            var pre = Quaternion.AngleAxis(-30f, Vector3.right);
+            var preArr = new Unity.Mathematics.quaternion[5];
+            var postArr = new Unity.Mathematics.quaternion[5];
+            for (int i = 0; i < 5; i++) { preArr[i] = Unity.Mathematics.quaternion.identity; postArr[i] = Unity.Mathematics.quaternion.identity; }
+            preArr[4] = pre;
+            postArr[4] = post;
+            finger.localPosition = new Vector3(0.7f, 0f, 0f);
+            pose.SetOwnTracks(new[] { -1, -1, -1, -1, 4 }, preArr, postArr, clipPositions: false);
+            pose.PoseOwnBones(clip, 0f, driver);
+            Assert.That(Quaternion.Angle(finger.localRotation, pre * curl * post), Is.LessThan(0.5f), "turned by the rest offsets");
+            Assert.That(Vector3.Distance(finger.localPosition, rig.Bones[4].RestPosition), Is.LessThan(1e-3f),
+                "an HD bone keeps its own rest length");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(node);
+        }
+    }
+
+    [Test]
     public void RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets()
     {
         // Lane B382: build a synthetic FFX game skeleton (elements 0..4, where 4 is an unskinned weapon socket on 3)
