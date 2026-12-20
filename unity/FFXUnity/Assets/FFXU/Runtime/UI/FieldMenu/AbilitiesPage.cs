@@ -692,7 +692,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return;
             }
             bool keyPressed = FfxuKeys.Pressed(FfxuAction.AbilityAction);
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             bool padPressed = pad != null && pad.buttonWest.wasPressedThisFrame;
             if (!keyPressed && !padPressed) return;
             if (keyPressed)
@@ -800,7 +800,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private static bool PlayerActedThisFrame()
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.upArrowKey.isPressed || kb.downArrowKey.isPressed
                 || kb.leftArrowKey.isPressed || kb.rightArrowKey.isPressed
                 || kb.wKey.isPressed || kb.aKey.isPressed
@@ -809,7 +809,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 || kb.cKey.isPressed || kb.xKey.isPressed
                 || kb.escapeKey.isPressed))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             return pad != null && (pad.dpad.up.isPressed || pad.dpad.down.isPressed
                 || pad.dpad.left.isPressed || pad.dpad.right.isPressed
                 || pad.buttonSouth.isPressed || pad.buttonEast.isPressed

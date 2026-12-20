@@ -261,7 +261,20 @@ namespace FFXU.Runtime.AirshipMap
             bool held = HoldsGameUi(phase);
             MapLayers.SetUiOverlayHidden(this, held, OverlayKeepFor(phase));
             MessageView.HideMessageWindow(this, HelpWindow, held);
+            GameModelHolds.Set(this, RouteMarksHidden(phase), RouteMarkModels);
         }
+
+        /// <summary>
+        /// Lane B572: the game's own route and selection marks on the NavMap, which our board draws its own way: f110,
+        /// the ball trail from the ship to the hovered place (17 actors of one model, room 382's probe, devsave 108), and
+        /// f176, the red arrow over it (B459). f172, the airship, is not a mark and stays. Held out of the frame whenever
+        /// the board holds the game's screen (<see cref="HoldsGameUi"/>), so "The game's" (flow Off) keeps them.
+        /// </summary>
+        /// <summary>Lane B572: whether <see cref="RouteMarkModels"/> are held out of the frame in <paramref name="phase"/>:
+        /// exactly while the board holds the game's screen, never under "The game's" (flow Off).</summary>
+        internal static bool RouteMarksHidden(BoardPhase phase) => HoldsGameUi(phase);
+
+        internal static readonly string[] RouteMarkModels = { "f110", AirshipMapArrowProbe.ArrowModel };
     }
 
     /// <summary>
