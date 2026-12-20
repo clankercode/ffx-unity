@@ -1547,22 +1547,33 @@ namespace FFXU.Modding
             if (s0 == null || ctrl == null || host.Game == null)
             { _lines.Add($"walk-exit {toMap}: no field or no click-to-move"); yield break; }
             var data = FFXU.Runtime.RoomMap.MapData.Parse(host.Game.ClassicMapGameData(s0.World.Level), s0.World.Map);
-            Vector3? goal = null;
+            FFXU.Runtime.RoomMap.MapExit? exit = null;
             foreach (var e in data?.Exits ?? Array.Empty<FFXU.Runtime.RoomMap.MapExit>())
-                if (e.Maps != null && Array.IndexOf(e.Maps, toMap) >= 0) { goal = e.Middle; break; }
-            if (goal == null) { _lines.Add($"walk-exit {toMap}: room {s0.World.Map} has no exit to it"); yield break; }
+                if (e.Maps != null && Array.IndexOf(e.Maps, toMap) >= 0) { exit = e; break; }
+            if (exit is not { } x) { _lines.Add($"walk-exit {toMap}: room {s0.World.Map} has no exit to it"); yield break; }
             ctrl.WarmUpNow();
             for (double end = Time.realtimeSinceStartupAsDouble + 10; !ctrl.HasNav && Time.realtimeSinceStartupAsDouble < end;)
-                yield return null;
-            int from = s0.World.Map;
+            { yield return null; ctrl.WarmUpNow(); }
+            // an exit line sits at the walk mesh's edge, often just off it: every goal is snapped onto open floor (the
+            // path finder refuses a goal off the mesh), and the walk tries the line's middle, then its ends, then between
+            var tries = new[] { x.Middle, x.A, x.B, Vector3.Lerp(x.A, x.B, 0.25f), Vector3.Lerp(x.A, x.B, 0.75f) };
+            int from = s0.World.Map, next = 0, started = 0, refused = 0;
+            string last = "";
             for (double end = Time.realtimeSinceStartupAsDouble + 60; Time.realtimeSinceStartupAsDouble < end && !_finish;)
             {
                 var now = host.View.Current;
                 if (now == null || now.World.Map != from) { _waitOk = true; yield break; }
-                if (FieldReady() && !ctrl.IsWalking) ctrl.StartWalkToWorldPoint(goal.Value);
+                if (FieldReady() && !ctrl.IsWalking)
+                {
+                    if (started > 0) last = ctrl.LastStopReason.ToString();
+                    Vector3 goal = tries[next++ % tries.Length];
+                    if (ctrl.Nav is { } nav && nav.NearestOpenPoint(goal, 40f, out Vector3 open, out _)) goal = open;
+                    if (ctrl.StartWalkToWorldPoint(goal)) started++; else refused++;
+                }
                 yield return null;
             }
-            _lines.Add($"walk-exit {toMap}: room {from} did not change in 60 s ({Describe()})");
+            _lines.Add($"walk-exit {toMap}: room {from} did not change in 60 s (walks {started} started, {refused} refused, "
+                + $"last stop {(last.Length > 0 ? last : "none")}; {Describe()})");
         }
 
         private IEnumerator Rooms(GameHost host)
