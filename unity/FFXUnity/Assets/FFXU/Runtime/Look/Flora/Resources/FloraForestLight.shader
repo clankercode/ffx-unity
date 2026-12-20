@@ -84,7 +84,10 @@ Shader "Hidden/FFXU/Look/FloraForestLight"
         SeeThroughClip(i.world, i.normal, i.clip);
         float4 t = SAMPLE_TEXTURE2D(_Tex, sampler_Tex, i.uv);
         if (_ForestCut > .5) clip(t.a - _AlphaThreshold);
-        float3 n = normalize(front ? i.normal : -i.normal);
+        // review: a zero normal (a degenerate source normal, or two opposite ones meeting mid-triangle) would make
+        // normalize NaN, and a NaN added to the frame stays there; such a pixel faces up
+        float3 n = front ? i.normal : -i.normal;
+        n = dot(n, n) > 1e-8 ? normalize(n) : float3(0, 1, 0);
         float3 albedo = t.rgb * _MaterialColour.rgb;
 
         // the crystals' light here
@@ -140,7 +143,7 @@ Shader "Hidden/FFXU/Look/FloraForestLight"
         float depth = -TransformWorldToView(i.world).z;
         float3 was = ForestFinish(c0, depth);
         float3 now = ForestFinish(c0 + add, depth);
-        return float4(max(now - was, 0), 1);
+        return float4(max(now - was, 0), 0); // added light only: the frame's alpha is left as the room wrote it
     }
     ENDHLSL
 
