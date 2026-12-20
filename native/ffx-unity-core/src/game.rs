@@ -1233,6 +1233,21 @@ impl Game {
         })
     }
 
+    /// Lane B580 (endgame-battle-ui): queues clearing the party's eternal
+    /// Auto-Life (`+0x3b` and statuses-2 bit `0x200`) on the game main thread
+    /// at the next frame boundary, for the `no-auto-life` mod's option.
+    /// Refused at once with no game running; refused outside a battle on the
+    /// game thread.
+    pub(crate) fn clear_party_eternal_autolife(&mut self) -> bool {
+        if !self.running() {
+            return self.fail("clear eternal Auto-Life: the game is not running");
+        }
+        self.enqueue_boundary_job(|exec| {
+            let cleared = crate::actor_hsv::clear_party_eternal_autolife(exec)?;
+            Ok(format!("clear eternal Auto-Life: {cleared} actor(s)"))
+        })
+    }
+
     pub(crate) fn request_battle_leave(&mut self) -> bool {
         self.enqueue(Job::LeaveBattle)
     }

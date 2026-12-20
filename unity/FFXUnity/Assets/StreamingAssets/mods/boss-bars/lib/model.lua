@@ -243,7 +243,7 @@ local function make_bar(a, scene, is_main)
     targeted = a.targeted == true,
     scene = scene,
     kill_seq = 0,
-    kill_shown = 0,
+    kill_shown = 0, kill_hp = 0,
     kill_overkill = false,
     kill_from_dmg = false,
   }
@@ -281,6 +281,15 @@ local function absorb_pending_hit_dmg(st, rec, slot, now_ms)
   end
 end
 
+--- B580: the number a kill shows. A boss's overkill shows the whole blow (B338: the damage dealt when it is
+--- larger than the HP the bar had). A part chip (a helper of a multi-part boss) stands for one part: an
+--- all-enemies blow is the boss's number, not the part's, so a part never shows more HP than it had.
+function M.kill_shown_value(role_tag, dealt, hp_before)
+  if role_tag == "helper" then return hp_before end
+  return (dealt >= hp_before) and dealt or hp_before
+end
+
+
 local function emit_late_kill_update(st, rec, slot, role_tag, ok_now, revealed, now_ms)
   expire_slot_cues(st, slot, now_ms)
   local dealt = st.dmg_accum[slot] or 0
@@ -301,6 +310,8 @@ local function emit_late_kill_update(st, rec, slot, role_tag, ok_now, revealed, 
       rec.kill_shown = (rec.kill_shown or 0) + dealt
       upgraded = true
     end
+    -- B580: a part chip's number stays the HP the part had (see M.kill_shown_value)
+    if role_tag == "helper" then rec.kill_shown = rec.kill_hp or rec.kill_shown end
   end
   if ok_now and not rec.kill_overkill then
     rec.kill_overkill = true
@@ -332,7 +343,8 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag, now_ms)
       st.overkill_seen[bar.slot] = nil
       st.overkill_seen_at[bar.slot] = nil
       bar.pending_hit_rem = 0
-      local shown = (dealt >= bar.hp) and dealt or bar.hp
+      local shown = M.kill_shown_value(role_tag, dealt, bar.hp)
+      bar.kill_hp = bar.hp
       bar.hp = 0
       bar.present = false
       bar.targeted = false
@@ -410,7 +422,8 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag, now_ms)
 
   if killed then
     bar.pending_hit_rem = 0
-    local shown = (dealt >= prev_hp) and dealt or prev_hp
+    local shown = M.kill_shown_value(role_tag, dealt, prev_hp)
+    bar.kill_hp = prev_hp
     bar.kill_seq = bar.kill_seq + 1
     bar.kill_shown = shown
     bar.kill_overkill = ok_now

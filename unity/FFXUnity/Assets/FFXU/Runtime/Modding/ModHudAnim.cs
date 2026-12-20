@@ -1658,8 +1658,11 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B429: the Gaussian sigma (panel px) of the blur filter over a whole watermark word. The SDF shadows
         /// soften only the glyph edges (the text shader keeps the face crisp); this blurs what is drawn.
+        /// Lane B580 (owner, 2026-12-20): "a little bit too blurry ... maybe like 80% of current blur would be good",
+        /// so 0.11 became 0.088 (0.11 x 0.8). This one ratio is the word's blur knob: the ring copies' own soft
+        /// shadow (<see cref="WatermarkBlurRadius"/>) is the glow and stays as it was.
         /// </summary>
-        public const float WatermarkFilterRatio = 0.11f;
+        public const float WatermarkFilterRatio = 0.088f;
         public static float WatermarkFilterSigma(float fontSizePx) => Mathf.Max(1f, fontSizePx * WatermarkFilterRatio);
 
         /// <summary>Offset (panel px) and shadow alpha for ring copy <paramref name="ringIdx"/> (0..7) of a soft watermark.</summary>
