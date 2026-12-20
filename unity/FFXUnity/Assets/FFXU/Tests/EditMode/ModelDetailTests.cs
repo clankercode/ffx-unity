@@ -1754,6 +1754,19 @@ namespace FFXU.Tests.EditMode
                         LiveLook.ResetForTest(classic, pinned: false);
                         ModelDetailSettings.OverrideForTest(smoothHands: null, highDetailField: hd);
                         ModelDetailSettings.OverrideX2ForTest(yuna, ModelDetailSettings.OutfitFfx, x2Available: true);
+                        // review of B571: every party model, not Auron alone. A menu figure is the game's own model or
+                        // one of the HD models battle already draws (c102, c107: both pose sets skinned, census-pinned in
+                        // HdPoseSetCensusTests), never a field-only one.
+                        foreach (string low in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008" })
+                        {
+                            foreach (var (what, got) in new[]
+                            {
+                                ("menu figure", ModelDetailSettings.ResolveMenuModel(low)),
+                                ("reserve portrait", ModelDetailSettings.ResolveModel(low, inBattle: true)),
+                            })
+                                Assert.That(got == low || got == "c102" || got == "c107" || ModelDetailSettings.IsX2Model(got),
+                                    $"{what} {low} -> {got}{tag}");
+                        }
                         Assert.AreEqual("c003", ModelDetailSettings.ResolveMenuModel("c003"), "menu figure" + tag);
                         Assert.AreEqual("c003", ModelDetailSettings.ResolveModel("c003", inBattle: true), "reserve portrait" + tag);
                         // the field is where c103 is drawn, and only there (the walker follows its fixed set)
