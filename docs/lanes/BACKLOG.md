@@ -543,7 +543,16 @@ outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes 
 the thread on its CPU and no collection: one growth step (a rehash of a long table) is a single Lua step the clock check
 cannot split. TheBudgetStopsWithinFiveMsOfItsLimit now holds those loops to 200 ms ("does not hang") and the others to
 5 ms on a box under 0.75 runnable per core. Fix: cap a session table's growth or check the clock around a rehash, then
-put the growing loops back under 5 ms.
+put the growing loops back under 5 ms. Later 274 runs found two more causes, both fixed only in the test, not in
+ModBudget:
+- A full editor collection took 638 ms on x-left. The 5 ms bound now uses only runs with no collection (78d13bc3c).
+- With a 20 ms budget, the host-call loops stopped 9-11 ms over even with no collection. A call is excused until
+  ModBudget.FreeSteps (20,000 steps), and a host call charges only HostCallSteps (16), so the stop cannot come before
+  about 1,250 host calls (about 30 ms on x-left). The test now spends FreeSteps first (7783c6a60); dump at 20 ms then
+  stopped 0.1 ms over.
+
+Follow-up (f): decide whether a budget under about 30 ms should still excuse FreeSteps for host-call-heavy code. Either
+scale the excuse with the budget or charge host calls by time.
 
 ## B554 completionist-regions: LANDED c36e20f01 (lane 1c8dfe0ea)
 Every region card on the airship's destination screen says what is left to do there; Sin, Bevelle/Highbridge and Calm
