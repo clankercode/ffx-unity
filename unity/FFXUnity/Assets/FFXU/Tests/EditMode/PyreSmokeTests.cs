@@ -60,12 +60,14 @@ namespace FFXU.Tests
         [TestCase(14f, 28)]
         [TestCase(18f, 44)]
         [TestCase(23f, 64)]
-        [TestCase(24.4f, 64)]
-        [TestCase(200f, 64)]
-        [TestCase(1e38f, 64)]
-        [TestCase(float.MaxValue, 64)]
+        [TestCase(24.4f, 69)]
+        [TestCase(56.5f, 198)]
+        [TestCase(57f, 200)]
+        [TestCase(200f, 200)]
+        [TestCase(1e38f, 200)]
+        [TestCase(float.MaxValue, 200)]
         [TestCase(float.NaN, 12)]
-        [TestCase(float.PositiveInfinity, 64)]
+        [TestCase(float.PositiveInfinity, 200)]
         [TestCase(float.NegativeInfinity, 12)]
         public void TheBodyRadiusSetsTheFlyCount(float radius, int expected) =>
             Assert.That(PyreSmoke.CountForRadius(radius), Is.EqualTo(expected));
@@ -124,7 +126,8 @@ namespace FFXU.Tests
                 int nb = sampler.Sample(bossInst, pts, 456u);
                 Assert.That(nb, Is.EqualTo(PyreSmoke.Points));
                 Assert.That(sampler.BulkRadius, Is.GreaterThan(36f), "bulky boss keeps its large bulk radius");
-                Assert.That(PyreSmoke.CountForRadius(sampler.BulkRadius), Is.EqualTo(PyreSmoke.MaxFlies), "bulky boss reaches the 64-fly cap");
+                Assert.That(PyreSmoke.CountForRadius(sampler.BulkRadius), Is.GreaterThanOrEqualTo(100),
+                    "a bulky boss releases a swarm of 100-200 (B581), not the old 64");
             }
             finally
             {
@@ -215,13 +218,17 @@ namespace FFXU.Tests
         {
             const uint seed = 4242u;
             float small = PyreFlight.LeaveAt(seed, 11, PyreSmoke.Flies);
-            float big = PyreFlight.LeaveAt(seed, 63, PyreSmoke.MaxFlies);
+            float big = PyreFlight.LeaveAt(seed, 63, PyreFlight.StretchCap);
             Assert.That(big, Is.GreaterThan(small * 1.8f), "many more flies leave over a longer release");
             float ordinary = PyreFlight.LeaveAt(seed, 0, PyreSmoke.Flies);
-            float scaled = PyreFlight.LeaveAt(seed, 0, PyreSmoke.MaxFlies);
+            float scaled = PyreFlight.LeaveAt(seed, 0, PyreFlight.StretchCap);
             Assert.That(ordinary, Is.EqualTo(0.06f).Within(1e-6f), "the first of the approved dozen still leaves at 0.06 s");
-            Assert.That(scaled / ordinary, Is.EqualTo(Mathf.Sqrt(PyreSmoke.MaxFlies / (float)PyreSmoke.Flies)).Within(1e-4f),
+            Assert.That(scaled / ordinary, Is.EqualTo(Mathf.Sqrt(PyreFlight.StretchCap / (float)PyreSmoke.Flies)).Within(1e-4f),
                 "the same gap pattern, stretched by sqrt(count / 12)");
+            // B581: past the old cap a bigger swarm leaves denser over the same time, not for five seconds
+            float huge = PyreFlight.LeaveAt(seed, PyreSmoke.MaxFlies - 3, PyreSmoke.MaxFlies);
+            Assert.That(PyreFlight.LeaveAt(seed, 0, PyreSmoke.MaxFlies), Is.EqualTo(scaled).Within(1e-6f), "stretch capped at 64");
+            Assert.That(huge, Is.LessThan(3.2f), "the main swarm of 200 is out within about three seconds");
         }
 
         [Test]
@@ -235,10 +242,12 @@ namespace FFXU.Tests
                 for (int i = 0; i < PyreSmoke.Bursts; i++)
                     smoke.Play(new Vector3(i * 20, 0, 0), 40, (uint)(500 + i), 0, 0);
                 Assert.That(smoke.Started, Is.EqualTo(PyreSmoke.Bursts));
-                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.MaxFlies));
-                int maxBursts = PyreSmoke.MaxBurstFlies / PyreSmoke.MaxFlies;
+                int each = PyreSmoke.CountForRadius(40);
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(each));
+                int maxBursts = PyreSmoke.MaxBurstFlies / each;
                 Assert.That(smoke.Showing, Is.EqualTo(maxBursts), "oldest bursts ended early when new big deaths arrived");
-                Assert.That(smoke.ActiveFlies, Is.EqualTo(PyreSmoke.MaxBurstFlies));
+                Assert.That(smoke.ActiveFlies, Is.EqualTo(maxBursts * each));
+                Assert.That(smoke.ActiveFlies, Is.LessThanOrEqualTo(PyreSmoke.MaxBurstFlies));
                 var seeds = new List<uint>();
                 smoke.ActiveSeedsForTest(seeds);
                 seeds.Sort();
@@ -1238,6 +1247,48 @@ namespace FFXU.Tests
             return bytes;
         }
         private static uint Bits(float f) => (uint)System.BitConverter.SingleToInt32Bits(f);
+        [Test]
+        public void AHeldBossDeathLeavesFromTheBodyKeptWhileItWasDrawn()
+        {
+            // lane B581 (owner 2026-12-20 sins06): a boss's own end is held until the game stops drawing the body; the
+            // body sampled while it was drawn sets the count, not the fallback dozen (Jecht's aeon released about ten)
+            var smoke = new PyreSmoke(null);
+            var ctx = new EffectContext(0, 0, null, null, true, null, Matrix4x4.identity);
+            try
+            {
+                Assert.That(smoke.KeepBody(10, 5), Is.EqualTo(0), "no world, nothing to keep");
+                smoke.KeepBodyForTest(10, PyreSmoke.Points, new Vector3(0, 20, 0), 40f);
+                Assert.That(smoke.KeepBody(10, 2), Is.EqualTo(PyreSmoke.Points), "within KeepEvery: the kept sample");
+                Assert.That(smoke.KeepBody(10, 100), Is.EqualTo(PyreSmoke.Points), "a sample with no points keeps the last good one");
+                smoke.OnEvent(Death(0x14, serial: 9), ctx);
+                Assert.That(smoke.FromKeptBody, Is.EqualTo(1));
+                Assert.That(smoke.LastBodyRadius, Is.EqualTo(40f));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.CountForRadius(40f)));
+                Assert.That(smoke.LastFlyCount, Is.GreaterThanOrEqualTo(100), "a big body's swarm");
+                // the kept body went with its death: the next death in the slot has nothing kept
+                smoke.OnEvent(Death(0x14, serial: 10), ctx);
+                Assert.That(smoke.FromKeptBody, Is.EqualTo(1));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.Flies));
+                // a room change, F7 or quit let every kept body go
+                smoke.KeepBodyForTest(10, 50, Vector3.zero, 30f);
+                smoke.Kill();
+                smoke.OnEvent(Death(0x14, serial: 11), ctx);
+                Assert.That(smoke.FromKeptBody, Is.EqualTo(1));
+            }
+            finally { smoke.Dispose(); }
+        }
+
+        [Test]
+        public void PyreCensusEntriesParse()
+        {
+            var e = PyreCensusSelfTest.ParseEntries("12:81,0,0; 5:82,0,8;bad;0:1,2,3;7:1,2;9:x,0,0");
+            Assert.That(e, Is.EqualTo(new List<(int, int, int, int)> { (12, 81, 0, 0), (5, 82, 0, 8) }));
+            Assert.That(PyreCensusSelfTest.ParseEntries("110:1,0,1+110:81,0,0;110:82,0,8"),
+                Is.EqualTo(new List<(int, int, int, int)> { (110, 1, 0, 1), (110, 81, 0, 0), (110, 82, 0, 8) }), "'+' splits too");
+            Assert.That(PyreCensusSelfTest.CountBefore(60f), Is.EqualTo(64), "before B581: capped at 64");
+            Assert.That(PyreSmoke.CountForRadius(60f), Is.EqualTo(PyreSmoke.MaxFlies));
+        }
+
         private static FxEvent Death(uint actor, uint serial = 45, uint kind = 3, uint part = 0x2a)
         {
             var list = new List<FxEvent>();
