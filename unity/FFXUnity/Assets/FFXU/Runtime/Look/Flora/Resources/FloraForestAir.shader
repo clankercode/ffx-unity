@@ -74,6 +74,8 @@ Shader "Hidden/FFXU/Look/FloraForestAir"
             float along = i.corner.y * .5 + .5;
             a = across * across * smoothstep(0, .25, along) * (1 - smoothstep(.55, 1, along)) * .05;
             a *= .8 + .2 * sin(_ffx_time * .3 + i.item.y * 9.0 + along * 3.0);
+            // a shaft is sunlight: it goes out where the room's sun shadow falls (motes are the crystals' own light)
+            a *= FfxuSunVisible(i.world);
         }
         a *= k * fogVis * near;
         clip(a - 1e-4);
@@ -95,6 +97,7 @@ Shader "Hidden/FFXU/Look/FloraForestAir"
             #pragma vertex AirVert
             #pragma fragment AirFrag
             #pragma target 3.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS
             #define FFX_MAP 1
             ENDHLSL
         }
