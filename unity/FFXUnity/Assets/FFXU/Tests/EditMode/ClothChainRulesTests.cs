@@ -165,6 +165,41 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ATailRestsOnThePoseItsOwnClipGivesIt()
+        {
+            // Lane B568 (owner, build 246, nagi05): "kimahri's tail is still out straight". B534's tail springs to its
+            // bones' bind line, straight out behind; his own clips curl it down. Posed by its own clip each frame (the
+            // walking model's own bones), the tail keeps that curl and only adds the lag and swing.
+            var b = Build(body =>
+            {
+                Transform parent = body.ByName[CanonicalRig.Hips];
+                for (int k = 0; k < 5; k++)
+                    parent = Node(body, "tail" + k, parent, k == 0 ? new Vector3(0f, -0.5f, 1f) : new Vector3(0f, 0f, 1.1f));
+            });
+            try
+            {
+                var map = Map(b, Chain(b, "Tail", "tail0", "tail1", "tail2", "tail3", "tail4"));
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                Assert.That(specs.Count, Is.EqualTo(1));
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var hips = b.ByName[CanonicalRig.Hips];
+                var tip = b.ByName["tail4"];
+                // the pose: each link turned 15 degrees down (60 over the tail): the curl the own clip gives it
+                var curl = Quaternion.AngleAxis(15f, Vector3.right);
+                void Pose(int f) { for (int k = 0; k < 4; k++) b.ByName["tail" + k].localRotation = curl; }
+                Pose(0);
+                Vector3 posed = hips.InverseTransformPoint(tip.position);
+                Vector3 straight = hips.InverseTransformPoint(hips.TransformPoint(new Vector3(0f, -0.5f, 1f + 4 * 1.1f)));
+                float length = 4.4f;
+                Vector3 settled = Vector3.zero;
+                Run(cloth, b, 120, Pose, f => { if (f == 120) settled = hips.InverseTransformPoint(tip.position); });
+                Assert.Less((settled - posed).magnitude, 0.1f * length, "the tail keeps the curl its pose gives it");
+                Assert.Greater((settled - straight).magnitude, 0.25f * length, "not the straight bind line");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
         public void HairLyingOnTheSkullStaysWithTheHeadOnAnotherMembersMotions()
         {
             // FFX-2 Yuna (x2_c001): Hair.0 is [13, 20]. 13 sits on her head joint and carries the seven locks of her crown
