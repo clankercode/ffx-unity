@@ -48,6 +48,49 @@ namespace FFXU.Runtime
         internal static void MeterReset() { lock (MeterLock) { _meterSum = 0; _meterFrames = 0; } }
         internal static float MeterRms { get { lock (MeterLock) return _meterFrames == 0 ? 0 : (float)Math.Sqrt(_meterSum / _meterFrames); } }
         private int _rate = SampleRate;
+        // Lane B582: a self-test's recording of the mix as pulled (before a muted run clears it), so a muted run can be
+        // listened to and transcribed. The buffer is made on the main thread; the audio thread only copies into it.
+        private static float[]? _capture;
+        private static int _captureLen, _captureChannels, _captureRate;
+        private static readonly object CaptureLock = new();
+
+        /// <summary>Starts recording up to <paramref name="seconds"/> (1..120) of stereo mix at the output rate (a device
+        /// with more channels fills the buffer sooner).</summary>
+        internal static void BeginCapture(int seconds)
+        {
+            int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : SampleRate;
+            var buf = new float[rate * 2 * Math.Max(1, Math.Min(120, seconds))];
+            lock (CaptureLock) { _capture = buf; _captureLen = 0; _captureChannels = 2; _captureRate = rate; }
+        }
+
+        /// <summary>Stops recording and gives what was recorded (interleaved, <paramref name="channels"/> per frame).</summary>
+        internal static float[] EndCapture(out int channels, out int rate)
+        {
+            lock (CaptureLock)
+            {
+                channels = _captureChannels;
+                rate = _captureRate;
+                if (_capture == null) return Array.Empty<float>();
+                var got = new float[_captureLen];
+                Array.Copy(_capture, got, _captureLen);
+                _capture = null;
+                _captureLen = 0;
+                return got;
+            }
+        }
+
+        private static void CaptureBlock(float[] data, int channels)
+        {
+            lock (CaptureLock)
+            {
+                if (_capture == null) return;
+                _captureChannels = channels;
+                int n = Math.Min(data.Length, _capture.Length - _captureLen);
+                if (n <= 0) return;
+                Array.Copy(data, 0, _capture, _captureLen, n);
+                _captureLen += n;
+            }
+        }
 
         internal void Attach(Interop.FfxGame game)
         {
@@ -128,6 +171,7 @@ namespace FFXU.Runtime
                 // Lane B510: a muted run that pulls the mix (--mute-pull) is metered too, so --voice-log can say whether
                 // a cue reached the mix.
                 if (Meter) MeterBlock(data, channels);
+                if (Volatile.Read(ref _capture) != null) CaptureBlock(data, channels);
                 if (_muted) Array.Clear(data, 0, data.Length);
                 else _ramp.Apply(data, channels, LoadDucked ? 0 : Gain, _rate);
             }

@@ -93,6 +93,10 @@ namespace FFXU.Runtime
         private int _voicedLines;
         private double _maxLinger, _lingerLimit = 0.5, _naturalMax;
         private string _maxLingerLine = "none";
+        // Lane B582: --skip-clip=DIR records the natural run at 60 fps (FrameClip: DIR/NNNN.jpg + frames.csv) and
+        // --skip-wav=FILE records the mix as pulled (heard even in a muted run), so a run can be watched and listened to.
+        private string? _clipDir, _wavPath;
+        private bool _clipDone = true;
         private double _waitSceneAt = -1;
         private double _choiceTalkAt = -1;
         private double _choiceVerifyAt = -1;
@@ -137,6 +141,10 @@ namespace FFXU.Runtime
             float lingerLimit = GameSettings.Float("skip-voice-linger-max", 0.5f);
             if (lingerLimit > 0f) _lingerLimit = lingerLimit;
             _naturalMax = Math.Max(0f, GameSettings.Float("skip-natural-max", 0f));
+            _clipDir = GameSettings.Arg("skip-clip");
+            if (_clipDir != null) _clipDir = Path.GetFullPath(_clipDir);
+            _wavPath = GameSettings.Arg("skip-wav");
+            if (_wavPath != null) _wavPath = Path.GetFullPath(_wavPath);
             _choiceWorker = GameSettings.Int("choice-worker", -1);
             _talkWorker = GameSettings.Int("skip-talk", -1);
             _shotPath = GameSettings.Arg("skip-shot");
@@ -867,6 +875,8 @@ namespace FFXU.Runtime
                 game.SetSpeed(_naturalSpeed);
                 _sceneStarted = now;
                 _phase = 1;
+                if (_wavPath != null) GameAudio.BeginCapture(GameSettings.Int("selftest-timeout", 180));
+                if (_clipDir != null) { _clipDone = false; StartCoroutine(RecordClip(_clipDir)); }
                 return;
             }
             if (CheckProgressStall(s, now, "natural phase 1")) return;
@@ -1177,11 +1187,68 @@ namespace FFXU.Runtime
             StartCoroutine(Exit(pass));
         }
 
-        private static IEnumerator Exit(bool pass)
+        private IEnumerator Exit(bool pass)
         {
             yield return new WaitForEndOfFrame();
             yield return null;
+            if (_wavPath != null)
+            {
+                float[] pcm = GameAudio.EndCapture(out int channels, out int rate);
+                WriteWav(_wavPath, pcm, channels, rate);
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx selftest cutscene-skip: wav {0} ({1:F2}s, {2} Hz, {3} ch, from the scene's start)",
+                    _wavPath, pcm.Length / (double)Math.Max(1, channels * rate), rate, channels));
+            }
+            double drainEnd = Time.realtimeSinceStartupAsDouble + 30.0;
+            while (!_clipDone && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
             SelfTestExit.Quit(pass ? 0 : 1);
+        }
+
+        /// <summary>Lane B582 (<c>--skip-clip</c>): one frame per drawn frame at 60 fps from the scene's start to the
+        /// verdict; frames.csv gives each frame's game update and real time.</summary>
+        private IEnumerator RecordClip(string dir)
+        {
+            var clip = new UI.Battle.Overdrive.FrameClip(dir, 60 * 180);
+            int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            var end = new WaitForEndOfFrame();
+            while (!_finish)
+            {
+                yield return end;
+                clip.Frame(GameHost.Instance?.View.Current is { } s ? s.Update : 0u);
+            }
+            double drainEnd = Time.realtimeSinceStartupAsDouble + 25.0;
+            while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
+            clip.Close();
+            Application.targetFrameRate = wasRate;
+            QualitySettings.vSyncCount = wasVsync;
+            Debug.Log($"ffx selftest cutscene-skip: clip {dir} frames={clip.Frames} skipped={clip.Skipped} refused={clip.Refused} pending={clip.Pending}");
+            _clipDone = true;
+        }
+
+        private static void WriteWav(string path, float[] pcm, int channels, int rate)
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            channels = Math.Max(1, channels);
+            int dataBytes = pcm.Length * 2;
+            using var fs = File.Create(path);
+            using var bw = new BinaryWriter(fs);
+            bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+            bw.Write(36 + dataBytes);
+            bw.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+            bw.Write(16);
+            bw.Write((short)1);
+            bw.Write((short)channels);
+            bw.Write(rate);
+            bw.Write(rate * channels * 2);
+            bw.Write((short)(channels * 2));
+            bw.Write((short)16);
+            bw.Write(Encoding.ASCII.GetBytes("data"));
+            bw.Write(dataBytes);
+            for (int i = 0; i < pcm.Length; i++)
+                bw.Write((short)Mathf.RoundToInt(Mathf.Clamp(pcm[i], -1f, 1f) * 32767f));
         }
     }
 }
