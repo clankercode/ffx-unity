@@ -294,6 +294,73 @@ namespace FFXU.Tests.EditMode
             Assert.That(tw[2].z / 15f, Is.LessThan(gw[2].z / 1f * .2f), "tree bends far less per metre than grass");
         }
 
+        // ---- lane B578: still water ----------------------------------------------------------------------------------
+
+        // positions in world units (scale 1, identity placement)
+        private static Vector4[] StillWaterWeights(List<Vector3> positions, FoliageKind kind, float? waterLevel, Rect area)
+        {
+            var idx = new List<int> { 0, 1, 2, 2, 1, 3 };
+            var w = new Vector4[positions.Count];
+            FoliageRules.Weights(positions, idx, kind, 1, w, null, Matrix4x4.identity, null, Vector4.one, waterLevel, area);
+            return w;
+        }
+
+        [Test]
+        public void ALilyPadOnStillWaterSwaysSlowlyAndLittle()
+        {
+            // a 0.6 m lily pad (world units: a tenth of a metre) lying flat a little under the water mesh's top
+            // (genk01: pads at -2.3..-2.9 m, the water's top at -2.2 m)
+            var pad = new List<Vector3> { new(0, -25, 0), new(6, -25, 0), new(0, -25, 6), new(6, -24.5f, 6) };
+            var area = Rect.MinMaxRect(-50, -50, 50, 50);
+            var dry = StillWaterWeights(pad, FoliageKind.Leaf, null, default);
+            var wet = StillWaterWeights(pad, FoliageKind.Leaf, -22f, area);
+            Assert.That(FoliageRules.StiffnessOf(wet[3]), Is.GreaterThanOrEqualTo(FoliageRules.StillWaterStiffness - 1e-3f),
+                "no fast grass flutter on still water");
+            Assert.That(wet[3].z, Is.EqualTo(dry[3].z * FoliageRules.StillWaterAmplitude).Within(1e-4), "a third of the sway");
+            Assert.That(FoliageRules.KindOf(wet[3]), Is.EqualTo(FoliageKind.Leaf), "the kind is kept");
+        }
+
+        [Test]
+        public void AReedStandingInTheShallowsTakesTheStillWaterProfile()
+        {
+            // a 1.3 m reed from 0.4 m under the surface (water level y 0) up into the air
+            var reed = new List<Vector3> { new(0, -4, 0), new(1, -4, 0), new(0, 9, 0), new(1, 9, 0) };
+            var w = StillWaterWeights(reed, FoliageKind.Grass, 0f, Rect.MinMaxRect(-50, -50, 50, 50));
+            Assert.That(FoliageRules.StiffnessOf(w[2]), Is.GreaterThanOrEqualTo(FoliageRules.StillWaterStiffness - 1e-3f));
+        }
+
+        [Test]
+        public void PlantsOutsideTheWaterOrDeepUnderItKeepTheirSway()
+        {
+            var tuft = new List<Vector3> { new(0, 0, 0), new(1, 0, 0), new(0, 10, 0), new(1, 10, 0) };
+            var plain = StillWaterWeights(tuft, FoliageKind.Grass, null, default);
+            // a bank tuft beside the water's extent
+            var bank = StillWaterWeights(tuft, FoliageKind.Grass, 0f, Rect.MinMaxRect(10, 10, 50, 50));
+            Assert.That(bank[2], Is.EqualTo(plain[2]), "beside the water: the wind's own sway");
+            // sea grass on a seabed 6 m down (world units: a tenth of a metre) keeps the current's full sway
+            var deep = new List<Vector3> { new(0, -60, 0), new(1, -60, 0), new(0, -50, 0), new(1, -50, 0) };
+            var deepPlain = StillWaterWeights(deep, FoliageKind.SeaPlant, null, default);
+            var deepWet = StillWaterWeights(deep, FoliageKind.SeaPlant, 0f, Rect.MinMaxRect(-50, -50, 50, 50));
+            Assert.That(deepWet[2], Is.EqualTo(deepPlain[2]), "a seabed plant keeps the current");
+            // a palm on a bank inside the water's rectangle, standing above the surface: too tall for the profile
+            var palm = new List<Vector3> { new(0, 0, 0), new(20, 0, 0), new(0, 80, 0), new(20, 80, 0) };
+            var palmPlain = StillWaterWeights(palm, FoliageKind.Frond, null, default);
+            var palmWet = StillWaterWeights(palm, FoliageKind.Frond, 0f, Rect.MinMaxRect(-50, -50, 50, 50));
+            Assert.That(palmWet[2], Is.EqualTo(palmPlain[2]), "a tall plant keeps the wind");
+        }
+
+        [TestCase(-2.2f, -2.2f, true)]
+        [TestCase(-3.6f, -2.0f, true)]
+        [TestCase(-1.0f, 0.5f, true)]
+        [TestCase(0.0f, 1.0f, false)]
+        [TestCase(-8.0f, -6.0f, false)]
+        public void StillWaterPlantsAreThoseAtTheSurface(float footM, float topM, bool still)
+        {
+            // metres around a water level of -2.2 m (world units are a tenth of a metre)
+            Assert.That(FoliageRules.IsStillWaterPlant(footM * 10f, topM * 10f, Vector2.zero, -22f, Rect.MinMaxRect(-5, -5, 5, 5)),
+                Is.EqualTo(still));
+        }
+
         [Test]
         public void TwoSeparatePlantsGetTheirOwnSeeds()
         {
