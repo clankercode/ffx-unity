@@ -252,6 +252,10 @@ moonflow blossoms and reeds standing in the shallows, small tufts on the banks) 
   another bank plant on the ground (`FloraGroundSupport`). Copies keep 0.8 m off the walked floor (water copies up to
   32 m out, bank copies up to 7 m), one per 0.4 m (water) or 0.5 m (bank) cell, each turned, sized 0.85-1.15 and
   given its own sway seed. Low quality makes half as many; at most 2400 copies (900 on Low) and 200,000 vertices.
+- copies only plant families the room repeats (`Families`: 4 or more islands of one material with the same triangle
+  count and about the same height and spread), within reach of the walk. The game's lilies, blossoms and tufts come in
+  dozens; a bush clump, a broken piece of a tree card or a leaning reed bank comes once, and a copy of it on open water
+  reads as floating debris (round 1 on genk01 showed exactly that).
 - Every water plant in every room (not only here) takes the still-water sway profile (`FoliageRules.StillWaterProfile`):
   tree-like stiffness and a third of the amplitude, so lilies drift instead of fluttering.
 
@@ -259,7 +263,8 @@ Visual only: no collider, walk mesh or game state. The copies are drawn in the f
 prepass), frustum-culled per material, with no shadow caster. `--moonflow-look=native|lush|field` picks the look
 (native, the default: the copies as above; lush: twice the copies plus the generated meadow clumps; field: no
 copies), `--flora-moonflow=off` turns the copies off, and `--flora-set=default` gives the general flora back. The
-log prints `moonflow <look>: N water + M bank donor(s) -> ... cop(ies), draw(s), triangle(s)` per room.
+log prints `moonflow <look>: N water + M bank donor(s) (K one-off or far piece(s) left out) -> ... cop(ies), draw(s),
+triangle(s)` per room.
 
 ## Settings and flags
 
