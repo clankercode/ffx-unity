@@ -1260,14 +1260,15 @@ end)
             host.Fire(ModEvent.Update);
             view.SyncAndConsumeForTest(20.0);
 
-            // Pagoda killed with script writing a new max_hp (9999) in the same read
+            // Pagoda killed with script writing a new max_hp (9999) in the same read. B580: a part chip's number is the HP the
+            // part had (50), never the size of the blow (an all-enemies blow can carry the boss's number, owner report 1650)
             _state.Battlers[1] = new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 9999, MaxHp = 9999, Revealed = true, Targetable = true };
             host.Fire(ModEvent.Damage, 21, 9999, "hp");
             host.Fire(ModEvent.Update);
             view.SyncAndConsumeForTest(20.1);
             Assert.That(view.TryFindLiveFloat("boss-bars", 20.15, out var fHelper, ModHudFloatKind.Kill), Is.True,
-                "helper / multi-part boss kill must float its damage");
-            Assert.That(fHelper.Value, Is.EqualTo(9999));
+                "helper / multi-part boss kill must float on its chip");
+            Assert.That(fHelper.Value, Is.EqualTo(50), "B580: a part chip shows the HP the part had, not the blow");
 
             // 5. Fiend vanishing on overkill tick (+0xdc8 == 0): emits Overkill at smaller fiend scale (~0.69)
             SetBattleState(0u,
