@@ -800,27 +800,45 @@ ffxu.ui.settings({
 -- and the panel and its hints name the key that was bound (Ui.key_hint). FFXU's log says which choice was
 -- refused and why. T and G are the Sphere Grid's (Grid Stats and Auto-fill, lane B569): this mod's pause key
 -- had T, and "[T] key doesn't work for grid stats" (the owner, 2026-12-18). So the choices go on past them.
+-- A key the player saved for the action in settings.toml ([keys]) stands in for every choice asked for: when FFXU
+-- now refuses it (T since lane B569), the action ends without a key, nothing is taken, and the log says who holds
+-- it and where to pick another (B569 review).
 local function bind_key(name, label, choices)
-  local bound, refused
+  local bound, own
+  local why = {}
   for i = 1, #choices do
-    local ok, info = ffxu.keys.bind(name, choices[i], label)
+    local asked = choices[i]
+    local ok, info = ffxu.keys.bind(name, asked, label)
     if ok == true then
-      bound = info or choices[i] -- the host answers with the key it bound (the player's own, if settings.toml names one)
+      -- the host answers with the key it bound: the player's own, if settings.toml names one, else the choice asked for
+      bound = info or asked
+      if i == 1 and bound ~= asked then own = true end
       break
     end
-    refused = tostring(info or "taken")
+    local refused = tostring(info or "taken")
+    why[#why + 1] = refused
+    -- a refusal that names another key than the one asked for is the player's own key's: the choices left would
+    -- be refused the same way
+    if refused:sub(1, #asked + 1) ~= asked .. " " then
+      own = true
+      break
+    end
   end
   app.keys[name] = bound
   if not bound then
-    ffxu.log("no key is free for '" .. name .. "' (" .. choices[1] .. " is " .. tostring(refused)
-      .. "): the battle panel's buttons do it")
-  elseif bound ~= choices[1] then
-    ffxu.log("key " .. choices[1] .. " for '" .. name .. "' is " .. refused .. "; bound " .. bound .. " instead")
+    ffxu.log("no key for '" .. name .. "': " .. table.concat(why, "; ")
+      .. (own and " (the player's own key under [keys] in settings.toml: pick a free one there)" or "")
+      .. "; the battle panel's buttons do it")
+  elseif own then
+    ffxu.log("key for '" .. name .. "': " .. bound .. ", the player's own (settings.toml)")
+  elseif #why > 0 then
+    ffxu.log((#why == 1 and "key " or "keys ") .. table.concat(choices, ", ", 1, #why) .. " for '" .. name .. "'"
+      .. (#why == 1 and " is taken (" or " are taken (") .. table.concat(why, "; ") .. "); bound " .. bound .. " instead")
   end
 end
 
 bind_key("pause", "Smarter Autobattle: Pause / Resume", { "P", "Y", "L", "Numpad0" })
-bind_key("step", "Smarter Autobattle: Step 1 turn", { "O", "L", "Y" })
+bind_key("step", "Smarter Autobattle: Step 1 turn", { "O", "L", "Y", "Numpad0" })
 
 -- Events (zero update/frame polling -> 0 B/frame when idle!).
 ffxu.on("autobattle_changed", function(on)
