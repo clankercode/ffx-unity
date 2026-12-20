@@ -47,8 +47,18 @@ namespace FFXU.Runtime
             return true;
         }
 
+        /// <summary>True when some place is more than <see cref="Reach"/> from <paramref name="centre"/>.</summary>
+        public static bool AnyAway(IReadOnlyList<Vector3> places, Vector3 centre)
+        {
+            foreach (var p in places) if (Flat(p, centre) > Reach) return true;
+            return false;
+        }
+
         /// <summary>Every drawn aeon's place and its distance from the party's centre before the summon, for the log.</summary>
-        public static string AeonPlaces(Snapshot s, Vector3? centre, out bool near)
+        public static string AeonPlaces(Snapshot s, Vector3? centre, out bool near) => AeonPlaces(s, centre, out near, out _);
+
+        /// <summary>As above; <paramref name="away"/> is true as soon as one drawn aeon stands off the stage.</summary>
+        public static string AeonPlaces(Snapshot s, Vector3? centre, out bool near, out bool away)
         {
             var places = new List<Vector3>();
             var sb = new StringBuilder();
@@ -63,6 +73,7 @@ namespace FFXU.Runtime
                 if (centre is { } c) sb.Append(' ').Append(Flat(a.Position, c).ToString("F0", CultureInfo.InvariantCulture)).Append(" from the party");
             }
             near = centre is { } at && AllNear(places, at);
+            away = centre is { } c2 && AnyAway(places, c2);
             if (centre == null) sb.Append(" (no party centre was seen before the summon)");
             return sb.Length == 0 ? "no aeon drawn" : sb.ToString();
         }
