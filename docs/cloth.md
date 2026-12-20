@@ -50,6 +50,9 @@ that pin.
   not cloth (B507: it flipped sides 35 times a minute in Rikku's idle).
 - Unmapped chains on models without a rig map are found by `Discover` (names such as `Tail_*`, `hair`, `cloth`,
   `skirt`; not toes, fingers, jaw).
+- A tail (`TailSpec`, `RestFromPose`, B568) rests on the pose its own clip gives it each tick, not on the straight bind:
+  the spring's rest is the link's posed local turn, read before the step (a turn still equal to last tick's written
+  one is kept). On the walker its own battle idle poses the tail, so Kimahri's hangs and curls instead of sticking out.
 
 ### Stepped
 

@@ -2460,6 +2460,22 @@ Lane B514 also changed what the walker does, with switches for before pictures:
   her nape and side locks in the hair mesh with no cloth sheet. The `ffx hair strands:` log line now appears for c121;
   models whose sheets hang (c002, c043, c102, ...) keep their sheets' strands.
 
+Lane B568 (walk-model-auron) made the walker's parts and own bones follow the clip it plays:
+- **Stand on game time.** An own stand plays at its own rate on game time (`WalkModel.OwnClipTime`), one 1/30 s per
+  game update at any speed. Steps and turns keep the leader's timing. Stretched over Tidus's 40-frame stand, Auron's
+  long stand ran several times too fast.
+- **Parts by pose set.** `WalkModel.WalkerHiddenParts`: under its own field move the walker shows its field parts
+  (Auron's arm tucked in his coat); under the leader's retargeted motion it shows its battle parts (the free arm). The
+  leader's own hidden models never apply to another character.
+- **Own bones under the leader's motion.** The canonical rig maps about 33 bones; the rest a member shows (fingers,
+  Auron's tucked arm, Kimahri's tail) used to sit at bind rest. They now take the member's battle idle
+  (`WalkModel.TryOwnRest`, `RetargetClipPose.PoseOwnBones`), through the HD model's rest offsets for `c10N`.
+- **Tails rest on their pose.** A tail chain (`ClothChainSpec.RestFromPose`) springs toward the pose its clip gives it
+  each tick, not toward the straight bind.
+- **Self-check line.** `--selftest-walk-model=hair` logs `hair CHOICE xN own: tracks T own-bone frames B own-move
+  frames M` beside each picture: the bones posed from the member's own clips, and the frames on its battle idle under
+  the leader's motion and on its own field move.
+
 ### Followers on the drawn model (lane B146)
 
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
