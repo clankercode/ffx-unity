@@ -299,12 +299,16 @@ stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn
 it bound, by its Input System name (the player's own from `settings.toml` when there is one), or `false` and who holds
 the key. A refused bind is also a line in the log: `ffx mods: <mod>: key H for 'toggle' not bound: ...`. So a mod
 with a preferred key tries its next choice when the first is refused, and names the key it has, not the one it asked
-for (the bundled Smarter Autobattle mod does: P is the free camera's, so its pause key is Y). A key one of FFXU's
+for (the bundled Smarter Autobattle mod does: P is FFXU's pause key, so its pause key is Y). A key one of FFXU's
 screens reads for itself is refused the same way, and the refusal names the screen (`T is held by FFXU: Sphere Grid
-(Grid Stats)`): the Sphere Grid's T, G and numpad `+`/`-`, the FFXU menus' Enter, Space and Backspace, and the airship
-list's 1-5 and numpad 1-5 (`FfxuKeys.ScreenKeys` lists them; lane B569, after a mod's pause key had taken T). A press
-(outside menus and text fields) raises the mod's `key` event with the name. The player picks another key in the mod's
-`settings.toml`; one that is now refused leaves the mod without that key until it is changed (the log says by whom):
+(Grid Stats)`): the Sphere Grid's T, G and numpad `+`/`-`; the FFXU menus' Enter, numpad Enter, Space, Backspace, C,
+X, the four arrows, W, S, D, Tab, PageUp and PageDown; the Status page's R; and the airship list's 1-5, numpad 1-5
+and V (`FfxuKeys.ScreenKeys` lists them; lane B569, after a mod's pause key had taken T). A screen keeps its key
+whatever else sits on it: Tab is the menus' Toggle as well as Camera lock's default key, so it is refused as the
+camera's while that action sits on it and as the menus' once the player has moved it elsewhere. A press (the window
+focused, no FFXU menu or text field up) raises the mod's `key` event with the name. The player picks another key in
+the mod's `settings.toml`; one that is now refused leaves the mod without that key until it is changed (the log says
+by whom), and the mod is read again when the file is saved:
 
 ```toml
 [keys]
