@@ -22,7 +22,8 @@ namespace FFXU.Runtime.SelfTests
     /// It presses Confirm once a page has been up <c>--pages-read-ms</c> (1500) real milliseconds, as a reader does.
     /// A page that was opened by our Confirm and went away in under <c>--pages-min-ms</c> (1000) with no press of ours
     /// is a FAST page; for a voiced line closed by its voice ending, the threshold is its ×1 voice time (updates/30,
-    /// capped at 4 s, minus <see cref="VoiceJitterSeconds"/>) instead of <c>--pages-min-ms</c> (lane B307). A page with
+    /// capped at 4 s) divided by the game speed, minus <see cref="VoiceJitterSeconds"/>, instead of
+    /// <c>--pages-min-ms</c> (lanes B307, B582: the voice plays sped up, so the line ends sped up too). A page with
     /// another after it (<c>{01}</c>) that went away because the window closed is SKIPPED (the pages after it were
     /// never shown). The run fails on either. Ends after <c>--pages-seconds</c> (180) or 8 s of player control after
     /// the last talk; fails after 30 s without a page change or a talk.
@@ -31,7 +32,7 @@ namespace FFXU.Runtime.SelfTests
     {
         private const int ConfirmScan = 0x1c;
         /// <summary>
-        /// Tolerance between Unity's <c>LateUpdate</c> wall clock and native's voice-end hold clock (~2.5 updates at 30 Hz).
+        /// Tolerance between Unity's <c>LateUpdate</c> wall clock and native's voice-end clock (~2.5 updates at 30 Hz).
         /// </summary>
         internal const double VoiceJitterSeconds = 0.08;
 
@@ -91,19 +92,22 @@ namespace FFXU.Runtime.SelfTests
         /// <list type="bullet">
         /// <item>A page with a Confirm press of ours (<paramref name="presses"/> &gt; 0) is never FAST.</item>
         /// <item>A voiced line closed by its voice ending (<paramref name="voiceX1Seconds"/> &gt; 0, from native's
-        /// <c>voice_end_ticks / 30</c>, capped at 4 s) is compared against its ×1 duration minus
-        /// <see cref="VoiceJitterSeconds"/> instead of <c>--pages-min-ms</c>, so short voiced lines ("Tidus: Yeah!",
-        /// 0.60 s at ×1) PASS when held to ×1 time and still FAIL as FAST if an unheld ×2/×4 line closes early.</item>
+        /// <c>voice_end_ticks / 30</c>, capped at 4 s) is compared against its ×1 duration divided by
+        /// <paramref name="speed"/> (at least 1), minus <see cref="VoiceJitterSeconds"/>, instead of
+        /// <c>--pages-min-ms</c>. Lane B582: the voice plays sped up (B24) and the line now ends with it, so "Tidus:
+        /// Yeah!" (0.60 s at ×1) PASSES at 0.30 s on ×2 and still FAILS as FAST if it closes well before its voice
+        /// could have ended.</item>
         /// <item>An unvoiced page (<paramref name="voiceX1Seconds"/> &lt;= 0) keeps the B294 rule: FAST when opened by
         /// our Confirm and closed in under <paramref name="minSeconds"/> with no press.</item>
         /// </list>
         /// </summary>
         internal static bool IsFastPage(
-            bool openedByPress, int presses, double shownSeconds, double minSeconds, double voiceX1Seconds)
+            bool openedByPress, int presses, double shownSeconds, double minSeconds, double voiceX1Seconds,
+            double speed)
         {
             if (presses > 0) return false;
             if (voiceX1Seconds > 0.0)
-                return shownSeconds < voiceX1Seconds - VoiceJitterSeconds;
+                return shownSeconds < voiceX1Seconds / Math.Max(1.0, speed) - VoiceJitterSeconds;
             return openedByPress && shownSeconds < minSeconds;
         }
 
@@ -311,7 +315,7 @@ namespace FFXU.Runtime.SelfTests
             double voiceX1 = ResolveClosedVoiceX1Seconds(
                 page.VoiceX1Seconds, page.SawVoice, why == "next page",
                 closed => game.MessageVoiceX1Ms(window, closed));
-            bool fast = IsFastPage(page.OpenedByPress, page.Presses, shown, _minSeconds, voiceX1);
+            bool fast = IsFastPage(page.OpenedByPress, page.Presses, shown, _minSeconds, voiceX1, speed);
             // a page that says another follows ({01}) but the window closed: the pages after it were never shown
             bool skipped = page.More && why == "window closed";
             if (skipped)
