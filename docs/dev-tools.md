@@ -2466,7 +2466,8 @@ Lane B568 (walk-model-auron) made the walker's parts and own bones follow the cl
   long stand ran several times too fast.
 - **Parts by pose set.** `WalkModel.WalkerHiddenParts`: under its own field move the walker shows its field parts
   (Auron's arm tucked in his coat); under the leader's retargeted motion it shows its battle parts (the free arm). The
-  leader's own hidden models never apply to another character.
+  leader's own hidden models never apply to another character. The pose pass re-applies the set from the source it
+  actually posed (review: while the own clip is still loading, the leader's motion shows with the free arm).
 - **Own bones under the leader's motion.** The canonical rig maps about 33 bones; the rest a member shows (fingers,
   Auron's tucked arm, Kimahri's tail) used to sit at bind rest. They now take the member's battle idle
   (`WalkModel.TryOwnRest`, `RetargetClipPose.PoseOwnBones`), through the HD model's rest offsets for `c10N`.

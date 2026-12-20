@@ -188,6 +188,13 @@ namespace FFXU.Runtime
             }
             else if (cut) st.Fading = false;
 
+            // review B568: the parts follow the source posed this frame. The actor pass guessed it from the leader's motion
+            // alone; while the own clip or pose is still loading the walker shows the leader's retargeted motion, which
+            // moves the battle parts (Auron's free arm), so the field parts would show unposed for those frames. Same frame,
+            // before drawing: no flicker. A no-op whenever the guess was right; a fully hidden walker stays hidden.
+            if (!_noHiddenParts && n.HiddenApplied != ulong.MaxValue && WalkModel.IsCrossCharacter(n.GameModel, n.Model))
+                n.HiddenApplied = _hidden.Apply(n.Instance, WalkModel.WalkerHiddenParts(n.Model, source > 0), n.HiddenApplied);
+
             int posed = 0;
             if (source > 0 && clip != null && st.Pose != null)
             {
