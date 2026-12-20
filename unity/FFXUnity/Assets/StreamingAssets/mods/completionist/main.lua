@@ -1,4 +1,5 @@
--- Completionist (FFXU's own Lua mod, API 49): the save's completion checklist. Eleven groups from
+-- Completionist (FFXU's own Lua mod, API 52: 49 the checklist, 50 the arena's area names, 52 its area counts):
+-- the save's completion checklist. Eleven groups from
 -- ffxu.progress.read() — Al Bhed Primers, Celestial Weapons, Jecht Spheres, Aeons, Dark Aeons, Cloister Treasures,
 -- Lightning Dodger, Chocobo Courses, Cactuar Village, Monster Arena, Airship Destinations — as a collapsible list
 -- over the Esc menu ("Title (done/total)", one row a group, its members under it when opened: done ✓, to-do ·,
@@ -22,7 +23,13 @@ local NAVMAP_ID = 382 -- the airship's destination screen (hiku21)
 local AIRSHIP_WIDTH = 368 -- Airship Helper's window on the NavMap (top right, y 76)
 local PRIMER_TOP = 120 -- Primer Helper's window on the NavMap (top right, under its HELP bar)
 local NAV_WIDTH = 280
-local NAV_MAX_HEIGHT = 760 -- panel units: a region with every to-do left still fits; a taller one scrolls its body
+-- Lane B572: the card sits bottom right ABOVE FFXU's airship screen's Destination panel (Glass: its top edge 137
+-- mod units up at 16:9, 183 at 4:3; Minimal: 124 / 165) and stops short of the look chip at the top right (its bottom
+-- edge 60 units down). y = -200 clears the panel at every aspect; 440 tall keeps the card's top under the chip
+-- (720 - 200 - 440 = 80 > 60). A region with more to-dos scrolls the card's body. The game's own list ("The game's")
+-- gets the same place: clear of its footer hints too.
+local NAV_Y = -200
+local NAV_MAX_HEIGHT = 440
 
 -- The groups in the API's order, with FFXU's own titles (docs/modding.md, API 49).
 local GROUPS = {
@@ -44,6 +51,21 @@ local ROMAN = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI
   "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI" }
 local CHOCOBO = { "Wobbly", "Dodger", "Hyper Dodger", "Catcher" }
 local ARENA = { "First capture", "Every fiend at ten", "Every Arena Creation beaten" }
+
+-- Lane B572: the arena's captures by region. Each Area Conquest area (2..14, the arena list's own grouping) belongs
+-- to one region key of the API's (the NavMap row its fiends are caught from). The ids are the keeper grid's own, as
+-- the game names them (devsave 108's live census, `arena areas: ...`): 2 Besaid, 3 Mi'ihen Highroad, 4 Djose Road
+-- (caught on the Djose Highroad row), 5 Macalania, 6 Calm Lands, 7 Mushroom Rock Road, 8 Thunder Plains, 9 the
+-- Cavern of the Stolen Fayth (reached from the Calm Lands row, as the API's own Cavern members are), 10 Bikanel,
+-- 11 Mt. Gagazet, 12 Kilika (docs: `area_names[12]` is "Kilika"), 13 Inside Sin, 14 Omega. The mod logs the game's
+-- own name of each area once (`arena areas: ...`) so every run checks the table against the game.
+-- A card lists an area while some fiend of it is not at ten, by the same rule as Arena Helper's region counts
+-- (ffxu.area_completion, API 52). The Calm Lands keeps the creations and the overall rows (the members above).
+local AREA_REGION = {
+  [2] = "besaid", [3] = "miihen", [4] = "djose", [5] = "macalania", [6] = "calm", [7] = "mushroom",
+  [8] = "thunder", [9] = "calm", [10] = "bikanel", [11] = "gagazet", [12] = "kilika", [13] = "sin", [14] = "omega",
+}
+local AREA_FIRST, AREA_LAST = 2, 14
 
 -- Lane B554: every member line says what is left, not only whose. The owner's "· Tribus" under Zanarkand Ruins
 -- said nothing: it was Tidus's celestial weapon (Caladbolg, whose crest lies in the Dome) still to do. So each
@@ -353,8 +375,9 @@ function sync_action()
   end
 end
 
--- The NavMap window: the selected destination's undone members, following the cursor. The window sits bottom
--- right, clear of Airship Helper (top right, y 76) and Primer Helper (top right, y 120) in both looks. Bottom/right
+-- The NavMap window: the selected destination's undone members, following the cursor (FFXU's own cursor under the
+-- Glass and Minimal airship screens, lane B572). The window sits bottom right, clear of Airship Helper (top right,
+-- y 76), Primer Helper (top right, y 120) and FFXU's Destination panel and look chip (NAV_Y). Bottom/right
 -- anchors inset with NEGATIVE offsets: positive x/y translate away from the screen (the window once drew fully
 -- off-screen with x = 12, y = 120).
 -- Does the member also lie in this region (the API's `also`: a primer's desert copy, a weapon's crest or sigil)?
@@ -363,6 +386,37 @@ local function in_also(m, key)
   if not also then return false end
   for _, other in ipairs(also) do if other == key then return true end end
   return false
+end
+
+-- Lane B572: the region's Area Conquest areas not yet done (some fiend under ten), one line each, appended to
+-- `rows`: "Monster Arena: <area> captures, 6/10 fiends at ten". The area's name is the game's own (the keeper
+-- screens and the room census, ffxu.state.arena.area_names), else "Area N" as Arena Helper says it. Nothing is
+-- added while the arena list is unread (the count would be a guess). The census line is logged once per load.
+local areas_logged = false
+local function arena_rows(region, rows)
+  local arena = ffxu.state.arena
+  if arena == nil or not arena.known then return end
+  local names = arena.area_names
+  if not areas_logged then
+    areas_logged = true
+    local parts = {}
+    for area = AREA_FIRST, AREA_LAST do
+      local done, total = ffxu.area_completion(area)
+      parts[#parts + 1] = string.format("%d=%s:%s %d/%d", area, AREA_REGION[area], names and names[area] or "",
+        done, total)
+    end
+    ffxu.log("arena areas: " .. table.concat(parts, "; ")) -- census evidence: the table against the game's names
+  end
+  for area = AREA_FIRST, AREA_LAST do
+    if AREA_REGION[area] == region then
+      local done, total = ffxu.area_completion(area)
+      if total > 0 and done < total then
+        local name = names and names[area]
+        if name == nil or name == "" then name = "Area " .. area end
+        rows[#rows + 1] = string.format("· Monster Arena: %s captures, %d/%d fiends at ten", name, done, total)
+      end
+    end
+  end
 end
 
 function show_nav(st, nav)
@@ -382,6 +436,7 @@ function show_nav(st, nav)
       end
     end
   end
+  arena_rows(nav.region, rows)
   if #rows == 0 then rows[1] = "Nothing left in this region." end
   -- Self-test/review evidence, once per cursor move: the row, its destination id, map and region key, the row
   -- count and the first row (the self-test checks the title and this line against its own table).
@@ -401,7 +456,7 @@ function show_nav(st, nav)
     anchor = "bottom_right",
     area = "safe",
     x = -12,
-    y = -120, -- inset left/up; above the game's own footer hints
+    y = NAV_Y, -- inset left/up (see NAV_Y)
     width = NAV_WIDTH,
     max_height = NAV_MAX_HEIGHT,
     items = items,

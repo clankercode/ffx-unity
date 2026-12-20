@@ -1214,7 +1214,7 @@ namespace FFXU.Runtime.UI
             RefreshKeyHints(); // lane B569: the labels that name G and T follow their key
             if (blocked || s == null || !s.SphereGrid.Open || FfxuKeys.TextFieldFocused()) return;
 
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null)
             {
                 if (kb.numpadPlusKey.wasPressedThisFrame)
@@ -1264,7 +1264,7 @@ namespace FFXU.Runtime.UI
 
             int boundPadBit = GameInput.ControlOf(UserSettings.Current, PadSquareBit, pad: true);
             if (boundPadBit == 0) boundPadBit = PadSquareBit;
-            if (!squarePressed && IsPadBitPressedThisFrame(Gamepad.current, (ushort)boundPadBit))
+            if (!squarePressed && IsPadBitPressedThisFrame(FfxuKeys.ScreenPad(), (ushort)boundPadBit))
             {
                 GameInput.WithholdPadButtonUntilReleased((ushort)boundPadBit);
                 squarePressed = true;
@@ -3247,7 +3247,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private bool ReadLetterKeys()
         {
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb == null) return false;
             if (kb.gKey.wasPressedThisFrame && CanPlanFill && AutoKeyFree())
             {
