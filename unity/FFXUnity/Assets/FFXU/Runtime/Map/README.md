@@ -282,7 +282,8 @@ Markers come only from the game's live state and the room's own script. Nothing 
   - *The verdict* comes from the native reader of the room's script (`ffxu_forced_lines`): one row per decided line,
     naming its worker, the floor the player is carried to (1 = the higher floor only, 2 = the lower floor only) and
     where its first carry lands, x and z from the line's middle, when the script fixes them. A line the reader cannot
-    decide is not listed and draws nothing.
+    decide is not listed and draws nothing; nor is one whose trigger a scene switches off once it has fired or on
+    only in one story state, nor one whose crossing asks only behind a condition or off the entry's straight path.
   - *The arrow* stands at the line's middle and points towards that floor. Which side of the line lies higher is read
     from the walk mesh, exactly (`MapFloorNear`): the floor's height 12 units on either side of the line across it, at
     nine points along the line; the middle's own answer when it has one, else the side more points agree on. A rise

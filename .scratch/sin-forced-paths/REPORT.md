@@ -37,5 +37,10 @@ and `.scratch/xleft/fog3/before-{classic,remastered}-{minimap,room,esc}.png`.
 - Verdicts are static: conditions and map changes after the first carry are not followed.
 - Commit 8295ad743's message says Bevelle and Omega Ruins where the rooms are Besaid Island and the Farplane.
 
+**After the review (2026-12-21, `REVIEW.md`).** 7 of the 12 arrows above marked scene lines: their crossing switches
+the trigger off once fired, or the room's start switches it on only in one story state. The reader now leaves them
+out. 5 stay, all drops: Sin `sins0200` 17-20 and Omega Ruins `omeg0000` 42; 135 draw nothing. The commit message of
+8295ad743 names Bevelle and Omega Ruins where the rooms are Besaid Island and the Farplane.
+
 **Evidence** in `.scratch/sin-forced-paths/`: `native-fail-first.log`, `mutate.sh`, `mutate-native.log`,
 `mutate-editmode.xml`, `chain5-*.log`, `editmode-merged.xml`, `live-lines.txt`.
