@@ -171,9 +171,10 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// Item 6: an arena whose fiends lie in areas 10 (Calm Lands), 12 (the Cavern, reached from the Calm Lands
-        /// row), 13 (Inside Sin) and 2 (Besaid). Area 13: 6 of 10 at ten (one unknown); area 2: all three at ten;
-        /// area 10: 1 of 2; area 12: 0 of 1. Names as the keeper screens and the room census give them.
+        /// Item 6: an arena whose fiends lie in areas 6 (Calm Lands), 9 (the Cavern, reached from the Calm Lands
+        /// row), 12 (Kilika), 13 (Inside Sin) and 2 (Besaid), at the keeper grid's own ids (devsave 108's live
+        /// census names them: 6 Calm Lands, 9 Stolen Fayth Cavern, 12 Kilika). Area 13: 6 of 10 at ten (one
+        /// unknown); area 2: all three at ten; area 6: 1 of 2; area 9: 0 of 1; area 12: 0 of 1.
         /// </summary>
         private void ArenaByRegion(bool named)
         {
@@ -182,13 +183,15 @@ namespace FFXU.Tests
             void Add(int area, int captures) { _state.ArenaAreas[row] = area; _state.ArenaCaptures[row] = captures; row++; }
             for (int i = 0; i < 10; i++) Add(13, i < 6 ? 10 : (i == 9 ? 0 : 4));
             for (int i = 0; i < 3; i++) Add(2, 10);
-            Add(10, 10); Add(10, 7);
-            Add(12, 2);
+            Add(6, 10); Add(6, 7);
+            Add(9, 2);
+            Add(12, 3);
             if (named)
             {
                 _state.ArenaAreaNames[2] = "Besaid";
-                _state.ArenaAreaNames[10] = "Calm Lands";
-                _state.ArenaAreaNames[12] = "Stolen Fayth Cavern";
+                _state.ArenaAreaNames[6] = "Calm Lands";
+                _state.ArenaAreaNames[9] = "Stolen Fayth Cavern";
+                _state.ArenaAreaNames[12] = "Kilika";
                 _state.ArenaAreaNames[13] = "Inside Sin";
             }
         }
@@ -216,6 +219,14 @@ namespace FFXU.Tests
                 "the Cavern is reached from the Calm Lands row");
             Assert.That(string.Join("\n", lines), Does.Contain("Monster Arena: Every fiend at ten"),
                 "the Calm Lands keeps the overall arena rows");
+            Assert.That(string.Join("\n", lines), Does.Not.Contain("Kilika captures"),
+                "area 12 is Kilika (the game's own name), not the Cavern: it is not a Calm Lands row");
+
+            // Kilika Port: area 12's captures (the keeper grid's id the game names "Kilika")
+            svc.SetNav(6, 24, 3, 98);
+            host.Fire(ModEvent.Update);
+            Assert.That(CardLines(mod.OpenWindows[0]), Does.Contain("· Monster Arena: Kilika captures, 0/1 fiends at ten"),
+                "Kilika's own capture area is listed on the Kilika Port row");
 
             // Besaid: every fiend at ten, so no arena row; the region's own members decide the rest
             svc.SetNav(2, 24, 2, 17);
