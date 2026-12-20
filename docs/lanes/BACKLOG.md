@@ -82,6 +82,20 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B572 airship-map-fixes: LANDED 0c0f101f0 (lane be9fd1504)
+Owner reports: Completionist "Nothing left in this region" for Sin and stale against the new airship selector, keys
+leaking from the bug report box, the game's route marks under our looks, the course off screen. The list wraps with a
+beat; the game's route marks are held hidden by model under Glass/Minimal (`GameModelHolds`); the course clips at the
+screen edge with an arrow and name; one key gate in `FfxuKeys` that every screen reader and the shared `GameInput`
+helpers ask while a text field has focus; navmap() reports our selector (`AirshipMapSelection`, cleared on close); the
+Completionist maps the game's arena areas to regions and lists unread names. Lane by glm54; glm54 high review: land
+with follow-ups, fixes 5a4117767 (the gate in GameInput's shared helpers, FfxuKeys one-argument Pressed/Held, airship
+mouse, battle menu mouse-back) + 3a173ce05 (clip test at 4:3 and 21:9). Batch 247 POSTLAND OK 1738/1735/0/3. Follow-ups:
+(1) battle menu body pick under the bug report box (InputSystem.onEvent, older); (2) AirshipMapView keeps its own
+Esc/Enter/C list; (3) Completionist says "Nothing left in this region." while the arena list is unread (should say
+captures not counted yet); (4) at 4:3 with both course ends off screen only the first stretch draws; (5)
+PcMenuRouting.MouseBack reads the mouse raw. Owner check 518.
+
 ## B571 hd-menu-figure-poses: LANDED c61870c1c (lane 5d8114b5b)
 B570 follow-ups (1) and (2). Menu figures never show the field-only HD Auron (c103): the party picker and formation
 keep c003 (`ResolveMenuModel` battleHd:false), reserve portraits follow the battle rule (only c102/c107), and the
