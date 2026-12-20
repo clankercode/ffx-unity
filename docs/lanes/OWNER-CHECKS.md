@@ -3610,6 +3610,34 @@ walking model and walk while the leader runs, turns, stops and plays scripted mo
 tucked hand should stay curled at the coat edge, never hang open by the hip. Known: menu figures (party picker,
 reserve portrait) may still show HD Auron's arm out of the coat (follow-up). Say if the hand hangs anywhere.
 
+### 516. B574 release-package: run the Windows exe on a Windows PC
+Files: `FFXUnity-0.1.0-windows-x64.exe`, `SHA256SUMS` and `README.txt` from the main tree's
+`.scratch/release-package/0.1.0/` (copy them to the PC; Steam with FINAL FANTASY X/X-2 HD Remaster installed there).
+1. `certutil -hashfile FFXUnity-0.1.0-windows-x64.exe SHA256` matches its line in `SHA256SUMS`.
+2. Double-click the exe. SmartScreen may say "Windows protected your PC" (the file is not signed): More info, Run anyway.
+   No console window should appear; a small "Unpacking FFX Unity" window shows for a few seconds, then the game starts.
+3. The first-run screen finds the game in your Steam library (or lets you pick the folder). Start a new game or load a
+   save, play a minute, quit from the menu.
+4. Run the exe again: no unpacking window this time, it starts straight away.
+5. Check `%LOCALAPPDATA%\FFXUnity\` holds one `0.1.0-win-...` folder, nothing was written beside the exe, and saves
+   are in `%USERPROFILE%\AppData\LocalLow\ffx-unity\FFX Unity\documents\`.
+6. (Optional) Delete `%LOCALAPPDATA%\FFXUnity\` and run again: it unpacks again and your saves are still there.
+Say if any step differs, especially a missing DLL or "VCRUNTIME" error, a console window, or the game not found.
+Known: wine only proved a headless boot; this is the first real Windows run.
+
+### 517. B574 release-package: run the Linux file on the Steam Deck or a desktop
+Files: `FFXUnity-0.1.0-linux-x64`, `SHA256SUMS` and `README.txt` from the same folder (copy them to the Deck, e.g.
+into Downloads; Desktop Mode, with the game installed through Steam).
+1. In Konsole: `sha256sum -c --ignore-missing SHA256SUMS` says OK for the file.
+2. `chmod +x FFXUnity-0.1.0-linux-x64`, then double-click it in Dolphin (or run `./FFXUnity-0.1.0-linux-x64`). The
+   first run unpacks for a few seconds (a progress window, or a progress line in the terminal), then the game starts.
+3. The first-run screen finds the game in your Steam library. Load a save, play a minute, quit from the menu.
+4. Run it again: it starts straight away. `~/.cache/ffxunity/` holds one `0.1.0-linux-...` folder; saves are in
+   `~/.config/unity3d/ffx-unity/FFX Unity/documents/`.
+5. (Optional, Deck) Add the file to Steam as a non-Steam game and start it from Game Mode.
+Say if it fails to start (copy any terminal output), if a glibc or "version not found" error shows, or if the pad
+does not work. Known: built against glibc 2.35 (SteamOS 3.5+ and Ubuntu 22.04+ are newer).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -139,3 +139,91 @@ notice, skips the logos, and arrives at the title. `--selftest-title` checks
 that the title cursor appears and that touching New Game enters the game's
 first New Game choice. Run it without `--devsave`; add `--assume-focus` under
 Xvfb. `--ux-shots=DIR` records the title and New Game choice.
+
+## Release packages
+
+A release is one self-contained file per platform, made by one command from a clean checkout (lane B574):
+
+```sh
+tools/package.sh 0.1.0            # outputs in the main tree's .scratch/release-package/0.1.0/
+tools/package.sh 0.1.0 --out DIR  # somewhere else
+```
+
+It rebuilds both native plug-ins (`tools/native.sh build windows` and `build linux-portable`), checks that the DLL
+and the .so export the same `ffxu_` functions, builds the release players into `.build/package-player/`
+(`FFXU_RELEASE=1`; Linux IL2CPP, Windows Mono), builds and tests the launcher, then writes:
+
+| File | What it is |
+| --- | --- |
+| `FFXUnity-VER-windows-x64.exe` | the Windows launcher with the player appended (no console window) |
+| `FFXUnity-VER-linux-x64` | the same for Linux (Steam Deck desktop mode and desktops with glibc 2.35 or newer) |
+| `FFXUnity-VER-windows-x64.zip`, `...-linux-x64.zip` | the plain player folders, for anyone who would rather unpack by hand |
+| `SHA256SUMS`, `README.txt` | checksums; what it is, that it needs the owner's own Steam copy, where saves live, how to uninstall |
+
+`--no-build` re-packs the players already built; `--store` packs without compression (for trying the script).
+Each package's `ffxu-build.txt` says `number VER`, so in-game bug reports name the release.
+
+**The census.** Before it finishes, the script unpacks each single file again (with `ffxu-pack --extract`, which
+checks the archive's SHA-256), compares the file list with the zip's, and fails on: a missing `LICENSE`,
+`LICENSE-CC0`, `THIRD-PARTY-NOTICES.md`, `README.txt` or `licenses/launcher/THIRD-PARTY-NOTICES.md`; any
+`*_DoNotShip`/`*BackUpThisFolder*` folder, `.pdb` or debug-symbol file; any file whose name or SHA-256 matches a file
+of the game (when `tools/find-game.sh` finds it); any Linux ELF needing glibc newer than 2.35. Every licence file the
+notices link to is copied into `licenses/` at the same path.
+
+### The launcher (`native/ffxu-launcher`)
+
+Its own Cargo workspace (no ffx-rust, no game code), MIT/Apache crates only (ruzstd, sha2, libc, windows-sys; notices in
+`native/ffxu-launcher/THIRD-PARTY-NOTICES.md`). A package is `[launcher][zstd payload][metadata][72-byte trailer]`.
+On start the launcher:
+
+1. finds its payload and its build id (`VER-platform` + 12 hex digits of the payload's SHA-256);
+2. if `<cache>/<build-id>/.ffxu-complete` holds that hash, runs the player at once (second and later runs);
+3. otherwise, under a lock file, unpacks into a `.tmp-` folder in the cache, checks the hash, writes the marker last and renames the
+   folder into place: a killed unpack leaves only a `.tmp-` folder, which the next start deletes before unpacking again;
+4. removes older builds, keeping the newest two (`FFXU_LAUNCHER_KEEP`), and never the one it is about to run;
+5. runs the player with the same arguments and returns its exit code (120 if the launcher itself fails).
+
+The cache is `%LOCALAPPDATA%\FFXUnity\` on Windows and `${XDG_CACHE_HOME:-~/.cache}/ffxunity/` on Linux
+(`FFXU_LAUNCHER_CACHE` overrides it). A progress window shows only if unpacking takes over a second (a Win32 window
+on Windows; on Linux a terminal line, or `zenity` when started without a terminal). `FFXU_LAUNCHER_NO_GUI=1`, or
+`-batchmode`/`-nographics` among the arguments, keeps every window away (tests and headless runs need this).
+`FFXU_LAUNCHER_INFO=1` unpacks if needed, prints the build id, the player path and what it did, and exits. Saves and settings stay where Unity puts them
+(the player's persistent data folder), so a new version or a cleared cache keeps them; nothing is written beside the
+downloaded file.
+
+### Decisions
+
+- **Linux IL2CPP, Windows Mono.** The owner chose IL2CPP for release builds (owner check 89). Unity builds a Windows
+  IL2CPP player only on Windows (it needs MSVC), and this project's builds run on Linux, so Windows stays Mono until
+  a Windows build box exists (below).
+- **Portable Linux plug-in.** `build linux-portable` links against Unity's glibc 2.35 sysroot, the same one the IL2CPP
+  player uses, so the package runs wherever the player does (Steam Deck, Ubuntu 22.04+, Fedora 36+).
+- **Static C runtime in the DLL.** `ffx_unity_core.dll` links the MSVC runtime statically, so no VC++ redistributable
+  is needed.
+- **zstd, not 7-Zip SFX.** 7-Zip's SFX modules are LGPL; the project ships no GPL/LGPL code. zstd level 19 with
+  ruzstd (pure Rust, MIT) to unpack.
+
+### Windows IL2CPP (follow-up, not done)
+
+Options, cheapest first:
+1. **A Windows build machine** (any Windows 10/11 PC or VM with Unity 6000.3.29f1, Windows Build Support (IL2CPP) and
+   Visual Studio Build Tools with "Desktop development with C++"): `tools/unity.sh build win64` with
+   `FFXU_BACKEND=il2cpp` run there. Cost: the Windows licence and the machine's time (a first IL2CPP build is about
+   13 minutes on the Linux box).
+2. **A hosted Windows CI runner** (e.g. GitHub Actions `windows-latest`) with a Unity licence activated on it. Cost:
+   runner minutes, and the Unity licence seat; the game files never go to CI (the build needs none).
+3. **Stay on Mono for Windows.** Works today; about 7% slower in the B78 measurement (332 vs 357 fps, Classic Besaid).
+
+### Code signing (write-up, not done)
+
+An unsigned exe gets the SmartScreen "Windows protected your PC" warning; the README says to choose "More info" then
+"Run anyway". Options (prices as of 2026-12):
+- **Azure Artifact Signing** (formerly Trusted Signing): about US$10 a month (Basic, 5,000 signatures). Individuals
+  only in the USA and Canada; organisations need about three years of verifiable history. Signs from CI with
+  `signtool` or the GitHub Action.
+- **An OV code-signing certificate** from a CA: roughly US$100-300 a year, on a hardware token or cloud HSM;
+  certificates now last at most 460 days.
+- **EV certificates** no longer skip SmartScreen (since 2024); they cost more and gain nothing here.
+
+None gives instant SmartScreen trust: reputation builds as signed releases are downloaded. The Linux file needs no
+signing; `SHA256SUMS` covers both.
