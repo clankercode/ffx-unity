@@ -204,6 +204,23 @@ a saw-tooth at every trail point). The developer's sandbox, `--no-game --fx-sand
 replays a death with no game, with `--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and
 `--fx-sandbox-follow=K`.
 
+**Big bodies and the near camera (lane B581).** A death's count is `CountForRadius` of the body's sampled bulk radius:
+12 up to radius 10, then 4 more per unit, now up to `MaxFlies = 200` (was 64), with `MaxBurstFlies = 400` lights
+active at once (two of the largest deaths). The release stretch `√(count/12)` stops at `PyreFlight.StretchCap = 64`
+flies, so 200 leave within about 3 s rather than 9. A fallback death held until the game stops drawing the body (a
+boss's own end: Braska's Final Aeon) used to sample nothing by then and fell back to `FallbackRadius` (12 flies);
+`PyreSmoke.KeepBody(slot)` now samples each monster's body while it is still drawn and `TakeKeptBody` releases the
+death from that sample (`FromKeptBody`). Cutscene rows (`CutsceneDeaths`) count from the body too (`Flies = 0`),
+capped per burst at `FliesPerBurst`. The census `--selftest-pyre-census=OUT.tsv
+--pyre-census-battles=SAVE:F,G,N;...` (`PyreCensusSelfTest`) starts each battle, samples every monster's posed body
+and writes its radius with the count before (64 cap) and after. Near the camera every pyrefly part keeps a screen
+size: a ribbon's half-width is at most `NearMaxHalfPx` (80 px of 540) and the death's flash and the lights at most
+`FlashMaxHalfPx` (160); past it the part keeps that width and its light drops by the same ratio
+(`PyreSmokeMath.NearCap`), and lights fade out from twice the near plane to the plane (`NearFade`). Both builds do the
+same; `ACameraInsideTheSwarmSeesCappedDimmedFliesTheSameInBothBuilds` puts the camera 1 m behind a fly's head. The
+turn cap ignores trail segments shorter than float rounding at their distance from the origin (`TurnMinSegment`), so a
+far tail tip's width is the same in both builds.
+
 **Placed pyreflies & other scenes (lane B79).** Beside the age-driven death bursts, `PyreSmoke` exposes a lazily
 allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
 `UpdatePlaced`, `ReleasePlaced`, `ClearPlaced(group)`) that shares the same mesh, ribbon emitter (`EmitRibbon`) and
