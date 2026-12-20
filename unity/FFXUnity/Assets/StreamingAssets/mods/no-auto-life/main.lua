@@ -30,7 +30,9 @@ end
 local refused_this_battle = false
 
 local function say_why()
-  ffxu.ui.toast("No eternal Auto-Life: turn on Settings > Mods > Allow cheat mods to use this option.")
+  -- Short enough that one pickup-feed row shows it whole, switch named (the row's exact path
+  -- is in the Settings row's description and this line's log neighbour).
+  ffxu.ui.toast("No eternal Auto-Life needs cheat mods on.")
 end
 
 -- One call where the option is on and Yu Yevon is in the battle. The clear is queued on the game

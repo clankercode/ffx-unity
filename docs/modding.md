@@ -3123,9 +3123,10 @@ off: the base game, nothing is cleared). With the row on — and Settings › Mo
 too, as for every cheat — the mod calls `ffxu.cheats.clear_eternal_autolife()` on every update while Yu
 Yevon (`monster_id` `0x1000 + 176`) is up in the battle, so a knocked-out party member stays down unless
 Auto-Life comes from a spell, gear or an auto-ability. With cheat mods off the mod checks
-`ffxu.cheats.allowed()` first: it shows one toast naming the switch (Settings › Mods › Allow cheat mods),
-writes one log line, and stops asking for the rest of that battle — a new battle asks once more — so the
-battle plays as the base game and is never spammed with refusals. The row's description says so too.
+`ffxu.cheats.allowed()` first: it shows one short toast the pickup row shows whole ("No eternal
+Auto-Life needs cheat mods on."), writes one log line, and stops asking for the rest of that battle — a
+new battle asks once more — so the battle plays as the base game and is never spammed with refusals. The
+row's description names the exact switch (Settings › Mods › Allow cheat mods).
 
 ## Live reload
 
@@ -3177,9 +3178,10 @@ end)
   and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
   The bundled `no-auto-life` mod: off by default (the base game: Yu Yevon up, no call), the clear each
   update with its row on, never outside that battle (in the field, another battle, Yu Yevon down) and,
-  with cheat mods off, exactly one ask-free toast naming the switch and one log line over twenty updates
-  (a per-battle latch, cleared at battle end or by an update with no battle; a refused ask with the gate
-  on latches too; with the gate on: one ask per update, no toast). Native `actor_hsv` test: the slice rule
+  with cheat mods off, exactly one ask-free toast and one log line over twenty updates (a per-battle latch,
+  cleared at battle end or by an update with no battle; a refused ask with the gate on latches too; with
+  the gate on: one ask per update, no toast; the toast is asserted whole by `ModHost.ModToast`, uncut).
+  Native `actor_hsv` test: the slice rule
   clears `+0x3b` and the statuses-2 bit only where the eternal grant was set (spell/gear Auto-Life keeps
   its bit), idempotent.
 - EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 50, lane B506, arena-helper): the bundled Arena helper — the

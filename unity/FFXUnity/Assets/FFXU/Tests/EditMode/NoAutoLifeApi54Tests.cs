@@ -18,6 +18,9 @@ namespace FFXU.Tests
         /// <summary>Yu Yevon's monster id (0x1000 + 176), as ffxu.state.enemies[i].monster_id shows it.</summary>
         private const int YuYevon = 0x1000 + 176;
 
+        /// <summary>The one refusal toast, as main.lua says it: short enough that one pickup-feed row shows it whole.</summary>
+        private const string NoAutoLifeToast = "No eternal Auto-Life needs cheat mods on.";
+
         private sealed class AutoLifeServices : IModServices, IModCheats, IModAutoLife
         {
             public readonly List<string> Calls = new List<string>();
@@ -280,7 +283,11 @@ namespace FFXU.Tests
             Assert.That(_services.Clears, Is.EqualTo(0));
             var toasts = _services.Calls.FindAll(c => c.StartsWith("toast ", StringComparison.Ordinal));
             Assert.That(toasts.Count, Is.EqualTo(1), "one message in twenty updates, never a stream of refusals");
-            Assert.That(toasts[0], Does.Contain("turn on Settings > Mods >"), "the toast names the switch to turn on (the host cuts the row to its width)");
+            Assert.That(toasts[0], Is.EqualTo("toast no-auto-life: " + NoAutoLifeToast), "the one message, whole");
+            Assert.That(ModHost.ModToast("No eternal Auto-Life", NoAutoLifeToast), Is.EqualTo(NoAutoLifeToast),
+                "the row's fitter leaves it whole: no cut, no ellipsis, the switch named");
+            Assert.That(ModHost.ToastWidth(NoAutoLifeToast, false), Is.LessThanOrEqualTo(376f),
+                "within the room one pickup-feed row shows, by the host's own measure");
             Assert.That(_services.LogsList.FindAll(l => l.Contains("cheat ") && l.Contains("refused:")), Is.Empty, "no host cheat-refusal lines either");
             Assert.That(_services.LogsList.FindAll(l => l.StartsWith("not asking:")), Has.Count.EqualTo(1), "one log line, once");
         }
