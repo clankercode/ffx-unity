@@ -3597,6 +3597,13 @@ says "Pause [Y]" and "Step 1 Turn [L]"; Y pauses and resumes. Known: a mod key y
 screen key) is now refused and left unbound, with a line in the log; Settings › Controls cannot rebind mod keys yet,
 so edit that mod's settings.toml. Say if T still does nothing, or a mod key you used is gone.
 
+### 514. B568 walk-model-auron: Auron's arm and Kimahri's tail on the walking model
+Build: 269. With the walk-model mod on, Remastered, ×4, in Cavern of the Stolen Fayth (nagi05): pick Auron as the
+walking model and stand still. His idle plays at its own slow pace (no racing arm), and his tucked hand stays inside
+his coat, also right after a room load. Then pick Kimahri: his tail hangs and curls and swings as he walks. Known:
+on the HD Auron model the tucked hand still hangs by the hip (the HD model has only the in-coat arm; B570 is on it).
+Say if the arm still races, or a hand or tail looks wrong on anyone else.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

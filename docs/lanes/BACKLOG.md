@@ -82,6 +82,24 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B568 walk-model-auron: LANDED bae6e3176 (lane a92ced121)
+Owner reports (build 246, nagi05, Remastered ×4): Auron's arm raced through an animation on the walking model, it
+ended up in two places, both hands looked wrong, and Kimahri's tail stuck out straight. Causes (all members): the
+walker's own stand was stretched over the leader's shorter stand, so a long idle ran several times too fast (now
+`WalkModel.OwnClipTime` plays it on game time at its own rate); the arm pair took the leader's hidden parts
+(`WalkModel.WalkerHiddenParts` now hides by the pose set being played, through B542's `HiddenParts.ForPose`);
+fingers, the tucked arm and tails have no bones in the canonical rig and stayed at bind rest (they now take the
+member's own battle idle, `TryOwnRest` / `RetargetClipPose.PoseOwnBones`, through the c10N rest offsets on HD);
+`ClothChainSpec.RestFromPose` lets a tail spring toward its posed rotation. Lane by Opus; Opus high review: land with
+follow-ups, 2 fixes (ea33e6897 parts follow the source actually posed this frame, so the tucked hand no longer shows
+at the hip on clip-loading frames; d597858cd the own-stand clock test really steps ×1/×2/×4 and pause). Lane:
+filtered EditMode 351/0/28, full 6900/0/50, sweep 7 15 27 3/3 exact, x-boss before/after contact sheet (std Auron ×1/×4,
+HD ×1, Kimahri std ×1/×4, HD ×4). Review filtered 425/397/0/28. Batch 244 POSTLAND OK 441/413/0/28. First in build 269.
+Follow-ups (review: `.scratch/landed/walk-model-auron/REVIEW.md`): (1) HD Auron (c103) has only the in-coat arm mesh
+and its tucked hand bones are unmapped, so the hand still hangs: B570 hd-auron-arm (running); (2)
+`TheWalkersOwnBonesRestOnItsOwnBattleIdle` is a mapping check, wants a behaviour test (folded into B570); (3) B534
+follow-up (d), Kimahri's sub 3 inside his body, was not reproduced (deep max 0.00 std, 0.03-0.13 HD).
+
 ## B569 screen-keys-vs-mods: LANDED b35db2437 (lane 7bc32005e)
 Owner report (build 246, nagi05): "[T] key doesn't work for grid stats": Smarter Autobattle took T as its pause key
 (P is the free camera's) and the Sphere Grid gave T up. Class fix: `FfxuKeys.ScreenKeys` lists FFXU's screen-local keys
