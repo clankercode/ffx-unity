@@ -373,6 +373,94 @@ turn({ cmd(0x3018, 'Flee', true) }, { urn_battle = true, mod_on = function() ret
             Assert.That(string.Join("\n", _services.Logs("old54")), Does.Contain("mods nil"));
         }
 
+        /// <summary>
+        /// Review of B575: a mod id is 64 characters at most (<see cref="ModManifest.ValidId"/>), and the host throws when
+        /// <c>ffxu.mods.enabled</c> is asked for a longer one. A profile term with such an id is answered at the parse:
+        /// <c>mod_on:</c> of it is never true (its rule is passed over with that reason), <c>mod_off:</c> of it always
+        /// is, and the host is not asked. The term held any length, and the turn asked.
+        /// </summary>
+        [Test]
+        public void AModIdNoModCanHaveIsAnsweredAtTheParse()
+        {
+            string tooLong = new string('a', 65);
+            Assert.That(ModManifest.ValidId(tooLong), Is.False);
+            Assert.That(ModManifest.ValidId(new string('a', 64)), Is.True, "64 is the most a mod id may be");
+            string log = RunRules("local list, problems = rules.parse_profile('on nobody | any | mod_on:" + tooLong
+                + " | flee | default\\non always | any | mod_off:" + tooLong + " | defend | default\\n')\n"
+                + "ffxu.log('parsed ' .. #list .. ' ' .. #problems .. ' ' .. tostring(rules.MOD_ID_MAX))\n"
+                + @"local asked = 0
+local function turn(opts)
+  local d = rules.decide(list, { actor = 0, commands = { { id = 0x3018, parent_id = 7, name = 'Flee', usable = true } } },
+    {}, {}, 1, 1, nil, nil, opts)
+  local why = {}
+  for i, sk in ipairs(d.skipped) do why[#why + 1] = sk.id .. ':' .. sk.why end
+  ffxu.log(d.mode .. '/' .. d.rule_id .. ' [' .. table.concat(why, '; ') .. ']')
+end
+turn({ mod_on = function(id) asked = asked + 1 return true end })
+ffxu.log('asked ' .. asked)
+");
+            string[] lines = Array.FindAll(log.Split('\n'), line => !line.StartsWith("loaded ", StringComparison.Ordinal));
+            Assert.That(string.Join("\n", lines), Is.EqualTo(string.Join("\n", new[]
+            {
+                "parsed 2 0 64",
+                "defend/always [nobody:no mod has an id over 64 characters]",
+                "asked 0",
+            })), log);
+        }
+
+        /// <summary>
+        /// Review of B575, the bundled mod end to end: a profile that asks about a mod id the host refuses to look up
+        /// (over 64 characters) costs the turn nothing. The host's refusal was thrown inside the turn, out of the
+        /// rules' walk.
+        /// </summary>
+        [Test]
+        public void AModIdNoModCanHaveDoesNotStopTheMod()
+        {
+            string profDir = Path.Combine(_dataDir, "smart-autobattle", "profiles");
+            Directory.CreateDirectory(profDir);
+            File.WriteAllText(Path.Combine(profDir, "default.txt"),
+                "on nobody | any | mod_on:" + new string('a', 65) + " | flee | default\n"
+                + "on always | any | mod_off:" + new string('b', 65) + " | defend | default\n");
+            SeedPartyAndEnemies((20, "Condor", true, false, true, false, 120, 120, true));
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            _services.SetTurn(1, actor: 0, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
+            DecideTurn(host, 1, 0);
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1), "the turn is taken: never left held by a thrown refusal");
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeDefend), "the second rule's Defend");
+        }
+
+        /// <summary>
+        /// Review of B575: a default profile a player's folder saved before the urn rules (byte for byte the profile
+        /// lane B575 found, which is the bundled one without its six urn lines) keeps working: it parses whole, and
+        /// the mod runs on it; in a Magic Urn battle it simply has no urn rule, so the turn is the vanilla pick.
+        /// </summary>
+        [Test]
+        public void AProfileSavedBeforeTheUrnRulesKeepsWorking()
+        {
+            string[] bundled = File.ReadAllLines(Path.Combine(BundledModRoot, "smart-autobattle", "profiles", "default.txt"));
+            string saved = string.Join("\n", Array.FindAll(bundled, line => !line.Contains("urn_")
+                && !line.Contains("Lane B575") && !line.Contains("the party runs from them") && !line.Contains("is 3 in 4")
+                && !line.Contains("Nobody left who can flee"))) + "\n";
+            Assert.That(saved, Does.Not.Contain("urn_"), "the profile as it was before lane B575");
+            string log = RunRules("local rules, problems = rules.parse_profile([==[" + saved + "]==])\n"
+                + "ffxu.log(#rules .. ' ' .. #problems)\n");
+            string[] lines = Array.FindAll(log.Split('\n'), line => !line.StartsWith("loaded ", StringComparison.Ordinal));
+            Assert.That(string.Join("\n", lines), Is.EqualTo("13 0"), log);
+
+            string profDir = Path.Combine(_dataDir, "smart-autobattle", "profiles");
+            Directory.CreateDirectory(profDir);
+            File.WriteAllText(Path.Combine(profDir, "default.txt"), saved);
+            UrnBattle();
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            _services.SetTurn(1, actor: 0, AttackAndFlee());
+            DecideTurn(host, 1, 0);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeFallback), "no urn rule in it: the vanilla pick");
+        }
+
         // ---- 4. All rules off -> plain vanilla fallback -------------------------------------------------------------
 
         [Test]

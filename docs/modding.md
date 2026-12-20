@@ -1724,11 +1724,12 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   with no target (Flee opens no target window). An actor with neither passes the rule over (the reason is in the
   panel's skipped line), so the profile's next rule takes the turn. Two conditions go with it: `urn_battle` is true
   only in the two Magic Urn formations (`nagi05_06`, `nagi05_50`, by `ffxu.state.magic_urn.known`), and
-  `mod_off:<id>` / `mod_on:<id>` ask whether another mod is on (`ffxu.mods.enabled`). The default profile runs from
-  the urn each turn until the escape lands (the game's roll is about 3 in 4), and Defends when nobody can flee:
-  never a hit on an urn. While the Magic Urn helper mod is on the two rules stand back: a player who turned that
-  helper on chose to fight. A profile saved before this change keeps its own text: Restore defaults, or add the two
-  `urn_` lines, to get the rules.
+  `mod_off:<id>` / `mod_on:<id>` ask whether another mod is on (`ffxu.mods.enabled`); an id over 64 characters no mod
+  can have, so `mod_on:` of it is never true and `mod_off:` of it always is (the host is not asked). The default
+  profile runs from the urn each turn until the escape lands (the game's roll is about 3 in 4), and Defends when
+  nobody can flee: never a hit on an urn. While the Magic Urn helper mod is on the two rules stand back: a player who
+  turned that helper on chose to fight. A profile saved before this change keeps its own text: Restore defaults, or
+  add the two `urn_` lines, to get the rules.
 - **Decide cost** (lane B523): a rule's `when` is compiled once and the turn's command/enemy facts are gathered once,
   so a rule evaluation is a few table reads; a 120-rule profile on an 8-enemy, 40-command turn stays inside the 4 ms
   event budget (timed in `SmartAutobattle2Tests`).
