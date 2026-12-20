@@ -2362,7 +2362,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere|rooms --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2440,6 +2440,14 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
 - `sphere` (`--walk-sphere=WORKER`, a save sphere's id as `census` lists it): touches it, confirms its window,
   cancels out of the save screen and waits for control: every frame the game draws the leader must show the
   walker. Pictures `sphere-1-touch`, `sphere-2-menu` and `sphere-3-end.png`.
+- `rooms` (lane B573; `--walk-rooms=MAP,ENT;MAP,ENT;...`, `--walk-choice=NAME`, default `rikku`,
+  `--walk-seconds=S`, default 12): walks the save's own room, then jumps to each listed room and walks there with
+  the stick, turning every 1.5 s. Read from the renderer's report each frame, one line per room: the entry (frames
+  the walker stayed drawn before control), the frames drawn as the walker while walking, the frames a Tidus leader
+  was drawn as the game's own under control, the flips between the two, the frames of a leader the game swapped (the
+  chocobo `f051`) and every mini-game state seen. It fails on a Tidus frame under control or a flip. Pictures
+  `room-MAP-CHOICE.png`. Lane B573 ran it in Sin (developer save 110: `204,N` sins04 and `324,N` sins05) and the
+  Calm Lands (developer save 82).
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
