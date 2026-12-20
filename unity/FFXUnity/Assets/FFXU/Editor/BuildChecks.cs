@@ -49,15 +49,16 @@ namespace FFXU.Editor
                 : Path.Combine(root, platform));
             Directory.CreateDirectory(directory);
             BuildReport report;
+            bool release = Environment.GetEnvironmentVariable("FFXU_RELEASE") == "1";
             using (new BackendForThisBuild(Environment.GetEnvironmentVariable("FFXU_BACKEND")))
+            using (new PathMapForThisBuild(release ? ProjectRoot : null))
                 report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { "Assets/Scenes/Boot.unity" },
                     locationPathName = Path.Combine(directory, filename),
                     target = target,
                     options = BuildOptions.StrictMode,
-                    extraScriptingDefines = Environment.GetEnvironmentVariable("FFXU_RELEASE") == "1"
-                        ? new[] { "FFXU_RELEASE" } : Array.Empty<string>()
+                    extraScriptingDefines = release ? new[] { "FFXU_RELEASE" } : Array.Empty<string>()
                 });
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException($"FFXU build {platform}: {report.summary.result} ({report.summary.totalErrors} errors)");
@@ -191,6 +192,36 @@ namespace FFXU.Editor
                 PlayerSettings.SetIl2CppCompilerConfiguration(Standalone, _configuration);
                 AssetDatabase.SaveAssets();
                 Debug.Log($"FFXU backend: restored {_backend}");
+            }
+        }
+
+        /// <summary>
+        /// Release builds (FFXU_RELEASE=1, tools/package.sh): the C# compiler maps the project folder to "." so no
+        /// build machine path is baked into a shipped player: not in the Mono DLLs' PDB path, not in the strings
+        /// [CallerFilePath] leaves in the code (IL2CPP copies those into global-metadata.dat). Unity's own packages
+        /// are compiled with the same mapping. The project's settings are put back when the build ends.
+        /// </summary>
+        private sealed class PathMapForThisBuild : IDisposable
+        {
+            private static readonly NamedBuildTarget Standalone = NamedBuildTarget.Standalone;
+            private readonly string[] _arguments;
+
+            internal PathMapForThisBuild(string projectRoot)
+            {
+                if (string.IsNullOrEmpty(projectRoot)) return;
+                _arguments = PlayerSettings.GetAdditionalCompilerArguments(Standalone) ?? Array.Empty<string>();
+                var mapped = new string[_arguments.Length + 1];
+                Array.Copy(_arguments, mapped, _arguments.Length);
+                mapped[_arguments.Length] = $"-pathmap:\"{projectRoot}\"=.";
+                PlayerSettings.SetAdditionalCompilerArguments(Standalone, mapped);
+                Debug.Log($"FFXU release: C# paths under {projectRoot} compiled as \".\"");
+            }
+
+            public void Dispose()
+            {
+                if (_arguments == null) return;
+                PlayerSettings.SetAdditionalCompilerArguments(Standalone, _arguments);
+                AssetDatabase.SaveAssets();
             }
         }
 
