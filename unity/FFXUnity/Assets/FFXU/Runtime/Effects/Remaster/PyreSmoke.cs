@@ -1546,7 +1546,9 @@ namespace FFXU.Runtime.Effects.Remaster
                         var d0 = s0 - view * (Vector3.Dot(s0, view) * invViewSqr);
                         var d1 = s1 - view * (Vector3.Dot(s1, view) * invViewSqr);
                         float l0 = d0.magnitude, l1 = d1.magnitude;
-                        if (l0 > 1e-5f && l1 > 1e-5f)
+                        // lane B581: a segment shorter than the float rounding where it is has no direction to turn by
+                        float least = PyreSmokeMath.TurnMinSegment(p.magnitude);
+                        if (l0 > least && l1 > least)
                         {
                             var u0 = d0 / l0;
                             var u1 = d1 / l1;
