@@ -82,6 +82,13 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## Late plants in rooms entered without cover (from B578)
+The foliage reveal hold only works while the game covers the room (a fade or a load screen). A room the game shows at
+once (genk09, Moonflow) draws its first frames before the foliage worker ends: 85 frames today, 91 with B578's
+Native set; the same holds for any uncovered room with a long foliage build. Fix the class: hold the room's first
+drawn frame (or fade plants in) until the foliage build ends, capped like the 2 s reveal timeout; census uncovered
+room entries for frames drawn before plants.
+
 ## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
 Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
 has 7 places, so the Sisters (battlers 15-17) stood at the origin, 1636 away, and Yuna's exit walk never arrived.
@@ -125,7 +132,8 @@ Follow-ups: (a) riding as the choice: the mount makes the leader f051 with the r
 the rider sub-mesh hidden and a sitting pose (one Opus lane, about a day); (b) the Jecht Shot, the Sin chase (385)
 and Home's escape not run live (no developer save); (c) a real room-changing scene across the walk-in not run live;
 (d) after a save load the story's Tidus is drawn until the player is flagged; (e) room 223 shows a second Rikku-like
-figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`) not yet run.
+figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
+`TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
 
 ## B581 endgame-pyreflies: LANDED 65f3e16bc (lane 11e0ae73e)
 Owner reports 2026-12-20 (sins06). (1) Count: a held or cutscene death keeps its slot's last body sample
