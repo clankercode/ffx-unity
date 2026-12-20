@@ -3590,6 +3590,13 @@ places you flew to show as recents (keys 1-5 or a click). Settings › Interface
 game's (its own list). Gallery: http://x-boss:10435/ffxu/airship-map-3/index.html. Known: while the view turns, a
 far place or the airship's tag can sit off screen. Say which look you prefer and if a pick lands on the wrong place.
 
+### 513. B569 screen-keys-vs-mods: [T] Grid Stats with Smarter Autobattle on
+Build: the first build with B569. With your usual mods on, open the Sphere Grid and press T: the Grid Stats panel
+opens and closes, and both the panel title and the toolbar say "[T]". In a battle, Smarter Autobattle's panel now
+says "Pause [Y]" and "Step 1 Turn [L]"; Y pauses and resumes. Known: a mod key you saved on T (or another FFXU
+screen key) is now refused and left unbound, with a line in the log; Settings › Controls cannot rebind mod keys yet,
+so edit that mod's settings.toml. Say if T still does nothing, or a mod key you used is gone.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

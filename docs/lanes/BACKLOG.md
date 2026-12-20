@@ -82,6 +82,21 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B569 screen-keys-vs-mods: LANDED b35db2437 (lane 7bc32005e)
+Owner report (build 246, nagi05): "[T] key doesn't work for grid stats": Smarter Autobattle took T as its pause key
+(P is the free camera's) and the Sphere Grid gave T up. Class fix: `FfxuKeys.ScreenKeys` lists FFXU's screen-local keys
+(32 after review), held under any bindings, so `ModConflict` refuses a mod bind of any of them and names the screen.
+The grid acts on T/G and shows "[T]"/"[G]" only while the key is its own. Smarter Autobattle's pause choices are now
+P, Y, L, Numpad0 (it gets Y; Step gets L) and its panel names the key it got. Lane by glm54; glm54 medium review: land
+with follow-ups, 7 fix commits (4378c8514 18→32 keys, afbf25ae3 log names every refused key + Step 4th choice,
+542d673ad self-tests check the class, cc9dc601a T pressed in EditMode, docs). EditMode 709/708/0/1; fail-first with
+the fixes reverted 9 failed; live x-left stats + pausekey PASS. Batch 243 POSTLAND OK 725/724/0/1.
+Follow-ups (review: `.scratch/landed/screen-keys-vs-mods/REVIEW.md`): (1) Settings › Controls cannot rebind a mod's
+key (read-only rows); a refused saved key is left unbound with a log line until the mod's settings.toml is edited:
+design a rebind there; (2) bind_key detects its own key by refusal text (cosmetic); (3) the lane's CapturePng
+extension; (4) `FfxuKeys.HeldOutsideScreens` reads saved bindings only while dispatch follows `--bind=`, so with
+`--bind=free-camera:T` the grid and the free camera both read T (developer tool only).
+
 ## B564 autorun-item-stop: LANDED 90b2c2819 (lane 0d3a5751a)
 Auto-run Until gets a third condition, **Item count**: an item row (name ×held), −/+ and a typed goal, a search line
 and a picker of every named item (held first); the choice saves in the mod's settings. The run stops on `mix_changed`
