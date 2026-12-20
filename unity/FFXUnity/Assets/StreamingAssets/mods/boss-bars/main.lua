@@ -944,11 +944,10 @@ end
         if cfg("boss_bar", true) and is_kill then
           for k = 1, #active_helper_slots do
             if active_helper_slots[k] == e.slot then
-              -- B580: under chip k, below its HP number (x is right-aligned with the HP digits, y counts up from
-              -- the chip's bottom edge). The boss band ends 5 units above the chip, so a number above the chip
-              -- would sit in the band, among the boss's own numbers; a float sinks from its anchor, and from
-              -- here it sinks away from the chip.
-              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21, (k - 1) * 232 + 206, -14)
+              -- B580: under chip k, right-aligned with its HP digits (x from the chip row's left edge, y down from
+              -- its top). A float is born at its anchor and rises 30, so 76 leaves its last position flush under the
+              -- 28-high chip. Above the chip is the boss band, where it would read as the boss's own number.
+              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21, (k - 1) * 232 + 206, 76)
               break
             end
           end

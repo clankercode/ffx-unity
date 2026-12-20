@@ -3788,14 +3788,16 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
             Assert.That(left.Value, Is.EqualTo(5000), "a part never shows more than the HP it had: 59,582 is the boss's number");
             Assert.That(right.Value, Is.EqualTo(5000), "a part never shows more than the HP it had");
             Assert.That(bossSeen && boss.Value == 59582, Is.True, "the boss keeps the whole blow (B338)");
-            // Under its own chip (28 units high, 220 wide, 232 apart), below the chip's HP digits: x counts from
-            // the group's left edge, y up from its bottom edge, which is the chip's bottom edge. The boss band
-            // ends 5 units above the chip and a float sinks from its anchor, so only y < 0 keeps the part's
-            // number out of the band, where the boss's own numbers hang (y = 51 put it 18 units inside the band).
+            // Under its own chip (28 units high, 220 wide, 232 apart), right-aligned with its HP digits: x counts
+            // from the chip row's left edge, y down from its top, which is the chip's top. A float is born at its
+            // anchor and rises 30, so it stays under the chip only with y >= 28 + 30 (+ 17 of text: 76 leaves its
+            // last position flush under the chip). y < 0 is the boss band: -14 was seen live in the band, over the
+            // boss bar (x-left, a Yu Pagoda's "-1,886").
             Assert.That(left.X, Is.EqualTo(206f));
-            Assert.That(left.Y, Is.EqualTo(-14f), "a part's number hangs below its chip, never in the boss band");
+            Assert.That(left.Y, Is.EqualTo(76f), "a part's number hangs under its chip, never in the boss band");
+            Assert.That(left.Y, Is.GreaterThanOrEqualTo(58f), "born far enough down that its rise ends below the chip");
             Assert.That(right.X, Is.EqualTo(438f));
-            Assert.That(right.Y, Is.EqualTo(-14f));
+            Assert.That(right.Y, Is.EqualTo(76f));
 
             // The game's OVERKILL popup follows a tick later: the word comes, the number stays the part's.
             int before = host.HudFloats.Count;
@@ -3820,7 +3822,7 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
                 var t = host.HudFloats[i];
                 if (t.GroupId != "boss_helpers" || t.Channel != "helper_1") continue;
                 Assert.That(t.Value, Is.EqualTo(5000), "a late blow on a dead part does not grow its number");
-                Assert.That(t.Y, Is.EqualTo(-14f), "a late update stays under the chip");
+                Assert.That(t.Y, Is.EqualTo(76f), "a late update stays under the chip");
             }
         }
 
@@ -3850,7 +3852,7 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
             Assert.That(seen, Is.True, "the part chip gets its kill number: " + DumpFloats(host));
             Assert.That(left.Value, Is.EqualTo(5000), "not the 63,552 blow that was the boss's number (owner 1655)");
             Assert.That(left.X, Is.EqualTo(206f));
-            Assert.That(left.Y, Is.EqualTo(-14f), "below its chip, not in the boss band above it");
+            Assert.That(left.Y, Is.EqualTo(76f), "under its chip, not in the boss band above it");
         }
     }
 }
