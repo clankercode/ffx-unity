@@ -258,7 +258,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(files, Is.GreaterThan(200), "the scan saw the sources");
             Assert.That(reads, Is.GreaterThan(150), "the raw reads outside the activity checks");
             Assert.That(reads + activityReads, Is.GreaterThan(250), "the raw reads");
-            Assert.That(listed, Is.GreaterThanOrEqualTo(10), "the airship list's recent-destination keys");
+            Assert.That(listed, Is.GreaterThanOrEqualTo(12), "the airship list's recent-destination keys");
             Assert.That(FfxuKeys.ScreenKeys.Length, Is.GreaterThanOrEqualTo(32));
             TestContext.Out.WriteLine(
                 $"screen-key census: {files} files, {reads} raw reads (+{activityReads} in activity checks), {listed} listed keys, {FfxuKeys.ScreenKeys.Length} claimed: read = claimed");
