@@ -543,7 +543,7 @@ local function compile_term(term)
   if sid then return { kind = "ally_not_status", id = sid, text = t } end
 
   -- Lane B575: `urn_battle` is true in a Magic Urn battle (API 46's own read of the two urn formations);
-  -- `mod_on:<id>` / `mod_off:<id>` ask whether another mod is on (API 54).
+  -- `mod_on:<id>` / `mod_off:<id>` ask whether another mod is on (API 55).
   if tl == "urn_battle" then return { kind = "urn_battle", text = t } end
 
   -- (a Lua pattern has no alternation: one pattern for each of the two)

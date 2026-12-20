@@ -1682,7 +1682,7 @@ append).
 
 ### Bundled mod: Smarter Autobattle (`smart-autobattle`)
 
-FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 54`, enabled
+FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 55`, enabled
 by default, not a cheat mod). When F4 is on, it claims `ffxu.autobattle` and evaluates its active profile's ordered
 rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`):
 
@@ -1719,7 +1719,7 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   provoked or silenced yet and are not used when all are, the Provoke swap waits while every Malboro is provoked,
   and Hastega is not cast while the party is hasted. The names are the game's displayed enemy names, so a rule on
   one reads them as the set language shows them.
-- **Flee the Magic Urn** (lane B575, [API 54](#api-version-54)): the `flee` action takes the game's own way out of a
+- **Flee the Magic Urn** (lane B575, [API 55](#api-version-55)): the `flee` action takes the game's own way out of a
   battle, never a cheat: the actor's usable Flee skill (the game's command `0x3018`), else a usable Smoke Bomb (`0x2028`),
   with no target (Flee opens no target window). An actor with neither passes the rule over (the reason is in the
   panel's skipped line), so the profile's next rule takes the turn. Two conditions go with it: `urn_battle` is true
@@ -3096,10 +3096,10 @@ for pass = 1, 2 do
 end
 ```
 
-## API version 54
+## API version 55
 
-`api = 54` in `mod.toml` (lane B575, audit-small-fixes). Everything in API 1 to 53 stays; a mod at `api = 53` or
-lower sees none of the API 54 additions.
+`api = 55` in `mod.toml` (lane B575, audit-small-fixes; 54 is lane B580's, endgame-battle-ui). Everything in API 1
+to 54 stays; a mod at `api = 54` or lower sees none of the API 55 additions.
 
 ### `ffxu.mods.enabled`: whether another mod is on
 
