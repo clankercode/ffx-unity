@@ -836,13 +836,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         private static bool PlayerPressedNonDirectionalNavKey(bool confirmTaken)
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
                 return true;
             if (!confirmTaken && kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
                 || kb.cKey.wasPressedThisFrame))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad != null && (pad.buttonEast.wasPressedThisFrame
                 || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame))
                 return true;
@@ -854,7 +854,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private static bool PlayerPressedNavKey()
         {
             if (PcMenuRouting.MouseBack) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
                 || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
                 || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
@@ -862,7 +862,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
                 || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
                 return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad != null && (pad.dpad.up.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame
                 || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
                 || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame

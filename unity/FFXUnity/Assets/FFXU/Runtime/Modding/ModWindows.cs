@@ -2352,7 +2352,7 @@ namespace FFXU.Modding
             // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
             bool overMenu = _hidden && _pcActive;
             if (_nameEntryOpen || (_hidden && !overMenu)) return;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad == null) { _padL2Held = _padR2Held = false; return; }
             float rsy = pad.rightStick.y.ReadValue();
             bool l2 = pad.leftTrigger.ReadValue() > 0.5f;
@@ -2782,7 +2782,7 @@ namespace FFXU.Modding
         private void Keys()
         {
             if (_nameEntryOpen || _pcOpen) return; // over the Esc menu its keys stay the menu's (lane B422)
-            if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || Keyboard.current is not { } k) return;
+            if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || FfxuKeys.ScreenKeyboard() is not { } k) return;
             if (!k.anyKey.wasPressedThisFrame) return;
             var w = _hover.Window;
             foreach (var control in k.allKeys)
