@@ -594,6 +594,10 @@ namespace FFXU.Tests.EditMode
         /// x2_c026 0.647, x2_c202 0.652) and a little above B507's (0.548, 0.447, 0.547), so no outfit may get worse.
         /// Review B507: Lulu (c006) on Tidus's motions is the exception: 0.665 without the skin pass, 0.938 with it (skin
         /// past her shin's axis is pushed out the near side, through the leg; follow-up). The ceiling holds it there.
+        /// Lane B577: the wedding dress (c121) was 0.959 (its seams below link 1 had no levered link); the push now goes up
+        /// the chain to one that has (0.536). What is left is a back panel between both shins: the two legs ask its one
+        /// link for opposite turns, a pass keeps the larger, and more passes swing it (8 passes 0.534, 16 passes 0.839),
+        /// so it is a different fault (follow-up). The ceiling holds 0.536.
         /// </summary>
         internal static float WalkDepthLimit(string name)
         {
@@ -601,6 +605,7 @@ namespace FFXU.Tests.EditMode
             if (name.StartsWith("x2_c026 ", StringComparison.Ordinal)) return 0.50f;
             if (name.StartsWith("x2_c202 ", StringComparison.Ordinal)) return 0.60f;
             if (name.StartsWith("c006 ", StringComparison.Ordinal)) return 0.96f;
+            if (name.StartsWith("c121 ", StringComparison.Ordinal)) return 0.55f;
             return DepthLimit;
         }
 
