@@ -16,13 +16,14 @@
  * game's own lock). Safe with NULL g. */
 void ffxu_set_message_skip(ffxu_game *g, int32_t fast);
 
-/* Review B294: FFXU's cutscene skip runs (1) or not (0). Above x1 a voiced field line's end is held until it has
- * been up as long as at x1; never while the cutscene skip runs. Safe with NULL g. */
+/* Review B294 + lane B344: FFXU's cutscene skip runs (1) or not (0). While it does the per-page lock on unvoiced
+ * talk boxes is waived and the native pacer presses Confirm. Safe with NULL g. */
 void ffxu_set_cutscene_skip_active(ffxu_game *g, int32_t active);
 
 /* Lane B307 + B311: voiced line's x1 duration in ms (capped at 4000) for window 0..7; -1 unvoiced/inactive,
- * 0 voice still playing. With closed == 0 reads only the active slot; with closed != 0 reads the outgoing
- * closed/turned slot (cleared on room change and save load). Safe with NULL g. */
+ * 0 voice still playing, above 0 once its voice has ended (lane B582: that end is passed through at once at every
+ * game speed; this only reports the line's time). With closed == 0 reads only the active slot; with closed != 0
+ * reads the outgoing closed/turned slot (cleared on room change and save load). Safe with NULL g. */
 int32_t ffxu_message_voice_x1_ms(ffxu_game *g, uint32_t window, int32_t closed);
 
 /* Lane B344: while the cutscene skip runs, the native pacer presses Confirm (Enter) on a waiting plain field line every
