@@ -1,4 +1,4 @@
-verdict: land with follow-ups
+land with follow-ups
 
 Reviewer: independent, read-only. Diff `cb4393416..HEAD` (HEAD = e16ebf442) over unity/ tools/ docs/. No builds or runs.
 Nothing blocks landing. No crash, leak, thread misuse, index overflow or Classic-look change was found. Findings 1 and
