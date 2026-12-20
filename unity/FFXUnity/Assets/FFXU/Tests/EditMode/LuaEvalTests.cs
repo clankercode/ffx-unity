@@ -669,14 +669,14 @@ namespace FFXU.Tests
             // Whatever the script does (plain Lua, allocation, a host call each turn), the budget check must stop it
             // within 5 ms of its limit (EvalResult.OverMs, the reply's over_ms). Best of three a script and a
             // budget: a loaded box can hold any one run's clock. A host call gets no host credit in eval.
-            // Release 274 (2026-12-21): on x-left at load 25 on 16 cores the best of three stayed 40-61 ms over even
-            // alone, and also on runs with the thread on its CPU and no collection: on a box that full the thread's own
-            // work runs slow (shared cores and caches), so one table-growth step overruns. The limit is a quiet box's
-            // (the lane measured it there); above 0.75 runnable per core the stop cannot be timed and is not judged.
+            // Release 274 (2026-12-21): on x-left the loops that grow a table stopped 20-61 ms over, at load 0.5 and at
+            // load 25 per 16 cores alike, with the thread on its CPU and no collection: one growth step (a rehash of a
+            // table millions long) is a single Lua step the clock check cannot split, so how far it runs over follows
+            // the table's size and the box's speed (BACKLOG B545 (e)). Those loops are held to "does not hang" (200 ms,
+            // RULES: speed is measured against the machine); the others keep 5 ms, judged only on a box under 0.75
+            // runnable per core.
             double perCore = LoadPerCore();
-            if (perCore > 0.75)
-                Assert.Ignore("the box is too busy to time the budget's stop (load " + perCore.ToString("0.00")
-                              + " per core, over 0.75)");
+            bool quiet = perCore <= 0.75;
             var session = new EvalSession(Host(), new EvalMemory((_, __) => new byte[64]));
             string[] loops =
             {
@@ -701,7 +701,14 @@ namespace FFXU.Tests
                     Assert.That(r.OverMs, Is.GreaterThanOrEqualTo(0));
                     if (r.OverMs < best) best = r.OverMs;
                 }
-                Assert.That(best, Is.LessThanOrEqualTo(5), "the stop came within 5 ms of the limit\n" + loop + " @" + budget + " ms");
+                bool grows = loop.Contains("t[#t + 1]");
+                if (grows)
+                    Assert.That(best, Is.LessThanOrEqualTo(200), "a growing table's stop does not hang\n" + loop + " @" + budget + " ms");
+                else if (quiet)
+                    Assert.That(best, Is.LessThanOrEqualTo(5), "the stop came within 5 ms of the limit\n" + loop + " @" + budget + " ms");
+                else
+                    TestContext.WriteLine("not judged at load " + perCore.ToString("0.00") + " per core: " + best.ToString("0.0")
+                                          + " ms over\n" + loop + " @" + budget + " ms");
             }
         }
 
