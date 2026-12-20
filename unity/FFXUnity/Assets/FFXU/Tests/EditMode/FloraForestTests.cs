@@ -163,6 +163,30 @@ namespace FFXU.Tests.EditMode
             Assert.IsNull(FloraForest.Refusal(Vector3.zero, 3f, high, g, walkBeside), "over head height it never blocks the path");
         }
 
+        [Test]
+        public void ALowBladeJuttingOverADropIsRefused()
+        {
+            // level ground 4 m square; a 2 m copy whose low blade reaches 1.5 m past the edge (the floating shard of mcfr00)
+            var g = new FloraForest.SurfaceGrid(2f * U);
+            Square(g, -20f, 20f, 0f);
+            var anchor = new Vector3(14f, 0, 0);
+            var upright = new List<Vector3> { anchor, anchor + new Vector3(0, 20f, 0), anchor + new Vector3(3f, 4f, 0) };
+            Assert.IsNull(FloraForest.Refusal(anchor, 3f, upright, g, null), "its blades over the ground: it stands");
+            var jutting = new List<Vector3> { anchor, anchor + new Vector3(0, 20f, 0), anchor + new Vector3(21f, 4f, 0) };
+            Assert.AreEqual("juts", FloraForest.Refusal(anchor, 3f, jutting, g, null));
+            var highTip = new List<Vector3> { anchor, anchor + new Vector3(0, 20f, 0), anchor + new Vector3(21f, 18f, 0) };
+            Assert.IsNull(FloraForest.Refusal(anchor, 3f, highTip, g, null), "an upper tip may lean out over the edge");
+        }
+
+        [Test]
+        public void ALyingShardIsNeverADonor()
+        {
+            var upright = new FloraForest.Cluster { Bounds = new Bounds(new Vector3(0, 10f, 0), new Vector3(8f, 20f, 8f)), Triangles = 40 };
+            var lying = new FloraForest.Cluster { Bounds = new Bounds(new Vector3(0, 2f, 0), new Vector3(20f, 4f, 6f)), Triangles = 40 };
+            Assert.IsTrue(FloraForest.IsDonor(upright, null));
+            Assert.IsFalse(FloraForest.IsDonor(lying, null), "a flat shard lying on a root is litter, never copied onto a slope");
+        }
+
         // ---- a made-up forest room, end to end ----------------------------------------------------------------------
 
         [Test]

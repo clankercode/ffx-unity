@@ -66,7 +66,7 @@ Shader "Hidden/FFXU/Look/FloraForestAir"
         {
             float r = length(i.corner);
             float twinkle = .65 + .35 * sin(_ffx_time * (1.1 + i.item.y) + i.item.y * 30.0);
-            a = pow(saturate(1 - r), 2.2) * .55 * twinkle;
+            a = pow(saturate(1 - r), 2.2) * .8 * twinkle;
         }
         else
         {

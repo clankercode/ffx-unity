@@ -61,7 +61,10 @@ Shader "Hidden/FFXU/Look/FloraForestPlant"
             #include "Assets/FFXU/Runtime/Look/Foliage/FoliageSurface.hlsl"
             float4 ForestPlantFrag(FoliageVaryings v) : SV_Target
             {
-                FloraNearDitherClip(FloraNearKeep(v.world, 0), v.clip);
+                // a copy never stands in front of the camera: it thins out from 5 m in to gone at 2.5 m (10 units a metre)
+                float camDist = length(v.world - GetCameraPositionWS());
+                float keep = min(FloraNearKeep(v.world, 0), max(saturate((camDist - 25.0) / 25.0), saturate(_FloraViewFadeOff)));
+                FloraNearDitherClip(keep, v.clip);
                 return FoliageFrag(v);
             }
             ENDHLSL
