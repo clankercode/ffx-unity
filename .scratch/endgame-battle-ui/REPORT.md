@@ -1,8 +1,8 @@
-ready 617ff25bf
+ready e371f85f5
 
 B580 endgame-battle-ui, mod API 54 (this lane's; B575 moves to 55). Four brief items are fixed, the Auto-Life
-option is in, and the Yu Yevon effect is a follow-up. ffxu-dev merged three times (`97a63286e`, `b1eec4e66`,
-`617ff25bf`).
+option is in, and the Yu Yevon effect is a follow-up. ffxu-dev merged four times (`97a63286e`, `b1eec4e66`,
+`617ff25bf`, `e371f85f5`).
 
 ## Per brief item: state, change, evidence
 - **Diamonds** (1648): fixed, `c7c59cbb5`. Every boss-bar diamond (form gems, faceted fill, outlines, lozenge
@@ -44,7 +44,7 @@ option is in, and the Yu Yevon effect is a follow-up. ffxu-dev merged three time
   Yevon battle).
 
 ## Gates
-- On `617ff25bf` (final code): `tools/unity.sh check` ok; `python3 -I tools/check-test-filter.py` ok
+- On `e371f85f5` (final code; the last merge brought only `7eeaf2540`, docs): `tools/unity.sh check` ok; `python3 -I tools/check-test-filter.py` ok
   (8 classes); `tools/unity.sh test EditMode "BossBar|DamageNumber|Battle|ModHudAaDiamond|NoAutoLife|Modding|AbilitiesUnlearn|CaptureFloat|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`:
   1143 run, 1141 passed, 0 failed, 2 skipped (tests that need the game's data).
 - The same filter on `b1eec4e66`: 1143 run, 1141 passed, 0 failed, 2 skipped. On `8f5b40740`: 1134, 1132, 0, 2.
