@@ -220,6 +220,10 @@ case "$command" in
         ;;
 esac
 cd "$repo/native"
+# Release plug-ins (windows, linux-portable) are shipped: no build machine's paths in their panic messages. Only paths
+# that are the same for every checkout are mapped (the Cargo home, the main tree with its patched ffx-rust export),
+# so the shared target's cache stays valid across worktrees. tools/package.sh's census fails on any left over.
+remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$shared=ffxu"
 case "$command" in
     build)
         if [[ "$platform" == linux ]]; then
@@ -255,10 +259,11 @@ case "$command" in
             export PKG_CONFIG_LIBDIR=$sysroot/usr/lib/pkgconfig:$sysroot/usr/lib64/pkgconfig:$sysroot/usr/share/pkgconfig
             link=""
             for f in $flags -fuse-ld=lld; do link+=" -C link-arg=$f"; done
-            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${link# }"
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${link# } $remap"
             "${cap[@]}" cargo build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core --target x86_64-unknown-linux-gnu
             # The point of this build: refuse a library that still needs a newer glibc than the sysroot's.
-            newest=$(objdump -T "$artifact" | grep -v ' w ' | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            newest=$(objdump -T "$artifact" | { grep -v ' w ' || true; } | { grep -o 'GLIBC_[0-9.]*' || true; } | sort -uV | tail -1)
+            [[ -n $newest ]] || { printf 'native: no GLIBC symbol versions in %s (objdump -T)\n' "$artifact" >&2; exit 1; }
             if [[ $(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1) != GLIBC_2.35 ]]; then
                 printf 'native: %s needs %s (more than glibc 2.35)\n' "$artifact" "$newest" >&2
                 exit 1
@@ -270,7 +275,7 @@ case "$command" in
             # Lane B574: link the C runtime statically. Without it the DLL imports VCRUNTIME140.dll, which Unity's
             # own player does not need, so a Windows PC without the VC++ redistributable could not load the plug-in.
             # Only this target's flags change (Linux builds and build scripts keep theirs).
-            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static $remap"
             "${cap[@]}" cargo xwin build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core --target "$target"
         fi
         # The Cargo target is shared by every worktree, so its plug-in is whichever checkout built last. Copy this
