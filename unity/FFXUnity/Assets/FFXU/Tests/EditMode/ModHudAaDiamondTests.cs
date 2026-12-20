@@ -449,6 +449,46 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             }
         }
 
+        // Review of lane B580: the canvas draws a triangle in one winding only, the fill's, so a strip is seen
+        // only while its first ring lies inside its second (AddAaRingStrip, AddAaStrokeRing). AddAaPolyOutline
+        // ordered its four rings as if a positive offset shrank the polygon, the other way round from the
+        // fill: once OffsetConvexPoly read the winding right, every outline (the gem rings, the part chip's
+        // rim, the pill) faced away and was not drawn at all, in a player whose fifteen tests here were green.
+        // The vertex tests cannot see it: the rings, their widths and their tints were all still right.
+        [TestCase(1920f, 1080f, 1f)]
+        [TestCase(3840f, 2160f, 2f)]
+        public void EveryTriangleFacesTheWayTheFillDoes(float canvasW, float canvasH, float ppp)
+        {
+            ModHudView.DevicePixelsPerPointOverride = ppp;
+            var mesh = Mesh(Rig(canvasW, canvasH));
+            Assert.That(mesh.Count, Is.GreaterThan(600), "the staged bar was not drawn");
+            // The fill is drawn first and is known to show: its winding is the one the canvas draws.
+            float facing = 0f;
+            for (int t = 0; t < mesh.Count && facing == 0f; t += 3)
+            {
+                if (mesh[t].C.a != 255 || mesh[t + 1].C.a != 255 || mesh[t + 2].C.a != 255) continue;
+                facing = TriangleArea2(mesh[t].P, mesh[t + 1].P, mesh[t + 2].P);
+            }
+            Assert.That(facing, Is.Not.EqualTo(0f), "no fill triangle in the mesh");
+            facing = facing > 0f ? 1f : -1f;
+            int away = 0;
+            string first = "";
+            for (int t = 0; t < mesh.Count; t += 3)
+            {
+                float area2 = TriangleArea2(mesh[t].P, mesh[t + 1].P, mesh[t + 2].P);
+                if (area2 == 0f || area2 * facing > 0f) continue;
+                away++;
+                if (first.Length == 0)
+                    first = $"({mesh[t].P.x:F1},{mesh[t].P.y:F1}) ({mesh[t + 1].P.x:F1},{mesh[t + 1].P.y:F1}) " +
+                        $"({mesh[t + 2].P.x:F1},{mesh[t + 2].P.y:F1})";
+            }
+            Assert.That(away, Is.EqualTo(0),
+                $"{away} of {mesh.Count / 3} triangles of the staged bar face away from the canvas; the first at {first}");
+        }
+
+        private static float TriangleArea2(Vector3 a, Vector3 b, Vector3 c) =>
+            (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+
         // The ring is built from preallocated scratch arrays and plain struct maths: one draw of the staged
         // bar (three gems with outlines and glow fans on the lozenge seat) must not allocate.
         [TestCase(1920f, 1080f, 1f)]
