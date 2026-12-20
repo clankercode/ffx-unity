@@ -337,5 +337,69 @@ namespace FFXU.Tests
                 "the core view's mouse waits for the gate too");
         }
 
+        /// <summary>
+        /// Review of item 3: the same clip at 4:3 and 21:9 (the lane's tests were 16:9 only). One end off, both ends
+        /// off and the edge arrows all land on the screen's boundary, with finite values.
+        /// </summary>
+        [Test]
+        public void TheCourseClipsOnTheScreenBoundaryAtFourThreeAndTwentyOneNine()
+        {
+            foreach (float aspect in new[] { 4f / 3f, 21f / 9f })
+            {
+                float w = 1080f * aspect;
+                var screen = new Rect(12f, 12f, w - 24f, 1080f - 24f);
+
+                // one end off screen, to the right
+                var ship = new Vector2(w * 0.4f, 600f);
+                var place = new Vector2(w * 2.2f, 600f);
+                Vector2 c = AirshipUiCourse.Control(ship, place, AirshipUiCourse.Bow);
+                Assert.That(AirshipUiCourse.Clip(ship, c, place, screen, out float t0, out float t1), Is.True,
+                    $"{aspect:0.00}: one end off");
+                Assert.That(t0, Is.EqualTo(0f), $"{aspect:0.00}: the ship's end keeps its own point");
+                Assert.That(t1, Is.InRange(0.001f, 0.999f), $"{aspect:0.00}: the course stops before the far end");
+                Vector2 edge = AirshipUiCourse.At(ship, c, place, t1);
+                Assert.That(screen.Contains(edge), Is.True, $"{aspect:0.00}: inside the screen");
+                AssertOnBoundary(screen, edge, "one end off");
+
+                // both ends screens away: the course right across this screen. Its bow rises above the screen's top
+                // from x = 230 to 1670: 4:3 (x to 1428) sees the first stretch leave over the top edge; 21:9 sees
+                // the course come back and leave by the right edge (the last point on screen, not the first exit)
+                var a = new Vector2(-2500f, 540f);
+                var b = new Vector2(4400f, 540f);
+                c = AirshipUiCourse.Control(a, b, AirshipUiCourse.Bow);
+                Assert.That(AirshipUiCourse.Clip(a, c, b, screen, out t0, out t1), Is.True, $"{aspect:0.00}: both ends off");
+                Assert.That(t0, Is.GreaterThan(0f).And.LessThan(1f));
+                Assert.That(t1, Is.GreaterThan(t0).And.LessThan(1f));
+                Vector2 p0 = AirshipUiCourse.At(a, c, b, t0), p1 = AirshipUiCourse.At(a, c, b, t1);
+                Assert.That(p0.x - screen.xMin, Is.LessThan(0.5f), $"{aspect:0.00}: enters by the left edge ({p0})");
+                if (aspect < 1.5f)
+                {
+                    Assert.That(p1.y - screen.yMin, Is.LessThan(0.5f), $"{aspect:0.00}: leaves over the top edge ({p1})");
+                    Assert.That(p1.x, Is.InRange(200f, 260f), $"{aspect:0.00}: where the bow rises past the screen's top");
+                }
+                else
+                {
+                    Assert.That(screen.xMax - p1.x, Is.LessThan(0.5f), $"{aspect:0.00}: leaves by the right edge ({p1})");
+                }
+                AssertOnBoundary(screen, p0, "both ends off");
+                AssertOnBoundary(screen, p1, "both ends off");
+
+                // edge arrows: straight up lands over the middle on the top edge; a slant lands on a boundary
+                Vector2 mid = screen.center;
+                Vector2 up = AirshipUiCourse.Exit(screen, mid, mid + new Vector2(0f, -9000f));
+                Assert.That(up.x, Is.EqualTo(mid.x).Within(0.01f), $"{aspect:0.00}: over the middle");
+                Assert.That(up.y, Is.EqualTo(screen.yMin).Within(0.01f), $"{aspect:0.00}: on the top edge");
+                AssertOnBoundary(screen, AirshipUiCourse.Exit(screen, mid, mid + new Vector2(9000f, -4000f)), "edge arrow");
+                AssertOnBoundary(screen, AirshipUiCourse.Exit(screen, mid, mid + new Vector2(-9000f, 4000f)), "edge arrow");
+            }
+        }
+
+        private static void AssertOnBoundary(Rect screen, Vector2 p, string what)
+        {
+            Assert.That(float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsInfinity(p.x) || float.IsInfinity(p.y), Is.False,
+                what + ": finite");
+            float toEdge = Mathf.Min(Mathf.Min(p.x - screen.xMin, screen.xMax - p.x), Mathf.Min(p.y - screen.yMin, screen.yMax - p.y));
+            Assert.That(toEdge, Is.LessThan(0.5f), what + $": on the screen's boundary ({p})");
+        }
     }
 }
