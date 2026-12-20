@@ -544,6 +544,44 @@ namespace FFXU.Tests
                 Assert.That(line.Length, Is.GreaterThan(2), "no line of two letters: " + first);
         }
 
+        /// <summary>
+        /// Review of B575: a hint inside a padded box that is as wide as its content (the Sphere Grid's footer: a
+        /// column with padding and a border) has for its room the room that box has, not the width of the line before
+        /// it. The box's padding and border were left out of its natural width, so the box was taken for one with a
+        /// width of its own, and its hints were broken at the short line's width (census: 50 px, 8 lines).
+        /// </summary>
+        [Test]
+        public void AHintInAPaddedBoxKeepsItsLine()
+        {
+            using var panel = Panel();
+            var box = new VisualElement { name = "sg-footer-left" };
+            box.style.position = Position.Absolute;
+            box.style.left = 18;
+            box.style.top = 20;
+            box.style.paddingLeft = 14;
+            box.style.paddingRight = 14;
+            box.style.paddingTop = 7;
+            box.style.paddingBottom = 7;
+            box.style.borderLeftWidth = 3;
+            box.style.borderRightWidth = 1;
+            box.style.borderTopWidth = 1;
+            box.style.borderBottomWidth = 1;
+            box.style.maxWidth = new Length(85f, LengthUnit.Percent);
+            panel.Root.Add(box);
+            var label = Ui.Label(box, "battle-help");
+            label.style.whiteSpace = WhiteSpace.Normal;
+            label.style.maxHeight = StyleKeyword.None;
+            string hint = MessageView.Clean(ArenaHint);
+            Show(panel, label, MessageView.Clean(Results));
+            Settle(panel, label);
+            Show(panel, label, hint);
+            Settle(panel, label);
+            Assert.That(label.text, Does.Not.Contain("\n"), "one line: the box has room for it, after a short line");
+            Assert.That(label.contentRect.width, Is.GreaterThanOrEqualTo(Natural(label, hint) - 1f),
+                "as wide as its text");
+            Assert.That(box.layout.width, Is.LessThan(Natural(label, hint) + 40f),
+                "the box is as wide as its content, inside its padding and border");
+        }
 
         /// <summary>A footer's row that stays while its hints come and go (a pooled row, a rebuilt footer).</summary>
         private static VisualElement KeptRow(KeyHintTests.HintPanel panel)
