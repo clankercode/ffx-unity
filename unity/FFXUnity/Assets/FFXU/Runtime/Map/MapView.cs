@@ -58,19 +58,19 @@ namespace FFXU.Runtime.RoomMap
         {
             MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature,
             MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest,
-            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer, MarkerKind.Mod
+            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer, MarkerKind.Mod, MarkerKind.OneWay
         };
         internal static readonly string[] LegendNames =
         {
             "You", "Party", "People", "Creatures",
             "Objective", "Save sphere", "Treasure", "Opened",
-            "Exit", "Ping", "Primer", "Mod marker"
+            "Exit", "Ping", "Primer", "Mod marker", "One way"
         };
         internal static readonly bool[] LegendAlways =
         {
             true, true, true, true,
             true, true, true, true,
-            true, false, false, false
+            true, false, false, false, false
         };
 
         private readonly MapOpenState _state = new();
@@ -152,6 +152,26 @@ namespace FFXU.Runtime.RoomMap
         private int _roomReadyAt = -1, _lookRevision = -1, _foliageRevision = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
+
+        // Lane B579 (sin-forced-paths): the room's forced passages (event lines its script lets the player cross one way
+        // only). The native reader is asked once the room is in, and again later while it still reads the script (-2); the
+        // arrows are worked out once per room and a frame only reads them.
+        /// <summary>Most verdict rows one room is read at once; a room with more than this gets the first of them drawn.</summary>
+        private const int ForcedRowCap = 32;
+        /// <summary>Seconds between two asks while the room's script is still being read.</summary>
+        internal const float ForcedAskEvery = .25f;
+        private readonly int[] _forcedRows = new int[ForcedRowCap * MapForcedLines.RowInts];
+        private readonly List<int> _forcedUnclear = new();
+        private MapForcedLine[] _forced = Array.Empty<MapForcedLine>();
+        private bool _forcedRead;
+        private double _forcedAskAt;
+        /// <summary>For the checks: the forced passages of the room shown, as the map draws them.</summary>
+        internal MapForcedLine[] ForcedLinesForChecks => _forced;
+        /// <summary>
+        /// For the checks: answers <see cref="PollForcedLines"/> in place of the game (the room's number and its row buffer;
+        /// the count, as <see cref="FfxGame.ReadForcedLines"/> gives it). Null, the game is asked.
+        /// </summary>
+        internal static Func<int, int[], int>? ForcedLinesReader;
 
         // the cameras
         private float _yaw, _yawVelocity, _shown, _userYaw, _userPitch = RoomPitch, _zoom = 1, _zoomTarget = 1, _openYaw;
@@ -237,7 +257,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s), {_counts[(int)MarkerKind.Mod]} mod marker(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s), {_counts[(int)MarkerKind.Mod]} mod marker(s), {_counts[(int)MarkerKind.OneWay]} one-way arrow(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -307,6 +327,7 @@ namespace FFXU.Runtime.RoomMap
                 if (_roomWanted) LoadRoom(game, s);
                 SyncRoomMaterials();
                 double autoNow = Time.realtimeSinceStartupAsDouble;
+                PollForcedLines(game, autoNow);
                 PollFog(game, autoNow);
                 TickFog(autoNow);
                 _renderer?.TickFilmProbes();
@@ -325,6 +346,7 @@ namespace FFXU.Runtime.RoomMap
 
             LoadRoom(game, s);
             SyncRoomMaterials();
+            PollForcedLines(game, now);
             PollFog(game, now);
             TickFog(now);
             _renderer.TickFilmProbes();
@@ -669,6 +691,8 @@ namespace FFXU.Runtime.RoomMap
             _placed = null; ResetDrawer();
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _stillFits = false; _stillLevel = ""; _stillMap = -1; _stillChecks = 0;
+            // lane B579: the next room's forced passages are asked for anew
+            _forced = Array.Empty<MapForcedLine>(); _forcedRead = false; _forcedAskAt = 0;
             _fogRoomActive = false; _fogWalkableBuilt = false; _fogWalkableTotal = 0; _fogWalkableRevealed = 0; _fogRevealedBits = 0; _fogGeneration = 0; _fogSnapNext = true;
             _renderer?.SetFog(false, Looks.LiveLook.Classic, 0, 0, MapFog.DefaultCellSize, null, false);
             _renderer?.SetRoom(null);
@@ -727,6 +751,59 @@ namespace FFXU.Runtime.RoomMap
             _roomIdMap = _map;
             _roomIdLevel = _level;
             _roomId.text = RoomNumberText(_map, _level);
+        }
+
+        /// <summary>
+        /// Lane B579 (sin-forced-paths): asks the native reader for the room's forced passages until it answers. The room's
+        /// script is read on a thread the first time its map is asked for: -2 (<see cref="MapForcedLines.Reading"/>) means
+        /// "ask again", and the view does every <see cref="ForcedAskEvery"/>. Any other count is the room's answer, kept for
+        /// as long as the room is shown (-1 with no game, no archive or no export in the plug-in is "none", for good). A room
+        /// without event line triggers is never asked. Once the answer is in this is two field reads: no frame allocates
+        /// (<see cref="MapForcedLineTests"/>).
+        /// </summary>
+        internal void PollForcedLines(FfxGame? game, double now)
+        {
+            if (_forcedRead || !_roomReady) return;
+            var lines = _data?.EventLines;
+            if (lines == null || lines.Length == 0) { _forcedRead = true; return; }
+            if (now < _forcedAskAt) return;
+            _forcedAskAt = now + ForcedAskEvery;
+            int n = ForcedLinesReader != null ? ForcedLinesReader(_map, _forcedRows)
+                : game != null ? game.ReadForcedLines(_map, _forcedRows) : MapForcedLines.None;
+            if (n == MapForcedLines.Reading) return;
+            ApplyForcedLines(_forcedRows, n);
+        }
+
+        /// <summary>
+        /// Lane B579: takes the reader's verdict rows (<see cref="MapForcedLines.RowInts"/> ints each) for the room shown, works
+        /// out its arrows (<see cref="MapForcedLines.Resolve"/>) and keeps them; a count of 0 or less means none. Returns how
+        /// many arrows the room has. A room the reader decided anything in logs once which lines became an arrow and which
+        /// found no higher side (<c>ffx: map: ...</c>), so a live run's log tells without a picture. The checks call it with
+        /// their own rows.
+        /// </summary>
+        internal int ApplyForcedLines(int[] rows, int count)
+        {
+            _forcedUnclear.Clear();
+            _forced = MapForcedLines.Resolve(_data?.EventLines, _data?.Walk, rows, count, count > 0 ? _forcedUnclear : null);
+            _forcedRead = true;
+            if (count > 0)
+                Debug.Log($"ffx: map: {_level}: forced lines: {count} verdict row(s), {_forced.Length} arrow(s)"
+                    + (_forcedUnclear.Count > 0 ? $", no higher side under worker(s) {string.Join(", ", _forcedUnclear)}" : ""));
+            return _forced.Length;
+        }
+
+        /// <summary>
+        /// Lane B579, for the checks: the game's own markers of the room shown, with no actor in it and every kind on
+        /// (<see cref="GameMarkers.Collect"/>), into <paramref name="into"/>; how many were added.
+        /// </summary>
+        internal int OwnMarkersForChecks(MapMarkerList into)
+        {
+            _own.Data = _data; _own.ExitNames = _exitNames;
+            _own.Placement = null; _own.Actors = null; _own.Forced = _forced;
+            _own.Destinations = null; _own.DestinationCount = 0; _own.All = true;
+            int before = into.Count;
+            _own.Collect(into);
+            return into.Count - before;
         }
 
         /// <summary>
@@ -1266,11 +1343,13 @@ namespace FFXU.Runtime.RoomMap
 
         // ---- the markers ----------------------------------------------------------------------------------------------
 
-        /// <summary>The game's own markers: the room's exits, active story destinations, and the snapshot's actors.</summary>
+        /// <summary>The game's own markers: the room's exits, its forced passages (lane B579), active story destinations, and the snapshot's actors.</summary>
         private sealed class GameMarkers : IMapMarkerSource
         {
             public MapData? Data;
             public string?[] ExitNames = Array.Empty<string?>();
+            /// <summary>Lane B579: the room's one-way arrows, worked out once per room (<see cref="MapView.ApplyForcedLines"/>).</summary>
+            public MapForcedLine[] Forced = Array.Empty<MapForcedLine>();
             public IReadOnlyList<GameStateView.ActorFrame>? Actors;
             public FfxGame.MapDestination[]? Destinations;
             public int DestinationCount;
@@ -1287,6 +1366,8 @@ namespace FFXU.Runtime.RoomMap
                         exit.Label = i < ExitNames.Length ? ExitNames[i] : null;
                         markers.Add(exit);
                     }
+                if (All)
+                    for (int i = 0; i < Forced.Length; i++) markers.Add(Forced[i].Marker);
                 if (All && Destinations != null)
                     for (int i = 0; i < DestinationCount && i < Destinations.Length; i++)
                     {
@@ -1326,6 +1407,7 @@ namespace FFXU.Runtime.RoomMap
             _list.Clear();
             _own.Placement = still ? null : _placed;
             _own.Data = _data; _own.ExitNames = _exitNames; _own.Actors = actors;
+            _own.Forced = _forced;
             _own.Destinations = _destinations; _own.DestinationCount = _destinationCount; _own.All = settings.Markers || still;
             _own.Collect(_list);
             if (settings.Markers)
@@ -1367,7 +1449,7 @@ namespace FFXU.Runtime.RoomMap
                     if (pinned) how |= MapMarkers.OnRim;
                 }
                 if (m.Layer != 1) how |= MapMarkers.Thing;
-                if (m.Icon == MarkerKind.Exit) how |= MapMarkers.Ground;
+                if (MapMarkers.IsGround(m.Icon)) how |= MapMarkers.Ground;
                 if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
                 if ((int)m.Icon < _counts.Length) _counts[(int)m.Icon]++;
                 // under the room map's legend bar only the player is marked: a dot there reads as part of the legend;

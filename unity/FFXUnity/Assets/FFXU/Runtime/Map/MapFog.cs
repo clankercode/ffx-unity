@@ -110,7 +110,8 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// Markers always drawn over fog of war: the player's own spot (always shown), the story objective arrow
         /// (<c>Destination</c>, drawn unmasked by <c>rcbgGuideDrawPlayer</c> in the game), party members, and pings.
-        /// Discovery markers (chests, primers, exits, NPCs, creatures, save spheres) stay hidden in unrevealed cells.
+        /// Discovery markers (chests, primers, exits, one-way arrows, NPCs, creatures, save spheres) stay hidden in
+        /// unrevealed cells until walked near.
         /// </summary>
         public static bool AlwaysVisibleMarker(MarkerKind kind) =>
             kind == MarkerKind.Player || kind == MarkerKind.Destination || kind == MarkerKind.Party || kind == MarkerKind.Ping;
