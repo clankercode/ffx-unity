@@ -119,7 +119,8 @@ pack=$launcher_target/release/ffxu-pack
 linux_launcher=$launcher_target/release/ffxu-launcher
 win_launcher=$launcher_target/$win_target/release/ffxu-launcher.exe
 # A GUI-subsystem exe (2) never opens a console window; a console one (3) would.
-subsystem=$(objdump -p "$win_launcher" | awk '/^Subsystem/ {print $2; exit}')
+# awk reads to the end: an early exit would SIGPIPE objdump and, under pipefail, end the script silently.
+subsystem=$(objdump -p "$win_launcher" | awk '/^Subsystem/ && !s {s = $2} END {print s}')
 [[ $subsystem == 00000002 ]] || fail "the Windows launcher is not a GUI program (subsystem $subsystem)"
 
 step "stage"
@@ -190,7 +191,8 @@ census_one() { # plat package
         # Every ELF: no symbol from glibc newer than 2.35 (weak ones are optional and do not count).
         local elf newest
         while IFS= read -r elf; do
-            newest=$(objdump -T "$elf" 2>/dev/null | grep -v ' w ' | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            newest=$( { objdump -T "$elf" 2>/dev/null || true; } | { grep -v ' w ' || true; } | { grep -o 'GLIBC_[0-9.]*' || true; } |
+                sort -uV | tail -1)
             if [[ -n $newest && $(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1) != GLIBC_2.35 ]]; then
                 printf '  %s: %s needs %s\n' "$package" "${elf#"$got"/}" "$newest"; bad=1
             fi
