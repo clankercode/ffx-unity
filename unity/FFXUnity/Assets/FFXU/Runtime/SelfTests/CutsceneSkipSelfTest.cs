@@ -23,7 +23,12 @@ namespace FFXU.Runtime
     /// restoration when control returns.</item>
     /// <item><c>--selftest-cutscene-skip=natural [--skip-walk=MAP]</c>: plays the same scene naturally at 1×
     /// confirming plain dialogue, logging the same final state line (map, story, party) for comparison;
-    /// <c>--skip-natural-speed=S</c> (0.25-16) plays it at S× instead.</item>
+    /// <c>--skip-natural-speed=S</c> (0.25-16) plays it at S× instead. Lane B582: it logs how long each voiced line
+    /// stays up after its voice has ended (<c>voice-line</c> lines, from native's <c>ffxu_message_voice_x1_ms</c>) and,
+    /// above ×1, fails if one stays up more than <c>--skip-voice-linger-max=S</c> (0.5) seconds after it without
+    /// waiting for Confirm (the voice-end hold before B582 kept a ×2 line up to its ×1 time, up to 4 s, unless Confirm
+    /// was pressed; the natural run presses only lines that wait for it); <c>--skip-natural-max=S</c> also fails
+    /// the run if the scene takes longer than S seconds (e.g. the ×1 time ÷ speed plus a margin).</item>
     /// <item><c>--selftest-cutscene-skip=movie</c>: triggers the skip chord during a playing movie and verifies
     /// <see cref="MovieView.Skip"/> ends it without starting fast-forward.</item>
     /// <item><c>--selftest-cutscene-skip=choice</c>: talks to an NPC / save sphere that displays a plain waiting line
@@ -82,6 +87,12 @@ namespace FFXU.Runtime
         private uint _lastTapUpdate;
         private int _naturalTaps;
         private double _naturalSpeed = 1.0;
+        // Lane B582: per message window (0..7), the real time its voiced line's voice was first seen ended (-1: none).
+        private readonly double[] _voiceEndedAt = { -1, -1, -1, -1, -1, -1, -1, -1 };
+        private readonly int[] _voiceX1Ms = new int[8];
+        private int _voicedLines;
+        private double _maxLinger, _lingerLimit = 0.5, _naturalMax;
+        private string _maxLingerLine = "none";
         private double _waitSceneAt = -1;
         private double _choiceTalkAt = -1;
         private double _choiceVerifyAt = -1;
@@ -123,6 +134,9 @@ namespace FFXU.Runtime
             // Review B294: natural mode at another speed, to compare a scene's time before/after a speed change.
             float naturalSpeed = GameSettings.Float("skip-natural-speed", 1f);
             _naturalSpeed = naturalSpeed >= UserSettings.MinSpeed && naturalSpeed <= UserSettings.MaxSpeed ? naturalSpeed : 1.0;
+            float lingerLimit = GameSettings.Float("skip-voice-linger-max", 0.5f);
+            if (lingerLimit > 0f) _lingerLimit = lingerLimit;
+            _naturalMax = Math.Max(0f, GameSettings.Float("skip-natural-max", 0f));
             _choiceWorker = GameSettings.Int("choice-worker", -1);
             _talkWorker = GameSettings.Int("skip-talk", -1);
             _shotPath = GameSettings.Arg("skip-shot");
@@ -856,6 +870,13 @@ namespace FFXU.Runtime
                 return;
             }
             if (CheckProgressStall(s, now, "natural phase 1")) return;
+            if (TrackVoiceLinger(game, s, now)) return;
+            if (_naturalMax > 0 && now - _sceneStarted > _naturalMax)
+            {
+                Finish(false, $"natural run at x{_naturalSpeed:0.##} took over --skip-natural-max={_naturalMax:0.##}s "
+                    + $"(map={s.World.Map}; {VoiceSummary()})");
+                return;
+            }
             if (CutsceneSkip.HasChoice(s) || CutsceneSkip.HasBlockingMenu(s))
             {
                 Finish(false, $"natural run hit choice/menu (map={s.World.Map}, mainMask={s.Menus.MainMask:x})");
@@ -870,7 +891,7 @@ namespace FFXU.Runtime
                 }
                 else if (unchecked(s.Update - _controlSinceUpdate) >= CutsceneSkip.ControlHoldUpdates)
                 {
-                    string state = FormatState("natural", s, game.Speed, _naturalTaps, now - _sceneStarted);
+                    string state = FormatState("natural", s, game.Speed, _naturalTaps, now - _sceneStarted) + " " + VoiceSummary();
                     Debug.Log(state);
                     Finish(true, state);
                 }
@@ -891,6 +912,67 @@ namespace FFXU.Runtime
                 host.TapUpdates(Confirm, 1);
             }
         }
+
+        /// <summary>
+        /// Lane B582: follows each message window's voiced line. Native's <c>voice_x1_ms</c> is above 0 from the first
+        /// update the line's voice reads as ended until the page turns or the window closes, so the real time it stays
+        /// above 0 is how long the line stayed up after its voice. Above ×1 a line kept more than
+        /// <c>--skip-voice-linger-max</c> seconds past its voice fails the run (true: finished), unless the line waits
+        /// for Confirm (the game's waiting bit): that wait is the reader's, and the run's own tap ends it.
+        /// </summary>
+        private bool TrackVoiceLinger(Interop.FfxGame game, Snapshot s, double now)
+        {
+            uint waiting = 0;
+            var list = s.Messages;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var m = list[i];
+                if (m.Window < 8 && m.State == 2 && (m.Mode & CutsceneSkip.WaitingModeBit) != 0) waiting |= 1u << m.Window;
+            }
+            for (int w = 0; w < 8; w++)
+            {
+                int ms = game.MessageVoiceX1Ms((uint)w);
+                if (ms <= 0)
+                {
+                    if (_voiceEndedAt[w] >= 0) EndVoicedLine(w, now);
+                    continue;
+                }
+                if (_voiceEndedAt[w] < 0)
+                {
+                    _voiceEndedAt[w] = now;
+                    _voiceX1Ms[w] = ms;
+                    _voicedLines++;
+                    continue;
+                }
+                double linger = now - _voiceEndedAt[w];
+                if (_naturalSpeed > 1.01 && linger > _lingerLimit && (waiting & (1u << w)) == 0)
+                {
+                    Finish(false, string.Format(CultureInfo.InvariantCulture,
+                        "voiced line in window {0} (x1 voice {1:F2}s) still up {2:F2}s after its voice ended at x{3:0.##} "
+                        + "(--skip-voice-linger-max={4:0.##}s): the line waits past its sped-up voice; {5}",
+                        w, ms / 1000.0, linger, _naturalSpeed, _lingerLimit, VoiceSummary()));
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void EndVoicedLine(int w, double now)
+        {
+            double linger = now - _voiceEndedAt[w];
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx selftest cutscene-skip: voice-line w={0} x1={1:F2}s up-after-voice={2:F3}s speed={3:0.##} t={4:F2}s",
+                w, _voiceX1Ms[w] / 1000.0, linger, _naturalSpeed, now - _sceneStarted));
+            if (linger > _maxLinger)
+            {
+                _maxLinger = linger;
+                _maxLingerLine = string.Format(CultureInfo.InvariantCulture, "w{0} x1 {1:F2}s", w, _voiceX1Ms[w] / 1000.0);
+            }
+            _voiceEndedAt[w] = -1;
+        }
+
+        private string VoiceSummary() => string.Format(CultureInfo.InvariantCulture,
+            "voiced={0} max-up-after-voice={1:F3}s ({2})", _voicedLines, _maxLinger, _maxLingerLine);
 
         private static bool HasOpenNonChoiceMessage(Snapshot s, uint hiddenMessages)
         {
