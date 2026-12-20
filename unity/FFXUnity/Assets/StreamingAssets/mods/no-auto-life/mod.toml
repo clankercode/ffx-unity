@@ -1,0 +1,16 @@
+# FFXU's own Lua mod (docs/modding.md, API 54): the Auto-Life option for the final battle. The battle
+# against Yu Yevon grants the party an eternal Auto-Life; with "No eternal Auto-Life" on (Settings > Mods),
+# the mod clears that grant each update while Yu Yevon is in the battle, so knocked-out party members stay
+# down unless Auto-Life comes from a spell, gear or an auto-ability. Off by default (the base game):
+# nothing is cleared until the player turns the row on. The clearing itself is a cheat
+# (ffxu.cheats.clear_eternal_autolife), so it also needs Settings > Mods > "Allow cheat mods".
+id = "no-auto-life"
+name = "No eternal Auto-Life"
+version = "1.0.0"
+author = "FFXU"
+api = 54
+enabled = true
+cheats = true
+
+[settings]
+no_eternal_autolife = false

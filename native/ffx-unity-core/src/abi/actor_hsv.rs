@@ -52,3 +52,18 @@ pub unsafe extern "C" fn ffxu_dev_set_battle_status(
         })
     }
 }
+
+/// Lane B580 (endgame-battle-ui): queues clearing the party's eternal
+/// Auto-Life on the game main thread at the next frame boundary (actor byte
+/// `+0x3b` and statuses-2 bit `0x200` on allies `0x00..=0x13` only; the
+/// final battle's script grants it, so the `no-auto-life` mod's option can
+/// take it away). Refused outside a battle (0 with `ffxu_last_error` set).
+/// Returns 1 when queued.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_clear_party_eternal_autolife(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            i32::from(g.clear_party_eternal_autolife())
+        })
+    }
+}
