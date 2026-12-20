@@ -5,15 +5,16 @@ ready cd5155a94
 ## What was built
 - **mtgz08:** aeon i stands at kind-4 place i-8. Keeper (stage 68) has 7 places, so the Sisters (7-9) stood at the origin, 1636 away, and Yuna's exit walk never arrived. `native/.../aeon_place.rs` wraps the index for every stage; `--no-aeon-place` turns it off.
 - **Self-test (like B434):** `--pose-summon [--pose-summon-aeon=N] [--pose-summon-exit=dismiss|fight|win]` checks:
-  - it fails at once if an aeon body (0x3001-0x3012) stands >400 away;
-  - battler 8+N came out;
+  - it fails at once if an aeon body (the ten models s001-s004 and s006-s011) stands >400 away;
+  - the aeon the list's confirmed row names came out (battler 8+N on a save with every aeon; the three Sisters for their row);
   - once no aeon is drawn for 60 updates, Yuna is home.
-  - `SummonPlacesTests` (6).
-- **Review (Opus high):** do not land. Its 3 findings are fixed in 102ba3630. Re-review: lead, glm54 medium (the Opus one was stopped for the cap, no verdict).
+  - `SummonPlacesTests` (10).
+- **Review:** Opus high said do not land; its 3 findings are fixed in 102ba3630. Re-review (glm54 high): land with follow-ups; two of the three self-test rules made general, 6 fix commits (REVIEW.md).
 - **lmyt01_a Shiva: not reproduced; nothing drawn changed.**
 
 ## Commands and results
 - Native 1160/0/4. On x-left (cd5155a94): Unity check compiles; EditMode filter 162/162.
+- Re-review on x-left (44534d908): compile ok; the same EditMode filter 166/166 (4 rule tests added).
 - Live on x-left, `--battle=68,0,0`, round 10:
 
 | aeon | exit | fix | result |
