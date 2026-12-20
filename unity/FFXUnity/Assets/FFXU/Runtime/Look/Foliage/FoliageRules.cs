@@ -570,17 +570,23 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>
         /// Lane B578: how far (world units) below the water's level a plant's foot may be and still stand in the water (a
-        /// reed in the shallows, a blossom on its stem); a plant whose top stays deeper than <see cref="StillWaterReach"/>
+        /// reed in the shallows, a blossom on its stem); a plant whose top stays deeper than <see cref="StillWaterDepth"/>
         /// under the surface is a seabed plant and keeps the current's sway.
         /// </summary>
         public const float StillWaterBand = 15f;
 
         /// <summary>
-        /// Lane B578 (review): the most a still-water plant's foot may sit above the water's level, and the most its top may
-        /// stay under it (world units, 0.5 m): a lily pad lies in the surface; a tuft on the shore above the water, or a
-        /// plant below the surface, is not a still-water plant.
+        /// Lane B578 (review): the most a still-water plant's foot may sit above the water's level (world units, 0.5 m): a
+        /// lily pad lies in the surface; a tuft on the shore above the water is not a still-water plant.
         /// </summary>
         public const float StillWaterReach = 5f;
+
+        /// <summary>
+        /// Lane B578 (re-review): the most a still-water plant's top may stay under the water's level (world units, 1 m). The
+        /// Moonflow's pads lie in a sunken surface sheet 0.1-0.7 m under the drawn level (genk01: pads to -2.9 m under a
+        /// -2.2 m level); a plant whose top stays deeper is a seabed plant and keeps the current's sway.
+        /// </summary>
+        public const float StillWaterDepth = 10f;
 
         /// <summary>Lane B578: the stiffness a still-water plant takes at least (slow, tree-like sway, no grass flutter).</summary>
         public const float StillWaterStiffness = .82f;
@@ -597,7 +603,7 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>
         /// Lane B578: whether a plant floats on or stands in a room's level water: its foot at most
         /// <see cref="StillWaterReach"/> above the water's level and at most three <see cref="StillWaterBand"/>s below it,
-        /// its top within <see cref="StillWaterReach"/> of the surface or above it (not a seabed plant), its foot inside the
+        /// its top at most <see cref="StillWaterDepth"/> under the surface or above it (not a seabed plant), its foot inside the
         /// water's extent and no taller than <see cref="StillWaterMaxHeight"/>. Every room with
         /// level water, not only the Moonflow.
         /// </summary>
@@ -605,7 +611,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             if (waterLevel is not { } wl || waterArea.width <= 0f || waterArea.height <= 0f) return false;
             if (!waterArea.Contains(xz) || topY - footY > StillWaterMaxHeight) return false;
-            return footY <= wl + StillWaterReach && footY >= wl - 3f * StillWaterBand && topY >= wl - StillWaterReach;
+            return footY <= wl + StillWaterReach && footY >= wl - 3f * StillWaterBand && topY >= wl - StillWaterDepth;
         }
 
         /// <summary>

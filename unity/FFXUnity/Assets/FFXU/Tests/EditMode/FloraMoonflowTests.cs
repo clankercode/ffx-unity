@@ -240,6 +240,22 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ATuftAtTheReachAboveTheWaterIsOnlyCopiedOverOpenWater()
+        {
+            // re-review: a tuft whose foot is exactly 0.5 m above the level still passes the still-water rule (a reed on a
+            // raised clump); only the ashore check keeps a family of them on the bank side off the water
+            var top = new Vector3(4, Level + FoliageRules.StillWaterReach + 8f, 4);
+            Assert.AreEqual(FloraMoonflow.Role.Water, FloraMoonflow.ClassifyIsland(new Vector3(0, Level + FoliageRules.StillWaterReach, 0),
+                top, 4, FoliageKind.Grass, Level, Area));
+            var donors = Pond();
+            for (int i = 0; i < 6; i++)
+                donors.Add(Quad(FloraMoonflow.Role.Water, 6, new Vector3(-40, Level + FoliageRules.StillWaterReach, i * 9), .5f));
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.MoonflowLook.Lush, true, OpenSite(-10f), 23u);
+            Assert.AreEqual(6, data.Ashore, data.Log);
+            foreach (var g in data.Groups) Assert.AreNotEqual(6, g.MaterialIndex, "a tuft ashore was copied onto the water");
+        }
+
+        [Test]
         public void AWideCardOnTheWaterIsNotAWaterDonor()
         {
             var role = FloraMoonflow.ClassifyIsland(new Vector3(0, -27f, 0), new Vector3(FloraMoonflow.MaxWaterWidth + 5f, -26f, 4), 2,

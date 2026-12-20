@@ -177,7 +177,8 @@ else. Remastered only and visual only: no collider, walk mesh or camera change. 
 walked floor than its `clear=` distance is not drawn.
 
 Dev flags: `--heroes=off` (none), `--heroes=a,b` (only those), `--hero-dir=DIR` (a folder of placements and meshes
-that replaces the build's, for trying a piece without a build). `--foliage-cost` adds a last `+heroes` phase in a room
+that replaces the build's, for trying a piece without a build; in dev builds it loads pieces in any region set,
+not only Macalania's). `--foliage-cost` adds a last `+heroes` phase in a room
 with pieces.
 
 ### Macalania's frozen lake (`Look/Flora/FloraLake.cs`, `FloraLakeMap.shader`, `FloraLakeSurface.hlsl`)
@@ -259,7 +260,8 @@ moonflow blossoms and reeds standing in the shallows, small tufts on the banks) 
   reads as floating debris (round 1 on genk01 showed exactly that).
 - Every water plant in every room (not only here) takes the still-water sway profile (`FoliageRules.StillWaterProfile`):
   tree-like stiffness and a third of the amplitude, so lilies drift instead of fluttering. A still-water plant has its
-  foot at most 0.5 m above the level and 4.5 m below it, its top no deeper than 0.5 m, its foot inside the water's
+  foot at most 0.5 m above the level and 4.5 m below it, its top no deeper than 1 m (the Moonflow's pads lie in a sunken surface
+  sheet up to 0.7 m under the drawn level), its foot inside the water's
   extent, and is at most 2.5 m tall; sea grass (`SeaPlant`) never takes it. The room log line counts the islands that
   took it (`N still-water island(s)`).
 - A room's copies are placed from a seed of its name (`RoomSeed`: FNV-1a), the same on every runtime.

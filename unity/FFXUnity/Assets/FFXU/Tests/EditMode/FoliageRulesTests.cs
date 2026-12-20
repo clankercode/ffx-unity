@@ -355,6 +355,9 @@ namespace FFXU.Tests.EditMode
         [TestCase(-1.8f, 0.5f, true)]
         [TestCase(0.0f, 1.0f, false)]
         [TestCase(-8.0f, -6.0f, false)]
+        // re-review: a genk01 pad in the sunken surface sheet 0.7 m under the level is still in the water; 1.1 m is not
+        [TestCase(-2.9f, -2.9f, true)]
+        [TestCase(-3.5f, -3.3f, false)]
         public void StillWaterPlantsAreThoseAtTheSurface(float footM, float topM, bool still)
         {
             // metres around a water level of -2.2 m (world units are a tenth of a metre)
