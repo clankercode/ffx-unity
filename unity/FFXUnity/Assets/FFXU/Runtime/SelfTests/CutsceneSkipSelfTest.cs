@@ -1205,26 +1205,34 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Lane B582 (<c>--skip-clip</c>): one frame per drawn frame at 60 fps from the scene's start to the
-        /// verdict; frames.csv gives each frame's game update and real time.</summary>
+        /// verdict; frames.csv gives each frame's game update and real time. Review B582: however the clip ends (its
+        /// folder cannot be made, a frame throws), the player's frame rate comes back and <c>Exit</c> does not sit
+        /// out its 30 s clip wait.</summary>
         private IEnumerator RecordClip(string dir)
         {
-            var clip = new UI.Battle.Overdrive.FrameClip(dir, 60 * 180);
             int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = 60;
-            var end = new WaitForEndOfFrame();
-            while (!_finish)
+            try
             {
-                yield return end;
-                clip.Frame(GameHost.Instance?.View.Current is { } s ? s.Update : 0u);
+                var clip = new UI.Battle.Overdrive.FrameClip(dir, 60 * 180);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                var end = new WaitForEndOfFrame();
+                while (!_finish)
+                {
+                    yield return end;
+                    clip.Frame(GameHost.Instance?.View.Current is { } s ? s.Update : 0u);
+                }
+                double drainEnd = Time.realtimeSinceStartupAsDouble + 25.0;
+                while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
+                clip.Close();
+                Debug.Log($"ffx selftest cutscene-skip: clip {dir} frames={clip.Frames} skipped={clip.Skipped} refused={clip.Refused} pending={clip.Pending}");
             }
-            double drainEnd = Time.realtimeSinceStartupAsDouble + 25.0;
-            while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
-            clip.Close();
-            Application.targetFrameRate = wasRate;
-            QualitySettings.vSyncCount = wasVsync;
-            Debug.Log($"ffx selftest cutscene-skip: clip {dir} frames={clip.Frames} skipped={clip.Skipped} refused={clip.Refused} pending={clip.Pending}");
-            _clipDone = true;
+            finally
+            {
+                Application.targetFrameRate = wasRate;
+                QualitySettings.vSyncCount = wasVsync;
+                _clipDone = true;
+            }
         }
 
         private static void WriteWav(string path, float[] pcm, int channels, int rate)
