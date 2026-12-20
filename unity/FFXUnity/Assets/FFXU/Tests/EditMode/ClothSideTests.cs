@@ -1111,5 +1111,119 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        /// <summary>What a fall onto the back does to the chest scarf (B577): the worst joint inside the torso, the
+        /// fastest a joint moved once the body lay still, and the worst joint below the ground.</summary>
+        private static (float inside, float stillSpeed, float below, bool finite) FallOnTheBack(bool aware)
+        {
+            bool was = ClothChainDriver.RagdollAware;
+            ClothChainDriver.RagdollAware = aware;
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var b = ScarfBody(out var scarf);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.0", scarf) })!;
+                cloth.Ragdolled = true;
+                Transform hips = b.ByName[CanonicalRig.Hips], chest = b.ByName[CanonicalRig.Chest];
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float inside = 0f, stillSpeed = 0f, below = 0f;
+                bool finite = true;
+                var jointStill = new float[scarf.Length];
+                var last = new Vector3[scarf.Length];
+                for (int f = 1; f <= 300; f++)
+                {
+                    float t = f * dt;
+                    // stands 0.4 s, falls onto its back in 0.35 s (the root stays on the ground, as a ragdoll's does),
+                    // then lies still
+                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 0.75f, t));
+                    hips.localRotation = Quaternion.Euler(90f * fall, 0f, 0f);
+                    hips.localPosition = new Vector3(0f, Mathf.Lerp(9f, 1.4f, fall), 0f);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    float torsoR = Vector3.Distance(hips.position, chest.position) * 0.32f;
+                    for (int j = 1; j < scarf.Length; j++)
+                    {
+                        Vector3 p = b.Bones[scarf[j]].position;
+                        if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) finite = false;
+                        inside = Mathf.Max(inside, 0.98f * torsoR - Vector3.Distance(p, Closest(p, hips.position, chest.position)));
+                        below = Mathf.Max(below, -p.y);
+                        if (t > 1.6f) jointStill[j] = Mathf.Max(jointStill[j], (p - last[j]).magnitude / dt);
+                        if (t > 1.6f) stillSpeed = Mathf.Max(stillSpeed, jointStill[j]);
+                        last[j] = p;
+                    }
+                }
+                var sb = new System.Text.StringBuilder(aware ? "aware" : "unaware");
+                for (int j = 1; j < scarf.Length; j++)
+                    sb.Append($" j{j} {jointStill[j]:F2}/s at {b.Bones[scarf[j]].position}");
+                sb.Append($" floor contacts {cloth.LastFloorContacts}");
+                TestContext.WriteLine(sb.ToString());
+                return (inside, stillSpeed, below, finite);
+            }
+            finally
+            {
+                ClothChainDriver.RagdollAware = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [Test]
+        public void ARagdollsScarfLiesOnItsBodyAndSettles()
+        {
+            // Owner report nagi00_a (B577): Rikku KO'd, her scarf "explodes": it flicks about on the lying body and never
+            // settles. The drape aimed straight down, into a body lying on its back, so the spring and the body's capsules
+            // fought every frame, and nothing was under it (a battle publishes no walk floor). Rule: a ragdoll's cloth
+            // hangs relative to its body, rests on the ground the body lies on, and settles once the body is still.
+            var before = FallOnTheBack(aware: false);
+            var after = FallOnTheBack(aware: true);
+            TestContext.WriteLine($"before: inside {before.inside:F2}, still speed {before.stillSpeed:F2}/s, below {before.below:F2}");
+            TestContext.WriteLine($"after: inside {after.inside:F2}, still speed {after.stillSpeed:F2}/s, below {after.below:F2}");
+            Assert.That(after.finite, Is.True, "no joint is NaN or infinite");
+            Assert.That(after.inside, Is.LessThanOrEqualTo(0.1f), "no scarf joint inside the torso");
+            Assert.That(after.below, Is.LessThanOrEqualTo(0.05f), "no scarf joint under the ground the body lies on");
+            // a second after the body stops, the scarf is still (a few hundredths of a unit a second: under 1 mm/s)
+            Assert.That(after.stillSpeed, Is.LessThanOrEqualTo(0.5f), "the scarf settles on the still body");
+        }
+
+        [Test]
+        public void ARagdollsClothIsSpeedCapped()
+        {
+            // B577: a tumbling ragdoll's joints snap round; its cloth follows damped and never faster than the cap
+            // against the joint it hangs from (a flick across the screen in one frame read as an explosion).
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var b = ScarfBody(out var scarf);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.0", scarf) })!;
+                cloth.Ragdolled = true;
+                Transform hips = b.ByName[CanonicalRig.Hips];
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float worst = 0f;
+                var lastRel = new Vector3[scarf.Length];
+                for (int f = 1; f <= 180; f++)
+                {
+                    // the body is thrown: it tumbles at up to 12 degrees a frame (720/s), and every half second it
+                    // stops dead and turns back, as a ragdoll hitting the ground does
+                    float tt = f * dt, swing = Mathf.PingPong(tt * 2f, 1f);
+                    hips.localRotation = Quaternion.Euler(-150f * swing, 0f, 100f * Mathf.PingPong(tt * 1.5f, 1f));
+                    hips.localPosition = new Vector3(0f, 9f, 0f);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    for (int j = 1; j < scarf.Length; j++)
+                    {
+                        Vector3 rel = b.Bones[scarf[j]].position - b.Bones[scarf[j - 1]].position;
+                        if (f > 1)
+                        {
+                            // the link's tip against its origin: the cap holds every substep, so a frame moves it at most
+                            // the cap times the frame (plus what the cone and the body take off at once)
+                            float speed = (rel - lastRel[j]).magnitude / dt;
+                            worst = Mathf.Max(worst, speed);
+                        }
+                        lastRel[j] = rel;
+                    }
+                }
+                TestContext.WriteLine($"fastest link against its origin: {worst:F1}/s (cap {ClothChainDriver.RagdollMaxLinkSpeed})");
+                Assert.That(worst, Is.LessThanOrEqualTo(ClothChainDriver.RagdollMaxLinkSpeed * 2.5f));
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
     }
 }
