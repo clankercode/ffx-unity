@@ -135,6 +135,41 @@ and Home's escape not run live (no developer save); (c) a real room-changing sce
 figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
 `TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
 
+## B549 macalania-forest: LANDED 6a7e08b26 (lane 3add174c1, code 2177c7388)
+Macalania Woods (mcfr rooms only, Remastered; Classic draws none): up to 30 copies per room of the room's own crystal
+plant meshes at trunk bases, root joins and path edges (off the walk mesh, thinned within 5 m of the camera); an
+additive light overlay on copies of the ground, root and bark meshes ("richer, not brighter"); bark grain near the
+floor. `--crystal-look=` keeps the older looks. C# on a worker thread plus a URP pass. Lane by Opus high; Opus high
+review: land with follow-ups, 3 fixes (overlay never NaN and leaves alpha, copy prepass thins as its colour does,
+sources take the material's UV set). EditMode `FloraForest|ShadowRule` 63/63, sweep 3/3 exact, mcyt00/02-06 and maca03
+build no forest; cost on a quiet x-left +0.05-0.17 ms main / +0.18-0.23 ms GPU (today's look +0.02-0.17 / +0.17-0.22).
+Batch 256. Owner check 527.
+Follow-ups (REVIEW in the ticket log): (a) the overlay is `Cull Off`, so it can tint the back of single-sided roots and
+bark the game does not draw: cull by the source material; (b) mcyt07 not censused (no jump); (c) plant materials with
+`FFX_UV_MORPH`/`FFX_COLOUR_MORPH` would draw unmorphed copies (none today); (d) `Plants` counts copies that may never
+draw; (e) normals use `MultiplyVector`, not the inverse transpose, and mirrored parts are not flipped (exact for today's
+uniform scale); (f) the asset-step-8 mesh build spike (up to ~25k overlay tris) was not measured; (g) nothing tests
+ApplyData, Clear or Dispose, and the shader test is string matching only.
+
+## B580 endgame-battle-ui: LANDED 62eda428d (lane 5802d9840, reviewed head 900a1bcfe)
+Owner reports from build 270 (sins06/sins07). Boss-bar diamonds get anti-aliased coverage rings at every UI scale;
+a part chip's kill number is the HP that part had (the blow's amount was the boss's number, which also caused the grey
+ghost); the FINAL FORM watermark blur is 80% of before; a bundled mod "no-auto-life" (off by default, needs Allow cheat
+mods) clears the script's eternal Auto-Life grant on allies while Yu Yevon lives, through `ffxu.cheats
+.clear_eternal_autolife()` (API 54). Lane by glm54; glm54 high review: land with follow-ups, 6 fixes (the review's own
+41a93a77c stopped every AA outline drawing; 900a1bcfe put the stroke rings back in order and added
+`EveryTriangleFacesTheWayTheFillDoes`, red on 97ea8b63a). Filter 688/687/0/1, live x-left 1080p/4K with `--mods`.
+Batch 255. Owner check 526.
+Follow-ups (REVIEW in the ticket log): (a) Yu Yevon's join effect (magic 582 drawn as a dark screen with one glow when
+both pagodas are dead) not reproduced in ten runs; (b) part-chip plates use hard primitives: switch `DrawInkPlate`/
+`DrawLightPlate` to `AddAaConvexPoly`/`AddAaPolyOutline` with a look of their own; (c) no EditMode test draws the mod
+HUD: a small software rasteriser over the canvas mesh would catch outline losses in general; (d) the gems' bottom tips
+tint one pixel of the seat's rim; (e) the miter clamp thins rings at corners sharper than 39 degrees (a bevel keeps the
+width); (f) a grant cleared mid-battle is not restored when the row is turned off; (g) docs/dev-tools.md: say that
+`--battle=F,G,N` starts nothing in a plain run, that automated runs load no mods without `--mods`, and that shared
+x-left runs wait silently behind exclusive ones; (h) x-left's editor host lock is not first-in-first-out (one job
+waited 3 h 09 min behind twenty later ones); (i) drop `MitersStayWithinShapeBoxPlusHalfPixel` (passed on broken code).
+
 ## B581 endgame-pyreflies: LANDED 65f3e16bc (lane 11e0ae73e)
 Owner reports 2026-12-20 (sins06). (1) Count: a held or cutscene death keeps its slot's last body sample
 (`KeepBody`/`TakeKeptBody`), so Braska's Final Aeon's real kill goes 12 -> 139; the cap a death is 200 (was 64) by

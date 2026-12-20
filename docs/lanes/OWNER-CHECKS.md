@@ -3699,6 +3699,27 @@ flip between attempts; (4) ride a chocobo in the Calm Lands: Tidus rides (riding
 walker walks before and after; (5) walk the chase of Sin and Home's escape: the walker stays while you walk.
 Result:
 
+### 526. B580 endgame-battle-ui: boss-bar diamonds, part-chip numbers, FINAL FORM, an Auto-Life option
+Build: the first build with B580. (1) Yunalesca's bar (developer save 100), at each UI scale and at 4K: each gem has
+its ring, the lit one its frame and the seat under them its rim; the gems' slanted edges are smooth. The rings are a
+little thinner than before. One pixel of the seat's lower rim under each gem's bottom tip takes a purple tint: worth a
+look. (2) The final battle (developer save 110): kill a Yu Pagoda; the number under its chip is the HP it had (5,000 on
+an untouched one), the boss's own number is unchanged and nothing sits in the boss band; no grey ghost number.
+(3) FINAL FORM behind the name reads a little crisper and is still soft. (4) Settings > Mods, "No eternal Auto-Life
+(Yu Yevon)": off is the base game; on with Allow cheat mods on, a knocked-out member stays down against Yu Yevon; on
+without it, one message per battle. (5) Yu Yevon's join effect after the pagodas: does the black screen with one glow
+still show? (not reproduced here; a follow-up).
+Result:
+
+### 527. B549 macalania-forest: more of the game's own plants, light and living wood in the forest
+Build: the first build with B549, Remastered. Walk Macalania Woods (mcfr00-04, mcfr12-14; developer save 54 starts in
+mcfr00): up to 30 extra crystal plants of the room's own kinds at trunk bases, root joins and path edges, none on the
+path and thinned close to the camera; the ground, roots and bark lit a little richer by the crystal light (not
+brighter); the bark's own grain near the floor (never moss). Classic draws none of it. The lake and the mcyt rooms look
+as before. Gallery: http://x-boss:10435/ffxu/macalania-forest/index.html. Look for a lit patch on the back of a root
+or bark where the game draws nothing (the overlay is drawn on both faces; a follow-up).
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
