@@ -107,10 +107,12 @@ pub enum Undecided {
 }
 
 /// One event line trigger the map draws an arrow for. The row of `ffxu_forced_line`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineVerdict {
     /// The worker's index in the room's event script.
     pub worker: usize,
+    /// The first carry's place (x and z, field units) from the line's middle, when the script fixes them; else zero.
+    pub to: [f32; 2],
     pub verdict: Verdict,
 }
 
@@ -128,6 +130,14 @@ pub struct Line {
     pub target: Option<f64>,
     /// How far (field units, x and z) the first carry's place is from the line, when the script fixes them.
     pub reach: Option<f64>,
+    /// The first carry's place (x and z) less the line's middle, in field units, when the script fixes them.
+    pub place: Option<[f64; 2]>,
+}
+
+/// A decided line's row: where the script's first carry takes the player, from the line's middle (x and z, field
+/// units); zero when the script computes that place.
+fn carry_way(line: &Line) -> [f32; 2] {
+    line.place.map_or([0.0; 2], |[x, z]| [x as f32, z as f32])
 }
 
 /// The distance (x and z) from `xz` to the line segment `ends`.
@@ -146,7 +156,7 @@ pub fn read(script: &Script) -> Vec<LineVerdict> {
     scan(script)
         .into_iter()
         .filter(|line| line.verdict != Verdict::Undecided)
-        .map(|line| LineVerdict { worker: line.worker, verdict: line.verdict })
+        .map(|line| LineVerdict { worker: line.worker, verdict: line.verdict, to: carry_way(&line) })
         .collect()
 }
 
@@ -336,6 +346,7 @@ fn line(script: &Script, w: usize, players: &[usize]) -> Option<Line> {
     let mut floors: Vec<bool> = Vec::new();
     let mut target = None;
     let mut reach = None;
+    let mut place = None;
     let mut why = Undecided::Nothing;
     let mut seen = vec![(w, usize::MAX)];
     let mut asked = 0;
@@ -367,6 +378,10 @@ fn line(script: &Script, w: usize, players: &[usize]) -> Option<Line> {
                     if let Some(xz) = xz {
                         let far = reach_of(ends, xz);
                         reach.get_or_insert(far);
+                        place.get_or_insert([
+                            xz[0] - f64::from(ends[0][0] + ends[1][0]) * 0.5,
+                            xz[1] - f64::from(ends[0][2] + ends[1][2]) * 0.5,
+                        ]);
                         if far > REACH {
                             why = why.at_least(Undecided::Away);
                         }
@@ -393,7 +408,7 @@ fn line(script: &Script, w: usize, players: &[usize]) -> Option<Line> {
     } else {
         Verdict::Undecided
     };
-    Some(Line { worker: w, ends, verdict, why, target, reach })
+    Some(Line { worker: w, ends, verdict, why, target, reach, place })
 }
 
 /// A carry to a height, with its x and z when they are known.
@@ -741,5 +756,28 @@ mod tests {
         if let Ok(path) = std::env::var("FFXU_FORCED_CENSUS") {
             std::fs::write(&path, rows.join("\n")).expect("write the census");
         }
+    }
+
+    /// A decided line's row says where the script's first carry takes the player on the ground, from the line's
+    /// middle: `bsil0300` line 18, whose floor lies level across the line itself (so the walk mesh alone cannot say
+    /// which way), names a fixed place; a `sins02` bank whose script computes the place names none.
+    #[test]
+    fn a_decided_line_says_where_the_carry_lands() {
+        let Some(game_dir) = crate::test_support::game_dir("forced lines carry places") else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let table = importer.map_table();
+        let script = |map: u16| -> Option<ffx_script::Script> {
+            let event = table.levels.iter().flat_map(|l| l.events.iter()).find(|e| e.map == map)?;
+            Some(ffx_script::Container::parse(importer.read(&event.script).ok()?).ok()?.script)
+        };
+        let way = |script: &ffx_script::Script, w: usize| {
+            read(script).into_iter().find(|l| l.worker == w).map(|l| l.to)
+        };
+        let far = |to: [f32; 2]| to[0] * to[0] + to[1] * to[1];
+        let bsil = script(41).expect("the Valley's script");
+        let sins = script(203).expect("Sin's script");
+        assert!(far(way(&bsil, 18).expect("bsil0300 line 18 is decided")) > 1.0, "its carry's place is fixed");
+        assert_eq!(way(&sins, 17), Some([0.0, 0.0]), "sins02 line 17's script computes its place");
+        assert!(far(way(&sins, 19).expect("sins02 line 19 is decided")) > 1.0, "line 19's place is fixed");
     }
 }

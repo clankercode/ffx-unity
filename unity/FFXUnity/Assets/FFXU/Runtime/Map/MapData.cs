@@ -194,8 +194,12 @@ namespace FFXU.Runtime.RoomMap
     /// </summary>
     public static class MapForcedLines
     {
-        /// <summary>Ints in one of the reader's rows: the worker, the direction, and a pad.</summary>
-        public const int RowInts = 3;
+        /// <summary>
+        /// Ints in one of the reader's rows: the worker, the direction, and the x and z of the place the script's first
+        /// carry takes the player to, from the line's middle (in thousandths of a field unit; 0, 0 when the script computes
+        /// them).
+        /// </summary>
+        public const int RowInts = FFXU.Interop.FfxGame.ForcedRowInts;
         /// <summary>The reader's verdict for a line the player is carried over to the higher floor only (a climb).</summary>
         public const int Up = 1;
         /// <summary>The reader's verdict for a line the player is carried over to the lower floor only (a drop).</summary>
@@ -213,12 +217,16 @@ namespace FFXU.Runtime.RoomMap
         public const float MinSlope = .2f;
         /// <summary>How many points along a line the floor is read at, evenly spread with the middle one of them.</summary>
         public const int Samples = 9;
+        /// <summary>The least way (field units) from a line's middle to its first carry's place that points an arrow.</summary>
+        public const float MinCarryWay = 8f;
 
         /// <summary>
-        /// The arrows for the reader's <paramref name="rows"/> (<see cref="RowInts"/> ints each: worker, direction, pad), the
+        /// The arrows for the reader's <paramref name="rows"/> (<see cref="RowInts"/> ints each: worker, direction, the place its first carry
+        /// lands), the
         /// first <paramref name="count"/> of them, among the room's <paramref name="lines"/> with <paramref name="walk"/> to say
         /// which side of each line lies higher. An arrow stands at its line's middle and points towards the higher floor
-        /// (<see cref="Up"/>) or the lower one (<see cref="Down"/>) along the line's normal. A row gives no arrow when its
+        /// (<see cref="Up"/>) or the lower one (<see cref="Down"/>) along the line's normal. When the floor lies level across the line, it points towards the place the script's first carry takes the player to,
+        /// which the row names when the script fixes it (at least <see cref="MinCarryWay"/> away). A row gives no arrow when its
         /// direction is neither, when its worker is no event line trigger of the room, when an earlier row named that line
         /// already, or when the floor within <see cref="Probe"/> of the line does not say which side lies higher: those last
         /// workers go into <paramref name="noClearSide"/> when it is given. With no lines, no walk mesh or no rows there are
@@ -238,7 +246,8 @@ namespace FFXU.Runtime.RoomMap
                 if (worker < 0 || direction != Up && direction != Down) continue;
                 int line = -1;
                 for (int i = 0; i < lines.Length && line < 0; i++) if (lines[i].Worker == worker) line = i;
-                if (line >= 0 && !AskedYet(asked, line)) asked.Add(new Asked(line, direction));
+                if (line >= 0 && !AskedYet(asked, line))
+                    asked.Add(new Asked(line, direction, rows[r * RowInts + 2], rows[r * RowInts + 3]));
             }
             if (asked.Count == 0) return Array.Empty<MapForcedLine>();
             // the ground the floor is read on: the lines' box, a probe's reach out on every side
@@ -255,17 +264,37 @@ namespace FFXU.Runtime.RoomMap
             for (int i = 0; i < asked.Count; i++)
             {
                 var line = lines[asked[i].Line];
-                if (!HigherSide(floor, line, out var higher)) { noClearSide?.Add(line.Worker); continue; }
-                arrows.Add(new MapForcedLine(line.Worker, asked[i].Direction, line.Middle, asked[i].Direction == Up ? higher : -higher));
+                if (HigherSide(floor, line, out var higher))
+                    arrows.Add(new MapForcedLine(line.Worker, asked[i].Direction, line.Middle, asked[i].Direction == Up ? higher : -higher));
+                else if (TowardsTheCarry(asked[i], out var way))
+                    arrows.Add(new MapForcedLine(line.Worker, asked[i].Direction, line.Middle, way));
+                else noClearSide?.Add(line.Worker);
             }
             return arrows.ToArray();
         }
 
-        /// <summary>A row that names one of the room's lines: which, and the way it forces.</summary>
+        /// <summary>A row that names one of the room's lines: which, the way it forces, and where its first carry lands.</summary>
         private readonly struct Asked
         {
-            public readonly int Line, Direction;
-            public Asked(int line, int direction) { Line = line; Direction = direction; }
+            public readonly int Line, Direction, ToX, ToZ;
+            public Asked(int line, int direction, int toX, int toZ) { Line = line; Direction = direction; ToX = toX; ToZ = toZ; }
+        }
+
+        /// <summary>
+        /// The way for a line whose floor lies level across it: towards the place the script's first carry takes the player
+        /// to (<see cref="Asked.ToX"/>, <see cref="Asked.ToZ"/>: thousandths of a field unit from the line's middle), when the
+        /// script fixes that place at least <see cref="MinCarryWay"/> away. <paramref name="way"/> is a unit vector on the
+        /// ground (Unity space). Allocates nothing.
+        /// </summary>
+        private static bool TowardsTheCarry(in Asked asked, out Vector3 way)
+        {
+            var field = new Vector3(asked.ToX, 0, asked.ToZ) * .001f;
+            way = GameStateView.FieldPoint(field) - GameStateView.FieldPoint(Vector3.zero);
+            way.y = 0;
+            float least = MinCarryWay * GameStateView.Scale;
+            if (way.sqrMagnitude >= least * least) { way.Normalize(); return true; }
+            way = Vector3.zero;
+            return false;
         }
 
         private static bool AskedYet(List<Asked> asked, int line)

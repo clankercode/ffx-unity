@@ -798,6 +798,7 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         internal int OwnMarkersForChecks(MapMarkerList into)
         {
+            _own.Data = _data; _own.ExitNames = _exitNames;
             _own.Placement = null; _own.Actors = null; _own.Forced = _forced;
             _own.Destinations = null; _own.DestinationCount = 0; _own.All = true;
             int before = into.Count;

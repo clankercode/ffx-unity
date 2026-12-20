@@ -2660,15 +2660,18 @@ either side leaves the player there. Anything else draws nothing: a story scene,
 scene that takes the player elsewhere, the same floor level, a room exit, or an unread request.
 
 - **Export (`native/include/ffx_unity_map.h`):** `ffxu_forced_lines(g, map, out, cap)` fills rows of
-  `worker, direction` (`1` towards the floor above the line, `2` towards the floor below; field y is down) with the
-  decided lines of a room and returns their count. It returns `-1` before the game runs or without the classic
+  `worker, direction, to_x, to_z` (`1` towards the floor above the line, `2` towards the floor below; field y is down;
+  `to_x, to_z` where the script's first carry lands, in field units from the line's middle, 0 when the script computes
+  them) with the decided lines of a room and returns their count. The map points an arrow towards `to_x, to_z` when
+  the floor lies level across the line itself. It returns `-1` before the game runs or without the classic
   archive, and `-2` while the room's script is still being read.
 - **Tests:** `tools/native.sh test linux -p ffx-unity-core forced_paths -- --nocapture`. `sins02` (map 203) lines
   17-20 give the drops seen live; a story trigger, a follower's walk and a far scene give no direction.
 - **Census** (`FFXU_FORCED_CENSUS=<file>` writes one row a line: map, event, the player's workers, worker, the line's
   ends, verdict, why, whether the gamedata reader has it, the carry's height, its distance from the line, and what
-  the crossings ask): 329 rooms, 140 lines in 57 events. 5 go up and 7 down, in 5 rooms: Sin `sins0200` 4 drops,
-  Omega Ruins `ikai0100` 3 up and `omeg0000` 2 up and 1 slide down, Bevelle `bsil0300` and `bsil0700` a drop each.
+  the crossings ask): 329 rooms, 140 lines in 57 events. 5 go up and 7 down, in 5 rooms: Sin `sins0200` 4 drops, the
+  Farplane `ikai0100` 3 up, Omega Ruins `omeg0000` 2 up and 1 slide down, Besaid Island `bsil0300` and `bsil0700` a
+  drop each.
   128 draw nothing: 33 ask for nothing, 28 are story scenes, 41 ask behind a condition, 19 carry to the same floor,
   4 are room exits, 3 are scenes that take the player elsewhere.
 - **Drawing:** `unity/FFXUnity/Assets/FFXU/Runtime/Map/README.md`: arrows on the minimap and the full map, revealed

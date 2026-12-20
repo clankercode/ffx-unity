@@ -94,7 +94,9 @@ int32_t ffxu_jecht_sphere_progress(ffxu_game *g, int32_t *taken, int32_t *total,
 typedef struct {
     uint32_t worker;    /* the worker's index in the room's event script */
     int32_t direction;  /* 1: to the higher floor only (a climb); 2: to the lower floor only (a drop) */
-    int32_t pad;
+    int32_t to_x, to_z; /* where the script's first carry takes the player: x and z in thousandths of a field unit,
+                         * from the line's middle (0, 0 when the script computes them): the way, when the floor lies
+                         * level across the line itself */
 } ffxu_forced_line;
 
 /* Lane B579 (sin-forced-paths): copies up to cap forced lines of room `map` into out, read from the room's
