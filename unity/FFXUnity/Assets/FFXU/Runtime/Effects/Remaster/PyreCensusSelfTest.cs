@@ -12,7 +12,7 @@ using UnityEngine;
 namespace FFXU.Runtime.Effects.Remaster
 {
     /// <summary>
-    /// Lane B581: <c>--selftest-pyre-census=OUT_TSV --pyre-census-battles=SAVE:F,G,N;SAVE:F,G,N;...</c>. For each entry it
+    /// Lane B581: <c>--selftest-pyre-census=OUT_TSV --pyre-census-battles=SAVE:F,G,N+SAVE:F,G,N+...</c>. For each entry it
     /// loads the developer save, starts the battle, lets every monster's model come in, then samples each monster's body
     /// as PyreSmoke does at its death (<see cref="BodySampler"/>: the bulk radius) and writes the body, the count
     /// <see cref="PyreSmoke.CountForRadius"/> gives it and the count before lane B581 (the 64 cap) to the TSV. No fiend is
@@ -86,49 +86,71 @@ namespace FFXU.Runtime.Effects.Remaster
             int measured = 0, failed = 0;
             foreach (var e in _entries)
             {
-                if (Late()) break;
                 string label = FormattableString.Invariant($"{e.Save}:{e.F},{e.G},{e.N}");
+                if (Late()) { tsv.AppendLine($"{label}\t-\t-\t0\t0\t0\t0\t0\tdeadline"); failed++; continue; }
                 string? err = null;
                 yield return LoadSave(host, e.Save, m => err = m);
                 if (err == null) yield return StartBattle(host, e.F, e.G, e.N, m => err = m);
                 if (err != null) { tsv.AppendLine($"{label}\t-\t-\t0\t0\t0\t0\t0\t{err}"); failed++; continue; }
-                // the monsters come in with the battle's opening: let their poses settle
-                double settle = Time.realtimeSinceStartupAsDouble + 4.0;
+                // the monsters come in with the battle's opening: let their poses settle, then sample until every monster's
+                // body gives points (a monster still hidden behind the opening gives none) or 12 s pass
+                double settle = Time.realtimeSinceStartupAsDouble + 4.0, give = settle + 12.0;
                 while (!Late() && Time.realtimeSinceStartupAsDouble < settle) yield return null;
-                var s = host.View.Current;
-                if (s == null) { failed++; continue; }
-                foreach (var a in s.Actors)
+                var rows = new List<string>();
+                int bodies = 0;
+                while (true)
                 {
-                    if (a.Kind != 1) continue;
-                    var rig = world.RigView((ushort)a.Slot);
-                    var model = world.ActorModel((ushort)a.Slot);
-                    uint seed = (uint)a.Slot * 2654435761u + 7u;
-                    int n = rig != null ? _sampler.Sample(rig, _points, seed, model) : model != null ? _sampler.Sample(model, _points, seed) : 0;
-                    float bulk = n > 0 ? Mathf.Max(_sampler.BulkRadius, 1f) : 0f;
-                    int before = n > 0 ? CountBefore(bulk) : PyreSmoke.CountForRadius(PyreSmoke.FallbackRadius);
-                    int after = n > 0 ? PyreSmoke.CountForRadius(bulk) : before;
-                    tsv.AppendLine(FormattableString.Invariant($"{label}\t{a.Slot}\t{a.Model}\t{n}\t{bulk:F1}\t{_sampler.Radius:F1}\t{before}\t{after}"));
-                    Debug.Log(FormattableString.Invariant($"ffx pyre-census: {label} slot {a.Slot} model {a.Model} points {n} bulk radius {bulk:F1} flies {before} -> {after}"));
+                    rows.Clear();
+                    bodies = 0;
+                    bool allDrawn = true;
+                    var s = host.View.Current;
+                    if (s != null)
+                        foreach (var a in s.Actors)
+                        {
+                            if (a.Kind != 1) continue;
+                            var rig = world.RigView((ushort)a.Slot);
+                            var model = world.ActorModel((ushort)a.Slot);
+                            uint seed = (uint)a.Slot * 2654435761u + 7u;
+                            int n = rig != null ? _sampler.Sample(rig, _points, seed, model) : model != null ? _sampler.Sample(model, _points, seed) : 0;
+                            float bulk = n > 0 ? Mathf.Max(_sampler.BulkRadius, 1f) : 0f;
+                            int before = n > 0 ? CountBefore(bulk) : PyreSmoke.CountForRadius(PyreSmoke.FallbackRadius);
+                            int after = n > 0 ? PyreSmoke.CountForRadius(bulk) : before;
+                            float aabb = n > 0 ? _sampler.Radius : 0f;
+                            if (n == 0) allDrawn = false;
+                            rows.Add(FormattableString.Invariant($"{label}\t{a.Slot}\t{a.Model}\t{n}\t{bulk:F1}\t{aabb:F1}\t{before}\t{after}"));
+                            bodies++;
+                        }
+                    if ((bodies > 0 && allDrawn) || Late() || Time.realtimeSinceStartupAsDouble >= give) break;
+                    double next = Time.realtimeSinceStartupAsDouble + 0.5;
+                    while (Time.realtimeSinceStartupAsDouble < next) yield return null;
+                }
+                if (bodies == 0) { tsv.AppendLine($"{label}\t-\t-\t0\t0\t0\t0\t0\tno_monsters"); failed++; continue; }
+                foreach (var row in rows)
+                {
+                    tsv.AppendLine(row);
+                    var c = row.Split('\t');
+                    Debug.Log($"ffx pyre-census: {c[0]} slot {c[1]} model {c[2]} points {c[3]} bulk radius {c[4]} flies {c[6]} -> {c[7]}");
                     measured++;
                 }
             }
             string path = Path.IsPathRooted(_out) ? _out : Path.Combine(Directory.GetCurrentDirectory(), _out);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, tsv.ToString());
-            Finish(measured > 0, $"{measured} bodies measured, {failed} battle(s) not reached, written to {path}");
+            Finish(measured > 0 && failed == 0, $"{measured} bodies measured, {failed} of {_entries.Count} battle(s) not measured, written to {path}");
         }
 
         private IEnumerator LoadSave(GameHost host, int save, Action<string?> done)
         {
             var game = host.Game!;
             string? before = host.View.Current?.World.Level;
+            uint asked = host.View.Current?.Update ?? 0;
             if (!game.RequestDevSave(save)) { done($"devsave_refused:{game.LastError}"); yield break; }
             double start = Time.realtimeSinceStartupAsDouble, end = start + 20;
             while (!Late() && Time.realtimeSinceStartupAsDouble < end)
             {
                 var s = host.View.Current;
                 var w = StateView3D.Instance;
-                if (s != null && !s.World.MapChange && !s.World.SceneLoading && w != null && !w.LoadHolding && w.MapLevel == s.World.Level
+                if (s != null && s.Update > asked + 30 && !s.World.MapChange && !s.World.SceneLoading && w != null && !w.LoadHolding && w.MapLevel == s.World.Level
                     && w.ModelsPending == 0 && Time.realtimeSinceStartupAsDouble - start > (s.World.Level != before ? 1.5 : 4.0))
                 { done(null); yield break; }
                 yield return null;
@@ -148,17 +170,18 @@ namespace FFXU.Runtime.Effects.Remaster
                 while (Time.realtimeSinceStartupAsDouble < wait) yield return null;
             }
             if (!ok) { done($"battle_refused:{game.LastError}"); yield break; }
+            uint asked = host.View.Current?.Update ?? 0;
             double end = Time.realtimeSinceStartupAsDouble + 25;
             while (!Late() && Time.realtimeSinceStartupAsDouble < end)
             {
                 var s = host.View.Current;
                 var w = StateView3D.Instance;
-                if (s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading && w != null && !w.LoadHolding
+                if (s != null && s.Update > asked + 30 && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading && w != null && !w.LoadHolding
                     && w.MapLevel == s.World.Level && w.ModelsPending == 0)
                 { done(null); yield break; }
                 yield return null;
             }
-            done("battle_timeout");
+            done($"battle_timeout_at_update_{host.View.Current?.Update ?? 0}");
         }
 
         private void Finish(bool pass, string why)
