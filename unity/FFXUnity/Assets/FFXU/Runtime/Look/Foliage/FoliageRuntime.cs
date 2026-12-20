@@ -1111,6 +1111,44 @@ namespace FFXU.Runtime.Looks.Foliage
             return n + "/" + all;
         }
 
+        /// <summary>
+        /// Lane B578: work started on another frame worker and joined later. Whichever thread claims it first runs it: the
+        /// joining thread runs it itself when no worker took it yet, so a full pool can never leave the join waiting.
+        /// </summary>
+        internal sealed class SideWork<T> where T : class
+        {
+            private readonly Func<T> _work;
+            private readonly ManualResetEventSlim _done = new ManualResetEventSlim(false);
+            private int _claimed;
+            private T? _result;
+            private Exception? _error;
+
+            internal SideWork(Func<T> work) { _work = work; }
+
+            /// <summary>Whether a frame worker (not the joining thread) ran the work.</summary>
+            internal bool RanBeside { get; private set; }
+
+            internal void Start() => FrameWorkers.Run(() => Claim(true));
+
+            private void Claim(bool beside)
+            {
+                if (Interlocked.Exchange(ref _claimed, 1) != 0) return;
+                RanBeside = beside;
+                try { _result = _work(); }
+                catch (Exception e) { _error = e; }
+                finally { _done.Set(); }
+            }
+
+            /// <summary>The work's result (its exception rethrown), running it here if no worker has started it.</summary>
+            internal T? Join()
+            {
+                Claim(false);
+                _done.Wait();
+                if (_error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(_error).Throw();
+                return _result;
+            }
+        }
+
         /// <summary>Lane B578: the Moonflow's copies: water from the room's level water triangles, banks from solid ground.</summary>
         private static FloraMoonflow.BuiltData ComputeMoonflow(RoomSetup setup, RoomMap.WalkGeometry floor, FloraGroundSupport? support,
             List<FloraMoonflow.Donor> donors)
@@ -1165,6 +1203,13 @@ namespace FFXU.Runtime.Looks.Foliage
             Func<Vector3, bool> accept, Color32[]?[] tiles, CancellationToken ct)
         {
             if (setup.RegionSet == FloraSet.Default || indoorRoom || floor == null || floor.FieldSize <= 0) return;
+            if (!FloraRegions.ClassifiesScene(setup.RegionSet) && setup.HeroPlacements.Count == 0)
+            {
+                // lane B578: a set with no crystal pieces, lake or vine restyle (the Moonflow) skips the classifier's
+                // pass over every triangle (94 ms of worker time in genk01, for nothing placed)
+                output.RegionLog = "ffx flora set: " + setup.Room + ": " + setup.RegionSet + " (no scene classes: this set places no crystal pieces)";
+                return;
+            }
             long began = Stopwatch.GetTimestamp();
             int matCount = setup.MatInfos.Count;
             const float m = .1f, m2 = .01f; // Unity units to metres, and square units to m²
@@ -3316,6 +3361,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
 
+            // Lane B578: the Moonflow's copies need only the donors, the floor and the ground support (all read-only from
+            // here), so they build on a second frame worker beside steps 7-8 and are joined at step 9
+            SideWork<FloraMoonflow.BuiltData>? moonflowWork = null;
+            if (moonflowDonors != null && moonflowDonors.Count > 0 && floor != null)
+            {
+                var mfFloor = floor;
+                var mfSupport = support;
+                moonflowWork = new SideWork<FloraMoonflow.BuiltData>(() => ComputeMoonflow(setup, mfFloor, mfSupport, moonflowDonors));
+                moonflowWork.Start();
+            }
+
             var wlOpt = setup.WaterLevel;
             var wArea = setup.WaterArea;
             Func<Vector3, bool>? groundFilter = floor != null ? (Func<Vector3, bool>)(at =>
@@ -3387,8 +3443,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
             // Lane B578: the Moonflow's copies of its own plants, on its still water and solid banks, off the walk
             ct.ThrowIfCancellationRequested();
-            if (moonflowDonors != null && moonflowDonors.Count > 0 && floor != null)
-                output.Moonflow = ComputeMoonflow(setup, floor, support, moonflowDonors);
+            if (moonflowWork != null) output.Moonflow = moonflowWork.Join();
 
             // Lane B404: the region's flora set (Macalania's crystal set) on the natural ground the scene classifier finds
             ct.ThrowIfCancellationRequested();

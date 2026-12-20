@@ -35,6 +35,12 @@ namespace FFXU.Runtime.Looks.Flora
             { "moonflow", FloraSet.Moonflow },
         };
 
+        /// <summary>
+        /// Lane B578: whether a set reads the room through the scene classifier (crystal pieces, the frozen lake, crystal
+        /// vines). The Moonflow does not: its copies come from its own plants, so its rooms skip that worker step.
+        /// </summary>
+        public static bool ClassifiesScene(FloraSet set) => set == FloraSet.Macalania;
+
         /// <summary>The flora set of a room (a level path like <c>/map/mcfr/mcfr00/</c>, a map key or an area code).</summary>
         public static FloraSet SetFor(string? room) => SetFor(room, null);
 
