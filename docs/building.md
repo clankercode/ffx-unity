@@ -203,6 +203,14 @@ downloaded file.
 - **zstd, not 7-Zip SFX.** 7-Zip's SFX modules are LGPL; the project ships no GPL/LGPL code. zstd level 19 with
   ruzstd (pure Rust, MIT) to unpack.
 
+### Publishing on GitHub (by hand)
+
+`package.sh` never publishes. Its last step writes `release-notes.md` beside the packages and prints the exact
+`gh release create v<ver> --repo clankercode/ffx-unity --prerelease ...` line with the two single files, the two zips
+and `SHA256SUMS`. The tag must point at the public repo's commit for the packaged source, so run `sync.sh` first and
+pass that commit as `FFXU_PUBLIC_SHA=<sha>` (or `--no-build` again with it set). Without it, `--target` prints as
+`PUBLIC_COMMIT_OF_<private HEAD>`: not a commit, a reminder to fill it in before running the line.
+
 ### Windows IL2CPP (follow-up, not done)
 
 Options, cheapest first:
