@@ -41,8 +41,15 @@ const KIND_AEON: u8 = 4;
 /// The index aeon place `index` should use in a kind-4 table of `count`
 /// spots, or `None` to leave it (it is in the table, or there is no table
 /// to move it into). An index past the end wraps (`index % count`): the
-/// three Sisters (7, 8, 9) get three spots of their own whenever the stage
-/// has three or more. Pure: tested below.
+/// three Sisters (7, 8, 9) get indices of their own whenever the stage has
+/// three or more.
+///
+/// Aeons now share indices: a wrapped Sister with the aeon whose spot it is,
+/// and Sisters 8 and 9 on a two-spot stage. A stage may also map several
+/// indices to one position (Keeper: 0, 1 and 2 are the same spot, where the
+/// three Sisters and Ifrit all stand). The game reads a place by actor, so
+/// nothing picks the wrong aeon; only `actor_at` (a debug lookup the other
+/// way round, first match wins) can. Pure: tested below.
 #[must_use]
 pub fn remap(index: i32, count: i32) -> Option<i32> {
     if count <= 0 || (0..count).contains(&index) {
