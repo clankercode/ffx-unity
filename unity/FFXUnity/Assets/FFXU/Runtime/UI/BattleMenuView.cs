@@ -1298,8 +1298,8 @@ namespace FFXU.Runtime.UI
             if (!ReserveOpen || _reserveIntent.Target < 0) return;
             var host = GameHost.Instance;
             if (host == null || !PanelOpen) { _reserveIntent.Clear(); return; }
-            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
-                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0)
+            if (FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
+                || FfxuKeys.ScreenPad() is { } pad && GameInput.PressedPad(pad) != 0)
             { _reserveIntent.Clear(); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _reserveLastRequest > 2.0 || _reserveAttempts > 16) { _reserveIntent.Clear(); return; }
@@ -1808,9 +1808,9 @@ namespace FFXU.Runtime.UI
             if (_aim.Want < 0 && !_aim.ConfirmLocked) return;
             var host = GameHost.Instance;
             if (host == null) return;
-            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
-                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0
-                || UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true)
+            if (FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
+                || FfxuKeys.ScreenPad() is { } pad && GameInput.PressedPad(pad) != 0
+                || FfxuKeys.ScreenInputFree() && UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true)
             { _aim.Cancel(); return; }
             var s = _shown;
             var t = s?.Menus.BattleTarget;
@@ -1937,10 +1937,10 @@ namespace FFXU.Runtime.UI
             }
             if (_gil.Open && GameHost.Instance is { } gilHost && gilHost.View.Current is { } gilState)
             {
-                var gilPad = UnityEngine.InputSystem.Gamepad.current;
-                bool pressed = UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
+                var gilPad = FfxuKeys.ScreenPad();
+                bool pressed = FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
                     || gilPad != null && (GameInput.PressedPad(gilPad) != 0 || GameInput.FreshPadDirMask(gilPad) != 0)
-                    || UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
+                    || FfxuKeys.ScreenInputFree() && UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
                 _gil.Walk(gilHost, gilState.Update, pressed);
             }
             if (ReserveOpen)

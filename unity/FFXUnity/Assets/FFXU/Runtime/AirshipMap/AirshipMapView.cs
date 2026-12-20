@@ -424,9 +424,9 @@ namespace FFXU.Runtime.AirshipMap
 
         private void ReadInput()
         {
-            var kb = Keyboard.current;
-            var pad = Gamepad.current;
-            var mouse = Mouse.current;
+            var kb = FfxuKeys.ScreenKeyboard();
+            var pad = FfxuKeys.ScreenPad();
+            var mouse = FfxuKeys.ScreenInputFree() ? Mouse.current : null; // lane B572 review: the mouse asks the gate too
 
             Vector2 dir = Vector2.zero;
             if (kb != null)

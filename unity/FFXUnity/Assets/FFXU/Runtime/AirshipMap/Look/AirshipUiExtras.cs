@@ -45,7 +45,14 @@ namespace FFXU.Runtime.AirshipMapLooks
         private LookTween _courseVis, _courseDraw;
         private Vector2 _cA, _cB, _retAt;
         private bool _retSeen;
-        private float _cDrawn, _cAlpha, _cChosen;
+        private float _cDrawn, _cAlpha, _cChosen, _cTotal;
+        // lane B572: an end out of sight (off screen or under a panel) draws the course clipped, with an arrow and a
+        // name at the edge it leaves by; with no part on screen, an arrow on the edge toward each end
+        private bool _cShipIn, _cPlaceIn, _cSpan, _cEdgeShip, _cEdgePlace;
+        private Vector2 _cEdgeShipAt, _cEdgeShipDir, _cEdgePlaceAt, _cEdgePlaceDir;
+        private Label? _edgeShip, _edgePlace;
+        private Vector3 _shipWorld;
+        private bool _shipFound;
         private Color _courseColour, _courseUnder;
         private readonly Vector2[] _cPts = new Vector2[CourseSamples + 1];
         private readonly float[] _cLen = new float[CourseSamples + 1];
@@ -86,6 +93,10 @@ namespace FFXU.Runtime.AirshipMapLooks
             _course = new UiPaint(PaintCourse);
             UiArt.Fill(_course);
             _mapLayer.Insert(0, _course);
+            _edgeShip = EdgeLabel(glass);
+            _edgePlace = EdgeLabel(glass);
+            _mapLayer.Insert(1, _edgeShip);
+            _mapLayer.Insert(2, _edgePlace);
             BuildShip(glass);
             if (glass) BuildRecentGlass(); else BuildRecentMinimal();
             BuildChip(glass);
@@ -537,8 +548,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             var actors = GameHost.Instance is { Started: true } h ? h.View.Current?.Actors : null;
             Vector3 world = default;
             Vector2 p = default;
-            bool found = cam != null && AirshipUiShip.Find(actors, out _, out world) && ToPanelWorld(cam, world, out p)
-                && OnScreen(p, PanelSize, ShipRing) && !UnderCover(p, ShipRing * 0.5f);
+            bool have = cam != null && AirshipUiShip.Find(actors, out _, out world);
+            // off screen too: the course points to it from the screen's edge
+            _shipFound = have;
+            if (have) _shipWorld = world;
+            bool found = have && ToPanelWorld(cam!, world, out p) && OnScreen(p, PanelSize, ShipRing)
+                && !UnderCover(p, ShipRing * 0.5f);
             if (found)
             {
                 bool fresh = m.Vis.Target < 0.5f && m.Vis.Value(now) < 0.02f;
@@ -744,28 +759,146 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
         }
 
-        /// <summary>The course's ends, how much is drawn and how bright, onto its painter (repainted only on a change).</summary>
+        /// <summary>The course's ends, how much is drawn and how bright, onto its painter (repainted only on a change).
+        /// An end out of sight still draws the course (lane B572), clipped to the screen with an arrow at its edge.</summary>
         private void PoseCourse(float now, float chosen)
         {
             if (_course == null) return;
             var s = _ship;
             float gap = 2f * ShipRing + 30f;
-            bool want = s != null && s.Clear && _retSeen && _retAlpha.Target > 0.5f && (_retAt - s.At).sqrMagnitude > gap * gap;
+            bool shipIn = s != null && s.Clear;
+            Vector2 shipAt = default;
+            bool shipKnown = s != null && (shipIn || (_shipFound && _cam != null && ToPanelWorld(_cam, _shipWorld, out shipAt)));
+            if (shipIn) shipAt = s!.At;
+            int row = Cursor.Index;
+            // in sight, the reticle (eased between rows); out of sight the reticle stays where it was seen last, so
+            // the row's own board point
+            bool placeIn = _retAlpha.Target > 0.5f && _retSeen;
+            Vector2 placeAt = _retAt;
+            bool placeKnown = placeIn || ((uint)row < (uint)Rows.Length && Rows[row].HasUv && _cam != null
+                && ToPanel(_cam, Rows[row].Uv, out placeAt));
+            bool want = AirshipUiCourse.Wanted(shipKnown, placeKnown, shipIn, placeIn, shipAt, placeAt, gap);
             if (want != _courseVis.Target > 0.5f)
                 To(ref _courseVis, want ? 1f : 0f, now, want ? HoverIn : HoverOut, LookCurve.OutCubic, snap: false);
             Vector2 a = _cA, b = _cB;
-            if (want) { a = s!.At; b = _retAt; }
-            float shipVis = s != null ? Mathf.Clamp01(s.Vis.Value(now)) : 0f;
-            float alpha = Mathf.Clamp01(_courseVis.Value(now)) * shipVis * Mathf.Clamp01(_retAlpha.Value(now)) * (0.6f + 0.4f * chosen);
+            bool aIn = _cShipIn, bIn = _cPlaceIn;
+            if (want) { a = shipAt; b = placeAt; aIn = shipIn; bIn = placeIn; }
+            float alpha = Mathf.Clamp01(_courseVis.Value(now)) * (0.6f + 0.4f * chosen);
             float drawn = Mathf.Clamp01(_courseDraw.Value(now));
-            if ((a - _cA).sqrMagnitude < 0.01f && (b - _cB).sqrMagnitude < 0.01f && Mathf.Abs(alpha - _cAlpha) < 0.002f
-                && Mathf.Abs(drawn - _cDrawn) < 0.002f && Mathf.Abs(chosen - _cChosen) < 0.002f) return;
+            bool geometry = (a - _cA).sqrMagnitude >= 0.01f || (b - _cB).sqrMagnitude >= 0.01f || aIn != _cShipIn
+                || bIn != _cPlaceIn;
+            if (want) SetEdgeNames(row);
+            if (!geometry && Mathf.Abs(alpha - _cAlpha) < 0.002f && Mathf.Abs(drawn - _cDrawn) < 0.002f
+                && Mathf.Abs(chosen - _cChosen) < 0.002f) return;
             _cA = a;
             _cB = b;
+            _cShipIn = aIn;
+            _cPlaceIn = bIn;
             _cAlpha = alpha;
             _cDrawn = drawn;
             _cChosen = chosen;
+            if (geometry) LayCourse();
+            PoseEdge(_edgeShip, _cEdgeShip, _cEdgeShipAt, _cEdgeShipDir);
+            PoseEdge(_edgePlace, _cEdgePlace, _cEdgePlaceAt, _cEdgePlaceDir);
             _course.MarkDirtyRepaint();
+        }
+
+        /// <summary>The course's samples between its ends, clipped to the screen where an end is out of sight, and the
+        /// edge arrows' points and directions.</summary>
+        private void LayCourse()
+        {
+            var panel = PanelSize;
+            var screen = new Rect(EdgeInset, EdgeInset, panel.x - 2f * EdgeInset, panel.y - 2f * EdgeInset);
+            Vector2 a = _cA, b = _cB, mid = screen.center;
+            // an end screens away is brought in along its line from the middle: the arc keeps its way across this screen
+            var far = new Rect(screen.x - 3f * screen.width, screen.y - 3f * screen.height, 7f * screen.width, 7f * screen.height);
+            if (!_cShipIn) a = AirshipUiCourse.Exit(far, mid, a);
+            if (!_cPlaceIn) b = AirshipUiCourse.Exit(far, mid, b);
+            Vector2 c = AirshipUiCourse.Control(a, b, AirshipUiCourse.Bow);
+            float t0 = 0f, t1 = 1f;
+            bool any = (_cShipIn && _cPlaceIn) || AirshipUiCourse.Clip(a, c, b, screen, out t0, out t1);
+            _cEdgeShip = !_cShipIn;
+            _cEdgePlace = !_cPlaceIn;
+            _cSpan = false;
+            _cTotal = 0f;
+            if (!any)
+            {
+                // nothing of it on screen: an arrow on the edge toward each end
+                _cEdgeShipAt = AirshipUiCourse.Exit(screen, mid, a);
+                _cEdgeShipDir = (a - mid).normalized;
+                _cEdgePlaceAt = AirshipUiCourse.Exit(screen, mid, b);
+                _cEdgePlaceDir = (b - mid).normalized;
+                return;
+            }
+            // an end under a panel: its arrow steps back along the course to where the map shows
+            if (!_cPlaceIn) t1 = OffCover(a, c, b, t1, t0);
+            if (!_cShipIn) t0 = OffCover(a, c, b, t0, t1);
+            _cPts[0] = AirshipUiCourse.At(a, c, b, t0);
+            _cLen[0] = 0f;
+            for (int i = 1; i <= CourseSamples; i++)
+            {
+                _cPts[i] = AirshipUiCourse.At(a, c, b, Mathf.Lerp(t0, t1, i / (float)CourseSamples));
+                _cTotal += Vector2.Distance(_cPts[i - 1], _cPts[i]);
+                _cLen[i] = _cTotal;
+            }
+            _cSpan = _cTotal > 1f;
+            Vector2 headA = AirshipUiCourse.At(a, c, b, Mathf.Max(0f, t0 - 0.01f)) - _cPts[0];
+            Vector2 headB = AirshipUiCourse.At(a, c, b, Mathf.Min(1f, t1 + 0.01f)) - _cPts[CourseSamples];
+            _cEdgeShipAt = _cPts[0];
+            _cEdgeShipDir = headA.sqrMagnitude > 1e-6f ? headA.normalized : (a - b).normalized;
+            _cEdgePlaceAt = _cPts[CourseSamples];
+            _cEdgePlaceDir = headB.sqrMagnitude > 1e-6f ? headB.normalized : (b - a).normalized;
+        }
+
+        /// <summary>From the course's end at <paramref name="tEnd"/> toward <paramref name="tOther"/>, the first t whose
+        /// point is clear of the take's panels (the end itself when none is).</summary>
+        private float OffCover(Vector2 a, Vector2 c, Vector2 b, float tEnd, float tOther)
+        {
+            for (int k = 0; k <= 64; k++)
+            {
+                float t = Mathf.Lerp(tEnd, tOther, k / 64f);
+                if (!UnderCover(AirshipUiCourse.At(a, c, b, t), 14f)) return t;
+            }
+            return tEnd;
+        }
+
+        /// <summary>A name at the course's edge arrow (the ship's or the place's), in the take's look.</summary>
+        private static Label EdgeLabel(bool glass)
+        {
+            var l = glass
+                ? UiArt.Text("", UiArt.BarlowBold, 13f, UiArt.BrassLight, 2.5f)
+                : UiArt.Text("", UiArt.BarlowBold, 13f, UiArt.Amber, 3f);
+            UiArt.Shadow(l, glass ? 5f : 6f, glass ? 0.8f : 0.95f);
+            l.style.position = Position.Absolute;
+            l.style.opacity = 0f;
+            l.style.display = DisplayStyle.None;
+            return l;
+        }
+
+        private void SetEdgeNames(int row)
+        {
+            if (_edgePlace != null && (uint)row < (uint)Rows.Length && !ReferenceEquals(_edgePlace.text, Rows[row].Name))
+                _edgePlace.text = Rows[row].Name;
+            if (_edgeShip != null && _ship != null && !ReferenceEquals(_edgeShip.text, _ship.Name.text))
+                _edgeShip.text = _ship.Name.text;
+        }
+
+        /// <summary>An edge name just inside its arrow, on the screen's side of it.</summary>
+        private void PoseEdge(Label? l, bool on, Vector2 at, Vector2 dir)
+        {
+            if (l == null) return;
+            float alpha = on ? _cAlpha : 0f;
+            l.style.display = alpha > 0.004f ? DisplayStyle.Flex : DisplayStyle.None;
+            l.style.opacity = alpha;
+            if (!on) return;
+            Vector2 p = at - dir * 20f;
+            l.style.left = p.x;
+            l.style.top = p.y;
+            // the name hangs on the screen's side of its arrow, and away from a near side edge
+            float wide = PanelSize.x;
+            float px = dir.x > 0.35f || p.x > wide - 160f ? -100f : dir.x < -0.35f || p.x < 160f ? 0f : -50f;
+            float py = dir.y > 0.35f ? -100f : dir.y < -0.35f ? 0f : -50f;
+            l.style.translate = new Translate(Length.Percent(px), Length.Percent(py));
         }
 
         // ================================================================== the course's painter
@@ -773,20 +906,15 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void PaintCourse(Painter2D p, Rect r)
         {
             if (!(_cAlpha > 0.004f) || !(_cDrawn > 0.001f)) return;
-            Vector2 a = _cA, b = _cB, c = AirshipUiCourse.Control(a, b, AirshipUiCourse.Bow);
-            float total = 0f;
-            _cPts[0] = a;
-            _cLen[0] = 0f;
-            for (int i = 1; i <= CourseSamples; i++)
-            {
-                _cPts[i] = AirshipUiCourse.At(a, c, b, i / (float)CourseSamples);
-                total += Vector2.Distance(_cPts[i - 1], _cPts[i]);
-                _cLen[i] = total;
-            }
-            float s0 = ShipRing + 6f, s1 = total - 22f;
-            if (s1 - s0 < 10f) return;
             p.lineCap = LineCap.Round;
             p.lineJoin = LineJoin.Round;
+            if (_cEdgeShip) EdgeArrow(p, _cEdgeShipAt, _cEdgeShipDir, _cAlpha);
+            if (_cEdgePlace) EdgeArrow(p, _cEdgePlaceAt, _cEdgePlaceDir, _cAlpha);
+            if (!_cSpan) return;
+            float total = _cTotal;
+            // an end in sight leaves room for the ship's ring or the reticle; one at the edge for its arrow
+            float s0 = _cShipIn ? ShipRing + 6f : 12f, s1 = _cPlaceIn ? total - 22f : total - 12f;
+            if (s1 - s0 < 10f) return;
             // browsing: a dotted line the whole way; chosen: dashes drawn out from the ship (the two cross-fade)
             float dots = _cAlpha * (1f - _cChosen), dashes = _cAlpha * _cChosen;
             if (dots > 0.004f) Course(p, s0, s1, 1.2f, 8f, 2.8f, dots);
@@ -795,7 +923,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 float end = s0 + (s1 - s0) * Mathf.Clamp01(_cDrawn);
                 Course(p, s0, end, 11f, 7f, 2.4f, dashes);
                 // a chevron at the place's end, pointing along the course, once the dashes reach it
-                float tipAlpha = dashes * Mathf.Clamp01((_cDrawn - 0.85f) / 0.15f);
+                float tipAlpha = _cPlaceIn ? dashes * Mathf.Clamp01((_cDrawn - 0.85f) / 0.15f) : 0f;
                 if (tipAlpha > 0.004f)
                 {
                     Vector2 tip = PointAt(s1 + 6f), back = PointAt(s1 - 4f);
@@ -812,6 +940,26 @@ namespace FFXU.Runtime.AirshipMapLooks
                     }
                 }
             }
+        }
+
+        /// <summary>The arrow at the screen's edge where the course leaves for an end out of sight: a filled head
+        /// pointing on along the course.</summary>
+        private void EdgeArrow(Painter2D p, Vector2 tip, Vector2 d, float alpha)
+        {
+            if (!(d.sqrMagnitude > 0.5f)) return;
+            Vector2 n = new Vector2(-d.y, d.x);
+            Vector2 l = tip - d * 13f + n * 8f, rr = tip - d * 13f - n * 8f, notch = tip - d * 8f;
+            p.fillColor = UiArt.A(_courseColour, alpha);
+            p.strokeColor = UiArt.A(_courseUnder, _courseUnder.a * alpha);
+            p.lineWidth = 2.5f;
+            p.BeginPath();
+            p.MoveTo(tip);
+            p.LineTo(l);
+            p.LineTo(notch);
+            p.LineTo(rr);
+            p.ClosePath();
+            p.Stroke();
+            p.Fill();
         }
 
         /// <summary>One stroke of the course from <paramref name="s0"/> to <paramref name="s1"/> along it, in
@@ -874,6 +1022,11 @@ namespace FFXU.Runtime.AirshipMapLooks
         internal Rect RecentRect(int i) => _recentItem[i]?.worldBound ?? default;
         /// <summary>The course is drawn (ship and place apart, faded in).</summary>
         internal bool CourseShown => _courseVis.Target > 0.5f && _cAlpha > 0.05f;
+        /// <summary>The course is drawn to an edge arrow for the ship / for the place (that end out of sight).</summary>
+        internal bool CourseShipAtEdge => CourseShown && _cEdgeShip;
+        internal bool CoursePlaceAtEdge => CourseShown && _cEdgePlace;
+        /// <summary>Some of the course's line is on screen (not only its edge arrows).</summary>
+        internal bool CourseSpans => CourseShown && _cSpan;
         /// <summary>Hidden and fully faded out: safe to destroy.</summary>
         internal bool Gone => !Shown && _shown.Settled(Now);
     }

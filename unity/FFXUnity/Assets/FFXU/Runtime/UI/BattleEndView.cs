@@ -2535,9 +2535,9 @@ namespace FFXU.Runtime.UI
         {
             if (PlayerActedOverride != null) return PlayerActedOverride();
             if (EquipmentPage.PlayerActedThisFrame()) return true;
-            var kb = Keyboard.current;
+            var kb = FfxuKeys.ScreenKeyboard();
             if (kb != null && kb.nKey.wasPressedThisFrame) return true;
-            var pad = Gamepad.current;
+            var pad = FfxuKeys.ScreenPad();
             if (pad != null && (pad.selectButton.wasPressedThisFrame || Math.Abs(pad.leftStick.x.ReadValue()) > 0.55f)) return true;
             return false;
         }

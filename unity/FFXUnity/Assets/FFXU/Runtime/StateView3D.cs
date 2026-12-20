@@ -2171,6 +2171,9 @@ namespace FFXU.Runtime
                 bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
                     || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
+                // Lane B572: a model one of our screens stands in for (the NavMap's route marks under our board) is held
+                // out of the frame; the game's actor itself is untouched
+                if (GameModelHolds.Any && GameModelHolds.Hidden(a.Model)) shown = false;
                 // Lane B482: B302's hide of Rikku's claw on her FFX-2 swaps is gone; the swap's forearm is collapsed instead
                 // (CollapseHiddenParts), as the game hides c007's forearm while the claw replaces it.
                 bool portraitOnly = !shown && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
