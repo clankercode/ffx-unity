@@ -188,9 +188,11 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             new Color32(0x3A, 0x3C, 0x48, 255),
         };
 
-        /// <summary>A diamond is r tall and 0.8 r wide to each side of its centre (DiamondPoints), so an offset of
-        /// half a device pixel moves its top and bottom points 1.601 half-pixels and its side points 1.281: the
-        /// full-alpha corner and its transparent partner sit twice that apart.</summary>
+        /// <summary>A diamond is r tall and 0.8 r wide to each side of its centre (DiamondPoints): its left and
+        /// right points are its blunt corners (103 degrees, miter 1.601) and its top and bottom points its sharp
+        /// ones (77 degrees, miter 1.281). An offset of half a device pixel moves a corner miter x half a pixel
+        /// along its bisector, so the full-alpha corner and its transparent partner sit twice that apart: the
+        /// widest pair through a blunt corner, the narrowest through a sharp one.</summary>
         private const float GemPairTop = 3.202f, GemPairSide = 2.561f;
 
         private sealed class GemRing
@@ -202,7 +204,9 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
 
         /// <summary>One gem fill and its ring from the mesh: the full-alpha vertices of <paramref name="hue"/>
         /// (the shrunk fill) and, paired to each of them corner for corner, its nearest transparent vertex of
-        /// the same colour (the grown polygon). The centre is the mean of the fill's corners.</summary>
+        /// the same colour (the grown polygon). The centre is the mean of the fill's corners. The mesh lists a
+        /// vertex once per index that uses it (a fill corner three times, a ring corner three times), and the
+        /// fill's corners are also the ring's inner corners, so each corner is taken once.</summary>
         private static GemRing GemRingOf(List<PV> mesh, Color32 hue)
         {
             var g = new GemRing();
@@ -210,8 +214,14 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             foreach (var pv in mesh)
             {
                 if (pv.C.r != hue.r || pv.C.g != hue.g || pv.C.b != hue.b) continue;
-                if (pv.C.a == 255) g.Fill.Add(pv.P);
-                else if (pv.C.a == 0) ring.Add(pv.P);
+                if (pv.C.a != 255 && pv.C.a != 0) continue;
+                var corners = pv.C.a == 255 ? g.Fill : ring;
+                bool seen = false;
+                foreach (var q in corners)
+                {
+                    if (Dist(q, pv.P) < 0.001f) { seen = true; break; }
+                }
+                if (!seen) corners.Add(pv.P);
             }
             Assert.That(g.Fill.Count, Is.GreaterThanOrEqualTo(4), $"no full-alpha fill of {hue}");
             Assert.That(ring.Count, Is.EqualTo(g.Fill.Count),
@@ -270,18 +280,18 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             var pairs = RingPairDistances(mesh);
             Assert.That(pairs.Count, Is.GreaterThanOrEqualTo(4),
                 "alpha-0 ring vertices have no full-alpha partner within 3 pt: no inner/outer coverage ring");
-            // A gem's ring, corner to corner: half a device pixel each side is 1.60 pt through the diamond's
-            // top and bottom miters and 1.28 pt through its side miters at 1x (GemPairTop / GemPairSide).
-            // (Review of B580: the bound was 2.05 pt for any shape. The offset moved every corner exactly
-            // 2 x half a pixel whatever its angle, so every ring measured the same 2.0 pt.)
+            // A gem's ring, corner to corner: half a device pixel each side is 1.60 pt through the diamond's left
+            // and right points (miter 1.6) and 1.28 pt through its top and bottom points at 1x (GemPairTop /
+            // GemPairSide). (Review of B580: the bound was 2.05 pt for any shape. The offset moved every corner
+            // exactly 2 x half a pixel whatever its angle, so every ring measured the same 2.0 pt.)
             foreach (var hue in GemHues)
             {
                 var gem = GemPairs(mesh, hue);
                 Assert.That(gem.Count, Is.EqualTo(4), $"the {hue} gem's ring does not pair corner for corner");
                 Assert.That(gem[3], Is.LessThanOrEqualTo(GemPairTop * 0.5f + 0.02f),
-                    $"widest ring pair at {gem[3]:F3} pt exceeds half a device pixel through the miter at 1x: not a one-device-pixel ring");
+                    $"widest ring pair at {gem[3]:F3} pt exceeds half a device pixel through the blunt corners at 1x: not a one-device-pixel ring");
                 Assert.That(gem[0], Is.GreaterThanOrEqualTo(GemPairSide * 0.5f - 0.02f),
-                    $"narrowest ring pair at {gem[0]:F3} pt is less than half a device pixel through the side miter at 1x");
+                    $"narrowest ring pair at {gem[0]:F3} pt is less than half a device pixel through the sharp corners at 1x");
             }
         }
 
@@ -295,9 +305,10 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
             var mesh = Mesh(view);
             float halfPt = 0.5f / ppp;
             // The widest pair is a fill ring's transparent corner and its full-alpha partner: half a device
-            // pixel (halfPt) each side through the diamond's sharpest corner miter (x1.6), so 3.2 half-pixels.
-            // It must shrink with the scale. (Review of B580: the bound had a constant 1.3 pt in it, which
-            // swallowed the ring at every scale, and it measured every shape, sharp bar tips included.)
+            // pixel (halfPt) each side through the diamond's blunt corners (x1.6, its left and right points),
+            // so 3.2 half-pixels. It must shrink with the scale. (Review of B580: the bound had a constant
+            // 1.3 pt in it, which swallowed the ring at every scale, and it measured every shape, sharp bar
+            // tips included.)
             var pairs = RingPairDistances(mesh);
             Assert.That(pairs.Count, Is.GreaterThanOrEqualTo(4), $"no coverage ring found at {ppp}x");
             foreach (var hue in GemHues)
@@ -305,9 +316,9 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
                 var gem = GemPairs(mesh, hue);
                 Assert.That(gem.Count, Is.EqualTo(4), $"the {hue} gem's ring does not pair corner for corner at {ppp}x");
                 Assert.That(gem[3], Is.LessThanOrEqualTo(GemPairTop * halfPt + 0.02f),
-                    $"widest ring pair at {gem[3]:F3} pt is wider than half a device px through the miter at {ppp}x");
+                    $"widest ring pair at {gem[3]:F3} pt is wider than half a device px through the blunt corners at {ppp}x");
                 Assert.That(gem[0], Is.GreaterThanOrEqualTo(GemPairSide * halfPt - 0.02f),
-                    $"narrowest ring pair at {gem[0]:F3} pt is narrower than half a device px through the side miter at {ppp}x");
+                    $"narrowest ring pair at {gem[0]:F3} pt is narrower than half a device px through the sharp corners at {ppp}x");
             }
         }
 
@@ -400,8 +411,9 @@ ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 40, height = 22, hp =
 
         // Review of lane B580: a ring is half a device pixel wide when each edge of the fill sits half a pixel
         // inside the ring, whatever its corners' angles. OffsetConvexPoly moved every corner exactly twice the
-        // distance along its bisector instead of distance / cos(half-angle): at 1x the gem's edges sat 0.62 px
-        // (top and bottom) and 0.78 px (sides) from the nominal edge, so the ring was 1.25-1.56 px wide.
+        // distance along its bisector instead of distance / cos(half-angle): each edge of the gem tilted, 0.62
+        // device px out of the nominal edge at its sharp end (top or bottom) and 0.78 px at its blunt end (left
+        // or right), so the ring was 1.25-1.56 px wide.
         [TestCase(1920f, 1080f, 1f)]
         [TestCase(1280f, 720f, 1f)]
         [TestCase(3840f, 2160f, 2f)]
