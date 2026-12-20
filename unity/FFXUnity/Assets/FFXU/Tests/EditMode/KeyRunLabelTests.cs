@@ -678,6 +678,27 @@ namespace FFXU.Tests
             }), Is.EqualTo(0), "a layout that moved nothing places nothing again");
         }
 
+        /// <summary>
+        /// Review of B575: the rule breaks the lines of a label that breaks its lines (its sheets say so) and only of
+        /// that one. A label set never to break them (white-space nowrap or pre, as the Abilities and Items pages'
+        /// hints are) keeps them, as before the lane: the lane set its breaking flag for every laid-out label, so a
+        /// key line wider than such a label's box came out broken.
+        /// </summary>
+        [TestCase(WhiteSpace.NoWrap), TestCase(WhiteSpace.Pre)]
+        public void ALabelSetNeverToBreakItsLinesKeepsThem(WhiteSpace whiteSpace)
+        {
+            using var panel = Panel();
+            var label = Help(panel, 300f);
+            label.style.whiteSpace = whiteSpace;
+            string plain = MessageView.Clean(Long);
+            Show(panel, label, plain);
+            Settle(panel, label);
+            Assert.That(label.resolvedStyle.whiteSpace, Is.EqualTo(whiteSpace));
+            Assert.That(Natural(label, plain), Is.GreaterThan(310f), "the line is wider than its box");
+            Assert.That(label.text, Does.Not.Contain("\n"), "never broken: one line, past its box");
+            Assert.That(KeyRunLabel.BadgesForTest(label, out _, out var lines, out _), Is.True);
+            Assert.That(lines, Is.All.EqualTo(0), "every badge on the one line");
+        }
 
         /// <summary>
         /// Review of B465: the game's messages are cleaned again at every update while they are shown (MessageView's
