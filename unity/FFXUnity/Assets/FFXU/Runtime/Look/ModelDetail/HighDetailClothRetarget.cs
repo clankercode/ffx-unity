@@ -988,7 +988,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         // ---- Lightweight GLB binary reader (no glTFast instantiation) ----
 
-        private static void ReadGlb(string path, out JObject root, out byte[] bin)
+        internal static void ReadGlb(string path, out JObject root, out byte[] bin)
         {
             using var reader = new BinaryReader(File.OpenRead(path));
             if (reader.ReadUInt32() != 0x46546C67)
@@ -1452,7 +1452,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return arr;
         }
 
-        private static Vector4[] ReadVec4(JObject root, byte[] bin, int accIdx)
+        internal static Vector4[] ReadVec4(JObject root, byte[] bin, int accIdx)
         {
             if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || ct != 5126)
                 return Array.Empty<Vector4>();
@@ -1470,7 +1470,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return arr;
         }
 
-        private static int[] ReadJoints4(JObject root, byte[] bin, int accIdx)
+        internal static int[] ReadJoints4(JObject root, byte[] bin, int accIdx)
         {
             if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct))
                 return Array.Empty<int>();

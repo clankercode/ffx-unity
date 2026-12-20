@@ -18,6 +18,8 @@ namespace FFXU.Runtime
             public Animation.RetargetClipPose? Pose;
             /// <summary>The (clip model, instance) pair a pose could not be built for: not retried every frame.</summary>
             public string FailedModel = "";
+            /// <summary>Lane B570: the one pose set the shown model's mesh carries (a field-only HD Auron), or null.</summary>
+            public WalkModel.PoseSet? FixedSet;
             /// <summary>What was shown last frame: 0 the leader's retargeted motion, else the own motion number.</summary>
             public int Source = -1;
             public string SourceModel = "";
@@ -159,18 +161,18 @@ namespace FFXU.Runtime
                 {
                     st.Pose = Animation.RetargetClipPose.TryCreate(ownModel, n.Model, bones, _library, out _);
                     if (st.Pose != null) SetWalkerOwnTracks(st.Pose, ownModel, n.Model, bones);
+                    // lane B570: the pose set the shown model's mesh carries, from the same (cached) match
+                    st.FixedSet = st.Pose != null && !string.Equals(ownModel, n.Model, System.StringComparison.OrdinalIgnoreCase)
+                        ? BuildModelRetarget(ownModel, n.Model)?.FixedPoseSet : null;
                     // the clip model's import may still be on its way: only a model the library gave up on is not retried
                     if (st.Pose == null && _library != null && _library.Failed("chr", ownModel)) st.FailedModel = ownModel;
                 }
                 if (st.Pose != null)
                 {
-                    if (!_walkLeaderMotion && WalkModel.TryOwnMotion(n.Model, a.Motion, out string clipModel, out int motion)
-                        && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
-                    {
-                        source = motion;
-                        sourceModel = clipModel;
-                    }
-                    else if (!ReserveIdle.TryClip(ownModel, restMotion, out rest)) rest = null;
+                    // lane B570: under the leader's motion the own bones rest in the set the shown mesh carries
+                    source = WalkModel.WalkerClips(n.Model, a.Motion, !_walkLeaderMotion, st.FixedSet,
+                        out string clipModel, out clip, out rest, out _);
+                    if (source > 0) sourceModel = clipModel;
                 }
             }
 
