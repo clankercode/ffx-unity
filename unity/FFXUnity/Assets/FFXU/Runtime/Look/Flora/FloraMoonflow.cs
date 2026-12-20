@@ -225,7 +225,7 @@ namespace FFXU.Runtime.Looks.Flora
         internal sealed class BuiltData
         {
             public readonly List<Group> Groups = new List<Group>();
-            public int WaterDonors, BankDonors, WaterCopies, BankCopies, Triangles;
+            public int WaterDonors, BankDonors, WaterCopies, BankCopies, Triangles, OneOffs;
             public string Log = "";
         }
 
@@ -244,8 +244,13 @@ namespace FFXU.Runtime.Looks.Flora
                 if (d.Role == Role.Water) water.Add(d);
                 else if (d.Role == Role.Bank) bank.Add(d);
             }
+            // only what the room itself repeats, near where it is seen: a one-off piece (a bush clump, a broken tree card,
+            // a leaning reed bank) is scenery, and a copy of it on open water reads as debris (round 1, genk01)
+            water = Families(water, site.FromWalk, MaxWaterFromWalk + MaxOffset, out int waterOneOffs);
+            bank = Families(bank, site.FromWalk, MaxBankFromWalk + MaxOffset, out int bankOneOffs);
             result.WaterDonors = water.Count;
             result.BankDonors = bank.Count;
+            result.OneOffs = waterOneOffs + bankOneOffs;
             var rates = Rates(look);
             float quality = high ? 1f : .5f;
             int cap = high ? HighMaxCopies : LowMaxCopies;
@@ -305,11 +310,50 @@ namespace FFXU.Runtime.Looks.Flora
             }
             result.Groups.Sort((a, b) => a.MaterialIndex.CompareTo(b.MaterialIndex));
             result.Log = string.Format(CultureInfo.InvariantCulture,
-                "moonflow {0}: {1} water + {2} bank donor(s) -> {3} water + {4} bank cop(ies), {5} draw(s), {6} triangle(s)",
+                "moonflow {0}: {1} water + {2} bank donor(s) ({7} one-off or far piece(s) left out) -> {3} water + {4} bank cop(ies), {5} draw(s), {6} triangle(s)",
                 look.ToString().ToLowerInvariant(), result.WaterDonors, result.BankDonors, result.WaterCopies, result.BankCopies,
-                result.Groups.Count, result.Triangles);
+                result.Groups.Count, result.Triangles, result.OneOffs);
             return result;
         }
+
+        /// <summary>A plant is copied only when the room has at least this many of its kind (same material, shape and size).</summary>
+        internal const int MinFamily = 4;
+
+        /// <summary>
+        /// The donors worth copying: those within <paramref name="maxFromWalk"/> of the walk, and only families the room
+        /// repeats (<see cref="MinFamily"/>+ islands of one material with the same triangle count and about the same height
+        /// and spread). The game's lilies, blossoms and tufts come in dozens; a bush clump or a piece of a tree card once.
+        /// </summary>
+        internal static List<Donor> Families(List<Donor> donors, Func<Vector3, float>? fromWalk, float maxFromWalk, out int left)
+        {
+            var near = new List<Donor>(donors.Count);
+            foreach (var d in donors)
+                if (fromWalk == null || fromWalk(d.Foot) <= maxFromWalk) near.Add(d);
+            var counts = new Dictionary<(int, int, int, int), int>();
+            foreach (var d in near)
+            {
+                var key = FamilyKey(d);
+                counts.TryGetValue(key, out int c);
+                counts[key] = c + 1;
+            }
+            var kept = new List<Donor>(near.Count);
+            foreach (var d in near)
+                if (counts[FamilyKey(d)] >= MinFamily) kept.Add(d);
+            left = donors.Count - kept.Count;
+            return kept;
+        }
+
+        private static (int, int, int, int) FamilyKey(Donor d)
+        {
+            var min = d.Vertices[0];
+            var max = min;
+            foreach (var v in d.Vertices) { min = Vector3.Min(min, v); max = Vector3.Max(max, v); }
+            float height = max.y - min.y, spread = Mathf.Max(max.x - min.x, max.z - min.z);
+            // log-sized bins: a copy of the same card turned or sized a little by the room's author still matches
+            return (d.MaterialIndex, d.Triangles.Length / 3, Bin(height), Bin(spread));
+        }
+
+        private static int Bin(float size) => Mathf.RoundToInt(Mathf.Log(Mathf.Max(size, .5f), 1.5f));
 
         private static Vector3 Offset(Vector3 at, ref uint rng)
         {
