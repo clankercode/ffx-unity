@@ -2111,15 +2111,18 @@ The rules:
   sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
   Only a story scene — the script directs the shot, with a camera cut or a screen fade that lasts while the player
   has no control — puts the story's Tidus back, half a second after it (a fade that merely ends is no scene), and
-  control back brings the walker back. A room change keeps it, a walk-in without control too (lane B573: the
-  leader is found by the character the player led in the room before); a walked exit's fade is no scene, nor is a
-  new room's entry (its fade-in and camera cut); a cut or a lasting fade after the entry still is.
-  Battles and blitzball always draw the game's own party. Mini-games are judged by the leader, not by the game's
-  state (lane B573): a game that takes the leader over swaps its model (the chocobo in the Calm Lands and the Remiem
-  race: status `"minigame"`), so the game's own is drawn; the loops the player walks Tidus through with control (Sin's
-  icicles, Gagazet's ring throw, the Macalania Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor,
-  the Thunder Plains lightning dodge) keep the walker. When the walker goes, it stays drawn until the story's
-  Tidus is ready (a few frames at most), so the leader never vanishes.
+  control back brings the walker back. A room change keeps it, a walk-in without control too (lane B573: right
+  after a walked exit, the leader is found by the character the player led in the room before, while it walks or
+  runs; a scene that fades into another room, or the room after a battle, gets the story's Tidus); a walked exit's
+  fade is no scene, nor is a new room's entry (its fade-in and camera cut); a cut or a lasting fade after the entry
+  still is. Battles and blitzball always draw the game's own party. Mini-games are judged by the leader, not by the
+  game's state (lane B573): a game that takes the leader over swaps its model (the chocobo in the Calm Lands and
+  the Remiem race), so the game's own is drawn (status `"minigame"` while the game's clock runs a race, `"story"`
+  while just riding); the Jecht Shot's raw-pad loop plays Tidus without control (status `"minigame"`); the loops
+  the player walks Tidus through with control (Sin's icicles, Gagazet's ring throw, the Macalania Temple patrol,
+  the butterfly and cactuar hunts, the Bevelle conveyor, the Thunder Plains lightning dodge) keep the walker. When
+  the walker goes, it stays drawn until the story's Tidus is ready (a few frames at most), so the leader never
+  vanishes.
 - **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
   field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
 - **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume

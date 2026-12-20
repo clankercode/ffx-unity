@@ -513,28 +513,45 @@ namespace FFXU.Runtime
         /// Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor, the lightning dodge) keep the walker,
         /// and a state that toggles cannot make it flicker (owner, 2026-12-20, sins05). Battles and blitzball
         /// (<paramref name="battle"/>) draw the game's own party; story scenes are the gate's (<paramref name="gateOn"/>).
-        /// <paramref name="minigameState"/> only names the reason a swapped leader is shown as the game's.
+        /// <paramref name="minigameState"/> names the reason a swapped leader is shown as the game's, and the Jecht
+        /// Shot's raw-pad loop (<see cref="RawPadReason"/>) without control drops the walker.
         /// </summary>
-        public static string Decide(bool chosen, bool gateOn, bool battle, uint minigameState, string leaderModel)
+        public static string Decide(bool chosen, bool gateOn, bool battle, uint minigameState, string leaderModel,
+            bool playerControl = true)
         {
             if (!chosen) return StatusOff;
             if (battle) return StatusBattle;
             bool tidus = IsSwappableLeader(leaderModel);
-            if (gateOn && tidus) return StatusShown;
-            return !tidus && IsMinigame(minigameState) ? StatusMinigame : StatusStory;
+            // review (B573): the Jecht Shot's raw-pad loop plays Tidus without control and may never cut or fade
+            bool played = !playerControl && (minigameState & 0xff) == RawPadReason;
+            if (gateOn && tidus && !played) return StatusShown;
+            return (!tidus || played) && IsMinigame(minigameState) ? StatusMinigame : StatusStory;
         }
+
+        /// <summary>
+        /// The native mini-game reason of a raw-pad loop (1: the Jecht Shot in swin00/swin02, whose kicks play the
+        /// story's Tidus without control). Review (B573): while control is off it drops the walker as a scene would,
+        /// as nothing promises the loop a camera cut or a lasting fade.
+        /// </summary>
+        public const uint RawPadReason = 1;
 
         /// <summary>
         /// Which actor is the field leader. The player flag says so while the player has control; every event that
         /// takes control clears it while the actor stays on its slot (lane B541), so the leader is also the actor on
         /// the slot the player was last flagged on in this room. Lane B573: a room is often entered without control
         /// (a walk-in, Sin's sins09 into sins04; owner, 2026-12-20): no actor is flagged there yet and no slot is
-        /// known, so the leader is the actor with the character id (<see cref="Actor.Id"/>) the player led in the
-        /// room before. Allocation-free: <see cref="Begin"/>, <see cref="Offer"/> for each actor, then <see cref="End"/>.
+        /// known, so during the room's walk-in (<see cref="Gate.WalkIn"/>) the leader is the visible actor with the
+        /// character id (<see cref="Actor.Id"/>) the player led before while it plays one of its field moves (stand,
+        /// walk, run, a turn: <see cref="MoveOf(uint)"/>), and its slot only for as long as the walk-in lasts and it
+        /// plays them. Review (B573): outside a walk-in (the scene after a battle, a story scene entered long after
+        /// control) no flag means no leader, so the story's Tidus is drawn as before; a story scene that fades into
+        /// another room like a walked exit plays the scene's own motions there, which no field move matches. Allocation-free:
+        /// <see cref="Begin"/>, <see cref="Offer"/> for each actor, then <see cref="End"/>.
         /// </summary>
         public sealed class LeaderTrack
         {
             private int _slot = -1, _id = -1;
+            private bool _slotFlagged;
             private string _room = "";
             private Actor? _flagged, _onSlot, _byId;
 
@@ -543,7 +560,7 @@ namespace FFXU.Runtime
 
             public void Begin(string room)
             {
-                if (!string.Equals(room, _room, StringComparison.Ordinal)) { _room = room; _slot = -1; }
+                if (!string.Equals(room, _room, StringComparison.Ordinal)) { _room = room; _slot = -1; _slotFlagged = false; }
                 _flagged = _onSlot = _byId = null;
             }
 
@@ -552,17 +569,31 @@ namespace FFXU.Runtime
                 if (a.Model.Length == 0) return;
                 if (a.Player) { _flagged ??= a; return; }
                 if (_slot >= 0 && a.Slot == _slot) _onSlot ??= a;
-                if (_id >= 0 && a.Id == _id) _byId ??= a;
+                if (_id >= 0 && a.Id == _id && a.Hidden == 0 && MoveOf(a.Motion) != Move.None) _byId ??= a;
             }
 
-            public Actor? End()
+            /// <summary>
+            /// This frame's leader. <paramref name="walkIn"/>: the room's walk-in (<see cref="Gate.WalkIn"/>), the
+            /// only time the leader is found without a flag in this room.
+            /// </summary>
+            public Actor? End(bool walkIn)
             {
                 Actor? leader;
-                if (_flagged != null) { leader = _flagged; _id = leader.Id; }
-                else if (_onSlot != null) leader = _onSlot;
-                else if (_slot < 0 && _byId != null) leader = _byId;
+                if (_flagged != null)
+                {
+                    leader = _flagged;
+                    _id = leader.Id;
+                    _slot = leader.Slot;
+                    _slotFlagged = true;
+                }
+                else if (_onSlot != null && (_slotFlagged || walkIn && MoveOf(_onSlot.Motion) != Move.None)) leader = _onSlot;
+                else if (_slot < 0 && walkIn && _byId != null)
+                {
+                    leader = _byId;
+                    _slot = leader.Slot;
+                    _slotFlagged = false;
+                }
                 else leader = null;
-                if (leader != null) _slot = leader.Slot;
                 _flagged = _onSlot = _byId = null;
                 return leader;
             }
@@ -570,6 +601,7 @@ namespace FFXU.Runtime
             public void Reset()
             {
                 _slot = _id = -1;
+                _slotFlagged = false;
                 _room = "";
                 _flagged = _onSlot = _byId = null;
             }
@@ -666,7 +698,10 @@ namespace FFXU.Runtime
             private bool _on, _armed, _cut, _carry;
             private string _level = "";
             private uint _update;
-            private int _pending, _exit, _entry;
+            private int _pending, _exit, _entry, _walkIn, _sinceControl = NoControlLong;
+
+            /// <summary>Ticks without control that count as "long ago" (and after a battle).</summary>
+            private const int NoControlLong = 1 << 20;
 
             /// <summary>
             /// Lane B541: game updates without control that a cut or a fade must be followed by before it counts as a
@@ -693,7 +728,27 @@ namespace FFXU.Runtime
             /// </summary>
             public const int EntryTicks = 10;
 
+            /// <summary>
+            /// Review (B573): game updates since the player last had control within which a change of room is a walked
+            /// exit (the exit's own fade and load), so the new room's walk-in may carry the leader by character id
+            /// (<see cref="LeaderTrack"/>). A story scene that fades into another room has held control longer; a
+            /// battle never counts.
+            /// </summary>
+            public const int WalkInReach = 120;
+
+            /// <summary>
+            /// Review (B573): game updates without control and without a fade that a room's walk-in lasts at most:
+            /// three seconds of the leader walking in by script (sins04's is about two). Control ends it at once.
+            /// </summary>
+            public const int WalkInTicks = 90;
+
             public bool On => _on;
+
+            /// <summary>
+            /// Review (B573): the room was entered by a walked exit and the player has not had control here yet: the
+            /// leader may be found by its character id (<see cref="LeaderTrack.End"/>).
+            /// </summary>
+            public bool WalkIn => _on && _walkIn > 0;
 
             /// <summary>
             /// One game update (<paramref name="update"/>, the snapshot's update number): the same update drawn
@@ -727,8 +782,20 @@ namespace FFXU.Runtime
                 // (settled one update on, when a battle's level is known to be one)
                 if (!sameRoom && _exit > 0) _carry = true;
                 _level = level;
-                if (!sameRoom) { _armed = false; _entry = EntryTicks; }
-                if (battle) { _pending = 0; _exit = 0; _carry = false; return false; }
+                if (!sameRoom)
+                {
+                    _armed = false;
+                    _entry = EntryTicks;
+                    _walkIn = !battle && _sinceControl <= WalkInReach ? WalkInTicks : 0;
+                }
+                if (battle)
+                {
+                    _pending = 0; _exit = 0; _carry = false; _walkIn = 0; _sinceControl = NoControlLong;
+                    return false;
+                }
+                if (playerControl && !mapChange) { _sinceControl = 0; _walkIn = 0; }
+                else if (_sinceControl < NoControlLong) _sinceControl += ticks;
+                if (sameRoom && !fading && _walkIn > 0) _walkIn = Math.Max(0, _walkIn - ticks);
                 if (_carry) { _carry = false; _exit = 0; _on = true; }
                 if (playerControl && !mapChange) { _on = true; _armed = true; _pending = 0; _exit = 0; _cut = false; }
                 else if (_on && !_armed && !mapChange && sameRoom)
@@ -762,7 +829,7 @@ namespace FFXU.Runtime
             public void Reset()
             {
                 _on = false; _armed = false; _cut = false; _carry = false;
-                _pending = 0; _exit = 0; _entry = 0; _level = "";
+                _pending = 0; _exit = 0; _entry = 0; _walkIn = 0; _sinceControl = NoControlLong; _level = "";
             }
         }
     }

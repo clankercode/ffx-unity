@@ -22,7 +22,7 @@ local WHY = {
   loading = "loading",
   story = "the story's leader for now (a cutscene, or a leader who is not Tidus)",
   battle = "battle shows the game's own party",
-  minigame = "riding a chocobo shows the game's own rider",
+  minigame = "a mini-game shows the game's own leader (a chocobo race, the Jecht Shot)",
   ["no-rig"] = "this model has no rig map: rebuild the rig maps",
 }
 
