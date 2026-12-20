@@ -69,3 +69,14 @@ log. Put the package outputs under the main tree's `.scratch/release-package/` (
 Code signing (Windows SmartScreen will warn on an unsigned exe: write up the options and costs only), IL2CPP for
 Windows (needs a Windows build host), an installer/Start-menu shortcut, auto-update, publishing anywhere public.
 The x-alpha-win VMs belong to another project: do not use them unless the lead says the owner allowed it.
+
+## After landing: first public release (owner, 2026-12-20)
+
+"when you're done with getting a single file release working fully, you can upload it github as an initial
+release". The lead does this, not the lane: once B574 has landed and its packages pass the checks (Linux single file
+boots and plays a developer save from the packaged file; the Windows exe passes what wine can prove; the content
+census is clean), the lead publishes `v0.1.0` (pre-release) on `clankercode/ffx-unity` with `gh release create`:
+the two single files, the two zips, `SHA256SUMS`, and notes saying what it is, that it needs your own Steam copy of
+FINAL FANTASY X/X-2 HD Remaster, that the Windows exe is unsigned (SmartScreen warns) and less tested than Linux,
+and where saves live. The tag points at the public repo's commit for the packaged source (after `sync.sh`). The lane
+makes `tools/package.sh` print the exact `gh release create` line, without running it.
