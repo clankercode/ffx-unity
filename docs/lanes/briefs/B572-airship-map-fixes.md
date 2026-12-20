@@ -9,6 +9,8 @@ Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or c
    things."
 2. `.scratch/owner-2026-12-20z/reports/2026-12-20_1634_hiku21/`: "if the destination or origin of the arrow
    indicating travel is off the screen, the arrow and path isn't drawn, but should be."
+3. `.scratch/owner-2026-12-20z/reports/2026-12-20_1635_hiku21/`: "pressing 'up' when at top of list of airship
+   destinations should go to bottom of list (so the list loops around in both directions)"
 
 Both screenshots show the game's yellow ball trail and red cone (`f176`, see `AirshipMapArrowProbe`) beside our
 Glass overlay's dotted route and Fahrenheit tag.
@@ -37,7 +39,9 @@ Glass overlay's dotted route and Fahrenheit tag.
 3. Off-screen route: when the origin, the destination or both are off screen, still draw the route clipped at the
    screen edge, with an edge arrow (and the place's name) pointing to the off-screen end; or keep both in view if
    the hop allows. Pick one, say why in the report.
-4. Tests that fail first: the game marks hidden for Glass/Minimal and kept for The game's; a key read refused while
+4. The destination list wraps both ways (up at the top goes to the bottom, down at the bottom to the top), with
+   held-key repeat stopping at the wrap for one beat so a held key doesn't spin past it.
+5. Tests that fail first: the list wraps both ways; the game marks hidden for Glass/Minimal and kept for The game's; a key read refused while
    a text field is focused (the shared gate, plus the airship screen); the route drawn with one/both ends off
    screen.
 
