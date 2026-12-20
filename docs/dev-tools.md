@@ -2458,6 +2458,11 @@ Lane B514 also changed what the walker does, with switches for before pictures:
   (`RebuiltRoom.FloorCut`); the fading outer ring hides nothing (maca01's train flickered as it swung over it). Every
   other room gives cloth its walk mesh as a base floor (`Rooms3D.WalkMeshFloor`, read on a worker once per room; a
   rebuilt room's own floor wins), so ledges, stairs and 3D rooms hold the train up too.
+  Each link rests on the floor under that link, not on the plane under the feet: the walk triangles within the
+  cloth's reach of the root are gathered when the root has moved (`WalkFloor.GatherNear`) and the one under a link's tip,
+  below the joint it hangs from, is its floor (`WalkFloor.TryPlaneUnderIn`, the link's last triangle first); over a gap
+  the link keeps the plane under the root. maca01's train edge, several units behind
+  Yuna, sank under a higher stretch of walk mesh and the under-floor pass cut it away one frame and not the next.
 - **Cloth on a ragdoll.** A ragdolled character's chains drape along the body's own down axis, rest on a floor plane at
   the actor's root, damp harder, cap link speed and sleep once body and links are still (lane B577, Rikku's scarf
   spun on a fallen body). `--no-ragdoll-cloth` turns it off.

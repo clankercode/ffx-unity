@@ -162,6 +162,10 @@ namespace FFXU.Runtime.Animation
             public bool WrittenValid;
             // Lane B577: how long (seconds) this chain has been slow on a still ragdoll; past RagdollSleepSeconds it holds.
             public float Still;
+            // Lane B577 (per-link floor): each link's last walk triangle (an index into the driver's gathered triangles,
+            // -1 none) and the gather it belongs to; a link checks its own triangle first.
+            public readonly int[] FloorTri;
+            public int FloorGather = -1;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -178,6 +182,7 @@ namespace FFXU.Runtime.Animation
                 CurTip = new Vector3[LinkCount];
                 PrevTip = new Vector3[LinkCount];
                 SkinnedRot = new Quaternion[LinkCount];
+                FloorTri = new int[LinkCount];
                 Offset = new Vector3[LinkCount];
                 Vel = new Vector3[LinkCount];
                 PrevRest = new Vector3[LinkCount];
@@ -239,6 +244,18 @@ namespace FFXU.Runtime.Animation
         // Lane B514: the walk floor under the character this frame (a painted 2D room's invisible floor), read once a tick.
         private bool _hasFloor;
         private Plane _floor;
+        // Lane B577: walk-floor triangles near the character this tick (three corners each), reused between ticks.
+        private Vector3[] _nearTris = new Vector3[96];
+        private int _nearCount;
+        // how far above the root's floor plane the highest gathered corner is: a tip further above it than that (and the
+        // clearance) cannot meet any floor, so it skips the per-link search (all but the hem)
+        private float _nearTopAboveRoot;
+        // where, how far and from which published floor the triangles were gathered; regathered only when the root
+        // has moved a quarter of the reach, the floor changed or the cloth grew (a gather is a scan of the room)
+        private Vector3 _nearAt;
+        private float _nearReach;
+        private int _nearVersion = -1;
+        private int _nearGather;
         /// <summary>Lane B514, for diagnostics: links held up by the walk floor in the last tick.</summary>
         public int LastFloorContacts { get; private set; }
 
@@ -1023,6 +1040,34 @@ namespace FFXU.Runtime.Animation
                 _hasFloor = true;
             }
             _ragdollStep = ragdolled;
+            // Lane B577 (maca01): each link rests on the walk floor under its own tip; the triangles within the cloth's
+            // reach of the root, gathered again only when the root has moved. The plane under the root alone, carried out to a train's edge
+            // several units away, ran under the walk mesh there, and the under-floor pass hid the edge it let sink.
+            if (_hasFloor && !ragdolled && actorRoot != null)
+            {
+                Vector3 at = actorRoot.position;
+                float reach = ClothReach();
+                if (_nearVersion != Rooms3D.WalkFloor.Version || reach > _nearReach * 0.8f
+                    || (at - _nearAt).sqrMagnitude > _nearReach * _nearReach * (0.25f * 0.25f))
+                {
+                    // gathered a quarter wider than the cloth reaches, so the root can move that far before a regather
+                    _nearReach = reach * 1.25f;
+                    _nearAt = at;
+                    _nearVersion = Rooms3D.WalkFloor.Version;
+                    _nearCount = Rooms3D.WalkFloor.GatherNear(at, _nearReach, _nearReach, ref _nearTris);
+                    _nearGather++;
+                }
+                _nearTopAboveRoot = float.NegativeInfinity;
+                for (int i = 0; i < _nearCount; i++)
+                    _nearTopAboveRoot = Mathf.Max(_nearTopAboveRoot, _floor.GetDistanceToPoint(_nearTris[i]));
+            }
+            else
+            {
+                // no walk floor or a ragdoll (its root's own plane): drop the gather so it is redone when needed
+                _nearCount = 0;
+                _nearVersion = -1;
+                _nearTopAboveRoot = float.NegativeInfinity;
+            }
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
@@ -1294,7 +1339,7 @@ namespace FFXU.Runtime.Animation
                                 Vector3 shift = o - origin, xs = x - shift;
                                 CollideBody(st, i + 1, ref dir, ref xs, origin, authoredTip, targetDir, len, worldScale);
                                 x = xs + shift;
-                                if (_hasFloor && OnFloor(ref x, o, len, worldScale)) dir = (x - o) / len;
+                                if (_hasFloor && OnFloor(st, i, ref x, o, len, worldScale)) dir = (x - o) / len;
                             }
                             v = (x - before) / h;
                         }
@@ -1508,19 +1553,56 @@ namespace FFXU.Runtime.Animation
         internal const float FloorClearance = 0.1f;
 
         /// <summary>
+        /// Lane B577: how far from the root a draped tip can reach (world units): the longest chain's rest length at its
+        /// bones' scale, plus a quarter for the hips' offset from the root and the stretch the solver allows.
+        /// </summary>
+        private float ClothReach()
+        {
+            float longest = 0f;
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (st.LinkCount == 0 || st.Transforms[0] == null) continue;
+                float sum = 0f;
+                for (int i = 0; i < st.LinkCount; i++) sum += st.RestLen[i];
+                float scale = st.Transforms[0].lossyScale.magnitude / Mathf.Sqrt(3f);
+                if (scale < 1e-5f || !float.IsFinite(scale)) scale = 1f;
+                longest = Mathf.Max(longest, sum * scale);
+            }
+            return longest * 1.25f + 0.5f;
+        }
+
+        /// <summary>
         /// Lane B514 (owner report 1617_hiku02): a draped link's tip on or under the walk floor is lifted onto it,
         /// keeping its length from <paramref name="o"/>: the hem lies on the floor and trails, as on a real floor. The
         /// floor in a painted 2D room is the walk mesh (no other collider). True when the tip was moved.
         /// </summary>
-        private bool OnFloor(ref Vector3 x, Vector3 o, float len, float worldScale)
+        private bool OnFloor(ChainState st, int link, ref Vector3 x, Vector3 o, float len, float worldScale)
         {
             float clear = FloorClearance * worldScale;
-            float d = _floor.GetDistanceToPoint(x);
+            // Lane B577: a tip further above the root's floor than the highest near floor (and the clearance) meets none.
+            float dRoot = _floor.GetDistanceToPoint(x);
+            if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return false;
+            // The floor under this tip: its last triangle if still under it, else the highest gathered one under it and
+            // below the joint it hangs from. None (an edge, a gap in the walk mesh): the root's plane, as before.
+            Plane floor = _floor;
+            if (_nearCount > 0)
+            {
+                if (st.FloorGather != _nearGather)
+                {
+                    System.Array.Fill(st.FloorTri, -1);
+                    st.FloorGather = _nearGather;
+                }
+                if (Rooms3D.WalkFloor.TryPlaneUnderIn(_nearTris, _nearCount, x, o.y, st.FloorTri[link], out var under, out int tri))
+                    floor = under;
+                st.FloorTri[link] = tri;
+            }
+            float d = floor.GetDistanceToPoint(x);
             if (d >= clear) return false;
-            float od = _floor.GetDistanceToPoint(o);
+            float od = floor.GetDistanceToPoint(o);
             // the joint it hangs from is on or under the floor (a step down, a kneel): nothing to rest on
             if (od <= clear) return false;
-            Vector3 n = _floor.normal;
+            Vector3 n = floor.normal;
             // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
             float h = od - clear;
             Vector3 along = (x - o) - n * Vector3.Dot(x - o, n);

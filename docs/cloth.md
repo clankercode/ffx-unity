@@ -125,6 +125,15 @@ Which side of a bone a link is pushed to is the part that has broken most:
   (`PushLinkClearOfLimb`). With only the tip tested, a forearm swinging between a waist feather's root and its tip
   went through the feather (owner, bvyt09).
 - Hair chains collide with a head sphere and shoulder capsules (B185).
+- The walk floor (B514, B577): a draped link's tip stays `FloorClearance` above the walk floor under **that tip**
+  (`OnFloor`), not the plane under the character's root. Every drape chain, every outfit. The walk triangles within
+  the cloth's reach (longest chain × 1.25 + 0.5, gathered a quarter wider) are gathered again only when the root has
+  moved a quarter of that, the floor changed or the cloth grew. A tip further above the root's plane than the highest
+  gathered corner skips the lookup; else it checks its own last triangle (`FloorTri`), then the highest triangle under
+  it below its own joint. With none under it (an edge, a gap) it keeps the root's plane, as before. No allocations.
+  maca01: the train's outer edge sank under a higher stretch of walk mesh, so the under-floor pass (which hides cloth
+  more than 0.4 under the drawn floor) bit it frame to frame. Tests: `AHemRestsOnTheFloorUnderItNotThePlaneUnderTheFeet`
+  (a floor that steps up 1.4 behind the character; 0.867 before) and `AHemOverAGapInTheWalkMeshKeepsTheRootFloor`.
 
 ### Reset
 
