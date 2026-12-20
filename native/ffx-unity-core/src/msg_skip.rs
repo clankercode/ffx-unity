@@ -118,12 +118,14 @@ pub const FAST_LOCK_DIVISOR: u32 = 10;
 pub const FLOOR_MS: u64 = 150;
 /// Lane B294: the game's updates per second at ×1 (a voiced line's ×1 time on screen is its updates over this).
 pub const X1_UPDATES_PER_SECOND: u64 = 30;
-/// Lane B307: the longest ×1 voice time [`voice_x1_ms`] reports (real milliseconds). Lane B582: no longer a hold;
-/// the voice's end is never held, at any speed.
-pub const VOICE_HOLD_CAP_MS: u64 = 4000;
-/// Lane B380: maximum game ticks a window may sit silent before claiming a voice stream
-/// (real voiced dialogue opens within ~15 ticks of `Native_VoiceStart_End`; stale windows
-/// left open for seconds before an uncaptioned voice clip must not attach to it).
+/// Lane B307 + B582: the longest ×1 voice time [`voice_x1_ms`] reports (real milliseconds). In B294-B380 it was the
+/// voice-end hold's limit; since B582 nothing is held and it is only the report's ceiling.
+pub const VOICE_X1_CAP_MS: u64 = 4000;
+/// Lane B380: a window takes a voice `SndGetStreamState` reports only if it heard it within this many game ticks of
+/// opening (real voiced dialogue opens within ~15 ticks of `Native_VoiceStart_End`); a stale window left open for
+/// seconds before an uncaptioned voice clip must not be taken for that voice's line. B582: the rule holds nothing
+/// any more. It decides which windows [`voice_x1_ms`] reports, so the self-tests judge only the line the voice
+/// belongs to.
 pub const MAX_PRE_VOICE_TICKS: u32 = 30;
 
 static START: OnceLock<Instant> = OnceLock::new();
@@ -170,7 +172,7 @@ pub fn set_cutscene_skip_active(active: bool) {
     }
 }
 
-/// Lane B307 + B311: voiced line's ×1 duration in ms (capped at [`VOICE_HOLD_CAP_MS`]) for window `win`.
+/// Lane B307 + B311: voiced line's ×1 duration in ms (capped at [`VOICE_X1_CAP_MS`]) for window `win`.
 /// - `closed == false`: active slot only (`-1` if inactive; never falls back to `last_closed`).
 /// - `closed == true`: `last_closed[win]` (outgoing page/line once another replaced `slots[win]`, cleared
 ///   on room change and save load).
@@ -446,7 +448,8 @@ pub struct Eligibility {
 }
 
 /// Shared scope predicate for eligible field dialogue windows (lane B307), used by the unvoiced
-/// per-page lock (`is_eligible`, `on_control_message_window`). Excludes battle (`BTL_STATUS`), menus and tutorials (`MENU_MAIN_MASK` /
+/// per-page lock (`is_eligible`, `on_control_message_window`). Excludes battle (`BTL_STATUS`),
+/// menus and tutorials (`MENU_MAIN_MASK` /
 /// `TkMenuCtrlTuto`, `MENU_DUMMY_CONTROLER_FLAG`, non-zero `ATEL_BANK`), movie subtitles
 /// (`MESSAGE_WINDOW_MODE`), corner-anchored borderless HUD labels (lane B380: `borderless_label`,
 /// e.g. airship NavMap Help bar and route-map place names), choice/number windows (`atel_flags`,
@@ -612,15 +615,15 @@ impl Slot {
         }
     }
 
-    /// Lane B307: the line's ×1 voice duration in milliseconds (capped at [`VOICE_HOLD_CAP_MS`]),
-    /// or `None` if no voice end has been observed for this slot.
+    /// Lane B307: the line's ×1 voice duration in milliseconds (capped at [`VOICE_X1_CAP_MS`]), or `None` if no
+    /// voice end has been observed for this slot.
     #[must_use]
     pub fn voice_x1_ms(&self) -> Option<u32> {
         if !self.voice_heard || self.voice_end_ticks == 0 {
             return None;
         }
         let x1_ms =
-            (u64::from(self.voice_end_ticks) * 1000 / X1_UPDATES_PER_SECOND).clamp(1, VOICE_HOLD_CAP_MS);
+            (u64::from(self.voice_end_ticks) * 1000 / X1_UPDATES_PER_SECOND).clamp(1, VOICE_X1_CAP_MS);
         Some(u32::try_from(x1_ms).unwrap_or(u32::MAX))
     }
 }
@@ -693,8 +696,8 @@ impl Tracker {
     /// Lane B311 + review: forgets every window of the room being left (a room change or a load).
     /// `TkInitScene` closes all message windows itself (`TOAllCloseMessageWindow`), but a slot only
     /// moves to `last_closed` on the next `TOControlMessageWindow` tick, which would carry the old
-    /// room's line past this clear; so the active slots go too. Dropping a slot can only end our hold
-    /// early (the game's own timing), never add one.
+    /// room's line past this clear; so the active slots go too. Dropping a slot leaves a window still open to the
+    /// game's own timing: nothing is finished, turned or closed for it, and nothing is held.
     fn clear_room(&mut self) {
         self.slots = [Self::empty_slot(); 8];
         self.last_closed = [Self::empty_slot(); 8];
@@ -2185,7 +2188,7 @@ mod tests {
         };
         assert_eq!(voice_x1_ms(0, false), -1);
         assert_eq!(voice_x1_ms(0, true), 600);
-        // Long voice line is capped at VOICE_HOLD_CAP_MS (4000 ms).
+        // Long voice line is capped at VOICE_X1_CAP_MS (4000 ms).
         let mut long = Slot {
             active: true,
             voice_heard: true,
@@ -2433,6 +2436,405 @@ mod tests {
             exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
             assert_eq!(voice_x1_ms(0, false), -1, "{at:#x}: no active slot after the change");
             assert_eq!(voice_x1_ms(0, true), -1, "{at:#x}: the old room's line must not be kept");
+        }
+    }
+
+    // ---- Review B582: a two-page talk box through the hooks, Confirm on the pad ----
+
+    /// `Pad_MapButtons(0, 0, buttons)` reads `PAD_BUTTON_MAP` row 0 (`ffx-menu/src/tk.rs`): the raw pad bit that row
+    /// sends to bit 5 is Confirm.
+    const PAD_BUTTON_MAP: u32 = 0x0133_0488;
+    const PAD_RAW_CONFIRM: u16 = 0x0001;
+    /// What `Atel_WindowsBusy` answers while a press is held (busy for another reason: no field talk on it).
+    const HELD_BUSY: u32 = 2;
+    /// What `Atel_WindowsBusy` answered inside the last `Atel_RunCtrlWorkers` pass ([`ctrl_workers_probe`] asks).
+    static BUSY_IN_PASS: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    /// The box's message, the Kilika line of the B98 traces: page 1 is 76 words, then `{01}`; page 2 is 90 words,
+    /// then `{00}`.
+    const TP_TEXT: u32 = 0x0200_0400;
+    const TP_BREAK: u32 = TP_TEXT + 76;
+    const TP_P2: u32 = TP_TEXT + 77;
+    const TP_END: u32 = TP_TEXT + 167;
+    const TP_MW: u32 = 0x0200_0000;
+
+    /// Stands in for the game's `Atel_RunCtrlWorkers(event, input, clear)` beneath `msg_skip`'s hook: on its input
+    /// pass the real one asks `Atel_WindowsBusy`; this asks it and does nothing else.
+    fn ctrl_workers_probe(e: &mut Exec, _: &Args) -> Ret {
+        BUSY_IN_PASS.store(e.call_cdecl(ATEL_WINDOWS_BUSY, &[]).unwrap_or(u32::MAX), Ordering::SeqCst);
+        Ret::eax(0)
+    }
+
+    /// The fields of the box's record a press could write or move.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct BoxRecord {
+        st2c: u16,
+        st2e: u16,
+        page: u32,
+        page_end: u32,
+        pos: i32,
+        end: i32,
+        b0: i32,
+        b4: u32,
+        done_fn: u32,
+    }
+
+    fn read_box(exec: &Exec) -> BoxRecord {
+        let m = exec.mem();
+        BoxRecord {
+            st2c: m.read(TP_MW + 0x2c),
+            st2e: m.read(TP_MW + 0x2e),
+            page: m.read(TP_MW + 0x94),
+            page_end: m.read(TP_MW + 0x98),
+            pos: m.read(TP_MW + 0xa0),
+            end: m.read(TP_MW + 0xa8),
+            b0: m.read(TP_MW + 0xb0),
+            b4: m.read(TP_MW + 0xb4),
+            done_fn: m.read(TP_MW + 0x114),
+        }
+    }
+
+    /// The game's record as it shows `page` (its first byte; the byte it ends at, where `{01}` or `{00}` stands):
+    /// `words` of text, still crawling (`st2c` 1) or shown in full (`st2c` 2).
+    fn show_page(m: &mut impl Mem, page: u32, page_end: u32, words: i32, st2c: u16) {
+        m.write(TP_MW + 0x94, page);
+        m.write(TP_MW + 0x98, page_end);
+        m.write(TP_MW + 0xa0, if st2c == 2 { words } else { 0 });
+        m.write(TP_MW + 0xa8, words);
+        m.write(TP_MW + 0x2c, st2c);
+    }
+
+    /// Review B582: window 0 as a two-page talk box just opened, Confirm on the pad. `msg_skip`'s hooks run as in
+    /// the game; the game's own code under them (`TOOpenWindowAndMessage`, `TOControlMessageWindow`,
+    /// `Atel_RunCtrlWorkers`) is stood in for. `voiced`: a `0x2002` line whose voice is on standby as it opens.
+    fn setup_two_page_exec(voiced: bool) -> Exec {
+        use ffx_host::table::{Entry, Port};
+
+        let noop: fn(&mut Exec, &Args) -> Ret = noop_port;
+        let probe: fn(&mut Exec, &Args) -> Ret = ctrl_workers_probe;
+        let mut table = ffx_host::ports::table();
+        for (addr, port) in [
+            (TO_OPEN_WINDOW_AND_MESSAGE, noop),
+            (TO_CONTROL_MESSAGE_WINDOW, noop),
+            (TK_INIT_SCENE, noop),
+            (TK_MENU_JUMP_TO_LOADED_SCENE, noop),
+            (ATEL_RUN_CTRL_WORKERS, probe),
+        ] {
+            let words = table.get(addr).map_or(0, |e| e.words);
+            table.register(
+                addr,
+                Entry {
+                    name: "msg_skip_test_noop",
+                    conv: Conv::Cdecl,
+                    words,
+                    port: Port::Exec(port),
+                },
+            );
+        }
+        register(&mut table);
+        let exec = crate::test_support::test_exec(table);
+        set_fast_enabled(true);
+        {
+            let mut m = exec.mem();
+            let normal_pad = m.rebase(TO_FUNC_PAD_MESSAGE_NORMAL);
+            m.write(BTL_STATUS, 0u8);
+            m.write(MENU_MAIN_MASK, 0u32);
+            m.write(MESSAGE_WINDOW_MODE, 0u32);
+            m.write(MENU_DUMMY_CONTROLER_FLAG, 0u8);
+            m.write(ATEL_BANK, 0i8);
+            m.write(ATEL_MSG_WINDOWS + 8, TP_TEXT);
+            m.write(ATEL_MSG_WINDOWS + 0x14, 2u16);
+            m.write(ATEL_MSG_WINDOWS + 0x16, 0x80u16);
+            m.write(ATEL_MSG_WINDOWS + 0x18, if voiced { 0x2002u32 } else { 0x3002u32 });
+            m.write(ATEL_MSG_WINDOWS + 0x1d, 0u8);
+            m.write(TO_MSG_WINDOWS, TP_MW);
+            m.write(TP_MW, 1u16);
+            m.write(TP_MW + 0x12, 0u16);
+            m.write(TP_MW + 0x18, 4u16);
+            m.write(TP_MW + 0x1c, 0u16);
+            m.write(TP_MW + 0x1e, 0u16);
+            m.write(TP_MW + 0xfc, normal_pad);
+            m.write(TP_MW + 0xac, 30i32);
+            m.write(SCALE_PAIR, 2.0f32);
+            m.write(SCALE_PAIR + 4, 2.0f32);
+            m.write(ATEL_PAD_PRESSED, PAD_RAW_CONFIRM);
+            m.write(PAD_BUTTON_MAP, 5u8);
+            m.write(VOICE_STANDBY_FLAG, u32::from(voiced));
+            m.write(VOICE_START_FLAG, 0u32);
+            m.write(VOICE_PLAYING_FLAG, 0u32);
+            m.write(SOUND_WAIT_FLAG, 0u32);
+            for i in 0..4u32 {
+                m.write(SND_VOICE_FLAGS + i * 4, 0u32);
+            }
+            for i in 0..76u32 {
+                m.write(TP_TEXT + i, 0x50u8);
+            }
+            m.write(TP_BREAK, 0x01u8);
+            for i in 0..90u32 {
+                m.write(TP_P2 + i, 0x50u8);
+            }
+            m.write(TP_END, 0x00u8);
+            show_page(&mut m, TP_TEXT, TP_BREAK, 76, 1);
+        }
+        exec
+    }
+
+    /// The game's `TOControlMessageWindow`, `ticks` times.
+    fn game_ticks(exec: &mut Exec, ticks: u32) {
+        for _ in 0..ticks {
+            exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        }
+    }
+
+    /// `ms` of play at ×`speed`: that many of the box's control ticks (30 a second at ×1).
+    fn time_passes(exec: &mut Exec, ms: u64, speed: u32) {
+        let ticks = (ms * X1_UPDATES_PER_SECOND * u64::from(speed)).div_ceil(1000);
+        game_ticks(exec, u32::try_from(ticks).unwrap_or(u32::MAX));
+    }
+
+    /// Makes window 0's page lock read `ms` old on its own clock (`opened_ms`, real time). The lock reads its crawl
+    /// ticks and its clock apart, and these tests feed them apart: the ticks by driving the box, the clock here. The
+    /// real clock only ever grows, so a slow test run moves a page further out of its lock, never back into one. The
+    /// one age read as inside the floor is 20 ms: a page would need a stall of 130 ms between two statements of the
+    /// test to cross it.
+    fn page_lock_age(ms: u64) {
+        while wall_ms() <= ms {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let now_ms = wall_ms();
+        let mut t = lock();
+        t.slots[0].opened_ms = now_ms - ms;
+    }
+
+    /// The player presses Confirm: the game's input pass, `Atel_RunCtrlWorkers` with its input flag.
+    fn press_confirm(exec: &mut Exec) {
+        BUSY_IN_PASS.store(u32::MAX, Ordering::SeqCst);
+        exec.call_cdecl(ATEL_RUN_CTRL_WORKERS, &[0, 1, 0]).unwrap();
+    }
+
+    /// `Atel_WindowsBusy` as the game answers it with no press held: what a pass that is not held must give.
+    fn own_busy(exec: &mut Exec) -> u32 {
+        exec.call_cdecl(ATEL_WINDOWS_BUSY, &[]).unwrap()
+    }
+
+    /// Review B582 ("the hold existed for reasons; removing it must not bring any of them back"). B294's owner box
+    /// was an unvoiced two-page talk box that B98's fast dismiss closed on one press; its fix is the per-page lock,
+    /// which B582 does not touch. This drives that box through the hooks with Confirm on the pad: a press inside a
+    /// page's lock (its 1/10 ticks or the 150 ms floor) turns and closes nothing, a press on a page shown in full
+    /// with another after it is the game's one-page turn (no write), the new page gets its own lock, and only a
+    /// press past the last page's lock lets the game close the box. So each page stays up until Confirm, once each.
+    #[test]
+    fn a_two_page_talk_box_takes_one_confirm_per_page_at_every_speed() {
+        let _guard = HookTestGuard::acquire();
+        for speed in [2u32, 3, 4] {
+            crate::media::set_requested_speed(f64::from(speed));
+            let mut exec = setup_two_page_exec(false);
+            exec.call_cdecl(TO_OPEN_WINDOW_AND_MESSAGE, &[0]).unwrap();
+            {
+                let page1 = lock().slots[0];
+                assert!(page1.active && page1.eligible && !page1.saw_voice, "×{speed}: the unvoiced box is under the lock");
+                assert_eq!((page1.classic_ticks, page1.fast_ticks), (39, 4), "×{speed}: page 1's own lock (76 words)");
+            }
+            let own = own_busy(&mut exec);
+            assert_ne!(own, HELD_BUSY, "the game's own answer must differ from a held pass's");
+
+            // 1. Press at once, page 1 still crawling: the page stays; only its crawl is finished, so it can be read.
+            let crawling = read_box(&exec);
+            assert_eq!((crawling.st2c, crawling.pos, crawling.end), (1, 0, 76), "×{speed}: page 1 crawls");
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), HELD_BUSY, "×{speed}: a press inside page 1's lock is held");
+            let held = read_box(&exec);
+            assert_eq!(
+                (held.st2c, held.st2e, held.page, held.page_end, held.done_fn),
+                (crawling.st2c, crawling.st2e, TP_TEXT, TP_BREAK, 0),
+                "×{speed}: page 1 is neither turned past nor closed; its status is the game's"
+            );
+            assert_eq!((held.pos, held.end), (76, 76), "×{speed}: the crawl is finished for the reader");
+
+            // 2. 200 ms on, page 1 shown in full: the press is the game's one-page turn, and nothing is written.
+            show_page(&mut exec.mem(), TP_TEXT, TP_BREAK, 76, 2);
+            time_passes(&mut exec, 200, speed);
+            page_lock_age(200);
+            let shown = read_box(&exec);
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), own, "×{speed}: a page shown in full is not held");
+            assert_eq!(read_box(&exec), shown, "×{speed}: the game turns the page; FFXU writes nothing and page 1 is not closed");
+
+            // 3. The game turned to page 2 (`TOMessageCallF8`): the next tick starts page 2's own lock, ...
+            show_page(&mut exec.mem(), TP_P2, TP_END, 90, 1);
+            game_ticks(&mut exec, 1);
+            {
+                let page2 = lock().slots[0];
+                assert!(page2.active && page2.eligible && !page2.saw_voice);
+                assert_eq!(
+                    (page2.page_ptr, page2.classic_ticks, page2.fast_ticks, page2.ticks_open),
+                    (TP_P2, 46, 5, 0),
+                    "×{speed}: page 2's own lock (90 words) starts at the turn"
+                );
+            }
+            // ... so a second press at once (a double tap) holds page 2 instead of closing it.
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), HELD_BUSY, "×{speed}: a double tap inside page 2's lock is held");
+            let held = read_box(&exec);
+            assert_eq!((held.page, held.page_end, held.st2c), (TP_P2, TP_END, 1), "×{speed}: page 2 is not closed by the second tap");
+            assert_eq!((held.pos, held.end), (90, 90), "×{speed}: page 2's crawl is finished; nothing else moves");
+
+            // 4. The last page is shown in full and the script waits on it (`Native_MsgWait`). Its crawl ticks are
+            //    over at every speed (asserted below); on the lock's clock the page began 20 ms ago, well inside the
+            //    150 ms floor, where a quick second tap finds it at ×2 and more. The press is held: the script is not
+            //    told the box may close on it.
+            show_page(&mut exec.mem(), TP_P2, TP_END, 90, 2);
+            {
+                let mut m = exec.mem();
+                m.write(TP_MW + 0x2e, 3u16);
+                m.write(ATEL_MSG_WINDOWS + 0x1d, ATEL_MODE_WAITING);
+            }
+            time_passes(&mut exec, 100, speed);
+            page_lock_age(20);
+            assert!(lock().slots[0].ticks_open >= 5, "×{speed}: past the tick lock; only the floor can hold");
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), HELD_BUSY, "×{speed}: the 150 ms floor holds the press");
+            assert_eq!(
+                exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(),
+                2,
+                "×{speed}: Native_MsgIsReady does not say the box may close"
+            );
+
+            // 5. Past the floor too (the lock's clock: 200 ms): the press is the game's own close of the last page.
+            time_passes(&mut exec, 100, speed);
+            page_lock_age(200);
+            let last = read_box(&exec);
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), own, "×{speed}: past the lock the press is the game's");
+            assert_eq!(read_box(&exec), last, "×{speed}: nothing is fast-forwarded");
+            assert_eq!(
+                exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(),
+                3,
+                "×{speed}: the game closes the box on this press"
+            );
+
+            // 6. The game closed it (its MsgWait flow): nothing stays held.
+            {
+                let mut m = exec.mem();
+                m.write(ATEL_MSG_WINDOWS + 0x14, 0u16);
+                m.write(TP_MW, 0u16);
+            }
+            game_ticks(&mut exec, 1);
+            assert!(
+                !lock().slots[0].active && !is_window_status_held(0),
+                "×{speed}: nothing stays held after the close"
+            );
+        }
+    }
+
+    /// Review B582: the same box as a voiced line (`0x2002`, its voice on standby as it opens), at ×2, ×3 and ×4.
+    /// FFXU's hooks leave it alone: no press is held for it, no byte of its record is written, its second page starts
+    /// no lock of ours, and when its voice ends `SndGetStreamState` says so at once, long before the line's ×1 time
+    /// (the B294 hold answered "playing" there). Its pages are the game's own (`TOFuncPadMessageNormal` turns one
+    /// per Confirm once a page is shown in full) and its script's (`Native_MsgWait` keeps the box until it closes),
+    /// as at ×1.
+    #[test]
+    fn a_voiced_two_page_box_is_left_to_the_game_at_every_speed() {
+        let _guard = HookTestGuard::acquire();
+        for speed in [2u32, 3, 4] {
+            crate::media::set_requested_speed(f64::from(speed));
+            let mut exec = setup_two_page_exec(true);
+            exec.call_cdecl(TO_OPEN_WINDOW_AND_MESSAGE, &[0]).unwrap();
+            {
+                let line = lock().slots[0];
+                assert!(line.active && !line.eligible && line.saw_voice, "×{speed}: a voiced box is never under the per-page lock");
+            }
+            // `Native_VoiceStart_End`: the voice plays.
+            {
+                let mut m = exec.mem();
+                m.write(VOICE_STANDBY_FLAG, 0u32);
+                m.write(VOICE_PLAYING_FLAG, 1u32);
+                m.write(SND_VOICE_FLAGS, 1u32);
+            }
+            assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 1, "×{speed}: the voice plays");
+            let own = own_busy(&mut exec);
+
+            // Presses on page 1: at once, then on the page shown in full with the script already waiting.
+            let record = read_box(&exec);
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), own, "×{speed}: no press is held on a voiced box");
+            assert_eq!(read_box(&exec), record, "×{speed}: FFXU writes nothing to a voiced box");
+            show_page(&mut exec.mem(), TP_TEXT, TP_BREAK, 76, 2);
+            time_passes(&mut exec, 300, speed);
+            {
+                let mut m = exec.mem();
+                m.write(TP_MW + 0x2e, 3u16);
+                m.write(ATEL_MSG_WINDOWS + 0x1d, ATEL_MODE_WAITING);
+            }
+            let record = read_box(&exec);
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), own, "×{speed}: a page shown in full is not held");
+            assert_eq!(read_box(&exec), record, "×{speed}: the press is the game's own page turn");
+            assert_eq!(
+                exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(),
+                3,
+                "×{speed}: the game's own status, not held"
+            );
+
+            // The game turned to page 2: no lock of ours starts for it, and a press on it is the game's own too.
+            show_page(&mut exec.mem(), TP_P2, TP_END, 90, 1);
+            game_ticks(&mut exec, 1);
+            {
+                let line = lock().slots[0];
+                assert!(line.active && !line.eligible && line.saw_voice);
+                assert_eq!((line.page_ptr, line.fast_ticks), (0, 0), "×{speed}: page 2 starts no lock of ours");
+            }
+            let record = read_box(&exec);
+            press_confirm(&mut exec);
+            assert_eq!(BUSY_IN_PASS.load(Ordering::SeqCst), own, "×{speed}: a press on page 2 is the game's own");
+            assert_eq!(read_box(&exec), record, "×{speed}: FFXU writes nothing to a voiced box");
+
+            // The voice ends 300 ms in (a half or less of the line's ×1 time): its end is the game's at once.
+            {
+                let mut m = exec.mem();
+                m.write(VOICE_PLAYING_FLAG, 0u32);
+                m.write(SND_VOICE_FLAGS, 0u32);
+            }
+            assert_eq!(
+                exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+                0,
+                "×{speed}: the voice's end passes through: no wait for the ×1 time, no Confirm needed"
+            );
+            assert!(voice_x1_ms(0, false) > 0, "×{speed}: the self-tests still read the line's ×1 voice time");
+        }
+    }
+
+    /// Review B582: B380's rule once nothing is held. A window open for more than [`MAX_PRE_VOICE_TICKS`] game ticks
+    /// before a voice starts (the airship's Help bar, or another window left open while Cid's line plays) does not
+    /// take that voice: `voice_x1_ms` reports nothing for it, so no self-test measures that window as a line left
+    /// up after its voice. Either way the voice ends when it ends, and no window is under the per-page lock.
+    #[test]
+    fn a_window_open_long_before_the_voice_does_not_take_it() {
+        let _guard = HookTestGuard::acquire();
+        for speed in [1.0, 2.0, 3.0, 4.0] {
+            for (ticks_open, takes_it) in [(MAX_PRE_VOICE_TICKS, true), (MAX_PRE_VOICE_TICKS + 1, false)] {
+                let mut exec = setup_voiced_dialogue_exec(speed);
+                {
+                    let mut t = lock();
+                    t.slots[0].voice_heard = false;
+                    t.slots[0].ticks_open = ticks_open;
+                }
+                exec.mem().write(SND_VOICE_FLAGS, 1u32);
+                assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 1, "×{speed}: the voice plays");
+                assert_eq!(
+                    lock().slots[0].voice_heard,
+                    takes_it,
+                    "×{speed}: {ticks_open} ticks open when the voice starts"
+                );
+                assert!(lock().slots[0].saw_voice, "×{speed}: no window is under the per-page lock while a voice plays");
+                exec.mem().write(SND_VOICE_FLAGS, 0u32);
+                assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 0, "×{speed}: its end passes through");
+                assert_eq!(
+                    voice_x1_ms(0, false),
+                    if takes_it { 1000 } else { -1 },
+                    "×{speed}: {ticks_open} ticks open: only the line the voice belongs to is reported"
+                );
+            }
         }
     }
 }
