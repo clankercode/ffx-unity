@@ -552,6 +552,55 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [Test]
+        public void ASwingingArmNeverPassesThroughASprayLink()
+        {
+            // Owner report bvyt09 (build 216): "the wings on the back of yuna's wedding dress clip through her arms when
+            // she runs". The arm pushed only each feather's tip out of the forearm; a forearm swinging between a feather's
+            // root and tip went straight through the feather. Rule: no point of a spray link comes inside the forearm.
+            float Run(bool linkClear)
+            {
+                bool was = ClothChainDriver.ArmLinkClear;
+                ClothChainDriver.ArmLinkClear = linkClear;
+                var (b, map) = WeddingBothSprays();
+                try
+                {
+                    var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                    var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                    Transform ua = b.ByName[CanonicalRig.LeftUpperArm], la = b.ByName[CanonicalRig.LeftLowerArm],
+                        hand = b.ByName[CanonicalRig.LeftHand];
+                    Transform[] links = { b.ByName["sprayL"], b.ByName["sprayL1"] };
+                    float foreR = 0.2f * Vector3.Distance(la.position, hand.position);
+                    const float dt = 1f / 60f;
+                    cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                    float worst = float.MaxValue;
+                    // A run's arm swing: forward and back across the spray, a little in towards the hips.
+                    for (int f = 1; f <= 240; f++)
+                    {
+                        float ph = 2f * Mathf.PI * f * dt / 0.6f;
+                        ua.localRotation = Quaternion.Euler(50f * Mathf.Sin(ph), 0f, 10f);
+                        cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                        if (f < 30) continue;
+                        for (int k = 0; k <= 16; k++)
+                        {
+                            Vector3 q = Vector3.Lerp(links[0].position, links[1].position, k / 16f);
+                            worst = Mathf.Min(worst, Vector3.Distance(q, Closest(q, la.position, hand.position)) / foreR);
+                        }
+                    }
+                    return worst;
+                }
+                finally
+                {
+                    ClothChainDriver.ArmLinkClear = was;
+                    Object.DestroyImmediate(b.Root);
+                }
+            }
+            float tipOnly = Run(false), whole = Run(true);
+            TestContext.WriteLine($"b577 spray vs forearm: closest {tipOnly:F2} radii tip only, {whole:F2} whole link");
+            Assert.Less(tipOnly, 0.85f, "the rig reproduces the report: with the tip-only rule the forearm crosses the link");
+            Assert.GreaterOrEqual(whole, 0.85f, $"a spray link stays outside the forearm ({whole:F2} radii)");
+        }
+
         /// <summary>
         /// A wedding-dress back panel: a long chain from the hips hanging behind the legs (c121 Cloth.3/Cloth.5 shape:
         /// 1.3-unit links that fan out and back).

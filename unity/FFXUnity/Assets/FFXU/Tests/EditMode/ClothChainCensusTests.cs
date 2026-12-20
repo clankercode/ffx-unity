@@ -125,6 +125,11 @@ namespace FFXU.Tests.EditMode
             /// authored, as a share of that radius, in the walk and in the idle.</summary>
             public float WalkDepth, IdleDepth;
             public string WalkDepthChain = "", IdleDepthChain = "";
+            /// <summary>Lane B577 (owner report bvyt09: the wedding feathers "clip through her arms when she runs"): the
+            /// deepest a cloth vertex went into an arm's own skin (upper arm or forearm, p90 radius) beyond where it was
+            /// authored, as a share of that radius, in the walk (the arms swing).</summary>
+            public float ArmDepth;
+            public string ArmDepthChain = "", ArmDepthAt = "";
             /// <summary>Where the deepest walk vertex was: its main bone's element, its rest height and the leg part.</summary>
             public string WalkDepthAt = "", IdleDepthAt = "";
             /// <summary>Side flips of the chain tips per minute of idle (the most of any chain).</summary>
@@ -138,6 +143,9 @@ namespace FFXU.Tests.EditMode
             public Transform Hips = null!, Head = null!, LThigh = null!, RThigh = null!, LShin = null!, RShin = null!, LFoot = null!, RFoot = null!;
             public Transform? Chest;
             public Quaternion HipsRot, HeadRot, ChestRot, LThighRot, RThighRot, LShinRot, RShinRot;
+            /// <summary>Lane B577: the upper arms (swung in the walk) and their rest rotations.</summary>
+            public Transform? LArm, RArm;
+            public Quaternion LArmRot, RArmRot;
             public Vector3 HipsLocal;
             public Vector3 Up = Vector3.up, Forward, Side;
 
@@ -149,6 +157,8 @@ namespace FFXU.Tests.EditMode
                 Head.rotation = HeadRot;
                 LThigh.rotation = LThighRot; RThigh.rotation = RThighRot;
                 LShin.rotation = LShinRot; RShin.rotation = RShinRot;
+                if (LArm != null) LArm.rotation = LArmRot;
+                if (RArm != null) RArm.rotation = RArmRot;
             }
 
             /// <summary>Standing idle: weight shifts side to side, the hips and chest turn a few degrees, the head looks about.</summary>
@@ -186,10 +196,20 @@ namespace FFXU.Tests.EditMode
                 float kl = 40f * Mathf.Max(0f, Mathf.Sin(ph + 1.2f)), kr = 40f * Mathf.Max(0f, Mathf.Sin(ph + 1.2f + Mathf.PI));
                 LShin.rotation = Quaternion.AngleAxis(-kl * KneeSign, Side) * LShin.rotation;
                 RShin.rotation = Quaternion.AngleAxis(-kr * KneeSign, Side) * RShin.rotation;
+                // Lane B577: the arms swing against the legs, 30 degrees each way, and in towards the hips on the swing
+                // (a field run; the owner saw the wedding feathers come through her arms running).
+                float inward = 10f * Mathf.Abs(s);
+                if (LArm != null)
+                    LArm.rotation = Quaternion.AngleAxis(-30f * s, Side) * Quaternion.AngleAxis(inward * ArmInSign, Forward) * LArm.rotation;
+                if (RArm != null)
+                    RArm.rotation = Quaternion.AngleAxis(30f * s, Side) * Quaternion.AngleAxis(-inward * ArmInSign, Forward) * RArm.rotation;
             }
 
             /// <summary>+1 or -1: which way about <see cref="Side"/> takes a foot behind its knee.</summary>
             public float KneeSign = 1f;
+
+            /// <summary>Lane B577: +1 or -1: which way about <see cref="Forward"/> turns the left hand in towards the hips.</summary>
+            public float ArmInSign = 1f;
         }
 
         internal static IEnumerator Measure(string dir, string shown, string game, GameObject parent, Action<Result> done)
@@ -275,6 +295,17 @@ namespace FFXU.Tests.EditMode
                 body.ChestRot = body.Chest != null ? body.Chest.rotation : Quaternion.identity;
                 body.LThighRot = body.LThigh.rotation; body.RThighRot = body.RThigh.rotation;
                 body.LShinRot = body.LShin.rotation; body.RShinRot = body.RShin.rotation;
+                body.LArm = view.Bone(CanonicalRig.LeftUpperArm); body.RArm = view.Bone(CanonicalRig.RightUpperArm);
+                if (body.LArm != null) body.LArmRot = body.LArm.rotation;
+                if (body.RArm != null) body.RArmRot = body.RArm.rotation;
+                var lHand = view.Bone(CanonicalRig.LeftHand) ?? view.Bone(CanonicalRig.LeftLowerArm);
+                if (body.LArm != null && lHand != null)
+                {
+                    float before = Vector3.Distance(lHand.position, body.Hips.position);
+                    body.LArm.rotation = Quaternion.AngleAxis(10f, body.Forward) * body.LArm.rotation;
+                    body.ArmInSign = Vector3.Distance(lHand.position, body.Hips.position) < before ? 1f : -1f;
+                    body.Rest();
+                }
                 var toes = view.Bone(CanonicalRig.LeftToes);
                 Vector3 fwd = toes != null ? toes.position - body.LFoot.position : Vector3.zero;
                 fwd.y = 0f;
@@ -307,6 +338,27 @@ namespace FFXU.Tests.EditMode
                                 d.Add(DistToSegment(s.At(v), segA[k].position, segB[k].position));
                     segs[k] = (segA[k], segB[k], Percentile(d, 0.9f), segName[k]);
                 }
+                // Lane B577: the arms' own skin the same way: upper arm (shoulder to elbow) and forearm (elbow to hand).
+                var arms = new List<(Transform A, Transform B, float R, string Name)>();
+                foreach (var (ua, la, hand, nm) in new[]
+                {
+                    (body.LArm, view.Bone(CanonicalRig.LeftLowerArm), view.Bone(CanonicalRig.LeftHand), "left"),
+                    (body.RArm, view.Bone(CanonicalRig.RightLowerArm), view.Bone(CanonicalRig.RightHand), "right"),
+                })
+                {
+                    if (ua == null || la == null) continue;
+                    foreach (var (a, b2, part) in new[] { (ua, la, " upper arm"), (la, hand, " forearm") })
+                    {
+                        if (b2 == null) continue;
+                        var d = new List<float>();
+                        Transform bone = a!;
+                        foreach (var s in skins)
+                            for (int v = 0; v < s.Verts.Length; v++)
+                                if (s.WeightOn(v, t => t == bone) >= 0.6f) d.Add(DistToSegment(s.At(v), bone.position, b2.position));
+                        float r = Percentile(d, 0.9f);
+                        if (r > 1e-3f) arms.Add((bone, b2, r, nm + part));
+                    }
+                }
 
                 var headOnly = new List<float>();
                 foreach (var s in skins)
@@ -334,6 +386,7 @@ namespace FFXU.Tests.EditMode
                 // vertex sets: (skin, vertex, chain index, rest position in head frame or rest depth)
                 var crown = new List<(Skin S, int V, int Chain, Vector3 RestInHead)>();
                 var clothVerts = new List<(Skin S, int V, int Chain, float RestDepth)>();
+                var armRest = new List<float>();
                 string Where(Skin s, int v, Vector3 p)
                 {
                     var w = s.Weights[v];
@@ -380,6 +433,7 @@ namespace FFXU.Tests.EditMode
                             float depth = float.NegativeInfinity;
                             foreach (var g in segs) depth = Mathf.Max(depth, (g.R - DistToSegment(p, g.A.position, g.B.position)) / g.R);
                             clothVerts.Add((s, v, best, depth));
+                            armRest.Add(ArmDepth(p, arms, out _));
                         }
                     }
 
@@ -432,9 +486,19 @@ namespace FFXU.Tests.EditMode
                         }
                     }
                     // legs: the deepest a cloth vertex went into a leg's own skin beyond where it was authored
-                    foreach (var cv in clothVerts)
+                    for (int ci = 0; ci < clothVerts.Count; ci++)
                     {
+                        var cv = clothVerts[ci];
                         Vector3 p = cv.S.At(cv.V);
+                        if (walking && arms.Count > 0)
+                        {
+                            float armExtra = ArmDepth(p, arms, out string armName) - Mathf.Max(armRest[ci], 0f);
+                            if (armExtra > result.ArmDepth)
+                            {
+                                result.ArmDepth = armExtra; result.ArmDepthChain = chainStates[cv.Chain].Spec.Name;
+                                result.ArmDepthAt = armName;
+                            }
+                        }
                         float depth = float.NegativeInfinity;
                         foreach (var g in segs) depth = Mathf.Max(depth, (g.R - DistToSegment(p, g.A.position, g.B.position)) / g.R);
                         float extra = depth - Mathf.Max(cv.RestDepth, 0f);
@@ -506,6 +570,19 @@ namespace FFXU.Tests.EditMode
 
         private static bool ClothCollides(ClothChainSpec spec) => spec.DrapeWithGravity || spec.BodyCollision;
 
+        /// <summary>Lane B577: how deep <paramref name="p"/> is in the deepest arm part, as a share of its radius.</summary>
+        private static float ArmDepth(Vector3 p, List<(Transform A, Transform B, float R, string Name)> arms, out string name)
+        {
+            float depth = float.NegativeInfinity;
+            name = "";
+            foreach (var g in arms)
+            {
+                float d = (g.R - DistToSegment(p, g.A.position, g.B.position)) / g.R;
+                if (d > depth) { depth = d; name = g.Name; }
+            }
+            return depth;
+        }
+
         /// <summary>Limits: hair near the skull moves at most 5% of the head's radius in the head's frame; cloth goes at
         /// most a quarter of a leg's radius deeper into it than authored; no chain snaps from one side to the other in the
         /// idle.</summary>
@@ -556,6 +633,7 @@ namespace FFXU.Tests.EditMode
                     $"chain census {r.Name}: {r.Chains} chains; crown {r.Crown:F3} ({r.CrownChain}); legs walk {r.WalkDepth:F3} "))
                     .Append(FormattableString.Invariant(
                     $"({r.WalkDepthChain} {r.WalkDepthAt}) idle {r.IdleDepth:F3} ({r.IdleDepthChain} {r.IdleDepthAt}); flips/min {r.FlipsPerMinute:F1} ({r.FlipChain})\n"))
+                    .Append(FormattableString.Invariant($"  arms walk {r.ArmDepth:F3} ({r.ArmDepthChain} {r.ArmDepthAt})\n"))
                     .Append(FormattableString.Invariant($"  map link offsets {r.EndChecks} checked, worst {r.EndError:F3}\n"))
                     .Append("  ").Append(r.ChainList).Append('\n');
                 if (r.EndChecks > 0 && r.EndError > EndErrorLimit)
