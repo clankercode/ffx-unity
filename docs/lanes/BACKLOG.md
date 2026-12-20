@@ -82,6 +82,59 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## Late plants in rooms entered without cover (from B578)
+The foliage reveal hold only works while the game covers the room (a fade or a load screen). A room the game shows at
+once (genk09, Moonflow) draws its first frames before the foliage worker ends: 85 frames today, 91 with B578's
+Native set; the same holds for any uncovered room with a long foliage build. Fix the class: hold the room's first
+drawn frame (or fade plants in) until the foliage build ends, capped like the 2 s reveal timeout; census uncovered
+room entries for frames drawn before plants.
+
+## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
+Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
+has 7 places, so the Sisters (battlers 15-17) stood at the origin, 1636 away, and Yuna's exit walk never arrived.
+`aeon_place.rs` wraps the index for every stage (`--no-aeon-place` turns it off). (2) Shiva at Remiem: not
+reproduced; the flicker census found camera cuts and the sash only, nothing drawn changed. Self-test `--pose-summon
+[--pose-summon-aeon=N] [--pose-summon-exit=dismiss|fight|win]`: fails at once when an aeon body (the ten models
+s001-s004, s006-s011) stands >400 away; the confirmed list row's id names the battlers; gone = no body drawn for 60
+updates, then Yuna must be home. Lane by Opus high; Opus high review: do not land (3 self-test findings, fixed
+102ba3630); glm54 high re-review: land with follow-ups, 3 rules made general with fail-first tests (7cb63eddb,
+9fafb58e1, e04cdcc00). Live x-left: Sisters dismiss/fight/win and Ifrit PASS, `--no-aeon-place` FAILs as wanted.
+EditMode 166/166. Batch 254. Owner check 523.
+Follow-ups (REVIEW in the ticket log): (a) wrap kinds 4 and 7 at read time in `MsBtlGetPos`, so a later group change
+(stat 0x1c) to one with fewer spots cannot read past the table; (b) run `--pose-summon --pose-summon-exit=dismiss`
+for the other eight aeons (only the Sisters and Ifrit ran); (c) the row-id rule has not run live, nor on a save that
+lacks an aeon.
+
+## B579 sin-forced-paths: LANDED 7e1f629c9 (lane 4ed6fe6f2)
+Report audit item (sins02 one-way drops). A native reader (`forced_paths.rs`, `ffxu_forced_lines`) reads each event
+line's crossing entries; a line is one-way when every unconditional carry of the player's worker lands within 100
+units on another floor, and its trigger stays on (`TriggerSetActive`, `EnableTrigger`/`DisableTrigger`, other
+workers' `WorkerTriggerSetActive` are read). The minimap and room map draw a cornflower dart, a discovery marker under
+the fog, legend "One way". Census: 329 rooms, 140 lines, 5 decided (all drops: Sin `sins0200` 17-20, Omega Ruins
+`omeg0000` 42). Lane by glm54; glm54 high review: land with follow-ups, 3 fixes (one-shot and switched lines were
+arrows 12 -> 5, f4ed93def; worker index panic 7e8cc5bbe; code after a jump read as the entry's path 736ae34a3).
+Native 19/0, EditMode 233/232/0/1, fail-first for each rule. Batch 254. Owner check 524.
+Follow-ups: (a) the reader leaves undecided a computed worker argument of `WorkerTriggerSetActive`, the undocumented
+native 0x307 (omeg0000 worker 42), and any conditional request even when every visit meets it (43 lines); (b) verdicts
+are static: a condition on a later crossing or a map change after the first carry is not followed; (c) the corner
+minimap showed no dart in Sin or Omega Ruins in the shots (too small or out of view); (d) `--map-fog-check` fails on
+devsave 109 on ffxu-dev too (the save starts 99.2% revealed): pick another room for that check.
+
+## B573 walk-model-minigames: LANDED 32f4db0f8 (lane 7bff9a38a)
+Report audit items (sins05 walker flips, room walk-ins). `WalkModel.Decide` reads the leader, not a mini-game: Tidus
+is drawn as the choice only while the gate says the story has the leader (a cut or lasting fade without control),
+in battle and blitzball events, and in the Jecht Shot's drop (raw-pad state held by `Gate.RawPad`, so a transient
+state cannot flicker). `WalkModel.LeaderTrack` carries the leader by id through a room walk-in (<=90 ticks, within 4 s
+of control, never after a battle). Lane by Opus high; glm54 high review round 1: fix first (7 findings, fixed by the
+lane); lead review: land with follow-ups, 4 fixes. Live x-left: sins05 Rikku/HD Auron 0 flips, nagi00 dismounted
+Rikku 0 Tidus frames, warp 327 -> 204 0 flips; sweep 3/3. Batch 254. Owner check 525.
+Follow-ups: (a) riding as the choice: the mount makes the leader f051 with the rider built in; needs the seat bone,
+the rider sub-mesh hidden and a sitting pose (one Opus lane, about a day); (b) the Jecht Shot, the Sin chase (385)
+and Home's escape not run live (no developer save); (c) a real room-changing scene across the walk-in not run live;
+(d) after a save load the story's Tidus is drawn until the player is flagged; (e) room 223 shows a second Rikku-like
+figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
+`TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
+
 ## B581 endgame-pyreflies: LANDED 65f3e16bc (lane 11e0ae73e)
 Owner reports 2026-12-20 (sins06). (1) Count: a held or cutscene death keeps its slot's last body sample
 (`KeepBody`/`TakeKeptBody`), so Braska's Final Aeon's real kill goes 12 -> 139; the cap a death is 200 (was 64) by
@@ -543,7 +596,16 @@ outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes 
 the thread on its CPU and no collection: one growth step (a rehash of a long table) is a single Lua step the clock check
 cannot split. TheBudgetStopsWithinFiveMsOfItsLimit now holds those loops to 200 ms ("does not hang") and the others to
 5 ms on a box under 0.75 runnable per core. Fix: cap a session table's growth or check the clock around a rehash, then
-put the growing loops back under 5 ms.
+put the growing loops back under 5 ms. Later 274 runs found two more causes, both fixed only in the test, not in
+ModBudget:
+- A full editor collection took 638 ms on x-left. The 5 ms bound now uses only runs with no collection (78d13bc3c).
+- With a 20 ms budget, the host-call loops stopped 9-11 ms over even with no collection. A call is excused until
+  ModBudget.FreeSteps (20,000 steps), and a host call charges only HostCallSteps (16), so the stop cannot come before
+  about 1,250 host calls (about 30 ms on x-left). The test now spends FreeSteps first (7783c6a60); dump at 20 ms then
+  stopped 0.1 ms over.
+
+Follow-up (f): decide whether a budget under about 30 ms should still excuse FreeSteps for host-call-heavy code. Either
+scale the excuse with the budget or charge host calls by time.
 
 ## B554 completionist-regions: LANDED c36e20f01 (lane 1c8dfe0ea)
 Every region card on the airship's destination screen says what is left to do there; Sin, Bevelle/Highbridge and Calm

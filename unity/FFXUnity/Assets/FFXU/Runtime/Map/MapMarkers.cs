@@ -9,7 +9,8 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer, Mod }
+    // OneWay (lane B579) is last, so the number of every kind before it stays what it was
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer, Mod, OneWay }
 
     /// <summary>
     /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
@@ -30,7 +31,7 @@ namespace FFXU.Runtime.RoomMap
         public float Facing;
         /// <summary>Shown beside it in the room map (null: none). Keep the same string while it does not change.</summary>
         public string? Label;
-        /// <summary>Drawing order, low first: 0 exits, 1 people, 2 things to walk to, 3 other sources / destinations, 4 the player.</summary>
+        /// <summary>Drawing order, low first: 0 exits and one-way arrows, 1 people, 2 things to walk to, 3 other sources / destinations, 4 the player.</summary>
         public byte Layer;
         /// <summary>Optional two-point line segment in Unity space (used by line destinations, worker types 2 and 5).</summary>
         public Vector3 LineStart, LineEnd;
@@ -46,7 +47,7 @@ namespace FFXU.Runtime.RoomMap
         {
             Position = position, Icon = icon, Colour = MapMarkers.Colour(icon), Size = 1, Facing = float.NaN,
             Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Primer or MarkerKind.Ping or MarkerKind.Destination,
-            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest or MarkerKind.Primer => 2, MarkerKind.Ping or MarkerKind.Destination => 3, MarkerKind.Player => 4, _ => 1 })
+            Layer = (byte)(icon switch { MarkerKind.Exit or MarkerKind.OneWay => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest or MarkerKind.Primer => 2, MarkerKind.Ping or MarkerKind.Destination => 3, MarkerKind.Player => 4, _ => 1 })
         };
 
         /// <summary>The same, from a point in the game's field space (y down).</summary>
@@ -161,6 +162,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Destination => new Color32(255, 76, 68, 255),
             MarkerKind.Primer => new Color32(255, 132, 206, 255), // the pink of the Al Bhed letters one knows (B47)
             MarkerKind.Mod => new Color32(198, 172, 255, 255),   // a mod's own: lavender, unlike the game's markers (B436)
+            MarkerKind.OneWay => new Color32(138, 184, 255, 255), // cornflower, a sea-glass blue no other arrow takes (B579)
             _ => new Color32(255, 255, 255, 255)
         };
 
@@ -177,6 +179,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Primer => 4.2f,
             MarkerKind.Mod => 4.2f,
             MarkerKind.Exit => 4.4f,
+            MarkerKind.OneWay => 4.6f,
             MarkerKind.Ping => 2.6f,
             _ => 3
         };
@@ -188,7 +191,7 @@ namespace FFXU.Runtime.RoomMap
         internal static MarkerKind LookOf(in MapMarker m) => m.Icon == MarkerKind.Mod ? m.Look : m.Icon;
         internal static int Shape(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, MarkerKind.Mod => 8, _ => 0
+            MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, MarkerKind.Mod => 8, _ => 0
         };
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6;
@@ -198,7 +201,8 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// How a marker is drawn this frame (bits): on the picture, on the minimap's rim, a thing that keeps clear of
         /// other things, (set by <see cref="Spread"/>) a thing the player stands on, left under the arrow, and a
-        /// thing on the ground that one can stand on (an exit's line), which alone can be left there.
+        /// thing on the ground that one can stand on (<see cref="IsGround"/>: an exit's line, a one-way arrow), which
+        /// alone can be left there.
         /// </summary>
         public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8, Ground = 16;
         /// <summary>How far past its radius a shape reaches when its extents are not given (<see cref="Spread"/>).</summary>
@@ -211,8 +215,14 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static float Reach(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, MarkerKind.Mod => 1.5f, _ => 1.3f
+            MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, MarkerKind.Mod => 1.5f, _ => 1.3f
         };
+
+        /// <summary>
+        /// Lane B579: whether a marker is a thing on the ground the player walks over (an exit's line, a one-way arrow on
+        /// an event line): the player's arrow may stand on it, and it then stays under the arrow (<see cref="Ground"/>).
+        /// </summary>
+        internal static bool IsGround(MarkerKind kind) => kind == MarkerKind.Exit || kind == MarkerKind.OneWay;
 
         /// <summary>
         /// The icons a mod's marker can take, by the name <c>ffxu.map_markers.set</c> takes (mod API 37): the star
@@ -261,7 +271,7 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Moves the things (exits, save spheres, chests, primers, pings) apart on the screen so that none hides another.
+        /// Moves the things (exits, one-way arrows, save spheres, chests, primers, pings) apart on the screen so that none hides another.
         /// Marker <paramref name="keep"/> is the player and never moves (-1 for none). An exit the player stands on
         /// (a <see cref="Ground"/> thing, its middle within half the arrow's radius) stays where it is, under the
         /// arrow, and gets <see cref="Held"/>; one that only overlaps the arrow moves clear of it, the more the

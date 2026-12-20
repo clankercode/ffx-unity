@@ -5,6 +5,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using Actor = FFXU.Api.Actor;
 
 namespace FFXU.Runtime
 {
@@ -491,16 +492,125 @@ namespace FFXU.Runtime
         public const uint LightningReason = 10;
 
         /// <summary>
-        /// Lane B525: whether a mini-game <paramref name="state"/> keeps the story's leader. Every timed game does
-        /// (the Jecht Shot, the booster's maps, game clocks, challenge loops, patrols, the conveyor), except the
-        /// lightning dodge: its raw-pad loop runs for the whole Thunder Plains room in the background, so treating it
-        /// as a game made the walk model never apply on the plains (owner, 2026-12-17). The dodge is plain field
-        /// walking with the pad polled, so the walker stays drawn there as in any field room.
+        /// Whether a mini-game <paramref name="state"/> is a game the player plays (any native reason but the
+        /// lightning dodge, whose raw-pad loop runs for the whole Thunder Plains room). Lane B573: this no longer
+        /// decides who is drawn (<see cref="Decide"/> reads the leader's model); it only names why a leader the game
+        /// swapped (a chocobo in the Calm Lands trainer or the Remiem race) shows the story's model.
         /// </summary>
         public static bool IsMinigame(uint state)
         {
             uint reason = state & 0xff;
             return reason != 0 && reason != LightningReason;
+        }
+
+        /// <summary>
+        /// Lane B573: this frame's verdict for the chosen model on a leader whose game model is
+        /// <paramref name="leaderModel"/>: <see cref="StatusShown"/> when the choice applies (the renderer may still
+        /// wait for it to load), else why not. The rule reads the leader's state, never a mini-game's but one: a
+        /// game that really takes the leader over swaps its model (the chocobo <c>f051</c>, the blitzball players,
+        /// the airship), and only Tidus (<see cref="IsSwappableLeader"/>) is drawn as the choice. Background loops
+        /// the player walks Tidus through with control (Sin's icicle and Gagazet's ring challenge loops, the
+        /// Macalania Temple patrol, the butterfly and cactuar hunts, the Bevelle conveyor, the lightning dodge) keep
+        /// the walker, and a state that toggles cannot make it flicker (owner, 2026-12-20, sins05). Battles and
+        /// blitzball (<paramref name="battle"/>) draw the game's own party; story scenes are the gate's
+        /// (<paramref name="gateOn"/>). The one reason read is the Jecht Shot's raw-pad loop
+        /// (<see cref="RawPadReason"/>), which draws the story's Tidus whatever the player flag says; the gate holds
+        /// it for the whole game (<see cref="Gate.RawPad"/>, <paramref name="rawPad"/>), so it cannot flicker either.
+        /// <paramref name="minigameState"/> only names why a swapped leader is shown as the game's.
+        /// </summary>
+        public static string Decide(bool chosen, bool gateOn, bool battle, bool rawPad, uint minigameState, string leaderModel)
+        {
+            if (!chosen) return StatusOff;
+            if (battle) return StatusBattle;
+            bool tidus = IsSwappableLeader(leaderModel);
+            // review (B573): the Jecht Shot's raw-pad loop plays Tidus's kicks and may never cut or fade; the player
+            // flag is not read (no run of swin00/swin02 shows whether the loop keeps it, and no other event has such a
+            // loop under control: the census of the 329 event scripts finds the dodge's, which is reason 10)
+            if (gateOn && tidus && !rawPad) return StatusShown;
+            return rawPad || !tidus && IsMinigame(minigameState) ? StatusMinigame : StatusStory;
+        }
+
+        /// <summary>
+        /// The native mini-game reason of a raw-pad loop (1: the Jecht Shot in swin00/swin02, whose kicks play the
+        /// story's Tidus). Review (B573): it drops the walker as a scene would, as nothing promises the loop a camera
+        /// cut or a lasting fade. The gate reads it (<see cref="Gate.Step"/>), so the drop lasts the whole game
+        /// (<see cref="Gate.RawPad"/>).
+        /// </summary>
+        public const uint RawPadReason = 1;
+
+        /// <summary>
+        /// Which actor is the field leader. The player flag says so while the player has control; every event that
+        /// takes control clears it while the actor stays on its slot (lane B541), so the leader is also the actor on
+        /// the slot the player was last flagged on in this room. Lane B573: a room is often entered without control
+        /// (a walk-in, Sin's sins09 into sins04; owner, 2026-12-20): no actor is flagged there yet and no slot is
+        /// known, so during the room's walk-in (<see cref="Gate.WalkIn"/>) the leader is the visible actor with the
+        /// character id (<see cref="Actor.Id"/>) the player led before while it plays one of its field moves (stand,
+        /// walk, run, a turn: <see cref="MoveOf(uint)"/>), and its slot only for as long as the walk-in lasts and it
+        /// plays them. Review (B573): outside a walk-in (the scene after a battle, a story scene entered long after
+        /// control) no flag means no leader, so the story's Tidus is drawn as before; a story scene that fades into
+        /// another room like a walked exit plays the scene's own motions there, which no field move matches. What is
+        /// remembered lasts no longer than the choice and the save: the renderer calls <see cref="Reset"/> when the
+        /// choice goes off and while a save load is queued, so a loaded room starts as the boot load of that save
+        /// does (the story's Tidus until the player is flagged there). Allocation-free: <see cref="Begin"/>,
+        /// <see cref="Offer"/> for each actor, then <see cref="End"/>.
+        /// </summary>
+        public sealed class LeaderTrack
+        {
+            private int _slot = -1, _id = -1;
+            private bool _slotFlagged;
+            private string _room = "";
+            private Actor? _flagged, _onSlot, _byId;
+
+            /// <summary>The character id of the last flagged leader (-1: none yet), for the tests.</summary>
+            public int Id => _id;
+
+            public void Begin(string room)
+            {
+                if (!string.Equals(room, _room, StringComparison.Ordinal)) { _room = room; _slot = -1; _slotFlagged = false; }
+                _flagged = _onSlot = _byId = null;
+            }
+
+            public void Offer(Actor a)
+            {
+                if (a.Model.Length == 0) return;
+                if (a.Player) { _flagged ??= a; return; }
+                if (_slot >= 0 && a.Slot == _slot) _onSlot ??= a;
+                if (_id >= 0 && a.Id == _id && a.Hidden == 0 && MoveOf(a.Motion) != Move.None) _byId ??= a;
+            }
+
+            /// <summary>
+            /// This frame's leader. <paramref name="walkIn"/>: the room's walk-in (<see cref="Gate.WalkIn"/>), the
+            /// only time the leader is found without a flag in this room.
+            /// </summary>
+            public Actor? End(bool walkIn)
+            {
+                Actor? leader;
+                if (_flagged != null)
+                {
+                    leader = _flagged;
+                    _id = leader.Id;
+                    _slot = leader.Slot;
+                    _slotFlagged = true;
+                }
+                else if (_onSlot != null && (_slotFlagged || walkIn && MoveOf(_onSlot.Motion) != Move.None)) leader = _onSlot;
+                else if (_slot < 0 && walkIn && _byId != null)
+                {
+                    leader = _byId;
+                    _slot = leader.Slot;
+                    _slotFlagged = false;
+                }
+                else leader = null;
+                _flagged = _onSlot = _byId = null;
+                return leader;
+            }
+
+            public void Reset()
+            {
+                _slot = _id = -1;
+                _slotFlagged = false;
+                _room = "";
+                _flagged = _onSlot = _byId = null;
+            }
         }
 
         /// <summary>
@@ -583,17 +693,23 @@ namespace FFXU.Runtime
         /// <summary>
         /// When the choice may be drawn. On while the player controls the leader, and kept through every loss of
         /// control (a talk, a chest, a save sphere, a lift ride, a battle, a room change): the leader's slot keeps
-        /// the walker. Only a story scene in the same room (<see cref="EndsWalker"/> over <see cref="IsScene"/>: a
-        /// camera cut or a fade while the player has no control) puts the story's Tidus back, once it lasts
-        /// (<see cref="ConfirmTicks"/>), and only after the player has controlled the leader in this room. Never in
-        /// battle (the battle draws the game's own party) nor in a mini-game (<see cref="IsMinigame"/>).
+        /// the walker. Only a story scene (<see cref="EndsWalker"/> over <see cref="IsScene"/>: a camera cut or a
+        /// fade while the player has no control) puts the story's Tidus back, once it lasts (<see cref="ConfirmTicks"/>).
+        /// In a room the player has controlled the leader in, any such scene counts; in a room just entered, only
+        /// one after its entry (<see cref="EntryTicks"/>). Never in battle (the battle draws the game's own party).
+        /// Lane B573: mini-games are not read here (<see cref="Decide"/>), but for one: review (B573), the Jecht
+        /// Shot's raw-pad loop (<see cref="RawPadReason"/> in the mini-game state <see cref="Step"/> takes) drops
+        /// the walker for the whole game (<see cref="RawPad"/>).
         /// </summary>
         public sealed class Gate
         {
-            private bool _on, _armed, _cut, _carry;
+            private bool _on, _armed, _cut, _carry, _rawPadSticky;
             private string _level = "";
             private uint _update;
-            private int _pending, _exit;
+            private int _pending, _exit, _entry, _walkIn, _sinceControl = NoControlLong, _rawPad;
+
+            /// <summary>Ticks without control that count as "long ago" (and after a battle).</summary>
+            private const int NoControlLong = 1 << 20;
 
             /// <summary>
             /// Lane B541: game updates without control that a cut or a fade must be followed by before it counts as a
@@ -611,50 +727,123 @@ namespace FFXU.Runtime
             /// </summary>
             public const int ExitTicks = 90;
 
+            /// <summary>
+            /// Lane B573: a room's entry, in game updates without a fade, before a cut or a fade there can be a scene.
+            /// Entering a room cuts the camera to it and fades it in, often while the leader walks in without control
+            /// (owner, 2026-12-20, sins04): that is no scene. Its fade-in restarts the count; after it, a third of a
+            /// second covers the entry's camera cut. A room that opens on a cutscene hands back at its first cut or
+            /// lasting fade after that.
+            /// </summary>
+            public const int EntryTicks = 10;
+
+            /// <summary>
+            /// Review (B573): game updates since the player last had control within which a change of room is a walked
+            /// exit (the exit's own fade and load), so the new room's walk-in may carry the leader by character id
+            /// (<see cref="LeaderTrack"/>). A story scene that fades into another room has held control longer; a
+            /// battle never counts.
+            /// </summary>
+            public const int WalkInReach = 120;
+
+            /// <summary>
+            /// Review (B573): game updates without control and without a fade that a room's walk-in lasts at most:
+            /// three seconds of the leader walking in by script (sins04's is about two). Control ends it at once.
+            /// </summary>
+            public const int WalkInTicks = 90;
+
+            /// <summary>
+            /// Review (B573): game updates the Jecht Shot's drop outlasts a raw-pad loop that ran while the player kept
+            /// control (no event of the game is known to run one that way): a kick's animation between two polls.
+            /// </summary>
+            public const int RawPadHold = 60;
+
             public bool On => _on;
+
+            /// <summary>
+            /// Review (B573): the room was entered by a walked exit and the player has not had control here yet: the
+            /// leader may be found by its character id (<see cref="LeaderTrack.End"/>).
+            /// </summary>
+            public bool WalkIn => _on && _walkIn > 0;
+
+            /// <summary>
+            /// Review (B573): the Jecht Shot's raw-pad loop drops the walker this update (<see cref="Decide"/>): seen
+            /// while the player had no control, until the player has control again (the loop leaves and returns
+            /// between kicks and attempts: the leader must not flip with it); seen with control, for
+            /// <see cref="RawPadHold"/> updates after it was last seen. A battle or another room ends it.
+            /// </summary>
+            public bool RawPad => _rawPad > 0;
 
             /// <summary>
             /// One game update (<paramref name="update"/>, the snapshot's update number): the same update drawn
             /// again counts nothing, and updates skipped between two drawn frames count as that many ticks.
+            /// <paramref name="minigameState"/>: this update's native mini-game state, read for its raw-pad loop. It
+            /// is required here (review, B573): with a default, a call that passes only the update number bound to
+            /// the one-tick overload and read the number as the state.
             /// </summary>
-            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame,
-                bool cut, bool fading, uint update)
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool cut, bool fading,
+                uint update, uint minigameState)
             {
                 long gap = (long)update - (long)_update;
                 if (gap == 0) return _on;
                 _update = update;
-                return Advance(playerControl, battle, mapChange, level, minigame, cut, fading,
-                    gap < 0 || gap > 60 ? 1 : (int)gap);
+                return Advance(playerControl, battle, mapChange, level, cut, fading,
+                    gap < 0 || gap > 60 ? 1 : (int)gap, minigameState);
             }
 
             /// <summary>
-            /// One tick (for the tests): returns whether the choice applies to the leader now. A mini-game
-            /// (<paramref name="minigame"/>) is treated as battle: never drawn, and the state is kept for after it.
-            /// Lane B541: <paramref name="cut"/> (a camera cut) and <paramref name="fading"/> (a screen fade) are a
-            /// scene's direction while the player has no control (<see cref="IsScene"/>). Windows and motions are not
-            /// read: every interaction has them too. Another room (also after a battle's) disarms the gate until the
-            /// player controls the leader there, so its fade-in is no scene.
+            /// One tick (for the tests): returns whether the choice applies to the leader now. Lane B541:
+            /// <paramref name="cut"/> (a camera cut) and <paramref name="fading"/> (a screen fade) are a scene's
+            /// direction while the player has no control (<see cref="IsScene"/>). Windows and motions are not read:
+            /// every interaction has them too. Another room (also after a battle's) starts with its entry
+            /// (<see cref="EntryTicks"/>), so its fade-in is no scene. <paramref name="minigameState"/>: the
+            /// mini-game state of this tick (no update number here: that is the eight-argument <see cref="Step"/>).
             /// </summary>
-            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame = false,
-                bool cut = false, bool fading = false) =>
-                Advance(playerControl, battle, mapChange, level, minigame, cut, fading, 1);
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool cut = false,
+                bool fading = false, uint minigameState = 0) =>
+                Advance(playerControl, battle, mapChange, level, cut, fading, 1, minigameState);
 
-            /// <summary>Backwards-compatible step without a scene reading (a beat that cannot be a scene).</summary>
-            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame) =>
-                Advance(playerControl, battle, mapChange, level, minigame, false, false, 1);
-
-            private bool Advance(bool playerControl, bool battle, bool mapChange, string level, bool minigame,
-                bool cut, bool fading, int ticks)
+            private bool Advance(bool playerControl, bool battle, bool mapChange, string level, bool cut, bool fading,
+                int ticks, uint minigameState)
             {
                 bool sameRoom = level == _level;
+                // review (B573): the Jecht Shot's drop lasts the whole game (RawPad): without control, until the
+                // player has control again; with control, RawPadHold updates after the loop was last seen
+                if (!sameRoom || battle) { _rawPad = 0; _rawPadSticky = false; }
+                else if ((minigameState & 0xff) == RawPadReason) { _rawPad = RawPadHold; _rawPadSticky |= !playerControl; }
+                else if (_rawPad > 0)
+                {
+                    if (_rawPadSticky)
+                    {
+                        if (playerControl && !mapChange) { _rawPad = 0; _rawPadSticky = false; }
+                    }
+                    else _rawPad = Math.Max(0, _rawPad - ticks);
+                }
                 // a walked exit: the fade handed back, the map changes a moment later, the walker goes with the player
                 // (settled one update on, when a battle's level is known to be one)
                 if (!sameRoom && _exit > 0) _carry = true;
                 _level = level;
-                if (!sameRoom) _armed = false;
-                if (battle || minigame) { _pending = 0; _exit = 0; _carry = false; return false; }
+                if (!sameRoom)
+                {
+                    _armed = false;
+                    _entry = EntryTicks;
+                    _walkIn = !battle && _sinceControl <= WalkInReach ? WalkInTicks : 0;
+                }
+                if (battle)
+                {
+                    _pending = 0; _exit = 0; _carry = false; _walkIn = 0; _sinceControl = NoControlLong;
+                    return false;
+                }
+                if (playerControl && !mapChange) { _sinceControl = 0; _walkIn = 0; }
+                else if (_sinceControl < NoControlLong) _sinceControl += ticks;
+                if (sameRoom && !fading && _walkIn > 0) _walkIn = Math.Max(0, _walkIn - ticks);
                 if (_carry) { _carry = false; _exit = 0; _on = true; }
                 if (playerControl && !mapChange) { _on = true; _armed = true; _pending = 0; _exit = 0; _cut = false; }
+                else if (_on && !_armed && !mapChange && sameRoom)
+                {
+                    // the room's entry: its fade-in and its camera cut are no scene, however long the walk-in
+                    if (fading) _entry = EntryTicks;
+                    else if ((_entry -= ticks) <= 0) { _entry = 0; _armed = true; }
+                    _pending = 0;
+                }
                 else if (_on && _armed && !mapChange && sameRoom)
                 {
                     if (_pending > 0)
@@ -679,7 +868,8 @@ namespace FFXU.Runtime
             public void Reset()
             {
                 _on = false; _armed = false; _cut = false; _carry = false;
-                _pending = 0; _exit = 0; _level = "";
+                _pending = 0; _exit = 0; _entry = 0; _walkIn = 0; _sinceControl = NoControlLong; _level = "";
+                _rawPad = 0; _rawPadSticky = false;
             }
         }
     }

@@ -38,6 +38,7 @@ mod party_picker; // lane B150 (party-picker)
 mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page)
 mod jecht_spheres; // lane B436 (jecht-sphere-map): the spheres placed in a room, the save's bits
+mod forced_paths; // lane B579 (sin-forced-paths): the event lines that force the player's direction
 mod status_overdrive; // lane B162 (status-page)
 mod fx;
 mod import_recent; // lane B8 (loading screens)
