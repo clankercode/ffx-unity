@@ -927,13 +927,13 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>The share of its light the room keeps away from the pools (the room gets richer, not brighter).</summary>
         internal const float Dim = .9f;
         /// <summary>A pool's light at its crystal (before the strength), and the bark grain's glow.</summary>
-        internal const float PoolGain = 1.1f, WoodGain = .75f;
+        internal const float PoolGain = 1.1f, WoodGain = .4f;
 
         private sealed class Draw
         {
             public Mesh Mesh = null!;
             public Material Material = null!;
-            public Material? Source;
+            public Material? Source; // set only when the source material scrolls its UVs (checked once, at build)
             public Bounds WorldBounds;
             public readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
         }
@@ -991,7 +991,7 @@ namespace FFXU.Runtime.Looks.Flora
                     mesh.SetUVs(7, pm.Weights);
                     mesh.SetTriangles(pm.Triangles, 0, false);
                     Finish(mesh, pm.Bounds);
-                    _draws.Add(new Draw { Mesh = mesh, Material = mat, Source = src, WorldBounds = Expand(pm.Bounds) });
+                    _draws.Add(new Draw { Mesh = mesh, Material = mat, Source = Scrolls(src), WorldBounds = Expand(pm.Bounds) });
                     Plants += 1;
                     PlantTriangles += pm.Triangles.Count / 3;
                 }
@@ -1009,7 +1009,7 @@ namespace FFXU.Runtime.Looks.Flora
                     mesh.SetColors(om.Colours);
                     mesh.SetTriangles(om.Triangles, 0, false);
                     Finish(mesh, om.Bounds);
-                    var d = new Draw { Mesh = mesh, Material = _light, Source = src, WorldBounds = om.Bounds };
+                    var d = new Draw { Mesh = mesh, Material = _light, Source = Scrolls(src), WorldBounds = om.Bounds };
                     var b = d.Block;
                     var tex = src.HasProperty(TexId) ? src.GetTexture(TexId) : null;
                     b.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
@@ -1076,6 +1076,10 @@ namespace FFXU.Runtime.Looks.Flora
             WoodMats = data.WoodMats;
         }
 
+        /// <summary>The source material when it scrolls its UVs (the copy follows its offset each frame), else null.</summary>
+        private static Material? Scrolls(Material? src) =>
+            src != null && src.IsKeywordEnabled("FFX_UV_SCROLL") && src.HasProperty(UvOffsetId) ? src : null;
+
         private static Bounds Expand(Bounds b) { b.Expand(4f * UnitsPerMetre); return b; } // sway and motes drift
 
         private Mesh NewMesh(string name, int vertices)
@@ -1103,7 +1107,7 @@ namespace FFXU.Runtime.Looks.Flora
                 var d = _draws[i];
                 if (!GeometryUtility.TestPlanesAABB(_planes, d.WorldBounds)) continue;
                 var src = d.Source;
-                if (src != null && src.IsKeywordEnabled("FFX_UV_SCROLL") && src.HasProperty(UvOffsetId))
+                if (src != null)
                 {
                     if (d.Material == _light) d.Block.SetVector(UvOffsetId, src.GetVector(UvOffsetId));
                     else d.Material.SetVector(UvOffsetId, src.GetVector(UvOffsetId));

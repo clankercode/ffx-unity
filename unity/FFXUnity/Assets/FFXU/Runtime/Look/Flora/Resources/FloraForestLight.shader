@@ -6,7 +6,7 @@
 // lit texels do, and a surface no crystal reaches is left exactly as the game draws it.
 //   Pools: each crystal (the game's and FloraForest's copies) lights the surfaces round it in its own colour, falling
 //   off softly to its radius, more on the side that faces it.
-//   Living wood: the bark texture's own grain (its high-pass: the texel above the blurred texel) glows in patches,
+//   Living wood: the bark texture's own grain (a band-pass: its ridges above the blurred bark) glows in patches,
 //   masked by world noise and fading up the trunk from the walk floor, breathing slowly.
 // Remastered only; Classic never draws it. No depth or normals written (the room's surface already wrote them).
 Shader "Hidden/FFXU/Look/FloraForestLight"
@@ -97,31 +97,44 @@ Shader "Hidden/FFXU/Look/FloraForestLight"
             float dist2 = dot(d, d);
             if (dist2 >= L.w * L.w) continue;
             float dist = sqrt(dist2);
+            // a soft pool: smooth to the radius, so the light reaches the roots round a cluster, not only its foot
             float f = 1 - dist / L.w;
-            f *= f;
+            f = f * f * (3.0 - 2.0 * f);
             float facing = saturate(dot(n, d / max(dist, 1e-3)) * .6 + .4);
             pool += _ForestLightColours[k].rgb * f * facing;
         }
+        // overlapping pools share their light rather than stack it: a lone pool keeps most of its colour, a dense
+        // cluster tops out near one and a half pools, so the curve never clips a grove to white (richer, not brighter)
+        pool /= 1 + .5 * max(pool.r, max(pool.g, pool.b));
 
         // the bark's own grain, in patches, near the floor
         float wood = 0;
         [branch] if (_ForestWood > .5 && _ForestParams.y > 0)
         {
-            float lum = dot(t.rgb, float3(.299, .587, .114));
-            float blur = dot(SAMPLE_TEXTURE2D_BIAS(_Tex, sampler_Tex, i.uv, 3.0).rgb, float3(.299, .587, .114));
-            float grain = saturate((lum - blur) * 7.0 - .03);
-            // a few broad patches (about 4 m across, broken up at 1 m), not an even scatter of glints
-            float patches = smoothstep(.55, .75, ForestNoise(i.world / 40.0) * .75 + ForestNoise(i.world / 11.0) * .25);
-            float along = 1 - smoothstep(1.5, 6.5, i.height);
+            // the grain at the bark's ridge scale (a band of its texture, not single texels), so it glows in soft
+            // veins rather than glitter
+            float3 lw = float3(.299, .587, .114);
+            float ridge = dot(SAMPLE_TEXTURE2D_BIAS(_Tex, sampler_Tex, i.uv, 2.5).rgb, lw);
+            float blur = dot(SAMPLE_TEXTURE2D_BIAS(_Tex, sampler_Tex, i.uv, 5.5).rgb, lw);
+            float grain = smoothstep(.05, .25, ridge - blur);
+            // a few broad patches (about 4 m across, broken up at 1 m), most of the bark left dark
+            float patches = smoothstep(.62, .82, ForestNoise(i.world / 40.0) * .75 + ForestNoise(i.world / 11.0) * .25);
+            // low on the trunk and the roots: strongest at the floor, gone by 2.5 m; never under a branch
+            float along = 1 - smoothstep(.3, 2.5, i.height);
             float below = smoothstep(-8.0, -3.0, i.height);
+            float side = smoothstep(-.5, -.15, n.y);
             float breathe = .8 + .2 * sin(_ffx_time * .45 + ForestNoise(i.world / 40.0) * 6.2832);
-            wood = grain * patches * along * below * breathe;
+            wood = grain * patches * along * below * side * breathe;
         }
 
-        float3 add = (albedo * .8 + .1) * pool * _ForestParams.x + _ForestWoodColour.rgb * wood * _ForestParams.y;
+        float3 c0 = albedo * i.colour.rgb * (1 + _Emissiveness.rgb);
+        // the pool lights the surface by its texture, but never more than about one and a half times what the room
+        // already gives it (plus a little, so dark ground still shows the colour): a pale bark the game keeps dim
+        // stays dim and takes the crystal's tint, it does not turn white
+        float3 lit = min(albedo * .8 + .1, c0 * 1.5 + .06);
+        float3 add = lit * pool * _ForestParams.x + _ForestWoodColour.rgb * wood * _ForestParams.y;
         if (dot(add, add) < 1e-8) clip(-1);
 
-        float3 c0 = albedo * i.colour.rgb * (1 + _Emissiveness.rgb);
         if (_ShadowReceive > .5) c0 *= FfxuMapShadow(c0, i.world, n);
         float depth = -TransformWorldToView(i.world).z;
         float3 was = ForestFinish(c0, depth);
