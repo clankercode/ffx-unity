@@ -10,6 +10,11 @@ Round 3 of B532 for the Forest, built from the owner's picks on the redesign gal
 Starts after B548 macalania-lake is ready. Branch from `lane/macalania-crystal-look` (both lanes touch
 `FloraMacalania.cs`; merge B548's branch whenever it moves). Leave `maca*` rooms to B548.
 
+Also (2026-12-20 report audit): `.scratch/owner-2026-12-20z/reports/2026-12-18_0152_mcfr00/` (build 236): "on the
+branch to the left of yuna, there is a few crystals that are hovering in the air and look a bit weird." Every crystal
+piece in the forest sits on its branch or the ground (root it to the surface under it), checked in mcfr00 at the game
+camera. This lane was briefed 2026-12-18 but never started; start it from `ffxu-dev` now (B548 has landed).
+
 ## Read first
 
 - `docs/lanes/briefs/B532-macalania-crystal-look.md`: the owner's report in mcfr02 ("the textures for the remastered
