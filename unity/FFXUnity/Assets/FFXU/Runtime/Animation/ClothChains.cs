@@ -160,6 +160,8 @@ namespace FFXU.Runtime.Animation
             public readonly Quaternion[] PoseRest;
             public readonly Quaternion[] Written;
             public bool WrittenValid;
+            // Lane B577: how long (seconds) this chain has been slow on a still ragdoll; past RagdollSleepSeconds it holds.
+            public float Still;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -996,10 +998,31 @@ namespace FFXU.Runtime.Animation
             LastFloorContacts = 0;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
+            // Lane B577: a ragdoll's root lies on the ground it fell on (RagdollDirector puts it at the body's floor), so
+            // where no walk floor is published (a battle) that ground is the floor its cloth rests on.
+            bool ragdolled = Ragdolled && RagdollAware;
+            if (!_hasFloor && ragdolled && _hasDrape && actorRoot != null)
+            {
+                _floor = new Plane(Vector3.up, actorRoot.position);
+                _hasFloor = true;
+            }
+            _ragdollStep = ragdolled;
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
             if (_hasDrape) SnapshotBody();
+            // Lane B577: a ragdoll's body lying still (its hips and chest hardly move this step)
+            _bodyStill = false;
+            if (_ragdollStep && _hipsBone != null && _chestBone != null && stepDt > 1e-6f)
+            {
+                float bodyScale = _hipsBone.lossyScale.magnitude / Mathf.Sqrt(3f);
+                if (bodyScale < 1e-5f || !float.IsFinite(bodyScale)) bodyScale = 1f;
+                float moved = Mathf.Max((_pHips - _lastHips).magnitude, (_pChest - _lastChest).magnitude) / stepDt;
+                _bodyStill = _hasLastBody && moved < RagdollStillBodySpeed * bodyScale;
+            }
+            _hasLastBody = _ragdollStep && _hipsBone != null && _chestBone != null;
+            _lastHips = _pHips;
+            _lastChest = _pChest;
             ClothMode? globalOverride = ClothModes.Override;
             var stepped = _skinStepped;
 
@@ -1113,6 +1136,10 @@ namespace FFXU.Runtime.Animation
             }
 
             bool collides = Collides(spec);
+            // Lane B577: a chain on a still ragdoll that has been slow for RagdollSleepSeconds holds where it lies (a spring
+            // pressed against a body capsule never quite stops creeping); the body moving again wakes it.
+            bool asleep = !cut && st.Initialized && !spec.HairSpring && _bodyStill && st.Still >= RagdollSleepSeconds;
+            float fastest = 0f, chainScale = 1f;
             Transform? rootParent = st.Transforms[0] != null ? st.Transforms[0].parent : null;
             Matrix4x4 rootToWorld = rootParent != null ? rootParent.localToWorldMatrix : Matrix4x4.identity;
             for (int i = 0; i < st.LinkCount; i++)
@@ -1135,11 +1162,14 @@ namespace FFXU.Runtime.Animation
                 Vector3 targetDir = restWorldDir;
                 if (spec.DrapeWithGravity)
                 {
+                    // Lane B577 (owner report nagi00_a): a ragdoll lies down, so straight down points into its body; the
+                    // drape aims along the body (from the chest to the hips) leaned to the ground, and "outward" and
+                    // "above the chest" are the body's, not the world's. Upright, _bodyUp is world up: as before.
                     Vector3 outward = ComputeOutwardHorizontal(st, origin, st.Transforms[0].position);
                     float bias = spec.OutwardBias;
-                    if (_chestBone != null && st.Transforms[0].position.y > _pChest.y)
+                    if (_chestBone != null && Vector3.Dot(st.Transforms[0].position - _pChest, _bodyUp) > 0f)
                         bias = Mathf.Max(bias, 0.24f);
-                    targetDir = (Vector3.down + outward * bias).normalized;
+                    targetDir = (_drapeDown + outward * bias).normalized;
                 }
                 // Lane B438: the authored tip (the chain's bind pose carried by the root's parent) says which side of a
                 // leg, arm or the torso this link belongs on; a capsule push always goes to that side. The rest the link
@@ -1171,7 +1201,15 @@ namespace FFXU.Runtime.Animation
                 {
                     Vector3 dir;
                     Vector3 resolvedTip;
-                    if (spec.HairSpring)
+                    chainScale = worldScale;
+                    if (asleep)
+                    {
+                        dir = st.CurTip[i] - origin;
+                        dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
+                        resolvedTip = origin + dir * len;
+                        st.Vel[i] = Vector3.zero;
+                    }
+                    else if (spec.HairSpring)
                     {
                         Vector3 nextTip = StepHairSpring(st, i, origin, restTip, len, dt, worldScale, externalAccel * worldScale);
                         dir = nextTip - origin;
@@ -1194,6 +1232,11 @@ namespace FFXU.Runtime.Animation
                         float alpha60 = 1f - Mathf.Exp(-spec.Stiffness / 60f);
                         float k = alpha60 * 3600f;
                         float c = (alpha60 - Mathf.Log(Mathf.Clamp(1f - spec.Drag, 1e-3f, 1f))) * 60f;
+                        // Lane B577: a tumbling ragdoll's joints swing and stop hard; its cloth follows them damped, and
+                        // no faster than RagdollMaxLinkSpeed against the joint it hangs from, so a snap never flings it.
+                        bool calm = _ragdollStep;
+                        if (calm) c *= RagdollDamping;
+                        float capSpeed = RagdollMaxLinkSpeed * worldScale;
                         Vector3 accel = Vector3.down * (spec.Gravity * worldScale) + externalAccel * worldScale;
                         Vector3 x = st.CurTip[i], v = st.Vel[i], o0 = st.PrevOrigin[i];
                         // Lane B514 (owner report 1625_hiku20): the damper brakes the link against the point it hangs
@@ -1209,6 +1252,11 @@ namespace FFXU.Runtime.Animation
                             Vector3 o = s == steps ? origin : Vector3.Lerp(o0, origin, s / (float)steps);
                             Vector3 before = x;
                             v += (accel + (o + restDir * len - x) * k - (v - vo) * c - v * air) * h;
+                            if (calm)
+                            {
+                                Vector3 rel = v - vo;
+                                if (rel.sqrMagnitude > capSpeed * capSpeed) v = vo + rel.normalized * capSpeed;
+                            }
                             x += v * h;
                             dir = x - o;
                             dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
@@ -1272,6 +1320,9 @@ namespace FFXU.Runtime.Animation
                         }
                     }
 
+                    if (_ragdollStep)
+                        fastest = Mathf.Max(fastest,
+                            ((resolvedTip - origin) - (st.CurTip[i] - st.PrevOrigin[i])).magnitude / dt);
                     st.PrevTip[i] = st.CurTip[i];
                     st.CurTip[i] = resolvedTip;
                     st.PrevOrigin[i] = origin;
@@ -1313,6 +1364,9 @@ namespace FFXU.Runtime.Animation
                     bone.rotation = Quaternion.FromToRotation(restWorldDir, dir) * restWorldRot;
                 }
             }
+            // Lane B577: slow links on a still ragdoll count towards sleep; anything else wakes the chain
+            if (dt > 1e-6f)
+                st.Still = _bodyStill && !cut && fastest < RagdollSleepLinkSpeed * chainScale ? st.Still + dt : 0f;
             st.Initialized = true;
         }
 
@@ -1379,6 +1433,40 @@ namespace FFXU.Runtime.Animation
         /// above it (a snap the cut test missed) is not a speed the cloth should chase.</summary>
         internal const float MaxOriginSpeed = 200f;
 
+        /// <summary>
+        /// Lane B577: the character is a ragdoll this tick (its body override owns the root: KO'd, thrown). Set by the
+        /// caller before <see cref="Tick"/>; the drape then hangs relative to the body, rests on the ground under the
+        /// root, and is damped and speed-capped.
+        /// </summary>
+        public bool Ragdolled { get; set; }
+
+        /// <summary>Lane B577, for tests and the before picture (<c>--no-ragdoll-cloth</c>): false treats a ragdoll's
+        /// cloth as a standing body's.</summary>
+        internal static bool RagdollAware = !GameSettings.Flag("no-ragdoll-cloth");
+
+        /// <summary>Lane B577: how far a ragdoll's drape leans from along the body toward world down (0 along the body, 1
+        /// straight down). Half: lying on its back, a scarf falls across the body to the ground beside it.</summary>
+        internal const float RagdollGravityShare = 0.5f;
+
+        /// <summary>Lane B577: a ragdoll's cloth damper, times the standing one.</summary>
+        internal const float RagdollDamping = 2.5f;
+
+        /// <summary>Lane B577: fastest a ragdoll's cloth link moves against the joint it hangs from (units/s at scale 1;
+        /// about 4.5 m/s on a 14-unit character).</summary>
+        internal const float RagdollMaxLinkSpeed = 40f;
+
+        /// <summary>Lane B577: a ragdoll's body counts as still below this speed of its hips and chest (units/s at scale 1).
+        /// </summary>
+        internal const float RagdollStillBodySpeed = 0.5f;
+        /// <summary>Lane B577: a chain on a still ragdoll sleeps once every link has moved slower than
+        /// <see cref="RagdollSleepLinkSpeed"/> against its joint for this long.</summary>
+        internal const float RagdollSleepSeconds = 0.25f;
+        internal const float RagdollSleepLinkSpeed = 4f;
+
+        private Vector3 _bodyUp = Vector3.up, _drapeDown = Vector3.down;
+        private bool _ragdollStep, _bodyStill, _hasLastBody;
+        private Vector3 _lastHips, _lastChest;
+
         /// <summary>Review B438: the longest step Tick takes (StateView3D passes game time below 0.25 s).</summary>
         internal const float MaxStepSeconds = 0.25f;
 
@@ -1442,12 +1530,15 @@ namespace FFXU.Runtime.Animation
 
         private Vector3 ComputeOutwardHorizontal(ChainState st, Vector3 linkOrigin, Vector3 chainRoot)
         {
+            // Lane B577: "horizontal" is across the body's up (_bodyUp): world up unless the body is a ragdoll.
+            Vector3 up = _bodyUp;
             // For neck/head-mounted chains (e.g. back braid or front scarf), the root link's own rest direction
             // tells which side of the torso it belongs on even when the character leans sharply forward running.
-            if (_chestBone != null && chainRoot.y > _pChest.y && st.LinkCount > 0 && st.Transforms[0].parent != null)
+            if (_chestBone != null && Vector3.Dot(chainRoot - _pChest, up) > 0f && st.LinkCount > 0
+                && st.Transforms[0].parent != null)
             {
                 Vector3 rootRest = st.Transforms[0].parent.rotation * (st.RestLocalRot[0] * st.RestLocalDir[0]);
-                rootRest.y = 0f;
+                rootRest -= up * Vector3.Dot(rootRest, up);
                 if (rootRest.sqrMagnitude > 0.04f)
                     return rootRest.normalized;
             }
@@ -1465,11 +1556,11 @@ namespace FFXU.Runtime.Animation
             else return Vector3.zero;
 
             Vector3 delta = chainRoot - axisPoint;
-            delta.y = 0f;
+            delta -= up * Vector3.Dot(delta, up);
             if (delta.sqrMagnitude < 1e-6f)
             {
                 delta = linkOrigin - axisPoint;
-                delta.y = 0f;
+                delta -= up * Vector3.Dot(delta, up);
             }
             return delta.sqrMagnitude > 1e-6f ? delta.normalized : Vector3.zero;
         }
@@ -1495,6 +1586,21 @@ namespace FFXU.Runtime.Animation
             if (_rightToes != null) _pRToes = _rightToes.position;
             if (_leftUpperLeg != null) _mLThigh = _leftUpperLeg.localToWorldMatrix;
             if (_rightUpperLeg != null) _mRThigh = _rightUpperLeg.localToWorldMatrix;
+            // Lane B577: the drape's down and the body's up. Upright (or no torso): world down and up, as before. A
+            // ragdoll: the body's up is from the hips to the chest, and the drape hangs along the body toward the hips
+            // leaned RagdollGravityShare of the way to the ground (it lies on the floor plane Tick gives it).
+            _bodyUp = Vector3.up;
+            _drapeDown = Vector3.down;
+            if (_ragdollStep && _chestBone != null && _hipsBone != null)
+            {
+                Vector3 axis = _pChest - _pHips;
+                if (axis.sqrMagnitude > 1e-8f)
+                {
+                    _bodyUp = axis.normalized;
+                    Vector3 d = Vector3.Lerp(-_bodyUp, Vector3.down, RagdollGravityShare);
+                    _drapeDown = d.sqrMagnitude > 1e-4f ? d.normalized : Vector3.down;
+                }
+            }
         }
 
         private bool ResolveBodyCapsules(ChainState st, int joint, ref Vector3 tip, Vector3 origin, Vector3 authoredTip,

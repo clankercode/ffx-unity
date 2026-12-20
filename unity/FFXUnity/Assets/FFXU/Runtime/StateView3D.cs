@@ -2706,6 +2706,8 @@ namespace FFXU.Runtime
                 // identity rig seam) keeps the world's step, as before the lane.
                 if (_reserveHolderNodes.Contains(kv.Key)
                     && _reserveHolderCache.TryGetValue(kv.Key, out var reserve) && reserve.Figure?.Chains != null) continue;
+                // Lane B577: a body whose override owns the root is a ragdoll (KO'd, thrown): its cloth hangs along it.
+                n.ClothChains.Ragdolled = n.Override is { OwnsRoot: true };
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
             }
         }
