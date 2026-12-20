@@ -2696,6 +2696,9 @@ namespace FFXU.Runtime
             _clothLastGameTime = drawnTime;
             float alpha = view.Cut ? 1f : view.Alpha;
             var clothView = Effects.EffectsRuntime.Instance?.Cloth;
+            // Lane B577: the room's walk mesh as the floor draped cloth rests on, in every room (a rebuilt 2D room's own
+            // floor wins while it draws).
+            Rooms3D.WalkMeshFloor.Tick(cur.World.Level, cur.World.Map, IsBattleSnapshot(cur));
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
@@ -4018,6 +4021,7 @@ namespace FFXU.Runtime
         {
             if (Instance == this)
             {
+                Rooms3D.WalkMeshFloor.Clear();
                 HasGameViewProjection = false;
                 GameViewProjection = Matrix4x4.identity;
                 _gameVpCurrentUpdate = -1;
