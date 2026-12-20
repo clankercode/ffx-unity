@@ -13,10 +13,18 @@ namespace FFXU.Runtime.UI.Text
     /// bold in the look's key colour) with a badge behind it, on the line's baseline. The text is the plain text
     /// <c>MessageView.Clean</c> made (keys as <c>[label]</c>, remembered by <see cref="KeyRunText.Remember"/>); the
     /// label is set through <see cref="Ui.Text"/>, which hands such a text here. The label's lines are broken here
-    /// (<see cref="KeyRunText.Wrap"/>, so the badge knows each run's line) at its own width, and the badges are placed
+    /// (<see cref="KeyRunText.Wrap"/>, so the badge knows each run's line) where they fit, and the badges are placed
     /// as a window places them (<see cref="KeyRunText.Place"/>) and painted in the label's own draw, before its text:
     /// no element joins the view, and the label's size is its text's. A text that names no key gives the label back
     /// as it was (rich text, draw).
+    /// <para>
+    /// Lane B575: where a line may end. A label with a width of its own breaks its lines inside that width. A label
+    /// exactly as wide as its text (a footer's hint at the end of a row, no width of its own) breaks them inside the
+    /// room its parent leaves it (<see cref="Room"/>), never inside the width its own text gives it: that width is
+    /// the last line's (or the last text's) once the lines are broken, and breaking the text again there narrowed the
+    /// Monster Arena's hint at every layout, to two letters a line under an empty footer (the owner, 2026-12-17).
+    /// Any other label (a width from a sheet, stretched in a column) breaks its lines inside its own width, as before.
+    /// </para>
     /// </summary>
     internal sealed class KeyRunLabel
     {
@@ -40,6 +48,12 @@ namespace FFXU.Runtime.UI.Text
         private float _height, _block, _probe;
         // what the last layout was made for: the lines are broken and the badges placed again when one changes
         private float _width = float.NaN, _size = float.NaN, _perPoint = float.NaN;
+        // Lane B575: the width the lines were broken inside (NaN while the text is shown whole) and the room its parent
+        // left the label then; the lines are kept while the room stays
+        private float _offer = float.NaN, _room = float.NaN;
+        // Lane B575: the parents whose geometry is followed (a label only as wide as its content changes shape
+        // when its row does, without a geometry change of its own)
+        private readonly List<VisualElement> _watched = new List<VisualElement>(1);
         private UnityEngine.TextCore.Text.FontAsset _font;
         private TextAnchor _anchor;
 
@@ -138,17 +152,23 @@ namespace FFXU.Runtime.UI.Text
             _label.generateVisualContent = _textDraw;
             _textDraw = null;
             _label.UnregisterCallback(_moved);
+            foreach (VisualElement parent in _watched) parent.UnregisterCallback(_moved);
+            _watched.Clear();
             _label.RemoveFromClassList(Class);
             _label.enableRichText = _richBefore;
             _source = _rich = _laid = null;
             _count = 0;
             _width = float.NaN;
+            _offer = _room = float.NaN;
             _label.MarkDirtyRepaint();
         }
 
+        /// <summary>Whether the label shows its text as it is, no line of its own broken yet.</summary>
+        private bool Whole => string.Equals(_label.text, _rich, StringComparison.Ordinal);
+
         /// <summary>
-        /// The lines broken at the label's width and the badges placed (again only when the width, the size, the
-        /// font, the screen's scale or the text changed).
+        /// The lines broken where they fit and the badges placed (again only when the label's size, the font, the
+        /// screen's scale, the room its parent leaves it or the text changed).
         /// </summary>
         private void Layout(bool changed)
         {
@@ -156,29 +176,71 @@ namespace FFXU.Runtime.UI.Text
             var style = _label.resolvedStyle;
             float width = _label.contentRect.width, size = style.fontSize;
             bool laidOut = _label.panel != null && width > 1f && float.IsFinite(width) && size > 0f;
-            if (!laidOut)
-            {
-                // not laid out yet: the text as one run of lines; the badges come with the first layout
-                if (_label.text != _rich) _label.text = _rich;
-                _count = 0;
-                _width = float.NaN;
-                return;
-            }
             float perPoint = PointsPerPixel;
             var font = style.unityFontDefinition.fontAsset;
             var anchor = style.unityTextAlign;
-            if (!changed && Same(width, _width) && Same(size, _size) && Same(perPoint, _perPoint)
-                && ReferenceEquals(font, _font) && anchor == _anchor)
+            float offer = width;
+            // Lane B575: a label as wide as its text (its lines broken before: as wide as the lines it shows) breaks
+            // its lines inside the room its parent leaves it. The room is not in the label's own geometry, so it is
+            // read on every call, and its parent's geometry is followed for it (Watch).
+            bool byContent = false, exact = false;
+            float room = float.NaN;
+            if (laidOut && Wraps(style))
+            {
+                exact = AsWideAsItsText(_label);
+                if (exact || SizedByContent(_label))
+                {
+                    byContent = true;
+                    room = Room(_label);
+                    Watch();
+                }
+            }
+            if (laidOut)
+            {
+                if (!changed && Same(width, _width) && Same(size, _size) && Same(perPoint, _perPoint)
+                    && ReferenceEquals(font, _font) && anchor == _anchor
+                    && (!byContent || Same(room, _room)))
+                    return;
+                _width = width; _size = size; _perPoint = perPoint; _font = font; _anchor = anchor;
+                // a label set never to break its lines keeps them; one that breaks them has them broken here, where
+                // they fit
+                _wraps = true;
+                if (byContent)
+                {
+                    if (!(room > 1f) || !float.IsFinite(room)) laidOut = false; // its parent is not laid out yet
+                    else if (exact)
+                    {
+                        // as wide as its text: the room is the measure, at a new text too (the last text's width is
+                        // no measure); lines broken before stay in a room that stays, and go whole or are broken
+                        // again in one that changed
+                        bool keep = !changed && !Whole && Same(room, _room);
+                        offer = keep ? _offer : changed || !Whole ? room : Mathf.Min(room, width);
+                    }
+                    else offer = width; // its box is a width of its own (a sheet's, or shrunk by its row): the lines fit it
+                    _room = room;
+                }
+            }
+            if (!laidOut)
+            {
+                // not laid out yet: the text as one run of lines; the badges come with the next layout
+                _offer = float.NaN;
+                _count = 0;
+                _width = float.NaN;
+                if (_label.text != _rich) _label.text = _rich;
                 return;
-            _width = width; _size = size; _perPoint = perPoint; _font = font; _anchor = anchor;
-            // a label set never to break its lines keeps them; one that breaks them has them broken here, half a
-            // point inside its width, so that it never breaks one again itself (a run's padding is no-break)
-            _wraps = style.whiteSpace != WhiteSpace.NoWrap && style.whiteSpace != WhiteSpace.Pre;
+            }
             _probe = Measure("0");
-            // Review of B465: a text whose every line fits is left as it is. A label as wide as its own text (in a
-            // row, no width of its own) is exactly its widest line wide, so breaking half a point inside that width
-            // broke the line, narrowed the label and broke it again at the next layout, down to a word a line.
-            _laid = _wraps && Measure(_rich) > width + 0.5f ? KeyRunText.Wrap(_rich, width - 0.5f, Measure) : _rich;
+            // Review of B465: a text whose every line fits is left as it is.
+            if (_wraps && Measure(_rich) > offer + 0.5f)
+            {
+                _laid = KeyRunText.Wrap(_rich, offer - 0.5f, Measure);
+                _offer = offer;
+            }
+            else
+            {
+                _laid = _rich;
+                _offer = float.NaN;
+            }
             if (_label.text != _laid) _label.text = _laid;
             KeyRunText.Find(_laid, _runs);
             _count = _runs.Count;
@@ -193,6 +255,127 @@ namespace FFXU.Runtime.UI.Text
             _block = _label.MeasureTextSize(_laid, 0f, VisualElement.MeasureMode.Undefined, 0f,
                 VisualElement.MeasureMode.Undefined).y;
             _label.MarkDirtyRepaint();
+        }
+
+        private static bool Wraps(IResolvedStyle style) =>
+            style.whiteSpace != WhiteSpace.NoWrap && style.whiteSpace != WhiteSpace.Pre;
+
+        /// <summary>Lane B575: whether <paramref name="e"/>'s parent is followed for its geometry.</summary>
+        private void Watch()
+        {
+            var parent = _label.parent;
+            if (parent == null || _watched.Contains(parent)) return;
+            _watched.Add(parent);
+            parent.RegisterCallback(_moved);
+        }
+
+        /// <summary>
+        /// Lane B575: whether no width of <paramref name="e"/>'s own is set in its inline style (a width, a flex
+        /// basis): a box is then sized by the layout, by a sheet, or by its content. (A sheet's width is not told
+        /// apart here: the box shows it, see <see cref="AsWideAsItsText"/> and <see cref="SizedByContent"/>.)
+        /// </summary>
+        private static bool NoWidthOfItsOwn(VisualElement e)
+        {
+            var inline = e.style;
+            if (inline.width.keyword == StyleKeyword.Undefined && inline.width.value.value != 0f) return false;
+            return !(inline.flexBasis.keyword == StyleKeyword.Undefined && inline.flexBasis.value.value != 0f);
+        }
+
+        /// <summary>
+        /// Lane B575: how wide <paramref name="e"/>'s content is, in points: a label's text on one line (its lines'
+        /// widest), a box's children side by side (a row) or over one another (a column), inside its padding and
+        /// border. A child with a width of its own counts as that width. NaN when a text cannot be measured yet.
+        /// </summary>
+        private static float NaturalWidth(VisualElement e)
+        {
+            var s = e.resolvedStyle;
+            float frame = s.paddingLeft + s.paddingRight + s.borderLeftWidth + s.borderRightWidth;
+            if (e is Label label)
+            {
+                var mode = VisualElement.MeasureMode.Undefined;
+                return label.MeasureTextSize(label.text, 0f, mode, 0f, mode).x + frame;
+            }
+            bool row = s.flexDirection == FlexDirection.Row || s.flexDirection == FlexDirection.RowReverse;
+            float natural = frame;
+            for (int i = 0; i < e.childCount; i++)
+            {
+                var c = e[i];
+                var cs = c.resolvedStyle;
+                if (cs.display == DisplayStyle.None || cs.position == Position.Absolute) continue;
+                float inner = NoWidthOfItsOwn(c) ? NaturalWidth(c) : c.layout.width;
+                float outer = inner + cs.marginLeft + cs.marginRight;
+                natural = row ? natural + outer : Mathf.Max(natural, outer);
+            }
+            return natural;
+        }
+
+        /// <summary>
+        /// Lane B575: whether <paramref name="label"/> is exactly as wide as its text (the hint at the end of a
+        /// footer's row, no width of its own): then its own width is the width of the text before, never the room
+        /// for the text to come.
+        /// </summary>
+        private static bool AsWideAsItsText(Label label)
+        {
+            if (!NoWidthOfItsOwn(label)) return false;
+            float natural = NaturalWidth(label), used = label.layout.width;
+            return !float.IsNaN(natural) && Mathf.Abs(natural - used) <= 2f;
+        }
+
+        /// <summary>
+        /// Lane B575: whether <paramref name="e"/> is no wider than its content (as wide as it, or shrunk below it
+        /// by a row that has no room): a parent that is, has no more room than its own parent leaves it.
+        /// </summary>
+        private static bool SizedByContent(VisualElement e)
+        {
+            if (!NoWidthOfItsOwn(e)) return false;
+            float natural = NaturalWidth(e);
+            return !float.IsNaN(natural) && natural >= e.layout.width - 2f;
+        }
+
+        /// <summary>A number style that says something (not auto, not unset, not zero, not a percentage).</summary>
+        private static bool SaysSomething(StyleFloat style) =>
+            style.keyword == StyleKeyword.Undefined && style.value != 0f && float.IsFinite(style.value);
+
+        /// <summary>
+        /// Lane B575: the room <paramref name="e"/>'s parent leaves it, in points: the parent's width (or, for a
+        /// parent no wider than its content, the room that parent has) less its padding and what e's siblings take
+        /// in a row (a sibling that grows takes what is left, so only a basis or a minimum of its own counts), held
+        /// to e's own maximum and minimum width.
+        /// </summary>
+        private static float Room(VisualElement e)
+        {
+            var p = e.parent;
+            if (p == null) return e.layout.width;
+            var ps = p.resolvedStyle;
+            var s = e.resolvedStyle;
+            float room = p.contentRect.width;
+            if (SizedByContent(p))
+            {
+                room = Room(p) - ps.paddingLeft - ps.paddingRight - ps.borderLeftWidth - ps.borderRightWidth;
+            }
+            room -= s.marginLeft + s.marginRight;
+            if ((ps.flexDirection == FlexDirection.Row || ps.flexDirection == FlexDirection.RowReverse)
+                && ps.flexWrap != Wrap.Wrap && ps.flexWrap != Wrap.WrapReverse)
+            {
+                for (int i = 0; i < p.childCount; i++)
+                {
+                    var c = p[i];
+                    if (c == e) continue;
+                    var cs = c.resolvedStyle;
+                    if (cs.display == DisplayStyle.None || cs.position == Position.Absolute) continue;
+                    float taken = c.layout.width;
+                    if (cs.flexGrow > 0f)
+                    {
+                        taken = 0f;
+                        if (SaysSomething(cs.flexBasis) && cs.flexBasis.value > 0f) taken = cs.flexBasis.value;
+                    }
+                    if (SaysSomething(cs.minWidth) && cs.minWidth.value > taken) taken = cs.minWidth.value;
+                    room -= taken + cs.marginLeft + cs.marginRight;
+                }
+            }
+            if (SaysSomething(s.maxWidth) && s.maxWidth.value > 0f) room = Mathf.Min(room, s.maxWidth.value);
+            if (SaysSomething(s.minWidth) && s.minWidth.value > 0f) room = Mathf.Max(room, s.minWidth.value);
+            return room;
         }
 
         private float Measure(string text) =>
@@ -325,6 +508,21 @@ namespace FFXU.Runtime.UI.Text
         internal static void RelayoutForTest(Label label)
         {
             if (Attached.TryGetValue(label, out var state)) state.Layout(false);
+        }
+
+        /// <summary>
+        /// Lane B575, for the checks: the width the lines of <paramref name="label"/> may fill (the room its parent
+        /// leaves it, or its own width), and whether it stands exactly as wide as its text. False when it draws no keys.
+        /// </summary>
+        internal static bool RoomForTest(Label label, out float room, out bool byContent)
+        {
+            room = float.NaN;
+            byContent = false;
+            if (!Attached.TryGetValue(label, out var state) || !state._active) return false;
+            state.Layout(false);
+            byContent = AsWideAsItsText(label);
+            room = byContent ? Room(label) : label.contentRect.width;
+            return true;
         }
 
         /// <summary>For the checks: whether <paramref name="label"/> draws keys now, and the source text it shows.</summary>
