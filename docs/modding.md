@@ -3086,6 +3086,45 @@ for pass = 1, 2 do
 end
 ```
 
+## API version 54
+
+`api = 54` in `mod.toml` (lane B580, endgame-battle-ui). Everything in API 1 to 53 stays; a mod at
+`api = 53` or lower sees none of the API 54 additions.
+
+### `ffxu.cheats.clear_eternal_autolife`: take away a battle's eternal Auto-Life grant
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.clear_eternal_autolife([done])` | Clears the party's eternal Auto-Life grant in battle: the actor byte `+0x3b` the battle script set (the final battle's `MsSetEternalRelife`) and, while it was set, the statuses-2 (`+0x616`) Auto-Life bit `0x200`, on the party's actors (`0x00..0x13`) only. Queued on the game thread at the next frame boundary through `ffxu_clear_party_eternal_autolife`. Returns `true` (queued) or `false, reason` under the usual cheat gate (`cheats = true` and Settings › Mods › Allow cheat mods); refused outside a battle. `done({ ok, error? })` is called with the answer when given. A queued clear is silent (no toast, no log line), so a mod may ask every update; a refused ask is one log line and one toast as for the other cheats. |
+
+Only the script's eternal grant is removed: Auto-Life from the spell, from gear or from an auto-ability
+(actor byte `+0x3b` clear) keeps its bit, so a player who casts it later still gets it — for one
+knockout, as Auto-Life normally works. Enemies are never touched: Yu Yevon's own auto-revive and the
+pagodas' Auto-Life on it belong to the battle script and stay. The clear is idempotent: asking again
+once nothing holds the grant does nothing.
+
+```lua
+-- the final battle without its free revives
+ffxu.on("update", function()
+  if not ffxu.state.battle then return end
+  for _, e in ipairs(ffxu.state.enemies) do
+    if e.monster_id == 0x1000 + 176 and not e.dead then -- Yu Yevon
+      ffxu.cheats.clear_eternal_autolife()
+    end
+  end
+end)
+```
+
+### The bundled mod: No eternal Auto-Life
+
+`StreamingAssets/mods/no-auto-life` (`api = 54`, on by default, `cheats = true`) holds the option for the
+Yu Yevon battle. In Settings › Mods it adds one bool row, **No eternal Auto-Life (Yu Yevon)** (default
+off: the base game, nothing is cleared). With the row on — and Settings › Mods › **Allow cheat mods** on
+too, as for every cheat — the mod calls `ffxu.cheats.clear_eternal_autolife()` on every update while Yu
+Yevon (`monster_id` `0x1000 + 176`) is up in the battle, so a knocked-out party member stays down unless
+Auto-Life comes from a spell, gear or an auto-ability. With cheat mods off the calls are refused (one
+log line and toast per ask) and the battle plays as the base game; the row's description says so.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3131,6 +3170,13 @@ end)
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
   gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `NoAutoLifeApi54Tests` (API 54, lane B580): `ffxu.cheats.clear_eternal_autolife` absent at API 53;
+  refused without `cheats = true` and with Allow cheat mods off (nothing reaches the game, one log line
+  and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
+  The bundled `no-auto-life` mod: off by default (the base game: Yu Yevon up, no call), the clear each
+  update with its row on, never outside that battle (in the field, another battle, Yu Yevon down) and
+  refused-not-silent with cheat mods off. Native `actor_hsv` test: the slice rule clears `+0x3b` and the
+  statuses-2 bit only where the eternal grant was set (spell/gear Auto-Life keeps its bit), idempotent.
 - EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 50, lane B506, arena-helper): the bundled Arena helper — the
   Arena window opens only with its setting on and is field-only, draggable, remembered, closable and collapsible, no
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where

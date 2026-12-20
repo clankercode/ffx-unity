@@ -57,6 +57,15 @@ const BTL_ACTOR_SIZE: u32 = 0xf90;
 const BTL_STATUS1: u32 = 0x606;
 const BTL_IN_BATTLE: u32 = 0xdc8;
 const BTL_STONE: u32 = 0xdce;
+const BTL_STATUS2: u32 = 0x616;
+/// Actor byte `+0x3b`: the eternal Auto-Life the final battle's script sets
+/// (`MsSetEternalRelife`, `0x0078deb0`, re-applies statuses-2 bit `0x200`
+/// while it is set). Clearing it is the whole of the Auto-Life option below.
+const BTL_ETERNAL_AUTOLIFE: u32 = 0x3b;
+/// Party actors are `0x00..=0x13`; monsters start at `0x14`.
+const BTL_FIRST_MONSTER: u32 = 0x14;
+/// Statuses-2 (`+0x616`) Auto-Life bit.
+const BTL_STATUS2_AUTOLIFE: u16 = 0x200;
 
 /// `g_EtChr`: 240 records of 0x20 bytes (`+0` character handle, `+0x17` bit 0 stone).
 const ET_CHR: u32 = 0x012a_22c0;
@@ -569,6 +578,64 @@ pub fn set_battle_status_for_self_check(
     ))
 }
 
+/// Clears one battle actor record's eternal Auto-Life in `actor` (a
+/// `BTL_ACTOR_SIZE` slice): the `+0x3b` byte and, only while that byte was
+/// set, the statuses-2 Auto-Life bit `0x200`. An actor whose Auto-Life came
+/// from the spell, gear or an auto-ability (`+0x3b` clear) keeps its bit:
+/// only the script's eternal grant is removed. Returns whether the eternal
+/// grant was there to clear.
+pub fn clear_eternal_autolife_in(actor: &mut [u8]) -> bool {
+    let Some(mark) = actor.get_mut(BTL_ETERNAL_AUTOLIFE as usize) else {
+        return false;
+    };
+    if *mark == 0 {
+        return false;
+    }
+    *mark = 0;
+    let at = BTL_STATUS2 as usize;
+    if let Some(bytes) = actor.get_mut(at..at + 2) {
+        let status2 = u16::from_le_bytes(bytes.try_into().expect("two status bytes"));
+        let cleared = (status2 & !BTL_STATUS2_AUTOLIFE).to_le_bytes();
+        bytes.copy_from_slice(&cleared);
+    }
+    true
+}
+
+/// Lane B580 (endgame-battle-ui): clears the party's eternal Auto-Life on the
+/// game main thread (the Auto-Life option for the final battle). Refused
+/// outside a battle. Only allies `0x00..=0x13` are touched: Yu Yevon's own
+/// auto-revive and the pagodas' Auto-Life on it belong to the battle script
+/// and stay. Returns how many actors held the eternal grant.
+pub fn clear_party_eternal_autolife(exec: &mut Exec) -> Result<usize, String> {
+    let arena = exec.arena();
+    let read = reader(arena);
+    if u8_at(&read, BTL_STATUS).unwrap_or(0) == 0 {
+        return Err("clear eternal Auto-Life: not in battle".into());
+    }
+    let Some(top) = u32_at(&read, BTL_CHR_TOP).filter(|&p| p != 0) else {
+        return Err("clear eternal Auto-Life: no battle actors".into());
+    };
+    let mut cleared = 0;
+    for index in 0..BTL_FIRST_MONSTER {
+        let actor = top.wrapping_add(index * BTL_ACTOR_SIZE);
+        if !arena.is_mapped(actor, BTL_ACTOR_SIZE as usize) {
+            continue;
+        }
+        let mut record = vec![0u8; BTL_ACTOR_SIZE as usize];
+        arena.read_bytes(actor, &mut record);
+        if !clear_eternal_autolife_in(&mut record) {
+            continue;
+        }
+        arena.write_bytes(actor.wrapping_add(BTL_ETERNAL_AUTOLIFE), &[0]);
+        arena.write_bytes(
+            actor.wrapping_add(BTL_STATUS2),
+            &record[BTL_STATUS2 as usize..BTL_STATUS2 as usize + 2],
+        );
+        cleared += 1;
+    }
+    Ok(cleared)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,6 +901,45 @@ mod tests {
         assert_eq!(f32::from_le_bytes(out[32..36].try_into().unwrap()), 2.0);
         assert_eq!(f32::from_le_bytes(out[36..40].try_into().unwrap()), 0.0);
         assert_eq!(f32::from_le_bytes(out[40..44].try_into().unwrap()), 1.0);
+    }
+
+    #[test]
+    fn clear_eternal_autolife_removes_only_the_scripts_grant() {
+        // The final battle's grant: +0x3b set, statuses-2 Auto-Life bit set
+        // beside other bits (0x100 blown away stays).
+        let mut actor = vec![0u8; BTL_ACTOR_SIZE as usize];
+        actor[BTL_ETERNAL_AUTOLIFE as usize] = 1;
+        actor[BTL_STATUS2 as usize..BTL_STATUS2 as usize + 2]
+            .copy_from_slice(&(BTL_STATUS2_AUTOLIFE | 0x100).to_le_bytes());
+        assert!(clear_eternal_autolife_in(&mut actor));
+        assert_eq!(actor[BTL_ETERNAL_AUTOLIFE as usize], 0);
+        assert_eq!(
+            u16::from_le_bytes(
+                actor[BTL_STATUS2 as usize..BTL_STATUS2 as usize + 2]
+                    .try_into()
+                    .unwrap()
+            ),
+            0x100
+        );
+        // Clearing again is a no-op (the mod asks every update).
+        assert!(!clear_eternal_autolife_in(&mut actor));
+
+        // Auto-Life from the spell or gear (+0x3b clear) keeps its bit.
+        let mut spell = vec![0u8; BTL_ACTOR_SIZE as usize];
+        spell[BTL_STATUS2 as usize..BTL_STATUS2 as usize + 2]
+            .copy_from_slice(&BTL_STATUS2_AUTOLIFE.to_le_bytes());
+        assert!(!clear_eternal_autolife_in(&mut spell));
+        assert_eq!(
+            u16::from_le_bytes(
+                spell[BTL_STATUS2 as usize..BTL_STATUS2 as usize + 2]
+                    .try_into()
+                    .unwrap()
+            ),
+            BTL_STATUS2_AUTOLIFE
+        );
+
+        // Too short for the mark: nothing to clear, no panic.
+        assert!(!clear_eternal_autolife_in(&mut [0u8; 8]));
     }
 
     #[test]
