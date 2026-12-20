@@ -264,13 +264,18 @@ namespace FFXU.Runtime
         /// Lane B569: every key an FFXU screen reads for itself, so a mod's bind (<see cref="ModConflict"/>) never takes
         /// it. The owner's report of 2026-12-18: "[T] key doesn't work for grid stats". Smarter Autobattle had bound T
         /// (P is the free camera's), and the Sphere Grid, which gives its keys up when somebody else holds them, did.
-        /// T and G were in no table, so a mod could take them. These keys are nobody else's by the rest of this file
-        /// (an FFXU action, a fixed key or a game key is already refused), so each entry here is a key that was free
-        /// for mods before: the Sphere Grid's own shortcuts; the keys FFXU's menus and dialogs read as Confirm, Apply and
-        /// Back; the airship destination list's recent destinations. The developer tools (Runtime/Debug) are left out
-        /// on purpose: each holds the input while it is open and a mod's keys are silent under a capture, so none can
-        /// clash with them there, and the bundled mods hold the letters they read (J, K).
-        /// <c>ScreenKeyRuleTests</c> keeps the table whole: a key a view reads raw that nobody holds fails it.
+        /// T and G were in no table, so a mod could take them. The rest of this file already refuses a key an FFXU
+        /// action, a fixed key or a game key holds; this table is for keys a screen reads raw whatever else sits on
+        /// them. With the default bindings that is the Sphere Grid's own shortcuts and the keys nobody else has; it
+        /// also keeps a screen's key when the player moves the action that shares it by default (Tab is the menus'
+        /// Toggle as well as Camera lock's default; R is the Status page's Rename as well as the field menu's in the
+        /// own cameras; C, X, the arrows and the pages' WASD are read by FFXU's menus as the game's own keys are).
+        /// The developer tools (Runtime/Debug) are left out on purpose: each holds the input while it is open and a
+        /// mod's keys are silent under a capture, so none can clash with them there, and the bundled mods hold the
+        /// letters they read (J, K).
+        /// <c>ScreenKeyRuleTests</c> keeps the table equal to what the screens read, both ways: a key a view reads
+        /// raw that is not here fails it (with every rebindable holder moved off its default), and so does an entry
+        /// no view reads any more.
         /// </summary>
         internal static readonly ScreenKeyInfo[] ScreenKeys =
         {
@@ -282,6 +287,19 @@ namespace FFXU.Runtime
             Screen(Key.NumpadEnter, "FFXU menus", "Confirm"),
             Screen(Key.Space, "FFXU menus", "Confirm / Apply"),
             Screen(Key.Backspace, "FFXU menus", "Back"),
+            Screen(Key.C, "FFXU menus", "Confirm"),
+            Screen(Key.X, "FFXU menus", "Cancel"),
+            Screen(Key.UpArrow, "FFXU menus", "Move"),
+            Screen(Key.DownArrow, "FFXU menus", "Move"),
+            Screen(Key.LeftArrow, "FFXU menus", "Move"),
+            Screen(Key.RightArrow, "FFXU menus", "Move"),
+            Screen(Key.W, "FFXU menus", "Move"),
+            Screen(Key.S, "FFXU menus", "Move"),
+            Screen(Key.D, "FFXU menus", "Move"),
+            Screen(Key.Tab, "FFXU menus", "Toggle"),
+            Screen(Key.PageUp, "FFXU menus", "page up"),
+            Screen(Key.PageDown, "FFXU menus", "page down"),
+            Screen(Key.R, "Status page", "Rename"),
             Screen(Key.Digit1, "Airship list", "recent destination 1"),
             Screen(Key.Digit2, "Airship list", "recent destination 2"),
             Screen(Key.Digit3, "Airship list", "recent destination 3"),
@@ -292,6 +310,7 @@ namespace FFXU.Runtime
             Screen(Key.Numpad3, "Airship list", "recent destination 3"),
             Screen(Key.Numpad4, "Airship list", "recent destination 4"),
             Screen(Key.Numpad5, "Airship list", "recent destination 5"),
+            Screen(Key.V, "Airship list", "Switch"),
         };
 
         /// <summary>The FFXU screen that reads <paramref name="key"/> for itself ("FFXU: Sphere Grid (Grid Stats)"), or null.</summary>
