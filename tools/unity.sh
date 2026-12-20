@@ -192,12 +192,13 @@ remote_lock_file() {
     remote_path_ok "$lock" || { remote_path_refuse "$lock"; return 2; }
     printf '%s\n' "$lock"
 }
-# What EditMode tests read above the project, as in a checkout (lane B566): native and docs sources and the tools.
+# What EditMode tests read above the project, as in a checkout (lane B566): native and docs sources, the tools and
+# the C# game's fixtures (game/, 2026-12-21: AtelVmShadowTests found no atel-shadow.bin on test-box).
 # Sent beside the project on the host, so a test that compares code with its sources or with the docs runs there as
 # it does here (2026-12-20, without them: "native/ffx-unity-core/src/cheats.rs not found above .../project/Assets").
 # Only the ones the checkout has are sent.
-remote_source_trees=(native docs tools)
-remote_source_excludes=('--exclude' '/target/' '--exclude' '__pycache__/')
+remote_source_trees=(native docs tools game)
+remote_source_excludes=('--exclude' '/target/' '--exclude' '__pycache__/' '--exclude' '/*/bin/' '--exclude' '/*/obj/')
 remote_rsync_src() {
     # The folder whose contents are the project: the working tree, or (FFXU_UNITY_SOURCE=head) the committed
     # project at HEAD, with the working tree's native plug-ins (they are not in git), as sync_mirror does.

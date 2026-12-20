@@ -29,11 +29,12 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>The fiends that can be dying at once (a battle has at most eight), and the lights of a small fiend's death.</summary>
         public const int Bursts = 8, Flies = 12;
         /// <summary>
-        /// The most flies one death may release, and the most all active death bursts share at once: three max-size
-        /// deaths. A 64-fly burst costs about 4 ms of GPU on test-box at 1080p, so three plus the fight stay within a
-        /// 60 fps frame; a fourth big death ends the oldest burst early instead of going over.
+        /// The most flies one death may release, and the most all active death bursts share at once: two max-size
+        /// deaths. Lane B581 (owner 2026-12-20: an aeon's or a big boss's end releases 100-200): 64 and 192 before.
+        /// The fly's cost fell with B202/B210 (a 64-fly death 0.7 ms of GPU on test-box), so 200 at once stay within a
+        /// 60 fps frame; a death past the shared budget ends the oldest burst early instead of going over.
         /// </summary>
-        public const int MaxFlies = 64, MaxBurstFlies = 3 * MaxFlies;
+        public const int MaxFlies = 200, MaxBurstFlies = 2 * MaxFlies;
         /// <summary>Bulk body radii up to this keep the approved dozen; larger bodies add flies per world unit, to MaxFlies.</summary>
         public const float CountRadius = 10f, FliesPerRadius = 4f;
         /// <summary>Body points a burst picks its lights' starts from.</summary>
@@ -296,8 +297,87 @@ namespace FFXU.Runtime.Effects.Remaster
                 : model != null ? _sampler.Sample(model, _points, seed) : 0;
             Vector3 centre; float radius;
             if (count > 0) { centre = _sampler.BulkCentre; radius = Mathf.Max(_sampler.BulkRadius, 1f); _fromBody++; }
+            // lane B581: a held death (RemasterRuntime) goes off once the game stopped drawing the body, so the body
+            // is sampled while it was still drawn; without that a boss or an aeon released the fallback dozen
+            else if (e.Slot >= 0 && TakeKeptBody((ushort)e.Slot, out count, out centre, out radius)) { _fromBody++; _fromKept++; }
             else { radius = FallbackRadius; centre = e.Position + Vector3.up * radius; }
+            ForgetKeptBody(e.Slot);
             Play(centre, radius, seed, count, 0, FlightScale(radius, centre, c.Camera));
+        }
+
+        // lane B581: the bodies of held fallback deaths, sampled while the game still drew them (one per slot held)
+        private struct KeptBody { public int Slot, Count; public uint Update; public Vector3 Centre; public float Radius; public Vector3[] Points; }
+        private readonly KeptBody[] _kept = new KeptBody[Bursts];
+        private int _fromKept;
+        /// <summary>Lane B581: the updates between two samples of a held body (it moves little while held).</summary>
+        public const uint KeepEvery = 4;
+
+        /// <summary>
+        /// Lane B581: keeps the body in <paramref name="slot"/> as the game draws it now, for a held death that goes off
+        /// once the game has stopped drawing it (<see cref="RemasterRuntime"/>'s fallback hold). Sampled at most every
+        /// <see cref="KeepEvery"/> updates; a sample with no points (the body out of the shot) keeps the last good one.
+        /// Returns the points kept for the slot.
+        /// </summary>
+        internal int KeepBody(ushort slot, uint update)
+        {
+            if (!Ready) return 0;
+            int at = -1, free = -1;
+            for (int i = 0; i < _kept.Length; i++)
+            {
+                if (_kept[i].Slot == slot + 1) { at = i; break; }
+                if (free < 0 && _kept[i].Slot == 0) free = i;
+            }
+            if (at >= 0 && _kept[at].Count > 0 && update >= _kept[at].Update && update - _kept[at].Update < KeepEvery) return _kept[at].Count;
+            if (at < 0) { if (free < 0) return 0; at = free; }
+            var world = StateView3D.Instance;
+            var rig = world?.RigView(slot);
+            var model = world?.ActorModel(slot);
+            ref var k = ref _kept[at];
+            k.Points ??= new Vector3[Points];
+            uint seed = (uint)slot * 2654435761u + 7u;
+            int count = rig != null ? _sampler.Sample(rig, k.Points, seed, model)
+                : model != null ? _sampler.Sample(model, k.Points, seed) : 0;
+            k.Slot = slot + 1;
+            if (count > 0) { k.Count = count; k.Update = update; k.Centre = _sampler.BulkCentre; k.Radius = Mathf.Max(_sampler.BulkRadius, 1f); }
+            return k.Count;
+        }
+
+        private bool TakeKeptBody(ushort slot, out int count, out Vector3 centre, out float radius)
+        {
+            for (int i = 0; i < _kept.Length; i++)
+            {
+                ref var k = ref _kept[i];
+                if (k.Slot != slot + 1 || k.Count <= 0) continue;
+                Array.Copy(k.Points, _points, k.Count);
+                count = k.Count; centre = k.Centre; radius = k.Radius;
+                return true;
+            }
+            count = 0; centre = default; radius = 0;
+            return false;
+        }
+
+        /// <summary>Lane B581: lets the kept body of <paramref name="slot"/> go (its death went off, or was dropped).</summary>
+        internal void ForgetKeptBody(int slot)
+        {
+            for (int i = 0; i < _kept.Length; i++) if (_kept[i].Slot == slot + 1) { _kept[i].Slot = 0; _kept[i].Count = 0; }
+        }
+
+        /// <summary>For the checks: deaths whose body came from a kept sample (lane B581).</summary>
+        internal int FromKeptBody => _fromKept;
+
+        /// <summary>For EditMode checks: keeps <paramref name="points"/> body points round <paramref name="centre"/> for <paramref name="slot"/>.</summary>
+        internal void KeepBodyForTest(ushort slot, int points, Vector3 centre, float radius)
+        {
+            ForgetKeptBody(slot);
+            for (int i = 0; i < _kept.Length; i++)
+            {
+                ref var k = ref _kept[i];
+                if (k.Slot != 0) continue;
+                k.Points ??= new Vector3[Points];
+                k.Slot = slot + 1; k.Count = Mathf.Clamp(points, 0, Points); k.Centre = centre; k.Radius = radius;
+                for (int j = 0; j < k.Count; j++) k.Points[j] = centre + radius * new Vector3(Mathf.Cos(j), (j % 7) / 7f - 0.5f, Mathf.Sin(j));
+                return;
+            }
         }
 
         /// <summary>
@@ -305,10 +385,11 @@ namespace FFXU.Runtime.Effects.Remaster
         /// through <see cref="Animation.IRigView"/>. Returns the number of surface points sampled (0 if unavailable).
         /// Lane B447: <paramref name="flies"/> &gt; 0 sets the burst's lights (a cutscene death's table row,
         /// <see cref="CutsceneDeaths"/>) instead of the count the body's size gives; it stays within <see cref="MaxFlies"/>.
+        /// Lane B581: with <paramref name="flies"/> 0 and <paramref name="most"/> &gt; 0 the body's own count, at most that.
         /// With <paramref name="holdBody"/> (lane B447) the body found is kept, and a later call for the same slot whose
         /// body the game no longer draws (a cutscene fade hides it after the first burst) leaves from that kept body.
         /// </summary>
-        internal int TriggerFromRig(ushort slot, Camera camera, uint seed = 1u, int flies = 0, bool holdBody = false)
+        internal int TriggerFromRig(ushort slot, Camera camera, uint seed = 1u, int flies = 0, bool holdBody = false, int most = 0)
         {
             if (!Ready) return 0;
             var world = StateView3D.Instance;
@@ -335,6 +416,8 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             else return 0;
             _fromBody++;
+            // lane B581: no count given: the body's own, within the caller's share of the budget
+            if (flies <= 0 && most > 0) flies = Mathf.Min(CountForRadius(radius), most);
             Play(centre, radius, seed, count, 0f, FlightScale(radius, centre, camera), flies);
             return count;
         }
@@ -361,7 +444,8 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>
         /// How many pyreflies a fiend's body releases: the approved dozen up to <see cref="CountRadius"/> bulk radius,
         /// then <see cref="FliesPerRadius"/> more for every world unit beyond it, capped at <see cref="MaxFlies"/> so
-        /// a crowd of big deaths stays within budget.
+        /// a crowd of big deaths stays within budget. Lane B581: the same line past the old 64 cap (a bulk radius of
+        /// 23), so no fiend releases fewer than before and the big bosses and aeons reach 100-200.
         /// </summary>
         public static int CountForRadius(float radius)
         {
@@ -1106,16 +1190,20 @@ namespace FFXU.Runtime.Effects.Remaster
             Vector3 eyeAt = eye.position, forward = eye.forward, right = eye.right, up = eye.up;
             // world units a pixel of a 540-line picture is wide, at distance 1
             float pxPerDist = ViewHeight(camera) / 540f;
+            _near = camera.nearClipPlane;
             int lights = 0;
             foreach (var b in _bursts)
             {
                 if (b == null || !b.Active) continue;
                 float time = (float)b.Time;
-                // the death's flash: a soft bloom at the body's centre
+                // the death's flash: a soft bloom at the body's centre (lane B581: never wider than FlashMaxHalfPx on the
+                // screen, and gone at the near plane: a camera inside the body is not washed white)
                 if (time < PyreFlight.Flash)
                 {
                     float k = time / PyreFlight.Flash;
-                    Quad(b.Centre, right, up, b.Radius * (1.4f + 0.6f * k), new Vector4(0, 0, time, 2), new Vector4(PyreFlight.Rand(b.Seed, 0, 50), PyreFlight.Rand(b.Seed, 0, 51), 1, 0));
+                    float depth = Vector3.Dot(b.Centre - eyeAt, forward);
+                    float half = PyreSmokeMath.NearCap(b.Radius * (1.4f + 0.6f * k), Mathf.Max(0.5f, depth), pxPerDist, PyreSmokeMath.FlashMaxHalfPx, out float dim);
+                    Quad(b.Centre, right, up, half, new Vector4(0, 0, time, 2), new Vector4(PyreFlight.Rand(b.Seed, 0, 50), PyreFlight.Rand(b.Seed, 0, 51), dim * PyreSmokeMath.NearFade(depth, _near), 0));
                 }
                 for (int i = 0; i < b.Count; i++)
                 {
@@ -1126,7 +1214,9 @@ namespace FFXU.Runtime.Effects.Remaster
                     float light = PyreFlight.Light(f, age);
                     if (light <= 0) continue;
                     var head = PyreFlight.Head(f, b.Centre, b.Radius, age);
-                    float dist = Mathf.Max(0.5f, Vector3.Dot(head - eyeAt, forward));
+                    float headDepth = Vector3.Dot(head - eyeAt, forward);
+                    light *= PyreSmokeMath.NearFade(headDepth, _near);
+                    float dist = Mathf.Max(0.5f, headDepth);
                     float px = dist * pxPerDist;
                     // the light's quad: its flare fits inside and fades to nothing before its edge. Its size follows the
                     // burst's on the screen (a far, small burst has small lights, so they don't merge into one blob)
@@ -1165,7 +1255,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     BuildPlacedTrail(in s, i, eyeAt, forward, pxPerDist, minDepth, farWarm);
                     if (!(s.Light > 0.002f) || !headInFront) continue;
                     PyreSmokeMath.PlacedGlow(rawQuadPx, s.Size, PyreSmoke.FarFlyFade, out float quadPx, out float extent);
-                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent), farWarm);
+                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light * PyreSmokeMath.NearFade(depth, _near), extent), farWarm);
                     lights++;
                 }
                 PlacedCulledNow = culled;
@@ -1404,6 +1494,9 @@ namespace FFXU.Runtime.Effects.Remaster
             EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f, true, farWarm);
         }
 
+        // lane B581: the near plane of the camera the managed build is for (EmitRibbon's near fade)
+        private float _near;
+
         private void EmitRibbon(
             int n,
             float age,
@@ -1453,7 +1546,9 @@ namespace FFXU.Runtime.Effects.Remaster
                         var d0 = s0 - view * (Vector3.Dot(s0, view) * invViewSqr);
                         var d1 = s1 - view * (Vector3.Dot(s1, view) * invViewSqr);
                         float l0 = d0.magnitude, l1 = d1.magnitude;
-                        if (l0 > 1e-5f && l1 > 1e-5f)
+                        // lane B581: a segment shorter than the float rounding where it is has no direction to turn by
+                        float least = PyreSmokeMath.TurnMinSegment(p.magnitude);
+                        if (l0 > least && l1 > least)
                         {
                             var u0 = d0 / l0;
                             var u1 = d1 / l1;
@@ -1482,13 +1577,18 @@ namespace FFXU.Runtime.Effects.Remaster
                 var p = _trail[i];
                 var view = p - eyeAt;
                 float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
-                float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
+                float depth = Vector3.Dot(view, forward);
+                float dist = Mathf.Max(0.5f, depth);
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
                 // lane B249: a placed fly's trail keeps its few pixels at any distance; its light follows the width it has
                 float floorPx = (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist;
                 float half = Mathf.Max(_half[i], floorPx);
+                // lane B581: no wider than NearMaxHalfPx on the screen (its light drops with the width cut: a trail passing
+                // the camera stays a thin streak, not a haze over the frame), and gone at the near plane
+                half = PyreSmokeMath.NearCap(half, dist, pxPerDist, PyreSmokeMath.NearMaxHalfPx, out float nearDim);
                 var side = _side[i];
                 float light = attenuate && PyreSmoke.FarFlyFade && _half[i] < floorPx ? _lights[i] * _half[i] / floorPx : _lights[i];
+                light *= nearDim * PyreSmokeMath.NearFade(depth, _near);
                 // across given times the half-width (the shader divides by the interpolated half-width): each piece
                 // of ribbon is a trapezoid, and across interpolated alone kinks at its triangles' diagonal, a saw-tooth
                 // at every trail point
@@ -1532,6 +1632,7 @@ namespace FFXU.Runtime.Effects.Remaster
             _builtValid = false;
             // review (B447): a room change, the Classic switch and quit all come through here
             ForgetHeldBody();
+            for (int i = 0; i < _kept.Length; i++) { _kept[i].Slot = 0; _kept[i].Count = 0; }
         }
 
         private void Enqueue(ScriptableRenderContext context, Camera camera)

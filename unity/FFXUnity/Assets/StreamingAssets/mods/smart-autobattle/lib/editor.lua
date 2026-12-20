@@ -25,13 +25,14 @@ local CHARACTERS = {
   "valefor", "ifrit", "ixion", "shiva", "bahamut", "anima", "yojimbo", "cindy", "sandy", "mindy",
 }
 local ACTIONS = {
-  "fallback", "defend", "steal_chest", "steal_prefer_mug", "swap:thief",
+  "fallback", "defend", "flee", "steal_chest", "steal_prefer_mug", "swap:thief",
   "cmd:Attack", "cmd:Steal", "cmd:Mug", "cmd:Cure", "cmd:Cura", "cmd:Potion",
   "cmd:Hi-Potion", "cmd:X-Potion", "cmd:Pray",
   "auto_revive", "swap_has:Provoke", "cmd:Provoke", "cmd:Silence Buster", "cmd:Hastega",
 }
 local WHENS = {
   "always", "chest_stealable", "chest_needs_thief", "chest_last_fiend",
+  "urn_battle", "mod_off:magic-urn-helper", "mod_on:magic-urn-helper",
   "enemy_stealable", "enemy_flying", "enemy_armored",
   "enemy_status:poison", "enemy_status:zombie", "enemy_status:haste", "enemy_not_status:poison",
   "ally_status:haste", "ally_not_status:haste",

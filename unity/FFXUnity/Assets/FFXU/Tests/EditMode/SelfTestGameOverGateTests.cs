@@ -103,7 +103,11 @@ namespace FFXU.Tests.EditMode
             }
             Assert.That(Read("native/include/ffx_unity_core.h"),
                 Does.Contain("int32_t ffxu_request_battle_lose(ffxu_game *g);"));
-            Assert.That(Read("unity/FFXUnity/Assets/FFXU/Interop/NativeMethods.cs"),
+            // The interop file is read from this project's own Assets: on a remote editor host the project is not
+            // at unity/FFXUnity under the root (tools/unity.sh sends it to <dir>/project).
+            string interop = Path.Combine(Application.dataPath, "FFXU", "Interop", "NativeMethods.cs");
+            Assert.That(File.Exists(interop), Is.True, interop);
+            Assert.That(File.ReadAllText(interop),
                 Does.Contain("internal static extern int ffxu_request_battle_lose(IntPtr g);"));
             Assert.That(Read("native/ffx-unity-core/src/abi/core.rs"),
                 Does.Contain("pub unsafe extern \"C\" fn ffxu_request_battle_lose(g: *mut Game) -> i32"));
