@@ -43,8 +43,8 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// Review B294: tells the native voice hold whether FFXU's cutscene skip runs; while it does, a voiced line's
-        /// end is never held above ×1, so the skip stays as fast as before.
+        /// Review B294 + lane B344: tells the native message skip whether FFXU's cutscene skip runs; while it does,
+        /// the per-page lock is waived and the native pacer presses Confirm.
         /// </summary>
         public void SetCutsceneSkipActive(bool active)
         {
