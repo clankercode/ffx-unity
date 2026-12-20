@@ -1081,6 +1081,19 @@ namespace FFXU.Runtime.Looks.Foliage
                 phases = withMoonflow;
                 moonflowAt = phases.Length - 1;
             }
+            // Lane B549: a forest room (FloraForest's plants, light, wood and air) measures the forest as one more phase,
+            // the forest off in every phase before it.
+            bool wForest = foliage.ForestOn;
+            bool forestPhase = !r12 && wForest && (foliage.ForestPlants > 0 || foliage.ForestLights > 0 || foliage.ForestWoodMats > 0);
+            int forestAt = int.MaxValue;
+            if (forestPhase)
+            {
+                var withForest = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withForest, phases.Length);
+                withForest[phases.Length] = ("+forest", true, false, false, true, true, true, true, true, true);
+                phases = withForest;
+                forestAt = phases.Length - 1;
+            }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
@@ -1105,6 +1118,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (lakePhase) foliage.LakeOn = k >= lakeAt;
                     if (heroesPhase) foliage.HeroesOn = k >= heroesAt;
                     if (moonflowPhase) foliage.MoonflowOn = k >= moonflowAt;
+                    if (forestPhase) foliage.ForestOn = k >= forestAt;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1134,6 +1148,7 @@ namespace FFXU.Runtime.Looks.Foliage
             foliage.LakeOn = wLake;
             foliage.HeroesOn = wHeroes;
             foliage.MoonflowOn = wMoonflow;
+            foliage.ForestOn = wForest;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();

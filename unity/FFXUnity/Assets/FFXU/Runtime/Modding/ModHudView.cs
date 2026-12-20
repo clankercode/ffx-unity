@@ -1123,8 +1123,8 @@ namespace FFXU.Modding
             _polyC[3] = new Vector2(cx + sw, cy);
             _polyC[4] = new Vector2(cx + sw - 10f * s, cy + 9f * s);
             _polyC[5] = new Vector2(cx - sw + 10f * s, cy + 9f * s);
-            AddConvexPoly(_polyC, 6, HudGeom.Rgb(ColTrack, 0.92f * alpha));
-            AddPolyOutline(_polyC, 6, Mathf.Max(1f, s), HudGeom.Rgb(ColRim, 0.65f * alpha));
+            AddAaConvexPoly(_polyC, 6, HudGeom.Rgb(ColTrack, 0.92f * alpha));
+            AddAaPolyOutline(_polyC, 6, Mathf.Max(1f, s), HudGeom.Rgb(ColRim, 0.65f * alpha));
 
             double pt = bs.Phase.Since(now);
             bool active = bs.Phase.Active(now);
@@ -1163,10 +1163,17 @@ namespace FFXU.Modding
                         HudPhaseAnim.Ignite(pt, out float prog, out float sc, out float ringR, out float ringA);
                         r *= sc;
                         if (ringA > 0.01f)
-                            AddCircleOutline(gx, cy, ringR * s, Mathf.Max(1f, 2f * ringA * s), HudGeom.Rgb(gc.Light, ringA * alpha), 20);
+                        {
+                            const int ringSegs = 20;
+                            for (int ri = 0; ri < ringSegs; ri++)
+                            {
+                                float ang = ri * (Mathf.PI * 2f / ringSegs);
+                                _ringPts[ri] = new Vector2(gx + Mathf.Cos(ang) * ringR * s, cy + Mathf.Sin(ang) * ringR * s);
+                            }
+                            AddAaPolyOutline(_ringPts, ringSegs, Mathf.Max(1f, 2f * ringA * s), HudGeom.Rgb(gc.Light, ringA * alpha));
+                        }
                     }
-                    for (int k = 3; k >= 1; k--)
-                        DrawDiamond(gx, cy, r + 2.2f * k * s, HudGeom.Rgb(gc.Mid, 0.16f * alpha));
+                    AddAaGlowDiamond(gx, cy, r, r + 6.6f * s, gc.Mid, 0.40f * alpha);
                     DrawFacetedDiamond(gx, cy, r, gc.Light, gc.Mid, gc.Dark, alpha);
                     DrawDiamondOutline(gx, cy, r, Mathf.Max(1f, 1.1f * s), HudGeom.Rgb(HudGeom.MixRgb(gc.Light, 0xFFFFFF, 0.35f), 0.78f * alpha));
                 }
@@ -3196,31 +3203,361 @@ namespace FFXU.Modding
             }
         }
 
+        // ---- Anti-aliased coverage shapes (lane B580 item 1) -----------------------------------------------------
+        // The boss-bar diamonds are hard-edged mesh geometry: UI Toolkit draws them without the post AA (SMAA)
+        // that covers the rest of the scene, so their diagonal edges stair-stepped at every resolution (owner
+        // report 2026-12-20 16:48). These primitives instead build an analytic coverage ring into the same
+        // retained mesh: the polygon offset half a device pixel inward at full alpha, joined by a triangle
+        // strip to the polygon offset half a device pixel outward at alpha 0. One device pixel is
+        // 1 / (device pixels per panel point) panel points, so the ring stays one pixel wide at every UI scale
+        // and screen size: crisp at 1080p, and at 4K the same shape with a ring half as wide in points. Strokes
+        // are rings with alphas 0 / a / a / 0, the peak scaled by min(1, stroke width in device px) so a
+        // sub-pixel stroke keeps its coverage. An SDF quad would need per-shape shader work the retained
+        // canvas does not have; the ring needs only vertices, adds a fixed small count per diamond, and keeps
+        // colours, sizes and positions exactly as they were: only edge coverage changes.
+
+        /// <summary>EditMode tests: pin the device-pixel density the AA rings are built for (null in the player:
+        /// the HUD panel's own scaled pixels per point).</summary>
+        internal static float? DevicePixelsPerPointOverride;
+
+        private float DevicePixelsPerPoint
+        {
+            get
+            {
+                if (DevicePixelsPerPointOverride is { } pinned && pinned > 0f && float.IsFinite(pinned)) return pinned;
+                float ppp = _rootLayer != null && _rootLayer.panel != null ? _rootLayer.panel.scaledPixelsPerPoint : 0f;
+                if (!(ppp > 0f) || !float.IsFinite(ppp))
+                    ppp = SubtitleScale.PixelsPerPoint(Ui.Instance != null ? Ui.Instance.CurrentPanelScale : 1f,
+                        Screen.width, Screen.height);
+                return ppp > 0f && float.IsFinite(ppp) ? Mathf.Clamp(ppp, 0.05f, 64f) : 1f;
+            }
+        }
+
+        /// <summary>Half a device pixel, in panel points: the AA ring's half-width.</summary>
+        private float AaHalfPoint => 0.5f / DevicePixelsPerPoint;
+
+        // Offset scratch rings (convex polygons only; the miter offset is exact there). _aaIn/_aaOut hold the
+        // rings for the fill and the facet edge; _aaA.._aaD hold the four stroke rings, A innermost and D
+        // outermost. Fixed sizes: no growth.
+        private readonly Vector2[] _aaIn = new Vector2[24];
+        private readonly Vector2[] _aaOut = new Vector2[24];
+        private readonly Vector2[] _aaA = new Vector2[24];
+        private readonly Vector2[] _aaB = new Vector2[24];
+        private readonly Vector2[] _aaC = new Vector2[24];
+        private readonly Vector2[] _aaD = new Vector2[24];
+
+        /// <summary>Double area by the shoelace sum x_i*y_{i+1} - x_{i+1}*y_i. In this Y-down UI space a polygon that
+        /// winds clockwise on screen (top, right, bottom, left: every shape here) sums positive.</summary>
+        private static float PolyArea2(Vector2[] pts, int n)
+        {
+            float a = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                var p = pts[i];
+                var q = pts[(i + 1) % n];
+                a += p.x * q.y - q.x * p.y;
+            }
+            return a;
+        }
+
+        /// <summary>Miter-offset a convex polygon by <paramref name="dist"/> panel points (positive: outward,
+        /// away from the centroid), into <paramref name="dst"/>. The offset distance is clamped to a quarter of
+        /// the shortest edge and the miter length to three times the distance, so a tiny or sharp-cornered shape
+        /// clamps instead of inverting or spraying spikes. Returns false (dst untouched past the failure) when
+        /// the polygon is degenerate or non-finite.</summary>
+        private static bool OffsetConvexPoly(Vector2[] pts, int n, float dist, Vector2[] dst)
+        {
+            if (n < 3 || dst.Length < n || !float.IsFinite(dist)) return false;
+            float cx = 0f, cy = 0f, minEdge2 = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                cx += pts[i].x; cy += pts[i].y;
+                var e = pts[(i + 1) % n] - pts[i];
+                minEdge2 = Mathf.Min(minEdge2, e.sqrMagnitude);
+            }
+            if (!(minEdge2 > 1e-8f)) return false;
+            cx /= n; cy /= n;
+            // Y-down screen space: the normal (ey, -ex) of an edge points outward exactly when the polygon
+            // winds clockwise on screen, which PolyArea2 sums positive; counter-clockwise flips. (Review of
+            // lane B580: the test was inverted, so "shrunk" came back grown: every fill was the grown polygon
+            // drawn hard under an invisible inward ring, half a device pixel too big and not anti-aliased.)
+            float sign = PolyArea2(pts, n) > 0f ? 1f : -1f;
+            float d = Mathf.Clamp(dist, -0.25f * Mathf.Sqrt(minEdge2), 0.25f * Mathf.Sqrt(minEdge2));
+            if (Mathf.Abs(d) < 1e-5f)
+            {
+                for (int i = 0; i < n; i++) dst[i] = pts[i];
+                return true;
+            }
+            float maxMiter = 3f * Mathf.Abs(d);
+            for (int i = 0; i < n; i++)
+            {
+                var prev = pts[(i + n - 1) % n];
+                var cur = pts[i];
+                var next = pts[(i + 1) % n];
+                var e1 = cur - prev;
+                var e2 = next - cur;
+                float l1 = e1.magnitude, l2 = e2.magnitude;
+                if (!(l1 > 1e-5f) || !(l2 > 1e-5f)) return false;
+                // Outward edge normals for the winding, then the corner bisector.
+                float n1x = sign * e1.y / l1, n1y = -sign * e1.x / l1;
+                float n2x = sign * e2.y / l2, n2y = -sign * e2.x / l2;
+                float bx = n1x + n2x, by = n1y + n2y;
+                float bl = Mathf.Sqrt(bx * bx + by * by);
+                if (!(bl > 1e-5f) || !float.IsFinite(bl)) return false;
+                // (bx, by) is the un-normalised sum of the two unit normals, |b| = 2 cos(half-angle), so the
+                // point where the shifted edges meet is d / cos(half-angle) out along the unit bisector: the
+                // un-normalised sum times (2 d / bl) / bl. (Review of lane B580: it was times 2 d / bl, which
+                // moves every corner exactly 2 d whatever its angle, so each edge sat 2 d sin(half its interior
+                // angle) out: 1.41 d at a right angle, nearly 2 d at a flat corner, and no ring was half a
+                // device pixel wide.)
+                float miter = 2f * d / (bl * bl);
+                float mx = bx * miter, my = by * miter;
+                float ml = Mathf.Sqrt(mx * mx + my * my);
+                if (ml > maxMiter)
+                {
+                    float k = maxMiter / ml;
+                    mx *= k; my *= k;
+                }
+                dst[i] = new Vector2(cur.x + mx, cur.y + my);
+                if (!float.IsFinite(dst[i].x) || !float.IsFinite(dst[i].y)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Emit one fan/strip quad between ring <paramref name="inner"/> (full colour) and ring
+        /// <paramref name="outer"/> (transparent) as a triangle strip. Both rings have <paramref name="n"/>
+        /// vertices in the same order. The canvas draws one winding only, the fill's: the strip is seen only
+        /// while <paramref name="inner"/> lies inside <paramref name="outer"/>; the other way round every
+        /// triangle faces away and nothing is drawn (EveryTriangleFacesTheWayTheFillDoes).</summary>
+        private void AddAaRingStrip(Vector2[] inner, Vector2[] outer, int n, Color32 innerCol)
+        {
+            if (n < 3 || innerCol.a == 0) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 2 * n > verts.Length || ic + n * 6 > indices.Length) return;
+            var outerCol = new Color32(innerCol.r, innerCol.g, innerCol.b, 0);
+            bool flip = PolyArea2(inner, n) < 0f;
+            int v0 = vc;
+            for (int i = 0; i < n; i++)
+                verts[vc++] = new Vertex { position = new Vector3(inner[i].x, inner[i].y, Vertex.nearZ), tint = innerCol };
+            for (int i = 0; i < n; i++)
+                verts[vc++] = new Vertex { position = new Vector3(outer[i].x, outer[i].y, Vertex.nearZ), tint = outerCol };
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                int a = v0 + i, b = v0 + j, c = v0 + n + i, e = v0 + n + j;
+                if (flip)
+                {
+                    indices[ic++] = (ushort)a; indices[ic++] = (ushort)b; indices[ic++] = (ushort)c;
+                    indices[ic++] = (ushort)b; indices[ic++] = (ushort)e; indices[ic++] = (ushort)c;
+                }
+                else
+                {
+                    indices[ic++] = (ushort)a; indices[ic++] = (ushort)c; indices[ic++] = (ushort)b;
+                    indices[ic++] = (ushort)b; indices[ic++] = (ushort)c; indices[ic++] = (ushort)e;
+                }
+            }
+        }
+
+        /// <summary>Anti-aliased convex fill: the polygon shrunk half a device pixel inward at the shape's
+        /// colour, joined to the polygon grown half a device pixel outward at alpha 0. Falls back to the hard
+        /// fill when the shape is too small for the offset.</summary>
+        private void AddAaConvexPoly(Vector2[] pts, int n, Color32 col)
+        {
+            if (n < 3 || col.a == 0) return;
+            if (n > _aaIn.Length || !OffsetConvexPoly(pts, n, -AaHalfPoint, _aaIn) || !OffsetConvexPoly(pts, n, AaHalfPoint, _aaOut))
+            {
+                AddConvexPoly(pts, n, col);
+                return;
+            }
+            AddConvexPoly(_aaIn, n, col);
+            AddAaRingStrip(_aaIn, _aaOut, n, col);
+        }
+
+        /// <summary>Anti-aliased closed stroke around a convex polygon: a ring from half a device pixel outside
+        /// the stroke's outer edge (alpha 0) through both stroke edges at the peak alpha to half a device pixel
+        /// inside the stroke's inner edge (alpha 0). The peak is the colour scaled by min(1, width in device
+        /// px), so a sub-pixel stroke keeps the coverage its width asks for.</summary>
+        private void AddAaPolyOutline(Vector2[] pts, int n, float width, Color32 col)
+        {
+            if (n < 3 || col.a == 0 || !(width > 0f) || n > _aaA.Length)
+            {
+                if (n >= 3 && col.a != 0 && width > 0f) AddPolyOutline(pts, n, width, col);
+                return;
+            }
+            float half = AaHalfPoint;
+            float halfW = 0.5f * width;
+            // Half a device pixel inside the stroke, the stroke's inner edge, its outer edge, half a device
+            // pixel outside it: innermost to outermost. A positive offset grows the polygon (OffsetConvexPoly),
+            // and each strip shows only while its first ring lies inside its second.
+            if (!OffsetConvexPoly(pts, n, -halfW - half, _aaA) || !OffsetConvexPoly(pts, n, -halfW, _aaB)
+                || !OffsetConvexPoly(pts, n, halfW, _aaC) || !OffsetConvexPoly(pts, n, halfW + half, _aaD))
+            {
+                AddPolyOutline(pts, n, width, col);
+                return;
+            }
+            float peakK = Mathf.Min(1f, width * DevicePixelsPerPoint);
+            var peak = new Color32(col.r, col.g, col.b, (byte)(col.a * peakK));
+            if (peak.a == 0) return;
+            var fade = new Color32(col.r, col.g, col.b, 0);
+            AddAaStrokeRing(_aaA, _aaB, n, fade, peak);
+            AddAaStrokeRing(_aaB, _aaC, n, peak, peak);
+            AddAaStrokeRing(_aaC, _aaD, n, peak, fade);
+        }
+
+        /// <summary>One quad strip between two same-order rings with per-ring tints (used by the AA stroke).</summary>
+        private void AddAaStrokeRing(Vector2[] inner, Vector2[] outer, int n, Color32 innerCol, Color32 outerCol)
+        {
+            // Same strip as AddAaRingStrip but with an explicit outer tint: the middle stroke band is peak/peak.
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 2 * n > verts.Length || ic + n * 6 > indices.Length) return;
+            if (innerCol.a == 0 && outerCol.a == 0) return;
+            bool flip = PolyArea2(inner, n) < 0f;
+            int v0 = vc;
+            for (int i = 0; i < n; i++)
+                verts[vc++] = new Vertex { position = new Vector3(inner[i].x, inner[i].y, Vertex.nearZ), tint = innerCol };
+            for (int i = 0; i < n; i++)
+                verts[vc++] = new Vertex { position = new Vector3(outer[i].x, outer[i].y, Vertex.nearZ), tint = outerCol };
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                int a = v0 + i, b = v0 + j, c = v0 + n + i, e = v0 + n + j;
+                if (flip)
+                {
+                    indices[ic++] = (ushort)a; indices[ic++] = (ushort)b; indices[ic++] = (ushort)c;
+                    indices[ic++] = (ushort)b; indices[ic++] = (ushort)e; indices[ic++] = (ushort)c;
+                }
+                else
+                {
+                    indices[ic++] = (ushort)a; indices[ic++] = (ushort)c; indices[ic++] = (ushort)b;
+                    indices[ic++] = (ushort)b; indices[ic++] = (ushort)c; indices[ic++] = (ushort)e;
+                }
+            }
+        }
+
+        /// <summary>The three-stop vertical gradient colour at height <paramref name="y"/> of a faceted fill
+        /// (the same stops <see cref="AddThreeStopPoly"/> clips to).</summary>
+        private static Color32 FacetColourAt(float y, float y0, float y1, float midStop, uint topRgb, uint midRgb, uint botRgb, float alpha)
+        {
+            float ym = y0 + (y1 - y0) * midStop;
+            if (y <= ym)
+            {
+                float t = ym > y0 ? Mathf.Clamp01((y - y0) / (ym - y0)) : 0f;
+                return Color32.Lerp(HudGeom.Rgb(topRgb, alpha), HudGeom.Rgb(midRgb, alpha), t);
+            }
+            float u = y1 > ym ? Mathf.Clamp01((y - ym) / (y1 - ym)) : 1f;
+            return Color32.Lerp(HudGeom.Rgb(midRgb, alpha), HudGeom.Rgb(botRgb, alpha), u);
+        }
+
+        private static void DiamondPoints(float cx, float cy, float r, Vector2[] dst)
+        {
+            dst[0] = new Vector2(cx, cy - r);
+            dst[1] = new Vector2(cx + r * 0.8f, cy);
+            dst[2] = new Vector2(cx, cy + r);
+            dst[3] = new Vector2(cx - r * 0.8f, cy);
+        }
+
         private void DrawDiamond(float cx, float cy, float r, Color32 col)
         {
-            _polyD[0] = new Vector2(cx, cy - r);
-            _polyD[1] = new Vector2(cx + r * 0.8f, cy);
-            _polyD[2] = new Vector2(cx, cy + r);
-            _polyD[3] = new Vector2(cx - r * 0.8f, cy);
-            AddConvexPoly(_polyD, 4, col);
+            DiamondPoints(cx, cy, r, _polyD);
+            AddAaConvexPoly(_polyD, 4, col);
         }
 
         private void DrawFacetedDiamond(float cx, float cy, float r, uint light, uint mid, uint dark, float alpha)
         {
-            _polyD[0] = new Vector2(cx, cy - r);
-            _polyD[1] = new Vector2(cx + r * 0.8f, cy);
-            _polyD[2] = new Vector2(cx, cy + r);
-            _polyD[3] = new Vector2(cx - r * 0.8f, cy);
-            AddThreeStopPoly(_polyD, 4, cy - r, cy + r, 0.5f, HudGeom.MixRgb(light, 0xFFFFFF, 0.45f), mid, dark, alpha);
+            DiamondPoints(cx, cy, r, _polyD);
+            uint topMix = HudGeom.MixRgb(light, 0xFFFFFF, 0.45f);
+            float half = AaHalfPoint;
+            if (!OffsetConvexPoly(_polyD, 4, -half, _aaIn) || !OffsetConvexPoly(_polyD, 4, half, _aaOut))
+            {
+                AddThreeStopPoly(_polyD, 4, cy - r, cy + r, 0.5f, topMix, mid, dark, alpha);
+                return;
+            }
+            // The faceted gradient fills the polygon shrunk half a device pixel; the coverage ring from
+            // there to the grown polygon carries the gradient colour at each boundary vertex (fading to
+            // alpha 0), so the facet's outer edge is anti-aliased without changing any interior colour.
+            AddThreeStopPoly(_aaIn, 4, cy - r, cy + r, 0.5f, topMix, mid, dark, alpha);
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 8 <= verts.Length && ic + 24 <= indices.Length)
+            {
+                bool flip = PolyArea2(_aaIn, 4) < 0f;
+                int v0 = vc;
+                for (int i = 0; i < 4; i++)
+                {
+                    var c = FacetColourAt(_aaIn[i].y, cy - r, cy + r, 0.5f, topMix, mid, dark, alpha);
+                    verts[vc++] = new Vertex { position = new Vector3(_aaIn[i].x, _aaIn[i].y, Vertex.nearZ), tint = c };
+                }
+                for (int i = 0; i < 4; i++)
+                {
+                    var c = FacetColourAt(_aaOut[i].y, cy - r, cy + r, 0.5f, topMix, mid, dark, alpha);
+                    verts[vc++] = new Vertex { position = new Vector3(_aaOut[i].x, _aaOut[i].y, Vertex.nearZ), tint = new Color32(c.r, c.g, c.b, 0) };
+                }
+                for (int i = 0; i < 4; i++)
+                {
+                    int j = (i + 1) % 4;
+                    int a = v0 + i, b = v0 + j, cc = v0 + 4 + i, e = v0 + 4 + j;
+                    if (flip)
+                    {
+                        indices[ic++] = (ushort)a; indices[ic++] = (ushort)b; indices[ic++] = (ushort)cc;
+                        indices[ic++] = (ushort)b; indices[ic++] = (ushort)e; indices[ic++] = (ushort)cc;
+                    }
+                    else
+                    {
+                        indices[ic++] = (ushort)a; indices[ic++] = (ushort)cc; indices[ic++] = (ushort)b;
+                        indices[ic++] = (ushort)b; indices[ic++] = (ushort)cc; indices[ic++] = (ushort)e;
+                    }
+                }
+            }
         }
 
         private void DrawDiamondOutline(float cx, float cy, float r, float w, Color32 col)
         {
-            _polyD[0] = new Vector2(cx, cy - r);
-            _polyD[1] = new Vector2(cx + r * 0.8f, cy);
-            _polyD[2] = new Vector2(cx, cy + r);
-            _polyD[3] = new Vector2(cx - r * 0.8f, cy);
-            AddPolyOutline(_polyD, 4, w, col);
+            DiamondPoints(cx, cy, r, _polyD);
+            AddAaPolyOutline(_polyD, 4, w, col);
+        }
+
+        /// <summary>The current gem's glow as one centre-to-edge gradient fan (lane B580 item 1: it was three
+        /// stacked hard diamonds, whose stepped radii read as bands). Alpha falls from the centre's
+        /// <paramref name="centerAlpha"/> through the gem's own edge to zero half a device pixel past
+        /// <paramref name="rOut"/>.</summary>
+        private void AddAaGlowDiamond(float cx, float cy, float rMid, float rOut, uint rgb, float centerAlpha)
+        {
+            const int segs = 4;
+            if (centerAlpha <= 0.002f || rMid <= 0.5f || rOut <= rMid) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 1 + 2 * segs > verts.Length || ic + segs * 6 > indices.Length) return;
+            float aOut = centerAlpha * 0.45f;
+            var cC = HudGeom.Rgb(rgb, centerAlpha);
+            var cM = HudGeom.Rgb(rgb, aOut);
+            var cO = HudGeom.Rgb(rgb, 0f);
+            int centre = vc;
+            verts[vc++] = new Vertex { position = new Vector3(cx, cy, Vertex.nearZ), tint = cC };
+            int mid0 = vc;
+            DiamondPoints(cx, cy, rMid, _aaIn);
+            for (int i = 0; i < segs; i++)
+                verts[vc++] = new Vertex { position = new Vector3(_aaIn[i].x, _aaIn[i].y, Vertex.nearZ), tint = cM };
+            int out0 = vc;
+            DiamondPoints(cx, cy, rOut + AaHalfPoint, _aaOut);
+            for (int i = 0; i < segs; i++)
+                verts[vc++] = new Vertex { position = new Vector3(_aaOut[i].x, _aaOut[i].y, Vertex.nearZ), tint = cO };
+            for (int i = 0; i < segs; i++)
+            {
+                int j = (i + 1) % segs;
+                indices[ic++] = (ushort)centre; indices[ic++] = (ushort)(mid0 + i); indices[ic++] = (ushort)(mid0 + j);
+                indices[ic++] = (ushort)(mid0 + i); indices[ic++] = (ushort)(out0 + i); indices[ic++] = (ushort)(mid0 + j);
+                indices[ic++] = (ushort)(mid0 + j); indices[ic++] = (ushort)(out0 + i); indices[ic++] = (ushort)(out0 + j);
+            }
         }
 
         private void DrawScrim(float cx, float cy, float rx, float ry, uint rgb, float centerAlpha)
@@ -3359,6 +3696,30 @@ namespace FFXU.Modding
             _canvasW = canvasW;
             _canvasH = canvasH;
             _hudVersion = -1;
+        }
+
+        /// <summary>Lane B580 item 1: trimmed copies of the main canvas mesh (positions/tints in index order are
+        /// read through <see cref="CanvasVertsForTest"/>/<see cref="CanvasIndicesForTest"/>), for the AA tests.</summary>
+        internal Vertex[] CanvasVertsForTest
+        {
+            get
+            {
+                if (_canvas == null || _canvas.VertCount <= 0) return Array.Empty<Vertex>();
+                var copy = new Vertex[_canvas.VertCount];
+                Array.Copy(_canvas.Verts, copy, copy.Length);
+                return copy;
+            }
+        }
+
+        internal ushort[] CanvasIndicesForTest
+        {
+            get
+            {
+                if (_canvas == null || _canvas.IndexCount <= 0) return Array.Empty<ushort>();
+                var copy = new ushort[_canvas.IndexCount];
+                Array.Copy(_canvas.Indices, copy, copy.Length);
+                return copy;
+            }
         }
 
         /// <summary>EditMode-safe draw pass over attached synthetic root (exercises DrawText and PlaceLabel directly).</summary>

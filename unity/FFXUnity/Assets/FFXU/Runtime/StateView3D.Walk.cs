@@ -10,9 +10,8 @@ namespace FFXU.Runtime
     public sealed partial class StateView3D
     {
         private readonly WalkModel.Gate _walkGate = new WalkModel.Gate();
-        /// <summary>Lane B541: the slot the player was last flagged on in this room (-1: none yet), and that room.</summary>
-        private int _leaderSlot = -1;
-        private string _leaderRoom = "";
+        /// <summary>Lane B541/B573: which actor is the leader while no actor is flagged as the player.</summary>
+        private readonly WalkModel.LeaderTrack _leaderTrack = new WalkModel.LeaderTrack();
         /// <summary>The leader's slot drawn as <see cref="_walkVisual"/> this frame (-1: none).</summary>
         private int _walkSlot = -1;
         private string _walkVisual = "";
@@ -36,7 +35,17 @@ namespace FFXU.Runtime
             _walkVisual = "";
             if (_library == null) return;
             bool chosen = WalkModel.Chosen;
-            if (!chosen) _walkGate.Reset();
+            if (!chosen) { _walkGate.Reset(); _leaderTrack.Reset(); }
+            // review (B573): a save load starts its room over, as the boot load of the same save does. The gate is
+            // off there until the player controls the leader, and the leader, its slot and the character id led
+            // before the load are not carried into the loaded room (a save made in a scene would otherwise show
+            // the walker for its walk-in). Queued only: from there the cover is opaque, and a load the game
+            // refuses (Asked) leaves the room and its walker as they are.
+            else if (Saves.LoadCover.Rule.Active && !Saves.LoadCover.Rule.Asked)
+            {
+                _walkGate.Reset();
+                _leaderTrack.Reset();
+            }
             // nothing chosen and no walker left on the leader: nothing to do (the mod off costs nothing)
             if (!chosen && previous.Length == 0)
             {
@@ -46,27 +55,22 @@ namespace FFXU.Runtime
             }
             bool battle = IsBattleSnapshot(s) || UI.MessageView.IsBlitzEvent(s.World.Event);
             bool control = SceneHold.PlayerControl(s.World);
-            // review (B483): mini-games (blitzball's maps, the Jecht Shot, chocobo and other timed games, the conveyor)
-            // draw the game's own leader, as battle does; read only while a choice is made. Lane B525:
-            // WalkModel.IsMinigame excludes the Thunder Plains lightning dodge (plain field walking).
-            bool minigame = chosen && !battle && GameHost.Instance?.Game is { } game && WalkModel.IsMinigame(game.MinigameState());
-            Actor? leader = null;
-            foreach (var f in view.Actors())
-                if (f.Actor.Player && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
-            // Lane B541: every event that takes control clears the player flag while its actor stays on its slot, so
-            // the leader is also the actor on the slot the player was last flagged on. Another room starts over: until
-            // the player controls the leader there, its opening scene draws the story's own leader as before.
-            if (!string.Equals(_leaderRoom, s.World.Level, System.StringComparison.Ordinal)) { _leaderRoom = s.World.Level; _leaderSlot = -1; }
-            if (leader != null) _leaderSlot = leader.Slot;
-            else if (_leaderSlot >= 0)
-                foreach (var f in view.Actors())
-                    if (f.Actor.Slot == _leaderSlot && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
+            // review (B573): the mini-game state is read whenever a choice is made, once a frame (one native read, as
+            // PauseView's): the gate reads its raw-pad reason, the Jecht Shot's loop, which plays Tidus's kicks and
+            // drops the walker for the whole game (WalkModel.Gate.RawPad, WalkModel.Decide)
+            uint state = chosen && GameHost.Instance?.Game is { } game ? game.MinigameState() : 0;
             // Lane B541: a story scene (the script directs the shot: a camera cut or a fade while the player has no
             // control) is the only control-loss that puts Tidus back. Talks, chests, save spheres, shops and other
             // interactions keep the walker; windows and motions no longer tell them apart (the census found the same
-            // shape in all of them). The gate counts game updates, not drawn frames.
-            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, minigame, view.Cut,
-                s.World.Fading, s.Update);
+            // shape in all of them). The gate counts game updates, not drawn frames. Lane B573: mini-games are not
+            // read: a game that takes the leader over swaps its model (WalkModel.Decide).
+            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, view.Cut,
+                s.World.Fading, s.Update, state);
+            // Lane B541/B573: the flagged player, else the actor on its last flagged slot in this room, else (only in
+            // a walked exit's walk-in, the gate's WalkIn) the visible actor with the character id the player led before
+            _leaderTrack.Begin(s.World.Level);
+            foreach (var f in view.Actors()) _leaderTrack.Offer(f.Actor);
+            Actor? leader = _leaderTrack.End(chosen && _walkGate.WalkIn);
             if (leader == null)
             {
                 _walkHeld = 0;
@@ -75,10 +79,10 @@ namespace FFXU.Runtime
             }
             string story = leader.Model;
             if (battle) { _walkHeld = 0; WalkModel.Report(story, story, WalkModel.StatusBattle); return; }
-            if (!on || !WalkModel.IsSwappableLeader(story))
+            string verdict = WalkModel.Decide(chosen, on, false, _walkGate.RawPad, state, story);
+            if (verdict != WalkModel.StatusShown)
             {
-                if (!HoldWalker(leader.Slot, slot, story, previous))
-                    WalkModel.Report(story, story, !chosen ? WalkModel.StatusOff : minigame ? WalkModel.StatusMinigame : WalkModel.StatusStory);
+                if (!HoldWalker(leader.Slot, slot, story, previous)) WalkModel.Report(story, story, verdict);
                 return;
             }
 

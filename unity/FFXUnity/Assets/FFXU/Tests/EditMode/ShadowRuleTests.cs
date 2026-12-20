@@ -709,7 +709,9 @@ namespace FFXU.Tests.EditMode
                 StringAssert.Contains("multi_compile_fragment _ FFXU_SHADOWS", forward.Value, Path.GetFileName(path) + " compiles the shadow keyword");
                 bool wrapsClassic = text.Contains("FoliageSurface.hlsl") || text.Contains("FloraMossSurface.hlsl") || text.Contains("FloraPathSurface.hlsl")
                     || text.Contains("FloraLakeSurface.hlsl");
-                Assert.IsTrue(wrapsClassic || text.Contains("FfxuMapShadow("), Path.GetFileName(path) + " applies the receive");
+                // lane B549: light that only the sun gives (the forest's sun shafts) takes the sun-only receive
+                Assert.IsTrue(wrapsClassic || text.Contains("FfxuMapShadow(") || text.Contains("FfxuSunVisible("),
+                    Path.GetFileName(path) + " applies the receive");
             }
         }
 

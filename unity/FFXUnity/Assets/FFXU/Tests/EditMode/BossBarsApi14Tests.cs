@@ -1260,14 +1260,15 @@ end)
             host.Fire(ModEvent.Update);
             view.SyncAndConsumeForTest(20.0);
 
-            // Pagoda killed with script writing a new max_hp (9999) in the same read
+            // Pagoda killed with script writing a new max_hp (9999) in the same read. B580: a part chip's number is the HP the
+            // part had (50), never the size of the blow (an all-enemies blow can carry the boss's number, owner report 1650)
             _state.Battlers[1] = new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 9999, MaxHp = 9999, Revealed = true, Targetable = true };
             host.Fire(ModEvent.Damage, 21, 9999, "hp");
             host.Fire(ModEvent.Update);
             view.SyncAndConsumeForTest(20.1);
             Assert.That(view.TryFindLiveFloat("boss-bars", 20.15, out var fHelper, ModHudFloatKind.Kill), Is.True,
-                "helper / multi-part boss kill must float its damage");
-            Assert.That(fHelper.Value, Is.EqualTo(9999));
+                "helper / multi-part boss kill must float on its chip");
+            Assert.That(fHelper.Value, Is.EqualTo(50), "B580: a part chip shows the HP the part had, not the blow");
 
             // 5. Fiend vanishing on overkill tick (+0xdc8 == 0): emits Overkill at smaller fiend scale (~0.69)
             SetBattleState(0u,
@@ -3737,6 +3738,121 @@ ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, 
                 Assert.That(view.TryGetActiveLabelForTest(longUpper, false, out _, out _, out _), Is.True, at);
                 view.Dispose();
             }
+        }
+
+        private static string DumpFloats(ModHost host)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var t in host.HudFloats)
+                sb.Append(t.GroupId).Append('/').Append(t.Channel).Append('=').Append(t.Value).Append('@').Append(t.X).Append(',').Append(t.Y).Append(' ');
+            var m = host.Find("boss-bars");
+            return "running=" + (m != null && m.Running) + " error=" + (m != null ? m.Error : "no mod") + " floats: " + sb;
+        }
+
+        // Lane B580 (owner, 2026-12-20: "yu pagoda left shows -59k damage which was the damage auron just did to
+        // the boss", and "old damage numbers in gray once again drawn via bossbars"): a part chip stands for one
+        // part of a multi-part boss. Its kill number is the HP that part had, and it hangs under its own chip.
+        [Test]
+        public void APartChipsKillNumberIsTheHpItLostAndHangsUnderItsOwnChip()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 5000, MaxHp = 5000, Targetable = true },
+                new ModBattler { Index = 22, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 173, Hp = 5000, MaxHp = 5000, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            // One all-enemies blow: the game lists the same 59,582 on the boss and on both 5,000-HP parts.
+            host.Fire(ModEvent.Damage, 20, 59582, "hp");
+            host.Fire(ModEvent.Damage, 21, 59582, "hp");
+            host.Fire(ModEvent.Damage, 22, 59582, "hp");
+            int first = host.HudFloats.Count;
+            // Both parts leave the battler list in the same tick (their HP is never read at 0).
+            _state.Battlers.Clear();
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 418, MaxHp = 60000, Targetable = true });
+            host.Fire(ModEvent.Update);
+
+            ModHudFloatTrigger left = default, right = default, boss = default;
+            bool bossSeen = false, leftSeen = false, rightSeen = false;
+            for (int i = first; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId == "boss_helpers" && t.Channel == "helper_1") { left = t; leftSeen = true; }
+                else if (t.GroupId == "boss_helpers" && t.Channel == "helper_2") { right = t; rightSeen = true; }
+                else if (t.GroupId == "boss") { boss = t; bossSeen = true; }
+            }
+            Assert.That(leftSeen, Is.True, "the left part chip gets its kill number: " + DumpFloats(host));
+            Assert.That(rightSeen, Is.True, "the right part chip gets its kill number");
+            Assert.That(left.Value, Is.EqualTo(5000), "a part never shows more than the HP it had: 59,582 is the boss's number");
+            Assert.That(right.Value, Is.EqualTo(5000), "a part never shows more than the HP it had");
+            Assert.That(bossSeen && boss.Value == 59582, Is.True, "the boss keeps the whole blow (B338)");
+            // Under its own chip (28 units high, 220 wide, 232 apart), right-aligned with its HP digits: x counts
+            // from the chip row's left edge, y down from its top, which is the chip's top. A float is born at its
+            // anchor and rises 30, so it stays under the chip only with y >= 28 + 30 (+ 17 of text: 76 leaves its
+            // last position flush under the chip). y < 0 is the boss band: -14 was seen live in the band, over the
+            // boss bar (test-box, a Yu Pagoda's "-1,886").
+            Assert.That(left.X, Is.EqualTo(206f));
+            Assert.That(left.Y, Is.EqualTo(76f), "a part's number hangs under its chip, never in the boss band");
+            Assert.That(left.Y, Is.GreaterThanOrEqualTo(58f), "born far enough down that its rise ends below the chip");
+            Assert.That(right.X, Is.EqualTo(438f));
+            Assert.That(right.Y, Is.EqualTo(76f));
+
+            // The game's OVERKILL popup follows a tick later: the word comes, the number stays the part's.
+            int before = host.HudFloats.Count;
+            host.Fire(ModEvent.Damage, 21, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            bool promoted = false;
+            for (int i = before; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId != "boss_helpers" || t.Channel != "helper_1") continue;
+                promoted = true;
+                Assert.That(t.Value, Is.EqualTo(5000), "the OVERKILL word does not grow a part's number");
+            }
+            Assert.That(promoted, Is.True, "the part's kill is promoted to an overkill");
+
+            // A later blow listed on the dead part (the model's late kill update) changes nothing either.
+            before = host.HudFloats.Count;
+            host.Fire(ModEvent.Damage, 21, 9999, "hp");
+            host.Fire(ModEvent.Update);
+            for (int i = before; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId != "boss_helpers" || t.Channel != "helper_1") continue;
+                Assert.That(t.Value, Is.EqualTo(5000), "a late blow on a dead part does not grow its number");
+                Assert.That(t.Y, Is.EqualTo(76f), "a late update stays under the chip");
+            }
+        }
+
+        // Same rule when the part's HP is read at 0 on the killing tick (the model's other kill path).
+        [Test]
+        public void APartChipReadAtZeroHpShowsTheHpItHad()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 5000, MaxHp = 5000, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            _state.Battlers[1] = new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 0, MaxHp = 5000, Dead = true, Targetable = true };
+            host.Fire(ModEvent.Damage, 21, 63552, "hp");
+            int first = host.HudFloats.Count;
+            host.Fire(ModEvent.Update);
+
+            ModHudFloatTrigger left = default;
+            bool seen = false;
+            for (int i = first; i < host.HudFloats.Count; i++)
+            {
+                var t = host.HudFloats[i];
+                if (t.GroupId == "boss_helpers" && t.Channel == "helper_1") { left = t; seen = true; }
+            }
+            Assert.That(seen, Is.True, "the part chip gets its kill number: " + DumpFloats(host));
+            Assert.That(left.Value, Is.EqualTo(5000), "not the 63,552 blow that was the boss's number (owner 1655)");
+            Assert.That(left.X, Is.EqualTo(206f));
+            Assert.That(left.Y, Is.EqualTo(76f), "under its chip, not in the boss band above it");
         }
     }
 }

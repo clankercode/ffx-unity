@@ -14,6 +14,11 @@ namespace FFXU.Interop
         private static extern int ffxu_actor_hsv(IntPtr g, long update, out NativeMethods.Buffer result);
 
         private bool _noActorHsv;
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_clear_party_eternal_autolife(IntPtr g);
+
+        private bool _noClearEternalAutolife;
 #if !FFXU_RELEASE || UNITY_EDITOR
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_dev_set_battle_status(IntPtr g, uint actor, uint status1, uint stone, uint status2);
@@ -39,6 +44,23 @@ namespace FFXU.Interop
             {
                 _noActorHsv = true;
                 return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B580 (endgame-battle-ui): queues clearing the party's eternal Auto-Life (actor byte
+        /// <c>+0x3b</c> and statuses-2 bit <c>0x200</c> on allies <c>0x00..0x13</c> only) on the game
+        /// thread at the next frame boundary; refused outside a battle. Returns whether the clear was
+        /// queued; <see cref="LastError"/> says why not. The caller decides who may ask (<c>ModCheats</c>).
+        /// </summary>
+        public bool ClearPartyEternalAutolife()
+        {
+            if (_game == IntPtr.Zero || _noClearEternalAutolife) return false;
+            try { return ffxu_clear_party_eternal_autolife(_game) == 1; }
+            catch (EntryPointNotFoundException)
+            {
+                _noClearEternalAutolife = true;
+                return false;
             }
         }
 
