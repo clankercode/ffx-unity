@@ -150,6 +150,70 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0, field.WaterCopies + field.BankCopies);
         }
 
+        private static float Slope(Vector3 p) => -p.x * .3f;
+
+        /// <summary>A long grass card (8 wide, 1 tall) lying on a slope: its bottom edge follows the ground.</summary>
+        private static FloraMoonflow.Donor LongCard(Vector3 foot)
+        {
+            var a = new Vector3(foot.x - 4, 0, foot.z);
+            var b = new Vector3(foot.x + 4, 0, foot.z);
+            a.y = Slope(a); b.y = Slope(b);
+            return new FloraMoonflow.Donor
+            {
+                MaterialIndex = 9,
+                Role = FloraMoonflow.Role.Bank,
+                Vertices = new[] { a, b, b + Vector3.up, a + Vector3.up },
+                Weights = new[] { Vector4.zero, Vector4.zero, new Vector4(1, .5f, 2, 2.82f), new Vector4(1, .5f, 2, 2.82f) },
+                Triangles = new[] { 0, 1, 2, 0, 2, 3 },
+                Foot = new Vector3(foot.x, Mathf.Min(a.y, b.y), foot.z),
+            };
+        }
+
+        [Test]
+        public void ABankCopyOnASlopeSitsOnItsGroundAlongItsLength()
+        {
+            var donors = new List<FloraMoonflow.Donor>();
+            for (int i = 0; i < 20; i++) donors.Add(LongCard(new Vector3(-30 - (i % 4) * 9, 0, i * 9)));
+            var site = new FloraMoonflow.Site
+            {
+                OnWater = p => false,
+                Ground = p => p.x < 0f ? Slope(p) : (float?)null,
+                FromWalk = p => Mathf.Abs(p.x + 10f),
+            };
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.MoonflowLook.Lush, true, site, 5u);
+            Assert.Greater(data.BankCopies, 5, data.Log);
+            foreach (var g in data.Groups)
+                for (int i = 0; i < g.Vertices.Count; i += 4)
+                    for (int k = 0; k < 2; k++)
+                        Assert.AreEqual(Slope(g.Vertices[i + k]), g.Vertices[i + k].y, 1e-3f,
+                            "a copy's bottom edge floats or sinks: " + g.Vertices[i + k]);
+        }
+
+        [Test]
+        public void ABankCopyIsNeverLaidAcrossAStep()
+        {
+            // flat ground with a 10-unit step at x = -40 (a bank edge) through the donors' own ground
+            float? Stepped(Vector3 p) => p.x >= 0f ? (float?)null : p.x < -40f ? 10f : 0f;
+            var donors = new List<FloraMoonflow.Donor>();
+            for (int i = 0; i < 20; i++)
+            {
+                var foot = new Vector3(-30 - (i % 4) * 8, 0, i * 9);
+                foot.y = Stepped(foot)!.Value;
+                donors.Add(Quad(FloraMoonflow.Role.Bank, 9, foot, 8f));
+            }
+            var site = new FloraMoonflow.Site { OnWater = p => false, Ground = Stepped, FromWalk = p => Mathf.Abs(p.x + 10f) };
+            var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.MoonflowLook.Lush, true, site, 21u);
+            Assert.Greater(data.BankCopies, 0, data.Log);
+            Assert.Greater(data.OffBed, 0, data.Log);
+            foreach (var g in data.Groups)
+                for (int i = 0; i < g.Vertices.Count; i += 4)
+                {
+                    float a = Stepped(g.Vertices[i])!.Value, b = Stepped(g.Vertices[i + 1])!.Value;
+                    Assert.AreEqual(a, b, "a copy straddles the step");
+                    Assert.AreEqual(a, g.Vertices[i].y, 1e-3f, "a copy off its ground");
+                }
+        }
+
         [Test]
         public void OnlyPlantsTheRoomRepeatsAreCopiedNeverAOneOffPiece()
         {
