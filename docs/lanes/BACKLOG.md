@@ -82,6 +82,21 @@ keep the marked places and the ship in view, or add edge arrows; (2) untested: t
 (`AirshipMapChoice.Set`, `Changed`), "The game's" leaving the game's screen alone, `--airship-ui` never saving; no
 allocation window (`Poses` is printed, not gated); (3) re-measure the cost after the hidden-screen fix.
 
+## B575 audit-small-fixes: LANDED 63979d727 (lane 676936170)
+Report audit (2026-12-20) items. (1) Hint rows: the shared `KeyRunLabel` rule now breaks a label as wide as its text
+inside the room its parent leaves it, and keeps the broken lines while the room stays (Arena footer was squeezed to
+two letters a line). (2) "|||" is the game's Roman III (US text bytes), no change. (3) Smarter Autobattle: new `flee`
+action (the game's Flee, else a Smoke Bomb; no cheat) and default-profile rules `urn_flee` / `urn_hold` for Magic Urn
+battles with `magic-urn-helper` off; `ffxu.mods.enabled(id)` is mod API 55 (B580 brings 54). (4) Airship music not
+solved, no cause found. Lane by glm54; glm54 medium review: land with follow-ups, 6 fixes (weak parent watch
+d18112d71, never-breaking labels kept c729a238b, padded column frame 953ec5d35, census rewritten to really measure
+squeezing 62dbc1422, mod ids over 64 chars answered at parse d4cef8fca, API number in the report 55c220a60).
+EditMode 623/621/1 fail/1 skip (the 100 ms mod-load budget under load; class rerun clean). Batch 252. Owner check 521.
+Follow-ups (review: `.scratch/landed/audit-small-fixes/REVIEW.md` or the ticket log): (a) item 4 airship music: a
+bus dump in a plain run on the bridge (map 194) and the deck; (b) when B580 lands, keep both API 54 and 55;
+(c) an EditMode GC check on a VisualElement must dispose its panel; (d) no IL2CPP build was made of the new
+`ParentWatch` (weak references only, by the rule IL2CPP-safe).
+
 ## B582 cutscene-speed-hang: LANDED cb4393416 (lane 37cf51fce)
 Owner report: cutscenes at ×2/×3 hung on a silent wait after each voiced line. The voice-end hold (B294/B307) is
 gone from `msg_skip.rs`: a voiced line at ×N is now up 1/N of its ×1 time and ends with its voice; the per-page

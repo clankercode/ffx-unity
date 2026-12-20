@@ -2,6 +2,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.Allocation;
@@ -9,7 +10,9 @@ using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Arena;
 using FFXU.Runtime.UI.FieldMenu;
+using FFXU.Runtime.UI.Text;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests
@@ -701,5 +704,79 @@ namespace FFXU.Tests
             rule.AssertOneCursorSoundPerWalk("ArenaTests.AWalkAcrossTheAreaGrid_OneCursorSoundPerWalk");
         }
 
+
+        // ---- lane B575 (audit-small-fixes): the footer's hint never narrows below its text ----
+
+        /// <summary>The game's text as the player reads it: cleaned, its keys remembered (as <c>UiText.Raw</c> does).</summary>
+        private sealed class CleanArenaText : IArenaTextResolver
+        {
+            public string Raw(byte[] bytes) => MessageView.Clean(Encoding.UTF8.GetString(bytes));
+        }
+
+        /// <summary>The frames the player's panel gives: a layout, then the hint's geometry change answered.</summary>
+        private static void Frames(KeyHintTests.HintPanel panel, ArenaPage page, int frames)
+        {
+            for (int i = 0; i < frames; i++)
+            {
+                panel.Layout();
+                KeyRunLabel.RelayoutForTest(page.HintLabelForTest);
+            }
+            panel.Layout();
+        }
+
+        /// <summary>
+        /// Lane B575 (the owner's report of 2026-12-17 14:29, build 228): the Monster Arena's area list shows the game's
+        /// own hint (words and keys) after the fiend list's short Back hint. In a real panel at each Interface scale, at
+        /// 16:9 and at 21:9, the hint keeps its line: it was squeezed to two letters a line under an empty footer.
+        /// </summary>
+        [TestCase(0.85f, 1920, 1080), TestCase(1f, 1920, 1080), TestCase(1.25f, 1920, 1080),
+         TestCase(0.85f, 2560, 1080), TestCase(1f, 2560, 1080), TestCase(1.25f, 2560, 1080)]
+        public void ArenaHintKeepsItsLineAfterTheFiendList(float uiScale, int width, int height)
+        {
+            Vector2Int window = InterfaceScale.WindowForTest;
+            Vector2Int? screen = SubtitleScale.ScreenSizeForTest;
+            bool savedLook = LiveLook.Classic;
+            try
+            {
+                var size = new Vector2Int(width, height);
+                InterfaceScale.WindowForTest = size;
+                SubtitleScale.ScreenSizeForTest = size;
+                FFXU.Runtime.UserSettings.Current.UiScale = uiScale;
+                LiveLook.Set(false, "arena hint test");
+                using var panel = new KeyHintTests.HintPanel(width, height);
+                panel.Window(size, InterfaceScale.Current);
+                var page = new ArenaPage(panel.Root, null);
+                page.Show(true);
+                var text = new CleanArenaText();
+                var areas = SampleAreaSelectState(targetRec: 21);
+                areas.Items[3].Text = Encoding.UTF8.GetBytes("Select: {0b:4f}  Confirm: {0b:31}  Exit: {0b:39}");
+                string hint = MessageView.Clean(Encoding.UTF8.GetString(areas.Items[3].Text));
+
+                // the fiend list (FFXU's short Back hint), then the area list with the game's own
+                page.StageForTest(SampleFiendListState(showFees: true), text);
+                Frames(panel, page, 4);
+                page.StageForTest(areas, text);
+                Frames(panel, page, 8);
+
+                string where = "UI " + uiScale.ToString("0.00", CultureInfo.InvariantCulture) + ", " + width + "x"
+                    + height;
+                var label = page.HintLabelForTest;
+                Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _), Is.True,
+                    where + ": the hint's keys are badges");
+                Assert.That(boxes.Length, Is.EqualTo(3), where + ": the four arrows, confirm and exit");
+                Assert.That(label.text, Does.Not.Contain("\n"), where + ": one line, as the footer has room for it");
+                var mode = VisualElement.MeasureMode.Undefined;
+                float natural = label.MeasureTextSize(KeyRunText.Rich(hint, KeyRunText.KeysOf(hint), false), 0f, mode, 0f,
+                    mode).x;
+                Assert.That(label.contentRect.width, Is.GreaterThanOrEqualTo(natural - 1f), where + ": as wide as its text");
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = window;
+                SubtitleScale.ScreenSizeForTest = screen;
+                FFXU.Runtime.UserSettings.Current.UiScale = 1f;
+                LiveLook.Set(savedLook, "arena hint test restore");
+            }
+        }
     }
 }
