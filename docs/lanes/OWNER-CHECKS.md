@@ -3662,6 +3662,14 @@ voice, with no silent wait and no Confirm needed. A long unvoiced talk box (a Ki
 Confirm per page. Say whether ×4 is too quick to read ("Yeah!" is up 0.15 s there).
 Result:
 
+### 521. B575 audit-small-fixes: hint rows on one line, Smarter Autobattle flees the Magic Urn
+Build: the first build with B575. (1) Monster Arena (fiend list, then Back): the footer hint is one line, never two
+letters a line. Equipment, Party Picker and the Sphere Grid footer: each hint row on one line at UI 0.85, 1 and 1.25.
+(2) With Smarter Autobattle on and Magic Urn Helper off, a Magic Urn battle: the party flees (Flee, else a Smoke
+Bomb) and gets out; with Magic Urn Helper on, the profile stands back. An older saved profile needs Restore
+defaults to get the urn rules.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
