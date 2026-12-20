@@ -7,6 +7,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UIElements;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Arena;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
@@ -20,10 +21,13 @@ namespace FFXU.Tests
     /// Lane B575: the census of every screen with a key-hint row. The owner's Monster Arena hint was squeezed to two
     /// letters a line under an empty footer (2026-12-17, build 228): a hint label with no width of its own had its
     /// lines broken at the width of the text before it, and again at each narrower width they left. Each screen is
-    /// built as the game builds it, at each Interface scale and at 16:9 and 21:9, and each of its hint and help
-    /// labels shows a short keyed line, then a longer one (as a page's screens do), and keeps the longer line whole
-    /// where its row has room for it. The battle results' hint row (<see cref="BattleEndView"/>) needs the game's
-    /// <c>Ui</c>, and is covered by the rule's own tests (<see cref="KeyRunLabelTests"/>).
+    /// built as the game builds it, at each Interface scale and at 16:9 and 21:9, twice: once showing each of its
+    /// hint and help labels the long line alone, and once a short keyed line first and then the long one (as a page's
+    /// screens do). The two must show the same (review of B575: the row's own width is no measure of its room, so the
+    /// long line shown alone is). The battle results' hint row (<see cref="BattleEndView"/>) needs the game's
+    /// <c>Ui</c>, and is covered by the rule's own tests (<see cref="KeyRunLabelTests"/>). A row set never to break its
+    /// lines (white-space nowrap, as the Abilities and Items pages' hints are) is shown the long line too: it must
+    /// show the one line, as before the lane (review of B575).
     /// </summary>
     [TestFixture]
     public sealed class HintRowCensusTests
@@ -46,7 +50,30 @@ namespace FFXU.Tests
             ("Shop", root => new ShopView(root, null)),
             ("SphereGrid", root => new SphereGridView(root)),
             ("Fury", root => new FuryView(root, false)),
+            // the screen the lane's rule is for (review): its hint has no width of its own, at the end of a footer row
+            ("Arena", root =>
+            {
+                var page = new ArenaPage(root, null);
+                page.Show(true);
+                return page;
+            }),
         };
+
+        /// <summary>What the census counted over its rows.</summary>
+        private sealed class Counts
+        {
+            public int Rows, ByContent, OwnWidth, Unbroken, UnbrokenWider, NeverLaidOut;
+            public readonly StringBuilder Wider = new StringBuilder();
+        }
+
+        /// <summary>What one hint row shows for a text: its lines as set (the words for a message) and how wide its
+        /// label is.</summary>
+        private sealed class Showing
+        {
+            public string Classes, Raw, Text;
+            public float Width, Room, Natural;
+            public bool ByContent, Broken, NeverBroken;
+        }
 
         private static KeyHintTests.HintPanel Panel()
         {
@@ -108,6 +135,92 @@ namespace FFXU.Tests
             return false;
         }
 
+        /// <summary>
+        /// Builds a screen and, for each of its hint and help labels, shows <paramref name="first"/> (when it has
+        /// one), then the long line: what each label shows then, in the order the tree has them. <paramref name="counts"/>
+        /// (when it is given) counts the rows met on the way.
+        /// </summary>
+        private static List<Showing> Show(Func<VisualElement, object> build, Vector2Int size, string first, string rich,
+            Counts counts)
+        {
+            var shown = new List<Showing>();
+            using var panel = Panel();
+            panel.Window(size, InterfaceScale.Current);
+            var view = build(panel.Root);
+            try
+            {
+                panel.Layout();
+                foreach (var label in HintLabels(panel.Root, new List<Label>()))
+                {
+                    Unhide(label, panel);
+                    if (label.parent == null || HiddenAncestor(label, panel.Root))
+                    {
+                        if (counts != null) counts.NeverLaidOut++;
+                        continue;
+                    }
+                    // the line is shown before the row is judged: a hint that shows nothing has no width, and one only as
+                    // wide as its content has none before its text. Judged first, as the lane's census did, the Monster
+                    // Arena's own hint and two screens' were skipped as not laid out (review of B575)
+                    if (first != null)
+                    {
+                        Ui.Hint(label, first);
+                        Frames(panel, label, 4);
+                    }
+                    Ui.Hint(label, Long);
+                    Frames(panel, label, 8);
+                    bool laid = label.contentRect.width > 1f && label.parent.contentRect.width > 1f;
+                    float room = float.NaN;
+                    bool content = false;
+                    laid &= KeyRunLabel.RoomForTest(label, out room, out content);
+                    if (!laid)
+                    {
+                        if (counts != null) counts.NeverLaidOut++;
+                        continue;
+                    }
+                    // a row set never to break its lines (white-space nowrap or pre) is measured too: it shows the one
+                    // line, past its box when the line is wider than that
+                    bool never = label.resolvedStyle.whiteSpace == WhiteSpace.NoWrap
+                        || label.resolvedStyle.whiteSpace == WhiteSpace.Pre;
+                    if (counts != null)
+                    {
+                        if (never) counts.Unbroken++;
+                        else counts.Rows++;
+                    }
+                    var mode = VisualElement.MeasureMode.Undefined;
+                    float natural = label.MeasureTextSize(rich, 0f, mode, 0f, mode).x;
+                    if (never && natural > label.contentRect.width + 1f && counts != null)
+                    {
+                        counts.UnbrokenWider++;
+                        counts.Wider.Append(Name(label)).Append(' ');
+                    }
+                    if (counts != null && !never)
+                    {
+                        if (content) counts.ByContent++;
+                        else counts.OwnWidth++;
+                    }
+                    shown.Add(new Showing
+                    {
+                        Classes = string.Join(" ", label.GetClasses()),
+                        Raw = label.text,
+                        Text = Words(label.text),
+                        Broken = label.text.IndexOf('\n') >= 0,
+                        NeverBroken = never,
+                        Width = label.contentRect.width,
+                        Room = room,
+                        Natural = natural,
+                        ByContent = content && !never,
+                    });
+                }
+            }
+            finally
+            {
+                (view as IDisposable)?.Dispose();
+            }
+            return shown;
+        }
+
+        private static string Number(float value) => value.ToString("0", CultureInfo.InvariantCulture);
+
         [TestCase(0.85f, 1920, 1080), TestCase(1f, 1920, 1080), TestCase(1.25f, 1920, 1080),
          TestCase(0.85f, 2560, 1080), TestCase(1f, 2560, 1080), TestCase(1.25f, 2560, 1080)]
         public void EveryHintRowKeepsItsLine(float uiScale, int width, int height)
@@ -116,7 +229,9 @@ namespace FFXU.Tests
             Vector2Int? screen = SubtitleScale.ScreenSizeForTest;
             var squeezed = new StringBuilder();
             var census = new StringBuilder();
-            int rows = 0, byContent = 0, ownWidth = 0, unbroken = 0, neverLaidOut = 0;
+            var unmeasured = new StringBuilder();
+            var contentScreens = new StringBuilder();
+            var counts = new Counts();
             var keyed = HintLine.Of(Long);
             string rich = KeyRunText.Rich(keyed.Plain, keyed.Spans, false);
             try
@@ -128,55 +243,37 @@ namespace FFXU.Tests
                 foreach (var (name, build) in Screens)
                 {
                     int before = squeezed.Length;
-                    using var panel = Panel();
-                    panel.Window(size, InterfaceScale.Current);
-                    var view = build(panel.Root);
-                    try
+                    // the long line alone: what the row has room for is read off nothing but the row ...
+                    List<Showing> alone = Show(build, size, null, rich, counts);
+                    // ... and after a short line, as a page's screens show them (the fiend list's Back, then the game's hint)
+                    List<Showing> after = Show(build, size, Short, rich, null);
+                    Assert.That(after.Count, Is.EqualTo(alone.Count), name + ": the same hint rows in both passes");
+                    for (int i = 0; i < alone.Count; i++)
                     {
-                        panel.Layout();
-                        foreach (var label in HintLabels(panel.Root, new List<Label>()))
+                        Showing a = alone[i], b = after[i];
+                        string where = name + " " + a.Classes + " (UI "
+                            + uiScale.ToString("0.00", CultureInfo.InvariantCulture) + ", " + width + "x" + height + ", room "
+                            + Number(a.Room) + ", text " + Number(a.Natural) + ")";
+                        if (a.NeverBroken)
                         {
-                            Unhide(label, panel);
-                            if (HiddenAncestor(label, panel.Root)) { neverLaidOut++; continue; }
-                            if (!(label.contentRect.width > 1f) || label.parent == null
-                                || !(label.parent.contentRect.width > 1f))
-                            {
-                                neverLaidOut++;
-                                continue;
-                            }
-                            if (label.resolvedStyle.whiteSpace == WhiteSpace.NoWrap
-                                || label.resolvedStyle.whiteSpace == WhiteSpace.Pre)
-                            {
-                                unbroken++;
-                                continue;
-                            }
-                            rows++;
-                            Ui.Hint(label, Short);
-                            Frames(panel, label, 4);
-                            Ui.Hint(label, Long);
-                            Frames(panel, label, 8);
-                            if (!KeyRunLabel.RoomForTest(label, out float room, out bool content)) continue;
-                            if (content) byContent++; else ownWidth++;
-                            var mode = VisualElement.MeasureMode.Undefined;
-                            float natural = label.MeasureTextSize(rich, 0f, mode, 0f, mode).x;
-                            bool whole = natural <= room + 1f;
-                            string where = name + " " + string.Join(" ", label.GetClasses()) + " (" + "UI "
-                                + uiScale.ToString("0.00", CultureInfo.InvariantCulture) + ", " + width + "x" + height
-                                + ", room " + room.ToString("0", CultureInfo.InvariantCulture) + ", text "
-                                + natural.ToString("0", CultureInfo.InvariantCulture) + ")";
-                            if (whole && (label.text.IndexOf('\n') >= 0 || label.contentRect.width < natural - 1f))
-                                squeezed.Append(where).Append(": \"").Append(Words(label.text)).Append("\"\n");
-                            else if (!whole && label.text.IndexOf('\n') < 0)
-                                squeezed.Append(where).Append(": wider than its row (")
-                                    .Append(label.contentRect.width.ToString("0", CultureInfo.InvariantCulture))
-                                    .Append(")\n");
+                            // never breaks its lines: the one line, whatever came before it and however wide it is
+                            if (a.Broken || b.Broken)
+                                squeezed.Append(where).Append(": broken, although its row never breaks lines: alone \"")
+                                    .Append(BrokenInto(a.Raw)).Append("\", after a short line \"")
+                                    .Append(BrokenInto(b.Raw)).Append("\"\n");
                         }
+                        else if (b.Raw != a.Raw || Mathf.Abs(b.Width - a.Width) > 1f)
+                            squeezed.Append(where).Append(": after a short line \"").Append(BrokenInto(b.Raw))
+                                .Append("\" (").Append(Number(b.Width)).Append("), shown alone \"").Append(BrokenInto(a.Raw))
+                                .Append("\" (").Append(Number(a.Width)).Append(")\n");
+                        else if (a.Natural > a.Room + 1f && !a.Broken)
+                            squeezed.Append(where).Append(": wider than its row (").Append(Number(a.Width)).Append(")\n");
                     }
-                    finally
-                    {
-                        (view as IDisposable)?.Dispose();
-                    }
-                    census.Append(name).Append(before == squeezed.Length ? " ok" : " SQUEEZED").Append("; ");
+                    if (alone.Count == 0) unmeasured.Append(name).Append(' ');
+                    if (alone.Exists(row => row.ByContent)) contentScreens.Append(name).Append(' ');
+                    census.Append(name).Append(' ').Append(alone.Count)
+                        .Append(alone.Exists(row => row.ByContent) ? "+" : "")
+                        .Append(before == squeezed.Length ? " ok" : " SQUEEZED").Append("; ");
                 }
             }
             finally
@@ -185,13 +282,36 @@ namespace FFXU.Tests
                 SubtitleScale.ScreenSizeForTest = screen;
                 FFXU.Runtime.UserSettings.Current.UiScale = 1f;
             }
-            string line = "hint rows " + rows + " (" + byContent + " as wide as their content, " + ownWidth
-                + " with a width of their own), never broken " + unbroken + ", not laid out " + neverLaidOut + ": "
-                + census;
+            string on = contentScreens.Length > 0 ? contentScreens.ToString() : "none";
+            string line = "hint rows " + counts.Rows + " (" + counts.ByContent + " as wide as their content, "
+                + counts.OwnWidth + " with a width of their own), never broken " + counts.Unbroken + " ("
+                + counts.UnbrokenWider + " wider than their box: "
+                + (counts.UnbrokenWider > 0 ? counts.Wider.ToString() : "none") + "), not laid out "
+                + counts.NeverLaidOut
+                + ", rows as wide as their content on: " + on + ": " + census;
             TestContext.WriteLine(line);
             Assert.That(squeezed.ToString(), Is.Empty, "hint rows squeezed at UI "
                 + uiScale.ToString("0.00", CultureInfo.InvariantCulture) + ", " + width + "x" + height + "\n" + line);
+            Assert.That(unmeasured.ToString(), Is.Empty, "screens with a hint row the census did not measure (it was hidden, "
+                + "renamed or not built without the game): " + line);
+            Assert.That(counts.ByContent, Is.GreaterThan(0), "no hint row is as wide as its content: the census never reaches "
+                + "the rule it is for (the Monster Arena's hint): " + line);
+            Assert.That(contentScreens.ToString(), Does.Contain("Arena "),
+                "the Monster Arena's hint is the row the rule is for: " + line);
         }
+
+        /// <summary>A label's own class (the one naming it a hint or a help), for the census line.</summary>
+        private static string Name(Label label)
+        {
+            foreach (string cls in label.GetClasses())
+                if (cls.IndexOf("hint", StringComparison.OrdinalIgnoreCase) >= 0
+                    || cls.IndexOf("help", StringComparison.OrdinalIgnoreCase) >= 0) return cls;
+            return label.name;
+        }
+
+        /// <summary>A label's text for a message: its lines as <see cref="Words"/> writes them, between bars.</summary>
+        private static string BrokenInto(string text) =>
+            string.Join(" | ", Array.ConvertAll(text.Split('\n'), Words));
 
         /// <summary>The words of a rich text (its tags gone, its spaces one each), for a message.</summary>
         private static string Words(string text)
