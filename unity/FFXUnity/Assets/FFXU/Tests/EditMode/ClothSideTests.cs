@@ -1020,6 +1020,103 @@ namespace FFXU.Tests.EditMode
             Assert.Greater(contacts, 0, $"x{speed}: the hem never touched the floor (it stopped short)");
         }
 
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void AHemRestsOnTheFloorUnderItNotThePlaneUnderTheFeet(float speed)
+        {
+            // Owner report maca01 (B577): the train's outer edge, several units behind Yuna, was held only to the plane
+            // of the floor under her feet; the walk mesh there was higher, so the edge sank under it and the under-floor
+            // pass cut it away one frame and not the next. Rule: each draped joint rests on the walk floor under that
+            // joint. Here the floor is at 0 under the feet and steps up to 1.4 from z 1.0 back, under the whole hem.
+            const float stepY = 1.4f, stepZ = 1.0f;
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var tris = new[]
+            {
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, stepZ),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, stepZ), new Vector3(-400f, 0f, stepZ),
+                new Vector3(-400f, stepY, stepZ), new Vector3(400f, stepY, stepZ), new Vector3(400f, stepY, 400f),
+                new Vector3(-400f, stepY, stepZ), new Vector3(400f, stepY, 400f), new Vector3(-400f, stepY, 400f),
+            };
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float lowest = float.PositiveInfinity;
+                int over = 0;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < 1f) continue;
+                    foreach (int j in panel)
+                    {
+                        Vector3 p = b.Bones[j].position;
+                        if (p.z <= stepZ + .05f) continue;
+                        over++;
+                        lowest = Mathf.Min(lowest, p.y);
+                    }
+                }
+                TestContext.WriteLine($"x{speed}: lowest joint over the step {lowest:F3} (step at {stepY}), {over} samples");
+                Assert.Greater(over, 0, "no panel joint over the raised floor: the test means nothing");
+                Assert.Less(b.Bones[panel[panel.Length - 1]].position.y, stepY + 1f, "the hem must reach down near the step");
+                Assert.GreaterOrEqual(lowest, stepY - .02f, $"x{speed}: the hem sank through the raised floor behind her");
+            }
+            finally
+            {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void AHemOverAGapInTheWalkMeshKeepsTheRootFloor(float speed)
+        {
+            // Lead condition (B577 per-link floor): a link with no walk triangle under it (the mesh's edge, a gap) rests on
+            // the plane under the root, as before, and never falls away. The floor here is at 0 only for z < 1.0; the
+            // hem behind her hangs over nothing.
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var tris = new[]
+            {
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 1f),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 1f), new Vector3(-400f, 0f, 1f),
+            };
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float lowest = float.PositiveInfinity;
+                int over = 0;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    foreach (int j in panel)
+                    {
+                        Vector3 p = b.Bones[j].position;
+                        Assert.IsTrue(float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z), "a joint went non-finite");
+                        if (t < 1f || p.z <= 1.05f) continue;
+                        over++;
+                        lowest = Mathf.Min(lowest, p.y);
+                    }
+                }
+                TestContext.WriteLine($"x{speed}: lowest joint over the gap {lowest:F3}, {over} samples");
+                Assert.Greater(over, 0, "no panel joint over the gap: the test means nothing");
+                Assert.GreaterOrEqual(lowest, -.02f, $"x{speed}: a joint over the gap fell through the root's floor");
+            }
+            finally
+            {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
+        }
+
         [Test]
         public void ADrapeFarAboveTheLegsRunsNoLegTests()
         {
