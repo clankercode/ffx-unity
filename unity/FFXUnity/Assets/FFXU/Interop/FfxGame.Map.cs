@@ -156,5 +156,32 @@ namespace FFXU.Interop
             mask = unchecked((int)bits);
             return ok;
         }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_forced_lines(IntPtr g, ushort map, [Out] int[] rows, uint cap);
+
+        private bool _noForcedLines;
+
+        /// <summary>
+        /// Lane B579 (sin-forced-paths): copies up to <c>rows.Length / 3</c> of room <paramref name="map"/>'s forced
+        /// passages into <paramref name="rows"/>: three ints a row (the event line trigger's worker, its direction and a
+        /// pad), as <c>ffxu_forced_line</c> in <c>ffx_unity_map.h</c> lays them out. The room's script is read on a thread the
+        /// first time its map is asked for. Returns the room's count (only the lines the reader decides are listed; a count
+        /// past what the buffer holds is cut to it), -2 while the script is still being read (ask again later), and -1 with no
+        /// game running, with a room number that is not a <c>u16</c>, with no room for a whole row, and when the loaded plug-in
+        /// has no such export: a plug-in older than this read is "no arrows", never an exception. Never throws.
+        /// </summary>
+        public int ReadForcedLines(int map, int[] rows)
+        {
+            if (_game == IntPtr.Zero || _noForcedLines || rows == null || rows.Length < 3 || map < 0 || map > 0xffff) return -1;
+            try
+            {
+                int capacity = rows.Length / 3;
+                int n = ffxu_forced_lines(_game, (ushort)map, rows, (uint)capacity);
+                return n > capacity ? capacity : n;
+            }
+            catch (EntryPointNotFoundException) { _noForcedLines = true; return -1; }
+            catch (DllNotFoundException) { _noForcedLines = true; return -1; }
+        }
     }
 }

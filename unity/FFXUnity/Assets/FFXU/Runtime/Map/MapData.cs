@@ -49,6 +49,260 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>Lane B167: <see cref="Blocked(int)"/> with switch kinds resolved through <paramref name="kindMap"/>.</summary>
         public bool Blocked(int triangle, uint[]? kindMap) => KindBlocksPlayer((uint)Kind(triangle), kindMap);
+
+        /// <summary>
+        /// Lane B579: whether <paramref name="point"/> (Unity space) lies over the triangle of the corners <paramref name="a"/>,
+        /// <paramref name="b"/> and <paramref name="c"/> (Unity space), and how high the floor is there. False for a triangle
+        /// seen edge-on from above.
+        /// </summary>
+        internal static bool HeightOver(in Vector3 a, in Vector3 b, in Vector3 c, Vector3 point, out float height)
+        {
+            float area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+            if (Mathf.Abs(area) < 1e-6f) { height = 0; return false; }
+            // where the point is in the triangle (the same weights the floor field is baked with)
+            float u = ((b.x - point.x) * (c.z - point.z) - (b.z - point.z) * (c.x - point.x)) / area;
+            float v = ((c.x - point.x) * (a.z - point.z) - (c.z - point.z) * (a.x - point.x)) / area;
+            float w = 1 - u - v;
+            if (u < -1e-5f || v < -1e-5f || w < -1e-5f) { height = 0; return false; }
+            height = a.y * u + b.y * v + c.y * w;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Lane B579: the floor under one patch of ground, read from a walk mesh once so that many points of the patch are
+    /// answered cheaply: the triangles the player can stand on whose ground box meets the patch, by their corners in Unity
+    /// space. The mesh is passed over once here, where asking the whole mesh for every point would pass over it once a
+    /// point (a room of many triangles asked at over a hundred points: a stalled frame). Made between rooms by
+    /// <see cref="MapForcedLines"/>; a frame only reads the arrows made from it.
+    /// </summary>
+    internal sealed class MapFloorNear
+    {
+        /// <summary>The triangles kept, three corners each.</summary>
+        private readonly Vector3[] _corners;
+
+        /// <summary>
+        /// The floor of <paramref name="walk"/> under the box on the ground from (<paramref name="minX"/>,
+        /// <paramref name="minZ"/>) to (<paramref name="maxX"/>, <paramref name="maxZ"/>), Unity space. Every point asked of
+        /// it has to lie in that box: a triangle under such a point meets the box, so none that could answer is left out.
+        /// </summary>
+        public MapFloorNear(WalkMesh walk, float minX, float minZ, float maxX, float maxZ)
+        {
+            var near = new List<Vector3>(64);
+            for (int t = 0; t < walk.TriangleCount; t++)
+            {
+                if (walk.Blocked(t)) continue;
+                int a = walk.Triangles[t * 7], b = walk.Triangles[t * 7 + 1], c = walk.Triangles[t * 7 + 2];
+                var pa = MapData.World(walk.Vertices[a * 3], walk.Vertices[a * 3 + 1], walk.Vertices[a * 3 + 2]);
+                var pb = MapData.World(walk.Vertices[b * 3], walk.Vertices[b * 3 + 1], walk.Vertices[b * 3 + 2]);
+                var pc = MapData.World(walk.Vertices[c * 3], walk.Vertices[c * 3 + 1], walk.Vertices[c * 3 + 2]);
+                if (Mathf.Min(pa.x, pb.x, pc.x) > maxX || Mathf.Max(pa.x, pb.x, pc.x) < minX
+                    || Mathf.Min(pa.z, pb.z, pc.z) > maxZ || Mathf.Max(pa.z, pb.z, pc.z) < minZ) continue;
+                near.Add(pa); near.Add(pb); near.Add(pc);
+            }
+            _corners = near.ToArray();
+        }
+
+        /// <summary>
+        /// Whether the player's floor lies straight under <paramref name="point"/> (Unity space) among these triangles, and
+        /// how high it is there. Of the triangles whose ground footprint holds the point, the one whose height there lies
+        /// nearest the point's own is taken (a room of two floors can have both under one spot). False where none is: off
+        /// the mesh, over a triangle the player cannot enter, or over one seen edge-on from above. Allocates nothing.
+        /// </summary>
+        public bool TryHeight(Vector3 point, out float height)
+        {
+            height = 0;
+            bool found = false;
+            float least = float.MaxValue;
+            var corners = _corners;
+            for (int i = 0; i < corners.Length; i += 3)
+            {
+                var a = corners[i]; var b = corners[i + 1]; var c = corners[i + 2];
+                if (point.x < Mathf.Min(a.x, b.x, c.x) - 1e-3f || point.x > Mathf.Max(a.x, b.x, c.x) + 1e-3f
+                    || point.z < Mathf.Min(a.z, b.z, c.z) - 1e-3f || point.z > Mathf.Max(a.z, b.z, c.z) + 1e-3f) continue;
+                if (!WalkMesh.HeightOver(a, b, c, point, out float y)) continue;
+                float away = Mathf.Abs(y - point.y);
+                if (away < least) { least = away; height = y; found = true; }
+            }
+            return found;
+        }
+    }
+
+    /// <summary>
+    /// An event line trigger of the room's script (lane B579): a worker of type 2 with a line, that is no exit. Whether
+    /// the script lets the player cross it both ways is not in this data: <see cref="MapForcedLines"/> takes that from the
+    /// native reader of the script.
+    /// </summary>
+    public readonly struct MapEventLine
+    {
+        /// <summary>The worker's index in the event's script: what the native reader's rows name.</summary>
+        public readonly int Worker;
+        /// <summary>The line's ends (Unity space).</summary>
+        public readonly Vector3 A, B;
+        public MapEventLine(int worker, Vector3 a, Vector3 b) { Worker = worker; A = a; B = b; }
+        public Vector3 Middle => (A + B) * .5f;
+        /// <summary>Whether it has length on the ground: a trigger given one point twice is a point, and says no way.</summary>
+        public bool IsLine => (A.x - B.x) * (A.x - B.x) + (A.z - B.z) * (A.z - B.z) > 1e-4f;
+        /// <summary>Unit vector across the line on the ground; zero when <see cref="IsLine"/> is false. Either side is as good: the floor says which lies higher.</summary>
+        public Vector3 Normal
+        {
+            get
+            {
+                var n = new Vector3(A.z - B.z, 0, B.x - A.x);
+                return n.sqrMagnitude > 1e-6f ? n.normalized : Vector3.zero;
+            }
+        }
+    }
+
+    /// <summary>
+    /// One passage a room's script forces one way (lane B579), as the map draws it: an event line trigger the native
+    /// reader gave a verdict, with the arrow's place and the way it points.
+    /// </summary>
+    public readonly struct MapForcedLine
+    {
+        /// <summary>The event line trigger's worker in the room's script.</summary>
+        public readonly int Worker;
+        /// <summary><see cref="MapForcedLines.Up"/> or <see cref="MapForcedLines.Down"/>: the floor the player is carried to.</summary>
+        public readonly int Direction;
+        /// <summary>Where the arrow stands: the line's middle (Unity space).</summary>
+        public readonly Vector3 Position;
+        /// <summary>Unit vector on the ground (Unity space), towards the side the player may go.</summary>
+        public readonly Vector3 Allowed;
+        public MapForcedLine(int worker, int direction, Vector3 position, Vector3 allowed) { Worker = worker; Direction = direction; Position = position; Allowed = allowed; }
+
+        /// <summary>The way the arrow faces (the game's yaw in radians, as <see cref="MapMarker.Facing"/> takes it).</summary>
+        public float Facing => Mathf.Atan2(Allowed.z, Allowed.x);
+        /// <summary>Its marker: a small <see cref="MarkerKind.OneWay"/> arrow. Makes nothing on the heap.</summary>
+        public MapMarker Marker
+        {
+            get
+            {
+                var marker = MapMarker.Of(MarkerKind.OneWay, Position);
+                marker.Facing = Facing;
+                return marker;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lane B579 (sin-forced-paths): which of a room's event line triggers the map draws a one-way arrow for, where, and
+    /// which way it points. Two sources, both the game's own: the lines are in the room's game data
+    /// (<see cref="MapData.EventLines"/>), and whether a line forces the player's way, and towards which floor, comes from
+    /// the native reader of the room's script (<c>ffxu_forced_lines</c>, <see cref="FFXU.Interop.FfxGame.ReadForcedLines"/>).
+    /// Nothing is guessed: a line without a verdict draws nothing, and so does one whose floor does not say which side lies
+    /// higher.
+    /// </summary>
+    public static class MapForcedLines
+    {
+        /// <summary>Ints in one of the reader's rows: the worker, the direction, and a pad.</summary>
+        public const int RowInts = 3;
+        /// <summary>The reader's verdict for a line the player is carried over to the higher floor only (a climb).</summary>
+        public const int Up = 1;
+        /// <summary>The reader's verdict for a line the player is carried over to the lower floor only (a drop).</summary>
+        public const int Down = 2;
+        /// <summary>The reader's count while the room's script is still being read: ask it again later.</summary>
+        public const int Reading = -2;
+        /// <summary>The reader's count with no game running, no archive open, or no such export in the loaded plug-in.</summary>
+        public const int None = -1;
+        /// <summary>How far on each side of a line the floor's height is read, in field units.</summary>
+        public const float Probe = 12f;
+        /// <summary>
+        /// The least rise over <see cref="Probe"/> that makes one side the higher one (a fifth of the way): the lane's census
+        /// of steep ground. A floor that lies nearly level across the line says nothing.
+        /// </summary>
+        public const float MinSlope = .2f;
+        /// <summary>How many points along a line the floor is read at, evenly spread with the middle one of them.</summary>
+        public const int Samples = 9;
+
+        /// <summary>
+        /// The arrows for the reader's <paramref name="rows"/> (<see cref="RowInts"/> ints each: worker, direction, pad), the
+        /// first <paramref name="count"/> of them, among the room's <paramref name="lines"/> with <paramref name="walk"/> to say
+        /// which side of each line lies higher. An arrow stands at its line's middle and points towards the higher floor
+        /// (<see cref="Up"/>) or the lower one (<see cref="Down"/>) along the line's normal. A row gives no arrow when its
+        /// direction is neither, when its worker is no event line trigger of the room, when an earlier row named that line
+        /// already, or when the floor within <see cref="Probe"/> of the line does not say which side lies higher: those last
+        /// workers go into <paramref name="noClearSide"/> when it is given. With no lines, no walk mesh or no rows there are
+        /// none, and the walk mesh is not read at all. The floor is read from the mesh's own triangles, taken as they are
+        /// where the baked floor field (<see cref="WalkGeometry.SampleField"/>) is coarser than a step: the mesh is passed
+        /// over once (<see cref="MapFloorNear"/>), for the ground the lines lie on. Called once per room, not per frame.
+        /// </summary>
+        public static MapForcedLine[] Resolve(MapEventLine[]? lines, WalkMesh? walk, int[]? rows, int count, List<int>? noClearSide = null)
+        {
+            int n = Math.Min(count, rows != null ? rows.Length / RowInts : 0);
+            if (lines == null || lines.Length == 0 || walk == null || n <= 0) return Array.Empty<MapForcedLine>();
+            // the rows that name one of the room's lines, each line once, in the rows' order
+            var asked = new List<Asked>(n);
+            for (int r = 0; r < n; r++)
+            {
+                int worker = rows![r * RowInts], direction = rows[r * RowInts + 1];
+                if (worker < 0 || direction != Up && direction != Down) continue;
+                int line = -1;
+                for (int i = 0; i < lines.Length && line < 0; i++) if (lines[i].Worker == worker) line = i;
+                if (line >= 0 && !AskedYet(asked, line)) asked.Add(new Asked(line, direction));
+            }
+            if (asked.Count == 0) return Array.Empty<MapForcedLine>();
+            // the ground the floor is read on: the lines' box, a probe's reach out on every side
+            float probe = Probe * GameStateView.Scale;
+            float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+            for (int i = 0; i < asked.Count; i++)
+            {
+                var line = lines[asked[i].Line];
+                minX = Mathf.Min(minX, line.A.x, line.B.x); maxX = Mathf.Max(maxX, line.A.x, line.B.x);
+                minZ = Mathf.Min(minZ, line.A.z, line.B.z); maxZ = Mathf.Max(maxZ, line.A.z, line.B.z);
+            }
+            var floor = new MapFloorNear(walk, minX - probe - 1e-3f, minZ - probe - 1e-3f, maxX + probe + 1e-3f, maxZ + probe + 1e-3f);
+            var arrows = new List<MapForcedLine>(asked.Count);
+            for (int i = 0; i < asked.Count; i++)
+            {
+                var line = lines[asked[i].Line];
+                if (!HigherSide(floor, line, out var higher)) { noClearSide?.Add(line.Worker); continue; }
+                arrows.Add(new MapForcedLine(line.Worker, asked[i].Direction, line.Middle, asked[i].Direction == Up ? higher : -higher));
+            }
+            return arrows.ToArray();
+        }
+
+        /// <summary>A row that names one of the room's lines: which, and the way it forces.</summary>
+        private readonly struct Asked
+        {
+            public readonly int Line, Direction;
+            public Asked(int line, int direction) { Line = line; Direction = direction; }
+        }
+
+        private static bool AskedYet(List<Asked> asked, int line)
+        {
+            for (int i = 0; i < asked.Count; i++) if (asked[i].Line == line) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Which side of <paramref name="line"/> lies higher: the floor's height is read <see cref="Probe"/> out on both sides
+        /// of the line along its normal, at <see cref="Samples"/> points along it, and a point votes where both sides have
+        /// floor and one lies at least <see cref="MinSlope"/> of the way higher. The middle's own answer is taken when it has
+        /// one; else the side more points agree on; where they do not agree (a tie, or no floor on both sides anywhere) there
+        /// is none. <paramref name="higher"/> is a unit vector on the ground, or zero.
+        /// </summary>
+        private static bool HigherSide(MapFloorNear floor, in MapEventLine line, out Vector3 higher)
+        {
+            higher = Vector3.zero;
+            var normal = line.Normal;
+            if (normal.sqrMagnitude < .5f) return false;
+            float probe = Probe * GameStateView.Scale, least = MinSlope * probe;
+            int plus = 0, minus = 0, middle = 0;
+            for (int k = 0; k < Samples; k++)
+            {
+                var at = Vector3.LerpUnclamped(line.A, line.B, (k + .5f) / Samples);
+                if (!floor.TryHeight(at + normal * probe, out float a) || !floor.TryHeight(at - normal * probe, out float b)) continue;
+                float rise = a - b;
+                if (Mathf.Abs(rise) < least) continue;
+                int side = rise > 0 ? 1 : -1;
+                if (side > 0) plus++; else minus++;
+                if (k == Samples / 2) middle = side;
+            }
+            int agreed = middle != 0 ? middle : plus > minus ? 1 : minus > plus ? -1 : 0;
+            if (agreed == 0) return false;
+            higher = agreed > 0 ? normal : -normal;
+            return true;
+        }
     }
 
     /// <summary>Where the party arrives in the room (Unity space).</summary>
@@ -72,8 +326,8 @@ namespace FFXU.Runtime.RoomMap
 
     /// <summary>
     /// What the room map needs of a level's game data (<c>ffxu_classic_map_game_data</c>): the walk mesh, the
-    /// entrances and the exits of the event that runs on the current map number. Everything here is read from
-    /// the player's own game files at run time.
+    /// entrances and the exits of the event that runs on the current map number, and its event line triggers (lane
+    /// B579). Everything here is read from the player's own game files at run time.
     /// </summary>
     public sealed class MapData
     {
@@ -82,6 +336,11 @@ namespace FFXU.Runtime.RoomMap
         public WalkMesh? Walk;
         public MapEntrance[] Entrances = Array.Empty<MapEntrance>();
         public MapExit[] Exits = Array.Empty<MapExit>();
+        /// <summary>
+        /// Lane B579: the event's event line triggers (workers of type 2 with a line and no exits), in the script's order.
+        /// The exits' lines are in <see cref="Exits"/> instead, and are not repeated here.
+        /// </summary>
+        public MapEventLine[] EventLines = Array.Empty<MapEventLine>();
 
         /// <summary>A field-space point in Unity space (the same mapping the actors use).</summary>
         public static Vector3 World(float x, float y, float z) => GameStateView.FieldPoint(new Vector3(x, y, z));
@@ -151,6 +410,23 @@ namespace FFXU.Runtime.RoomMap
                         exits[same] = new MapExit(a, b, maps.ToArray());
                     }
                 data.Exits = exits.ToArray();
+                // lane B579: the event line triggers, for the passages the script forces one way. Which of them it forces,
+                // and towards which floor, only the room's script says (the native reader: MapForcedLines); the line is here
+                if (script["workers"] is JArray triggers)
+                {
+                    var lines = new List<MapEventLine>();
+                    int worker = 0;
+                    foreach (var w in triggers)
+                    {
+                        int index = (int?)w["index"] ?? worker;
+                        worker++;
+                        if ((int?)w["type"] != 2) continue;
+                        if (w["exits"] is JArray leads && leads.Count > 0) continue; // a trigger that changes the map is an exit
+                        if (w["line"] is JArray segment && segment.Count == 2 && Point(segment[0]) is { } p0 && Point(segment[1]) is { } p1)
+                            lines.Add(new MapEventLine(index, p0, p1));
+                    }
+                    data.EventLines = lines.ToArray();
+                }
             }
             return data;
         }

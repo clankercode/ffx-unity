@@ -16,7 +16,8 @@ own shader.
   room map.
 - **Markers:** the player (gold arrow showing facing), the party, people, creatures (field monsters/aeons),
   the red destination arrow (story objective from `AtelGetGuideMapActorInfo` flag `0x2000`), save spheres, treasure
-  chests (closed and opened), untaken Al Bhed primers (a pink book) and exits. Save spheres, unopened chests, untaken
+  chests (closed and opened), untaken Al Bhed primers (a pink book), exits, and small cornflower arrows for the places a
+  room's script forces the player's direction one way (lane B579). Save spheres, unopened chests, untaken
   primers, exits and the red destination arrow beyond the circle's edge are pinned to the rim; every marker kind drawn on the map appears in the room map's legend.
 - **The room map** (`M`, a left click on the minimap, or the pad's right stick button): the minimap grows into a centred
   panel in about a third of a second while its camera pulls out to frame the whole room in the part of the panel that the
@@ -124,15 +125,15 @@ even when FFXU's minimap is hidden.
   `--map-fog-walls` census now also counts *shape kept* (unexplored pixels still drawing a faint shape, ≥ .35), and its
   hidden direction counts explored fragments whose presence the mist cut under half (`CensusMistBuried`).
 - **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
-  party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, save spheres,
-  people and creatures) stay hidden in unrevealed cells until walked near.
+  party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, one-way arrows,
+  save spheres, people and creatures) stay hidden in unrevealed cells until walked near.
 - **Lua (`ffxu.map`, API 19):** `ffxu.map.fog()` and `ffxu.map.revealed_share()` expose the fog state and walkable revealed share.
 
 ## How it is drawn
 
 | File | What it does |
 | --- | --- |
-| `MapData.cs` | Parses `ffxu_classic_map_game_data`: the walk mesh, entrances and exits of the current map's event. |
+| `MapData.cs` | Parses `ffxu_classic_map_game_data`: the walk mesh, entrances, exits and event line triggers of the current map's event. `MapForcedLines` (B579): where the room's one-way arrows stand and which way they point. |
 | `MapFog.cs` | Lane B371: native fog cell transform, Classic 64x64 / Remastered 128x128 smooth mask builders, marker rule, walkable revealed share. |
 | `WalkGeometry.cs` | Builds the floor mesh, its rim, the exits' gates and the floor field, off the main thread. |
 | `MapCamera.cs` | The camera pose and projection, the open and close state, and who owns the pause. |
@@ -140,7 +141,7 @@ even when FFXU's minimap is hidden.
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapBackdrop.cs` | Full-screen backdrop blur behind the room map (`CausticGlass` / `MaskedBlurPass` via `LookPasses`). |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
-| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. `ffxu_map_destinations` (B183): active field minimap destination markers (`AtelGetGuideMapActorInfo`, flag `0x2000`). `ffxu_map_fog` (B371): read-only guide fog bitmap (64x64 bits) and cell transform, generation-gated. |
+| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. `ffxu_map_destinations` (B183): active field minimap destination markers (`AtelGetGuideMapActorInfo`, flag `0x2000`). `ffxu_map_fog` (B371): read-only guide fog bitmap (64x64 bits) and cell transform, generation-gated. `ffxu_forced_lines` (B579): the event lines of a room whose script forces the player's direction, each with the floor it leads to (the room's script, read on a thread the first time its map is asked for). |
 | `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`, `--map-primer-check`, `--map-fog-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
@@ -274,6 +275,25 @@ Markers come only from the game's live state and the room's own script. Nothing 
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
   whose destination has no name gets a marker and no label.
+- **One-way arrows** (lane B579): the places a room's event script forces the player's direction (Sin's banks, for
+  one). Two sources, both the game's own, and nothing is guessed.
+  - *The lines* are the event's line triggers: workers of type 2 with a line and no exits (`MapData.EventLines`), read
+    from the same game data as the exits. A line that changes the map is an exit, not an event line.
+  - *The verdict* comes from the native reader of the room's script (`ffxu_forced_lines`): one row per decided line,
+    naming its worker and the floor the player is carried to, 1 = the higher floor only, 2 = the lower floor only. A
+    line the reader cannot decide is not listed and draws nothing.
+  - *The arrow* stands at the line's middle and points towards that floor. Which side of the line lies higher is read
+    from the walk mesh, exactly (`MapFloorNear`): the floor's height 12 units on either side of the line across it, at
+    nine points along the line; the middle's own answer when it has one, else the side more points agree on. A rise
+    under a fifth of the way (2.4 units) is flat to the map. A line whose floor says nothing (flat across it, no floor
+    within 12 units of a side, or points that disagree) draws nothing: its worker is named in the room's
+    `ffx: map: ... forced lines:` log line, once per room.
+  - It is a ground marker like an exit: never pinned to the rim, spread from other markers and the player's arrow, left
+    under that arrow when the player stands on it; found with the fog like a chest; in the legend as "One way", only in
+    a room that has one. The verdict is asked for once the room is in (again every quarter of a second while the
+    script is still being read) and kept for the room, so no frame allocates. The floor is read once per room too: the
+    mesh is passed over once for the asked lines' patch of ground, not once per point. A plug-in without the export, a
+    missing archive or no game gives no arrows and raises nothing.
 - **Mod markers** (lane B436, mod API 37): what Lua mods place with `ffxu.map_markers.set` (`docs/modding.md`), held
   by `ModMarkerRegistry`, the marker source beside the game's own. The map asks it only while a mod holds a marker,
   and only for the room shown: markers of other rooms stay held and are not drawn, and a stopped mod's go with it.
@@ -282,8 +302,8 @@ Markers come only from the game's live state and the room's own script. Nothing 
   colour. It is drawn as a thing to walk to (`Layer` 2): spread aside with the rest, like the other sources it is
   collected only while the *Markers* setting is on, hidden under fog like a chest, and it is not in the legend.
 
-**When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
-overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
+**When markers meet.** The player's arrow is drawn last and never moves. An exit, a one-way arrow, a save sphere or a chest
+that overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
 thing the player stands on (its middle within half the arrow's radius) is not moved: it stays under the arrow.
 Known: because people are never moved, a person's dot can sit half under a chest or an exit beside it.
 
@@ -320,6 +340,7 @@ only what it paused itself. Opening the Esc menu over the room map shuts the map
 
 ```sh
 tools/unity.sh test                       # EditMode: RoomMapTests
+tools/unity.sh test EditMode MapForcedLineTests   # the one-way arrows over synthetic rooms (lane B579): no game needed
 ```
 
 Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a private display:
