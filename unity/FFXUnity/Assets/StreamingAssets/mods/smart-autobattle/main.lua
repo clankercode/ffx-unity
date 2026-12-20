@@ -564,7 +564,7 @@ function app:release_turn(turn_seq, actor, sliced)
   -- that walk whole, as an edit before meant.
   if sliced and not pause() then return done() end
   -- Lane B575: two more facts a profile may ask for (the Magic Urn rules): whether this is an urn battle, by
-  -- API 46's own read, and which mods are on (API 54: asked only when a `mod_on:` or `mod_off:` term is met).
+  -- API 46's own read, and which mods are on (API 55: asked only when a `mod_on:` or `mod_off:` term is met).
   local urn = ffxu.state.magic_urn
   local opts = {
     auto_revive = self.auto_revive,

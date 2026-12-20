@@ -687,7 +687,8 @@ end";
             if (m.Manifest.Api >= 49) Api49(m, ffxu); // lane B400 (completionist: 47 B518, 48 B464; 39-46 are other lanes')
             if (m.Manifest.Api >= 51) Api51(m, ffxu); // lane B524 (auto-run-until: 50 is B506)
             if (m.Manifest.Api >= 52) Api52(m, ffxu); // lane B537 (arena-region-counts)
-            if (m.Manifest.Api >= 54) Api54(m, ffxu); // lane B575 (audit-small-fixes; 53 is B564's, inside ffxu.mix)
+            // lane B575 (audit-small-fixes): 53 is B564's, inside ffxu.mix; 54 is B580's, inside ffxu.cheats
+            if (m.Manifest.Api >= 55) Api55(m, ffxu);
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

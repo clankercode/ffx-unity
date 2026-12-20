@@ -243,7 +243,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             Assert.That(_services.Submissions[3].Target, Is.EqualTo(22), "Auron targets armored fiend first");
         }
 
-        // ---- 3b. Lane B575 (audit-small-fixes): the `flee` action, the Magic Urn rules, API 54 ----------------
+        // ---- 3b. Lane B575 (audit-small-fixes): the `flee` action, the Magic Urn rules, API 55 ----------------
 
         /// <summary>Lane B575: the owner (2026-12-18) runs from the Magic Urn in the default profile. `flee` is the
         /// game's own way out, never a cheat: the usable Flee skill (0x3018), else a usable Smoke Bomb (0x2028), with
@@ -251,7 +251,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
         /// (Defend) takes the turn: never a hit on an urn. In any other battle the urn rules are passed over without
         /// a reason (as a chest term is with no chest), so they never fill the two-slot "why skipped" list of a fight
         /// that is not an urn's. The rules need two facts a profile could not ask before: `urn_battle` (API 46's own
-        /// read of the two urn formations) and `mod_off:&lt;id&gt;` (API 54).</summary>
+        /// read of the two urn formations) and `mod_off:&lt;id&gt;` (API 55).</summary>
         [Test]
         public void FleeTakesTheGamesOwnWayOutOfAUrnBattle()
         {
@@ -352,23 +352,25 @@ turn({ cmd(0x3018, 'Flee', true) }, { urn_battle = true, mod_on = function() ret
             Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeFallback), "the helper is on: vanilla");
         }
 
-        /// <summary>Lane B575: API 54's <c>ffxu.mods.enabled(id)</c> is the player's switch for a mod, as the Mods page
-        /// shows it: a mod that is off, or no mod at all, is false. A mod at API 53 has no <c>ffxu.mods</c>.</summary>
+        /// <summary>Lane B575: API 55's <c>ffxu.mods.enabled(id)</c> is the player's switch for a mod, as the Mods page
+        /// shows it: a mod that is off, or no mod at all, is false. A mod at API 54, the number below (lane B580's:
+        /// its <c>ffxu.cheats</c> addition), has no <c>ffxu.mods</c>.</summary>
         [Test]
-        public void Api54TellsAModWhetherAnotherModIsOn()
+        public void Api55TellsAModWhetherAnotherModIsOn()
         {
             WriteMod("helper-on", 31, "");
             WriteMod("helper-off", 31, "");
-            WriteMod("probe53", 31, "ffxu.on('update', function() ffxu.log('mods ' .. tostring(ffxu.mods)) end)\n");
-            WriteMod("probe54", 54, "ffxu.on('update', function()\n"
+            WriteMod("old54", 54, "ffxu.on('update', function() ffxu.log('mods ' .. tostring(ffxu.mods)) end)\n");
+            WriteMod("new55", 55, "ffxu.on('update', function()\n"
                 + "  ffxu.log(tostring(ffxu.mods ~= nil) .. ' ' .. tostring(ffxu.mods.enabled('helper-on')) .. ' '\n"
                 + "    .. tostring(ffxu.mods.enabled('helper-off')) .. ' ' .. tostring(ffxu.mods.enabled('nobody')))\nend)\n");
             var host = CreateHost(includeBundled: false, choice: id => id == "helper-off" ? false : (bool?)null);
-            Assert.That(host.Find("probe54").Running, Is.True, host.Find("probe54").Error);
+            Assert.That(host.Find("new55").Running, Is.True, host.Find("new55").Error);
+            Assert.That(host.Find("old54").Running, Is.True, host.Find("old54").Error);
             _state.Update = 2;
             host.Fire(ModEvent.Update);
-            Assert.That(string.Join("\n", _services.Logs("probe54")), Does.Contain("true true false false"));
-            Assert.That(string.Join("\n", _services.Logs("probe53")), Does.Contain("mods nil"));
+            Assert.That(string.Join("\n", _services.Logs("new55")), Does.Contain("true true false false"));
+            Assert.That(string.Join("\n", _services.Logs("old54")), Does.Contain("mods nil"));
         }
 
         // ---- 4. All rules off -> plain vanilla fallback -------------------------------------------------------------
