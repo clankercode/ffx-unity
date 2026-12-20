@@ -226,6 +226,8 @@ namespace FFXU.Runtime.Looks.Flora
         {
             public readonly List<Group> Groups = new List<Group>();
             public int WaterDonors, BankDonors, WaterCopies, BankCopies, Triangles, OneOffs;
+            /// <summary>Bank copies refused: their footprint left the ground, reached the walk or crossed a step (or the donor's did).</summary>
+            public int OffBed;
             public string Log = "";
         }
 
@@ -280,26 +282,37 @@ namespace FFXU.Runtime.Looks.Flora
                     if (!site.OnWater(foot)) continue;
                     if (vertices + donor.Vertices.Length > MaxVertices) break;
                     waterCells.Add(cell);
-                    vertices += Emit(groups, donor, foot, ref rng);
+                    float yaw = FloraRng.Next(ref rng) * 360f;
+                    float scale = Mathf.Lerp(.85f, 1.15f, FloraRng.Next(ref rng));
+                    vertices += Emit(groups, donor, foot, Quaternion.Euler(0f, yaw, 0f), scale, FloraRng.Next(ref rng), null, default);
                     result.WaterCopies++;
                 }
             }
             if (bank.Count > 0 && bankTarget > 0 && site.Ground != null)
             {
+                var beds = new Bed?[bank.Count];
                 for (int attempt = 0; attempt < bankTarget * 8 && result.BankCopies < bankTarget; attempt++)
                 {
-                    var donor = bank[(int)(FloraRng.Next(ref rng) * bank.Count) % bank.Count];
+                    int di = (int)(FloraRng.Next(ref rng) * bank.Count) % bank.Count;
+                    var donor = bank[di];
                     var anchor = bank[(int)(FloraRng.Next(ref rng) * bank.Count) % bank.Count];
                     var foot = Offset(anchor.Foot, ref rng);
+                    float yaw = FloraRng.Next(ref rng) * 360f;
+                    float scale = Mathf.Lerp(.85f, 1.15f, FloraRng.Next(ref rng));
+                    float sway = FloraRng.Next(ref rng);
                     long cell = Cell(foot, BankCell);
                     if (bankCells.Contains(cell)) continue;
-                    if (site.Ground(foot) is not { } gy) continue;
-                    foot.y = gy;
                     float from = site.FromWalk != null ? site.FromWalk(foot) : float.MaxValue;
                     if (from < MinFromWalk || from > MaxBankFromWalk) continue;
+                    if (site.Ground(foot) is not { } gy) continue;
+                    foot.y = gy;
+                    var bed = beds[di] ??= DonorBed(donor, site.Ground);
+                    if (bed.Steps) { result.OffBed++; continue; }
+                    var turn = Quaternion.Euler(0f, yaw, 0f);
+                    if (!CopyGround(bed, foot, turn, scale, site, out var under)) { result.OffBed++; continue; }
                     if (vertices + donor.Vertices.Length > MaxVertices) break;
                     bankCells.Add(cell);
-                    vertices += Emit(groups, donor, foot, ref rng);
+                    vertices += Emit(groups, donor, foot, turn, scale, sway, bed, under);
                     result.BankCopies++;
                 }
             }
@@ -310,9 +323,9 @@ namespace FFXU.Runtime.Looks.Flora
             }
             result.Groups.Sort((a, b) => a.MaterialIndex.CompareTo(b.MaterialIndex));
             result.Log = string.Format(CultureInfo.InvariantCulture,
-                "moonflow {0}: {1} water + {2} bank donor(s) ({7} one-off or far piece(s) left out) -> {3} water + {4} bank cop(ies), {5} draw(s), {6} triangle(s)",
+                "moonflow {0}: {1} water + {2} bank donor(s) ({7} one-off or far piece(s) left out) -> {3} water + {4} bank cop(ies) ({8} refused off level ground), {5} draw(s), {6} triangle(s)",
                 look.ToString().ToLowerInvariant(), result.WaterDonors, result.BankDonors, result.WaterCopies, result.BankCopies,
-                result.Groups.Count, result.Triangles, result.OneOffs);
+                result.Groups.Count, result.Triangles, result.OneOffs, result.OffBed);
             return result;
         }
 
@@ -366,20 +379,94 @@ namespace FFXU.Runtime.Looks.Flora
         internal static long Cell(Vector3 p, float size) =>
             ((long)Mathf.FloorToInt(p.x / size) << 32) ^ (uint)Mathf.FloorToInt(p.z / size);
 
-        /// <summary>One copy of a donor: turned about its foot, sized 0.85-1.15, its foot moved to <paramref name="foot"/>.</summary>
-        private static int Emit(Dictionary<int, Group> groups, Donor d, Vector3 foot, ref uint rng)
+        /// <summary>A bank copy's footprint corners stay at least this far (world units) off the walked floor.</summary>
+        internal const float MinCornerFromWalk = 2f;
+        /// <summary>
+        /// The most the ground under a bank copy's footprint may rise or fall (world units), beyond what a slope of
+        /// <see cref="MaxBedSlope"/> across it gives: a step (a bank edge, a rock) under a card is refused, not draped.
+        /// </summary>
+        internal const float MaxBedStep = 2f, MaxBedSlope = .6f;
+
+        /// <summary>A bank donor's footprint (its XZ box about its foot, unturned) and the room's ground at its corners.</summary>
+        internal sealed class Bed
+        {
+            public float MinX, MaxX, MinZ, MaxZ;
+            /// <summary>Ground height at the corners (minX/minZ, maxX/minZ, minX/maxZ, maxX/maxZ); the foot's height where none.</summary>
+            public float G00, G10, G01, G11;
+            /// <summary>The donor itself sits across a step (a skirt hung down a bank edge): never copied onto open ground.</summary>
+            public bool Steps;
+        }
+
+        internal static Bed DonorBed(Donor d, Func<Vector3, float?> ground)
+        {
+            var b = new Bed { MinX = float.MaxValue, MaxX = float.MinValue, MinZ = float.MaxValue, MaxZ = float.MinValue };
+            foreach (var v in d.Vertices)
+            {
+                float x = v.x - d.Foot.x, z = v.z - d.Foot.z;
+                b.MinX = Mathf.Min(b.MinX, x); b.MaxX = Mathf.Max(b.MaxX, x);
+                b.MinZ = Mathf.Min(b.MinZ, z); b.MaxZ = Mathf.Max(b.MaxZ, z);
+            }
+            float At(float x, float z) => ground(new Vector3(d.Foot.x + x, d.Foot.y, d.Foot.z + z)) ?? d.Foot.y;
+            b.G00 = At(b.MinX, b.MinZ); b.G10 = At(b.MaxX, b.MinZ);
+            b.G01 = At(b.MinX, b.MaxZ); b.G11 = At(b.MaxX, b.MaxZ);
+            float lo = Mathf.Min(Mathf.Min(b.G00, b.G10), Mathf.Min(b.G01, b.G11));
+            float hi = Mathf.Max(Mathf.Max(b.G00, b.G10), Mathf.Max(b.G01, b.G11));
+            b.Steps = hi - lo > MaxBedStep + Mathf.Max(b.MaxX - b.MinX, b.MaxZ - b.MinZ) * MaxBedSlope;
+            return b;
+        }
+
+        /// <summary>
+        /// The ground under a bank copy's turned footprint, at its four corners (same order as <see cref="Bed"/>); false
+        /// when a corner has no ground (it hangs over a bank edge or water), lies on the walk, or the ground steps under it.
+        /// </summary>
+        internal static bool CopyGround(Bed bed, Vector3 foot, Quaternion turn, float scale, Site site, out Vector4 under)
+        {
+            under = default;
+            float lo = float.MaxValue, hi = float.MinValue;
+            for (int k = 0; k < 4; k++)
+            {
+                float x = (k & 1) == 0 ? bed.MinX : bed.MaxX, z = (k & 2) == 0 ? bed.MinZ : bed.MaxZ;
+                var at = foot + turn * new Vector3(x * scale, 0f, z * scale);
+                if (site.FromWalk != null && site.FromWalk(at) < MinCornerFromWalk) return false;
+                if (site.Ground(at) is not { } g) return false;
+                under[k] = g;
+                lo = Mathf.Min(lo, g); hi = Mathf.Max(hi, g);
+            }
+            float span = Mathf.Max(bed.MaxX - bed.MinX, bed.MaxZ - bed.MinZ) * scale;
+            if (hi - lo > MaxBedStep + span * MaxBedSlope) return false;
+            // the foot is the footprint's middle: a rock or a bank lip under it shows as a bump against the corners
+            return Mathf.Abs(foot.y - (under.x + under.y + under.z + under.w) * .25f) <= MaxBedStep;
+        }
+
+        private static float Bilerp(float g00, float g10, float g01, float g11, float u, float v) =>
+            Mathf.Lerp(Mathf.Lerp(g00, g10, u), Mathf.Lerp(g01, g11, u), v);
+
+        /// <summary>
+        /// One copy of a donor: turned about its foot, sized, its foot moved to <paramref name="foot"/>. A bank copy
+        /// (<paramref name="bed"/> set) is draped on its own ground: every vertex keeps its height above the donor's
+        /// ground at that spot, over the copy's ground (<paramref name="under"/>) there, so a long card on a slope never
+        /// floats at one end and sinks at the other.
+        /// </summary>
+        private static int Emit(Dictionary<int, Group> groups, Donor d, Vector3 foot, Quaternion turn, float scale, float seed,
+            Bed? bed, Vector4 under)
         {
             if (!groups.TryGetValue(d.MaterialIndex, out var g))
                 groups[d.MaterialIndex] = g = new Group { MaterialIndex = d.MaterialIndex };
-            float yaw = FloraRng.Next(ref rng) * 360f;
-            float scale = Mathf.Lerp(.85f, 1.15f, FloraRng.Next(ref rng));
-            float seed = FloraRng.Next(ref rng);
-            var turn = Quaternion.Euler(0f, yaw, 0f);
             int baseIndex = g.Vertices.Count;
             int n = d.Vertices.Length;
+            float spanX = bed != null ? bed.MaxX - bed.MinX : 0f, spanZ = bed != null ? bed.MaxZ - bed.MinZ : 0f;
             for (int i = 0; i < n; i++)
             {
-                var p = foot + turn * ((d.Vertices[i] - d.Foot) * scale);
+                var rel = d.Vertices[i] - d.Foot;
+                var p = foot + turn * (rel * scale);
+                if (bed != null)
+                {
+                    float u = spanX > 1e-4f ? (rel.x - bed.MinX) / spanX : .5f;
+                    float v = spanZ > 1e-4f ? (rel.z - bed.MinZ) / spanZ : .5f;
+                    float own = Bilerp(bed.G00, bed.G10, bed.G01, bed.G11, u, v);
+                    float copy = Bilerp(under.x, under.y, under.z, under.w, u, v);
+                    p.y = copy + (d.Vertices[i].y - own) * scale;
+                }
                 g.Vertices.Add(p);
                 g.Normals.Add(d.Normals != null && i < d.Normals.Length ? turn * d.Normals[i] : Vector3.up);
                 g.Uv0.Add(d.Uv0 != null && i < d.Uv0.Length ? d.Uv0[i] : Vector2.zero);
