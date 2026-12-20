@@ -16,6 +16,9 @@ Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or c
    doesn't update with the destination of the new airship world map selector." The 16:31 and 16:34 screenshots show
    its "…in Sin / Nothing left in this region." card half hidden under our Destination panel, bottom right, while
    our selector is on Sanubia Sands / Baaj Temple.
+5. `.scratch/owner-2026-12-20z/reports/2026-12-20_1639_hiku21/` (Minimal look): "pressing [X] (which would usually
+   cancel/go back) does nothing on this screen. it should act like the normal world map". Its screenshot also shows
+   the Completionist card on top of Minimal's course panel (bottom right).
 
 Both screenshots show the game's yellow ball trail and red cone (`f176`, see `AirshipMapArrowProbe`) beside our
 Glass overlay's dotted route and Fahrenheit tag.
@@ -52,6 +55,9 @@ Glass overlay's dotted route and Fahrenheit tag.
    the hop allows. Pick one, say why in the report.
 4. The destination list wraps both ways (up at the top goes to the bottom, down at the bottom to the top), with
    held-key repeat stopping at the wrap for one beat so a held key doesn't spin past it.
+4b. Every key that is Back/Cancel on the game's own screens (keyboard X and any rebinding in Settings › Controls,
+   pad East, mouse back button) does Back here, the same as the game's destination list; read them from the shared
+   bindings, not a second hard-coded list. Check Confirm the same way.
 5. Mods follow the destination the player is looking at: `ffxu.progress.navmap()` (and anything else that reads
    the game's NavMap cursor for a mod) reports our selector's destination while Glass/Minimal is on, the game's
    row under "The game's"; no API break (bump/changelog per the mod API rules if a field's meaning changes). The
