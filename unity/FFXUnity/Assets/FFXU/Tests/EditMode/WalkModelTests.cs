@@ -424,14 +424,23 @@ namespace FFXU.Tests.EditMode
             Assert.That(changes, Is.Zero, "the walker never gives way while the state toggles");
         }
 
-        private static FFXU.Api.Actor Chr(ushort slot, ushort id, string model, bool player = false) =>
-            new FFXU.Api.Actor { Slot = slot, Id = id, Model = model, Player = player };
+        /// <summary>Tidus's field walk (c001 move table), the motion a script's walk-in plays.</summary>
+        private const uint FieldWalk = 0x00011094u;
+        /// <summary>A scripted motion outside the field table (a scene's).</summary>
+        private const uint SceneMotion = 0x00013010u;
 
-        private static FFXU.Api.Actor? Lead(WalkModel.LeaderTrack t, string room, params FFXU.Api.Actor[] actors)
+        private static FFXU.Api.Actor Chr(ushort slot, ushort id, string model, bool player = false, byte hidden = 0,
+            uint motion = FieldWalk) =>
+            new FFXU.Api.Actor { Slot = slot, Id = id, Model = model, Player = player, Hidden = hidden, Motion = motion };
+
+        private static FFXU.Api.Actor? Lead(WalkModel.LeaderTrack t, string room, params FFXU.Api.Actor[] actors) =>
+            Lead(t, room, false, actors);
+
+        private static FFXU.Api.Actor? Lead(WalkModel.LeaderTrack t, string room, bool walkIn, params FFXU.Api.Actor[] actors)
         {
             t.Begin(room);
             foreach (var a in actors) t.Offer(a);
-            return t.End();
+            return t.End(walkIn);
         }
 
         [Test]
@@ -451,28 +460,152 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < 60; i++)
             {
                 Assert.That(g.Step(false, false, false, "sins04"), Is.True, $"walk-in {i}");
-                var leader = Lead(track, "sins04", Chr(2, 0x2010, "n010"), Chr(0, 1, "c001"));
+                Assert.That(g.WalkIn, Is.True, $"a walked exit's walk-in, {i}");
+                var leader = Lead(track, "sins04", g.WalkIn, Chr(2, 0x2010, "n010"), Chr(0, 1, "c001"));
                 Assert.That(leader, Is.Not.Null, "the leader is found by the character id led before");
                 Assert.That(leader!.Id, Is.EqualTo(1));
             }
-            Assert.That(WalkModel.Decide(true, g.On, false, ChallengeLoop, "c001"), Is.EqualTo(WalkModel.StatusShown));
+            Assert.That(WalkModel.Decide(true, g.On, false, ChallengeLoop, "c001", playerControl: false),
+                Is.EqualTo(WalkModel.StatusShown));
             Assert.That(g.Step(true, false, false, "sins04"), Is.True, "control in the new room");
+            Assert.That(g.WalkIn, Is.False, "control ends the walk-in");
+        }
+
+        [Test]
+        public void TheOldRuleDrewTidusOnASinWalkIn()
+        {
+            // what the owner saw (build 270, sins04): without the walk-in carry the tracker finds no leader in a room
+            // entered without control, so nothing is drawn as the walker
+            var track = new WalkModel.LeaderTrack();
+            Lead(track, "sins09", Chr(0, 1, "c001", player: true));
+            Assert.That(Lead(track, "sins04", walkIn: false, Chr(0, 1, "c001")), Is.Null);
+            Assert.That(Lead(track, "sins04", walkIn: true, Chr(0, 1, "c001")), Is.Not.Null);
+        }
+
+        [Test]
+        public void AStorySceneThatFadesIntoAnotherRoomGetsTheStorysTidus()
+        {
+            // review (B573) 1a: a scene ends the walker with a fade, then the map changes; its next room is the scene's,
+            // not a walk-in: no leader by id, so the story's Tidus is drawn
+            var track = new WalkModel.LeaderTrack();
+            var g = new WalkModel.Gate();
+            Lead(track, "bvyt03", g.WalkIn, Chr(0, 1, "c001", player: true));
+            Assert.That(g.Step(true, false, false, "bvyt03"), Is.True);
+            int ticks = 0;
+            // the scene: control lost, the fade holds until the confirm hands back; the scene goes on for seconds
+            while (g.On && ticks < 400) { g.Step(false, false, false, "bvyt03", fading: true); ticks++; }
+            Assert.That(g.On, Is.False, "the scene handed back");
+            for (int i = 0; i < 200; i++) g.Step(false, false, false, "bvyt03", fading: i < 30);
+            g.Step(false, false, true, "bvyt03", fading: true);
+            for (int i = 0; i < 120; i++)
+            {
+                g.Step(false, false, false, "bvyt04", cut: i == 0, fading: i < 20);
+                Assert.That(g.WalkIn, Is.False, $"no walk-in after a scene, {i}");
+                Assert.That(Lead(track, "bvyt04", g.WalkIn, Chr(0, 1, "c001")), Is.Null, $"no leader by id, {i}");
+            }
+            // a scene whose fade changes the room at once looks like a walked exit to the gate (the walker is carried),
+            // but the scene's Tidus plays the scene's motions, which no field move matches: no leader by id
+            var h = new WalkModel.Gate();
+            var t2 = new WalkModel.LeaderTrack();
+            Lead(t2, "kami03", h.WalkIn, Chr(0, 1, "c001", player: true));
+            h.Step(true, false, false, "kami03");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks + 5; i++) h.Step(false, false, false, "kami03", fading: true);
+            h.Step(false, false, true, "kami03", fading: true);
+            for (int i = 0; i < 60; i++)
+            {
+                h.Step(false, false, false, "kami04", fading: i < 20);
+                Assert.That(Lead(t2, "kami04", h.WalkIn, Chr(0, 1, "c001", motion: SceneMotion)), Is.Null, $"scene motion, {i}");
+            }
+            // and a room entered long after control is never a walk-in
+            var k = new WalkModel.Gate();
+            k.Step(true, false, false, "kami03");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks + 5; i++) k.Step(false, false, false, "kami03", fading: true);
+            for (int i = 0; i < WalkModel.Gate.WalkInReach + 10; i++) k.Step(false, false, false, "kami03");
+            k.Step(false, false, true, "kami03");
+            k.Step(false, false, false, "kami04", fading: true);
+            Assert.That(k.WalkIn, Is.False, "control was too long ago for a walked exit");
+        }
+
+        [Test]
+        public void TheSceneAfterABattleGetsTheStorysTidus()
+        {
+            // review (B573) 1b: a battle ends in an aftermath scene in the field; the battle reset the slot, and the
+            // walker must not be found by its id there
+            var track = new WalkModel.LeaderTrack();
+            var g = new WalkModel.Gate();
+            Lead(track, "sins04", g.WalkIn, Chr(0, 1, "c001", player: true));
+            g.Step(true, false, false, "sins04");
+            for (int i = 0; i < 30; i++) { g.Step(false, true, false, "btl_sinb"); Lead(track, "btl_sinb", g.WalkIn); }
+            for (int i = 0; i < 200; i++)
+            {
+                g.Step(false, false, false, "sins04", cut: i == 40, fading: i < 15);
+                Assert.That(g.WalkIn, Is.False, $"never a walk-in after a battle, {i}");
+                Assert.That(Lead(track, "sins04", g.WalkIn, Chr(0, 1, "c001")), Is.Null, $"no leader by id, {i}");
+            }
+            Assert.That(g.Step(true, false, false, "sins04"), Is.True, "control back in the field: the walker");
+            Assert.That(Lead(track, "sins04", g.WalkIn, Chr(0, 1, "c001", player: true)), Is.Not.Null);
+        }
+
+        [Test]
+        public void AWalkInEndsAfterItsCapOrWithControl()
+        {
+            var g = new WalkModel.Gate();
+            g.Step(true, false, false, "sins09");
+            g.Step(false, false, true, "sins09");
+            for (int i = 0; i < 30; i++) g.Step(false, false, false, "sins04", fading: true);
+            Assert.That(g.WalkIn, Is.True, "a fade does not use up the walk-in");
+            for (int i = 0; i < WalkModel.Gate.WalkInTicks - 1; i++) g.Step(false, false, false, "sins04");
+            Assert.That(g.WalkIn, Is.True);
+            g.Step(false, false, false, "sins04");
+            Assert.That(g.WalkIn, Is.False, "capped: a long walk-in is a scene's, the id no longer leads");
+            // an id-found slot leads only during the walk-in; once flagged, the slot leads again (a talk, a chest)
+            var t = new WalkModel.LeaderTrack();
+            Lead(t, "sins09", false, Chr(0, 1, "c001", player: true));
+            Assert.That(Lead(t, "sins04", true, Chr(3, 1, "c001"))!.Slot, Is.EqualTo(3));
+            Assert.That(Lead(t, "sins04", false, Chr(3, 1, "c001")), Is.Null, "an id-found slot only leads during the walk-in");
+            Assert.That(Lead(t, "sins04", false, Chr(3, 1, "c001", player: true)), Is.Not.Null);
+            Assert.That(Lead(t, "sins04", false, Chr(3, 1, "c001")), Is.Not.Null, "a flagged slot leads after a talk");
+        }
+
+        [Test]
+        public void AHiddenActorIsNotTheLeaderById()
+        {
+            var t = new WalkModel.LeaderTrack();
+            Lead(t, "sins09", false, Chr(0, 1, "c001", player: true));
+            Assert.That(Lead(t, "sins04", true, Chr(5, 1, "c001", hidden: 1)), Is.Null);
+            Assert.That(Lead(t, "sins04", true, Chr(5, 1, "c001", hidden: 1), Chr(2, 1, "c001"))!.Slot, Is.EqualTo(2));
+            // once found by id, its slot leads only while it plays field moves
+            Assert.That(Lead(t, "sins04", true, Chr(2, 1, "c001", motion: SceneMotion)), Is.Null);
+        }
+
+        [Test]
+        public void TheJechtShotDropsTheWalkerWithoutControl()
+        {
+            // review (B573) 3: the raw-pad loop (reason 1) kicks the ball as the story's Tidus; nothing promises it a
+            // cut or a lasting fade, so the reason itself drops the walker while control is off
+            const uint JechtShot = 0x00010001u;
+            Assert.That(WalkModel.Decide(true, true, false, JechtShot, "c001", playerControl: false),
+                Is.EqualTo(WalkModel.StatusMinigame));
+            Assert.That(WalkModel.Decide(true, true, false, JechtShot, "c001", playerControl: true),
+                Is.EqualTo(WalkModel.StatusShown), "with control it is walking");
+            Assert.That(WalkModel.Decide(true, true, false, ChallengeLoop, "c001", playerControl: false),
+                Is.EqualTo(WalkModel.StatusShown), "Sin's icicle loop between beats keeps it");
         }
 
         [Test]
         public void TheLeaderIsTheFlaggedActorItsSlotOrTheIdLedBefore()
         {
             var t = new WalkModel.LeaderTrack();
-            Assert.That(Lead(t, "bsil00", Chr(0, 1, "c001")), Is.Null, "no flag ever: nobody");
+            Assert.That(Lead(t, "bsil00", true, Chr(0, 1, "c001")), Is.Null, "no flag ever: nobody");
             Assert.That(Lead(t, "bsil00", Chr(0, 1, "c001", player: true))!.Slot, Is.EqualTo(0));
             Assert.That(t.Id, Is.EqualTo(1));
             // a talk clears the flag; the actor on the slot is still the leader, whatever its id
             Assert.That(Lead(t, "bsil00", Chr(5, 1, "c001"), Chr(0, 1, "c001"))!.Slot, Is.EqualTo(0));
-            // another room: the slot is forgotten, the id is not
-            Assert.That(Lead(t, "bsil01", Chr(0, 0x2003, "n003"), Chr(3, 1, "c001"))!.Slot, Is.EqualTo(3));
-            Assert.That(Lead(t, "bsil01", Chr(3, 1, "c001"))!.Slot, Is.EqualTo(3), "then its slot");
-            Assert.That(Lead(t, "bsil02", Chr(0, 0x2003, "n003")), Is.Null, "a room without that character");
-            Assert.That(Lead(t, "bsil02", Chr(1, 1, ""), Chr(0, 0x2003, "n003")), Is.Null, "nor one not loaded yet");
+            // another room, walked into: the slot is forgotten, the id is not
+            Assert.That(Lead(t, "bsil01", true, Chr(0, 0x2003, "n003"), Chr(3, 1, "c001"))!.Slot, Is.EqualTo(3));
+            Assert.That(Lead(t, "bsil01", true, Chr(3, 1, "c001"))!.Slot, Is.EqualTo(3), "then its slot");
+            Assert.That(Lead(t, "bsil02", true, Chr(0, 0x2003, "n003")), Is.Null, "a room without that character");
+            Assert.That(Lead(t, "bsil02", true, Chr(1, 1, ""), Chr(0, 0x2003, "n003")), Is.Null, "nor one not loaded yet");
             // the chocobo: the flag moves to f051 and the id with it
             Assert.That(Lead(t, "nagi00", Chr(0, 20531, "f051", player: true))!.Model, Is.EqualTo("f051"));
             Assert.That(t.Id, Is.EqualTo(20531));

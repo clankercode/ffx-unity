@@ -35,7 +35,7 @@ namespace FFXU.Runtime
             _walkVisual = "";
             if (_library == null) return;
             bool chosen = WalkModel.Chosen;
-            if (!chosen) _walkGate.Reset();
+            if (!chosen) { _walkGate.Reset(); _leaderTrack.Reset(); }
             // nothing chosen and no walker left on the leader: nothing to do (the mod off costs nothing)
             if (!chosen && previous.Length == 0)
             {
@@ -45,11 +45,6 @@ namespace FFXU.Runtime
             }
             bool battle = IsBattleSnapshot(s) || UI.MessageView.IsBlitzEvent(s.World.Event);
             bool control = SceneHold.PlayerControl(s.World);
-            // Lane B541/B573: the flagged player, else the actor on its last slot in this room, else (a room entered
-            // without control: a walk-in) the actor with the character id the player led before
-            _leaderTrack.Begin(s.World.Level);
-            foreach (var f in view.Actors()) _leaderTrack.Offer(f.Actor);
-            Actor? leader = _leaderTrack.End();
             // Lane B541: a story scene (the script directs the shot: a camera cut or a fade while the player has no
             // control) is the only control-loss that puts Tidus back. Talks, chests, save spheres, shops and other
             // interactions keep the walker; windows and motions no longer tell them apart (the census found the same
@@ -57,6 +52,11 @@ namespace FFXU.Runtime
             // read: a game that takes the leader over swaps its model (WalkModel.Decide).
             bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, view.Cut,
                 s.World.Fading, s.Update);
+            // Lane B541/B573: the flagged player, else the actor on its last flagged slot in this room, else (only in
+            // a walked exit's walk-in, the gate's WalkIn) the visible actor with the character id the player led before
+            _leaderTrack.Begin(s.World.Level);
+            foreach (var f in view.Actors()) _leaderTrack.Offer(f.Actor);
+            Actor? leader = _leaderTrack.End(chosen && _walkGate.WalkIn);
             if (leader == null)
             {
                 _walkHeld = 0;
@@ -65,16 +65,14 @@ namespace FFXU.Runtime
             }
             string story = leader.Model;
             if (battle) { _walkHeld = 0; WalkModel.Report(story, story, WalkModel.StatusBattle); return; }
-            if (WalkModel.Decide(chosen, on, false, 0, story) != WalkModel.StatusShown)
+            // the mini-game state is read only when it can matter, once a frame: to name why a leader the game swapped
+            // (a chocobo) shows its own model, and for the Jecht Shot's raw-pad loop, which plays Tidus without control
+            uint state = chosen && (!control || !WalkModel.IsSwappableLeader(story)) && GameHost.Instance?.Game is { } game
+                ? game.MinigameState() : 0;
+            string verdict = WalkModel.Decide(chosen, on, false, state, story, control);
+            if (verdict != WalkModel.StatusShown)
             {
-                if (!HoldWalker(leader.Slot, slot, story, previous))
-                {
-                    // the mini-game state names why a leader the game swapped (a chocobo) shows its own model;
-                    // read only then, once a frame
-                    uint state = chosen && !WalkModel.IsSwappableLeader(story) && GameHost.Instance?.Game is { } game
-                        ? game.MinigameState() : 0;
-                    WalkModel.Report(story, story, WalkModel.Decide(chosen, on, false, state, story));
-                }
+                if (!HoldWalker(leader.Slot, slot, story, previous)) WalkModel.Report(story, story, verdict);
                 return;
             }
 

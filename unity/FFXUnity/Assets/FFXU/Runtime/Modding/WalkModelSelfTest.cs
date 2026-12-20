@@ -56,12 +56,15 @@ namespace FFXU.Modding
     /// <item><c>sphere</c> (lane B541; <c>--walk-sphere=WORKER</c>, a save sphere's worker id as the census lists it):
     /// touches it, confirms its window, cancels out of the save screen and waits for control: every frame the game
     /// draws the leader it must be drawn as the walker (pictures <c>sphere-*.png</c>).</item>
-    /// <item><c>rooms</c> (lane B573; <c>--walk-rooms=MAP,ENT;MAP,ENT;...</c>, <c>--walk-choice=NAME</c>, default
-    /// <c>rikku</c>): jumps to each room in turn and walks there with the stick (<c>--walk-seconds=S</c>, default 12,
-    /// turning every 1.5 s). From the renderer's own report each frame it logs the room's entry (frames the walker
-    /// stayed drawn before control) and, under control, the frames a Tidus leader was drawn as the game's own and
-    /// the flips between the two, with every mini-game state seen. It fails on any such frame under control (a leader
-    /// the game swapped, the chocobo, is reported, not judged; pictures <c>room-MAP-*.png</c>).</item>
+    /// <item><c>rooms</c> (lane B573; <c>--walk-rooms=MAP,ENT;MAP,ENT;...</c>, <c>--walk-exit=MAP</c>,
+    /// <c>--walk-choice=NAME</c>, default <c>rikku</c>): with <c>--walk-exit</c> first walks out of the save's room by its
+    /// exit to MAP (click to move), then jumps to each room in turn, and walks there with the stick
+    /// (<c>--walk-seconds=S</c>, default 12, turning every 1.5 s). From the renderer's own report each frame it logs
+    /// the room's entry (frames the game drew Tidus before control, and how many were the walker) and, under control,
+    /// the frames a Tidus leader was drawn as the game's own and the flips between the two, with every mini-game
+    /// state seen. It fails on any such frame under control, on a walked exit's entry frame that was not the walker,
+    /// and on a room it could not reach or count (a leader the game swapped, the chocobo, is reported, not judged;
+    /// pictures <c>room-MAP-*.png</c>).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -1490,7 +1493,10 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B573: one room of <see cref="Rooms"/>, counted from the renderer's report (<see cref="WalkModel.Status"/>):
-        /// it reads the leader the renderer found, by flag, slot or character id, so a walk-in counts too.
+        /// it reads the leader the renderer found, by flag, slot or character id, so a walk-in counts too. Review
+        /// (B573): only frames under control and outside battle count toward flips (a battle's own "battle" report and a
+        /// scene's hand-back are not flicker); the entry is judged by the room's mode (a walked exit's walk-in must stay
+        /// the walker, a jump's entry is only logged).
         /// </summary>
         private sealed class RoomTally
         {
@@ -1502,6 +1508,7 @@ namespace FFXU.Modding
             {
                 if (host.View.Current is not { } s || s.World.Battle) return;
                 string status = WalkModel.Status;
+                if (status == WalkModel.StatusBattle) return;
                 bool tidus = WalkModel.IsSwappableLeader(WalkModel.StoryModel);
                 uint mg = host.Game?.MinigameState() ?? 0;
                 if ((mg & 0xff) != 0 && _states.Add(mg))
@@ -1509,6 +1516,8 @@ namespace FFXU.Modding
                 bool shown = status == WalkModel.StatusShown || status == WalkModel.StatusLoading;
                 if (entry)
                 {
+                    // a walk-in frame counts only while the game still draws the leader (a story leader: c001/c101)
+                    if (!tidus) return;
                     EntryFrames++;
                     if (shown) EntryShown++;
                     return;
@@ -1516,11 +1525,44 @@ namespace FFXU.Modding
                 Frames++;
                 if (!tidus && WalkModel.StoryModel.Length > 0) { Swapped++; SwappedModel = WalkModel.StoryModel; }
                 if (shown) Shown++;
-                else if (tidus && SceneHold.PlayerControl(s.World)) StoryUnderControl++;
+                bool control = SceneHold.PlayerControl(s.World);
+                if (!shown && tidus && control) StoryUnderControl++;
+                if (!control) return;
                 if (tidus && LastStatus.Length > 0 && (LastStatus == WalkModel.StatusShown) != (status == WalkModel.StatusShown)
                     && status != WalkModel.StatusLoading && LastStatus != WalkModel.StatusLoading) Flips++;
                 if (status != WalkModel.StatusLoading) LastStatus = status;
             }
+        }
+
+        /// <summary>
+        /// Review (B573): walks the leader out of this room by the exit that leads to <paramref name="toMap"/> (click to
+        /// move onto the exit's middle), as the owner did from sins09 into sins04; sets <see cref="_waitOk"/> when the
+        /// room changed. Fails soft (a line) when the room has no such exit or the walk cannot start.
+        /// </summary>
+        private IEnumerator WalkOut(GameHost host, int toMap)
+        {
+            _waitOk = false;
+            var s0 = host.View.Current;
+            var ctrl = FFXU.Runtime.Field.ClickToMove.ClickToMoveController.Instance;
+            if (s0 == null || ctrl == null || host.Game == null)
+            { _lines.Add($"walk-exit {toMap}: no field or no click-to-move"); yield break; }
+            var data = FFXU.Runtime.RoomMap.MapData.Parse(host.Game.ClassicMapGameData(s0.World.Level), s0.World.Map);
+            Vector3? goal = null;
+            foreach (var e in data?.Exits ?? Array.Empty<FFXU.Runtime.RoomMap.MapExit>())
+                if (e.Maps != null && Array.IndexOf(e.Maps, toMap) >= 0) { goal = e.Middle; break; }
+            if (goal == null) { _lines.Add($"walk-exit {toMap}: room {s0.World.Map} has no exit to it"); yield break; }
+            ctrl.WarmUpNow();
+            for (double end = Time.realtimeSinceStartupAsDouble + 10; !ctrl.HasNav && Time.realtimeSinceStartupAsDouble < end;)
+                yield return null;
+            int from = s0.World.Map;
+            for (double end = Time.realtimeSinceStartupAsDouble + 60; Time.realtimeSinceStartupAsDouble < end && !_finish;)
+            {
+                var now = host.View.Current;
+                if (now == null || now.World.Map != from) { _waitOk = true; yield break; }
+                if (FieldReady() && !ctrl.IsWalking) ctrl.StartWalkToWorldPoint(goal.Value);
+                yield return null;
+            }
+            _lines.Add($"walk-exit {toMap}: room {from} did not change in 60 s ({Describe()})");
         }
 
         private IEnumerator Rooms(GameHost host)
@@ -1544,25 +1586,40 @@ namespace FFXU.Modding
             }
             // the start room counts too: the save's own room, walked
             rooms.Insert(0, (-1, 0));
+            // review (B573): --walk-exit=MAP walks out of the start room by its exit to MAP first (the owner's sins09 to
+            // sins04), so the walk-in is a walked exit's, not a jump's; its entry frames must all be the walker
+            if (GameSettings.Arg("walk-exit") is { Length: > 0 } we && int.TryParse(we, out int exitMap))
+                rooms.Insert(1, (exitMap, -2));
             bool bad = false;
             foreach (var (map, entrance) in rooms)
             {
                 var t = new RoomTally();
+                bool walked = entrance == -2;
                 if (map >= 0)
                 {
-                    _jumpMap = map;
-                    _jumpEntrance = entrance;
-                    yield return Jump(host);
-                    if (!_waitOk) { _lines.Add($"room {map}: the jump was refused"); continue; }
+                    if (walked)
+                    {
+                        yield return WalkOut(host, map);
+                        if (!_waitOk) { bad = true; continue; }
+                    }
+                    else
+                    {
+                        _jumpMap = map;
+                        _jumpEntrance = entrance;
+                        yield return Jump(host);
+                        if (!_waitOk) { _lines.Add($"room {map}: the jump was refused"); bad = true; continue; }
+                    }
                     double entryEnd = Time.realtimeSinceStartupAsDouble + 120;
                     while (!FieldReady() && Time.realtimeSinceStartupAsDouble < entryEnd && !_finish)
                     {
-                        t.Count(host, entry: true);
+                        if (host.View.Current is { } es && !es.World.MapChange && es.World.Map == map) t.Count(host, entry: true);
                         if (host.View.Current is { } bs && bs.World.Battle && Time.realtimeSinceStartupAsDouble > _nextTap)
                             if (DriveBattle(host, bs)) _nextTap = Time.realtimeSinceStartupAsDouble + 0.6;
                         yield return null;
                     }
-                    if (!FieldReady()) { _lines.Add($"room {map}: no control within 120 s ({Describe()})"); continue; }
+                    if (!FieldReady()) { _lines.Add($"room {map}: no control within 120 s ({Describe()})"); bad = true; continue; }
+                    // a walked exit's walk-in keeps the walker on every frame the game draws Tidus walking in
+                    if (walked && t.EntryShown < t.EntryFrames) bad = true;
                 }
                 int here = host.View.Current!.World.Map;
                 string level = host.View.Current.World.Level;
@@ -1595,13 +1652,13 @@ namespace FFXU.Modding
                     yield return null;
                 }
                 GameInput.SyntheticStick = Vector2.zero;
-                string line = $"room {here} {level}: entry {t.EntryShown}/{t.EntryFrames} frames drawn as the walker; walking "
+                string line = $"room {here} {level}{(walked ? " (walked in)" : "")}: entry {t.EntryShown}/{t.EntryFrames} frames drawn as the walker; walking "
                     + $"{t.Shown}/{t.Frames} drawn as the walker, {t.StoryUnderControl} Tidus frames under control, {t.Flips} flips"
                     + $"{(t.Swapped > 0 ? $", {t.Swapped} frames of a leader the game swapped ({t.SwappedModel}, status {WalkModel.Status})" : "")}"
                     + $"; mini-game states [{t.States}]";
                 _lines.Add(line);
                 Debug.Log("ffx selftest walk-model: " + line);
-                if (t.StoryUnderControl > 0 || t.Flips > 0) bad = true;
+                if (t.StoryUnderControl > 0 || t.Flips > 0 || t.Frames == 0) bad = true;
             }
             Finish(!bad, string.Join("; ", _lines));
         }
