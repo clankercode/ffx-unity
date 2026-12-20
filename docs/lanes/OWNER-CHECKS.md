@@ -2003,9 +2003,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      open to the wind); say if you'd rather it were bare (a "no sky" rule would also strip some open-water rooms).
      Result:
 273. **Message pages at ×2** (B294 dialogue-pages, 15bab781f). At ×2, talk to someone with a long message: each page stays until
-     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: each line
-     stays up about as long as at ×1 and one press moves on. The cutscene skip in a voiced scene still runs as fast as
-     before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
+     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: since B582
+     each line ends with its voice (half its ×1 time) and needs no press (check 520). The cutscene skip in a voiced
+     scene still runs as fast as before.
      Result:
 
 274. **Mod actions: Grant AP** (B290 mod-actions, 5db202f89). Load a save, open Esc › Mods (or F10 › Settings ›
@@ -2077,10 +2077,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      its own fly-off.
      Result:
 
-283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) At ×2, voiced story lines (devsave 6,
-     the Rikku/Blitzball talk) stay up as long as at ×1, as since B294; voiced field talk (Belgemine before her aeon
-     tutorial) still holds. (2) Windows in menus and tutorial panels (the aeon tutorial's own boxes, Esc menus) no
-     longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
+283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) Since B582 no voiced line
+     holds: story lines at ×2 (devsave 6, the Rikku/Blitzball talk) and field talk (Belgemine before her aeon
+     tutorial) end with their voice, half their ×1 time (check 520). (2) Windows in menus and tutorial panels (the
+     aeon tutorial's own boxes, Esc menus) no longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
      in a tutorial panel: it should not hang on after a sound ends.
      Result:
 
@@ -3647,6 +3647,20 @@ yellow ball trail and no red cone under Glass or Minimal ("The game's" shows the
 card lists Sin's and the Calm Lands' captures and sits clear of the Destination panel. Known: clicking a battler through
 the box in battle can still pick it (older); at 4:3 with both ends off screen only the first stretch of a course draws.
 Say if any key leaks through the box, or a card says "Nothing left" while captures remain.
+
+### 519. B577 cloth-round: wedding train edge, feathers, KO scarf, braids
+Build: the first build with B577. Macalania (maca01): walk Yuna in the wedding dress along the left edge; the train
+edge stays whole, with no flicker and no dark patch (the review saw part of the train draw darker for two frames:
+say if you see it). Bevelle: run in the feathered outfit; the feathers stay out of the swinging arms. Battle: let
+Rikku get KO'd; her scarf lies on her body and settles, not standing up. Anywhere with Rikku: her braids hang and
+swing from below the head. Lulu walking: her skirt cuts her shins no more than before.
+Result:
+
+### 520. B582 cutscene-speed-hang: voiced lines end with their voice above ×1
+Build: the first build with B582. At ×2 and ×3 on devsave 6 (Besaid's arrival): every voiced line ends with its
+voice, with no silent wait and no Confirm needed. A long unvoiced talk box (a Kilika villager) still takes one
+Confirm per page. Say whether ×4 is too quick to read ("Yeah!" is up 0.15 s there).
+Result:
 
 ## Done
 
