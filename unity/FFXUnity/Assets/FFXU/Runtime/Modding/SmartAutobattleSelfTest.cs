@@ -462,8 +462,6 @@ namespace FFXU.Modding
             Finish(true, $"actions={actions.Count} drag=({boundBefore.Value.x:F0},{boundBefore.Value.y:F0})->({boundAfter.Value.x:F0},{boundAfter.Value.y:F0}) logLines={logLines} file={Path.GetFileName(latestLog)}");
         }
 
-        // lane B464: the profile manager, the rule editor and the live rule-flow chart mid-battle —
-        // open them from the paused panel, edit the first rule, step a turn, check the chart lit it.
         // Lane B569: the panel names the pause key the mod was given, and that key pauses and resumes in battle. The
         // owner's report of 2026-12-18: the mod's pause key had T (P is the free camera's, T was its next choice), so
         // "[T] key didn't work for grid stats". T and G are the Sphere Grid's now; the key is pressed for real.
@@ -476,9 +474,12 @@ namespace FFXU.Modding
             ModKeys.Entry? pause = null;
             foreach (var e in ModKeys.Entries) if (e.ModId == "smart-autobattle" && e.Name == "pause") pause = e;
             if (pause == null) { Finish(false, "the mod has no pause key: every choice of its own was refused"); yield break; }
-            if (pause.Key == Key.P || pause.Key == Key.T || pause.Key == Key.G)
+            // The class, not three keys: the key the mod was given is one nobody keeps under the run's settings (P is an
+            // FFXU action's as shipped; T and G are two of FfxuKeys.ScreenKeys), so any holder fails this, and is named.
+            string? held = FfxuKeys.ModConflict(UserSettings.Effective(), pause.Key);
+            if (held != null)
             {
-                Finish(false, $"the pause key is {pause.Key}: P is FFXU's and T and G are the Sphere Grid's");
+                Finish(false, $"the pause key is {pause.Key}, which is not the mod's to take: {held}");
                 yield break;
             }
             string pauseKey = FfxuKeys.KeyName(pause.Key);
@@ -531,6 +532,8 @@ namespace FFXU.Modding
             Finish(true, $"pause key [{pauseKey}]: the panel names it, and it pauses and resumes (panel '{text}')");
         }
 
+        // lane B464: the profile manager, the rule editor and the live rule-flow chart mid-battle —
+        // open them from the paused panel, edit the first rule, step a turn, check the chart lit it.
         private IEnumerator RunEditor(GameHost host)
         {
             var rt = ModRuntime.Instance;
