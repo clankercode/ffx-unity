@@ -65,6 +65,9 @@ end
 -- Smoke Bomb (item 0x2028). Both are flown through the real command window, as a player's pick is.
 M.FLEE_COMMAND = 0x3018
 M.SMOKE_BOMB = 0x2028
+-- A mod id is 64 characters at most (the host's ModManifest.ValidId), and the host refuses to look a longer one up
+-- (it throws): a `mod_on:` / `mod_off:` term with a longer id is answered at the parse, never asked (B575 review).
+M.MOD_ID_MAX = 64
 
 -- Parses a profile. Returns the rules and, second, the lines that were dropped and why
 -- ("line 12 unknown action \"xyz\""): a typo must be told, never silently ignored.
@@ -548,9 +551,17 @@ local function compile_term(term)
 
   -- (a Lua pattern has no alternation: one pattern for each of the two)
   local mod_id = tl:match("^mod_on:([a-z0-9_%-]+)$")
-  if mod_id then return { kind = "mod_on", id = mod_id, text = t } end
+  -- An id no mod can have (M.MOD_ID_MAX) is told here: `mod_on:` of it is never true, `mod_off:` of it always is
+  -- (no such mod is on).
+  if mod_id then
+    if #mod_id > M.MOD_ID_MAX then return { kind = "never", text = t } end
+    return { kind = "mod_on", id = mod_id, text = t }
+  end
   mod_id = tl:match("^mod_off:([a-z0-9_%-]+)$")
-  if mod_id then return { kind = "mod_off", id = mod_id, text = t } end
+  if mod_id then
+    if #mod_id > M.MOD_ID_MAX then return { kind = "always", text = t } end
+    return { kind = "mod_off", id = mod_id, text = t }
+  end
 
   local cmd_name = t:match("^[Cc][Mm][Dd]_[Aa][Vv][Aa][Ii][Ll][Aa][Bb][Ll][Ee]:(.+)$")
   if cmd_name then return { kind = "cmd_available", want = trim(cmd_name), text = t } end
@@ -705,6 +716,7 @@ local function eval_compiled(term, ctx)
     return false
   end
   if kind == "urn_battle" then return ctx.urn_battle == true end
+  if kind == "always" then return true end
   if kind == "mod_on" then return ctx.mod_on ~= nil and ctx.mod_on(term.id) == true end
   if kind == "mod_off" then return ctx.mod_on == nil or ctx.mod_on(term.id) ~= true end
   if kind == "cmd_available" then
@@ -817,6 +829,9 @@ local function skip_reason(term, ctx)
   -- default profile's two urn rules must not fill the two-slot list in every fight that is not an urn's.
   if tl == "urn_battle" and ctx.urn_battle ~= true then return nil end
   if tl == "urn_battle" then return "not a Magic Urn battle" end
+  if tl:sub(1, 7) == "mod_on:" and #tl > 7 + M.MOD_ID_MAX then
+    return "no mod has an id over " .. tostring(M.MOD_ID_MAX) .. " characters"
+  end
   if tl:sub(1, 7) == "mod_on:" then return tl:sub(8) .. " is off" end
   if tl:sub(1, 8) == "mod_off:" then return tl:sub(9) .. " is on" end
   return term .. " is false"
