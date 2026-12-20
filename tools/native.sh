@@ -27,6 +27,13 @@ target=x86_64-pc-windows-msvc
 case "$platform" in
     linux) unity_os=Linux; plugin=libffx_unity_core.so; artifact="$CARGO_TARGET_DIR/release/$plugin" ;;
     windows) unity_os=Windows; plugin=ffx_unity_core.dll; artifact="$CARGO_TARGET_DIR/$target/release/$plugin" ;;
+    # Lane B574: the Linux plug-in for release packages. A plain `build linux` links against this machine's glibc
+    # (2.43 here: atan2f@GLIBC_2.43), which the Steam Deck and current LTS distributions don't have. This one links
+    # against Unity's own glibc 2.35 sysroot with Unity's LLVM (the same pair the IL2CPP player is built with), so the
+    # plug-in needs nothing newer than the player itself. The explicit --target keeps its artifacts in their own
+    # folder of the shared Cargo target, so the host build's cache is untouched.
+    linux-portable) unity_os=Linux; plugin=libffx_unity_core.so
+        artifact="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/$plugin" ;;
     *) printf 'Unknown platform: %s\n' "$platform" >&2; exit 2 ;;
 esac
 own="$repo/.build/native/$platform/$plugin"   # this checkout's own copy of the plug-in it built last
@@ -213,13 +220,62 @@ case "$command" in
         ;;
 esac
 cd "$repo/native"
+# Release plug-ins (windows, linux-portable) are shipped: no build machine's paths in their panic messages. Only paths
+# that are the same for every checkout are mapped (the Cargo home, the main tree with its patched ffx-rust export),
+# so the shared target's cache stays valid across worktrees. tools/package.sh's census fails on any left over.
+remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$shared=ffxu"
 case "$command" in
     build)
         if [[ "$platform" == linux ]]; then
             "${cap[@]}" cargo build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core
+        elif [[ "$platform" == linux-portable ]]; then
+            # Unity's LLVM 15 and glibc 2.35 sysroot (the IL2CPP toolchain; tools/unity.sh names the same payloads).
+            sysroots=${UNITY_SYSROOT_CACHE:-${XDG_DATA_HOME:-$HOME/.local/share}/unity3d/cache/sysroots}
+            # Globs, not `ls | head`: under pipefail an early-closing reader fails the script with SIGPIPE.
+            found=("$sysroots"/llvm-linux-x64/15.0.6_*); llvm=${found[0]}
+            found=("$sysroots"/linux-x86_64/2.35-*); gcc_base=${found[0]}
+            sysroot=$gcc_base/x86_64-unity-linux-gnu/sysroot
+            if [[ ! -x $llvm/bin/clang || ! -d $sysroot ]]; then
+                printf 'native: Unity'"'"'s LLVM 15 and glibc 2.35 sysroot are not in %s (docs/dev-tools.md, "An IL2CPP player").\n' \
+                    "$sysroots" >&2
+                exit 1
+            fi
+            # Unity's ld.lld links against libxml2.so.2, which newer distributions renamed (tools/unity.sh does the same)
+            compat="$repo/.scratch/portable-toolchain/lib"
+            mkdir -p "$compat"
+            libs=$(ldconfig -p)
+            if ! grep -q 'libxml2\.so\.2 ' <<< "$libs"; then
+                xml=$(awk '/libxml2\.so\.[0-9]+ .*x86-64/ {print $NF; exit}' <<< "$libs")
+                [[ -n $xml ]] && ln -sfn "$xml" "$compat/libxml2.so.2"
+            fi
+            export LD_LIBRARY_PATH="$compat${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            # The toolchain's own triple and GCC folder: crtbeginS.o and libgcc live beside the sysroot, not in it.
+            flags="--target=x86_64-unity-linux-gnu --gcc-toolchain=$gcc_base --sysroot=$sysroot"
+            export CC_x86_64_unknown_linux_gnu="$llvm/bin/clang" CFLAGS_x86_64_unknown_linux_gnu="$flags"
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$llvm/bin/clang"
+            # pkg-config (alsa-sys, libudev-sys) must answer from the sysroot too: the host's answer adds
+            # -L/usr/lib/x86_64-linux-gnu, and lld then takes the host's libm (atan2f@GLIBC_2.43) over the sysroot's.
+            export PKG_CONFIG_SYSROOT_DIR=$sysroot PKG_CONFIG_ALLOW_CROSS=1
+            export PKG_CONFIG_LIBDIR=$sysroot/usr/lib/pkgconfig:$sysroot/usr/lib64/pkgconfig:$sysroot/usr/share/pkgconfig
+            link=""
+            for f in $flags -fuse-ld=lld; do link+=" -C link-arg=$f"; done
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${link# } $remap"
+            "${cap[@]}" cargo build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core --target x86_64-unknown-linux-gnu
+            # The point of this build: refuse a library that still needs a newer glibc than the sysroot's.
+            newest=$(objdump -T "$artifact" | { grep -v ' w ' || true; } | { grep -o 'GLIBC_[0-9.]*' || true; } | sort -uV | tail -1)
+            [[ -n $newest ]] || { printf 'native: no GLIBC symbol versions in %s (objdump -T)\n' "$artifact" >&2; exit 1; }
+            if [[ $(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1) != GLIBC_2.35 ]]; then
+                printf 'native: %s needs %s (more than glibc 2.35)\n' "$artifact" "$newest" >&2
+                exit 1
+            fi
+            printf 'native: portable plug-in needs at most %s\n' "$newest"
         else
             export PATH="$FFX_RUST_DIR/tools/shims:$PATH"
             eval "$("$FFX_RUST_DIR/tools/xwin-env.sh" "$target")"
+            # Lane B574: link the C runtime statically. Without it the DLL imports VCRUNTIME140.dll, which Unity's
+            # own player does not need, so a Windows PC without the VC++ redistributable could not load the plug-in.
+            # Only this target's flags change (Linux builds and build scripts keep theirs).
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static $remap"
             "${cap[@]}" cargo xwin build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core --target "$target"
         fi
         # The Cargo target is shared by every worktree, so its plug-in is whichever checkout built last. Copy this
@@ -369,5 +425,5 @@ case "$command" in
         install -Dm755 -- "$own" "$dest/$plugin"
         printf 'Installed %s, built at %s\n' "$dest/$plugin" "$(cat "$own.rev" 2>/dev/null || echo '?')"
         ;;
-    *) printf 'Usage: tools/native.sh {build [linux|windows]|test [linux [cargo test args]]|clippy|install-unity [linux|windows]}\n' >&2; exit 2 ;;
+    *) printf 'Usage: tools/native.sh {build [linux|linux-portable|windows]|test [linux [cargo test args]]|clippy|install-unity [linux|linux-portable|windows]}\n' >&2; exit 2 ;;
 esac
