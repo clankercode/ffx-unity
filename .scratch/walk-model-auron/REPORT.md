@@ -14,23 +14,19 @@ B568 walk-model-auron. Code commits: 02fd5d379, b311e307d, ddc5cb14e, 128a46fb3.
 - **Tail.** `ClothChainSpec.RestFromPose` makes a tail spring toward its posed rotation, not toward the straight bind.
 
 ## Choices
-- I used the battle idle for unmapped bones because it is the only clip every member has that matches the parts
-  shown under the leader's motion.
-- B534 (d): not reproduced on HEAD. Sub 3 "deep max" is 0.00 on the standard model and 0.03–0.13 on HD c104, against
-  the 0.30–0.34 reported. Later B534 work already settled it, so I made no change.
-- HD c103 (follow-up, not fixed): it plays Auron's field clip (log: tracks 64, own-move frames 218). Its single right
-  arm hangs because c103 has no tucked-arm mesh. Behind-camera pictures look the same before and after. This needs
-  a per-model arm pose or mesh work.
+- Unmapped bones use the battle idle: every member has one, and it matches the parts shown under the leader's motion.
+- B534 (d): not reproduced. Sub 3 deep max is 0.00 (std) and 0.03–0.13 (HD c104), not 0.30–0.34; no change.
+- Follow-up: HD c103 plays its field clip (tracks 64, own-move frames 218) but has no tucked-arm mesh, so its right
+  arm still hangs (before = after). Needs a per-model arm pose.
 
 ## Pictures (in .scratch, not committed)
 - `.scratch/walk-model-auron/contact-sheet.png`: before/after for Auron std ×1/×4, HD ×1; Kimahri std ×1/×4, HD ×4.
 - `before/`, `after/`: hair-{auron,kimahri}-x{1,4}.png, plus story in `before/`.
 - `before-hd/`, `after-hd/`: hair-{auron,kimahri}-x{1,4}.png.
-- All were taken on x-boss headless, devsave 7, with a close `--walk-cam`. x-left was used for the sweep only.
+- x-boss headless, devsave 7, close `--walk-cam`; x-left ran the sweep.
 
 ## Checks
-- Fail-first: 3 of 4 new tests failed before the fix (`tests/failfirst.log`). The RetargetClipPose test passed
-  first because its code was already written. The tail test was shown failing with RestFromPose=false.
+- Fail-first: 3 of 4 new tests failed (`tests/failfirst.log`); the RetargetClipPose one passed (code came first).
 - `tools/unity.sh check`: ok. Player build: 0 errors. `check-test-filter.py`: ok, selects all 3.
 - Filtered EditMode: 351 passed, 0 failed, 28 skipped. Full EditMode: 6900 passed, 0 failed, 50 skipped.
 - `tools/xleft.sh sweep 7 15 27`: 3/3 PASS, exact.
@@ -40,4 +36,4 @@ B568 walk-model-auron. Code commits: 02fd5d379, b311e307d, ddc5cb14e, 128a46fb3.
 `walk-model-auron/` (pictures, run logs, `tests/`), `.scratch/xleft/*.log`, `.scratch/sweep/`.
 
 ## Lua
-Nothing new exposed to Lua. This is internal posing, and the walk-model mod's existing choice API is unchanged.
+Nothing new: internal posing; the walk-model mod's choice API is unchanged.
