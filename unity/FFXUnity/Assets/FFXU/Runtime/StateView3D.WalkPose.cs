@@ -52,6 +52,56 @@ namespace FFXU.Runtime
         /// <summary>Self-check: drawn frames the walker showed its own move on.</summary>
         internal int WalkOwnFrames { get; private set; }
 
+        /// <summary>Lane B568 self-check: drawn frames the walker's own bones took its own battle idle under the leader's motion.</summary>
+        internal int WalkOwnBoneFrames { get; private set; }
+
+        /// <summary>Lane B568 self-check: the walker's bones posed from its own clips' tracks (0: none yet).</summary>
+        internal int WalkOwnTrackCount => _walkOwn.Pose?.OwnTrackCount ?? 0;
+
+        /// <summary>
+        /// Lane B568: whether the walking model <paramref name="visual"/> plays its own move for leader motion
+        /// <paramref name="motion"/> (its hidden parts follow: <see cref="WalkModel.WalkerHiddenParts"/>).
+        /// </summary>
+        private bool WalkerPlaysOwnMove(string visual, uint motion) =>
+            !_noWalkOwnMoves && !Looks.LiveLook.Classic && WalkModel.TryOwnMotion(visual, motion, out _, out _);
+
+        /// <summary>
+        /// Lane B568: gives <paramref name="pose"/> the clip tracks of <paramref name="clipModel"/> (the shown character's
+        /// standard model) for the shown bones its canonical rig leaves unmapped. The same model takes each bone's own
+        /// element; its HD model (<c>c10N</c>) takes the standard model's matched element, turned by the two skeletons'
+        /// rest offsets, at its own rest lengths. Built once per pose (not per frame).
+        /// </summary>
+        private void SetWalkerOwnTracks(Animation.RetargetClipPose pose, string clipModel, string visual, BoneDriver bones)
+        {
+            var rig = pose.Rig.Bones;
+            var raw = bones.RawElements;
+            int count = rig.Length;
+            if (raw.Length < count) return;
+            var track = new int[count];
+            bool same = string.Equals(clipModel, visual, System.StringComparison.OrdinalIgnoreCase);
+            Looks.ModelDetail.SkeletonRetargetMap? match = null;
+            if (!same && WalkModel.PartyCharacter(clipModel) == WalkModel.PartyCharacter(visual)) match = BuildModelRetarget(clipModel, visual);
+            if (!same && match == null) return;
+            Unity.Mathematics.quaternion[]? pre = match != null ? new Unity.Mathematics.quaternion[count] : null;
+            Unity.Mathematics.quaternion[]? post = match != null ? new Unity.Mathematics.quaternion[count] : null;
+            for (int i = 0; i < count; i++)
+            {
+                track[i] = -1;
+                if (pre != null) { pre[i] = Unity.Mathematics.quaternion.identity; post![i] = Unity.Mathematics.quaternion.identity; }
+                if (rig[i].Slot >= 0 || rig[i].FollowBone >= 0 || raw[i] < 0) continue;
+                if (match == null) { track[i] = raw[i]; continue; }
+                if (!match.TryMap(raw[i], out int low, out var offset, out bool hasOffset) || low < 0) continue;
+                track[i] = low;
+                if (hasOffset) post![i] = Unity.Mathematics.math.normalize((Unity.Mathematics.quaternion)offset.rotation);
+                int parent = rig[i].Parent;
+                if (parent >= 0 && parent < count && raw[parent] >= 0
+                    && match.TryMap(raw[parent], out _, out var parentOffset, out bool parentHas) && parentHas)
+                    pre![i] = Unity.Mathematics.math.inverse(
+                        Unity.Mathematics.math.normalize((Unity.Mathematics.quaternion)parentOffset.rotation));
+            }
+            pose.SetOwnTracks(track, pre, post, clipPositions: same);
+        }
+
         /// <summary>
         /// After the pose batch: poses the walking model with its own character's move for what the leader plays, or
         /// keeps the batch's retargeted pose; fades a change of source. Returns the bones posed.
@@ -89,24 +139,33 @@ namespace FFXU.Runtime
             int source = 0;
             string sourceModel = "";
             ReserveIdle.Clip? clip = null;
-            if (!_noWalkOwnMoves && !Looks.LiveLook.Classic
-                && WalkModel.TryOwnMotion(n.Model, a.Motion, out string clipModel, out int motion))
+            ReserveIdle.Clip? rest = null;
+            bool own = !_noWalkOwnMoves && !Looks.LiveLook.Classic;
+            // lane B568: the pose of the shown character's own clips, built once for its standard model (it also poses the
+            // bones the leader's retargeted motion cannot reach while that motion plays)
+            if (own && WalkModel.TryOwnRest(n.Model, out string ownModel, out int restMotion))
             {
-                if (!string.Equals(st.ClipModel, clipModel, System.StringComparison.Ordinal))
+                if (!string.Equals(st.ClipModel, ownModel, System.StringComparison.Ordinal))
                 {
-                    st.ClipModel = clipModel;
+                    st.ClipModel = ownModel;
                     st.Pose = null;
                 }
-                if (st.Pose == null && st.FailedModel != clipModel)
+                if (st.Pose == null && st.FailedModel != ownModel)
                 {
-                    st.Pose = Animation.RetargetClipPose.TryCreate(clipModel, n.Model, bones, _library, out _);
+                    st.Pose = Animation.RetargetClipPose.TryCreate(ownModel, n.Model, bones, _library, out _);
+                    if (st.Pose != null) SetWalkerOwnTracks(st.Pose, ownModel, n.Model, bones);
                     // the clip model's import may still be on its way: only a model the library gave up on is not retried
-                    if (st.Pose == null && _library != null && _library.Failed("chr", clipModel)) st.FailedModel = clipModel;
+                    if (st.Pose == null && _library != null && _library.Failed("chr", ownModel)) st.FailedModel = ownModel;
                 }
-                if (st.Pose != null && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
+                if (st.Pose != null)
                 {
-                    source = motion;
-                    sourceModel = clipModel;
+                    if (WalkModel.TryOwnMotion(n.Model, a.Motion, out string clipModel, out int motion)
+                        && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
+                    {
+                        source = motion;
+                        sourceModel = clipModel;
+                    }
+                    else if (!ReserveIdle.TryClip(ownModel, restMotion, out rest)) rest = null;
                 }
             }
 
@@ -129,15 +188,30 @@ namespace FFXU.Runtime
             }
             else if (cut) st.Fading = false;
 
+            // review B568: the parts follow the source posed this frame. The actor pass guessed it from the leader's motion
+            // alone; while the own clip or pose is still loading the walker shows the leader's retargeted motion, which
+            // moves the battle parts (Auron's free arm), so the field parts would show unposed for those frames. Same frame,
+            // before drawing: no flicker. A no-op whenever the guess was right; a fully hidden walker stays hidden.
+            if (!_noHiddenParts && n.HiddenApplied != ulong.MaxValue && WalkModel.IsCrossCharacter(n.GameModel, n.Model))
+                n.HiddenApplied = _hidden.Apply(n.Instance, WalkModel.WalkerHiddenParts(n.Model, source > 0), n.HiddenApplied);
+
             int posed = 0;
             if (source > 0 && clip != null && st.Pose != null)
             {
                 var p = n.FramePrevious;
                 bool same = !cut && p != null && p.Motion == a.Motion;
-                float seconds = WalkModel.OwnClipSeconds(same ? p!.MotionFrame : float.NaN, a.MotionFrame, same,
-                    n.FrameAlpha, a.MotionStart, a.MotionLength, clip.Frames, clip.Fps, WalkModel.Loops(WalkModel.MoveOf(a.Motion)));
+                float seconds = WalkModel.OwnClipTime(WalkModel.MoveOf(a.Motion), drawnTime, same ? p!.MotionFrame : float.NaN,
+                    a.MotionFrame, same, n.FrameAlpha, a.MotionStart, a.MotionLength, clip.Frames, clip.Fps);
                 posed = st.Pose.Evaluate(clip, seconds, bones);
                 WalkOwnFrames++;
+            }
+            else if (rest != null && st.Pose != null)
+            {
+                // lane B568: the leader's retargeted motion poses the bones every member shares; the rest (a tail, fingers)
+                // take the shown character's own battle idle (the pose set of the parts it shows then), at its own rate
+                posed = st.Pose.PoseOwnBones(rest, WalkModel.OwnClipTime(WalkModel.Move.Stand, drawnTime, float.NaN, 0f,
+                    false, 1f, 0f, 0f, rest.Frames, rest.Fps), bones);
+                WalkOwnBoneFrames++;
             }
 
             int count = bones.BoneCount;

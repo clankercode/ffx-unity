@@ -98,6 +98,12 @@ namespace FFXU.Runtime.Animation
         /// follow-through. Cloth keeps the first-order Verlet pull (lane B438 owns it).
         /// </summary>
         public bool HairSpring;
+        /// <summary>
+        /// Lane B568: the chain springs to its bones' posed local rotations (what the pose wrote this frame), not their
+        /// bind pose. A tail's bind line is straight out behind; its own motions curl it down, and with those posing it
+        /// (the walking model's own stand) the spring keeps that shape and only adds the lag and swing.
+        /// </summary>
+        public bool RestFromPose;
         public float DampingRatio = 0.5f;
         public float Inertia = 0.5f;
         /// <summary>
@@ -149,6 +155,11 @@ namespace FFXU.Runtime.Animation
             // Lane B469: each joint's bind-pose place in the left and right thigh's frames (joint-major; null: no legs).
             public Vector3[]? RestInThigh;
             public bool Initialized;
+            // Lane B568 (RestFromPose): each link's posed local rotation, and the one the spring left it at last tick
+            // (a bone nothing re-posed still holds that: its pose is then the last one captured).
+            public readonly Quaternion[] PoseRest;
+            public readonly Quaternion[] Written;
+            public bool WrittenValid;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -171,6 +182,8 @@ namespace FFXU.Runtime.Animation
                 PrevRestVel = new Vector3[LinkCount];
                 RestPrimed = new bool[LinkCount];
                 PrevOrigin = new Vector3[LinkCount];
+                PoseRest = new Quaternion[LinkCount];
+                Written = new Quaternion[LinkCount];
                 RestInRoot = new Vector3[n];
                 var descs = driver.Descs;
                 Vector3 pos = Vector3.zero;
@@ -186,6 +199,7 @@ namespace FFXU.Runtime.Animation
                 {
                     int b0 = spec.Bones[i];
                     RestLocalRot[i] = descs[b0].RestPose.Rotation;
+                    PoseRest[i] = RestLocalRot[i];
                     Vector3 childOffset = i + 1 < bones ? (Vector3)descs[spec.Bones[i + 1]].RestPose.Position : spec.EndOffset;
                     float len = childOffset.magnitude;
                     RestLen[i] = len;
@@ -672,6 +686,7 @@ namespace FFXU.Runtime.Animation
             HairSpring = true,
             DampingRatio = TailDampingRatio,
             Inertia = TailInertia,
+            RestFromPose = true,
         };
 
         /// <summary>Lane B534: the tail is held up by its own muscle, so gravity only sags it a little (with hair's
@@ -1007,7 +1022,9 @@ namespace FFXU.Runtime.Animation
                 }
 
                 // Physics mode (or Game mode fallback when actor has no active PS2 cloth segments):
+                if (st.Spec.RestFromPose) CapturePoseRest(st);
                 StepPhysics(st, stepDt, cut, mode == ClothMode.Game ? clothView : null, slot, alpha);
+                if (st.Spec.RestFromPose) MarkWritten(st);
                 RigReadAudit.NoteClothChain(gameMode: mode == ClothMode.Game && clothView != null);
                 if (stepped != null) stepped[c] = Collides(st.Spec);
             }
@@ -1062,6 +1079,29 @@ namespace FFXU.Runtime.Animation
             return anyTurned;
         }
 
+        /// <summary>
+        /// Lane B568: each link's posed local rotation this tick. A link still at the rotation the spring left it was not
+        /// re-posed (a held frame, a test body): its last captured pose stands, so the spring never rests on itself.
+        /// </summary>
+        private static void CapturePoseRest(ChainState st)
+        {
+            for (int i = 0; i < st.LinkCount; i++)
+            {
+                var bone = st.Transforms[i];
+                if (bone == null) continue;
+                Quaternion q = bone.localRotation;
+                if (st.WrittenValid && q == st.Written[i]) continue;
+                st.PoseRest[i] = q;
+            }
+        }
+
+        private static void MarkWritten(ChainState st)
+        {
+            for (int i = 0; i < st.LinkCount; i++)
+                if (st.Transforms[i] != null) st.Written[i] = st.Transforms[i].localRotation;
+            st.WrittenValid = true;
+        }
+
         private void StepPhysics(ChainState st, float dt, bool cut, Effects.ClothView? clothView, ushort slot, float alpha)
         {
             var spec = st.Spec;
@@ -1082,7 +1122,8 @@ namespace FFXU.Runtime.Animation
                 if (bone == null || tip == null || bone.parent == null) continue;
 
                 Vector3 origin = bone.position;
-                Quaternion restWorldRot = bone.parent.rotation * st.RestLocalRot[i];
+                // lane B568: a chain resting on its pose springs to the local rotation the pose wrote (CapturePoseRest)
+                Quaternion restWorldRot = bone.parent.rotation * (spec.RestFromPose ? st.PoseRest[i] : st.RestLocalRot[i]);
                 Vector3 restWorldDir = (restWorldRot * st.RestLocalDir[i]).normalized;
                 float worldScale = bone.lossyScale.magnitude / Mathf.Sqrt(3f);
                 if (worldScale < 1e-5f || !float.IsFinite(worldScale)) worldScale = 1f;

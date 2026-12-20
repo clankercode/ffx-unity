@@ -123,6 +123,15 @@ namespace FFXU.Runtime.Animation
         private readonly Dictionary<int, int> _boneOfElement;
         private readonly Dictionary<int, int> _viaCache = new Dictionary<int, int>();
         private bool _evaluated;
+        // Lane B568: the shown character's own clip on its own skeleton: per shown bone, the clip track that poses it
+        // where the canonical rig leaves it unmapped (-1: none), and the rest-frame turns around that track's local
+        // rotation (the HD model's bones sit turned against the standard model's: inverse(parent offset), own offset).
+        private int[]? _ownTrack;
+        private quaternion[]? _ownPre, _ownPost;
+        private bool _ownClipPositions;
+        private float3[]? _ownLocalPos;
+        private quaternion[]? _ownLocalRot;
+        private bool[]? _ownPosed;
 
         public RetargetClipPose(RetargetRig rig, GameSkeletonTopology topology)
         {
@@ -183,6 +192,79 @@ namespace FFXU.Runtime.Animation
             string? gamePath = library.Path("chr", gameModel, quiet: true);
             var topo = GameSkeletonTopology.Load(gameModel, gamePath);
             return topo != null ? new RetargetClipPose(rig, topo) : null;
+        }
+
+        /// <summary>
+        /// Lane B568: the clip's own tracks for the shown bones the canonical rig leaves unmapped (a tail, an arm kept in a
+        /// coat, fingers), when the clip is the shown character's own: <paramref name="track"/> per shown bone (-1: none),
+        /// <paramref name="pre"/>/<paramref name="post"/> the turns around the clip's local rotation (null: none) and
+        /// whether the clip's positions apply (the same model) or the shown rest's (an HD model, other bone lengths).
+        /// The canonical rig carries only the bones every member shares, so before this those bones sat at their bind
+        /// pose: Auron's tucked hand hung by his hip, his fingers splayed and Kimahri's tail stuck out straight.
+        /// </summary>
+        public void SetOwnTracks(int[]? track, quaternion[]? pre, quaternion[]? post, bool clipPositions)
+        {
+            int n = Rig.Bones.Length;
+            if (track == null || track.Length != n) { _ownTrack = null; return; }
+            _ownTrack = track;
+            _ownPre = pre != null && pre.Length == n ? pre : null;
+            _ownPost = post != null && post.Length == n ? post : null;
+            _ownClipPositions = clipPositions;
+            _ownLocalPos ??= new float3[n];
+            _ownLocalRot ??= new quaternion[n];
+            _ownPosed ??= new bool[n];
+        }
+
+        /// <summary>Lane B568: shown bones posed from the clip's own tracks (0 without <see cref="SetOwnTracks"/>).</summary>
+        public int OwnTrackCount
+        {
+            get
+            {
+                if (_ownTrack == null) return 0;
+                int c = 0;
+                for (int i = 0; i < _ownTrack.Length; i++) if (_ownTrack[i] >= 0) c++;
+                return c;
+            }
+        }
+
+        /// <summary>Lane B568: bone <paramref name="i"/>'s local pose from its own track at <paramref name="seconds"/>, or false.</summary>
+        private bool OwnLocal(ReserveIdle.Clip clip, float seconds, int i, in RetargetBone b, out float3 lp, out quaternion lr)
+        {
+            lp = default;
+            lr = quaternion.identity;
+            int e = _ownTrack![i];
+            if (e < 0 || e >= clip.Bones || b.Slot >= 0 || b.FollowBone >= 0) return false;
+            clip.Sample(e, seconds, out var p, out var r, out _);
+            if (!IsFinite(p) || !IsFinite(r)) return false;
+            quaternion q = math.normalizesafe((quaternion)r, quaternion.identity);
+            if (_ownPre != null) q = math.mul(_ownPre[i], q);
+            if (_ownPost != null) q = math.mul(q, _ownPost[i]);
+            lr = math.normalize(q);
+            lp = _ownClipPositions ? (float3)p : b.RestPosition;
+            return math.all(math.isfinite(lp)) && math.all(math.isfinite(lr.value));
+        }
+
+        /// <summary>
+        /// Lane B568: poses only the own-track bones (<see cref="SetOwnTracks"/>) from <paramref name="clip"/> at
+        /// <paramref name="seconds"/> over the driver's current pose (their parents already posed, by the leader's
+        /// retargeted motion), local transform writes only. Returns the bones written. Zero heap allocations.
+        /// </summary>
+        public int PoseOwnBones(ReserveIdle.Clip clip, float seconds, StateView3D.BoneDriver driver)
+        {
+            if (_ownTrack == null || clip == null || clip.Frames <= 0 || clip.Bones <= 0) return 0;
+            var bones = Rig.Bones;
+            int bCount = Math.Min(bones.Length, driver.BoneCount);
+            int posed = 0;
+            for (int i = 0; i < bCount; i++)
+            {
+                if (_ownTrack[i] < 0 || !OwnLocal(clip, seconds, i, in bones[i], out var lp, out var lr)) continue;
+                var target = driver.BoneTransform(i);
+                if (target == null) continue;
+                target.SetLocalPositionAndRotation(lp, lr);
+                posed++;
+            }
+            if (posed > 0) driver.Invalidate();
+            return posed;
         }
 
         /// <summary>
@@ -275,6 +357,7 @@ namespace FFXU.Runtime.Animation
             // 3. Retarget every shown bone using the shared RetargetJob math.
             var bones = Rig.Bones;
             int bCount = Math.Min(bones.Length, driver.BoneCount);
+            if (_ownPosed != null) Array.Clear(_ownPosed, 0, _ownPosed.Length);
             quaternion kInv = math.inverse(Rig.AlignRotation);
             float3 alignOff = Rig.AlignOffset;
             int posed = 0;
@@ -301,6 +384,17 @@ namespace FFXU.Runtime.Animation
                     float3 aimWantC = hasAim ? _elements[b.AimSlot].Position - e.Position : float3.zero;
                     RetargetJob.SolveMappedBone(in b, in e, kInv, alignOff, pr, pp, ps, hasAim, aimWantC,
                         out rot, out pos, out scale);
+                }
+                else if (_ownTrack != null && _ownTrack[i] >= 0 && clipOk
+                    && OwnLocal(clip!, seconds, i, in b, out var olp, out var olr))
+                {
+                    // lane B568: the clip's own track (the shown character's own clip on its own skeleton)
+                    _ownLocalPos![i] = olp;
+                    _ownLocalRot![i] = olr;
+                    _ownPosed![i] = true;
+                    rot = math.normalize(math.mul(pr, olr));
+                    pos = pp + math.rotate(pr, olp * ps);
+                    scale = ps * b.RestScale;
                 }
                 else
                 {
@@ -365,8 +459,18 @@ namespace FFXU.Runtime.Animation
                     }
                     else if (b.Slot < 0 && b.Parent >= 0 && b.Parent < bCount)
                     {
-                        RetargetJob.SolveUnmappedBone(in b, _shownRot[b.Parent], _shownPos[b.Parent], _shownScale[b.Parent],
-                            out quaternion rot, out float3 pos, out float3 scale);
+                        quaternion rot;
+                        float3 pos, scale;
+                        if (_ownPosed != null && _ownPosed[i])
+                        {
+                            // lane B568: an own-track bone keeps its clip pose under its (follower-moved) parent
+                            var ppr = _shownRot[b.Parent];
+                            rot = math.normalize(math.mul(ppr, _ownLocalRot![i]));
+                            pos = _shownPos[b.Parent] + math.rotate(ppr, _ownLocalPos![i] * _shownScale[b.Parent]);
+                            scale = _shownScale[b.Parent] * b.RestScale;
+                        }
+                        else RetargetJob.SolveUnmappedBone(in b, _shownRot[b.Parent], _shownPos[b.Parent], _shownScale[b.Parent],
+                            out rot, out pos, out scale);
                         if (math.all(math.isfinite(rot.value)) && math.all(math.isfinite(pos)) && math.all(math.isfinite(scale)))
                         {
                             _shownRot[i] = rot;

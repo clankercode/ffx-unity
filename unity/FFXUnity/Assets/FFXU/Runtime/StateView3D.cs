@@ -2307,6 +2307,9 @@ namespace FFXU.Runtime
                 {
                     ulong gameMask = _hidden.Mask(a.Slot);
                     ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, gameMask);
+                    // lane B568: the walking model hides its parts by the pose set it plays, not by the leader's models
+                    if (a.Slot == _walkSlot && mask != ulong.MaxValue && WalkModel.IsCrossCharacter(n.GameModel, n.Model))
+                        mask = WalkModel.WalkerHiddenParts(n.Model, WalkerPlaysOwnMove(n.Model, a.Motion));
                     n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
                     // lane B482: a swap cannot cut the hidden part away by model id; its bone is collapsed after the poses
                     if (swapped) n.CollapseElement = Looks.ModelDetail.ModelDetailSettings.HiddenPartElement(n.GameModel, gameMask);
