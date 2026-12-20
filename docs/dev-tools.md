@@ -296,7 +296,7 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 
 `--selftest-pose --devsave=N` waits for the field and logs, per character, what the snapshot gives its model (`ffx pose:` lines): shown or hidden, position, the root matrix's scale, which bones are posed, which cloth surfaces the cloth frame matches, what a weapon is bound to, and where the character is in the camera's view. Each report also logs the pose time, the host's memory, and the people and objects the game itself has hidden, with its flags and their positions (`not shown by the game`): a model missing from a report has its reason there. Cutscene saves without player control (e.g. save 22) and scripted tutorial battles whose command window stays closed (e.g. Garuda `8,0,4`) fail fast with a clear message (5 s on dialogue that waits for a press, 3600 game updates (120 s of game time) on a cutscene that plays on without giving control, 15 s on an unopened command window) instead of running to `--selftest-timeout`; use `--pose-watch=S` for cutscenes. Options:
 
-- `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka.
+- `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka. `--pose-summon-aeon=N` and `--pose-summon-exit=...`: see "Aeons that stand off the stage" (lane B576).
 - `--pose-then=N[,N...]` loads those developer saves one after another in the same process (`--pose-repeat=K` runs the list K times): a long session.
 - `--pose-walk=MAP[,MAP...]` walks the player through the exit to each map number in turn: a room change as a player makes it.
   With `--pose-watch=S` (lane B447) it walks each room in turn first, then watches: a scene on the way plays (a warp skips it). `--pose-clip-fade` (with `--pose-watch-actor=MODEL` and `--pose-clip=N`) starts
@@ -944,6 +944,33 @@ spot ...`. A summon whose walk arrives never meets the rule.
 `+0x432`, move kind, `+0xdf2` hold) each update they change, as `ffxu summon-trace u<update>: ...`. Use it to find
 what a stuck command waits for. Evrae: `--devsave=106 --battle=52,0,0 --party=01000405ff020306`; a normal summon:
 `--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
+
+## Aeons that stand off the stage (lane B576)
+
+`MsSetRamChrData` gives each aeon battle place kind 4 with index `actor - 8` (Valefor 0 ... the Magus Sisters 7, 8, 9).
+A stage's position file has its own count of aeon spots per group, and an index past it reads as nothing: the aeon stood
+at the stage's origin, and the summoner's spot (taken from the aeons' places) with it. At Sanctuary Keeper (stage 68,
+seven spots) the Sisters stood about 1600 units from the party and Yuna walked there "forever" (report mtgz08). The
+native hook on `MsSetRamChrData` (`aeon_place.rs`) moves every aeon index outside its group's table into it (`index %
+count`); indices the table holds are never touched. Later place writes (push/pop, exchange, a KO, battle end) copy from
+this one, so every way an aeon leaves uses the fixed place. The log line is `ffxu aeon-place: group G has N aeon
+spot(s); aeon places past it moved in: 0xf 7->0, ...`. `--no-aeon-place` turns the fix off (for before clips).
+
+The pose check's `--pose-summon` now logs every drawn aeon's place (`ffx pose: summon places:`) and fails when one
+stands more than 400 units (flat) from the party's centre before the summon. Options:
+
+- `--pose-summon-aeon=N`: summon row N of the aeon list (N presses down from the first row); fails unless the aeon
+  the confirmed row lists comes on the field (the log: `ffx pose: summon: aeon battler ...`): battler 8+N for a
+  single aeon, battlers 15-17 for the Sisters' row. The list shows only the aeons a save owns, so row N is another
+  aeon's on a save without all of them. Only aeon bodies count, not a summon's props: the ten models under
+  `chr/sum`, ids 0x3001-0x3004 and 0x3006-0x300b (`SummonPlaces.IsAeonId`).
+- `--pose-summon-exit=dismiss|fight|win`: then make the aeon leave (its Dismiss command; Attack until the fight ends;
+  the dev battle win). Gone = no aeon body drawn for 60 updates in a row (`SummonPlaces.Gone`). When the party's
+  window is back, Yuna must be within 40 of her start; when the battle ends instead, only "never more than 400 away"
+  is checked.
+
+Sanctuary Keeper with the Sisters: `--devsave=109 --battle=68,0,0 --party=01000406ff020305 --selftest-pose
+--pose-summon --pose-summon-aeon=7 --pose-summon-exit=dismiss`.
 
 ## A save is never left empty
 
@@ -2669,6 +2696,41 @@ The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds o
 tools/test-box.sh (not published) --host local-box run --headless --timeout 150 -- --selftest-atel-view --devsave=7 --assume-focus --mute --atel-shots=atel-s7
 tools/test-box.sh (not published) --host local-box run --headless --timeout 150 -- --selftest-atel-breaks --devsave=7 --assume-focus --mute --breaks-shots=breaks-s7
 ```
+
+## One-way line triggers on the room map (lane B579)
+
+The room map's one-way arrows come from the game's own event scripts, read by `native/ffx-unity-core/src/forced_paths.rs`
+(modelled on the Atel readers above; lane B579). An event line trigger is a type-2 worker with a `TriggerSetLine` and
+no map change in its worker; crossing it runs its crossing entry (trigger kinds 4-6: the line crossed; a touch
+beginning or a crossing without one; after such a crossing, or a touch ending). Along at most 3 requests the reader
+follows what those entries ask of the player's worker (the one that called `SetPlayer`): a `MoveSetTarget` that a
+`MoveStart` follows, or a position set. When that place is within 100 field units (x and z) of the line and its floor
+is clear of both ends of the line, the line is one way towards that floor: crossing it from either side leaves the
+player there. The trigger must also be on whenever the room runs: a line whose script switches its own trigger off
+once it has fired (a scene's line), or on only in one story state, or that another worker leaves off, is no way.
+Anything else draws nothing: a story scene, a request behind a condition or off the entry's straight path (after a
+jump, a `ret` or an `end`), a scene that takes the player elsewhere, the same floor level, a room exit, or an unread
+request.
+
+- **Export (`native/include/ffx_unity_map.h`):** `ffxu_forced_lines(g, map, out, cap)` fills rows of
+  `worker, direction, to_x, to_z` (`1` towards the floor above the line, `2` towards the floor below; field y is down;
+  `to_x, to_z` where the script's first carry lands, in field units from the line's middle, 0 when the script computes
+  them) with the decided lines of a room and returns their count. The map points an arrow towards `to_x, to_z` when
+  the floor lies level across the line itself. It returns `-1` before the game runs or without the classic
+  archive, and `-2` while the room's script is still being read.
+- **Tests:** `tools/native.sh test linux -p ffx-unity-core forced_paths -- --nocapture`. `sins02` (map 203) lines
+  17-20 give the drops seen live; a story trigger, a follower's walk and a far scene give no direction; so does a
+  line that fires once, one that a story state switches on, a request after a jump, a `ret` or an `end`, and a
+  request of a worker the script does not have (19 tests; the lane's 8 and the review's 11).
+- **Census** (`FFXU_FORCED_CENSUS=<file>` writes one row a line: map, event, the player's workers, worker, the line's
+  ends, verdict, why, whether the gamedata reader has it, the carry's height, its distance from the line, and what
+  the crossings ask): 329 rooms, 140 lines in 57 events. 5 are decided, all drops, in 2 rooms: Sin `sins0200` lines
+  17-20 and Omega Ruins `omeg0000` line 42.
+  135 draw nothing: 19 ask for nothing, 20 are switched (a scene's line, or on in one story state only), 36 are story
+  scenes, 43 ask behind a condition, 11 carry to the same floor, 3 are room exits, 3 are scenes that take the player
+  elsewhere. Read before the review (which added the switch rule and the straight path) 12 were decided.
+- **Drawing:** `unity/FFXUnity/Assets/FFXU/Runtime/Map/README.md`: arrows on the minimap and the full map, revealed
+  with the fog.
 
 ## Shops (lane B102)
 

@@ -33,7 +33,17 @@ pub struct ActorState {
     pub e436: u8,
     pub e435: u8,
     pub df2: u8,
+    /// `+0x4fc..=+0x4fe`: the battle place (group, kind, index) the actor's moves go to (lane B576).
+    pub place: [i8; 3],
+    /// `+0x10` (present in the battle) and `+0x6d4` (defense spot, 0xff none) (lane B576).
+    pub present: u8,
+    pub defense: u8,
     pub pos: [f32; 3],
+    /// The character's own position (`Ch_GetPos`, chr `+0xc`), what `MsGetSummonerPos` reads; zeros without one.
+    pub chr_pos: [f32; 3],
+    /// What the position file holds for `place` (lane B576): the table's count for that kind
+    /// (-1 bad group or kind) and the vector at that index (zeros when out of the table).
+    pub table: (i32, [f32; 3]),
 }
 
 impl ActorState {
@@ -41,11 +51,12 @@ impl ActorState {
     fn changed(&self, o: &Self) -> bool {
         (self.command, self.effect, self.cleanup, self.motion, self.mv, self.mv2, self.turn, self.adjust, self.e436, self.e435, self.df2)
             != (o.command, o.effect, o.cleanup, o.motion, o.mv, o.mv2, o.turn, o.adjust, o.e436, o.e435, o.df2)
+            || (self.place, self.present, self.defense) != (o.place, o.present, o.defense)
     }
 
     fn line(&self, i: u32) -> String {
         format!(
-            "a{i:x} cmd {} eff {} dea {} mot {} move {}/{} turn {} adj {} 436 {} 435 {} df2 {} at ({:.1},{:.1},{:.1})",
+            "a{i:x} cmd {} eff {} dea {} mot {} move {}/{} turn {} adj {} 436 {} 435 {} df2 {} place {:?} here {} def {} at ({:.1},{:.1},{:.1}) chr ({:.1},{:.1},{:.1}) table {} ({:.1},{:.1},{:.1})",
             self.command,
             self.effect,
             self.cleanup,
@@ -57,9 +68,19 @@ impl ActorState {
             self.e436,
             self.e435,
             self.df2,
+            self.place,
+            self.present,
+            self.defense,
             self.pos[0],
             self.pos[1],
-            self.pos[2]
+            self.pos[2],
+            self.chr_pos[0],
+            self.chr_pos[1],
+            self.chr_pos[2],
+            self.table.0,
+            self.table.1[0],
+            self.table.1[1],
+            self.table.1[2]
         )
     }
 }
@@ -81,8 +102,50 @@ pub fn read_actor(mem: &impl ffx_bridge::Mem, i: u32) -> ActorState {
         e436: b(0x436),
         e435: b(0x435),
         df2: b(0xdf2),
+        place: [0x4fc, 0x4fd, 0x4fe].map(|o| b(o).cast_signed()),
+        present: b(0x10),
+        defense: b(0x6d4),
         pos: [f(0x3b0), f(0x3b4), f(0x3b8)],
+        chr_pos: {
+            let c: u32 = mem.read(a);
+            let g = |o: u32| f32::from_bits(mem.read::<u32>(c.wrapping_add(ffx_chara::layout::POS + o)));
+            if c == 0 { [0.0; 3] } else { [g(0), g(4), g(8)] }
+        },
+        table: place_table(mem, [0x4fc, 0x4fd, 0x4fe].map(|o| i32::from(b(o).cast_signed()))),
     }
+}
+
+/// Lane B576: a read-only mirror of `MsBtlGetPos`'s table lookup (ffx-battle pos.rs `locate`, kinds 2-10)
+/// for the trace: the count of `kind`'s table in `group`'s record and the vector at `index` (zeros when
+/// the index is outside it). Kinds 12-14 (a summoner) and the rest give (-1, zeros).
+fn place_table(mem: &impl ffx_bridge::Mem, [group, kind, index]: [i32; 3]) -> (i32, [f32; 3]) {
+    let file: u32 = ffx_battle::pos::bridge::POS_FILE.get(mem);
+    let i8_at = |p: u32, o: u32| i32::from(mem.read::<i8>(p.wrapping_add(o)));
+    if file == 0 || group < 0 || group >= i8_at(file, 1) {
+        return (-1, [0.0; 3]);
+    }
+    let flat = mem.read::<u8>(file) != 0;
+    if flat && kind != 3 {
+        return (-1, [0.0; 3]);
+    }
+    let rec = file.wrapping_add(group.cast_unsigned() * if flat { 0x20 } else { 0x60 });
+    let (count_at, table_at) = match kind {
+        3 => (4, 0x10),
+        6 => (4, 0x14),
+        4 => (5, 0x18),
+        7 => (5, 0x1c),
+        5 => (6, 0x20),
+        8 => (6, 0x24),
+        _ => return (-1, [0.0; 3]),
+    };
+    let count = i8_at(rec, count_at);
+    if index < 0 || index >= count {
+        return (count, [0.0; 3]);
+    }
+    let o: u32 = mem.read(rec.wrapping_add(table_at));
+    let p = o.wrapping_add(index.cast_unsigned() * 16).wrapping_add(file);
+    let f = |k: u32| f32::from_bits(mem.read::<u32>(p.wrapping_add(k)));
+    (count, [f(0), f(4), f(8)])
 }
 
 /// The battle-wide bytes the trace logs: status, command cue count,

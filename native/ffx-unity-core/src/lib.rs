@@ -10,6 +10,7 @@ mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
+mod forced_paths; // lane B579 (sin-forced-paths): which event lines force the player's direction
 mod audio;
 mod autobattle; // lane B432 (smart-autobattle): battle-pad takeover & command inspection for Lua API 31
 mod battle;
@@ -91,6 +92,7 @@ mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census
 mod sensor; // lane B48 (sensor)
+mod aeon_place; // lane B576 (battle-leftovers): every aeon stands on one of its stage's aeon spots
 mod summon_trace; // lane B434 (evrae-summon-stuck): --summon-trace command-state trace
 mod summon_wait; // lane B434 (evrae-summon-stuck): a summoner's approach that cannot arrive ends after a bound
 mod shop; // lane B102 (shop)
