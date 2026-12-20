@@ -164,7 +164,6 @@ namespace FFXU.Tests
             // text-field owners read their own keys
             ["Debug/BugReports.cs"] = "the bug report box itself",
             ["UI/NameEntryView.cs"] = "name entry owns its text field (and stands down under the bug report)",
-            ["UI/BattleMenuView.cs"] = "the gil entry owns its text field",
             ["UI/Ui.cs"] = "save screen (BugReports.Active / host capture), save rename's text field, button glyphs",
             // gated by the host capture, HotkeysFree or their own BugReports.Active check
             ["Cameras/CameraModes.cs"] = "own cameras (HotkeysFree)",
@@ -310,5 +309,33 @@ namespace FFXU.Tests
             Assert.That(src, Does.Contain("EdgeArrow("));
             Assert.That(src, Does.Contain("_edgePlace.text = Rows[row].Name"));
         }
+        // ---- review of lane B572 ----------------------------------------------------------------------------------
+
+        /// <summary>
+        /// The screens the lane moved onto the gate also read keys through GameInput's shared helpers and FfxuKeys'
+        /// one-argument readers, which read the devices inside. With the gate only at a screen's own reads, a key typed
+        /// into the bug report's box still left the Aeons page (Cancel), confirmed in the Shop, paged the item list or
+        /// toggled a mark; the helpers ask the gate now. The core's own airship view reads its mouse through it too.
+        /// </summary>
+        [Test]
+        public void TheSharedKeyReadersAskTheScreenGateToo()
+        {
+            string gi = File.ReadAllText(Path.Combine(RuntimeDir, "GameInput.cs"));
+            Assert.That(gi, Does.Contain("ConfirmPressedThisFrame() => FfxuKeys.ScreenInputFree() && ScanConfirm("));
+            Assert.That(gi, Does.Contain("CancelPressedThisFrame() => FfxuKeys.ScreenInputFree() && ScanCancel("));
+            Assert.That(MethodBody(gi, "internal static int ReadShoulderPress(bool withhold, bool includeHeld = false)"),
+                Does.Contain("if (!FfxuKeys.ScreenInputFree()) return 0;"), "shoulder presses");
+            Assert.That(MethodBody(gi, "internal static int ReadPagePress(bool withhold)"),
+                Does.Contain("if (!FfxuKeys.ScreenInputFree()) return 0;"), "page presses");
+            Assert.That(MethodBody(gi, "internal static UI.FieldMenu.MenuNavDirection ReadHeldDirection()"),
+                Does.Contain("if (!FfxuKeys.ScreenInputFree()) return UI.FieldMenu.MenuNavDirection.None;"), "held keys");
+            string keys = File.ReadAllText(Path.Combine(RuntimeDir, "FfxuKeys.cs"));
+            Assert.That(keys, Does.Contain("internal static bool Pressed(FfxuAction a) => Pressed(ScreenKeyboard(), a);"));
+            Assert.That(keys, Does.Contain("internal static bool Held(FfxuAction a) => Held(ScreenKeyboard(), a);"));
+            string view = File.ReadAllText(Path.Combine(RuntimeDir, "AirshipMap", "AirshipMapView.cs"));
+            Assert.That(MethodBody(view, "void ReadInput()"), Does.Contain("FfxuKeys.ScreenInputFree()"),
+                "the core view's mouse waits for the gate too");
+        }
+
     }
 }

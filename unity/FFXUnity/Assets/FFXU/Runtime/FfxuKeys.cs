@@ -520,7 +520,7 @@ namespace FFXU.Runtime
         internal static int ScanOf(FfxuAction a) => ScanCode.Of(KeyOf(a)) ?? 0;
 
         /// <summary>The action's key went down this frame (the player's keyboard).</summary>
-        internal static bool Pressed(FfxuAction a) => Pressed(Keyboard.current, a);
+        internal static bool Pressed(FfxuAction a) => Pressed(ScreenKeyboard(), a);
         internal static bool Pressed(Keyboard? k, FfxuAction a)
         {
             if (k == null) return false;
@@ -528,7 +528,7 @@ namespace FFXU.Runtime
             return key != Key.None && k[key].wasPressedThisFrame;
         }
         /// <summary>The action's key is held.</summary>
-        internal static bool Held(FfxuAction a) => Held(Keyboard.current, a);
+        internal static bool Held(FfxuAction a) => Held(ScreenKeyboard(), a);
         internal static bool Held(Keyboard? k, FfxuAction a)
         {
             if (k == null) return false;
