@@ -527,6 +527,10 @@ namespace FFXU.Runtime
                     var aeon = FindAeon(s);
                     Report(host, s, "summon");
                     bool drawn = aeon != null && GameStateView.Drawn(aeon);
+                    // lane B576: an aeon drawn off the stage fails at once; the Sisters' entrance hides and shows them
+                    // in turn, so waiting for 240 drawn updates in a row would miss the bug
+                    string aeonsAt = SummonPlaces.AeonPlaces(s, _partyStart, out _, out bool away);
+                    if (away) { Report(host, s, "aeon-away"); Finish(false, $"summon in {s.World.Level}: an aeon stands away from the party: {aeonsAt}"); break; }
                     if (!drawn) _aeonSince = 0;
                     else if (_aeonSince == 0) _aeonSince = s.Update;
                     if (drawn && s.Update - _aeonSince > 240)

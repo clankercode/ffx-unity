@@ -31,6 +31,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OneAeonAwayIsSeenAtOnce()
+        {
+            // the place check runs on every report: one aeon off the stage is enough, none drawn is not "away"
+            var one = new List<Vector3> { new(1206f, -30f, -1142f), new(0f, 0f, 0f) };
+            Assert.That(SummonPlaces.AnyAway(one, Party), Is.True);
+            Assert.That(SummonPlaces.AnyAway(new List<Vector3> { new(1206f, -30f, -1142f) }, Party), Is.False);
+            Assert.That(SummonPlaces.AnyAway(new List<Vector3>(), Party), Is.False);
+        }
+
+        [Test]
         public void NoAeonIsNotAPass()
         {
             Assert.That(SummonPlaces.AllNear(new List<Vector3>(), Party), Is.False);
