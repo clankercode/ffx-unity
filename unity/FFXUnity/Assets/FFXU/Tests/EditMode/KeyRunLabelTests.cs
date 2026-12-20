@@ -544,6 +544,141 @@ namespace FFXU.Tests
                 Assert.That(line.Length, Is.GreaterThan(2), "no line of two letters: " + first);
         }
 
+
+        /// <summary>A footer's row that stays while its hints come and go (a pooled row, a rebuilt footer).</summary>
+        private static VisualElement KeptRow(KeyHintTests.HintPanel panel)
+        {
+            var row = new VisualElement { name = "footer" };
+            row.style.position = Position.Absolute;
+            row.style.left = 20;
+            row.style.top = 20;
+            row.style.width = 400;
+            row.style.flexDirection = FlexDirection.Row;
+            panel.Root.Add(row);
+            return row;
+        }
+
+        /// <summary>
+        /// Overwrites the stack below its caller. The editor's collector takes a word on a stack for a reference (it
+        /// scans conservatively), and a frame that has returned leaves its locals there: a thing a helper made is
+        /// "alive" until something wrote over that slot.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static long Overwrite(int depth)
+        {
+            long a = depth, b = depth + 1, c = depth + 2, d = depth + 3, e = depth + 4, f = depth + 5, g = depth + 6,
+                h = depth + 7;
+            if (depth > 0) return a + b + c + d + e + f + g + h + Overwrite(depth - 1);
+            return a + b + c + d + e + f + g + h;
+        }
+
+        /// <summary>
+        /// Review of B575: a hint as wide as its text follows its row's geometry while it shows keys. A row that
+        /// outlives the hint must not keep the hint alive by that follow: taken out of its row, the label is collected
+        /// while the row stays. The follow held the label strongly (the row's callback named the label's state).
+        /// <para>
+        /// The check's panel is disposed first: the checks' <see cref="KeyHintTests.HintPanel.Layout"/> runs no binding
+        /// phase, so until the panel goes it keeps every element that was ever in its tree (a frame of the game
+        /// releases them; review of B575). The row is held by the test while the label is collected.
+        /// </para>
+        /// </summary>
+        [Test]
+        public void AHintTakenOutOfItsRowIsNotHeldByTheRow()
+        {
+            var (row, gone) = RowThatOutlivedItsHint();
+            GC.KeepAlive(Overwrite(600));
+            int alive = Garbage.AliveAfter(new[] { gone }, 5, out _);
+            GC.KeepAlive(row);
+            Assert.That(alive, Is.EqualTo(0), "the row keeps its hint alive through the geometry it is followed for");
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static (VisualElement Row, WeakReference Hint) RowThatOutlivedItsHint()
+        {
+            var panel = Panel();
+            var row = KeptRow(panel);
+            WeakReference gone = HintIn(row, panel);
+            Assert.That(row.childCount, Is.EqualTo(0), "the hint is out of its row");
+            row.style.width = 440; // the row's geometry moves after the hint is gone
+            panel.Layout();
+            panel.Dispose();
+            return (row, gone);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static WeakReference HintIn(VisualElement row, KeyHintTests.HintPanel panel)
+        {
+            var label = Ui.Label(row, "battle-help");
+            label.style.maxHeight = StyleKeyword.None;
+            Show(panel, label, MessageView.Clean(ArenaHint));
+            Settle(panel, label);
+            Assert.That(KeyRunLabel.RoomForTest(label, out _, out bool byContent), Is.True);
+            Assert.That(byContent, Is.True, "the hint is as wide as its text: its row is followed");
+            row.Remove(label);
+            return new WeakReference(label);
+        }
+
+        /// <summary>
+        /// Review of B575: the other way round. A hint that shows keys and leaves its row (to be shown in another one)
+        /// does not keep that row alive by the follow: the row is collected while the hint is still shown. The follow
+        /// held the row strongly (the label's state kept its parents). The panel is disposed first, as above.
+        /// </summary>
+        [Test]
+        public void ARowItsHintLeftIsNotHeldByTheHint()
+        {
+            var (hint, gone) = HintThatLeftItsRow();
+            GC.KeepAlive(Overwrite(600));
+            int alive = Garbage.AliveAfter(new[] { gone }, 5, out _);
+            GC.KeepAlive(hint);
+            Assert.That(alive, Is.EqualTo(0), "the hint keeps its old row alive through the geometry it followed");
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static (Label Hint, WeakReference Row) HintThatLeftItsRow()
+        {
+            var panel = Panel();
+            Label hint = HintOutOf(panel, out WeakReference gone);
+            panel.Dispose();
+            return (hint, gone);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Label HintOutOf(KeyHintTests.HintPanel panel, out WeakReference rowGone)
+        {
+            var row = KeptRow(panel);
+            var label = Ui.Label(row, "battle-help");
+            label.style.maxHeight = StyleKeyword.None;
+            Show(panel, label, MessageView.Clean(ArenaHint));
+            Settle(panel, label);
+            Assert.That(KeyRunLabel.RoomForTest(label, out _, out bool byContent), Is.True);
+            Assert.That(byContent, Is.True, "the hint is as wide as its text: its row is followed");
+            row.Remove(label);
+            panel.Root.Remove(row);
+            rowGone = new WeakReference(row);
+            return label;
+        }
+
+        /// <summary>
+        /// Review of B575: a hint as wide as its text reads its room on every layout (the room is not in its own
+        /// geometry), so a layout that moved nothing must still allocate nothing there, as on a label with a width of
+        /// its own (<see cref="ShowingTheSameTextAgainAllocatesNothing"/>).
+        /// </summary>
+        [Test]
+        public void AHintAsWideAsItsTextLaysOutAgainWithoutAllocating()
+        {
+            using var panel = Panel();
+            var label = FooterLabel(panel, 400f);
+            Show(panel, label, MessageView.Clean(ArenaHint));
+            Settle(panel, label);
+            Assert.That(KeyRunLabel.RoomForTest(label, out _, out bool byContent), Is.True);
+            Assert.That(byContent, Is.True, "the hint is as wide as its text");
+            Assert.That(Allocations.Least(() =>
+            {
+                for (int i = 0; i < 8; i++) KeyRunLabel.RelayoutForTest(label);
+            }), Is.EqualTo(0), "a layout that moved nothing places nothing again");
+        }
+
+
         /// <summary>
         /// Review of B465: the game's messages are cleaned again at every update while they are shown (MessageView's
         /// blank test), so remembering a text that is remembered already must cost nothing.
