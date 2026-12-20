@@ -62,8 +62,12 @@ namespace FFXU.Tests
             public int GrantApResult(long ticket, out string json) { json = ""; return -1; }
             public IReadOnlyList<ModMember> Members() => Array.Empty<ModMember>();
 
+            /// <summary>Every ask that reached the game side, refused or not (the latch test counts these).</summary>
+            public int Asks;
+
             public bool ClearPartyEternalAutolife(out string error)
             {
+                Asks++;
                 error = Refusal ?? "";
                 if (Refusal != null) return false;
                 Clears++;
@@ -259,7 +263,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void BundledNoAutoLifeWithCheatModsOffIsRefusedNotSilent()
+        public void BundledNoAutoLifeWithCheatModsOffSaysOnceAndStopsAskingThatBattle()
         {
             _services.Allowed = false;
             var host = LoadBundled();
@@ -267,10 +271,87 @@ namespace FFXU.Tests
             Assert.That(m.Running, Is.True, m.Error);
             Assert.That(host.SetModSettingValue("no-auto-life", "no_eternal_autolife", true), Is.True);
             YuYevonBattle();
+            for (int u = 2; u < 22; u++)
+            {
+                _state.Update = u;
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(_services.Asks, Is.EqualTo(0), "the gate is checked before any ask reaches the game");
+            Assert.That(_services.Clears, Is.EqualTo(0));
+            var toasts = _services.Calls.FindAll(c => c.StartsWith("toast ", StringComparison.Ordinal));
+            Assert.That(toasts.Count, Is.EqualTo(1), "one message in twenty updates, never a stream of refusals");
+            Assert.That(toasts[0], Does.Contain("turn on Settings > Mods >"), "the toast names the switch to turn on (the host cuts the row to its width)");
+            Assert.That(_services.LogsList.FindAll(l => l.Contains("cheat ") && l.Contains("refused:")), Is.Empty, "no host cheat-refusal lines either");
+            Assert.That(_services.LogsList.FindAll(l => l.StartsWith("not asking:")), Has.Count.EqualTo(1), "one log line, once");
+        }
+
+        [Test]
+        public void BundledNoAutoLifeLatchClearsAtTheBattlesEndAndAsksOnceMore()
+        {
+            _services.Allowed = false;
+            _services.Refusal = "not in battle"; // the game's own refusal while in battle: the other latched path
+            var host = LoadBundled();
+            Assert.That(host.Find("no-auto-life").Running, Is.True);
+            Assert.That(host.SetModSettingValue("no-auto-life", "no_eternal_autolife", true), Is.True);
+
+            _services.Allowed = true; // gate on, but the game refuses: still exactly one ask per battle
+            YuYevonBattle();
+            for (int u = 2; u < 12; u++)
+            {
+                _state.Update = u;
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(_services.Asks, Is.EqualTo(1), "a refused ask latches for the rest of the battle");
+            Assert.That(_services.Calls.FindAll(c => c.StartsWith("toast ", StringComparison.Ordinal)).Count, Is.EqualTo(2),
+                "the host refusal toast plus the mod's own one");
+
+            host.Fire(ModEvent.BattleEnd);
+            YuYevonBattle();
+            _state.Update = 12;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Asks, Is.EqualTo(2), "a new battle asks once more");
+            _state.Update = 13;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Asks, Is.EqualTo(2), "and latches again");
+        }
+
+        [Test]
+        public void BundledNoAutoLifeLatchAlsoClearsWhenAnUpdateSeesNoBattle()
+        {
+            _services.Allowed = false;
+            var host = LoadBundled();
+            Assert.That(host.SetModSettingValue("no-auto-life", "no_eternal_autolife", true), Is.True);
+            YuYevonBattle();
             _state.Update = 2;
             host.Fire(ModEvent.Update);
-            Assert.That(_services.Clears, Is.EqualTo(0), "the gate refuses before anything reaches the game");
-            Assert.That(_services.LogsList, Has.Some.Contains("refused: " + ModHost.CheatsOff));
+            Assert.That(_services.Calls.FindAll(c => c.StartsWith("toast ", StringComparison.Ordinal)).Count, Is.EqualTo(1));
+
+            _state.Battle = false;
+            _state.Update = 3;
+            host.Fire(ModEvent.Update); // no battle: the latch clears here too
+            YuYevonBattle();
+            _state.Update = 4;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Calls.FindAll(c => c.StartsWith("toast ", StringComparison.Ordinal)).Count, Is.EqualTo(2),
+                "the next battle says it once more, once");
+            Assert.That(_services.Asks, Is.EqualTo(0), "still nothing reached the game with the gate off");
+        }
+
+        [Test]
+        public void BundledNoAutoLifeWithGateOnAsksEachUpdateAndNeverToasts()
+        {
+            _services.Allowed = true;
+            var host = LoadBundled();
+            Assert.That(host.SetModSettingValue("no-auto-life", "no_eternal_autolife", true), Is.True);
+            YuYevonBattle();
+            for (int u = 2; u < 10; u++)
+            {
+                _state.Update = u;
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(_services.Asks, Is.EqualTo(8), "one ask per update while the gate is on");
+            Assert.That(_services.Clears, Is.EqualTo(8));
+            Assert.That(_services.Calls.FindAll(c => c.StartsWith("toast ", StringComparison.Ordinal)), Is.Empty);
         }
     }
 }
