@@ -732,6 +732,10 @@ namespace FFXU.Modding
                                     shot = true;
                                     // lane B534: what drives each cloth surface of the walker mid-walk (C# cloth: its body capsules, depth)
                                     Debug.Log($"ffx selftest walk-model: hair {choice} x{speed.ToString(CultureInfo.InvariantCulture)} cloth:" + ClothSources());
+                                    // lane B568: the walker's bones posed from its own clips, and the frames they took them
+                                    if (StateView3D.Instance is { } ov)
+                                        Debug.Log($"ffx selftest walk-model: hair {choice} x{speed.ToString(CultureInfo.InvariantCulture)} own: tracks "
+                                            + $"{ov.WalkOwnTrackCount} own-bone frames {ov.WalkOwnBoneFrames} own-move frames {ov.WalkOwnFrames}");
                                     yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}");
                                 }
                             }
