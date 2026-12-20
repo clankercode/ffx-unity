@@ -4,6 +4,8 @@
 // (2) Keys typed into the bug report's box moved the list and picked places under it: every FFXU screen that reads the
 // keyboard or a pad for itself goes through one gate in FfxuKeys, which refuses while a text field has the keys or the
 // bug report box is up; the game's own input is already held by the box's capture.
+// (3) An end of the course off screen (the ship or the place, after the view's hop) hid the whole course: it is drawn
+// clipped at the screen's edge with an arrow and the end's name there.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -11,6 +13,7 @@ using System.IO;
 using System.Linq;
 using FFXU.Runtime;
 using FFXU.Runtime.AirshipMap;
+using FFXU.Runtime.AirshipMapLooks;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -224,6 +227,88 @@ namespace FFXU.Tests
                 else if (src[i] == '}' && --depth == 0) return src.Substring(open, i - open + 1);
             }
             return src.Substring(open);
+        }
+
+        // ---- (3) the course to an end off screen ------------------------------------------------------------------
+
+        private static readonly Rect Screen1080 = new Rect(12f, 12f, 1920f - 24f, 1080f - 24f);
+
+        [Test]
+        public void TheCourseIsDrawnWhenEitherEndIsOutOfSight()
+        {
+            // catches: the old rule (both ends in sight or nothing) that hid the course for a far place or ship
+            var ship = new Vector2(900f, 500f);
+            var place = new Vector2(3400f, -800f);
+            Assert.That(AirshipUiCourse.Wanted(true, true, true, false, ship, place, 78f), Is.True, "place off screen");
+            Assert.That(AirshipUiCourse.Wanted(true, true, false, true, place, ship, 78f), Is.True, "ship off screen");
+            Assert.That(AirshipUiCourse.Wanted(true, true, false, false, place, -place, 78f), Is.True, "both off");
+            Assert.That(AirshipUiCourse.Wanted(true, true, true, true, ship, ship + Vector2.one, 78f), Is.False,
+                "both in sight and on top of each other: no room for a line");
+            Assert.That(AirshipUiCourse.Wanted(true, true, true, true, ship, ship + new Vector2(300f, 0f), 78f), Is.True);
+            Assert.That(AirshipUiCourse.Wanted(false, true, false, true, ship, place, 78f), Is.False, "no ship found");
+            Assert.That(AirshipUiCourse.Wanted(true, false, true, false, ship, place, 78f), Is.False, "behind the camera");
+        }
+
+        [Test]
+        public void ACourseToAPlaceOffScreenStopsAtTheEdgeItLeavesBy()
+        {
+            var a = new Vector2(900f, 600f);
+            var b = new Vector2(4200f, 600f);
+            var c = AirshipUiCourse.Control(a, b, AirshipUiCourse.Bow);
+            Assert.That(AirshipUiCourse.Clip(a, c, b, Screen1080, out float t0, out float t1), Is.True);
+            Assert.That(t0, Is.EqualTo(0f), "the ship's end is on screen and keeps its own point");
+            Assert.That(t1, Is.GreaterThan(0f).And.LessThan(1f));
+            Vector2 edge = AirshipUiCourse.At(a, c, b, t1);
+            Assert.That(Screen1080.Contains(edge), Is.True);
+            float toEdge = Mathf.Min(Mathf.Min(edge.x - Screen1080.xMin, Screen1080.xMax - edge.x),
+                Mathf.Min(edge.y - Screen1080.yMin, Screen1080.yMax - edge.y));
+            Assert.That(toEdge, Is.LessThan(0.5f), "the clipped end sits on the screen's edge, not short of it");
+            Assert.That(Screen1080.Contains(AirshipUiCourse.At(a, c, b, Mathf.Min(1f, t1 + 0.002f))), Is.False);
+        }
+
+        [Test]
+        public void ACourseWithBothEndsOffScreenStillShowsTheStretchThatCrossesIt()
+        {
+            // Besaid to Baaj with the view between them: both ends screens away, the course right across this one
+            var a = new Vector2(-2500f, 540f);
+            var b = new Vector2(4400f, 540f);
+            var c = AirshipUiCourse.Control(a, b, AirshipUiCourse.Bow);
+            Assert.That(AirshipUiCourse.Clip(a, c, b, Screen1080, out float t0, out float t1), Is.True);
+            Assert.That(t0, Is.GreaterThan(0f));
+            Assert.That(t1, Is.LessThan(1f));
+            Assert.That(t1, Is.GreaterThan(t0));
+            Vector2 p0 = AirshipUiCourse.At(a, c, b, t0), p1 = AirshipUiCourse.At(a, c, b, t1);
+            Assert.That(p0.x, Is.LessThan(40f), "enters by the left edge");
+            Assert.That(p1.x, Is.GreaterThan(1880f), "leaves by the right edge");
+        }
+
+        [Test]
+        public void ACourseThatMissesTheScreenIsReportedAsSuch()
+        {
+            var a = new Vector2(-900f, -900f);
+            var b = new Vector2(-200f, -1500f);
+            var c = AirshipUiCourse.Control(a, b, AirshipUiCourse.Bow);
+            Assert.That(AirshipUiCourse.Clip(a, c, b, Screen1080, out _, out _), Is.False);
+            // the edge arrows then point from the middle toward each end, on the screen's edge
+            Vector2 mid = Screen1080.center;
+            Vector2 e = AirshipUiCourse.Exit(Screen1080, mid, a);
+            Assert.That(Screen1080.Contains(e) || Mathf.Abs(e.x - Screen1080.xMin) < 0.01f || Mathf.Abs(e.y - Screen1080.yMin) < 0.01f,
+                Is.True);
+            Assert.That(Vector2.Dot((e - mid).normalized, (a - mid).normalized), Is.GreaterThan(0.999f));
+            Assert.That(AirshipUiCourse.Exit(Screen1080, mid, mid + Vector2.one), Is.EqualTo(mid + Vector2.one),
+                "a point on screen is its own exit");
+        }
+
+        [Test]
+        public void TheScreenDrawsTheCourseToAnEdgeArrowAndNamesTheEnd()
+        {
+            // a source check: the course's pose no longer asks for both ends in sight, and the edge arrows carry names
+            string src = File.ReadAllText(Path.Combine(RuntimeDir, "AirshipMap", "Look", "AirshipUiExtras.cs"));
+            Assert.That(src, Does.Not.Contain("s.Clear && _retSeen"), "the old both-ends-in-sight rule");
+            Assert.That(src, Does.Contain("AirshipUiCourse.Wanted("));
+            Assert.That(src, Does.Contain("AirshipUiCourse.Clip("));
+            Assert.That(src, Does.Contain("EdgeArrow("));
+            Assert.That(src, Does.Contain("_edgePlace.text = Rows[row].Name"));
         }
     }
 }
