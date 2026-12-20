@@ -90,7 +90,10 @@ Shader "Hidden/FFXU/Look/FloraForestPlant"
             #include "Assets/FFXU/Runtime/Look/Foliage/FoliageSurface.hlsl"
             float4 ForestPlantDepthNormals(FoliageVaryings v) : SV_Target
             {
-                FloraNearDitherClip(FloraNearKeep(v.world, 0), v.clip);
+                // review: the same keep as the colour pass, so SSAO never shades a copy the camera has thinned out
+                float camDist = length(v.world - GetCameraPositionWS());
+                float keep = min(FloraNearKeep(v.world, 0), max(saturate((camDist - 25.0) / 25.0), saturate(_FloraViewFadeOff)));
+                FloraNearDitherClip(keep, v.clip);
                 return FoliageFrag(v);
             }
             ENDHLSL
