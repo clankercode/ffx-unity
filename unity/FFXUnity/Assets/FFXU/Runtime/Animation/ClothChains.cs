@@ -1177,7 +1177,16 @@ namespace FFXU.Runtime.Animation
                 // authored where the hanging forearm is kicked out to its cone limit).
                 Vector3 authoredTip = rootToWorld.MultiplyPoint3x4(st.RestInRoot[i + 1]);
                 Vector3 restDir = targetDir;
-                Vector3 restTip = origin + targetDir * len;
+                // Lane B577 (owner report 1952_bvyt09_2: "her dress looks a little bit too flexible near the back when she
+                // runs"): a draped link bends at most DrapeMaxBendDeg from its parent link's line, so a running panel
+                // turns as one sheet instead of folding back on itself at each joint (fold p95 88 -> 45 degrees at x4).
+                Vector3 bendParent = Vector3.zero;
+                if (spec.DrapeWithGravity && i > 0 && DrapeMaxBendDeg > 0f && st.Transforms[i - 1] != null)
+                {
+                    Vector3 pd = origin - st.Transforms[i - 1].position;
+                    if (pd.sqrMagnitude > 1e-10f) bendParent = pd.normalized;
+                }
+                Vector3 restTip = origin + restDir * len;
                 if (collides) CollideBody(st, i + 1, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
 
                 if (cut || !st.Initialized || (st.CurTip[i] - origin).sqrMagnitude > len * len * 100f
@@ -1261,6 +1270,7 @@ namespace FFXU.Runtime.Animation
                             dir = x - o;
                             dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
                             dir = ClampCone(targetDir, dir, spec.MaxAngleDeg);
+                            if (bendParent != Vector3.zero) dir = ClampCone(bendParent, dir, DrapeMaxBendDeg);
                             x = o + dir * len;
                             if (collides)
                             {
@@ -1428,6 +1438,11 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B514, for tests and the before picture (<c>--no-body-damping</c>): false brakes links against the
         /// air at their whole speed, as before.</summary>
         internal static bool BodyRelativeDamping = !GameSettings.Flag("no-body-damping");
+
+        /// <summary>Lane B577: the sharpest a draped link may bend from its parent link's line, degrees, before the body
+        /// pushes it (0, or <c>--no-drape-bend</c> for the before picture: each link folds up to its cone, as before).
+        /// 30 and 60 folded more at x4 (73 and 114 degrees p95) than 45 did.</summary>
+        internal static float DrapeMaxBendDeg = GameSettings.Flag("no-drape-bend") ? 0f : 45f;
 
         /// <summary>Lane B514: fastest a link's origin is taken to move (units/s at scale 1) for the damper; a jump
         /// above it (a snap the cut test missed) is not a speed the cloth should chase.</summary>

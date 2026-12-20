@@ -883,6 +883,74 @@ namespace FFXU.Tests.EditMode
             Assert.Less(avg, spot + 6f, $"x{speed}: the panel swings out while she runs along a wall ({avg:F1} vs {spot:F1} deg)");
         }
 
+        /// <summary>Lane B577: the sharpest fold between two neighbouring links of the panel (degrees).</summary>
+        private static float PanelFold(Body b, int[] panel)
+        {
+            float worst = 0f;
+            for (int j = 1; j + 1 < panel.Length; j++)
+                worst = Mathf.Max(worst, Vector3.Angle(b.Bones[panel[j]].position - b.Bones[panel[j - 1]].position,
+                    b.Bones[panel[j + 1]].position - b.Bones[panel[j]].position));
+            return worst;
+        }
+
+        /// <summary>Lane B577: the panel running (both legs striding, root along -z at 30 units/s): the 95th
+        /// percentile over frames of its sharpest fold, and its mean swing from hanging.</summary>
+        internal static (float FoldP95, float Swing) RunPanelFold(float speed, float maxBendDeg)
+        {
+            float was = ClothChainDriver.DrapeMaxBendDeg;
+            ClothChainDriver.DrapeMaxBendDeg = maxBendDeg;
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform lul = b.ByName[CanonicalRig.LeftUpperLeg], lll = b.ByName[CanonicalRig.LeftLowerLeg];
+                Transform rul = b.ByName[CanonicalRig.RightUpperLeg], rll = b.ByName[CanonicalRig.RightLowerLeg];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                var folds = new List<float>();
+                float swing = 0f;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    float ph = 2f * Mathf.PI * t / 0.7f;
+                    lul.localRotation = Quaternion.Euler(32f * Mathf.Sin(ph), 0f, 0f);
+                    lll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                    rul.localRotation = Quaternion.Euler(-32f * Mathf.Sin(ph), 0f, 0f);
+                    rll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph + 1.54f)), 0f, 0f);
+                    b.Root.transform.position = new Vector3(0f, 0f, -30f * t);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < 0.5f) continue;
+                    folds.Add(PanelFold(b, panel));
+                    swing += PanelSwing(b, panel).Mean;
+                }
+                folds.Sort();
+                return (folds[Mathf.Clamp(Mathf.RoundToInt(0.95f * (folds.Count - 1)), 0, folds.Count - 1)],
+                    swing / Mathf.Max(1, folds.Count));
+            }
+            finally
+            {
+                ClothChainDriver.DrapeMaxBendDeg = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressPanelBendsAsOneSheetWhileSheRuns(float speed)
+        {
+            // Owner report 1952_bvyt09_2 (build 216): "her dress looks a little bit too flexible near the back when she
+            // runs". Each draped link sprang toward hanging on its own, so a leg kicking one link folded the panel at that
+            // joint (fold p95 91 deg at x1, 88 at x4). Rule: a running panel's sharpest fold between neighbouring links is
+            // at least a quarter smaller than with the links on their own (lane: 61 and 45 deg), and it still hangs (its
+            // swing from hanging is no larger, give or take a few degrees).
+            var before = RunPanelFold(speed, 0f);
+            var after = RunPanelFold(speed, 45f);
+            Assert.That(ClothChainDriver.DrapeMaxBendDeg, Is.EqualTo(45f), "the game runs with the bend limit tested here");
+            TestContext.WriteLine($"b577 panel x{speed}: fold p95 {before.FoldP95:F1} -> {after.FoldP95:F1} deg, "
+                + $"swing {before.Swing:F1} -> {after.Swing:F1} deg");
+            Assert.Less(after.FoldP95, before.FoldP95 * 0.75f, $"x{speed}: the panel still folds at a joint");
+            Assert.LessOrEqual(after.Swing, before.Swing + 4f, $"x{speed}: the stiffer panel swings out further");
+        }
+
         /// <summary>
         /// Lane B514: the dress panel standing then running (root along -z at 30 units/s) over a flat walk floor at
         /// <paramref name="floorY"/> when <paramref name="withFloor"/>. Returns the lowest joint seen after the first
