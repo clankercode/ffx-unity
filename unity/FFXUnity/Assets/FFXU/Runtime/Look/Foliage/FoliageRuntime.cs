@@ -307,6 +307,8 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>What the rules found in the room shown (the checks and the log).</summary>
         public int Plants { get; private set; }
+        /// <summary>Lane B578: the room's plant islands on the still-water sway profile (all rooms, a census line).</summary>
+        public int StillWaterIslands { get; private set; }
         public int PlantTriangles { get; private set; }
         public bool IsNaturalRoom => ActiveReady && _naturalRoom;
         public FloraBiome RoomBiome { get; private set; } = FloraBiome.Field;
@@ -1148,11 +1150,11 @@ namespace FFXU.Runtime.Looks.Foliage
                 // on the room's own water (a water triangle over the point) and no bank rising out of it there
                 OnWater = at => surface != null && wl is { } level
                     && surface.TryWaterAbove(at.x, level - 30f, at.z, 0f, out float wy) && Mathf.Abs(wy - level) < 15f
-                    && (support == null || !support.TryFindGround(new Vector3(at.x, level + FloraGroundSupport.MinAboveWater, at.z), null,
-                        default, out _, 0f, 30f)),
+                    // review: no ground from just under the water's level up (a sandbar at level+0.5 is no water)
+                    && (support == null || !support.TryFindGround(new Vector3(at.x, level - 2f, at.z), null, default, out _, 0f, 32f)),
                 Ground = at => support != null && support.TryFindGround(at, wl, area, out float gy, 15f, 10f) ? gy : (float?)null,
             };
-            uint seed = FloraRng.Hash((uint)StringComparer.Ordinal.GetHashCode(setup.Room ?? ""));
+            uint seed = FloraMoonflow.RoomSeed(setup.Room);
             var data = FloraMoonflow.ComputeData(donors, FloraMoonflow.Look, setup.High, site, seed);
             data.Log = "ffx flora set: " + setup.Room + ": " + data.Log + ", worker "
                 + ((Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " ms";
@@ -1823,6 +1825,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly List<FoliageRules.PlantIsland> PlantIslands = new List<FoliageRules.PlantIsland>();
             public readonly List<Vector3> TreeCanopies = new List<Vector3>();
             public int Plants, PlantTriangles;
+            /// <summary>Lane B578: plant islands that took the still-water sway profile (lilies, reeds at the surface).</summary>
+            public int StillWaterIslands;
             public bool NaturalRoom;
             public FloraBiome Biome = FloraBiome.Field;
             public float CeilingCoverage;
@@ -2095,7 +2099,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 SkyRenderers = skyRenderers;
                 WindStrength = windStrength;
                 RegionSet = FloraRegions.SetFor(room, GameSettings.Arg("flora-set"));
-                if (FloraHeroes.SetHasHeroes(RegionSet))
+                if (FloraHeroes.SetHasHeroes(RegionSet) || FloraHeroes.DevDir)
                 {
                     // lane B550: the room's hero pieces and their meshes' text, read here on the main thread (Resources)
                     var table = FloraHeroes.Load();
@@ -3170,7 +3174,7 @@ namespace FFXU.Runtime.Looks.Foliage
                             if (kinds[s] is not (FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)) continue;
                             var tris = md.SubmeshTris[s];
                             Array.Clear(partBuf, 0, partBuf.Length);
-                            FoliageRules.Weights(md.Vertices, tris, kinds[s], p.LossyScaleY, partBuf,
+                            output.StillWaterIslands += FoliageRules.Weights(md.Vertices, tris, kinds[s], p.LossyScaleY, partBuf,
                                 p.Visible || LegacyPlacement ? output.PlantIslands : null,
                                 p.ToWorld, hasCols ? md.Colours : null, texMeans[s], setup.WaterLevel, setup.WaterArea);
                             // lane B578: the Moonflow's own small plants, the donors its copies are made from
@@ -3459,6 +3463,7 @@ namespace FFXU.Runtime.Looks.Foliage
             // [PathMatEnd .. LakeMatEnd): create Macalania lake Material copies (lane B548)
             // [LakeMatEnd .. SwapEnd): Instantiate plant meshes + upload UV7, build Swap objects
             // [SwapEnd .. SwapEnd + 6): walkField upload + 5 GPU GraphicsBuffer uploads (1 step each)
+            // then joint plants, vines, the region set and its heroes (steps 6-8) and the Moonflow copies (step 9, lane B578)
             var plantMatList = new List<int>();
             var mossMatList = new List<int>();
             var pathMatList = new List<int>();
@@ -3475,7 +3480,7 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.PathMatEnd = setup.MossMatEnd + pathMatList.Count;
             setup.LakeMatEnd = setup.PathMatEnd + lakeMatList.Count;
             setup.SwapEnd = setup.LakeMatEnd + output.PartPlans.Count;
-            setup.AssetStepCount = setup.SwapEnd + 9;
+            setup.AssetStepCount = setup.SwapEnd + 10;
 
             setup.Splitter.Begin(setup.AssetStepCount, step =>
             {
@@ -3744,7 +3749,11 @@ namespace FFXU.Runtime.Looks.Foliage
                         Debug.Log(heroes.Log);
                     }
                     else _heroes?.Clear();
+                    break;
+                case 9:
                     // lane B578: the Moonflow's copies of its own plants, each in the room's own foliage copy of its material
+                    // (its own step and timing tag: its mesh building is never hidden under the crystal set's)
+                    setup.LastAssetTag = "Assets:moonflow";
                     if (output.Moonflow is { } moonflow)
                     {
                         _moonflow ??= new FloraMoonflow();
@@ -3796,6 +3805,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _swaps.AddRange(setup.StagedSwaps);
             Plants = output.Plants;
             PlantTriangles = output.PlantTriangles;
+            StillWaterIslands = output.StillWaterIslands;
             _naturalRoom = output.NaturalRoom;
             RoomBiome = output.Biome;
             _seenVisible = output.RawVisible;
@@ -3842,7 +3852,7 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.EndGcWatch();
             CountPlantShadows();
             Debug.Log($"ffx foliage: {_room}: plant shadows: {PlantShadowDraws} submesh(es) cast alone, {PlantShadowParts} with their part");
-            Debug.Log($"ffx foliage: {_room} ({_applied}, {RoomBiome}): {Plants} plant part(s), {PlantTriangles} triangles [{Census}]; "
+            Debug.Log($"ffx foliage: {_room} ({_applied}, {RoomBiome}): {Plants} plant part(s), {PlantTriangles} triangles [{Census}], {StillWaterIslands} still-water island(s); "
                 + $"{_ground.Count} grassy ground part(s), {Blades} blade(s), "
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.TallTufts ?? 0)} tall-tuft(s) + {(_cover?.Clovers ?? 0)} clover(s), "
                 + $"{(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s) + {(_bushes?.GrassClumpCount ?? 0)} bush-grass(es), "

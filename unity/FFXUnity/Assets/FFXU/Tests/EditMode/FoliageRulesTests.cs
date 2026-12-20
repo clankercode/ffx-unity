@@ -351,7 +351,8 @@ namespace FFXU.Tests.EditMode
 
         [TestCase(-2.2f, -2.2f, true)]
         [TestCase(-3.6f, -2.0f, true)]
-        [TestCase(-1.0f, 0.5f, true)]
+        [TestCase(-1.0f, 0.5f, false)]
+        [TestCase(-1.8f, 0.5f, true)]
         [TestCase(0.0f, 1.0f, false)]
         [TestCase(-8.0f, -6.0f, false)]
         public void StillWaterPlantsAreThoseAtTheSurface(float footM, float topM, bool still)
@@ -359,6 +360,25 @@ namespace FFXU.Tests.EditMode
             // metres around a water level of -2.2 m (world units are a tenth of a metre)
             Assert.That(FoliageRules.IsStillWaterPlant(footM * 10f, topM * 10f, Vector2.zero, -22f, Rect.MinMaxRect(-5, -5, 5, 5)),
                 Is.EqualTo(still));
+        }
+
+        [Test]
+        public void WeightsCountTheStillWaterIslandsButNeverTheSea()
+        {
+            // two plants (islands) at the surface of water at y 0
+            var pos = new List<Vector3>
+            {
+                new(0, -2, 0), new(1, -2, 0), new(0, 3, 0), new(1, 3, 0),
+                new(20, -2, 0), new(21, -2, 0), new(20, 3, 0), new(21, 3, 0),
+            };
+            var idx = new List<int> { 0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7 };
+            var area = Rect.MinMaxRect(-50, -50, 50, 50);
+            var w = new Vector4[pos.Count];
+            Assert.AreEqual(2, FoliageRules.Weights(pos, idx, FoliageKind.Leaf, 1, w, null, Matrix4x4.identity, null, Vector4.one, 0f, area));
+            Assert.AreEqual(0, FoliageRules.Weights(pos, idx, FoliageKind.SeaPlant, 1, w, null, Matrix4x4.identity, null, Vector4.one, 0f, area),
+                "sea grass keeps the current");
+            Assert.AreEqual(0, FoliageRules.Weights(pos, idx, FoliageKind.Leaf, 1, w, null, Matrix4x4.identity, null, Vector4.one, null, area),
+                "no water, no count");
         }
 
         [Test]

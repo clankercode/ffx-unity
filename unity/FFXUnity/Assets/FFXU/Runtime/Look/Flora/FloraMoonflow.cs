@@ -57,6 +57,8 @@ namespace FFXU.Runtime.Looks.Flora
         internal const float MinBankHeight = 2f;
         /// <summary>A bank donor's widest spread.</summary>
         internal const float MaxBankWidth = 30f;
+        /// <summary>A water donor's widest spread (review: a long reed bed or leaf strip would reach the walk or the bank).</summary>
+        internal const float MaxWaterWidth = 20f;
 
         /// <summary>
         /// What a plant island of the room is to this set: a water plant (it floats on or stands in the room's still
@@ -69,7 +71,7 @@ namespace FFXU.Runtime.Looks.Flora
             float height = max.y - min.y, width = Mathf.Max(max.x - min.x, max.z - min.z);
             if (height > MaxDonorHeight) return Role.None;
             var xz = new Vector2((min.x + max.x) * .5f, (min.z + max.z) * .5f);
-            if (FoliageRules.IsStillWaterPlant(min.y, max.y, xz, waterLevel, waterArea)) return Role.Water;
+            if (FoliageRules.IsStillWaterPlant(min.y, max.y, xz, waterLevel, waterArea)) return width <= MaxWaterWidth ? Role.Water : Role.None;
             if (kind is not (FoliageKind.Grass or FoliageKind.Leaf)) return Role.None;
             if (height < MinBankHeight || width > MaxBankWidth) return Role.None;
             if (waterLevel is { } wl && waterArea.Contains(xz) && min.y <= wl + FloraGroundSupport.MinAboveWater) return Role.None;
@@ -200,7 +202,7 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>The worker's answers about a point: water at it, ground under it, its distance from the walk.</summary>
         internal struct Site
         {
-            /// <summary>The point (a foot at the donor's height) lies on the room's water, with no ground above it.</summary>
+            /// <summary>The point lies on the room's open water: a water surface over it and no ground from the water's level up.</summary>
             public Func<Vector3, bool> OnWater;
             /// <summary>The solid ground's height near a point (not water), or null.</summary>
             public Func<Vector3, float?> Ground;
@@ -228,6 +230,10 @@ namespace FFXU.Runtime.Looks.Flora
             public int WaterDonors, BankDonors, WaterCopies, BankCopies, Triangles, OneOffs;
             /// <summary>Bank copies refused: their footprint left the ground, reached the walk or crossed a step (or the donor's did).</summary>
             public int OffBed;
+            /// <summary>Water copies refused: a corner of their footprint left the open water or came near the walk.</summary>
+            public int OffWater;
+            /// <summary>Water donors dropped: the room's own piece does not lie on open water (a shore tuft over the water's extent).</summary>
+            public int Ashore;
             public string Log = "";
         }
 
@@ -243,7 +249,12 @@ namespace FFXU.Runtime.Looks.Flora
             foreach (var d in donors)
             {
                 if (d == null || d.Vertices.Length == 0 || d.Triangles.Length < 3) continue;
-                if (d.Role == Role.Water) water.Add(d);
+                if (d.Role == Role.Water)
+                {
+                    // review: only a plant the room itself has on open water is copied onto open water
+                    if (site.OnWater != null && !site.OnWater(d.Foot)) { result.Ashore++; continue; }
+                    water.Add(d);
+                }
                 else if (d.Role == Role.Bank) bank.Add(d);
             }
             // only what the room itself repeats, near where it is seen: a one-off piece (a bush clump, a broken tree card,
@@ -280,11 +291,14 @@ namespace FFXU.Runtime.Looks.Flora
                     float from = site.FromWalk != null ? site.FromWalk(foot) : float.MaxValue;
                     if (from < MinFromWalk || from > MaxWaterFromWalk) continue;
                     if (!site.OnWater(foot)) continue;
-                    if (vertices + donor.Vertices.Length > MaxVertices) break;
-                    waterCells.Add(cell);
                     float yaw = FloraRng.Next(ref rng) * 360f;
                     float scale = Mathf.Lerp(.85f, 1.15f, FloraRng.Next(ref rng));
-                    vertices += Emit(groups, donor, foot, Quaternion.Euler(0f, yaw, 0f), scale, FloraRng.Next(ref rng), null, default);
+                    float sway = FloraRng.Next(ref rng);
+                    var turn = Quaternion.Euler(0f, yaw, 0f);
+                    if (!CopyOnWater(donor, foot, turn, scale, site)) { result.OffWater++; continue; }
+                    if (vertices + donor.Vertices.Length > MaxVertices) break;
+                    waterCells.Add(cell);
+                    vertices += Emit(groups, donor, foot, turn, scale, sway, null, default);
                     result.WaterCopies++;
                 }
             }
@@ -323,9 +337,9 @@ namespace FFXU.Runtime.Looks.Flora
             }
             result.Groups.Sort((a, b) => a.MaterialIndex.CompareTo(b.MaterialIndex));
             result.Log = string.Format(CultureInfo.InvariantCulture,
-                "moonflow {0}: {1} water + {2} bank donor(s) ({7} one-off or far piece(s) left out) -> {3} water + {4} bank cop(ies) ({8} refused off level ground), {5} draw(s), {6} triangle(s)",
+                "moonflow {0}: {1} water + {2} bank donor(s) ({7} one-off or far piece(s) left out, {10} ashore) -> {3} water + {4} bank cop(ies) ({8} refused off level ground, {9} off open water), {5} draw(s), {6} triangle(s)",
                 look.ToString().ToLowerInvariant(), result.WaterDonors, result.BankDonors, result.WaterCopies, result.BankCopies,
-                result.Groups.Count, result.Triangles, result.OneOffs, result.OffBed);
+                result.Groups.Count, result.Triangles, result.OneOffs, result.OffBed, result.OffWater, result.Ashore);
             return result;
         }
 
@@ -436,6 +450,40 @@ namespace FFXU.Runtime.Looks.Flora
             if (hi - lo > MaxBedStep + span * MaxBedSlope) return false;
             // the foot is the footprint's middle: a rock or a bank lip under it shows as a bump against the corners
             return Mathf.Abs(foot.y - (under.x + under.y + under.z + under.w) * .25f) <= MaxBedStep;
+        }
+
+        /// <summary>
+        /// Review: a water copy's whole turned footprint lies on open water, every corner at least
+        /// <see cref="MinCornerFromWalk"/> off the walk, so a wide floating card never reaches the floor or the bank.
+        /// </summary>
+        internal static bool CopyOnWater(Donor d, Vector3 foot, Quaternion turn, float scale, Site site)
+        {
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            foreach (var v in d.Vertices)
+            {
+                float x = v.x - d.Foot.x, z = v.z - d.Foot.z;
+                minX = Mathf.Min(minX, x); maxX = Mathf.Max(maxX, x);
+                minZ = Mathf.Min(minZ, z); maxZ = Mathf.Max(maxZ, z);
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                float x = (k & 1) == 0 ? minX : maxX, z = (k & 2) == 0 ? minZ : maxZ;
+                var at = foot + turn * new Vector3(x * scale, 0f, z * scale);
+                if (site.FromWalk != null && site.FromWalk(at) < MinCornerFromWalk) return false;
+                if (site.OnWater != null && !site.OnWater(at)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// A room's layout seed from its name: FNV-1a over its characters (review: .NET's string hash is not promised
+        /// stable across runtimes, and a change would quietly move every copy).
+        /// </summary>
+        internal static uint RoomSeed(string? room)
+        {
+            uint h = 2166136261u;
+            foreach (char c in room ?? "") unchecked { h = (h ^ c) * 16777619u; }
+            return FloraRng.Hash(h);
         }
 
         private static float Bilerp(float g00, float g10, float g01, float g11, float u, float v) =>

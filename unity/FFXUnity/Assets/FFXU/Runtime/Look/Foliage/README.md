@@ -246,10 +246,11 @@ moonflow blossoms and reeds standing in the shallows, small tufts on the banks) 
 - classes the room as Field (no generic ferns), draws no generated bushes, and keeps only the Forest-density
   wildflowers and grass;
 - copies the room's own small plant islands (`ClassifyIsland`: at most 48 triangles and 2.5 m tall; a water plant by
-  `FoliageRules.IsStillWaterPlant`, a bank plant a grass or leaf card 0.2-2.5 m tall above the water) as world-baked
-  meshes with their own material copy (`CreatedPlantMats`), texture, baked light and sway weights. A water copy is set
-  near another water plant, at its donor's height, only where the water lies over no ground; a bank copy is set near
-  another bank plant on the ground (`FloraGroundSupport`). Copies keep 0.8 m off the walked floor (water copies up to
+  `FoliageRules.IsStillWaterPlant` and at most 2 m wide, a bank plant a grass or leaf card 0.2-2.5 m tall above the
+  water) as world-baked meshes with their own material copy (`CreatedPlantMats`), texture, baked light and sway
+  weights. Only a water plant the room has on open water is copied (one ashore is left out). A water copy is set near
+  another water plant, at its donor's height, only where its whole turned footprint lies on water over no ground and
+  0.2 m off the walk; a bank copy is set near another bank plant on the ground (`FloraGroundSupport`) and draped on it. Copies keep 0.8 m off the walked floor (water copies up to
   32 m out, bank copies up to 7 m), one per 0.4 m (water) or 0.5 m (bank) cell, each turned, sized 0.85-1.15 and
   given its own sway seed. Low quality makes half as many; at most 2400 copies (900 on Low) and 200,000 vertices.
 - copies only plant families the room repeats (`Families`: 4 or more islands of one material with the same triangle
@@ -257,14 +258,19 @@ moonflow blossoms and reeds standing in the shallows, small tufts on the banks) 
   dozens; a bush clump, a broken piece of a tree card or a leaning reed bank comes once, and a copy of it on open water
   reads as floating debris (round 1 on genk01 showed exactly that).
 - Every water plant in every room (not only here) takes the still-water sway profile (`FoliageRules.StillWaterProfile`):
-  tree-like stiffness and a third of the amplitude, so lilies drift instead of fluttering.
+  tree-like stiffness and a third of the amplitude, so lilies drift instead of fluttering. A still-water plant has its
+  foot at most 0.5 m above the level and 4.5 m below it, its top no deeper than 0.5 m, its foot inside the water's
+  extent, and is at most 2.5 m tall; sea grass (`SeaPlant`) never takes it. The room log line counts the islands that
+  took it (`N still-water island(s)`).
+- A room's copies are placed from a seed of its name (`RoomSeed`: FNV-1a), the same on every runtime.
 
 Visual only: no collider, walk mesh or game state. The copies are drawn in the flora pass (and its depth-normals
 prepass), frustum-culled per material, with no shadow caster. `--moonflow-look=native|lush|field` picks the look
 (native, the default: the copies as above; lush: twice the copies plus the generated meadow clumps; field: no
 copies), `--flora-moonflow=off` turns the copies off, and `--flora-set=default` gives the general flora back. The
-log prints `moonflow <look>: N water + M bank donor(s) (K one-off or far piece(s) left out) -> ... cop(ies), draw(s),
-triangle(s)` per room.
+log prints `moonflow <look>: N water + M bank donor(s) (K one-off or far piece(s) left out, A ashore) -> ... cop(ies)
+(B refused off level ground, W off open water), draw(s), triangle(s)` per room. Placement is its own asset step,
+timed as `Assets:moonflow`.
 
 ## Settings and flags
 
