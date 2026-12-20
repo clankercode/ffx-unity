@@ -49,3 +49,11 @@ partly fixed, plus B571's open cloth follow-up. Owner reports, Remastered. Read 
 ## Not this lane
 
 New outfits, hair, the walker rules (B573).
+
+## Added 2026-12-20 (17:16 report)
+
+6. `.scratch/owner-2026-12-20y/reports/2026-12-20_1716_znkd06/` (Zanarkand Ruins, intro cutscene, build 270):
+   "rikku's hair braids out the back still don't act like hair properly, even in intro cutscene." Earlier: B305
+   hanging-braids (owner check 285); B507 follow-up 2 ("the skull rule drops c007's braid joints 80-83, so the
+   Hair.0.1 strand swings less; keep joints below the skull's lower half"). Make the braids hang and swing like hair
+   in cutscenes and the field.
