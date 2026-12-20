@@ -452,17 +452,38 @@ namespace FFXU.Tests.EditMode
             const int frames = 160;
             const float fps = 30f;
             var stand = WalkModel.Move.Stand;
-            for (int speed = 1; speed <= 4; speed *= 4)
+            // review B568: drawn frames at 60 fps for 30 s of wall time at x1, x2 and x4. Each update the game runs `speed`
+            // ticks (its clock moves speed/30 s) and the leader's 40-frame stand moves `speed` frames, as at x4 in nagi05.
+            // The own stand must move with the game clock alone: speed/60 s of clip a drawn frame (one clip frame a game
+            // tick), across its own loop's wraps and the leader's, never twice that (the clock and the leader's frame
+            // both speeding it) and never the leader's span stretched over its length.
+            foreach (int speed in new[] { 1, 2, 4 })
             {
-                // a game update every 1/(30*speed) s of wall time; the game clock moves 1/30 s each update
-                double t0 = 12.0;
-                float a = WalkModel.OwnClipTime(stand, t0, 3f, 4f, true, 1f, 0f, 40f, frames, fps);
-                float b = WalkModel.OwnClipTime(stand, t0 + 1.0 / 30.0, 4f, 5f, true, 1f, 0f, 40f, frames, fps);
-                Assert.That(b - a, Is.EqualTo(1f / 30f).Within(1e-4f), $"x{speed}: one update, one clip frame");
+                double game = 12.0;
+                float leaderFrame = 3f, prevLeader = 3f;
+                float last = WalkModel.OwnClipTime(stand, game, prevLeader, leaderFrame, true, 1f, 0f, 40f, frames, fps);
+                int wraps = 0;
+                for (int f = 1; f <= 1800; f++)
+                {
+                    game += speed / 60.0;
+                    if (f % 2 == 0) { prevLeader = leaderFrame; leaderFrame = (leaderFrame + speed) % 40f; }
+                    float now = WalkModel.OwnClipTime(stand, game, prevLeader, leaderFrame, true, (f % 2) * 0.5f + 0.5f, 0f,
+                        40f, frames, fps);
+                    float step = now - last;
+                    if (step < 0f) { step += frames / fps; wraps++; }
+                    Assert.That(step, Is.EqualTo(speed / 60f).Within(1e-3f), $"x{speed} frame {f}: the clock's step, once");
+                    last = now;
+                }
+                // 30 s of wall time is 30*speed game seconds: that many own loops (160 frames = 5.33 s), not more
+                Assert.That(wraps, Is.EqualTo((int)(30.0 * speed / (frames / fps))), $"x{speed}: loops of its own length");
                 // the leader's own stand span does not set its rate
-                float c = WalkModel.OwnClipTime(stand, t0 + 1.0 / 30.0, 4f, 5f, true, 1f, 0f, 10f, frames, fps);
+                float b = WalkModel.OwnClipTime(stand, 20.0, 4f, 5f, true, 1f, 0f, 40f, frames, fps);
+                float c = WalkModel.OwnClipTime(stand, 20.0, 4f, 5f, true, 1f, 0f, 10f, frames, fps);
                 Assert.That(c, Is.EqualTo(b).Within(1e-5f), $"x{speed}: the leader's span does not stretch it");
             }
+            // paused (the clock holds): the stand holds, whatever the leader's frame says
+            Assert.That(WalkModel.OwnClipTime(stand, 30.0, 4f, 9f, true, 0.5f, 0f, 40f, frames, fps),
+                Is.EqualTo(WalkModel.OwnClipTime(stand, 30.0, 0f, 1f, false, 1f, 0f, 40f, frames, fps)).Within(1e-6f));
             // it loops over its own length
             Assert.That(WalkModel.OwnClipTime(stand, frames / fps + 0.5, 0f, 0f, false, 1f, 0f, 40f, frames, fps),
                 Is.EqualTo(0.5f).Within(1e-4f));
