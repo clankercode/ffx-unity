@@ -128,11 +128,12 @@ Shader "Hidden/FFXU/Look/FloraForestLight"
         }
 
         float3 c0 = albedo * i.colour.rgb * (1 + _Emissiveness.rgb);
-        // the pool lights the surface by its texture, but never more than about one and a half times what the room
-        // already gives it (plus a little, so dark ground still shows the colour): a pale bark the game keeps dim
-        // stays dim and takes the crystal's tint, it does not turn white
-        float3 lit = min(albedo * .8 + .1, c0 * 1.5 + .06);
-        float3 add = lit * pool * _ForestParams.x + _ForestWoodColour.rgb * wood * _ForestParams.y;
+        // the pool lights the surface by its texture, but never more than about one and a quarter times what the
+        // room already gives it (plus a little, so dark ground still shows the colour): a pale bark the game keeps
+        // dim stays dim and takes the crystal's tint, it does not turn white. The living wood glows by the same
+        // measure, so its veins tint the bark rather than paint it pale.
+        float3 lit = min(albedo * .6 + .05, c0 * 1.25 + .03);
+        float3 add = lit * (pool * _ForestParams.x + _ForestWoodColour.rgb * wood * _ForestParams.y * 2.5);
         if (dot(add, add) < 1e-8) clip(-1);
 
         if (_ShadowReceive > .5) c0 *= FfxuMapShadow(c0, i.world, n);
