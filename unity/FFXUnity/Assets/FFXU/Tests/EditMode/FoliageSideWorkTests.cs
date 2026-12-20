@@ -32,7 +32,7 @@ namespace FFXU.Tests.EditMode
                 Interlocked.Increment(ref runs);
                 return new Box { Value = 3 };
             });
-            work.Start();
+            work.Start(CancellationToken.None);
             Assert.IsTrue(started.Wait(5000), "a frame worker took the side work");
             Assert.AreEqual(3, work.Join()!.Value);
             Assert.AreEqual(1, runs);
@@ -45,6 +45,46 @@ namespace FFXU.Tests.EditMode
             var work = new FoliageRuntime.SideWork<Box>(() => throw new InvalidOperationException("planted"));
             var e = Assert.Throws<InvalidOperationException>(() => work.Join());
             Assert.AreEqual("planted", e!.Message);
+        }
+
+        [Test]
+        public void StartThenJoinAtOnceRunsTheWorkOnce()
+        {
+            for (int i = 0; i < 50; i++)
+            {
+                int runs = 0;
+                var work = new FoliageRuntime.SideWork<Box>(() => { Interlocked.Increment(ref runs); return new Box { Value = i }; });
+                work.Start(CancellationToken.None);
+                Assert.AreEqual(i, work.Join()!.Value);
+                Thread.Sleep(1);
+                Assert.AreEqual(1, Volatile.Read(ref runs), "run " + i);
+            }
+        }
+
+        [Test]
+        public void ACancelledRoomNeverStartsTheWorkBeside()
+        {
+            int runs = 0;
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var work = new FoliageRuntime.SideWork<Box>(() => { Interlocked.Increment(ref runs); return new Box { Value = 5 }; });
+            work.Start(cts.Token);
+            Thread.Sleep(50);
+            Assert.AreEqual(0, Volatile.Read(ref runs), "no frame worker ran the cancelled work");
+            Assert.AreEqual(5, work.Join()!.Value);
+            Assert.IsFalse(work.RanBeside);
+        }
+
+        [Test]
+        public void AnExceptionOnTheWorkerThreadReachesTheJoin()
+        {
+            using var started = new ManualResetEventSlim(false);
+            var work = new FoliageRuntime.SideWork<Box>(() => { started.Set(); Thread.Sleep(20); throw new InvalidOperationException("beside"); });
+            work.Start(CancellationToken.None);
+            Assert.IsTrue(started.Wait(5000), "a frame worker took the side work");
+            var e = Assert.Throws<InvalidOperationException>(() => work.Join());
+            Assert.AreEqual("beside", e!.Message);
+            Assert.IsTrue(work.RanBeside);
         }
     }
 }
