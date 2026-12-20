@@ -58,5 +58,12 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(FloraSet.Default, FloraRegions.SetFor("genk01", "default"));
             Assert.AreEqual(FloraSet.Moonflow, FloraRegions.SetFor("genk01", "auto"));
         }
+
+        // lane B578: only Macalania's set reads the scene classifier; the Moonflow's rooms skip that worker pass
+        [TestCase(FloraSet.Macalania, true)]
+        [TestCase(FloraSet.Moonflow, false)]
+        [TestCase(FloraSet.Default, false)]
+        public void OnlyMacalaniaClassifiesTheScene(FloraSet set, bool classifies) =>
+            Assert.AreEqual(classifies, FloraRegions.ClassifiesScene(set));
     }
 }
