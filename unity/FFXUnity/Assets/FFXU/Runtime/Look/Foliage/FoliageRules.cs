@@ -492,6 +492,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     });
                 }
             }
+            var still = waterLevel.HasValue && waterArea.width > 0f && waterArea.height > 0f ? new Dictionary<int, bool>() : null;
             for (int i = 0; i < count; i++)
             {
                 if (!used[i]) continue;
@@ -542,10 +543,66 @@ namespace FFXU.Runtime.Looks.Foliage
                         }
                         break;
                 }
+                // lane B578: a plant floating on or standing in still water (lilies, reeds) sways slowly and little
+                if (still != null)
+                {
+                    int root = Find(i);
+                    if (!still.TryGetValue(root, out bool calm))
+                    {
+                        var mid = s.Middle;
+                        var lowWorld = localToWorld.MultiplyPoint3x4(new Vector3(mid.x, s.Min.y, mid.z));
+                        var highWorld = localToWorld.MultiplyPoint3x4(new Vector3(mid.x, s.Max.y, mid.z));
+                        calm = IsStillWaterPlant(lowWorld.y, highWorld.y, new Vector2(lowWorld.x, lowWorld.z), waterLevel, waterArea);
+                        still[root] = calm;
+                    }
+                    if (calm) StillWaterProfile(ref stiffness, ref amplitude);
+                }
                 var c = s.Middle;
                 float seed = IslandSeed(c);
                 into[i] = new Vector4(w, seed, amplitude, (float)(int)kind + Mathf.Clamp(stiffness, .01f, .98f));
             }
+        }
+
+        /// <summary>
+        /// Lane B578: how far (world units) above and below the water's level a plant's foot may be and still float on or
+        /// rise out of the water: a lily pad lies in the surface (the water mesh's top is a little above it), a reed stands
+        /// in the shallows. A plant whose top is deeper than this is a seabed plant and keeps the current's sway.
+        /// </summary>
+        public const float StillWaterBand = 15f;
+
+        /// <summary>Lane B578: the stiffness a still-water plant takes at least (slow, tree-like sway, no grass flutter).</summary>
+        public const float StillWaterStiffness = .82f;
+
+        /// <summary>Lane B578: the share of its sway a still-water plant keeps (both the air's and the current's).</summary>
+        public const float StillWaterAmplitude = .35f;
+
+        /// <summary>
+        /// Lane B578: the tallest plant (world units, 2.5 m) the still-water profile takes: lilies, reeds and water
+        /// flowers; a palm or a tree on a bank inside the water's extent keeps the wind.
+        /// </summary>
+        public const float StillWaterMaxHeight = 25f;
+
+        /// <summary>
+        /// Lane B578: whether a plant floats on or stands in a room's level water: its foot within
+        /// <see cref="StillWaterBand"/> of the water's level, its top above the water's level less the band (not a seabed
+        /// plant), its foot inside the water's extent and no taller than <see cref="StillWaterMaxHeight"/>. Every room with
+        /// level water, not only the Moonflow.
+        /// </summary>
+        public static bool IsStillWaterPlant(float footY, float topY, Vector2 xz, float? waterLevel, Rect waterArea)
+        {
+            if (waterLevel is not { } wl || waterArea.width <= 0f || waterArea.height <= 0f) return false;
+            if (!waterArea.Contains(xz) || topY - footY > StillWaterMaxHeight) return false;
+            return footY <= wl + StillWaterBand && footY >= wl - 3f * StillWaterBand && topY >= wl - StillWaterBand;
+        }
+
+        /// <summary>
+        /// Lane B578: a still-water plant's sway: stiff enough for the slow tree-like sway (no fast grass flutter in the
+        /// wind) and a third of the amplitude, which calms the current's swell under the surface as much as the wind above.
+        /// </summary>
+        public static void StillWaterProfile(ref float stiffness, ref float amplitude)
+        {
+            stiffness = Mathf.Max(stiffness, StillWaterStiffness);
+            amplitude *= StillWaterAmplitude;
         }
 
         private static float IslandSeed(Vector3 p)
