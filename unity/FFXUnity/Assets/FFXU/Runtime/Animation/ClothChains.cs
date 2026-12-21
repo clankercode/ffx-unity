@@ -147,6 +147,9 @@ namespace FFXU.Runtime.Animation
             public readonly Vector3[] PrevRest;
             public readonly Vector3[] PrevRestVel;
             public readonly bool[] RestPrimed;
+            /// <summary>Lane B585 (owner report 0207_hiku19, the wings twitch): how far the body pushed each link's rest
+            /// tip last tick (the pushed rest tip less the unpushed one).</summary>
+            public readonly Vector3[] PrevRestPush;
             // Lane B438: each link's origin at the last step, so a frame's substeps move the origin along its path.
             public readonly Vector3[] PrevOrigin;
             // Lane B438: each joint's bind-pose place in the chain root's parent space. A link's authored side of a leg,
@@ -166,6 +169,35 @@ namespace FFXU.Runtime.Animation
             // -1 none) and the gather it belongs to; a link checks its own triangle first.
             public readonly int[] FloorTri;
             public int FloorGather = -1;
+            /// <summary>Lane B585: each joint's skin radius (bone-local units): the furthest its cloth sits from the
+            /// chain's line across the link, both faces, measured once in the bind pose (<see cref="MeasureSkinRadii"/>). A
+            /// capsule radius: it does not change with the pose. 0 for a chain with no skin read.</summary>
+            public readonly float[] SkinR;
+            /// <summary>Lane B585: how far the cloth reaches past the chain's last joint along its line (bone-local units):
+            /// the capsule's length past the end (a hem edge past the last joint), measured with <see cref="SkinR"/>.</summary>
+            public float SkinReach;
+            /// <summary>Lane B585 jump trace (--cloth-jump-trace only, else null): each joint's position at the end of the
+            /// last tick and after each stage of this one, and each link's highest footprint rise this tick.</summary>
+            public Vector3[]? JumpAt;
+            public float[]? JumpRise;
+            /// <summary>Lane B585 jump trace (sprung links): how far the rest tip's body push changed this tick, and how
+            /// far the body and cone moved the stepped tip.</summary>
+            public float[]? JumpRestPush, JumpTipCol;
+            public bool JumpValid;
+            /// <summary>Lane B585 (draw lift): how far each joint is lifted for drawing this frame (world units, straight
+            /// up), its local position before and after the lift, and whether any joint of the chain is lifted. The next
+            /// tick puts the joints back before anything reads them (<see cref="UnliftForDraw"/>).</summary>
+            public readonly float[] Lift;
+            public readonly Vector3[] LiftFrom, LiftTo;
+            public readonly float[] LiftY0;
+            public readonly bool[] LiftMoved;
+            public bool Lifted;
+            /// <summary>Lane B585 (round 3 cost): each link's footprint floor, found once a tick (the first floor test of
+            /// the link that tick, <see cref="FootprintAbove"/>) and kept for its later substeps and the rest pass: the
+            /// tick it was found in, its height (-inf: no footprint floor above the tip's), slope and rise.</summary>
+            public readonly int[] FootTick;
+            public readonly float[] FootY, FootRise;
+            public readonly Vector3[] FootN;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -183,11 +215,22 @@ namespace FFXU.Runtime.Animation
                 PrevTip = new Vector3[LinkCount];
                 SkinnedRot = new Quaternion[LinkCount];
                 FloorTri = new int[LinkCount];
+                FootTick = new int[LinkCount];
+                FootY = new float[LinkCount];
+                FootRise = new float[LinkCount];
+                FootN = new Vector3[LinkCount];
+                SkinR = new float[n];
+                Lift = new float[n];
+                LiftFrom = new Vector3[n];
+                LiftTo = new Vector3[n];
+                LiftY0 = new float[n];
+                LiftMoved = new bool[n];
                 Offset = new Vector3[LinkCount];
                 Vel = new Vector3[LinkCount];
                 PrevRest = new Vector3[LinkCount];
                 PrevRestVel = new Vector3[LinkCount];
                 RestPrimed = new bool[LinkCount];
+                PrevRestPush = new Vector3[LinkCount];
                 PrevOrigin = new Vector3[LinkCount];
                 PoseRest = new Quaternion[LinkCount];
                 Written = new Quaternion[LinkCount];
@@ -247,6 +290,8 @@ namespace FFXU.Runtime.Animation
         // Lane B577: walk-floor triangles near the character this tick (three corners each), reused between ticks.
         private Vector3[] _nearTris = new Vector3[96];
         private int _nearCount;
+        // Lane B585 round 3: a grid over the gathered triangles (rebuilt with each gather); a link's floor costs a cell
+        private readonly Rooms3D.NearTris _nearGrid = new Rooms3D.NearTris();
         // how far above the root's floor plane the highest gathered corner is: a tip further above it than that (and the
         // clearance) cannot meet any floor, so it skips the per-link search (all but the hem)
         private float _nearTopAboveRoot;
@@ -256,6 +301,35 @@ namespace FFXU.Runtime.Animation
         private float _nearReach;
         private int _nearVersion = -1;
         private int _nearGather;
+        // Lane B585 (round 3 cost): this tick's number for the per-link footprint cache (ChainState.FootTick); never 0
+        private int _floorTick;
+        // Lane B585: the drawn floor (a 3D room's own floor, above its walk mesh in the Airship) is asked through its grid,
+        // not gathered: whether it is near this tick
+        private bool _drawnNear;
+        private bool _drawnTopValid;
+        private Vector3 _drawnTop;
+        /// <summary>Lane B585: every draped joint and skin sample ends the tick on or above the floor, whatever step moved
+        /// it (a cut, a sleeping ragdoll, a pause, the skin pass, the hair spring); off only in the tests that show the
+        /// fault without it.</summary>
+        internal static bool FloorEveryPath = true;
+        /// <summary>Lane B585 diagnosis switches (live A/B): <c>--no-rest-floor</c> drops the end-of-tick floor pass,
+        /// <c>--no-skin-floor</c> the skin pass's floor need.</summary>
+        internal static bool RestFloor = !GameSettings.Flag("no-rest-floor");
+        internal static bool SkinFloor = !GameSettings.Flag("no-skin-floor");
+        /// <summary>Lane B585 census: log how far the floor under the skin rises over its joints' floor (--cloth-floor-trace).</summary>
+        internal static readonly bool FloorTrace = GameSettings.Flag("cloth-floor-trace");
+        /// <summary>Lane B585 (lead steer): <c>--cloth-jump-trace[=T]</c> logs every joint that moves more than T × scale
+        /// (default 0.1) against its chain's root in one tick, with how far each stage moved it (pose, physics with its
+        /// floor, skin pass, end-of-tick rest) and the link's footprint rise. Off: no work, no allocation.</summary>
+        internal static readonly float JumpTrace = GameSettings.Flag("cloth-jump-trace") || GameSettings.Arg("cloth-jump-trace") != null
+            ? (float.TryParse(GameSettings.Arg("cloth-jump-trace") ?? "", System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var jt) && jt > 0f ? jt : 0.1f)
+            : 0f;
+        /// <summary>Lane B585: the game update the cloth is drawn at, for the jump trace (StateView3D sets it).</summary>
+        internal static uint TraceUpdate;
+        private static int _jumpLines;
+        /// <summary>Lane B585: links the end-of-tick floor pass lifted in the last tick (for tests and the census).</summary>
+        public int LastFloorLifts { get; private set; }
         /// <summary>Lane B514, for diagnostics: links held up by the walk floor in the last tick.</summary>
         public int LastFloorContacts { get; private set; }
 
@@ -1046,6 +1120,8 @@ namespace FFXU.Runtime.Animation
         /// <summary>Resets spring history so the next tick snaps cleanly to rest without velocity spikes.</summary>
         public void Reset()
         {
+            // Lane B585: a drawing lift still on comes off first (a pooled actor is not ticked again until it is reused)
+            UnliftForDraw();
             for (int c = 0; c < _chains.Length; c++) _chains[c].Initialized = false;
             LastMaxAngleDeg = 0f;
         }
@@ -1057,12 +1133,16 @@ namespace FFXU.Runtime.Animation
         public void Tick(Actor? actor, ushort slot, float dt, float alpha, bool cut,
             Effects.ClothView? clothView, Transform? actorRoot)
         {
+            // Lane B585: last frame's drawing lift comes off first: nothing below reads the lifted joints
+            UnliftForDraw();
             LastMaxAngleDeg = 0f;
             LastMaxDrapeAngleDeg = 0f;
             LastMeanDrapeAngleDeg = 0f;
             _drapeSum = 0f;
             _drapeLinks = 0;
             LastFloorContacts = 0;
+            LastFloorLifts = 0;
+            if (++_floorTick == 0) _floorTick = 1;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
             // Lane B577: a ragdoll's root lies on the ground it fell on (RagdollDirector puts it at the body's floor), so
@@ -1089,11 +1169,21 @@ namespace FFXU.Runtime.Animation
                     _nearAt = at;
                     _nearVersion = Rooms3D.WalkFloor.Version;
                     _nearCount = Rooms3D.WalkFloor.GatherNear(at, _nearReach, _nearReach, ref _nearTris);
+                    _nearGrid.Build(_nearTris, _nearCount);
+                    _drawnTopValid = Rooms3D.WalkFloor.DrawnTopNear(at, _nearReach, _nearReach, out _drawnTop);
                     _nearGather++;
                 }
                 _nearTopAboveRoot = float.NegativeInfinity;
                 for (int i = 0; i < _nearCount; i++)
                     _nearTopAboveRoot = Mathf.Max(_nearTopAboveRoot, _floor.GetDistanceToPoint(_nearTris[i]));
+                // Lane B585: the drawn floor near the root (its still part from the gather, its moving pieces now)
+                _drawnNear = _drawnTopValid;
+                if (_drawnTopValid) _nearTopAboveRoot = Mathf.Max(_nearTopAboveRoot, _floor.GetDistanceToPoint(_drawnTop));
+                if (Rooms3D.WalkFloor.DrawnMovingTopNear(_nearAt, _nearReach, _nearReach, out var moving))
+                {
+                    _drawnNear = true;
+                    _nearTopAboveRoot = Mathf.Max(_nearTopAboveRoot, _floor.GetDistanceToPoint(moving));
+                }
             }
             else
             {
@@ -1101,6 +1191,7 @@ namespace FFXU.Runtime.Animation
                 _nearCount = 0;
                 _nearVersion = -1;
                 _nearTopAboveRoot = float.NegativeInfinity;
+                _drawnNear = _drawnTopValid = false;
             }
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
@@ -1141,12 +1232,150 @@ namespace FFXU.Runtime.Animation
 
                 // Physics mode (or Game mode fallback when actor has no active PS2 cloth segments):
                 if (st.Spec.RestFromPose) CapturePoseRest(st);
+                if (JumpTrace > 0f) JumpSnap(st, 1);
                 StepPhysics(st, stepDt, cut, mode == ClothMode.Game ? clothView : null, slot, alpha);
+                if (JumpTrace > 0f) JumpSnap(st, 2);
                 if (st.Spec.RestFromPose) MarkWritten(st);
                 RigReadAudit.NoteClothChain(gameMode: mode == ClothMode.Game && clothView != null);
                 if (stepped != null) stepped[c] = Collides(st.Spec);
             }
             if (stepped != null && stepDt > 1e-6f && SkinLegs) CollideSkin();
+            if (JumpTrace > 0f)
+                for (int c = 0; c < _chains.Length; c++)
+                    if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpSnap(_chains[c], 3);
+            // Lane B585 (owner, hiku19: the train "flickering a lot and clips into the ground a lot"): the floor held only
+            // the Verlet substep. A cut snapped the chain to hanging straight down, a sleeping ragdoll's chain, a paused
+            // frame whose root moved and the skin pass's turns all left joints under the floor for the frames they drew.
+            if (_hasFloor && FloorEveryPath && RestFloor) RestOnFloor();
+            if (JumpTrace > 0f)
+                for (int c = 0; c < _chains.Length; c++)
+                    if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpEnd(_chains[c], cut, stepDt);
+            // Lane B585 (lead, follow-up 1): the cloth drawn between the joints is lifted onto the floor for this frame's
+            // picture only; the next tick takes the lift off before the physics reads a joint
+            LastDrawLift = 0f;
+            LastDrawUnder = 0f;
+            if (_hasFloor && FloorEveryPath && DrawLift) LiftForDraw();
+        }
+
+        /// <summary>Lane B585 jump trace: each joint's position against the chain's root into stage
+        /// <paramref name="stage"/> (0 last tick's end, 1 this tick's start, 2 after physics, 3 after the skin pass,
+        /// 4 the end). The arrays are made on the first traced tick.</summary>
+        private static void JumpSnap(ChainState st, int stage)
+        {
+            int n = st.LinkCount + 1;
+            if (st.JumpAt == null)
+            {
+                st.JumpAt = new Vector3[5 * n];
+                st.JumpRise = new float[st.LinkCount];
+                st.JumpRestPush = new float[st.LinkCount];
+                st.JumpTipCol = new float[st.LinkCount];
+            }
+            if (stage == 1 && !st.JumpValid) return;
+            Vector3 root = st.Transforms[0].position;
+            for (int k = 1; k < n; k++)
+            {
+                var t = st.Transforms[k];
+                st.JumpAt[stage * n + k] = t != null ? t.position - root : Vector3.zero;
+            }
+        }
+
+        /// <summary>Lane B585 jump trace: logs each joint that moved more than <see cref="JumpTrace"/> × scale against the
+        /// chain's root this tick, with each stage's share, its link's footprint rise and its height over the floor.</summary>
+        private void JumpEnd(ChainState st, bool cut, float dt)
+        {
+            JumpSnap(st, 4);
+            var a = st.JumpAt!;
+            var rise = st.JumpRise!;
+            int n = st.LinkCount + 1;
+            float scale = st.Transforms[0].lossyScale.magnitude / Mathf.Sqrt(3f);
+            if (scale < 1e-5f || !float.IsFinite(scale)) scale = 1f;
+            if (st.JumpValid && _jumpLines < 6000)
+            {
+                Vector3 root = st.Transforms[0].position;
+                for (int k = 1; k < n; k++)
+                {
+                    float d = (a[4 * n + k] - a[k]).magnitude / scale;
+                    if (d <= JumpTrace) continue;
+                    Vector3 p = root + a[4 * n + k];
+                    float over = float.NaN, seen = float.NaN, hi = float.NaN, od = float.NaN, rootF = float.NaN;
+                    Vector3 po = root + a[4 * n + k - 1];
+                    if (_hasFloor)
+                    {
+                        over = (p.y - HeightAt(FloorUnder(null, 0, p, p.y + 1.5f * scale), p)) / scale;
+                        // what the floor pass sees under the tip (ceiling: the parent joint), the highest floor within
+                        // 20 units over the tip, the parent's height over its own floor, the tip against the root's plane
+                        seen = (p.y - HeightAt(FloorUnder(null, 0, p, po.y), p)) / scale;
+                        hi = (p.y - HeightAt(FloorUnder(null, 0, p, p.y + 20f * scale), p)) / scale;
+                        od = (po.y - HeightAt(FloorUnder(null, 0, po, po.y + 1.5f * scale), po)) / scale;
+                        rootF = (p.y - HeightAt(_floor, p)) / scale;
+                    }
+                    float Part(int s) => (a[s * n + k] - a[(s - 1) * n + k]).magnitude / scale;
+                    _jumpLines++;
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx cloth jump: u {TraceUpdate} f {Time.frameCount} {st.Spec.Name} j {k} d {d:F3} dy {(a[4 * n + k].y - a[k].y) / scale:F3} pose {Part(1):F3} phys {Part(2):F3} skin {Part(3):F3} rest {Part(4):F3} rise {rise[k - 1]:F3} over {over:F3} dt {dt * 1000f:F1} cut {(cut ? 1 : 0)} still {st.Still:F2} seen {seen:F3} hi {hi:F3} od {od:F3} root {rootF:F3} rpush {st.JumpRestPush![k - 1]:F3} tcol {st.JumpTipCol![k - 1]:F3}"));
+                }
+            }
+            System.Array.Copy(a, 4 * n, a, 0, n);
+            System.Array.Clear(rise, 0, rise.Length);
+            System.Array.Clear(st.JumpRestPush!, 0, rise.Length);
+            System.Array.Clear(st.JumpTipCol!, 0, rise.Length);
+            st.JumpValid = !cut;
+        }
+
+        /// <summary>
+        /// Lane B585: after every step and pass, each draped link's tip that is under the floor (and whose joint is above
+        /// it) is lifted onto it by turning the link (<see cref="OnFloor"/>), root first so a lifted link carries the rest.
+        /// The chain's state turns with it, so the next step starts where the cloth was drawn. Zero allocations.
+        /// </summary>
+        private void RestOnFloor()
+        {
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (st.LinkCount == 0 || !Collides(st.Spec) || st.Transforms[0] == null) continue;
+                ClothMode mode = ClothModes.Override ?? st.Spec.Mode;
+                if (mode == ClothMode.Off) continue;
+                for (int i = 0; i < st.LinkCount; i++)
+                {
+                    var bone = st.Transforms[i];
+                    var tip = st.Transforms[i + 1];
+                    if (bone == null || tip == null) continue;
+                    Vector3 o = bone.position, t = tip.position, x = t;
+                    float len = (t - o).magnitude;
+                    if (len < 1e-5f) continue;
+                    float worldScale = bone.lossyScale.magnitude / Mathf.Sqrt(3f);
+                    if (worldScale < 1e-5f || !float.IsFinite(worldScale)) worldScale = 1f;
+                    if (!OnFloor(st, i, ref x, o, len, worldScale, count: false)) continue;
+                    Quaternion q = Quaternion.FromToRotation(t - o, x - o);
+                    // Lane B585 round 3 (deck test, per-stage trace): turning the link swung every joint after its tip
+                    // about its joint, a lever: a tip lifted 0.09 onto a deck plate threw the next joint 0.18 up into
+                    // the air, and the next update's physics dropped it again (LastBack 0.16 at 0.09 plates). The
+                    // joints after the tip keep their lines and rise with it, by the tip's own lift.
+                    Quaternion keep = tip.rotation;
+                    bone.rotation = q * bone.rotation;
+                    // a pose-rest chain takes a local rotation it did not write for the pose: this one is ours
+                    if (st.Spec.RestFromPose && st.WrittenValid) st.Written[i] = bone.localRotation;
+                    Vector3 lift = tip.position - t;
+                    bool carry = !RestCarryOld && i + 1 < st.LinkCount;
+                    if (carry)
+                    {
+                        tip.rotation = keep;
+                        if (st.Spec.RestFromPose && st.WrittenValid) st.Written[i + 1] = tip.localRotation;
+                    }
+                    st.CurTip[i] = o + q * (st.CurTip[i] - o);
+                    st.PrevTip[i] = o + q * (st.PrevTip[i] - o);
+                    for (int k = i + 1; k < st.LinkCount; k++)
+                    {
+                        if (carry) { st.CurTip[k] += lift; st.PrevTip[k] += lift; }
+                        else
+                        {
+                            st.CurTip[k] = o + q * (st.CurTip[k] - o);
+                            st.PrevTip[k] = o + q * (st.PrevTip[k] - o);
+                        }
+                    }
+                    LastFloorLifts++;
+                }
+            }
         }
 
         private bool TryStepGameCloth(ChainState st, Actor? actor, ushort slot, float alpha,
@@ -1282,7 +1511,13 @@ namespace FFXU.Runtime.Animation
                     if (pd.sqrMagnitude > 1e-10f) bendParent = pd.normalized;
                 }
                 Vector3 restTip = origin + restDir * len;
-                if (collides) CollideBody(st, i + 1, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
+                if (collides)
+                {
+                    Vector3 freeRest = restTip;
+                    CollideBody(st, i + 1, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
+                    if (spec.HairSpring) SmoothRestPush(st, i, rootParent, origin, freeRest, ref restDir, ref restTip, len,
+                        worldScale, dt, cut);
+                }
 
                 if (cut || !st.Initialized || (st.CurTip[i] - origin).sqrMagnitude > len * len * 100f
                     || (spec.HairSpring && st.RestPrimed[i] && (restTip - st.PrevRest[i]).sqrMagnitude > len * len * 100f))
@@ -1329,6 +1564,8 @@ namespace FFXU.Runtime.Animation
                         dir = ClampCone(targetDir, dir, spec.MaxAngleDeg);
                         resolvedTip = origin + dir * len;
                         if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, authoredTip, targetDir, len, worldScale);
+                        if (st.JumpTipCol != null)
+                            st.JumpTipCol[i] = Mathf.Max(st.JumpTipCol[i], (resolvedTip - nextTip).magnitude / worldScale);
                     }
                     else
                     {
@@ -1529,6 +1766,66 @@ namespace FFXU.Runtime.Animation
             return restTip + x;
         }
 
+        /// <summary>
+        /// Lane B585 (owner report 0207_hiku19: "the wings on the wedding dress kind of twitch"): the body's push on a
+        /// sprung link's rest tip, let go over <see cref="RestPushSeconds"/> in the chain root's parent frame. The
+        /// capsule rules switch on and off at their edges, so a feather resting against her side had its rest tip jump a
+        /// third of a unit for one tick and back; the spring holds its offset from that rest tip and reads its speed for
+        /// inertia, so the drawn feather jumped with it and was kicked. The stepped tip still meets the body every tick.
+        /// </summary>
+        private static void SmoothRestPush(ChainState st, int i, Transform? frame, Vector3 origin, Vector3 freeRest,
+            ref Vector3 restDir, ref Vector3 restTip, float len, float worldScale, float dt, bool cut)
+        {
+            Vector3 pushW = restTip - freeRest;
+            Vector3 push = frame != null ? frame.InverseTransformVector(pushW) : pushW;
+            Vector3 prev = st.PrevRestPush[i];
+            if (st.JumpRestPush != null)
+            {
+                Vector3 prevW = frame != null ? frame.TransformVector(prev) : prev;
+                st.JumpRestPush[i] = Mathf.Max(st.JumpRestPush[i], (pushW - prevW).magnitude / worldScale);
+            }
+            // A cut, the first tick, or a spring restarted (a pause, a reset): the push is taken whole, as before.
+            if (SprayPushOld || cut || !st.Initialized || !st.RestPrimed[i])
+            {
+                st.PrevRestPush[i] = push;
+                return;
+            }
+            Vector3 eased = EaseRestPush(prev, push, dt, RestPushSeconds);
+            st.PrevRestPush[i] = eased;
+            if (eased == push || !IsFinite(eased)) return;
+            Vector3 tip = freeRest + (frame != null ? frame.TransformVector(eased) : eased) - origin;
+            if (tip.sqrMagnitude <= 1e-10f) return;
+            restDir = tip.normalized;
+            restTip = origin + restDir * len;
+        }
+
+        /// <summary>
+        /// Lane B585: the rest push kept after this tick. A push that grows is taken whole (a rest tip left inside her
+        /// would have the spring fight the body every tick and pump the feather up to its cone); only a push that lets go
+        /// is eased out over <paramref name="tau"/> seconds, so one tick off and back on no longer moves the rest tip. The
+        /// ease is 1 - exp(-dt / tau): the same at any update rate or game speed; no time (dt 0) keeps the old push.
+        /// A push that is not finite is never kept (review fix): it would stay NaN every tick until the next cut.
+        /// </summary>
+        internal static Vector3 EaseRestPush(Vector3 prev, Vector3 push, float dt, float tau)
+        {
+            if (!IsFinite(push)) return IsFinite(prev) ? prev : Vector3.zero;
+            if (!IsFinite(prev) || push.sqrMagnitude >= prev.sqrMagnitude || tau <= 1e-6f) return push;
+            if (!(dt > 1e-6f)) return prev;
+            return prev + (push - prev) * (1f - Mathf.Exp(-dt / tau));
+        }
+
+        /// <summary>Lane B585: how long (seconds) the body's push on a sprung link's rest tip takes to let go (a time
+        /// constant).</summary>
+        internal static float RestPushSeconds = ParseSeconds(GameSettings.Arg("cloth-spray-push-tau"), 0.06f);
+
+        private static float ParseSeconds(string? text, float fallback) =>
+            float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                out float v) && float.IsFinite(v) && v >= 0f ? v : fallback;
+
+        /// <summary>Lane B585, for the tests and the before clip (<c>--cloth-spray-push-old</c>): the body's push on a
+        /// sprung link's rest tip is taken whole every tick, as before.</summary>
+        internal static bool SprayPushOld = GameSettings.Flag("cloth-spray-push-old");
+
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
         /// <summary>Lane B438: cloth substep rate (Hz). A 60 fps frame is 2 substeps, 144 fps is 1.</summary>
@@ -1619,40 +1916,196 @@ namespace FFXU.Runtime.Animation
         /// keeping its length from <paramref name="o"/>: the hem lies on the floor and trails, as on a real floor. The
         /// floor in a painted 2D room is the walk mesh (no other collider). True when the tip was moved.
         /// </summary>
-        private bool OnFloor(ChainState st, int link, ref Vector3 x, Vector3 o, float len, float worldScale)
+        private bool OnFloor(ChainState st, int link, ref Vector3 x, Vector3 o, float len, float worldScale, bool count = true)
         {
-            float clear = FloorClearance * worldScale;
+            // Lane B585: the last link's capsule reaches as far as its cloth goes past the joint (the hem's edge); its far
+            // end is what rests on the floor, and the joint follows at its own length.
+            float reach = FloorEveryPath && link == st.LinkCount - 1 ? Mathf.Min(st.SkinReach * worldScale, len) : 0f;
+            if (reach > 1e-5f && len > 1e-6f)
+            {
+                float full = len + reach;
+                Vector3 xe = o + (x - o) * (full / len);
+                if (!OnFloorCapsule(st, link, ref xe, o, full, worldScale, count)) return false;
+                x = o + (xe - o) * (len / full);
+                return true;
+            }
+            return OnFloorCapsule(st, link, ref x, o, len, worldScale, count);
+        }
+
+        private bool OnFloorCapsule(ChainState st, int link, ref Vector3 x, Vector3 o, float len, float worldScale, bool count)
+        {
+            // Lane B585: the link is a capsule of its joints' skin radius; its line rests that much higher, so the cloth's
+            // underside (a thick train lying flat) is on the floor and the joints and the skin want one height.
+            float r = FloorEveryPath ? LinkSkinR(st, link) * worldScale : 0f;
+            float clear = FloorClearance * worldScale + r;
             // Lane B577: a tip further above the root's floor than the highest near floor (and the clearance) meets none.
             float dRoot = _floor.GetDistanceToPoint(x);
             if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return false;
-            // The floor under this tip: its last triangle if still under it, else the highest gathered one under it and
-            // below the joint it hangs from. None (an edge, a gap in the walk mesh): the root's plane, as before.
-            Plane floor = _floor;
-            if (_nearCount > 0)
-            {
-                if (st.FloorGather != _nearGather)
-                {
-                    System.Array.Fill(st.FloorTri, -1);
-                    st.FloorGather = _nearGather;
-                }
-                if (Rooms3D.WalkFloor.TryPlaneUnderIn(_nearTris, _nearCount, x, o.y, st.FloorTri[link], out var under, out int tri))
-                    floor = under;
-                st.FloorTri[link] = tri;
-            }
+            Plane floor = FloorUnder(st, link, x, o.y);
             float d = floor.GetDistanceToPoint(x);
-            if (d >= clear) return false;
             float od = floor.GetDistanceToPoint(o);
-            // the joint it hangs from is on or under the floor (a step down, a kneel): nothing to rest on
-            if (od <= clear) return false;
+            // the joint it hangs from is under the floor (a step down, a kneel): nothing to rest on. Lane B585: a joint
+            // resting on the floor (at the clearance, where the link above put it) is on it, and its link lies along it;
+            // the old `od <= clear` stopped a one-pass rest one link down the hem.
+            // Lane B585 (skin radius): the joint's own floor test is against the floor at the plain clearance, not the
+            // capsule's: a joint sunk into its capsule's radius is still above the floor and its link must climb.
+            // Lane B585 (hiku19 jump trace, u70-u80): the floor under the tip is never above the joint it hangs from (the
+            // ceiling is that joint), so a joint a little over it is resting at or above it: its link climbs onto it.
+            // The old `od < jointClear * 0.5` refused a link whose tip went over a deck plate 0.19 above the joint's own
+            // floor (od 0.018): the tip sank through the plate to the floor 52 units under it, the joints after it
+            // followed (their ceiling is that joint), and the end-of-tick pass lifted them 4-12 units the next update and
+            // physics dropped them again (the owner's flicker). Only a joint genuinely under the tip's floor (a slope's
+            // plane carried under it) has nothing to rest on.
+            float jointClear = FloorClearance * worldScale;
+            if (od < (ParentGuardOld ? jointClear * 0.5f : -jointClear)) return false;
+            // Lane B585: the highest floor under the link's footprint (its tip's disc of radius r and its middle), not
+            // the point under the tip: a joint sliding across a plating rib then sees the rib before it is over it, and
+            // the floor does not jump from one frame to the next.
+            _lastRise = 0f;
+            // Lane B585 (round 3 cost): the footprint is searched once a link a tick, at the link's first floor test;
+            // its later substeps and the rest pass take that height where it is still above the floor under the tip
+            if (FootprintFloor && FootprintOnce)
+            {
+                if (st.FootTick[link] != _floorTick)
+                {
+                    st.FootTick[link] = _floorTick;
+                    st.FootY[link] = float.NegativeInfinity;
+                    if (FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale))
+                    {
+                        st.FootY[link] = HeightAt(floor, x);
+                        st.FootN[link] = floor.normal;
+                        st.FootRise[link] = _lastRise;
+                        d = floor.GetDistanceToPoint(x);
+                        od = floor.GetDistanceToPoint(o);
+                    }
+                }
+                else
+                {
+                    float fy = st.FootY[link];
+                    if (fy <= o.y && fy > HeightAt(floor, x) + Rooms3D.WalkFloor.TieHeight)
+                    {
+                        floor = new Plane(st.FootN[link], new Vector3(x.x, fy, x.z));
+                        _lastRise = st.FootRise[link];
+                        d = floor.GetDistanceToPoint(x);
+                        od = floor.GetDistanceToPoint(o);
+                    }
+                }
+            }
+            else if (FootprintFloor && FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale)) { d = floor.GetDistanceToPoint(x); od = floor.GetDistanceToPoint(o); }
+            if (st.JumpRise != null && _lastRise / Mathf.Max(worldScale, 1e-5f) > st.JumpRise[link])
+                st.JumpRise[link] = _lastRise / Mathf.Max(worldScale, 1e-5f);
+            if (d >= clear) return false;
             Vector3 n = floor.normal;
             // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
-            float h = od - clear;
+            // (o under a raised footprint: the link climbs onto it)
+            float h = Mathf.Clamp(od - clear, -len, len);
             Vector3 along = (x - o) - n * Vector3.Dot(x - o, n);
             float r2 = len * len - h * h;
-            if (r2 <= 0f || along.sqrMagnitude < 1e-12f) x = o - n * Mathf.Min(h, len);
+            if (r2 <= 0f || along.sqrMagnitude < 1e-12f) x = o - n * h;
             else x = o - n * h + along.normalized * Mathf.Sqrt(r2);
-            LastFloorContacts++;
+            if (count) LastFloorContacts++;
             return true;
+        }
+
+        /// <summary>Lane B585: the skin radius of <paramref name="link"/>: the larger of its two joints'.</summary>
+        private static float LinkSkinR(ChainState st, int link)
+        {
+            var sr = st.SkinR;
+            float a = link < sr.Length ? sr[link] : 0f, b = link + 1 < sr.Length ? sr[link + 1] : 0f;
+            return a > b ? a : b;
+        }
+
+        /// <summary>Lane B585: the joint floor is the highest under the link's footprint (off only in the test that shows
+        /// the fault without it).</summary>
+        internal static bool FootprintFloor = true;
+        /// <summary>Lane B585: the narrowest footprint (units at scale 1, twice the clearance): a thin cloth (no skin
+        /// radius) still sees a rib edge a little before its joint is over it, so it does not step on and off it.</summary>
+        internal const float FootprintMin = 0.2f;
+        /// <summary>Lane B585 (round 3 cost): the footprint is searched once a link a tick (off: every floor test, as
+        /// before, for the tests that compare the two).</summary>
+        internal static bool FootprintOnce = true;
+        /// <summary>Lane B585 jump trace: how far the last footprint test's floor rose over the point under the tip.</summary>
+        private float _lastRise;
+        /// <summary>Lane B585, for the tests that show the fault (and <c>--cloth-parent-guard-old</c> for the before
+        /// clip): a link whose joint is less than half a clearance over the tip's floor is refused, as before.</summary>
+        internal static bool ParentGuardOld = GameSettings.Flag("cloth-parent-guard-old");
+        /// <summary>Lane B585 round 3, for the deck test and the before clip (<c>--cloth-rest-carry-old</c>): the end-of-tick
+        /// floor pass turns the joints after a lifted tip with its link (a lever), as before.</summary>
+        internal static bool RestCarryOld = GameSettings.Flag("cloth-rest-carry-old");
+
+        /// <summary>
+        /// Lane B585: replaces <paramref name="floor"/> by a higher floor under the link's footprint, if there is one: the
+        /// link's middle, and points <paramref name="r"/> either side of the tip along the link and across it (the capsule's
+        /// end). The plane keeps the found triangle's slope and passes through the highest height at the tip. The plane
+        /// keeps the found triangle's slope and passes through the highest height at the tip. No allocation.
+        /// </summary>
+        private bool FootprintAbove(ref Plane floor, Vector3 x, Vector3 o, float r, float worldScale)
+        {
+            float best = HeightAt(floor, x), under = best;
+            Plane top = floor;
+            bool any = false;
+            float ceiling = o.y;
+            Sample(o + (x - o) * 0.5f);
+            if (r > 1e-5f)
+            {
+                Vector3 f = new Vector3(x.x - o.x, 0f, x.z - o.z);
+                f = f.sqrMagnitude > 1e-10f ? f.normalized : Vector3.forward;
+                Vector3 s = new Vector3(f.z, 0f, -f.x);
+                Sample(x + f * r); Sample(x - f * r); Sample(x + s * r); Sample(x - s * r);
+            }
+            // census (--cloth-floor-trace): how far the footprint's floor rises over the point under the tip
+            if (FloorTrace && float.IsFinite(under)) TraceRise((any ? best - under : 0f) / Mathf.Max(worldScale, 1e-5f));
+            _lastRise = any && float.IsFinite(under) ? best - under : 0f;
+            if (!any) return false;
+            Vector3 nn = top.normal;
+            floor = new Plane(nn, new Vector3(x.x, best, x.z));
+            return true;
+
+            void Sample(Vector3 p)
+            {
+                Plane q = FloorUnder(null, 0, p, ceiling);
+                float y = HeightAt(q, p);
+                if (y > best + Rooms3D.WalkFloor.TieHeight) { best = y; top = q; any = true; }
+            }
+        }
+
+        private static float HeightAt(Plane plane, Vector3 at)
+        {
+            Vector3 n = plane.normal;
+            return n.y > 1e-4f ? -(plane.distance + n.x * at.x + n.z * at.z) / n.y : float.NegativeInfinity;
+        }
+
+        /// <summary>
+        /// The floor under <paramref name="x"/> no higher than <paramref name="ceiling"/>: the highest of the gathered walk
+        /// triangles (a link's last one breaks a tie, <paramref name="st"/> null for none) and, lane B585, the drawn floor's.
+        /// None (an edge, a gap in the walk mesh): the root's plane, as before.
+        /// </summary>
+        private Plane FloorUnder(ChainState? st, int link, Vector3 x, float ceiling)
+        {
+            Plane floor = _floor;
+            float best = float.NegativeInfinity;
+            if (_nearCount > 0)
+            {
+                int hint = -1;
+                if (st != null)
+                {
+                    if (st.FloorGather != _nearGather)
+                    {
+                        System.Array.Fill(st.FloorTri, -1);
+                        st.FloorGather = _nearGather;
+                    }
+                    hint = st.FloorTri[link];
+                }
+                if (_nearGrid.TryPlaneUnder(x, ceiling, hint, out var under, out int tri))
+                {
+                    floor = under;
+                    Vector3 n = under.normal;
+                    best = n.y > 1e-6f ? -(under.distance + n.x * x.x + n.z * x.z) / n.y : float.NegativeInfinity;
+                }
+                if (st != null) st.FloorTri[link] = tri;
+            }
+            if (_drawnNear) Rooms3D.WalkFloor.TryDrawnAbove(x, ceiling, ref best, ref floor);
+            return floor;
         }
 
         private static Vector3 ClampCone(Vector3 axis, Vector3 dir, float maxDeg)
