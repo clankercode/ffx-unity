@@ -793,6 +793,53 @@ public sealed class FieldPyrefliesTests
         finally { Object.DestroyImmediate(go); }
     }
 
+    // review of B584: a room's ambient flies spread over the whole room (Macalania, the Farplane, Guadosalam) are no one's
+    // swarm: a cutscene close-up of anyone there adds no keepers. The lane's gate took any swarm whose middle lay within
+    // its own reach of the person, so a wide enough swarm claimed every close-up in the room
+    [Test]
+    public void ARoomWideSwarmIsNoOnesAndKeepsNoFlies()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var go = new GameObject("FieldPyrefliesTests ambient swarm");
+        try
+        {
+            var camera = Sins06Camera(go);
+            var people = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, Sins06AuronBody) };
+            var field = new FieldPyreflies(smoke, () => false, into => { into.AddRange(people); return true; });
+            var ctx = new EffectContext(1f / 60f, 0.0, null, camera, true, null, Matrix4x4.identity);
+            // the sins06 flies and four more spread across the room behind the camera (all off the picture)
+            var frame = new EffectDrawView.Frame();
+            var ids = new List<string>();
+            var spread = new List<Vector3>(Sins06Flies)
+            {
+                Sins06AuronRoot + new Vector3(60f, 14f, 0f), Sins06AuronRoot + new Vector3(42f, 18f, 42f),
+                Sins06AuronRoot + new Vector3(60f, 20f, 30f), Sins06AuronRoot + new Vector3(42f, 12f, -42f),
+            };
+            for (int c = 0; c < spread.Count; c++)
+            {
+                ulong key = ((ulong)(0x700 + c) << 32) | 1u;
+                IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "sins06-fp23", key, SharedCore, spread[c], 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+                for (int q = 0; q < 4; q++)
+                    IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "sins06-fp23", key | 2u, SharedWisp, spread[c] - new Vector3(0f, q * 0.3f, 0f), 0.5f,
+                        new Color(0.2f, 0.8f, 0.6f, 0.4f), appendToLastDraw: q > 0);
+            }
+            field.EnterLevel("/map/sins/sins06/", smoke);
+            field.Step(frame, i => ids[i], 2268u, 1f, false, smoke);
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.ActiveFlyCount, Is.EqualTo(spread.Count), "one tracked fly per card");
+            for (int c = 0; c < spread.Count; c++)
+                Assert.That(FieldPyreflies.OnPicture(camera, spread[c], 0.05f), Is.False, $"fly {c} is off the picture");
+            Assert.That(field.KeeperCount, Is.EqualTo(0), "a swarm spread over the room is no one's: no keepers");
+            // the same gate, directly: the swarm's reach above its person's drawn height refuses the close-up
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, people, new Vector3(3.1f, 16.16f, -132.59f), Sins06AuronBody.size.y * 1.5f,
+                out _, out _, out _), Is.False);
+            field.Kill();
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
     [Test]
     public void CloseUpFrameRefusesFarShotsAndBadInput()
     {
