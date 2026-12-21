@@ -648,6 +648,10 @@ namespace FFXU.Runtime
         /// <summary>Analog left stick (x right, y forward in active view frame, [-1, 1]) driven by click-to-move;
         /// merged into pad 0 before <see cref="Turn"/> is applied. Any real key or pad input wins.</summary>
         internal static Vector2 SyntheticStick;
+        /// <summary>Lane B588 (diagnostics): <see cref="Poll"/> calls so far, and what held the player's input back at the
+        /// last one, as bits: 1 unfocused, 2 a view captures it, 4 the PC menu, 8 <see cref="HoldAll"/>, 16 a real pad 0
+        /// (the synthetic stick rides on it), 32 directions suppressed. 0: the stick reaches the game.</summary>
+        internal static int Polls, LastPollGates;
         /// <summary>Invoked right before polling mouse buttons so click-to-move can claim a field click before the game sees it.
         /// Lane B587: several screens hook it (click-to-move, the airship top menu): add and remove with += and -=.</summary>
         internal static Action? BeforeMousePoll;
@@ -1071,6 +1075,9 @@ namespace FFXU.Runtime
             }
             var (player, taps) = Gates(focused, captured, _pcCaptured, HoldAll, ffxuInput);
             bool canSend = player;
+            Polls++;
+            LastPollGates = (focused ? 0 : 1) | (captured ? 2 : 0) | (_pcCaptured ? 4 : 0) | (HoldAll ? 8 : 0)
+                | (_pads[0] != null ? 16 : 0) | (SuppressDirectionalInput ? 32 : 0);
             double now = Time.realtimeSinceStartupAsDouble;
             _pollUpdate = update;
             _pollNow = now;

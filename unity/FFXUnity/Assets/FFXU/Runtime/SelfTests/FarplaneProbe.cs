@@ -119,6 +119,9 @@ namespace FFXU.Runtime
         /// </summary>
         private IEnumerator Walk(GameHost host, string level)
         {
+            string? capped = null; // lane B588: not while a room hold stops the game; the cap fails the probe
+            yield return WarpWait.UntilGameRunning(host, why => capped = why);
+            if (capped != null) { Log("FAIL: walk: " + capped); SelfTestExit.Quit(1); yield break; }
             double began = Time.realtimeSinceStartupAsDouble;
             string end = "given up";
             // review (B249): Unity space is the field's (x, -y, z) (actors.txt vs the leader's root), not a mirrored x

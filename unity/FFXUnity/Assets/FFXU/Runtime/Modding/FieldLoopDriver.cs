@@ -60,6 +60,7 @@ namespace FFXU.Modding
         private ClickToMoveMath.WalkProgress _progress;
         private int _stuckCount;
         private double _nextTryAt;
+        private bool _steered; // the driver set GameInput.SyntheticStick and has not given it back yet
 
         /// <summary>Diagnostic: ring points planned for the current run (0 while none).</summary>
         internal int PlannedPoints => _planned ? _ring.Count : 0;
@@ -81,7 +82,7 @@ namespace FFXU.Modding
         private void OnDestroy()
         {
             _hold.Release();
-            GameInput.SyntheticStick = Vector2.zero;
+            ReleaseStick();
             if (Instance == this) Instance = null;
         }
 
@@ -184,14 +185,26 @@ namespace FFXU.Modding
             _path.Clear();
             _paused = false;
             _hold.Sync(GameHost.Instance, false);
-            if (GameInput.SyntheticStick.sqrMagnitude > 0f) GameInput.SyntheticStick = Vector2.zero;
+            ReleaseStick();
+        }
+
+        /// <summary>Gives the stick back if this driver set it. Lane B588: an idle driver used to zero any stick every
+        /// frame, so a stick another walker set (a self-test, the showcase walk) after GameHost's poll never reached it.</summary>
+        private void ReleaseStick() => GameInput.SyntheticStick = ReleasedStick(GameInput.SyntheticStick, ref _steered);
+
+        /// <summary>The stick a driver leaves after giving back what it set: zero if it steered, else untouched.</summary>
+        internal static Vector2 ReleasedStick(Vector2 current, ref bool steered)
+        {
+            if (!steered) return current;
+            steered = false;
+            return Vector2.zero;
         }
 
         private void PauseSteering(bool battle)
         {
             _paused = true;
             _hold.Sync(GameHost.Instance, false);
-            if (GameInput.SyntheticStick.sqrMagnitude > 0f) GameInput.SyntheticStick = Vector2.zero;
+            ReleaseStick();
             if (battle)
             {
                 // The ring survives a battle; the walk to its next point is replanned after, from
@@ -326,7 +339,7 @@ namespace FFXU.Modding
                     _path.Clear();
                     _hasProgress = false;
                     _hold.Sync(host, false);
-                    GameInput.SyntheticStick = Vector2.zero;
+                    ReleaseStick();
                     return;
                 }
                 EndRun(mh, "stuck");
@@ -343,7 +356,7 @@ namespace FFXU.Modding
                     _path.Clear();
                     _pathIndex = 0;
                     _hasProgress = false;
-                    GameInput.SyntheticStick = Vector2.zero;
+                    ReleaseStick();
                     _hold.Sync(host, false);
                     return;
                 }
@@ -362,7 +375,7 @@ namespace FFXU.Modding
             {
                 // A click-to-move walk owns the feet; let it finish, then resume the circle.
                 _hold.Sync(host, false);
-                GameInput.SyntheticStick = Vector2.zero;
+                ReleaseStick();
                 _hasProgress = false;
                 _path.Clear();
                 return;
@@ -381,6 +394,7 @@ namespace FFXU.Modding
             }
             Vector2 stick = ClickToMoveMath.StickForDirection(dir, dist, viewFwd, viewRight, isFinal);
             GameInput.SyntheticStick = stick;
+            _steered = true;
             _hold.Sync(host, stick.sqrMagnitude > 0f);
         }
 
@@ -389,7 +403,7 @@ namespace FFXU.Modding
             LastStopReason = why;
             Debug.Log($"ffx auto-run: ending ({why})");
             _hold.Sync(GameHost.Instance, false);
-            GameInput.SyntheticStick = Vector2.zero;
+            ReleaseStick();
             _planned = false;
             _ring.Clear();
             _path.Clear();
