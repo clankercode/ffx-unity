@@ -473,7 +473,7 @@ namespace FFXU.Runtime.AirshipMap
                     SetActive(near);
                     Confirm();
                 }
-                if (mouse.backButton.wasPressedThisFrame) Back();
+                if (UI.PcMenuRouting.MouseBackPressed(mouse)) Back(); // lane B587: right click too, the one rule
                 Vector2 scroll = mouse.scroll.ReadValue();
                 if (Mathf.Abs(scroll.y) > 0.01f) Zoom(scroll.y > 0f ? 0.9f : 1.1f);
             }

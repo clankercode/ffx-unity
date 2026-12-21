@@ -1810,7 +1810,7 @@ namespace FFXU.Runtime.UI
             if (host == null) return;
             if (FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
                 || FfxuKeys.ScreenPad() is { } pad && GameInput.PressedPad(pad) != 0
-                || FfxuKeys.ScreenInputFree() && UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true)
+                || FfxuKeys.ScreenInputFree() && PcMenuRouting.MouseBackPressed(UnityEngine.InputSystem.Mouse.current))
             { _aim.Cancel(); return; }
             var s = _shown;
             var t = s?.Menus.BattleTarget;
@@ -1940,7 +1940,7 @@ namespace FFXU.Runtime.UI
                 var gilPad = FfxuKeys.ScreenPad();
                 bool pressed = FfxuKeys.ScreenKeyboard()?.anyKey.wasPressedThisFrame == true
                     || gilPad != null && (GameInput.PressedPad(gilPad) != 0 || GameInput.FreshPadDirMask(gilPad) != 0)
-                    || FfxuKeys.ScreenInputFree() && UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
+                    || FfxuKeys.ScreenInputFree() && PcMenuRouting.MouseBackPressed(UnityEngine.InputSystem.Mouse.current);
                 _gil.Walk(gilHost, gilState.Update, pressed);
             }
             if (ReserveOpen)
