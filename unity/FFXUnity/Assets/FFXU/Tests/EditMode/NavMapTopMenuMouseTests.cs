@@ -154,6 +154,26 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APointerRestingOnARowWhenTheMenuOpensLeavesTheCursorAlone()
+        {
+            // Review B587: the menu opens (the room loads, or the player backs out of Input/Search with the keys)
+            // under a pointer that has not moved: the game's cursor stays where the game put it.
+            var m = new NavMapTopMenuMouse();
+            var p = new Vector2(120f, 300f);
+            m.Pointer(p, 2);
+            Assert.That(m.Tick(0, true, false, 0).TapScan, Is.EqualTo(0), "opened under a resting pointer: no walk");
+            m.Pointer(p, 2);
+            Assert.That(m.Tick(0, true, false, 0.1).TapScan, Is.EqualTo(0), "still resting");
+            m.Pointer(p + new Vector2(0f, 2f), 2);
+            Assert.That(m.Tick(0, true, false, 0.2).TapScan, Is.EqualTo(NavMapLockStep.UpScan),
+                "a move, even inside the row, is a hover");
+
+            m.Reset(); // off the menu and back, the pointer still there
+            m.Pointer(p, 1);
+            Assert.That(m.Tick(2, true, false, 0.3).TapScan, Is.EqualTo(0), "back on the menu: no walk either");
+        }
+
+        [Test]
         public void NoTapWhileTheKeysAreBusy()
         {
             var m = new NavMapTopMenuMouse();
@@ -273,5 +293,6 @@ namespace FFXU.Tests
             }
             finally { FFXU.Runtime.AirshipMapLooks.AirshipUiScreen.HigherPanelHitOverrideForTest = was; }
         }
+
     }
 }

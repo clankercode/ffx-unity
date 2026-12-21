@@ -33,7 +33,6 @@ namespace FFXU.Runtime.AirshipMap
         }
 
         private readonly NavMapTopMenuMouse _menu = new NavMapTopMenuMouse();
-        private Vector2 _lastPointer = new Vector2(float.NaN, float.NaN);
         private int _lastRowLogged = -2;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -98,9 +97,7 @@ namespace FFXU.Runtime.AirshipMap
                     MapLayers.UiOverlayScaleX, MapLayers.UiOverlayLeftDocked);
                 (row, back) = NavMapTopMenuMouse.PointerUnlessCovered(row, PcMenuRouting.MouseBackPressed(mouse),
                     CoveredAt(sp));
-                bool moved = p != _lastPointer;
-                _lastPointer = p;
-                if (moved) _menu.Hover(row);
+                _menu.Pointer(p, row);
                 if (mouse.leftButton.wasPressedThisFrame && row >= 0) _menu.Click(row, now);
             }
             bool keysFree = AirshipMapBoardHost.KeysFree(host.Input, now)
@@ -141,7 +138,6 @@ namespace FFXU.Runtime.AirshipMap
             if (!OnTopMenu) return;
             OnTopMenu = false;
             _menu.Reset();
-            _lastPointer = new Vector2(float.NaN, float.NaN);
         }
     }
 }
