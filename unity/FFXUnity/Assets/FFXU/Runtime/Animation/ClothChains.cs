@@ -1065,6 +1065,8 @@ namespace FFXU.Runtime.Animation
         /// <summary>Resets spring history so the next tick snaps cleanly to rest without velocity spikes.</summary>
         public void Reset()
         {
+            // Lane B585: a drawing lift still on comes off first (a pooled actor is not ticked again until it is reused)
+            UnliftForDraw();
             for (int c = 0; c < _chains.Length; c++) _chains[c].Initialized = false;
             LastMaxAngleDeg = 0f;
         }

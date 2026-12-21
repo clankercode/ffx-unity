@@ -707,7 +707,32 @@ namespace FFXU.Runtime.Animation
                 }
             }
             LastDrawLift = most;
+            if (most > 0f && !_inLiftedList) { _inLiftedList = true; LiftedDrivers.Add(this); }
         }
+
+        /// <summary>Lane B585 (lead: frames with no tick, readers between lift and restore, a driver dropped mid-run):
+        /// every driver whose joints are lifted for drawing. <see cref="UnliftAll"/> takes them all off at the start of
+        /// the next world frame, before the game's pose, the ragdolls or the cloth read or write a joint, whether or not
+        /// the driver is ticked again (Classic look, a pooled or culled actor, a driver replaced or dropped).</summary>
+        private static readonly System.Collections.Generic.List<ClothChainDriver> LiftedDrivers = new(8);
+        private bool _inLiftedList;
+
+        /// <summary>Lane B585: puts back every drawing lift still on (<see cref="LiftForDraw"/>). Called first in each world
+        /// frame (StateView3D.LateUpdateCore), so the lift lasts from the cloth tick to the end of that frame's drawing and
+        /// nothing in the next frame sees it. No allocation.</summary>
+        internal static void UnliftAll()
+        {
+            for (int i = 0; i < LiftedDrivers.Count; i++)
+            {
+                var d = LiftedDrivers[i];
+                d._inLiftedList = false;
+                d.UnliftForDraw();
+            }
+            LiftedDrivers.Clear();
+        }
+
+        /// <summary>Lane B585 (for tests): how many drivers have a drawing lift on.</summary>
+        internal static int LiftedDriverCount => LiftedDrivers.Count;
 
         private static float JointWeight(SkinBone[] bones, int b, float w) =>
             b >= 0 && w > 0f && bones[b].Joint >= 0 ? w : 0f;
@@ -720,8 +745,8 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>Lane B585: takes last frame's drawing lift off (<see cref="LiftForDraw"/>): each lifted joint goes back
-        /// to where the tick left it, unless something has posed it since. Called first in every tick, and by the owner when
-        /// it drops the driver.</summary>
+        /// to where the tick left it, unless something has posed it since. Called first in every tick, by <see cref="UnliftAll"/>
+        /// at the start of each world frame, by <see cref="Reset"/>, and by the owner before it replaces the driver.</summary>
         internal void UnliftForDraw()
         {
             for (int c = 0; c < _chains.Length; c++)
