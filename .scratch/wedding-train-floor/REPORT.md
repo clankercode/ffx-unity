@@ -1,4 +1,85 @@
-partial e14e7889d
+ready a4661bbba
+
+# B585 wedding-train-floor: round 3 (cost)
+
+The cost against ffxu-dev is now within the round-3 targets. Bench: hiku19, wedding Yuna, x-left `--exclusive`, ABAB.
+
+| build | cloth `probe/pose/cloth` | main thread | vs ffxu-dev |
+|---|---|---|---|
+| ffxu-dev (build 281) | 2.65 | 9.36 | |
+| review head, before round 3 (REVIEW 837fa0b27 + fix 330838949) | 11.1 | about 17.0 | cloth +8.4, main about +7 |
+| a8c790378 walk-triangle grid | 4.82 | 10.70 | +2.2 / +1.4 |
+| c1b7c7897 footprint once a link a tick, lift skip | 3.93 | 10.20 | +1.3 / +0.9 |
+| **a4661bbba final (merged head, clean build)** | **3.43** | **9.97** | **+0.78 / +0.61** |
+
+- Target was cloth within about 1 ms of ffxu-dev and main within about 1 ms. Both are met.
+- The final row is the mean of the clean runs: base runs 1 and 3, lane runs 2 and 3, with 1187-1193 frames each.
+  - Base run 2 was disturbed: main 12.5 ms, 1117 frames, cloth 3.08.
+  - Lane run 1 is the usual hot first run: main 11.6, cloth 3.39.
+- Each lane run shows "wedding cloth seen".
+- Other columns, lane vs base:
+  - GPU is flat (4.46-4.51 vs 4.46-4.64).
+  - GC is 4.1-4.6 KB/frame on the lane and 4.2-4.8 on base.
+  - `pose/actors_total` is 0.99-1.01 vs 1.02-1.05.
+- Raw data: `r3/bench/final-{base,lane}-{1,2,3}.json`; logs `r3/bb-final.log` and `r3/bb-final3.log`.
+  Earlier rows: `r3/bench/{grid,foot,probe}-*.json`.
+
+## Round 3 commits
+
+1. **a8c790378 (NearTris).** The cloth driver's gathered walk triangles now sit in an XZ grid.
+   A floor look-up costs one cell, about 11 triangles, not the whole gather. The rule is the one
+   `WalkFloor.TryPlaneUnderIn` uses: each cell keeps gather order, so the same first-highest triangle wins.
+2. **c1b7c7897.** Three changes:
+   - The footprint floor is worked out once per link per tick (`FootTick`, keyed to `_floorTick`, so nothing
+     carries over between ticks).
+   - `LiftForDraw` skips a sample that is already a clearance over both this tick's ceiling and the root plane. A
+     floor found is never above the ceiling, so the skip cannot hide anything.
+   - `ParentGuardOld` test is active again. The bench recipe is in docs/dev-tools.md.
+3. **6c2491c0d.** The drawn floor keeps a list of its moving pieces. A query walks that list, not every piece in
+   the room. hiku19 has none.
+4. **b93290221.** Merge of ffxu-dev (B588 stick fix). It brought no cloth files.
+5. **a4661bbba.** Two changes:
+   - `LiftForDraw` no longer looks up a tip floor for every skin-bone entry up front. A link's floor is looked up
+     when a sample first asks for it, once for all the entries that share that link (`Key`). It uses this tick's
+     transforms, which do not move while the samples are read.
+   - Both floor grids keep each triangle's footprint box, so a point outside the box is passed without reading
+     the triangle's corners. It is the same comparison on the same floats as the height test makes first, so
+     search results are unchanged.
+   - In the probe builds, lift went 0.98 → 0.82 ms and its searches 0.58 → 0.39 ms.
+
+## Where the remaining 0.78 ms of cloth goes
+
+From the TEMP-probe build of the lazy-floor code. The probes are now removed (`git diff` was clean before each commit).
+Their timers add a little, so the stages sum to 4.31, not the 3.43 above:
+
+| stage | ms/frame |
+|---|---|
+| step | 2.59 |
+| skin | 0.57 |
+| rest | 0.11 |
+| lift | 0.82 (search 0.39, ceiling 0.12) |
+
+The base has no lift. Per frame, the lift skins 566 samples. 275 of them reach past the root-plane test and 137
+need a floor search, which finds about 29 link floors.
+
+## Clipping checks after the caches
+
+- `NoDrawnTrainVertexIsUnderTheDeckPlating`: still 0.0000 and dragged 0.0000 at 0.04, 0.07 and 0.09.
+  - Without the lift it reads 0.1116 still and 0.156-0.206 dragged, so the test still catches the fault.
+- `ClothChainRulesTests|ClothSideTests|Rooms3DTests` on a4661bbba (x-left): 90 passed, 0 failed, 3 skipped. The 3
+  skipped are `ATrainOnDeckPlatingOverADropDoesNotJump`, already marked `[Ignore]` with its measured values.
+- **5-shot pairs not re-taken.** Walk clips are on hold until the lead says go. The merge for the B588 stick fix is
+  in (b93290221), so the round-2 pair recipe (`runs/pair.sh`) can run as soon as it is allowed.
+
+## Still open (unchanged from round 2)
+
+1. Deck bounce: `LastBack` 0.071 / 0.125 / 0.160 > 0.05. The test is still `[Ignore]`.
+2. The u502 wedge.
+3. Each could be its own small lane, or a round 4 here.
+
+---
+
+# Round 2 (kept)
 
 # B585 wedding-train-floor: report (round 2, final)
 
