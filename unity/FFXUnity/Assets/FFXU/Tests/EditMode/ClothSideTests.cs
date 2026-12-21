@@ -506,6 +506,59 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [TestCase(1f)]
+        [TestCase(2f)]
+        public void WeddingSpraysDoNotTwitchStandingStill(float speed)
+        {
+            // Owner report 0207_hiku19 (x2, standing): "the wings on the wedding dress kind of twitch". The live trace has
+            // a spray creep a little each tick, then jump a third of a unit in one tick and back the next, with no floor,
+            // skin or rest pass in it. Rule: standing (an idle's slow breath in the chest and arms) a spray moves smoothly:
+            // no frame steps far more than the breath moves it.
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                Transform[] sprays = { b.ByName["sprayL"], b.ByName["sprayR"] };
+                Transform[] tips = { b.ByName["sprayL1"], b.ByName["sprayR1"] };
+                Transform spine = b.ByName[CanonicalRig.Spine];
+                Transform lua = b.ByName[CanonicalRig.LeftUpperArm], rua = b.ByName[CanonicalRig.RightUpperArm];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                var prev = new Vector3[2];
+                float worst = 0f, sum = 0f;
+                int steps = 0, big = 0;
+                var where = new System.Text.StringBuilder();
+                for (int f = 1; f <= 360; f++)
+                {
+                    // The idle: a breath every 3.2 s lifts the chest a degree and the arms a little out and forward.
+                    float t = f * dt, s = Mathf.Sin(2f * Mathf.PI * t / 3.2f);
+                    spine.localRotation = Quaternion.Euler(1f * s, 0f, 0f);
+                    lua.localRotation = Quaternion.Euler(2f * s, 0f, -1.5f * s);
+                    rua.localRotation = Quaternion.Euler(2f * s, 0f, 1.5f * s);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    for (int k = 0; k < 2; k++)
+                    {
+                        Vector3 d = (tips[k].position - sprays[k].position).normalized;
+                        if (f > 60)
+                        {
+                            float step = Vector3.Angle(prev[k], d);
+                            sum += step;
+                            steps++;
+                            if (step > 1f * speed) big++;
+                            if (step > worst && where.Length < 300) where.Append($" s{k}f{f}:{step:F2}");
+                            worst = Mathf.Max(worst, step);
+                        }
+                        prev[k] = d;
+                    }
+                }
+                TestContext.WriteLine($"x{speed}: spray step per frame mean {sum / steps:F3} deg, worst {worst:F2} deg, " +
+                    $"{big} frames over {speed:F0} deg ({where})");
+                Assert.LessOrEqual(worst, 1f * speed, $"x{speed}: a spray jumped standing still:{where}");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         [Test]
         public void AnArmPressedIntoASprayNeverPushesItPastItsCone()
         {

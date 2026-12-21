@@ -789,10 +789,13 @@ namespace FFXU.Tests.EditMode
             Assert.LessOrEqual(joint, 0.1f, "a joint of the dragged train jumps beside the step");
         }
 
-        // Lane B585 round 2: still red at the unchanged 0.05 limit. A per-joint trace (REPORT) shows a joint 0.34 over one
-        // plate top going up and back by ~1.8 x the plate height (0.04: +0.071/-0.080, 0.07: +0.123/-0.139,
-        // 0.09: +0.159/-0.179), not a plate-edge crossing. Round 3 traces the stage that drives it; do not loosen the limit.
-        [Ignore("B585 round 3: joint bounce on a plate top, LastBack 0.0713 / 0.1247 / 0.1604 > 0.05 (plates 0.04 / 0.07 / 0.09); see REPORT")]
+        // Lane B585 round 3: the per-stage jump trace showed the bounce (0.071 / 0.125 / 0.160) was the end-of-tick floor
+        // pass: lifting a tip onto a plate turned its link, and the joints after it swung with the link as a lever (the
+        // next joint rose twice the lift into the air) and physics dropped them again the next update. The joints after a
+        // lifted tip now rise with it; the old lever (--cloth-rest-carry-old) is run too and must still bounce.
+        // Still red at the unchanged 0.05 limit after the carry (0.04: 0.072 -> 0.066, 0.07: 0.125 -> 0.055, 0.09: 0.161 ->
+        // 0.090): named follow-up "deck bounce" in the lane REPORT; do not loosen the limit.
+        [Ignore("B585 follow-up deck bounce: LastBack 0.066 / 0.055 / 0.090 > 0.05 after the rest carry (was 0.071 / 0.125 / 0.160); see REPORT")]
         [TestCase(0.04f)]
         [TestCase(0.07f)]
         [TestCase(0.09f)]
@@ -821,12 +824,25 @@ namespace FFXU.Tests.EditMode
             {
                 ClothChainDriver.ParentGuardOld = false;
             }
+            float leverBack;
+            try
+            {
+                ClothChainDriver.RestCarryOld = true;
+                StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                leverBack = LastBack;
+            }
+            finally
+            {
+                ClothChainDriver.RestCarryOld = false;
+            }
             var (still, _, deepStill, _) = StillTrain(true, true, 0f, 0f, deck: deck);
             string stillAt = LastWorst;
             var (walk, skin, deep, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
             TestContext.WriteLine($"deck plates {deck}: old parent guard: still {oldStill:F4}, dragged {oldWalk:F4} ({oldAt}), " +
-                $"there-and-back {oldBack:F4} -> still {still:F4} ({stillAt}), dragged {walk:F4} ({LastWorst}), there-and-back {LastBack:F4}, " +
+                $"there-and-back {oldBack:F4}; old rest lever there-and-back {leverBack:F4} -> still {still:F4} ({stillAt}), " +
+                $"dragged {walk:F4} ({LastWorst}), there-and-back {LastBack:F4}, " +
                 $"skin step {skin:F4}, deepest skin {deepStill:F3}/{deep:F3}");
+            Assert.Greater(leverBack, 0.05f, "the old rest lever no longer bounces (the case lost its fault)");
             // The flicker is a joint that goes and comes back; a joint climbing onto the next plate as the train is dragged
             // over its edge moves once (up to the plate's height in one update) and stays.
             Assert.LessOrEqual(still, 0.02f, "a train lying on the deck plating moves");
