@@ -127,6 +127,10 @@ namespace FFXU.Runtime.AirshipMap
                 && !AirshipMapBoardHost.LayerShown(s, InputLayer) && !AirshipMapBoardHost.LayerShown(s, SearchLayer);
         }
 
+        /// <summary>One of the game's own screens under the top menu is up on map 382 (its list, Input, Search or its
+        /// yes/no ask): the mouse's Back there is the game's Cancel too (live run 2026-12-21, "Airship map: game").</summary>
+        internal static bool SubScreenShown(Snapshot s) => false;
+
         /// <summary>The tap that moves the cursor from <paramref name="row"/> one step towards <paramref name="target"/>
         /// the short way round the wrapping list (Down on a tie); 0 when it is there.</summary>
         internal static int StepScan(int row, int target, int rows = Rows)
