@@ -110,6 +110,7 @@ namespace FFXU.Runtime.SelfTests
             var s = host.View.Current;
             if (s == null) return;
             double now = Time.realtimeSinceStartupAsDouble;
+            if (_shotMainDone && NavMapTopMenuMouseSelfTest.Active) return; // lane B587: the mouse check's own limits
             if (now - _started > 150.0) { Finish(false, $"timed out on map {s.World.Map} ({s.World.Level})"); return; }
 
             if (_titleMode) { DriveTitle(s, now); return; }
@@ -145,6 +146,8 @@ namespace FFXU.Runtime.SelfTests
         private void DriveAirship(GameHost host, Interop.FfxGame game, Snapshot s, double now)
         {
             if (_walking) return;
+            // lane B587: past the top menu's first picture, the mouse check owns the NavMap
+            if (_shotMainDone && NavMapTopMenuMouseSelfTest.Active) return;
 
             if (s.World.Map != _lastLoggedMap)
             {

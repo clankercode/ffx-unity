@@ -18,7 +18,11 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_completion_navmap_list(IntPtr g, [Out] byte[] out_, int cap);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_completion_navmap_cursor(IntPtr g, [Out] int[] out_);
+
         private bool _noCompletionRead;
+        private bool _noCompletionNavMapCursor;
         private bool _noCompletionNavMap;
         private bool _noCompletionNavMapList;
 
@@ -64,6 +68,26 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noCompletionNavMap = true;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Lane B587 (airship-game-menu-mouse): reads the NavMap event's cursor alone into <paramref name="buffer"/>
+        /// (3 ints: active, row = v7, last row = v16) whatever its list holds, so the game's own top menu
+        /// (List / Input / Search: v16 = 2, no list yet) reads too. True while active; false without a game, while
+        /// shut, with a short buffer, or on a native library without <c>ffxu_completion_navmap_cursor</c>.
+        /// </summary>
+        public bool CompletionNavMapCursor(int[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noCompletionNavMapCursor || buffer == null || buffer.Length < 3) return false;
+            try
+            {
+                return ffxu_completion_navmap_cursor(_game, buffer) != 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noCompletionNavMapCursor = true;
                 return false;
             }
         }

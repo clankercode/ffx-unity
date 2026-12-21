@@ -103,6 +103,10 @@ namespace FFXU.Runtime.UI.Text
                     return device == PromptDevice.Keyboard ? "←→" : DPad;
                 case "Arrows":
                     return device == PromptDevice.Keyboard ? "Arrows" : DPad;
+                // lane B587: the mouse's buttons are the mouse's on every device (a hint shown while the mouse is used)
+                case "Left Click":
+                case "Right Click":
+                    return token;
             }
             if (token.Length == 1)
             {
