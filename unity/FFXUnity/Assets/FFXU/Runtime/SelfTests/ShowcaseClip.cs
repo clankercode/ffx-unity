@@ -582,7 +582,6 @@ namespace FFXU.Runtime
             return true;
         }
 
-        /// <summary>The leader's drawn root, or null while no player actor is drawn (never the camera's guess).</summary>
         /// <summary>The current room's exit lines (none when its map data does not read).</summary>
         private static RoomMap.MapExit[] RoomExits(GameHost host)
         {
@@ -591,6 +590,7 @@ namespace FFXU.Runtime
                 ?? Array.Empty<RoomMap.MapExit>();
         }
 
+        /// <summary>The leader's drawn root, or null while no player actor is drawn (never the camera's guess).</summary>
         private static Vector3? PlayerRoot(GameHost host)
         {
             foreach (var f in host.View.Actors()) if (f.Actor.Player) return f.Root.Origin;
