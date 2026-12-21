@@ -5,6 +5,7 @@
 // (0x2d, X) for a right click or the mouse's back button (PcMenuRouting.MouseBackPressed, the one rule). The menu's
 // state is never written. While the menu is up, the game does not see the left/right press (GameInput hook). On the
 // game's own screens under it (its list, Input, Search, its ask) the mouse's Back is the game's Cancel as well.
+// Over a panel sorted above the game (PanelSortOrder; B586's PointerOverHigherPanel) the mouse is that panel's.
 #nullable enable
 using System;
 using FFXU.Api;
@@ -95,11 +96,12 @@ namespace FFXU.Runtime.AirshipMap
                 float aspect = MessageView.CurrentWindowAspect();
                 row = NavMapTopMenuMouse.RowAt(p, new Vector2(Screen.width, Screen.height), aspect,
                     MapLayers.UiOverlayScaleX, MapLayers.UiOverlayLeftDocked);
+                (row, back) = NavMapTopMenuMouse.PointerUnlessCovered(row, PcMenuRouting.MouseBackPressed(mouse),
+                    CoveredAt(sp));
                 bool moved = p != _lastPointer;
                 _lastPointer = p;
                 if (moved) _menu.Hover(row);
                 if (mouse.leftButton.wasPressedThisFrame && row >= 0) _menu.Click(row, now);
-                back = PcMenuRouting.MouseBackPressed(mouse);
             }
             bool keysFree = AirshipMapBoardHost.KeysFree(host.Input, now)
                 && !host.Input.IsScanTapBusy(NavMapBoardFlow.ConfirmScan, now)
@@ -123,10 +125,16 @@ namespace FFXU.Runtime.AirshipMap
         {
             var mouse = Mouse.current;
             if (mouse == null || !NavMapTopMenuMouse.SubScreenShown(s) || !PcMenuRouting.MouseBackPressed(mouse)) return;
+            if (CoveredAt(mouse.position.ReadValue())) return;
             if (host.Input.IsScanTapBusy(NavMapBoardFlow.CancelScan, Time.realtimeSinceStartupAsDouble)) return;
             host.TapUpdates(NavMapBoardFlow.CancelScan, 2);
             Debug.Log("ffx airship top menu mouse: back on the game's sub-screen: tap=0x" + NavMapBoardFlow.CancelScan.ToString("x2"));
         }
+
+        /// <summary>A panel sorted above the game (PanelSortOrder: plugin windows, toasts, bug report, FPS HUD) is under
+        /// the pointer: its clicks are its own (B586's one rule, shared with the airship screen).</summary>
+        internal static bool CoveredAt(Vector2 screenPos) =>
+            FFXU.Runtime.AirshipMapLooks.AirshipUiScreen.PointerOverHigherPanel(screenPos);
 
         private void Leave()
         {
