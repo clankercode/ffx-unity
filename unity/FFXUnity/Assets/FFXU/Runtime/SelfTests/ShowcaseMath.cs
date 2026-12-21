@@ -67,6 +67,15 @@ namespace FFXU.Runtime
             frames > 0 && Math.Abs(updates - UpdatesFor((frames - 1) * UpdatesPerFrame(speed, fps))) <= 1;
 
         /// <summary>
+        /// Lane B588: the pace rule for a clip whose speed changes part-way (<c>--showcase-at=T:speed=X</c>, shot 18):
+        /// <paramref name="updates"/> within 1 of <paramref name="owed"/>, the updates the lockstep loop owed frame by
+        /// frame at each frame's own speed. <see cref="PaceHolds"/> reads one speed for the whole clip, so it judged
+        /// shot 18's x1/x2/x4 take (1,048 updates owed and run) against x4 throughout (1,798) and failed it.
+        /// </summary>
+        internal static bool PaceHoldsOwed(int frames, long updates, double owed) =>
+            frames > 0 && owed >= 0 && Math.Abs(updates - UpdatesFor(owed)) <= 1;
+
+        /// <summary>
         /// Lane B588: the audio frames video frame <paramref name="frame"/> (0-based) owns when the clip pulls the
         /// game's mix in lockstep: what <see cref="AudioFramesFor"/> owes by its end less what it owed by its start, so
         /// any number of frames sums to exactly <see cref="AudioFramesFor"/> (800 a frame at 48 kHz and 60 fps).
@@ -114,6 +123,36 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool FreeCamPassesStick(bool showcaseRun, bool scripted, bool stickActions) =>
             showcaseRun && scripted && stickActions;
+
+        /// <summary>Lane B588: the game's boosters a clip asks for with --showcase-boost (a random battle mid-walk stalls
+        /// the lockstep clip; a lost staged battle ends it in a game over).</summary>
+        [Flags]
+        internal enum Boost { None = 0, NoEncounters = 1, Supercharge = 2 }
+
+        /// <summary>The game's booster keys: F3 cycles the encounter rate (1 normal, 0 none, 2 frequent), F2 is
+        /// supercharge.</summary>
+        internal const int EncounterKey = 0x3d, SuperchargeKey = 0x3c;
+
+        /// <summary>Reads --showcase-boost=noenc,super (either or both, any order); null when a word is unknown.</summary>
+        internal static Boost? ParseBoost(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Boost.None;
+            var b = Boost.None;
+            foreach (string part in text!.Split(','))
+                switch (part.Trim().ToLowerInvariant())
+                {
+                    case "noenc": b |= Boost.NoEncounters; break;
+                    case "super": b |= Boost.Supercharge; break;
+                    default: return null;
+                }
+            return b;
+        }
+
+        /// <summary>The key to tap next for the wanted boosters given what the game reads now, or 0 when they hold.</summary>
+        internal static int BoostKey(Boost want, int encounters, bool supercharge) =>
+            (want & Boost.NoEncounters) != 0 && encounters != 0 ? EncounterKey
+            : (want & Boost.Supercharge) != 0 && !supercharge ? SuperchargeKey
+            : 0;
 
         /// <summary>The farthest --showcase-walk goes without a fourth number (game units: about two character heights
         /// past the save sphere, well short of a room's exits).</summary>
@@ -286,10 +325,45 @@ namespace FFXU.Runtime
             { Radius = radius; Height = height; Yaw0 = yaw0; Yaw1 = yaw1; LookUp = lookUp; }
         }
 
+        /// <summary><c>--showcase-zoom=Z</c>: the third-person boom's distance (× the boom at zoom 1) for a clip, inside
+        /// the operations row's limits; null when it does not read or is not above 0.</summary>
+        internal static float? ParseZoom(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)
+                || !float.TryParse(text!.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float z)
+                || !float.IsFinite(z) || !(z > 0)) return null;
+            return Mathf.Clamp(z, Cameras.ThirdPersonView.MinZoom, Cameras.ThirdPersonView.MaxZoom);
+        }
+
+        /// <summary>Reads an orbit; a RADIUS of <c>auto</c> or 0 reads as radius 0, which the clip sets from the room's
+        /// scale (<see cref="OrbitRadiusFor"/>). Null when it does not read or the radius is below 0.</summary>
         internal static Orbit? ParseOrbit(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || !Numbers(text!, out var v) || v.Length is not (4 or 5) || !(v[0] > 0)) return null;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string t = text!.Trim();
+            int comma = t.IndexOf(',');
+            if (comma > 0 && t.Substring(0, comma).Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)) t = "0" + t.Substring(comma);
+            if (!Numbers(t, out var v) || v.Length is not (4 or 5) || !(v[0] >= 0) || !float.IsFinite(v[0])) return null;
             return new Orbit(v[0], v[1], v[2], v[3], v.Length == 5 ? v[4] : 0);
+        }
+
+        /// <summary>The auto orbit radius is this many times the game camera's level distance from the leader: a
+        /// little wider than the room's own framing, so a hero orbit shows as much of the room as the game does.</summary>
+        internal const float AutoOrbitScale = 1.3f;
+
+        /// <summary>The game camera's level (x-z) distance from the leader: the room's own scale. Rooms differ by tens of
+        /// times (a corridor ~10 units, the Calm Lands ~140, Gagazet ~160), so a fixed orbit radius suits only some.</summary>
+        internal static float RoomScale(Vector3 gameCamera, Vector3 leader)
+            => new Vector2(gameCamera.x - leader.x, gameCamera.z - leader.z).magnitude;
+
+        /// <summary>The orbit with its radius set: a given radius (above 0) stays; radius 0 (<c>auto</c>) becomes
+        /// <see cref="AutoOrbitScale"/> × <paramref name="roomScale"/>. Null when the radius is auto and the room's
+        /// scale is not known (no game camera, or the camera on the leader).</summary>
+        internal static Orbit? OrbitRadiusFor(Orbit o, float roomScale)
+        {
+            if (o.Radius > 0) return o;
+            if (!float.IsFinite(roomScale) || !(roomScale >= 1)) return null;
+            return new Orbit(AutoOrbitScale * roomScale, o.Height, o.Yaw0, o.Yaw1, o.LookUp);
         }
 
         /// <summary>The orbit's eye and target around <paramref name="centre"/> at <paramref name="share"/> (0..1) of
@@ -391,5 +465,84 @@ namespace FFXU.Runtime
                 });
             return hidden;
         }
+
+        /// <summary>The battle atlas the active battler's turn ring is drawn from (shared with ~750 bubble and spark
+        /// quads under water, so the texture alone does not name it).</summary>
+        internal const string TurnRingTexture = "15456_19_";
+
+        /// <summary>
+        /// Follow-up (e): whether an effect draw is the green dotted turn ring the game draws round the active battler
+        /// (a battle marker, not part of the scene). Named from the fx-list of shot 11 (devsave 7, battle 67,0,0,
+        /// 661 draws over 4 frames): every ring piece is technique 2 on <see cref="TurnRingTexture"/> with all its UVs
+        /// in the atlas row v 0.501..0.530; the bubbles on the same texture end at v 0.500 and the attack sparks start
+        /// at v 0.594. <paramref name="count"/> vertices from <paramref name="first"/> in <paramref name="uvs"/>.
+        /// </summary>
+        internal static bool IsTurnRing(string? texture, int technique, Vector2[]? uvs, int first, int count)
+        {
+            if (technique != 2 || texture == null || uvs == null || count <= 0 || first < 0 || first + count > uvs.Length
+                || !texture.Contains(TurnRingTexture, StringComparison.Ordinal))
+                return false;
+            for (int k = first; k < first + count; k++)
+                if (!(uvs[k].y > TurnRingV0 && uvs[k].y < TurnRingV1)) return false;
+            return true;
+        }
+
+        internal const float TurnRingV0 = 0.5005f, TurnRingV1 = 0.531f;
+
+        // ---- the clip's own pointer (lane B588: a screen capture has no OS cursor, so mouse shots draw one) ----------
+
+        /// <summary>Where a glide from <paramref name="from"/> to <paramref name="to"/>, started at
+        /// <paramref name="t0"/> and lasting <paramref name="seconds"/>, is at <paramref name="t"/>: eased, so the
+        /// pointer starts and stops gently as a hand does; at the end (or with no length) it is at the target.</summary>
+        internal static Vector2 GlideAt(Vector2 from, Vector2 to, float t0, float seconds, float t) =>
+            seconds <= 0 ? to : Vector2.Lerp(from, to, Ease((t - t0) / seconds));
+
+        /// <summary>The pointer's arrow, its tip at (0,0), x right and y down, in units of its height: a tip, a
+        /// straight left edge, and a tail notch, the usual desktop arrow's shape.</summary>
+        private static readonly Vector2[] Arrow =
+        {
+            new(0f, 0f), new(0f, 0.78f), new(0.19f, 0.62f), new(0.31f, 0.9f), new(0.42f, 0.85f), new(0.3f, 0.58f),
+            new(0.53f, 0.58f),
+        };
+
+        /// <summary>True when (x, y), in arrow units (tip at 0,0, y down), is inside the arrow.</summary>
+        internal static bool InArrow(float x, float y)
+        {
+            bool inside = false;
+            for (int i = 0, j = Arrow.Length - 1; i < Arrow.Length; j = i++)
+            {
+                var a = Arrow[i]; var b = Arrow[j];
+                if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+            }
+            return inside;
+        }
+
+        /// <summary>The pointer image, <paramref name="size"/> pixels square, rows from the top: a white arrow with a
+        /// dark rim <paramref name="edge"/> arrow units wide, 4×4 supersampled so its edges are smooth at any size.
+        /// Element 0 is the top left pixel (the tip); outside the arrow is clear.</summary>
+        internal static Color32[] PointerPixels(int size, float edge = 0.06f)
+        {
+            var px = new Color32[size * size];
+            for (int py = 0; py < size; py++)
+            for (int pxx = 0; pxx < size; pxx++)
+            {
+                int fill = 0, rim = 0;
+                for (int s = 0; s < 16; s++)
+                {
+                    float x = (pxx + (s % 4 + 0.5f) / 4f) / size, y = (py + (s / 4 + 0.5f) / 4f) / size;
+                    // white well inside the arrow, a dark rim `edge` wide along its outline
+                    if (!InArrow(x, y)) continue;
+                    if (InArrowInset(x, y, edge)) fill++; else rim++;
+                }
+                float a = (fill + rim) / 16f, white = fill + rim > 0 ? fill / (float)(fill + rim) : 0;
+                byte c = (byte)Mathf.RoundToInt(Mathf.Lerp(24, 255, white));
+                px[py * size + pxx] = new Color32(c, c, c, (byte)Mathf.RoundToInt(a * 255));
+            }
+            return px;
+        }
+
+        /// <summary>Inside the arrow by at least <paramref name="edge"/> (all four neighbours at that distance in).</summary>
+        private static bool InArrowInset(float x, float y, float edge) =>
+            InArrow(x, y) && InArrow(x + edge, y) && InArrow(x - edge, y) && InArrow(x, y + edge) && InArrow(x, y - edge);
     }
 }

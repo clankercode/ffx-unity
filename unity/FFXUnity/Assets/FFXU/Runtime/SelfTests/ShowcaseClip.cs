@@ -10,15 +10,20 @@
 //   --showcase-jump=MAP,ENTRANCE     once in the field, jump there first (MAP decimal or 0x..)
 //   --showcase-battle=F,G,N          then start that battle (with --party=HEX, eight bytes, to choose who fights)
 //   --showcase-auto                  in battle, turn the game's auto-battle on and confirm its turns
+//   --showcase-boost=noenc,super     before the battle or walk, the game's boosters: no random encounters (F3) and/or
+//                                    supercharge (F2), read back from the game's state; the clip fails if they don't hold
 //   --showcase-speed=X               the game's speed for the clip (1 without)
 //   --showcase-look=classic|remastered   the look at the start (the player's own without)
 //   --showcase-cam=game|free|third|first the camera (game without); free with one of:
 //     --showcase-path=T,EX,EY,EZ,TX,TY,TZ[,FOV];...   keys of a path through the eye and the look-at point
 //     --showcase-rel                                   the path is relative to the leader's feet at the clip's start
 //     --showcase-ease                                  the whole path is eased: still at both ends
-//     --showcase-orbit=RADIUS,HEIGHT,YAW0,YAW1[,LOOKUP] an orbit around the leader's feet (or --showcase-centre=X,Y,Z)
+//     --showcase-orbit=RADIUS,HEIGHT,YAW0,YAW1[,LOOKUP] an orbit around the leader's feet (or --showcase-centre=X,Y,Z);
+//                                    RADIUS auto (or 0) is 1.3 x the game camera's level distance from the leader at
+//                                    the start (logged as "room scale" for every clip), so it fits the room's size
 //     --showcase-push=FORWARD,UP,RIGHT,TURN[,TILT]    a glide from where the game camera is when the clip starts
 //   --showcase-fov=F                 the free camera's vertical field of view
+//   --showcase-zoom=Z                the third camera's boom distance (× its zoom-1 boom, 0.45..10; not saved)
 //   --showcase-hold                  keep the free camera's hold on the game (a still world; the game runs without)
 //   --showcase-realtime              record the game as it runs (movies) instead of the lockstep clock: by default the
 //                                    game is held and stepped 30 x speed updates per second of clip, every view drawn at
@@ -33,7 +38,11 @@
 //   --showcase-at=T:NAME=VALUE;...   timed actions, T seconds into the clip: look=classic|remastered, speed=X,
 //                                    key=KEY (a key press, e.g. F7, Escape), tap=0xSCAN (a game key, once the last is
 //                                    done), cam=game|free|third|first, mouse=FX,FY (screen fractions, top left 0,0),
-//                                    click=FX,FY, stick=X,Y (the left stick; stick=0,0 lets go)
+//                                    click=FX,FY, stick=X,Y (the left stick; stick=0,0 lets go),
+//                                    glide=FX,FY,S (the pointer moves there over S seconds, eased), drag=FX,FY,S
+//                                    (the same with the left button held), wheel=N (N notches, one a frame)
+//   --showcase-no-pointer            the clip draws its own pointer once the mouse moves (a capture has no OS cursor);
+//                                    this leaves it out
 // Runs with --mute-pull keep the game's sound when testbox.sh adds --mute. The FAIL/PASS line is the usual
 // `ffx selftest:` one; clip.txt says the frames, skipped frames, the longest real gap between frames and the audio.
 #nullable enable
@@ -73,6 +82,12 @@ namespace FFXU.Runtime
         private double _lastInput;
         private Mouse? _mouse;
         private Vector2 _pointer;
+        private bool _buttonDown, _gliding, _glideDown;
+        private Vector2 _glideFrom, _glideTo;
+        private float _glideT0, _glideLen;
+        private int _wheelLeft;
+        private Texture2D? _pointerTex;
+        private bool? _noPointer;
         private InputSettings.BackgroundBehavior _prevBackground;
         private int _releaseKeysAt = -1, _releaseClickAt = -1;
         private bool _auto;
@@ -115,6 +130,7 @@ namespace FFXU.Runtime
             GameInput.SyntheticStick = Vector2.zero;
             _input.Dispose();
             if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; InputSystem.settings.backgroundBehavior = _prevBackground; }
+            if (_pointerTex != null) { Destroy(_pointerTex); _pointerTex = null; }
         }
 
         // ---- getting to the moment -----------------------------------------------------------------------------
@@ -175,6 +191,27 @@ namespace FFXU.Runtime
                 }
                 yield return WaitFor(() => Ready(host), 120, "map " + map);
                 Say($"in map {map}");
+            }
+
+            if (ShowcaseMath.ParseBoost(GameSettings.Arg("showcase-boost")) is not { } boost)
+            { Finish(false, "--showcase-boost is not noenc,super: " + GameSettings.Arg("showcase-boost")); yield break; }
+            if (boost != ShowcaseMath.Boost.None)
+            {
+                // the game's own boosters, read back from its state: a random battle would stall a walking clip, and a
+                // staged battle the party loses ends in a game over
+                yield return WaitFor(() => host.View.Current is { } s && s.World.PlayerControl && Ready(host), 120, "the control before the boosters");
+                int key = 0;
+                for (int tries = 0; tries < 12; tries++)
+                {
+                    var b = host.View.Current!.Boosters;
+                    if ((key = ShowcaseMath.BoostKey(boost, b.Encounters, b.Powerup)) == 0) break;
+                    SelfTestInput.TapIfIdle(host, key, 3);
+                    yield return new WaitForSecondsRealtime(0.6f);
+                }
+                var now = host.View.Current!.Boosters;
+                if (ShowcaseMath.BoostKey(boost, now.Encounters, now.Powerup) != 0)
+                { Finish(false, $"the boosters did not switch (encounters {now.Encounters}, supercharge {now.Powerup})"); yield break; }
+                Say($"boosters: encounters {now.Encounters}, supercharge {now.Powerup}");
             }
 
             if (GameSettings.Arg("showcase-battle") is { Length: > 0 } battle)
@@ -316,11 +353,29 @@ namespace FFXU.Runtime
                 "start: game camera ({0:F2} {1:F2} {2:F2}) fwd ({3:F3} {4:F3} {5:F3}) fov {6:F1}, leader ({7:F2} {8:F2} {9:F2}), map {10}",
                 eye0.x, eye0.y, eye0.z, forward0.x, forward0.y, forward0.z, fov0, leader.x, leader.y, leader.z,
                 host.View.Current?.World.Map ?? -1));
+            // the room's scale, for every clip's log; an orbit without a radius (0 or auto) takes it from there
+            float roomScale = gameCamera != null ? ShowcaseMath.RoomScale(eye0, leader) : float.NaN;
+            Say(string.Format(CultureInfo.InvariantCulture, "room scale: game camera {0:F1} units from the leader", roomScale));
+            if (orbit is { } given)
+            {
+                if (ShowcaseMath.OrbitRadiusFor(given, roomScale) is not { } sized)
+                { Finish(false, "--showcase-orbit radius auto: the room's scale is not known"); yield break; }
+                if (given.Radius <= 0)
+                    Say(string.Format(CultureInfo.InvariantCulture, "orbit radius auto: {0:F1} ({1} x room scale)",
+                        sized.Radius, ShowcaseMath.AutoOrbitScale));
+                orbit = sized;
+            }
 
             if (modes != null && camMode != "game")
             {
                 if (!AskCamera(modes, camMode)) { Finish(false, "unknown --showcase-cam " + camMode); yield break; }
                 yield return WaitFor(() => modes.Drawn == Mode(camMode), 5, camMode + " camera drawn");
+                // the third-person boom's distance for the clip (not saved: the operations row keeps its own)
+                if (modes.Drawn == CameraMode.Third && GameSettings.Arg("showcase-zoom") is { } zoomText)
+                {
+                    if (ShowcaseMath.ParseZoom(zoomText) is not { } zoom) { Finish(false, "--showcase-zoom does not read"); yield break; }
+                    modes.Zoom = zoom;
+                }
                 if (modes.Drawn == CameraMode.Free)
                 {
                     if (GameSettings.Arg("showcase-fov") is { Length: > 0 } fovText
@@ -412,6 +467,7 @@ namespace FFXU.Runtime
                 }
                 if (_releaseKeysAt >= 0 && clip.Frames >= _releaseKeysAt) { _input.ReleaseKeys(); _releaseKeysAt = -1; }
                 if (_releaseClickAt >= 0 && clip.Frames >= _releaseClickAt) { MouseAt(_pointer, false); _releaseClickAt = -1; }
+                MovePointer(t);
                 if (modes != null && modes.Drawn == CameraMode.Free && scripted)
                     Place(modes, path, orbit, push, t, seconds, ease, offset, centre, eye0, forward0);
                 if (lockstep) { GameStateView.ClipAlpha = ShowcaseMath.AlphaFor(owed); host.View.Refresh(game); }
@@ -422,6 +478,7 @@ namespace FFXU.Runtime
                 uint update = host.View.Current?.Update ?? 0;
                 int before = clip.Frames;
                 clip.Frame(update);
+                if (clip.Frames != before) ListEffects(clip.Frames - 1);
                 asked++;
                 dtSum += Time.deltaTime; udtSum += Time.unscaledDeltaTime;
                 double now = Now;
@@ -506,6 +563,8 @@ namespace FFXU.Runtime
             clip.Close();
             foreach (var b in _hidden) if (b != null) b.enabled = true;
             _hidden.Clear();
+            Effects.EffectDrawView.HideTurnRing = false;
+            UI.BoosterView.ShowcaseHide = false;
 
             var lines = new[]
             {
@@ -525,7 +584,10 @@ namespace FFXU.Runtime
             };
             File.WriteAllLines(Path.Combine(_dir, "clip.txt"), lines);
             foreach (var l in lines) Say(l);
-            bool paced = !lockstep || still || ShowcaseMath.PaceHolds(clip.Frames, lastUpdate - firstUpdate, _clipSpeed);
+            // a clip whose speed changes part-way is judged on what each frame owed at its own speed (shot 18)
+            bool paced = !lockstep || still || (speedActions
+                ? ShowcaseMath.PaceHoldsOwed(clip.Frames, lastUpdate - firstUpdate, owed)
+                : ShowcaseMath.PaceHolds(clip.Frames, lastUpdate - firstUpdate, _clipSpeed));
             if (!paced) Say($"pace: {lastUpdate - firstUpdate} updates over {clip.Frames} frames is not the clip's own length of game time");
             // a pulled clip is only in step if every frame got its whole share and the feeder never fell back to the wall
             // clock (no pull for 250 ms: the native ring goes idle and drops what it holds)
@@ -665,6 +727,26 @@ namespace FFXU.Runtime
                         if (a.Name == "click") { MouseAt(at, true); _releaseClickAt = frame + 3; }
                     }
                     break;
+                case "glide":
+                case "drag":
+                    // glide=FX,FY,S: the pointer moves there over S seconds, eased (drag: with the button held)
+                    if (ShowcaseMath.Numbers(a.Value, out var g) && g.Length == 3)
+                    {
+                        var to = new Vector2(g[0] * Screen.width, (1 - g[1]) * Screen.height);
+                        if (_mouse == null) MouseAt(to, false);
+                        _glideFrom = _pointer; _glideTo = to; _glideT0 = a.Seconds; _glideLen = Math.Max(0f, g[2]);
+                        _glideDown = a.Name == "drag"; _gliding = true;
+                        if (_glideDown) MouseAt(_pointer, true);
+                    }
+                    break;
+                case "wheel":
+                    // wheel=N: N notches (positive away from you), one a frame from now
+                    if (int.TryParse(a.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int notches))
+                    {
+                        if (_mouse == null) MouseAt(new Vector2(Screen.width / 2f, Screen.height / 2f), false);
+                        _wheelLeft = notches;
+                    }
+                    break;
                 case "stick":
                     if (ShowcaseMath.Numbers(a.Value, out var st) && st.Length == 2) GameInput.SyntheticStick = new Vector2(st[0], st[1]);
                     _stickPackets0 = GameInput.SyntheticPadPackets;
@@ -676,7 +758,7 @@ namespace FFXU.Runtime
             }
         }
 
-        private void MouseAt(Vector2 at, bool down)
+        private void MouseAt(Vector2 at, bool down, float scroll = 0)
         {
             if (_mouse == null)
             {
@@ -686,8 +768,54 @@ namespace FFXU.Runtime
                 _pointer = at;
             }
             _mouse.MakeCurrent();
-            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, delta = at - _pointer, buttons = (ushort)(down ? 1 : 0) });
+            InputSystem.QueueStateEvent(_mouse, new MouseState
+            {
+                position = at, delta = at - _pointer, buttons = (ushort)(down ? 1 : 0), scroll = new Vector2(0, scroll),
+            });
             _pointer = at;
+            _buttonDown = down;
+        }
+
+        /// <summary>This frame's share of a glide or drag (and its release at the end) and of a wheel turn.</summary>
+        private void MovePointer(float t)
+        {
+            if (_gliding)
+            {
+                bool done = t >= _glideT0 + _glideLen;
+                MouseAt(ShowcaseMath.GlideAt(_glideFrom, _glideTo, _glideT0, _glideLen, t), _glideDown && !done);
+                if (done) _gliding = false;
+            }
+            if (_wheelLeft != 0)
+            {
+                int step = Math.Sign(_wheelLeft);
+                MouseAt(_pointer, _buttonDown, step); // a notch reads ±1 here (GameInput scales non-Windows wheels by 120)
+                _wheelLeft -= step;
+            }
+        }
+
+        /// <summary>Lane B588: a screen capture has no OS cursor, so once a clip moves the mouse it draws its own
+        /// pointer over everything (IMGUI draws before the end of the frame the capture reads). Off with
+        /// <c>--showcase-no-pointer</c>.</summary>
+        private void OnGUI()
+        {
+            if (_mouse == null || Event.current.type != EventType.Repaint) return;
+            _noPointer ??= GameSettings.Flag("showcase-no-pointer");
+            if (_noPointer.Value) return;
+            int size = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 1080f * 30f), 16, 96);
+            if (_pointerTex == null || _pointerTex.width != size)
+            {
+                if (_pointerTex != null) Destroy(_pointerTex);
+                _pointerTex = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                // rows from the top in the pixels, rows from the bottom in a texture
+                var px = ShowcaseMath.PointerPixels(size);
+                var flipped = new Color32[px.Length];
+                for (int y = 0; y < size; y++) Array.Copy(px, y * size, flipped, (size - 1 - y) * size, size);
+                _pointerTex.SetPixels32(flipped);
+                _pointerTex.Apply(false, true);
+            }
+            GUI.depth = -10000;
+            // the input system's y runs up from the bottom; GUI's runs down from the top
+            GUI.DrawTexture(new Rect(_pointer.x, Screen.height - _pointer.y, size, size), _pointerTex);
         }
 
         /// <summary>The game's auto-battle on (F4), then its turns confirmed, at most every 0.6 s (FrameTelemetrySelfTest's).</summary>
@@ -701,16 +829,64 @@ namespace FFXU.Runtime
             else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
         }
 
+        // --showcase-fx-list=F,F,...: at those clip frames, every effect draw the frame holds (its effect id, owner word,
+        // key, texture and box on the screen), so a game mark seen in a frame can be named
+        private static readonly HashSet<int> FxListFrames = ParseFrames(GameSettings.Arg("showcase-fx-list"));
+
+        private static HashSet<int> ParseFrames(string? text)
+        {
+            var set = new HashSet<int>();
+            foreach (string part in (text ?? "").Split(','))
+                if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int f)) set.Add(f);
+            return set;
+        }
+
+        private static void ListEffects(int frame)
+        {
+            if (!FxListFrames.Contains(frame) || Effects.EffectsRuntime.Instance?.Draw is not { } draw) return;
+            var camera = StateView3D.ClassicCamera;
+            var text = new System.Text.StringBuilder($"ffx showcase: effects at frame {frame}, capture {draw.Capture.Update}:");
+            for (int i = 0; i < draw.Capture.Draws.Count; i++)
+            {
+                var d = draw.Capture.Draws[i];
+                int visible = d.VisibleVertices;
+                if (visible == 0) continue;
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue;
+                float u0 = float.MaxValue, v0 = float.MaxValue, u1 = float.MinValue, v1 = float.MinValue;
+                var uvs = draw.Capture.Uvs;
+                for (int k = d.First; k < d.First + visible && k < draw.Capture.Positions.Length; k++)
+                {
+                    if (camera != null)
+                    {
+                        var p = camera.WorldToViewportPoint(draw.Capture.Positions[k]);
+                        x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); y0 = Mathf.Min(y0, 1 - p.y); y1 = Mathf.Max(y1, 1 - p.y);
+                        near = Mathf.Min(near, p.z);
+                    }
+                    if (uvs != null && k < uvs.Length)
+                    {
+                        u0 = Mathf.Min(u0, uvs[k].x); u1 = Mathf.Max(u1, uvs[k].x); v0 = Mathf.Min(v0, uvs[k].y); v1 = Mathf.Max(v1, uvs[k].y);
+                    }
+                }
+                text.Append($"\n  draw {i} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} key {d.Key:x} pass {d.Pass} verts {visible} "
+                    + $"flags {d.Flags:x} tex {d.Texture} x {x0:F2}..{x1:F2} y {y0:F2}..{y1:F2} depth {near:F0} "
+                    + $"uv {u0:F4}..{u1:F4},{v0:F4}..{v1:F4} tech {d.Technique} blend {d.BlendAt} rgba "
+                    + (draw.Capture.Colours is { } cs && d.First < cs.Length ? ColorUtility.ToHtmlStringRGBA(cs[d.First]) : "-"));
+            }
+            Debug.Log(text.ToString());
+        }
+
         // ---- what a showcase frame never shows ------------------------------------------------------------------
 
         private void HideOverlays()
         {
             Hide<StateOverlay>();
             Hide<FpsOverlay>();
+            UI.BoosterView.ShowcaseHide = true; // the boosters a clip turns on are a capture aid, never in frame
             if (GameSettings.Flag("showcase-clean"))
             {
                 Hide<UIDocument>();
                 Hide<Canvas>();
+                Effects.EffectDrawView.HideTurnRing = true; // follow-up (e): the battle's turn ring is a marker
             }
             ShowcaseMath.HideOverlays(UI.Ui.Instance != null ? UI.Ui.Instance.OverlayRoot : null);
             CameraNotice.ResetForTest();
@@ -726,6 +902,8 @@ namespace FFXU.Runtime
         {
             if (_done) return;
             _done = true;
+            Effects.EffectDrawView.HideTurnRing = false;
+            UI.BoosterView.ShowcaseHide = false;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(pass ? 0 : 1);
         }
