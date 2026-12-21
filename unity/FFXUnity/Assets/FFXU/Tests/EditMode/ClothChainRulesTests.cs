@@ -539,8 +539,14 @@ namespace FFXU.Tests.EditMode
         /// <summary>Lane B585: a train of <paramref name="panels"/> 6-link panels from the hips, lying back along the floor
         /// (ground at 0, with <paramref name="ribH"/>-high plating ribs 0.4 wide every 1.2 along z, a step's height under StepUp), skinned between neighbour panels and
         /// past the last joints. The body stands still. Returns the largest joint and skin step a frame after 2 s.</summary>
+        /// <summary>Where <see cref="StillTrain"/>'s largest joint step was (frame, joint, height).</summary>
+        private static string LastWorst = "";
+        /// <summary>The largest there-and-back of <see cref="StillTrain"/>'s last run: a joint that moves one update and
+        /// comes back at least half of it the next (the flicker), as the smaller of the two moves.</summary>
+        private static float LastBack;
+
         private static (float Joint, float Skin, float Deepest, int Under) StillTrain(bool rest, bool skinFloor, float ribH, float thick = 0f,
-            int panels = 3)
+            int panels = 3, float stepH = 0f, float walk = 0f, float deck = 0f)
         {
             var b = Build(body =>
             {
@@ -554,17 +560,39 @@ namespace FFXU.Tests.EditMode
             });
             var owner = new object();
             FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
-            var tris = new List<Vector3>
+            var tris = new List<Vector3>();
+            void Quad(float y, float z0, float z1)
             {
-                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 400f),
-                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 400f), new Vector3(-400f, 0f, 400f),
-            };
+                tris.Add(new Vector3(-400f, y, z0)); tris.Add(new Vector3(400f, y, z0)); tris.Add(new Vector3(400f, y, z1));
+                tris.Add(new Vector3(-400f, y, z0)); tris.Add(new Vector3(400f, y, z1)); tris.Add(new Vector3(-400f, y, z1));
+            }
+            if (deck <= 0f) Quad(0f, -400f, 400f);
+            else
+            {
+                // Lane B585 (hiku19 jump trace u70-u80): deck plating over a drop. Strips 0.8 wide at the floor's height
+                // alternate with plates `deck` higher, and under the plates there is nothing but a floor 50 below: a
+                // joint resting on a low strip has its next joint over a plate a little below it.
+                Quad(-50f, -400f, 400f);
+                Quad(0f, -400f, 0.6f);
+                for (int i = 0; 0.6f + i * 0.8f < 30f; i++)
+                    Quad(i % 2 == 0 ? deck : 0f, 0.6f + i * 0.8f, 0.6f + (i + 1) * 0.8f);
+                Quad(0f, 0.6f + 37 * 0.8f, 400f);
+            }
             if (ribH > 0f)
                 for (float z = 0.6f; z < 20f; z += 1.2f)
                 {
                     float h = ribH; const float w = 0.4f;
                     tris.Add(new Vector3(-400f, h, z)); tris.Add(new Vector3(400f, h, z)); tris.Add(new Vector3(400f, h, z + w));
                     tris.Add(new Vector3(-400f, h, z)); tris.Add(new Vector3(400f, h, z + w)); tris.Add(new Vector3(-400f, h, z + w));
+                }
+            // a raised plate beside the train whose lip is notched (0.6 bins along z, its edge 0.1 and then 0.6 clear of
+            // the outer panel's line at x 1.1): the train slides along beside it and never has a tip over it
+            if (stepH > 0f)
+                for (int i = 0; i * 0.6f - 10f < 30f; i++)
+                {
+                    float z = i * 0.6f - 10f, xe = i % 2 == 0 ? 1.2f : 1.7f;
+                    tris.Add(new Vector3(xe, stepH, z)); tris.Add(new Vector3(400f, stepH, z)); tris.Add(new Vector3(400f, stepH, z + 0.6f));
+                    tris.Add(new Vector3(xe, stepH, z)); tris.Add(new Vector3(400f, stepH, z + 0.6f)); tris.Add(new Vector3(xe, stepH, z + 0.6f));
                 }
             FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris.ToArray(), tris.Count);
             bool wasEvery = ClothChainDriver.FloorEveryPath, wasRest = ClothChainDriver.RestFloor, wasSkin = ClothChainDriver.SkinFloor;
@@ -621,23 +649,40 @@ namespace FFXU.Tests.EditMode
                 var joints = new List<Transform>();
                 for (int p = 0; p < panels; p++) for (int l = 1; l <= 6; l++) joints.Add(b.ByName[$"t{p}_{l}"]);
                 var lastJ = new Vector3[joints.Count];
+                var lastD = new Vector3[joints.Count];
+                LastBack = 0f;
                 var lastS = new Vector3[cloth.Count];
                 float joint = 0f, skin = 0f, deepest = float.NegativeInfinity;
                 int under = 0;
-                Run(drv, b, 240, after: f =>
+                // walking: the body moves away from the train (-z) after the train has settled, dragging it along
+                // the walk speeds up over half a second, as a walk starts (a step to full speed is itself a jolt)
+                System.Action<int>? move = walk > 0f
+                    ? f => { if (f > 120) b.Root.transform.position += Vector3.back * (walk / 60f * Mathf.Min(1f, (f - 120) / 30f)); }
+                    : null;
+                LastWorst = "";
+                Run(drv, b, walk > 0f ? 360 : 240, move, after: f =>
                 {
                     if (f > 120) under = Mathf.Max(under, drv.LastSkinUnderFloor);
+                    // against the body (the root): a walking body carries its train; a still one does not move
+                    Vector3 root = b.Root.transform.position;
                     for (int i = 0; i < joints.Count; i++)
                     {
-                        Vector3 q = joints[i].position;
-                        if (f > 120) joint = Mathf.Max(joint, (q - lastJ[i]).magnitude);
+                        Vector3 q = joints[i].position - root;
+                        Vector3 dq = q - lastJ[i];
+                        float step = dq.magnitude;
+                        if (f > 121 && Vector3.Dot(dq, lastD[i]) < 0f && step >= 0.5f * lastD[i].magnitude)
+                            LastBack = Mathf.Max(LastBack, Mathf.Min(step, lastD[i].magnitude));
+                        lastD[i] = dq;
+                        if (f > 120 && step > joint) { joint = step; LastWorst = $"frame {f} joint {joints[i].name} at y {joints[i].position.y:F3} z {joints[i].position.z:F3}"; }
                         lastJ[i] = q;
                     }
                     for (int i = 0; i < cloth.Count; i++)
                     {
                         var (p, a, wa, c) = cloth[i];
                         Vector3 q = wa * Pose(b, a, p) + (1f - wa) * Pose(b, c, p);
-                        if (f > 120) { skin = Mathf.Max(skin, (q - lastS[i]).magnitude); deepest = Mathf.Max(deepest, -q.y); }
+                        if (f > 120) deepest = Mathf.Max(deepest, -q.y);
+                        q -= root;
+                        if (f > 120) skin = Mathf.Max(skin, (q - lastS[i]).magnitude);
                         lastS[i] = q;
                     }
                 });
@@ -668,11 +713,78 @@ namespace FFXU.Tests.EditMode
                 var (j, s, d, u) = StillTrain(rest, skinFloor, ribH, thick);
                 TestContext.WriteLine($"ribs {ribH} thick {thick} rest {rest} skinFloor {skinFloor}: joint step {j:F4}, skin step {s:F4}, deepest skin {d:F3}, skin under floor {u}");
             }
+            try
+            {
+                ClothChainDriver.ParentGuardOld = true;
+                var (oj, os, _, _) = StillTrain(true, true, ribH, thick);
+                TestContext.WriteLine($"ribs {ribH} thick {thick} old parent guard: joint step {oj:F4}, skin step {os:F4}");
+            }
+            finally
+            {
+                ClothChainDriver.ParentGuardOld = false;
+            }
             var (joint, skin, _, under) = StillTrain(true, true, ribH, thick);
             // the skin floor only reports now: the joints carry the cloth's thickness, so no sample is left under the floor
             TestContext.WriteLine($"skin samples under the floor (report-only skin floor): {under}");
             Assert.LessOrEqual(joint, 0.02f, "a joint of the resting train moves frame to frame");
             Assert.LessOrEqual(skin, 0.02f, "the resting train's skin moves frame to frame");
+        }
+
+        [Test]
+        public void ATrainDraggedPastAStepEdgeDoesNotJump()
+        {
+            // Lane B585 (lead, ex-k-hiku19w frames 239 and 284): for one frame a whole panel snapped up into a stiff flat
+            // fold and dropped back. Rule: a train dragged along beside a 1.0-high plate whose notched lip comes 0.1 then
+            // 0.6 clear of the outer panel moves smoothly: no joint moves more than 0.1 an update against the body (the
+            // walk itself is 0.05 an update at full speed).
+            var (still, _, _, _) = StillTrain(true, true, 0f, 0f, stepH: 1f);
+            var (flat, _, _, _) = StillTrain(true, true, 0f, 0f, walk: 3f);
+            string flatAt = LastWorst;
+            var (joint, skin, _, under) = StillTrain(true, true, 0f, 0f, stepH: 1f, walk: 3f);
+            TestContext.WriteLine($"beside a 1.0 step: lying still {still:F4}, dragged: joint step {joint:F4} ({LastWorst}), skin step {skin:F4}, " +
+                $"skin under floor {under}; dragged on a plain floor {flat:F4} ({flatAt})");
+            Assert.LessOrEqual(joint, 0.1f, "a joint of the dragged train jumps beside the step");
+        }
+
+        [TestCase(0.04f)]
+        [TestCase(0.07f)]
+        [TestCase(0.09f)]
+        public void ATrainOnDeckPlatingOverADropDoesNotJump(float deck)
+        {
+            // Lane B585 (hiku19 jump trace, Cloth.2 u70-u80): the wedding train lies on the bridge's deck plates, with a
+            // floor 52 units under them. A joint resting on a low plate (0.208 over it) had its next joint over a plate
+            // 0.19 higher: 0.018 under the joint, under the floor pass's old half-clearance guard, so the link was refused
+            // and its tip sank through the plate to the floor below; the joints after it followed, the end-of-tick pass
+            // lifted them 4-12 units the next update and physics dropped them again: the owner's flicker. Rule: a train
+            // lying on (and dragged across) plating whose plates are a little higher than the strips between them keeps
+            // every joint on the deck (no skin a unit under it) and no joint goes and comes back more than 0.05 (half the
+            // step-edge test's 0.1) from one update to the next. The rule as it was
+            // (--cloth-parent-guard-old, build 0ca85ef47's floor pass) is logged beside it.
+            float oldStill, oldWalk, oldBack;
+            string oldAt;
+            try
+            {
+                ClothChainDriver.ParentGuardOld = true;
+                (oldStill, _, _, _) = StillTrain(true, true, 0f, 0f, deck: deck);
+                (oldWalk, _, _, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                oldAt = LastWorst;
+                oldBack = LastBack;
+            }
+            finally
+            {
+                ClothChainDriver.ParentGuardOld = false;
+            }
+            var (still, _, deepStill, _) = StillTrain(true, true, 0f, 0f, deck: deck);
+            string stillAt = LastWorst;
+            var (walk, skin, deep, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+            TestContext.WriteLine($"deck plates {deck}: old parent guard: still {oldStill:F4}, dragged {oldWalk:F4} ({oldAt}), " +
+                $"there-and-back {oldBack:F4} -> still {still:F4} ({stillAt}), dragged {walk:F4} ({LastWorst}), there-and-back {LastBack:F4}, " +
+                $"skin step {skin:F4}, deepest skin {deepStill:F3}/{deep:F3}");
+            // The flicker is a joint that goes and comes back; a joint climbing onto the next plate as the train is dragged
+            // over its edge moves once (up to the plate's height in one update) and stays.
+            Assert.LessOrEqual(still, 0.02f, "a train lying on the deck plating moves");
+            Assert.LessOrEqual(LastBack, 0.05f, "a joint of the dragged train jumps and comes back on the deck plating");
+            Assert.Less(deep, 1f, "the train sinks through the deck plating");
         }
 
         [Test]
