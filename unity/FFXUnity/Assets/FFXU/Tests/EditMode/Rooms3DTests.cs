@@ -399,6 +399,159 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheDrawnFloorStandsBesideTheWalkMeshAndARebuiltRoomsFloorWins()
+        {
+            // Lane B585 (owner, hiku19: the train "clips into the ground a lot"): in a 3D room the walk mesh lies under
+            // the drawn floor plating. A point's floor is the highest of the walk mesh and the drawn floor under it; a
+            // rebuilt 2D room's own floor (the drawn floor there) replaces both.
+            WalkFloor.ResetForTest();
+            try
+            {
+                Vector3[] Quad(float y) => new[]
+                {
+                    new Vector3(-10f, y, -10f), new Vector3(10f, y, -10f), new Vector3(10f, y, 10f),
+                    new Vector3(-10f, y, -10f), new Vector3(10f, y, 10f), new Vector3(-10f, y, 10f),
+                };
+                object walk = new object(), drawn = new object(), room = new object();
+                var low = Quad(0f);
+                WalkFloor.SetBase(walk, low, low.Length);
+                WalkFloor.SetDrawn(drawn, FloorTris.Of(Quad(1f)));
+                Assert.That(WalkFloor.HasDrawn);
+                Assert.That(WalkFloor.TryPlaneUnder(new Vector3(0f, 1.2f, 0f), out var plane));
+                Assert.That(-plane.distance, Is.EqualTo(1f).Within(1e-3f), "the drawn plate above the walk mesh is the floor");
+                Assert.That(WalkFloor.TryPlaneUnder(new Vector3(0f, -0.6f, 0f), out plane));
+                Assert.That(-plane.distance, Is.EqualTo(0f).Within(1e-3f), "a plate more than a step overhead is not the floor");
+                float best = 0.5f;
+                plane = default;
+                Assert.That(WalkFloor.TryDrawnAbove(new Vector3(0f, 2f, 0f), 2f, ref best, ref plane));
+                Assert.That(best, Is.EqualTo(1f).Within(1e-3f));
+                Assert.That(WalkFloor.TryDrawnAbove(new Vector3(0f, 2f, 0f), .5f, ref best, ref plane), Is.False, "under a ceiling");
+                var own = Quad(.5f);
+                WalkFloor.Set(room, own, own.Length);
+                Assert.That(WalkFloor.HasDrawn, Is.False, "a rebuilt room's own floor replaces the drawn floor");
+                Assert.That(WalkFloor.TryPlaneUnder(new Vector3(0f, 1.2f, 0f), out plane));
+                Assert.That(-plane.distance, Is.EqualTo(.5f).Within(1e-3f));
+                WalkFloor.Clear(room);
+                int version = WalkFloor.Version;
+                WalkFloor.ClearDrawn(new object());
+                Assert.That(WalkFloor.HasDrawn, "another owner cannot withdraw the drawn floor");
+                WalkFloor.ClearDrawn(drawn);
+                Assert.That(WalkFloor.HasDrawn, Is.False);
+                Assert.That(WalkFloor.Version, Is.Not.EqualTo(version), "chains gather again when the drawn floor goes");
+            }
+            finally { WalkFloor.ResetForTest(); }
+        }
+
+        [Test]
+        public void ALinksFloorIsTheHighestUnderItNotTheLastItMet()
+        {
+            // Lane B585: a link kept its last floor triangle while that triangle was still under it. A link that met the
+            // lower of two overlapping floors (the walk mesh under a plate, a stair's lower step) kept resting on it
+            // after it moved over the higher one, under the drawn floor, until it left the lower triangle's footprint.
+            // Rule: the highest triangle under the link (no higher than its joint) is its floor; its last one only
+            // breaks a tie.
+            var tris = new[]
+            {
+                new Vector3(-10f, 0f, -10f), new Vector3(10f, 0f, -10f), new Vector3(10f, 0f, 10f),
+                new Vector3(-10f, 1f, -10f), new Vector3(10f, 1f, -10f), new Vector3(10f, 1f, 10f),
+                new Vector3(-10f, 1.004f, -10f), new Vector3(10f, 1.004f, -10f), new Vector3(10f, 1.004f, 10f),
+            };
+            var at = new Vector3(5f, 2f, -5f);
+            bool was = WalkFloor.HighestFirst;
+            try
+            {
+                WalkFloor.HighestFirst = false;
+                Assert.That(WalkFloor.TryPlaneUnderIn(tris, 6, at, 3f, 0, out var plane, out int tri));
+                Assert.That(tri, Is.EqualTo(0), "today's rule keeps the lower triangle the link met first (the fault)");
+                WalkFloor.HighestFirst = true;
+                Assert.That(WalkFloor.TryPlaneUnderIn(tris, 6, at, 3f, 0, out plane, out tri));
+                Assert.That(tri, Is.EqualTo(3), "the higher floor under the link wins");
+                Assert.That(plane.GetDistanceToPoint(new Vector3(5f, 1f, -5f)), Is.EqualTo(0f).Within(1e-3f));
+                Assert.That(WalkFloor.TryPlaneUnderIn(tris, 9, at, 3f, 3, out _, out tri));
+                Assert.That(tri, Is.EqualTo(3), "a triangle within a hair of the highest keeps the link (no swapping)");
+                Assert.That(WalkFloor.TryPlaneUnderIn(tris, 6, at, .5f, 3, out _, out tri));
+                Assert.That(tri, Is.EqualTo(0), "a floor above the joint is not under the link");
+            }
+            finally { WalkFloor.HighestFirst = was; }
+        }
+
+        [Test]
+        public void TheDrawnFloorIsTheRoomsOpaqueUpwardTriangles()
+        {
+            // Lane B585: the drawn floor is a 3D room's own geometry, chosen as the ragdolls' floor is: opaque triangles
+            // that face up. The sky shell, a ceiling, a wall, alpha-cut leaves, water and see-through layers are not
+            // floor. A moving piece (a lift, a room animation) is followed where it is.
+            var owned = new List<Object>();
+            try
+            {
+                ClassicLibrary.Part Quad(string name, float y, bool down = false, bool wall = false, int queue = 2000,
+                    bool alphaTest = false, string shader = null, long dobjKind = 0)
+                {
+                    var go = new GameObject(name);
+                    owned.Add(go);
+                    go.AddComponent<MeshFilter>();
+                    var mr = go.AddComponent<MeshRenderer>();
+                    var mat = new Material((shader != null ? Shader.Find(shader) : null) ?? Shader.Find("FFXU/Classic/Map")
+                        ?? Shader.Find("Hidden/InternalErrorShader")) { name = name, renderQueue = queue };
+                    if (alphaTest) mat.EnableKeyword("FFX_ALPHA_TEST");
+                    owned.Add(mat);
+                    mr.sharedMaterial = mat;
+                    var mesh = new Mesh();
+                    owned.Add(mesh);
+                    mesh.SetVertices(wall
+                        ? new[] { new Vector3(-5f, y, 0f), new Vector3(-5f, y + 10f, 0f), new Vector3(5f, y + 10f, 0f), new Vector3(5f, y, 0f) }
+                        : new[] { new Vector3(-5f, y, -5f), new Vector3(-5f, y, 5f), new Vector3(5f, y, 5f), new Vector3(5f, y, -5f) });
+                    mesh.SetTriangles(down ? new[] { 0, 2, 1, 0, 3, 2 } : new[] { 0, 1, 2, 0, 2, 3 }, 0);
+                    mesh.RecalculateBounds();
+                    go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                    var meta = dobjKind != 0 ? FFXU.Runtime.Battle.Ragdolls.RagdollFloor.MakeTestMeshExtras(dobjKind) : default;
+                    return new ClassicLibrary.Part(mr, mesh, meta, 0, 0);
+                }
+                var parts = new List<ClassicLibrary.Part>
+                {
+                    Quad("plate", 1f),
+                    Quad("sky", 50f, dobjKind: 1),
+                    Quad("ceiling", 8f, down: true),
+                    Quad("wall", 0f, wall: true),
+                    Quad("leaves", 2f, alphaTest: true),
+                    Quad("see-through", 3f, queue: 3000),
+                    Quad("water", 0.5f, shader: "FFXU/Classic/Water"),
+                };
+                var floor = DrawnFloor.BuildNow(parts);
+                Assert.That(floor.Triangles, Is.EqualTo(2), "only the plate's two triangles are floor");
+                float best = float.NegativeInfinity;
+                Vector3[] arr = null;
+                int hit = -1;
+                floor.Highest(new Vector3(1f, 5f, 1f), 100f, ref best, ref arr, ref hit);
+                Assert.That(best, Is.EqualTo(1f).Within(1e-4f));
+                Assert.That(floor.Refresh(), Is.False, "nothing moved");
+                parts[0].Renderer.transform.position = new Vector3(20f, 2f, 0f);
+                Assert.That(floor.Refresh(), "a moved piece is noted");
+                Assert.That(floor.AnyDynamic);
+                best = float.NegativeInfinity;
+                hit = -1;
+                floor.Highest(new Vector3(21f, 5f, 1f), 100f, ref best, ref arr, ref hit);
+                Assert.That(best, Is.EqualTo(3f).Within(1e-4f), "the moved plate is found where it is");
+                best = float.NegativeInfinity;
+                hit = -1;
+                floor.Highest(new Vector3(1f, 5f, 1f), 100f, ref best, ref arr, ref hit);
+                Assert.That(hit, Is.EqualTo(-1), "and not where it was");
+                Assert.That(floor.DynamicTopNear(new Vector3(20f, 3f, 0f), 2f, 4.5f, 0f, out var top));
+                Assert.That(top.y, Is.EqualTo(3f).Within(1e-4f));
+                parts[0].Renderer.enabled = false;
+                Assert.That(floor.Refresh(), "a hidden piece is noted");
+                best = float.NegativeInfinity;
+                hit = -1;
+                floor.Highest(new Vector3(21f, 5f, 1f), 100f, ref best, ref arr, ref hit);
+                Assert.That(hit, Is.EqualTo(-1), "a hidden piece is no floor");
+            }
+            finally
+            {
+                foreach (var o in owned) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
         public void TheRebuiltRoomsClothFloorReachesTheCollarTheDepthPassCuts()
         {
             // Lane B577 (maca01 flicker): the under-floor depth hides cloth below the walk mesh and its inner collar
