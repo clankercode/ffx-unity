@@ -100,7 +100,8 @@ namespace FFXU.Runtime
             internal bool Step(bool clear, long update)
             {
                 if (!clear) { _from = -1; return false; }
-                if (_from < 0) _from = update;
+                // review (B588): a load sets the game's update count back; count from there, not from before it
+                if (_from < 0 || update < _from) _from = update;
                 return update - _from >= RunningUpdates;
             }
 
