@@ -255,5 +255,23 @@ namespace FFXU.Tests
             Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(map)), Is.False, "nothing up");
             Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(194, 10, 11)), Is.False, "another room");
         }
+
+        [Test]
+        public void APanelAboveTheGameKeepsItsOwnClicks()
+        {
+            // B586's one rule (PanelSortOrder): over a plugin window, toast, bug report or FPS HUD the pointer is that
+            // panel's: no row to hover or click, and its right click is not the game's Cancel
+            Assert.That(NavMapTopMenuMouse.PointerUnlessCovered(1, true, true), Is.EqualTo((-1, false)));
+            Assert.That(NavMapTopMenuMouse.PointerUnlessCovered(1, true, false), Is.EqualTo((1, true)));
+            Assert.That(NavMapTopMenuMouse.PointerUnlessCovered(-1, false, false), Is.EqualTo((-1, false)));
+            var was = FFXU.Runtime.AirshipMapLooks.AirshipUiScreen.HigherPanelHitOverrideForTest;
+            try
+            {
+                FFXU.Runtime.AirshipMapLooks.AirshipUiScreen.HigherPanelHitOverrideForTest = p => p.x < 100f;
+                Assert.That(NavMapTopMenuMouseHost.CoveredAt(new Vector2(50, 50)), Is.True, "the shared hit test");
+                Assert.That(NavMapTopMenuMouseHost.CoveredAt(new Vector2(500, 50)), Is.False);
+            }
+            finally { FFXU.Runtime.AirshipMapLooks.AirshipUiScreen.HigherPanelHitOverrideForTest = was; }
+        }
     }
 }

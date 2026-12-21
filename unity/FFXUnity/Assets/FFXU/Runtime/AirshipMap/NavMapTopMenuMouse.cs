@@ -138,6 +138,11 @@ namespace FFXU.Runtime.AirshipMap
                 || AirshipMapBoardHost.LayerShown(s, InputLayer) || AirshipMapBoardHost.LayerShown(s, SearchLayer);
         }
 
+        /// <summary>The pointer's row and right click after the panels above the game (plugin windows, toasts, the bug
+        /// report, the FPS HUD; B586's <c>PointerOverHigherPanel</c>) take theirs: over one, no row and no Back.</summary>
+        internal static (int Row, bool Back) PointerUnlessCovered(int row, bool back, bool covered) =>
+            covered ? (-1, false) : (row, back);
+
         /// <summary>The tap that moves the cursor from <paramref name="row"/> one step towards <paramref name="target"/>
         /// the short way round the wrapping list (Down on a tie); 0 when it is there.</summary>
         internal static int StepScan(int row, int target, int rows = Rows)
