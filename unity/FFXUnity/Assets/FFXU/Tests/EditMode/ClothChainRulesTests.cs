@@ -544,6 +544,18 @@ namespace FFXU.Tests.EditMode
         /// <summary>The largest there-and-back of <see cref="StillTrain"/>'s last run: a joint that moves one update and
         /// comes back at least half of it the next (the flicker), as the smaller of the two moves.</summary>
         private static float LastBack;
+        /// <summary>Lane B585 (lead, follow-up 1): the deepest any drawn cloth vertex of <see cref="StillTrain"/>'s last run sat
+        /// under the deck plating's floor under it (positive: under), after 2 s; 0 without deck plating.</summary>
+        private static float LastDrawnUnder;
+        private static string LastDrawnAt = "";
+
+        /// <summary>The deck plating's floor height under <paramref name="z"/> (<see cref="StillTrain"/>'s deck layout).</summary>
+        private static float DeckFloor(float deck, float z)
+        {
+            if (z < 0.6f) return 0f;
+            int i = Mathf.FloorToInt((z - 0.6f) / 0.8f);
+            return i < 37 && i % 2 == 0 ? deck : 0f;
+        }
 
         private static (float Joint, float Skin, float Deepest, int Under) StillTrain(bool rest, bool skinFloor, float ribH, float thick = 0f,
             int panels = 3, float stepH = 0f, float walk = 0f, float deck = 0f)
@@ -660,6 +672,8 @@ namespace FFXU.Tests.EditMode
                     ? f => { if (f > 120) b.Root.transform.position += Vector3.back * (walk / 60f * Mathf.Min(1f, (f - 120) / 30f)); }
                     : null;
                 LastWorst = "";
+                LastDrawnUnder = 0f;
+                LastDrawnAt = "";
                 Run(drv, b, walk > 0f ? 360 : 240, move, after: f =>
                 {
                     if (f > 120) under = Mathf.Max(under, drv.LastSkinUnderFloor);
@@ -681,6 +695,11 @@ namespace FFXU.Tests.EditMode
                         var (p, a, wa, c) = cloth[i];
                         Vector3 q = wa * Pose(b, a, p) + (1f - wa) * Pose(b, c, p);
                         if (f > 120) deepest = Mathf.Max(deepest, -q.y);
+                        if (f > 120 && deck > 0f)
+                        {
+                            float u = DeckFloor(deck, q.z) - q.y;
+                            if (u > LastDrawnUnder) { LastDrawnUnder = u; LastDrawnAt = $"frame {f} vertex {i} ({a}) at y {q.y:F3} z {q.z:F3}"; }
+                        }
                         q -= root;
                         if (f > 120) skin = Mathf.Max(skin, (q - lastS[i]).magnitude);
                         lastS[i] = q;
@@ -785,6 +804,45 @@ namespace FFXU.Tests.EditMode
             Assert.LessOrEqual(still, 0.02f, "a train lying on the deck plating moves");
             Assert.LessOrEqual(LastBack, 0.05f, "a joint of the dragged train jumps and comes back on the deck plating");
             Assert.Less(deep, 1f, "the train sinks through the deck plating");
+        }
+
+        [TestCase(0.04f)]
+        [TestCase(0.07f)]
+        [TestCase(0.09f)]
+        public void NoDrawnTrainVertexIsUnderTheDeckPlating(float deck)
+        {
+            // Lane B585 (lead, follow-up 1; owner: the train "clips into the ground a lot"): with every joint on the plating
+            // the cloth drawn between the joints still dipped under the raised plates (0.118 under the strips' height, so
+            // 0.16-0.21 under a plate), and as the train moved the dips crossed plate edges: plates cut through the train.
+            // Rule: lying still or dragged across deck plating, no drawn vertex of the train is more than 0.02 x scale under
+            // the floor under it. The drawn cloth is lifted, not the simulated joints: the physics never reads the lift.
+            float offStill, offWalk;
+            string offAt;
+            bool was = ClothChainDriver.DrawLift;
+            try
+            {
+                ClothChainDriver.DrawLift = false;
+                StillTrain(true, true, 0f, 0f, deck: deck);
+                offStill = LastDrawnUnder;
+                StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                offWalk = LastDrawnUnder;
+                offAt = LastDrawnAt;
+                ClothChainDriver.DrawLift = true;
+                StillTrain(true, true, 0f, 0f, deck: deck);
+                float still = LastDrawnUnder;
+                string stillAt = LastDrawnAt;
+                var (walkJ, _, _, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                float walk = LastDrawnUnder;
+                TestContext.WriteLine($"deck plates {deck}: drawn vertex under the floor without the lift: still {offStill:F4}, " +
+                    $"dragged {offWalk:F4} ({offAt}) -> with it: still {still:F4} ({stillAt}), dragged {walk:F4} ({LastDrawnAt}); " +
+                    $"dragged joint there-and-back {LastBack:F4}, joint step {walkJ:F4}");
+                Assert.LessOrEqual(still, 0.02f, "a drawn vertex of the resting train is under the deck plating");
+                Assert.LessOrEqual(walk, 0.02f, "a drawn vertex of the dragged train is under the deck plating");
+            }
+            finally
+            {
+                ClothChainDriver.DrawLift = was;
+            }
         }
 
         [Test]

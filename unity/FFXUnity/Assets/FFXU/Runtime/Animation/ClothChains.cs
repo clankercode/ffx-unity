@@ -178,6 +178,14 @@ namespace FFXU.Runtime.Animation
             public Vector3[]? JumpAt;
             public float[]? JumpRise;
             public bool JumpValid;
+            /// <summary>Lane B585 (draw lift): how far each joint is lifted for drawing this frame (world units, straight
+            /// up), its local position before and after the lift, and whether any joint of the chain is lifted. The next
+            /// tick puts the joints back before anything reads them (<see cref="UnliftForDraw"/>).</summary>
+            public readonly float[] Lift;
+            public readonly Vector3[] LiftFrom, LiftTo;
+            public readonly float[] LiftY0;
+            public readonly bool[] LiftMoved;
+            public bool Lifted;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -196,6 +204,11 @@ namespace FFXU.Runtime.Animation
                 SkinnedRot = new Quaternion[LinkCount];
                 FloorTri = new int[LinkCount];
                 SkinR = new float[n];
+                Lift = new float[n];
+                LiftFrom = new Vector3[n];
+                LiftTo = new Vector3[n];
+                LiftY0 = new float[n];
+                LiftMoved = new bool[n];
                 Offset = new Vector3[LinkCount];
                 Vel = new Vector3[LinkCount];
                 PrevRest = new Vector3[LinkCount];
@@ -1063,6 +1076,8 @@ namespace FFXU.Runtime.Animation
         public void Tick(Actor? actor, ushort slot, float dt, float alpha, bool cut,
             Effects.ClothView? clothView, Transform? actorRoot)
         {
+            // Lane B585: last frame's drawing lift comes off first: nothing below reads the lifted joints
+            UnliftForDraw();
             LastMaxAngleDeg = 0f;
             LastMaxDrapeAngleDeg = 0f;
             LastMeanDrapeAngleDeg = 0f;
@@ -1176,6 +1191,11 @@ namespace FFXU.Runtime.Animation
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
                     if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpEnd(_chains[c], cut, stepDt);
+            // Lane B585 (lead, follow-up 1): the cloth drawn between the joints is lifted onto the floor for this frame's
+            // picture only; the next tick takes the lift off before the physics reads a joint
+            LastDrawLift = 0f;
+            LastDrawUnder = 0f;
+            if (_hasFloor && FloorEveryPath && DrawLift) LiftForDraw();
         }
 
         /// <summary>Lane B585 jump trace: each joint's position against the chain's root into stage
