@@ -101,7 +101,8 @@ gate five walkers; a capped wait must fail its caller (source-scan test). Opus h
 Delta LANDED 84f0c8c09 (lane 272c708e0; lead review: land with follow-ups, nit fixed c884dc79a): walks and held
 sticks let go 25 units short of an exit they approach (MapExit.KeepClear, shared with FieldLoopPlanner.ExitMargin);
 a failed clip names its cause (short / late steps / off pace / audio). Batch 264 229/231 (2 skip).
-Follow-ups: (a) live proof of the exit guard ("walk stopped"/"stick let go") once the lane's player is rebuilt;
+Follow-ups: (a) exit guard proven live (s07d devsave 47: "stick let go at frame 136, 24.7 units from an exit (started 89.9
+away)");
 (b) PullFrames sleeps 1 ms on the main thread per refused pull, fine offline only; (c) HideOverlays allocates a
 closure every 16th frame in a showcase run; (d) note the scan test's `held`/`capped` next-line rule in WarpWait's
 docs; (e) s11g's green diamond is not HUD: an underwater flora drifting mote (FloraUnderwater kind 3, MoteMesh)
