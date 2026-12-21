@@ -57,6 +57,29 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheEyeStaysNearTheHeadBoneWhenTheSkinReachesHigh()
+        {
+            // B589 live: HD Rikku's (c107) skin box 21.2 high put the top-twelfth eye at 18.4, about 5 over her head
+            float eye = RagdollSelfTest.EyeHeight(boxTop: 20.2f, height: 21.2f, headY: 13.5f);
+            Assert.That(eye, Is.LessThanOrEqualTo(13.5f + 21.2f * RagdollSelfTest.EyeOverHead + 1e-4f));
+            Assert.That(eye, Is.GreaterThanOrEqualTo(13.5f));
+        }
+
+        [Test]
+        public void AnOrdinarySkinKeepsItsTopTwelfthEye()
+        {
+            // Yuna HD (c102): box 17 high, top 16.5; the eye at the top twelfth (15.1) is already near the head bone
+            float eye = RagdollSelfTest.EyeHeight(boxTop: 16.5f, height: 17f, headY: 14.4f);
+            Assert.That(eye, Is.EqualTo(16.5f - 17f / 12).Within(1e-4f));
+        }
+
+        [Test]
+        public void TheEyeIsNeverUnderTheHeadBone()
+        {
+            Assert.That(RagdollSelfTest.EyeHeight(boxTop: 10f, height: 20f, headY: 12f), Is.EqualTo(12f).Within(1e-4f));
+        }
+
+        [Test]
         public void AFaceUpCloseUpStillHasASteadyRoll()
         {
             foreach (var view in new[] { RagdollSelfTest.KoView.Front, RagdollSelfTest.KoView.Above })

@@ -1232,8 +1232,9 @@ namespace FFXU.Runtime
                 how = "the skeleton bone nearest its eye height";
             }
             if (bone == null) { Debug.Log($"ffx selftest ragdolls: battler {battler} has no head bone"); return false; }
-            // the head's middle over the bone (the skin's box middle is the body's, and a stance leans)
-            eye = new Vector3(bone.position.x, eye.y, bone.position.z);
+            // the head's middle over the bone (the skin's box middle is the body's, and a stance leans); the height
+            // is kept near the head bone, since a skin's box can reach well over the head
+            eye = new Vector3(bone.position.x, EyeHeight(box.max.y, height, bone.position.y), bone.position.z);
             var face = PoseSelfTest.FacingOf(root);
             _faceBone = bone;
             _faceSlot = a.Slot;
@@ -1241,7 +1242,7 @@ namespace FFXU.Runtime
             _faceLocalDir = bone.InverseTransformDirection(face);
             _faceDist = height / 3; // a fighter is about 1.8 m tall: 0.6 m out
             Debug.Log(FormattableString.Invariant(
-                $"ffx selftest ragdolls: face of battler {battler} ({world.VisualModelName(a.Slot)}): head {bone.name} ({how}), eye at {eye:F1}, faces ({face.x:F2}, {face.z:F2}), height {height:F1}, camera {_faceDist:F1} out"));
+                $"ffx selftest ragdolls: face of battler {battler} ({world.VisualModelName(a.Slot)}): head {bone.name} ({how}) at height {bone.position.y:F1}, skin top {box.max.y:F1}, eye at {eye:F1}, faces ({face.x:F2}, {face.z:F2}), height {height:F1}, camera {_faceDist:F1} out"));
             return true;
         }
 
@@ -1258,6 +1259,21 @@ namespace FFXU.Runtime
             world.CloseUp = (CloseUpFrom(at, dir, _faceDist, view), at);
             world.CloseUpFov = 35f;
             return true;
+        }
+
+        /// <summary>The most the eye sits over the head bone, as a part of the skin's height (a head is about 1/8).</summary>
+        internal const float EyeOverHead = .07f;
+
+        /// <summary>
+        /// B589 review: the eye height of a face close-up: the skin box's top twelfth, but never more than
+        /// <see cref="EyeOverHead"/> of the height over the head bone, nor under it. HD Rikku's (c107) skins reach about 5
+        /// units over her head (a box 21.2 high against Yuna's 17), so the top-twelfth eye sat in the air: the standing
+        /// close-up showed only grass, and, kept in the head bone's frame, the KO close-up aimed at the ground beside her.
+        /// </summary>
+        internal static float EyeHeight(float boxTop, float height, float headY)
+        {
+            float eye = boxTop - height / 12;
+            return Mathf.Clamp(eye, headY, headY + height * EyeOverHead);
         }
 
         /// <summary>B589 review: where a face close-up looks from.</summary>
