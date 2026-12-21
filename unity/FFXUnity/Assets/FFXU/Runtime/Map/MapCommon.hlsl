@@ -150,11 +150,14 @@ float3 MapFogMistTone(float3 world)
 float MapFogVeil(float fogVis) { return saturate(_MapFogStyle.y) * MAP_FOG_VEIL_MAX * (1 - smoothstep(0, .5, fogVis)); }
 // the ink an unexplored surface keeps under the veil (its silhouette lines): MAP_FOG_VEIL_INK under the full veil
 float MapFogVeilInk(float veil) { return 1 - (1 - MAP_FOG_VEIL_INK) * veil; }
-// the veil's own tone: the mist's cold haze, darker, with two octaves of drift anchored to the world's xz only
+// the veil's own tone: a deep sea-glass dark just above the map's backdrop (MapRenderer.BackColour .030/.078/.102),
+// with two octaves of drift anchored to the world's xz only. A pale veil still drew the room's whole silhouette
+// against the empty backdrop (the first B593 round: unexplored ground 35-40 luma levels over it), so the veil sits
+// only a few levels above it: a faint drifting presence where the room is, its outline lost in the dark.
 float3 MapFogVeilTone(float2 xz)
 {
     float n = MapFogVeilNoise(xz) * .65 + MapFogVeilNoise(xz * 2.7 + 311) * .35;
-    return lerp(float3(.105, .195, .215), float3(.190, .305, .320), n);
+    return lerp(float3(.036, .086, .110), float3(.054, .110, .134), n);
 }
 // Lane B593: the census pass marks unexplored fragments magenta and writes, in the aux w (float16, under the .5
 // CensusMarked needs), where the fragment lies and how far into the reveal it is, so the legibility census can
