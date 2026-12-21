@@ -630,4 +630,242 @@ public sealed class FieldPyrefliesTests
         field.Kill();
         Assert.That(field.CompanionCount, Is.EqualTo(0));
     }
+
+    // lane B584 (owner report 2026-12-21, sins06 farewell, EventFrame 2270): the shot's own camera and Auron's own flies,
+    // from the x-left probe (FarplaneProbe at 2268). The game circles its 8 flies round Auron's root about 10 units out,
+    // while the cutscene poses his body towards the camera; the 17.8-degree close-up holds none of them
+    private static readonly Vector3[] Sins06Flies =
+    {
+        new(6.038f, 21.496f, -124.547f), new(-2.302f, 16.475f, -135.701f), new(0.652f, 13.694f, -133.888f),
+        new(4.622f, 12.435f, -133.944f), new(1.327f, 11.770f, -131.403f), new(6.284f, 13.558f, -128.816f),
+        new(7.517f, 21.359f, -136.121f), new(0.691f, 18.453f, -136.278f),
+    };
+    private static readonly Vector3 Sins06AuronRoot = new(2.710f, 0f, -131.721f);
+    // his drawn body, posed towards the camera: head at viewport (0.45, 0.62), 12 units deep
+    private static readonly Bounds Sins06AuronBody = new(new Vector3(3.67f, 9.36f, -113.94f), new Vector3(4f, 20f, 4f));
+
+    private static Camera Sins06Camera(GameObject go)
+    {
+        var camera = go.AddComponent<Camera>();
+        camera.transform.SetPositionAndRotation(new Vector3(14.816f, 15.700f, -109.781f), Quaternion.Euler(354.223f, 251.138f, 0f));
+        camera.fieldOfView = 17.83f;
+        camera.nearClipPlane = 1f;
+        camera.farClipPlane = 65536f;
+        camera.aspect = 16f / 9f;
+        return camera;
+    }
+
+    private static (EffectDrawView.Frame Frame, List<string> Ids) Sins06Capture(Vector3 offset)
+    {
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+        for (int c = 0; c < Sins06Flies.Length; c++)
+        {
+            ulong key = ((ulong)(0x600 + c) << 32) | 1u;
+            var at = Sins06Flies[c] + offset;
+            IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "sins06-fp23", key, SharedCore, at, 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+            for (int q = 0; q < 4; q++)
+                IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "sins06-fp23", key | 2u, SharedWisp, at - new Vector3(0f, q * 0.3f, 0f), 0.5f,
+                    new Color(0.2f, 0.8f, 0.6f, 0.4f), appendToLastDraw: q > 0);
+        }
+        return (frame, ids);
+    }
+
+    [Test]
+    public void ACloseUpOfAPersonTheSwarmCirclesKeepsSmallDimFliesOnThePicture()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var go = new GameObject("FieldPyrefliesTests sins06 close-up");
+        try
+        {
+            var camera = Sins06Camera(go);
+            bool cutscene = true;
+            var people = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, Sins06AuronBody) };
+            var field = new FieldPyreflies(smoke, () => false, into =>
+            {
+                if (!cutscene) return false;
+                into.AddRange(people);
+                return true;
+            });
+            var ctx = new EffectContext(1f / 60f, 0.0, null, camera, true, null, Matrix4x4.identity);
+            var cap = Sins06Capture(Vector3.zero);
+            field.EnterLevel("/map/sins/sins06/", smoke);
+            field.Step(cap.Frame, i => cap.Ids[i], 2268u, 1f, false, smoke);
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.ActiveFlyCount, Is.EqualTo(Sins06Flies.Length), "one tracked fly per card, as everywhere");
+            for (int c = 0; c < Sins06Flies.Length; c++)
+                Assert.That(FieldPyreflies.OnPicture(camera, Sins06Flies[c], 0.05f), Is.False, $"the game's fly {c} is off the picture (the report)");
+
+            // the class: a close-up of the person the swarm circles keeps flies on the picture, small and dimmer
+            Assert.That(field.KeeperCount, Is.GreaterThan(0), "the close-up keeps flies on the picture");
+            Assert.That(field.KeeperCount, Is.LessThanOrEqualTo(FieldPyreflies.MaxKeepers));
+            Assert.That(smoke.PlacedShowing, Is.EqualTo(Sins06Flies.Length + field.KeeperCount));
+            var pos = new List<Vector3>();
+            var width = new List<float>();
+            field.KeepersForTest(pos, width);
+            float pxPerDist = PyreSmoke.ViewHeight(camera) / 540f;
+            var eye = camera.transform.position;
+            for (int k = 0; k < pos.Count; k++)
+            {
+                Assert.That(FieldPyreflies.OnPicture(camera, pos[k], 0f), Is.True, $"keeper {k} at {pos[k]} is on the picture");
+                float depth = Vector3.Dot(pos[k] - eye, camera.transform.forward);
+                Assert.That(depth, Is.GreaterThan(camera.nearClipPlane * 2f), $"keeper {k} is well past the near plane");
+                float halfPx = width[k] / (depth * pxPerDist);
+                Assert.That(halfPx, Is.LessThanOrEqualTo(FieldPyreflies.KeeperMaxHalfPx * 1.001f), $"keeper {k}'s head on the screen");
+            }
+
+            // the same handles a frame later (no respawn, no growth)
+            int kept = field.KeeperCount;
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.KeeperCount, Is.EqualTo(kept));
+            Assert.That(smoke.PlacedShowing, Is.EqualTo(Sins06Flies.Length + kept));
+
+            // the player has control again (or a battle): the keepers go, the room's own flies stay
+            cutscene = false;
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.KeeperCount, Is.EqualTo(0), "no keepers outside a cutscene");
+            cutscene = true;
+
+            // a wide shot that holds the room's own flies: no keepers
+            camera.transform.SetPositionAndRotation(new Vector3(40f, 20f, -132f), Quaternion.LookRotation(new Vector3(3f, 16f, -132f) - new Vector3(40f, 20f, -132f)));
+            camera.fieldOfView = 50f;
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.KeeperCount, Is.EqualTo(0), "the swarm is in view: nothing added");
+
+            // the close-up of someone the swarm does not circle (Tidus, 20 units away): no keepers
+            var tidus = Sins06Camera(new GameObject("FieldPyrefliesTests tidus"));
+            try
+            {
+                var ctx2 = new EffectContext(1f / 60f, 0.0, null, tidus, true, null, Matrix4x4.identity);
+                people.Clear();
+                people.Add(new FieldPyreflies.SceneBody(new Vector3(6.45f, 0f, -114.89f), Sins06AuronBody));
+                field.Place(smoke, 1f, in ctx2);
+                Assert.That(field.KeeperCount, Is.EqualTo(0), "the swarm is round someone else");
+            }
+            finally { Object.DestroyImmediate(tidus.gameObject); }
+            field.Kill();
+            Assert.That(field.KeeperCount, Is.EqualTo(0));
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
+    // review of B584: the keepers fly round the body, at and behind its middle depth, so the body hides the ones behind
+    // it and none is drawn over the face (the lane's keepers sat at 0.35 of the depth, on Auron's forehead and glasses)
+    [Test]
+    public void KeepersNeverComeNearerThanTheBodysMiddle()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var go = new GameObject("FieldPyrefliesTests sins06 keeper depth");
+        try
+        {
+            var camera = Sins06Camera(go);
+            var people = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, Sins06AuronBody) };
+            var field = new FieldPyreflies(smoke, () => false, into => { into.AddRange(people); return true; });
+            var ctx = new EffectContext(1f / 60f, 0.0, null, camera, true, null, Matrix4x4.identity);
+            var cap = Sins06Capture(Vector3.zero);
+            field.EnterLevel("/map/sins/sins06/", smoke);
+            field.Step(cap.Frame, i => cap.Ids[i], 2268u, 1f, false, smoke);
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.KeeperCount, Is.GreaterThan(0), "the close-up keeps flies on the picture");
+            // the body's middle depth: its box's nearest and farthest corners along the view
+            var box = Sins06AuronBody;
+            float z0 = float.MaxValue, z1 = float.MinValue;
+            for (int c = 0; c < 8; c++)
+            {
+                var corner = box.center + Vector3.Scale(box.extents, new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1));
+                float z = camera.WorldToViewportPoint(corner).z;
+                z0 = Mathf.Min(z0, z);
+                z1 = Mathf.Max(z1, z);
+            }
+            float middle = 0.5f * (z0 + z1);
+            var pos = new List<Vector3>();
+            var width = new List<float>();
+            field.KeepersForTest(pos, width);
+            for (int k = 0; k < pos.Count; k++)
+                Assert.That(camera.WorldToViewportPoint(pos[k]).z, Is.GreaterThanOrEqualTo(middle - 1e-2f),
+                    $"keeper {k} at {pos[k]} is nearer the camera than the body's middle ({middle:F2})");
+            field.Kill();
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
+    // review of B584: a room's ambient flies spread over the whole room (Macalania, the Farplane, Guadosalam) are no one's
+    // swarm: a cutscene close-up of anyone there adds no keepers. The lane's gate took any swarm whose middle lay within
+    // its own reach of the person, so a wide enough swarm claimed every close-up in the room
+    [Test]
+    public void ARoomWideSwarmIsNoOnesAndKeepsNoFlies()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var go = new GameObject("FieldPyrefliesTests ambient swarm");
+        try
+        {
+            var camera = Sins06Camera(go);
+            var people = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, Sins06AuronBody) };
+            var field = new FieldPyreflies(smoke, () => false, into => { into.AddRange(people); return true; });
+            var ctx = new EffectContext(1f / 60f, 0.0, null, camera, true, null, Matrix4x4.identity);
+            // the sins06 flies and four more spread across the room behind the camera (all off the picture)
+            var frame = new EffectDrawView.Frame();
+            var ids = new List<string>();
+            var spread = new List<Vector3>(Sins06Flies)
+            {
+                Sins06AuronRoot + new Vector3(60f, 14f, 0f), Sins06AuronRoot + new Vector3(42f, 18f, 42f),
+                Sins06AuronRoot + new Vector3(60f, 20f, 30f), Sins06AuronRoot + new Vector3(42f, 12f, -42f),
+            };
+            for (int c = 0; c < spread.Count; c++)
+            {
+                ulong key = ((ulong)(0x700 + c) << 32) | 1u;
+                IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "sins06-fp23", key, SharedCore, spread[c], 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+                for (int q = 0; q < 4; q++)
+                    IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "sins06-fp23", key | 2u, SharedWisp, spread[c] - new Vector3(0f, q * 0.3f, 0f), 0.5f,
+                        new Color(0.2f, 0.8f, 0.6f, 0.4f), appendToLastDraw: q > 0);
+            }
+            field.EnterLevel("/map/sins/sins06/", smoke);
+            field.Step(frame, i => ids[i], 2268u, 1f, false, smoke);
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.ActiveFlyCount, Is.EqualTo(spread.Count), "one tracked fly per card");
+            for (int c = 0; c < spread.Count; c++)
+                Assert.That(FieldPyreflies.OnPicture(camera, spread[c], 0.05f), Is.False, $"fly {c} is off the picture");
+            Assert.That(field.KeeperCount, Is.EqualTo(0), "a swarm spread over the room is no one's: no keepers");
+            // the same gate, directly: the swarm's reach above its person's drawn height refuses the close-up
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, people, new Vector3(3.1f, 16.16f, -132.59f), Sins06AuronBody.size.y * 1.5f,
+                out _, out _, out _), Is.False);
+            field.Kill();
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
+    [Test]
+    public void CloseUpFrameRefusesFarShotsAndBadInput()
+    {
+        var go = new GameObject("FieldPyrefliesTests frame");
+        try
+        {
+            var camera = Sins06Camera(go);
+            var centre = new Vector3(3.1f, 16.16f, -132.59f);
+            var people = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, Sins06AuronBody) };
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, people, centre, 10.1f, out var anchor, out float scale, out float maxWidth), Is.True);
+            Assert.That(scale, Is.GreaterThan(0f).And.LessThanOrEqualTo(1f));
+            Assert.That(maxWidth, Is.GreaterThan(0f));
+            var v = camera.WorldToViewportPoint(anchor);
+            // the anchor is clamped to these bands; allow float round-off from the projection round trip
+            Assert.That(v.x, Is.InRange(0.3f - 1e-3f, 0.7f + 1e-3f));
+            Assert.That(v.y, Is.InRange(0.35f - 1e-3f, 0.7f + 1e-3f));
+            // the same body far away fills little of the picture: not a close-up
+            var far = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, new Bounds(Sins06AuronBody.center + camera.transform.forward * 300f, Sins06AuronBody.size)) };
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, far, centre, 10.1f, out _, out _, out _), Is.False);
+            // behind the camera
+            var behind = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, new Bounds(camera.transform.position - camera.transform.forward * 10f, Sins06AuronBody.size)) };
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, behind, centre, 10.1f, out _, out _, out _), Is.False);
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, people, new Vector3(float.NaN, 0f, 0f), 10f, out _, out _, out _), Is.False);
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, people, centre, float.NaN, out _, out _, out _), Is.False);
+            Assert.That(FieldPyreflies.CloseUpFrame(camera, new List<FieldPyreflies.SceneBody>(), centre, 10f, out _, out _, out _), Is.False);
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
 }

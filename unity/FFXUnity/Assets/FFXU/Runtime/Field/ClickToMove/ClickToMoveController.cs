@@ -182,12 +182,12 @@ namespace FFXU.Runtime.Field.ClickToMove
             Instance = this;
             string? arg = GameSettings.Arg("click-to-move");
             if (arg != null) Forced = UserSettings.Switch(arg, true);
-            GameInput.BeforeMousePoll = OnBeforeMousePoll;
+            GameInput.BeforeMousePoll += OnBeforeMousePoll; // lane B587: shared with the airship top menu's mouse
         }
 
         private void OnDestroy()
         {
-            if (GameInput.BeforeMousePoll == OnBeforeMousePoll) GameInput.BeforeMousePoll = null;
+            GameInput.BeforeMousePoll -= OnBeforeMousePoll;
             StopWalk(WalkCancelReason.Disabled);
             _walkMarker?.Dispose();
             _hoverTriggerMarker?.Dispose();

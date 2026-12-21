@@ -3738,6 +3738,22 @@ through. Marks have a dark halo and ring. The globe spins at half speed while Gl
 when you back out to the game's own airship menu.
 Result:
 
+### 530. B587 airship-game-menu-mouse: the game's airship top menu (List / Input / Search) takes the mouse
+Build: the first build with B587, both looks. On the Airship bridge, open the game's own destination menu (List /
+Input / Search): moving the mouse over a row moves the game's cursor there with one cursor sound per move; a left
+click opens that row; a right click or the mouse's Back button backs out of the list, Input, Search, the yes/no ask
+and the top menu. A "Right Click: Back" hint shows bottom left after mouse use and hides when the mouse rests. Leave
+the pointer resting on a row, close the menu with the keys and reopen it: the cursor stays where the game puts it.
+Plugin windows, toasts and the bug report over the menu take the mouse first. Same in Classic.
+Result:
+
+### 531. B584 sins06-auron-pyreflies: a few pyreflies stay beside Auron in the Dream's End close-up
+Build: the first build with B584, Remastered. Play Dream's End (sins06) to the close-up of Auron: a few small, dim
+pyreflies drift beside and behind him, and none cross his face. Press F7: Classic shows none, as the game does. Also
+watch Auron's farewell in the ending (sins07). In Macalania or the Farplane, a cutscene close-up of anyone shows no
+extra flies.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
