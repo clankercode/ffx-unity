@@ -274,7 +274,7 @@ namespace FFXU.Runtime.UI
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.scale = InterfaceScale.Current;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-            _settings.sortingOrder = 7; // as Skip FMV: below Ui (10: subtitles, Esc menu)
+            _settings.sortingOrder = PanelSortOrder.SkipButton; // as Skip FMV: below Ui (subtitles, Esc menu)
 
             var document = gameObject.AddComponent<UIDocument>();
             document.panelSettings = _settings;

@@ -115,7 +115,7 @@ namespace FFXU.Runtime.Setup
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = SafeArea.Reference(UnityEngine.Screen.width, UnityEngine.Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
-            _settings.sortingOrder = 80;
+            _settings.sortingOrder = PanelSortOrder.SetupFlow;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             var doc = gameObject.AddComponent<UIDocument>();
             doc.panelSettings = _settings;

@@ -315,7 +315,7 @@ namespace FFXU.Runtime.UI
                 _settings.scale = scale;
             }
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-            _settings.sortingOrder = 10;
+            _settings.sortingOrder = PanelSortOrder.GameUi;
             var doc = gameObject.AddComponent<UIDocument>();
             doc.panelSettings = _settings;
             FfxuKeys.WatchTextFocus(doc);
