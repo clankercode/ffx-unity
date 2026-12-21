@@ -374,6 +374,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AHeldStickLetsGoShortOfAnExitButWalksAwayFromOne()
+        {
+            // one exit line along z = 100 from x = -50 to 50 (a door across the path ahead)
+            var exits = new[] { new FFXU.Runtime.RoomMap.MapExit(new Vector3(-50, 0, 100), new Vector3(50, 3, 100), new[] { 7 }) };
+            Assert.That(ShowcaseMath.NearestExitXZ(exits, new Vector3(0, 40, 40)), Is.EqualTo(60f).Within(1e-4f), "along the floor, height ignored");
+            Assert.That(ShowcaseMath.NearestExitXZ(exits, new Vector3(80, 0, 100)), Is.EqualTo(30f).Within(1e-4f), "past the line's end");
+            Assert.That(ShowcaseMath.NearestExitXZ(Array.Empty<FFXU.Runtime.RoomMap.MapExit>(), Vector3.zero), Is.EqualTo(float.PositiveInfinity));
+            // walking toward it from 60 away: free until within the margin, then let go
+            float start = ShowcaseMath.NearestExitXZ(exits, new Vector3(0, 0, 40));
+            Assert.That(ShowcaseMath.StickStopsBeforeExit(start, 40), Is.False);
+            Assert.That(ShowcaseMath.StickStopsBeforeExit(start, ShowcaseMath.WalkExitMargin - 0.5f), Is.True, "inside the margin");
+            // starting by the door (a save sphere often is) and walking away is not stopped; turning back toward it is
+            Assert.That(ShowcaseMath.StickStopsBeforeExit(10, 12), Is.False, "walking away from a near exit");
+            Assert.That(ShowcaseMath.StickStopsBeforeExit(10, 9), Is.True, "back toward it");
+            Assert.That(ShowcaseMath.StickStopsBeforeExit(float.PositiveInfinity, float.PositiveInfinity), Is.False, "a room without exits");
+            Assert.That(ShowcaseMath.WalkExitMargin, Is.EqualTo(FFXU.Modding.FieldLoopPlanner.ExitMargin), "the field loop's margin");
+        }
+
+        [Test]
         public void TheGameRunsOnlyAfterThreeUpdatesWithTheHoldsClear()
         {
             var r = new WarpWait.GameRunning();
