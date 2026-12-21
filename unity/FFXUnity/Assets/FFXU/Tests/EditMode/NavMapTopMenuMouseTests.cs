@@ -294,5 +294,16 @@ namespace FFXU.Tests
             finally { FFXU.Runtime.AirshipMapLooks.AirshipUiScreen.HigherPanelHitOverrideForTest = was; }
         }
 
+        [Test]
+        public void TheLiveCheckRunsItsStepsThroughTheStepper()
+        {
+            // Review B587 (RULES, lane B543): a step that throws inside a coroutine of its own stops without a word and
+            // the run waits out its limit with no FAIL line; under SelfTestSteps the throw is a FAIL line at once.
+            string file = System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "SelfTests",
+                "NavMapTopMenuMouseSelfTest.cs");
+            string code = System.IO.File.ReadAllText(file);
+            Assert.That(code, Does.Contain("SelfTestSteps.Start(this, Run(), "), "the steps, with the run's time");
+            Assert.That(code, Does.Not.Contain("StartCoroutine(Run("), "the steps never run outside the stepper");
+        }
     }
 }

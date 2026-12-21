@@ -25,6 +25,8 @@ namespace FFXU.Runtime.SelfTests
         private const double StepLimit = 6.0;
         private const double ReachLimit = 150.0; // boot, boarding and the NavMap before the first step
         private const int ClipMax = 60 * 40;
+        /// <summary>The whole run's limit in seconds: the reach, six steps at their limit and the pauses between.</summary>
+        private const int RunLimit = 240;
 
         /// <summary>Whether this check owns the NavMap: the language check stops at the top menu.</summary>
         internal static bool Active { get; private set; }
@@ -47,7 +49,8 @@ namespace FFXU.Runtime.SelfTests
         {
             _clipDir = Rooted(GameSettings.Arg("airship-top-clip"));
             _shotsDir = Rooted(GameSettings.Arg("airship-shots"));
-            StartCoroutine(Run());
+            // the steps run under SelfTestSteps (B543): a throw is a FAIL line at once, and the run ends within its time
+            SelfTestSteps.Start(this, Run(), GameSettings.Int("selftest-timeout", RunLimit), detail => Finish(false, detail));
         }
 
         private static string? Rooted(string? dir) =>
