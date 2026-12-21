@@ -135,6 +135,23 @@ and Home's escape not run live (no developer save); (c) a real room-changing sce
 figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
 `TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
 
+## B584 sins06-auron-pyreflies: LANDED b38fa9d8a + review doc 7c4dcc9e4 (lane 7fac5b951, review head 33f9282cd)
+Owner report 2026-12-21 13:30 (sins06): no pyreflies around Auron in the Dream's End close-up. Cause: the 8
+`sins06-fp23` flies circle Auron's root, which the close-up camera keeps 12-16 units behind his framed body, so every
+fly was off the picture (x −650..−3100 px); the game's own placement, and Classic draws none either. B581's near cap
+and fade were not the cause. Fix, generic: close-up keepers in FieldPyreflies (Remastered, cutscenes only): when no
+field fly is on the picture and a drawn person fills half the picture's height with a swarm gathered round them, up
+to 6 small dim keepers copy the tracked flies' motion, shrunk into the framed body's box, using spare capacity only.
+Lane by Opus high; review Opus high: land with follow-ups, 2 fixes (keepers sat on Auron's face: anchor at the box's
+middle and none nearer the camera; a room-wide ambient swarm claimed every cutscene close-up: `GatherReach` 1× the
+person's height), both fail-first. Filter 165/165 on x-left; sweep 3/3; B581 kill-burst GPU +1.16 → +0.69 ms, GC 0.
+Batch 262. Owner check 531.
+Follow-ups: (a) live check on a build with the fixes (developer saves only): sins07 Auron's farewell first, then
+sins05-07, lmyt01, kino07, znkd05/06/07/10, dome00/01/03-06, ikai01/06/08, bvyt00/05/13, azit04, maca04 — keepers
+only where a swarm is gathered round one person; (b) a live still of sins06 at frame 2268 on the fixed head (warp
+only after sins09's room load is released: the review's probe warped too early and stayed in sins09); (c) the lane
+REPORT's "ambient rooms never fire the gate" was wrong before 0d27c4f93; true now by `GatherReach`.
+
 ## B587 airship-game-menu-mouse: LANDED 0e468d3c0 (lane 92244f732, code 3109b50d0)
 The game's own airship top menu (map 382, hiku21: List / Input / Search) takes the mouse: hover walks the script's
 cursor (v7) with the game's Up/Down taps (only the first step sounds, B476); left click is a pending pick confirmed

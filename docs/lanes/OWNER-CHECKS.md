@@ -3747,6 +3747,13 @@ the pointer resting on a row, close the menu with the keys and reopen it: the cu
 Plugin windows, toasts and the bug report over the menu take the mouse first. Same in Classic.
 Result:
 
+### 531. B584 sins06-auron-pyreflies: a few pyreflies stay beside Auron in the Dream's End close-up
+Build: the first build with B584, Remastered. Play Dream's End (sins06) to the close-up of Auron: a few small, dim
+pyreflies drift beside and behind him, and none cross his face. Press F7: Classic shows none, as the game does. Also
+watch Auron's farewell in the ending (sins07). In Macalania or the Farplane, a cutscene close-up of anyone shows no
+extra flies.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
