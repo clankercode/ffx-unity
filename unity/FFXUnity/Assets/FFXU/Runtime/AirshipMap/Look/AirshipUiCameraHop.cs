@@ -147,7 +147,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (Instance != null) return Instance;
             var go = new GameObject("Airship UI camera hop");
-            DontDestroyOnLoad(go);
+            if (Application.isPlaying) DontDestroyOnLoad(go);
             return go.AddComponent<AirshipUiCameraHop>();
         }
 
