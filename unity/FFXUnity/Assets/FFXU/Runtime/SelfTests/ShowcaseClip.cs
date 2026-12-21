@@ -211,6 +211,11 @@ namespace FFXU.Runtime
                 yield return WaitFor(() => host.View.Current is { } s && s.World.PlayerControl && Ready(host) && PlayerRoot(host) != null,
                     60, "the control before the walk");
                 if (PlayerRoot(host) == null) yield break;
+                // a room's holds (the foliage reveal under its cover, the load hold) stop the game's updates for up to a
+                // few seconds after control: the walk waits until the game runs, or the stick falls on a held game
+                var running = new WarpWait.GameRunning();
+                yield return WaitFor(() => running.Step(host), 30, "the room's holds to end and the game to run before the walk");
+                if (PlayerRoot(host) == null) yield break;
                 int map0 = host.View.Current?.World.Map ?? -1;
                 Vector3 before = PlayerRoot(host)!.Value;
                 int packets0 = GameInput.SyntheticPadPackets, polls0 = GameInput.Polls, gates = 0;
@@ -219,7 +224,8 @@ namespace FFXU.Runtime
                 float walked = 0;
                 bool roomChanged = false;
                 GameInput.SyntheticStick = new Vector2(w[0], w[1]);
-                while (!ShowcaseMath.WalkStops(walked, maxUnits, Now - walkStart, w[2], roomChanged))
+                while (!ShowcaseMath.WalkStops(walked, maxUnits,
+                           ShowcaseMath.WalkElapsed((long)(host.View.Current?.Update ?? 0u) - upd0, Now - walkStart, w[2]), w[2], roomChanged))
                 {
                     HideOverlays();
                     yield return null;
@@ -233,6 +239,8 @@ namespace FFXU.Runtime
                     "walked {0:F1} units in {1:F2} s (pad packets {2}, polls {3}, gates seen {4}, hold {5}, paused {6}, updates {7})",
                     walked, Now - walkStart, GameInput.SyntheticPadPackets - packets0, GameInput.Polls - polls0, gates,
                     GameInput.HoldAll, game.IsPaused, (long)(host.View.Current?.Update ?? 0u) - upd0));
+                if (Now - walkStart >= w[2] * ShowcaseMath.WalkWallCap && walked < maxUnits)
+                { Finish(false, "--showcase-walk: the game stopped mid-walk (wall-clock cap " + F(w[2] * ShowcaseMath.WalkWallCap) + " s, walked " + F(walked) + ")"); yield break; }
                 if (walked < 1) { Finish(false, "--showcase-walk: the party did not move (the stick never reached the game)"); yield break; }
             }
             double settle = GameSettings.Float("showcase-wait", 3);

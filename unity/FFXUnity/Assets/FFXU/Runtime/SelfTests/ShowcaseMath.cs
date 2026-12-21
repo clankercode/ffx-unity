@@ -127,6 +127,17 @@ namespace FFXU.Runtime
         internal static bool WalkStops(float walked, float maxUnits, double elapsed, double seconds, bool roomChanged) =>
             roomChanged || walked >= maxUnits || elapsed >= seconds;
 
+        /// <summary>Lane B588: a walk's wall-clock cap, as a multiple of its asked length (<see cref="WalkElapsed"/>).</summary>
+        internal const double WalkWallCap = 4;
+
+        /// <summary>
+        /// Lane B588: the walk's elapsed time in the game's own seconds (<paramref name="updates"/> at 30 a second), so a
+        /// room hold that stops the game (the foliage reveal, the load hold) does not eat the walk; capped by
+        /// <paramref name="wallSeconds"/> past <paramref name="wallCap"/> × the asked length, so a stopped game still ends it.
+        /// </summary>
+        internal static double WalkElapsed(long updates, double wallSeconds, double seconds, double wallCap = WalkWallCap) =>
+            wallSeconds >= seconds * wallCap ? double.MaxValue : updates / UpdatesPerSecond;
+
         /// <summary>A 16-bit PCM WAV's whole size in bytes: the 44-byte header and the samples.</summary>
         internal static long WavBytes(long audioFrames, int channels) => 44 + audioFrames * channels * 2;
 
