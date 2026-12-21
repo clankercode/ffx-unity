@@ -3,7 +3,8 @@
 // tests the pointer against the rows, and sends the one tap the pure class asks for through the game's own input:
 // Up/Down to walk the cursor (its sound once a walk, B476), Confirm (0x1c) for a click on the cursor's row and Cancel
 // (0x2d, X) for a right click or the mouse's back button (PcMenuRouting.MouseBackPressed, the one rule). The menu's
-// state is never written. While the menu is up, the game does not see the left/right press (GameInput hook).
+// state is never written. While the menu is up, the game does not see the left/right press (GameInput hook). On the
+// game's own screens under it (its list, Input, Search, its ask) the mouse's Back is the game's Cancel as well.
 #nullable enable
 using System;
 using FFXU.Api;
@@ -68,9 +69,15 @@ namespace FFXU.Runtime.AirshipMap
         {
             if (GameHost.Instance is not { Started: true } host) { Leave(); return; }
             var s = host.View.Current;
-            if (s == null || s.World.Map != AirshipMapData.NavMapRoom || !NavMapTopMenuMouse.LayersShowMenu(s) || !Free(host))
+            if (s == null || s.World.Map != AirshipMapData.NavMapRoom || !Free(host))
             {
                 Leave();
+                return;
+            }
+            if (!NavMapTopMenuMouse.LayersShowMenu(s))
+            {
+                Leave();
+                SubScreenBack(host, s);
                 return;
             }
             var read = CursorReader?.Invoke() ?? default;
@@ -107,6 +114,18 @@ namespace FFXU.Runtime.AirshipMap
                 _lastRowLogged = row;
                 Debug.Log("ffx airship top menu mouse: row=" + read.Row + " pointer=" + row + " tap=0x" + a.TapScan.ToString("x2"));
             }
+        }
+
+        /// <summary>The game's own screens under the top menu (its list when Settings › "Airship map" is the game's,
+        /// Input, Search, its yes/no ask): the mouse's Back is the game's Cancel there too (live run 2026-12-21: a right
+        /// click on the game's list did nothing). FFXU's own list (the board, Free above) takes it itself.</summary>
+        private static void SubScreenBack(GameHost host, Snapshot s)
+        {
+            var mouse = Mouse.current;
+            if (mouse == null || !NavMapTopMenuMouse.SubScreenShown(s) || !PcMenuRouting.MouseBackPressed(mouse)) return;
+            if (host.Input.IsScanTapBusy(NavMapBoardFlow.CancelScan, Time.realtimeSinceStartupAsDouble)) return;
+            host.TapUpdates(NavMapBoardFlow.CancelScan, 2);
+            Debug.Log("ffx airship top menu mouse: back on the game's sub-screen: tap=0x" + NavMapBoardFlow.CancelScan.ToString("x2"));
         }
 
         private void Leave()
