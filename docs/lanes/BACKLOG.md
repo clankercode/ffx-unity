@@ -135,6 +135,24 @@ and Home's escape not run live (no developer save); (c) a real room-changing sce
 figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
 `TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
 
+## B587 airship-game-menu-mouse: LANDED 0e468d3c0 (lane 92244f732, code 3109b50d0)
+The game's own airship top menu (map 382, hiku21: List / Input / Search) takes the mouse: hover walks the script's
+cursor (v7) with the game's Up/Down taps (only the first step sounds, B476); left click is a pending pick confirmed
+with the game's Confirm (0x1c) once the cursor reads that row (1.5 s limit, cleared on every leave path); right
+click and mouse Back are the game's Cancel (0x2d), also on the game's sub-screens. One shared rule,
+`PcMenuRouting.MouseBackPressed`, for every mouse-driven FFXU menu (battle menus, click-to-move, AirshipMapView,
+MessageView); screens that use the right button themselves are exempt (`RightButtonClaimed`: MapView,
+RoomGraphView, plugin window under the pointer, Sphere Grid). Left/right presses are withheld from the game while
+the top menu is up. "Right Click: Back" hint (HintLine badge, Classic style of its own). Yields to higher panels via
+B586's `PointerOverHigherPanel`. Native read `ffxu_completion_navmap_cursor`. Lane by Opus medium; review Opus
+high: land with follow-ups, 3 fixes (MessageView doc line over 120 characters, a resting pointer walked the cursor
+when the menu opened, live check now runs through `SelfTestSteps.Start`). Filter 338/337/0/1 on x-left; live
+x-left both looks PASS. Batch 261. Owner check 530.
+Follow-ups: (a) run the live check (`--selftest-airship-lang --devsave=108 --airship-top-mouse`) once under the
+stepper; (b) the hint is English only, like every FFXU hint, until hints get a table; (c) native Besaid devsave
+flake `headless_real_clock_and_besaid_devsave` still there (B468); (d) `xleft.sh clean --all` deletes the lane's
+evidence/ folder too: B587 lost its evidence and restored it from its own copy; make clean keep evidence/ or warn.
+
 ## B586 airship-glass-mouse: LANDED ba5f24fae (lane e634b0bd0, code c2f4326aa)
 Airship destination screen (Glass and Minimal): the wheel scrolls the list's top row, never the selection, and the
 row under the pointer is highlighted; hover on rows or map marks highlights and raises the name tag; the game's SE 1
