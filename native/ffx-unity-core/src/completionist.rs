@@ -464,6 +464,41 @@ pub fn navmap<S: Source>(src: &S) -> NavMap {
     NavMap { active: 1, row, last_row, dest_id, map_id }
 }
 
+/// The NavMap's cursor alone (`v7`, `v16`), as the C ABI hands it out. Matches `ffxu_completion_navmap_cursor` in
+/// `native/include/ffx_unity_completion.h`. Lane B587 (airship-game-menu-mouse): the game's own top menu
+/// (List / Input / Search) keeps its cursor in the same `v7` with `v16 = 2`, before any destination list is filled,
+/// so [`navmap`] (which needs `v18[row]`) reads it inactive.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NavMapCursor {
+    /// 1 when `hi/hiku2100` runs and `v7`, `v16` were read with `0 <= v7 <= v16`.
+    pub active: u32,
+    /// `v7`: the cursor row, 0-based.
+    pub row: i32,
+    /// `v16`: the last row index.
+    pub last_row: i32,
+}
+
+/// Reads the NavMap event's cursor (`v7`) and last row (`v16`) whatever the list holds. Inactive for any other
+/// event, a load in progress, unmapped memory or a row outside `0..=last_row`.
+#[must_use]
+pub fn navmap_cursor<S: Source>(src: &S) -> NavMapCursor {
+    let Some(name) = rd::<EVENT_NAME_BYTES, S>(src, EVENT_NAME) else { return NavMapCursor::default() };
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let base = name[..end].rsplit(|&b| b == b'/').next().unwrap_or(&name[..end]);
+    if base != b"hiku2100" {
+        return NavMapCursor::default();
+    }
+    let Some(vars) = Vars::find(src) else { return NavMapCursor::default() };
+    let (Some(row), Some(last_row)) = (vars.get(src, ROW_VAR), vars.get(src, LAST_VAR)) else {
+        return NavMapCursor::default();
+    };
+    if row < 0 || last_row < 0 || row > last_row {
+        return NavMapCursor::default();
+    }
+    NavMapCursor { active: 1, row, last_row }
+}
+
 /// The longest NavMap list [`navmap_list`] reads (the script lists at most 25 ids).
 pub const NAVMAP_LIST_MAX: usize = 64;
 
@@ -783,6 +818,25 @@ mod tests {
         // destination id out of range: inactive
         assert_eq!(navmap(&with_event(0, 0, &[0], b"hi/hiku2100")).active, 0);
         assert_eq!(navmap(&with_event(0, 0, &[27], b"hi/hiku2100")).active, 0);
+    }
+
+    #[test]
+    fn navmap_cursor_reads_the_top_menu_without_a_list() {
+        // The top menu (List / Input / Search): v16 = 2, v18 not filled yet. navmap() reads it inactive, the
+        // cursor read does not.
+        let f = with_event(1, 2, &[0, 0, 0], b"hi/hiku2100");
+        assert_eq!(navmap(&f).active, 0);
+        assert_eq!(navmap_cursor(&f), NavMapCursor { active: 1, row: 1, last_row: 2 });
+        assert_eq!(navmap_cursor(&with_event(2, 2, &[], b"hi/hiku2100")).row, 2);
+        // On the list it reads the same row as navmap().
+        let f = with_event(5, 7, &[26, 16, 1, 2, 19, 20, 22, 3], b"hi/hiku2100");
+        assert_eq!(navmap_cursor(&f), NavMapCursor { active: 1, row: 5, last_row: 7 });
+        // Another event, a row past the last or negative: inactive.
+        assert_eq!(navmap_cursor(&with_event(1, 2, &[], b"ka/kami0000")).active, 0);
+        assert_eq!(navmap_cursor(&with_event(3, 2, &[], b"hi/hiku2100")).active, 0);
+        assert_eq!(navmap_cursor(&with_event(-1, 2, &[], b"hi/hiku2100")).active, 0);
+        // Nothing mapped: inactive.
+        assert_eq!(navmap_cursor(&Fake::new()).active, 0);
     }
 
     #[test]

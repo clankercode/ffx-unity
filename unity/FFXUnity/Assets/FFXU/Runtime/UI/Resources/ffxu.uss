@@ -798,3 +798,9 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
     border-color: #c8d8f0;
     border-radius: 0;
 }
+/* Lane B587 (airship-game-menu-mouse): "Right Click: Back" at the bottom left of the game's airship top menu, under its
+   compass and left of (and below) its text bar; shown while the mouse is used. Same chrome as the intro skip hint. */
+.navmap-top-hint { position: absolute; left: 14px; bottom: 6px; flex-direction: row; align-items: center; padding: 3px 10px 3px 8px; background-color: rgba(13, 36, 45, 0.88); border-width: 1px; border-color: #4c777a; border-left-width: 3px; border-left-color: #84c8ba; border-radius: 4px; }
+.navmap-top-hint-text { margin: 0; padding: 0; font-size: 15px; color: #f1e9cd; white-space: nowrap; }
+.navmap-top-hint-classic { background-color: rgba(14, 18, 28, 0.90); border-color: #8ea4c8; border-left-width: 2px; border-left-color: #d6e2f5; border-radius: 0; }
+.navmap-top-hint-classic .navmap-top-hint-text { color: #ffffff; }

@@ -58,7 +58,8 @@ namespace FFXU.Runtime.UI
         internal static bool PadOpens(EscapeRoute route) => route is EscapeRoute.OpenMenu or EscapeRoute.OpenSettings;
 
         /// <summary>
-        /// The mouse's back button (button 4) this frame: "back" in every menu (owner, 2026-12-05). FFXU's menus take
+        /// The mouse's back button (button 4), or (lane B587) a right click, this frame: "back" in every menu (owner,
+        /// 2026-12-05; right click 2026-12-21, <see cref="MouseBackPressed"/>). FFXU's menus take
         /// it as their Back (Esc, X), and on the game's own menus it taps the game's cancel (<see cref="CancelScan"/>).
         /// It never opens the PC menu, and the game never sees it as a raw mouse button.
         /// </summary>
@@ -67,9 +68,38 @@ namespace FFXU.Runtime.UI
             get
             {
                 if (_mouseBackFrames > 0) { _mouseBackFrames--; return true; }
-                return UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
+                return MouseBackPressed(UnityEngine.InputSystem.Mouse.current);
             }
         }
+
+        /// <summary>
+        /// Lane B587 (owner, 2026-12-21): the mouse's "back" this frame on <paramref name="mouse"/>: its back button, or
+        /// a right click while nothing on screen uses the right button itself (<see cref="RightButtonClaimed"/>). One
+        /// rule for every menu that takes <see cref="MouseBack"/>; the game itself never reads the right button (its
+        /// Iggy mouse queue passes buttons 0 and 2 only), so this takes nothing from it. No test counter: a host that
+        /// runs after <see cref="MouseBack"/>'s readers reads this to leave their test presses alone.
+        /// </summary>
+        internal static bool MouseBackPressed(UnityEngine.InputSystem.Mouse mouse)
+        {
+            if (mouse == null) return false;
+            if (mouse.backButton.wasPressedThisFrame) return true;
+            return mouse.rightButton.wasPressedThisFrame && !RightButtonClaimed();
+        }
+
+        /// <summary>
+        /// Lane B587: a screen that uses the right button for its own work, so a right click there is not Back: the room
+        /// map (right-drag slides it), the room graph (right-drag orbits the 3D view), the sphere grid (its own right
+        /// click backs out already) and a mod's window under the pointer. Tests set <see cref="RightButtonClaimedForTest"/>.
+        /// </summary>
+        internal static bool RightButtonClaimed()
+        {
+            if (RightButtonClaimedForTest != null) return RightButtonClaimedForTest();
+            return RoomMap.MapView.Active || DebugTools.RoomGraphView.Open || ModKeys.PointerOverWindow
+                || Ui.Instance?.Field?.Grid?.Open == true;
+        }
+
+        /// <summary>Tests (lane B587): stands in for <see cref="RightButtonClaimed"/>; null in a player.</summary>
+        internal static Func<bool> RightButtonClaimedForTest;
 
         private static int _mouseBackFrames;
 
