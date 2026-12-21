@@ -13,12 +13,13 @@ A KO'd party member in battle is drawn as a physics ragdoll. FFXU only draws dif
     end in, instead of joining its parent. After grouping, an end lighter than a sibling within 5% of the model's size
     joins its parent. So a kneecap or a second knee bone never gives the thigh two children (a stiff "trunk" joint
     with no knee). The thigh is a limb root, the shin a limb middle and the foot hangs off the shin.
-  - Lane B589: an end that is its parent group's only child and starts within 5% of the model's size of the
-    parent's first bone joins the parent (one pass). HD Rikku's (`c107`) face bone 132 sat 2.8% from her skull 117
-    and was its own body: the skull became a limb root (85°), the face a limb middle (60°), and the face swung away
-    from her hair, eyes and lashes, which ride the skull. Every bone under the rig map's `Head` now rides the skull's
-    body on all HD and outfit models (`HdRagdollCensusTests`); the standard `c00x` plans are unchanged (an end with a
-    sibling is left alone).
+  - Lane B589: the skull and every bone under it are one group before any other grouping
+    (`RagdollPlan.Options.Skull`). The skull is the bone the model's rig view names `Head`
+    (`RagdollModels.OptionsFor`): a swapped or retargeted HD model's mapped view names it, a classic view names none,
+    so the standard `c00x` plans are unchanged. Before this, HD Rikku's (`c107`) face bone was its own body and swung
+    away from her hair, eyes and lashes; Lulu's (`c103`) face and hair bones, the FFX-2 ponytails (`x2_c026`,
+    `x2_c202`) did the same, and Wakka's (`c102`) skull was taken into his chest. `HdRagdollCensusTests` checks every
+    bone under the rig map's `Head` rides the skull's body on all HD and outfit models.
   - The bodies live outside the model's hierarchy and set its bones each frame (`StateView3D.BodyOverride`).
 - **Falling** (`RagdollDirector`, `RagdollFloor`): when FFXU's battle view says a party member is KO'd, its body falls from the pose it was drawn in, with the game's own motion and a stagger away from the fiends. The floor collider (`BoxCollider`, at least 4000×4000) is always centered horizontally under the battle arena (never fixed at world origin, so distant field-map arenas such as `kino02` at Z≈3247 or `kino03` at Z≈3140 always have solid ground) at the lowest grounded party foot height snapped to the visible opaque ground mesh directly beneath the party; uneven arenas with raised steps or slopes (>1.25 units above party ground) add a compact local upward-facing `MeshCollider` over the flat safety box, and the floor refreshes whenever a new KO occurs with no bodies lying or after a map/stage shift. Soft bounds keep the body inside the arena; a body that slips below the floor is lifted clear of the surface (`RagdollFloor.RescueLift`).
 - **Joints about the rest pose** (lane B345): a body falls in whatever pose the game drew it in, often a low-HP kneel or curl (FFX-2 Rikku's and Yuna's weak poses kneel deep; Rikku's battle idle already crouches). The joints are made with the bodies turned to the model's rest pose (`BoneDriver`'s rest matrices, `RagdollModels`), so each joint's limits are measured from standing straight, not from the fall. Their anchors come from the fall pose, so the pivots meet where the body really is. A joint the fall bends past its limits starts with them widened to hold it (its bend plus 6°, at most 177°: no snap at the fall), and they narrow to the plan's over 1.2 s of game time (`RagdollRig.EaseTime`, eased). Before B345 the joints were made about the fall pose, so the curl was every joint's rest and the trunk's 18° kept it folded for good (the owner's "rigor mortis", build 171). `--ragdoll-rest=fall` gives that old behaviour back, only to compare.

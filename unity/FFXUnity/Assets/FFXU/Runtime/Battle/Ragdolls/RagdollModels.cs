@@ -125,7 +125,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var skin = new SkinMoment[bones.Count];
             RagdollPlan? plan = null;
             if (bones.Count > 1 && RagdollPlan.Measure(rig, bones, parents, rests, bind, skin, out float size, classicModel))
-                plan = RagdollPlan.Build(parents.ToArray(), bind, skin, size);
+                plan = RagdollPlan.Build(parents.ToArray(), bind, skin, size, OptionsFor(rig, bones));
             var model = new RagdollModel(name, plan is { Bodies: { Length: > 1 } } ? plan : null, bind);
             ByName[key] = model;
             Animation.RigReadAudit.NoteRagdollModel(rig.Mapped);
@@ -134,6 +134,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 : $"ffx ragdolls: {name}: no ragdoll ({bones.Count} bones; no readable skin)");
             return model;
         }
+
+        /// <summary>
+        /// Lane B589: the plan options for a model seen through <paramref name="rig"/>: its skull is the bone the rig
+        /// names <c>Head</c> (a mapped or retargeted view; a classic view names none and keeps the plan as before).
+        /// </summary>
+        internal static RagdollPlan.Options OptionsFor(Animation.IRigView rig, List<Transform> bones) =>
+            new() { Skull = rig.Bone(Animation.CanonicalRig.Head) is { } head ? bones.IndexOf(head) : -1 };
 
         /// <summary>For EditMode tests: clear cached plans.</summary>
         internal static void ResetForTest() => ByName.Clear();

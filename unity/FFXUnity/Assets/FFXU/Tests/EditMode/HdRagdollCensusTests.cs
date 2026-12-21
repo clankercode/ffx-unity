@@ -1,7 +1,7 @@
 // FFXU (lane B589, hd-rikku-ragdoll): the ragdoll plan on every real high-detail party model (c101..c108), the FFX-2
 // and wedding-dress outfit models: every bone under the skull (the rig map's Head element: face, jaw, eyes, lids,
 // lashes, hair cards) rides the skull's body, so a KO'd face never swings away from its hair. The standard models
-// (c001..c008) keep the plan they had before B589's rule.
+// (c001..c008) keep the plan they had before B589 (their classic rig view names no skull).
 // The models come from the player's own game (never from git): the test runs only when FFXU_HD_CENSUS_DIR points at an
 // import cache's chr folder holding the models and their .rig.json maps, as KoBodyCensusTests does.
 #nullable enable
@@ -37,15 +37,18 @@ namespace FFXU.Tests
             return string.IsNullOrEmpty(dir) || !Directory.Exists(dir) ? null : dir;
         }
 
-        /// <summary>The plan of the model at <paramref name="path"/>, with and without B589's only-child rule.</summary>
+        /// <summary>A model's bones and its ragdoll plan with and without B589's skull group.</summary>
         private sealed class Plans
         {
             public RagdollPlan Now = null!, Before = null!;
             public List<Transform> Bones = new();
             public List<int> Parents = new(), Elements = new();
+            public int Skull = -1;
         }
 
-        private static IEnumerator Load(string dir, string id, Transform root, Action<Plans> use)
+        /// <summary>The model's plans: <see cref="Plans.Now"/> with its skull (<paramref name="skullElement"/>, -1 none) as the
+        /// game builds it through a rig view that names <c>Head</c>, <see cref="Plans.Before"/> without (the plan before B589).</summary>
+        private static IEnumerator Load(string dir, string id, int skullElement, Transform root, Action<Plans> use)
         {
             string path = Path.Combine(dir, id + ".glb");
             Assert.IsTrue(File.Exists(path), $"{id}: missing {path}");
@@ -64,8 +67,9 @@ namespace FFXU.Tests
                 new StateView3D.BoneDriver(inst).List(p.Bones, p.Parents, p.Elements, rests);
                 var bind = new Matrix4x4[p.Bones.Count]; var skin = new SkinMoment[p.Bones.Count];
                 Assert.IsTrue(RagdollPlan.Measure(inst, p.Bones, p.Parents, rests, bind, skin, out float size), $"{id}: measured");
-                p.Now = RagdollPlan.Build(p.Parents.ToArray(), bind, skin, size);
-                p.Before = RagdollPlan.Build(p.Parents.ToArray(), bind, skin, size, new RagdollPlan.Options { OnlyChildJoins = false });
+                p.Skull = skullElement < 0 ? -1 : p.Elements.IndexOf(skullElement);
+                p.Now = RagdollPlan.Build(p.Parents.ToArray(), bind, skin, size, new RagdollPlan.Options { Skull = p.Skull });
+                p.Before = RagdollPlan.Build(p.Parents.ToArray(), bind, skin, size);
                 use(p);
             }
             finally { UnityEngine.Object.DestroyImmediate(inst.Root); }
@@ -91,9 +95,9 @@ namespace FFXU.Tests
                     var map = RigMap.Parse(File.ReadAllText(Path.Combine(dir!, id + ".rig.json")), out string error);
                     Assert.IsNotNull(map, $"{id}: rig map: {error}");
                     Assert.IsTrue(map!.TryBone(CanonicalRig.Head, out var head), $"{id}: rig map has no Head");
-                    yield return Load(dir!, id, root.transform, p =>
+                    yield return Load(dir!, id, head.Element, root.transform, p =>
                     {
-                        int skull = p.Elements.IndexOf(head.Element);
+                        int skull = p.Skull;
                         if (skull < 0) { problems.Add($"{id}: no bone drives Head element {head.Element}"); return; }
                         int under = 0, apart = 0, apartBefore = 0;
                         var names = new List<string>();
@@ -126,7 +130,10 @@ namespace FFXU.Tests
             Assert.AreEqual(HighDetail.Length, checkedModels);
         }
 
-        /// <summary>The standard models' plans are the same bodies they were before B589's rule.</summary>
+        /// <summary>
+        /// The standard models' plans are the same bodies they were before B589: their battle rig view (classic) names no
+        /// <c>Head</c>, so <see cref="RagdollModels.OptionsFor"/> gives no skull and the plan is built as before.
+        /// </summary>
         [UnityTest]
         public IEnumerator StandardModelsKeepTheirPlans()
         {
@@ -139,8 +146,11 @@ namespace FFXU.Tests
             {
                 foreach (string id in Standard)
                 {
-                    yield return Load(dir!, id, root.transform, p =>
+                    yield return Load(dir!, id, -1, root.transform, p =>
                     {
+                        var view = new Runtime.Animation.ClassicRigView(p.Bones[0].root.gameObject);
+                        var options = RagdollModels.OptionsFor(view, p.Bones);
+                        if (options.Skull != -1) problems.Add($"{id}: the classic view names a skull ({options.Skull})");
                         if (!p.Now.BodyOf.SequenceEqual(p.Before.BodyOf) || p.Now.Bodies.Length != p.Before.Bodies.Length)
                             problems.Add($"{id}: {p.Before.Bodies.Length} -> {p.Now.Bodies.Length} bodies");
                     });
