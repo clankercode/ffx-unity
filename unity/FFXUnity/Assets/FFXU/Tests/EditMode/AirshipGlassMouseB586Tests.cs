@@ -380,6 +380,64 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OrbitSlowCounterYawEasesBackToZeroAfterReleaseSoGameLookIsUntouched()
+        {
+            var go = new GameObject("TestAirshipHopOrbitRelease");
+            try
+            {
+                var hop = go.AddComponent<AirshipUiCameraHop>();
+                var pivot = new Vector3(40f, 0f, -40f);
+                float radius = 40f, height = 59f;
+                float now = 1f;
+                hop.Advance(now);
+                hop.SetOrbitSlow(true);
+
+                Vector3 rawPos = default;
+                Quaternion rawRot = Quaternion.identity;
+                for (int step = 0; step <= 40; step++)
+                {
+                    now += 1f / 60f;
+                    hop.Advance(now);
+                    float rad = (20f + step * 1f) * Mathf.Deg2Rad;
+                    rawPos = new Vector3(pivot.x + Mathf.Sin(rad) * radius, height, pivot.z + Mathf.Cos(rad) * radius);
+                    rawRot = Quaternion.LookRotation(new Vector3(pivot.x, -5f, pivot.z) - rawPos, Vector3.up);
+                    hop.ApplySlowOrbit(rawPos, rawRot, pivot, out _, out _);
+                }
+
+                Assert.That(Mathf.Abs(hop.OrbitCounterYaw), Is.GreaterThan(15f),
+                    "accumulated ~20 deg counter-yaw while Glass/Minimal was open");
+
+                // Same-frame look switch (Release followed immediately by SetOrbitSlow(true)) keeps counter-yaw continuous.
+                float yawBeforeSwitch = hop.OrbitCounterYaw;
+                hop.Release();
+                hop.SetOrbitSlow(true);
+                now += 1f / 60f;
+                hop.Advance(now);
+                Assert.That(hop.OrbitCounterYaw, Is.EqualTo(yawBeforeSwitch).Within(1e-3f),
+                    "Glass <-> Minimal switch preserves orbit continuity");
+
+                // Closing Glass/Minimal (Release without reopening) must ease counter-yaw back to 0 so the game's own
+                // look and its 2D overlay arrows stay aligned with the 3D globe.
+                hop.Release();
+                for (int i = 0; i < 180; i++)
+                {
+                    now += 1f / 60f;
+                    hop.Advance(now);
+                }
+
+                bool applied = hop.ApplySlowOrbit(rawPos, rawRot, pivot, out var drawnPos, out var drawnRot);
+                Assert.That(hop.OrbitAtRest, Is.True, "orbit counter-yaw settles back to rest after Release");
+                Assert.That(applied, Is.False, "once settled, game camera pose is untouched");
+                Assert.That(Vector3.Distance(drawnPos, rawPos), Is.LessThan(1e-4f));
+                Assert.That(Quaternion.Angle(drawnRot, rawRot), Is.LessThan(1e-3f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void EveryUniqueDestinationHasAMapMarkInBothGlassAndMinimal()
         {
             foreach (var take in new[] { AirshipUiTake.Glass, AirshipUiTake.Readout })
