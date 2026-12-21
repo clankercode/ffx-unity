@@ -3504,6 +3504,18 @@ Options: `--showcase-seconds=S` (10), `--showcase-quality=Q` (97), `--showcase-p
 `--party=HEX`) and `--showcase-auto` (auto-battle), `--showcase-speed=X`, `--showcase-look=classic|remastered`,
 `--showcase-cam=game|free|third|first`, `--showcase-fov=F`, `--showcase-hold` (keep the free camera's hold).
 
+The clip runs on its own clock (lockstep). The game is held at its frame boundary and stepped `30 x speed / 60`
+updates per video frame. Every view draws the moment the clip's clock is at: the snapshot blend comes from
+`GameStateView.ClipAlpha` and Unity's time from `Time.captureDeltaTime`. So the clip plays at the game's real pace,
+evenly, however slowly the frames are written (2560x1440 JPEGs write at about 20 fps on test-box). A held game makes no
+sound in step with the pictures, so `audio.wav` is a real-time take of the same scene straight after the frames. Lay
+music over it, or record speech scenes with `--showcase-realtime`, which records the running game as it goes (the old
+way: steady only when the box keeps 60 fps). `clip.txt` gives `clock=`, `stepped=`, `late=` (steps the game did not
+finish in 5 s: the run fails) and the mean `dt` Unity saw. The run also fails unless the updates between the first
+and last frame are the clip's own length of game time within one (`ShowcaseMath.PaceHolds`). The sound is the game's
+own mix as `ffxu_audio_pull` hands it to Unity (all AudioQueue buses: music, ambience, voices, effects). Movie and
+replacement clips play on their own Unity sources and are not in it.
+
 Camera scripts (each turns the free camera on):
 - `--showcase-path=T,EX,EY,EZ,TX,TY,TZ[,FOV];...`: a Catmull-Rom path through eye and look-at keys; `--showcase-rel`
   makes it relative to the leader's feet, `--showcase-ease` eases the whole move so it starts and ends still.

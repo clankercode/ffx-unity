@@ -210,5 +210,79 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShowcaseMath.ParseTimeline("x:look=classic"), Is.Null);
             Assert.That(ShowcaseMath.ParseTimeline("look=classic"), Is.Null);
         }
-    }
+    
+        [Test]
+        public void LockstepStepsThirtyUpdatesASecondAtOneTimes()
+        {
+            // 60 video frames a second, 30 game updates: one update every other frame, the frame between half way
+            Assert.That(ShowcaseMath.UpdatesBy(0, 1), Is.EqualTo(0));
+            Assert.That(ShowcaseMath.UpdatesBy(1, 1), Is.EqualTo(1));
+            Assert.That(ShowcaseMath.AlphaAt(1, 1), Is.EqualTo(0.5f).Within(1e-6f));
+            Assert.That(ShowcaseMath.UpdatesBy(2, 1), Is.EqualTo(1));
+            Assert.That(ShowcaseMath.AlphaAt(2, 1), Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(ShowcaseMath.UpdatesBy(3, 1), Is.EqualTo(2));
+            Assert.That(ShowcaseMath.UpdatesBy(720, 1), Is.EqualTo(360), "12 s of clip is 360 updates");
+        }
+
+        [TestCase(1.0)]
+        [TestCase(2.0)]
+        [TestCase(0.5)]
+        [TestCase(1.5)]
+        [TestCase(4.0)]
+        public void LockstepMovesTheDrawnMomentEvenlyEveryFrame(double speed)
+        {
+            // the moment drawn (updates before the newest + alpha) moves the same amount each frame: no judder
+            double step = 30 * speed / 60, owed = 0;
+            for (int f = 1; f <= 600; f++)
+            {
+                owed += ShowcaseMath.UpdatesPerFrame(speed);
+                long n = ShowcaseMath.UpdatesFor(owed);
+                double drawn = n - 1 + ShowcaseMath.AlphaFor(owed);
+                Assert.That(drawn, Is.EqualTo(f * step).Within(1e-4), $"frame {f} at x{speed}");
+                Assert.That(n, Is.EqualTo(ShowcaseMath.UpdatesBy(f, speed)), "the running sum and the closed form agree");
+                Assert.That(n, Is.GreaterThanOrEqualTo(owed - 1e-6), "the newest update is at or past the moment drawn");
+            }
+            Assert.That(ShowcaseMath.UpdatesBy(600, speed), Is.EqualTo((long)Math.Round(300 * speed)), "10 s of clip");
+        }
+
+        [Test]
+        public void NFramesMoveTheGameNOverSixtySecondsWithinOneUpdate()
+        {
+            // shot 01's first take (real-time clock written at ~20 fps): 720 frames moved the game 1,095 updates
+            Assert.That(ShowcaseMath.PaceHolds(720, 1095, 1), Is.False, "the real-time take ran 3x fast");
+            // lockstep at 1x: 720 frames = 12 s = 360 updates (719 intervals of half an update, rounded up)
+            Assert.That(ShowcaseMath.PaceHolds(720, 360, 1), Is.True);
+            Assert.That(ShowcaseMath.PaceHolds(720, 359, 1), Is.True, "within one update");
+            Assert.That(ShowcaseMath.PaceHolds(720, 358, 1), Is.False);
+            Assert.That(ShowcaseMath.PaceHolds(720, 362, 1), Is.False);
+            // what the lockstep loop itself steps lands inside the rule at every speed
+            foreach (double speed in new[] { 0.5, 1, 1.5, 2, 4 })
+            {
+                double owed = 0; long stepped = 0;
+                for (int f = 1; f < 720; f++) { owed += ShowcaseMath.UpdatesPerFrame(speed); stepped = ShowcaseMath.UpdatesFor(owed); }
+                Assert.That(ShowcaseMath.PaceHolds(720, stepped, speed), Is.True, $"x{speed}");
+            }
+        }
+
+        [Test]
+        public void ASpeedThatIsNotAPositiveNumberIsOneTimes()
+        {
+            Assert.That(ShowcaseMath.UpdatesPerFrame(0), Is.EqualTo(0.5));
+            Assert.That(ShowcaseMath.UpdatesPerFrame(-2), Is.EqualTo(0.5));
+            Assert.That(ShowcaseMath.UpdatesPerFrame(double.NaN), Is.EqualTo(0.5));
+            Assert.That(ShowcaseMath.UpdatesPerFrame(double.PositiveInfinity), Is.EqualTo(0.5));
+        }
+
+        [Test]
+        public void TheClipsAlphaWinsOverTheRealClockAndClears()
+        {
+            try
+            {
+                GameStateView.ClipAlpha = 0.25f;
+                Assert.That(GameStateView.ClipAlpha, Is.EqualTo(0.25f));
+            }
+            finally { GameStateView.ClipAlpha = null; }
+            Assert.That(GameStateView.ClipAlpha, Is.Null, "a normal run draws on the real clock");
+        }
+}
 }

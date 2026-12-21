@@ -23,6 +23,49 @@ namespace FFXU.Runtime
         /// frames at <paramref name="fps"/>.</summary>
         internal static long AudioFramesFor(int frames, int rate, int fps = Fps) => (long)frames * rate / fps;
 
+        /// <summary>The game's updates a second at 1× (its 30 Hz frame).</summary>
+        internal const double UpdatesPerSecond = 30;
+
+        /// <summary>
+        /// Lockstep: the game updates that must have run before video frame <paramref name="frame"/> (0-based, drawn at
+        /// <paramref name="frame"/>/60 s) is drawn, when the clip's game clock runs at <paramref name="speed"/>. The
+        /// views draw between the update before and the newest, so the newest must be at or past the clip's moment:
+        /// the moment rounded up (frame 0 is the start and needs none).
+        /// </summary>
+        internal static long UpdatesBy(int frame, double speed, int fps = Fps) =>
+            frame <= 0 ? 0 : UpdatesFor(frame * UpdatesPerSecond * speed / fps);
+
+        /// <summary>
+        /// Lockstep: where frame <paramref name="frame"/> falls between the update before the newest (0) and the newest
+        /// (1). At 1× every other frame is a whole update (1) and the ones between are half way (0.5), so motion is even
+        /// at 60 fps from the game's 30 updates a second.
+        /// </summary>
+        internal static float AlphaAt(int frame, double speed, int fps = Fps) =>
+            frame <= 0 ? 1f : AlphaFor(frame * UpdatesPerSecond * speed / fps);
+
+        /// <summary>The whole updates that must have run for the clip's game clock to stand at <paramref name="owed"/>
+        /// updates (rounded up: the newest snapshot is at or past the moment drawn).</summary>
+        internal static long UpdatesFor(double owed) => owed <= 0 ? 0 : (long)Math.Ceiling(owed - 1e-9);
+
+        /// <summary>Where the clock at <paramref name="owed"/> updates falls between the update before the newest (0)
+        /// and the newest (1).</summary>
+        internal static float AlphaFor(double owed) =>
+            owed <= 0 ? 1f : (float)Math.Clamp(1 - (UpdatesFor(owed) - owed), 0.0, 1.0);
+
+        /// <summary>The updates one video frame moves the clip's game clock at <paramref name="speed"/> (a speed that
+        /// is not a positive number counts as 1×).</summary>
+        internal static double UpdatesPerFrame(double speed, int fps = Fps) =>
+            UpdatesPerSecond * (speed > 0 && !double.IsInfinity(speed) ? speed : 1) / fps;
+
+        /// <summary>
+        /// Lane B588: whether a clip of <paramref name="frames"/> video frames moved the game by its own length of game
+        /// time: <paramref name="updates"/> (the newest update at the last frame minus at the first) within 1 of the
+        /// (frames − 1) / 60 s owed at <paramref name="speed"/>. A real-time capture written slower than 60 fps fails
+        /// (shot 01's first take: 1,095 updates over 720 frames, 360 owed).
+        /// </summary>
+        internal static bool PaceHolds(int frames, long updates, double speed, int fps = Fps) =>
+            frames > 0 && Math.Abs(updates - UpdatesFor((frames - 1) * UpdatesPerFrame(speed, fps))) <= 1;
+
         /// <summary>A 16-bit PCM WAV's whole size in bytes: the 44-byte header and the samples.</summary>
         internal static long WavBytes(long audioFrames, int channels) => 44 + audioFrames * channels * 2;
 
