@@ -51,16 +51,18 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// choice is being flown).</summary>
         public bool Step(int delta) => Move(delta, wrap: true);
 
-        /// <summary>The mouse wheel: one row per notch, the list following the cursor as for the keys
-        /// (<paramref name="notches"/> &gt; 0 is down). The wheel stops at the ends: a spun wheel never throws the list
-        /// round to its other end.</summary>
+        /// <summary>The mouse wheel: scrolls the list view (<see cref="Top"/>) by <paramref name="notches"/> rows
+        /// (<paramref name="notches"/> &gt; 0 is down) without changing <see cref="Index"/>. Stops at the list's ends:
+        /// a spun wheel never wraps the list.</summary>
         public bool Wheel(int notches)
         {
-            if (notches == 0) return false;
-            bool moved = false;
-            int n = Math.Min(Math.Abs(notches), Math.Max(1, Count));
-            for (int i = 0; i < n; i++) moved |= Move(Math.Sign(notches), wrap: false);
-            return moved;
+            if (Count == 0 || Chosen >= 0 || notches == 0) return false;
+            int maxTop = Math.Max(0, Count - Visible);
+            int nextTop = Clamp(Top + notches, 0, maxTop);
+            if (nextTop == Top) return false;
+            Top = nextTop;
+            Version++;
+            return true;
         }
 
         private bool Move(int delta, bool wrap)
