@@ -51,8 +51,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
     /// carries at least <see cref="Options.MinShare"/> of the skin and there are at most
     /// <see cref="Options.MaxBodies"/> (lane B425: a light group with an end below it takes the end in instead, and an
     /// end beside a heavier sibling joins its parent, so a knee or elbow helper never turns a thigh or upper arm into
-    /// a stiff trunk; cloth carries no weight, <see cref="AccumulateSkin"/>; lane B589: an only-child end beside its
-    /// parent, such as a high-detail face bone off the skull, joins the parent). Each body gets a capsule fitted to its part of the skin, and a joint to its
+    /// a stiff trunk; cloth carries no weight, <see cref="AccumulateSkin"/>; lane B589: the skull and every bone under it are one
+    /// body, <see cref="Options.Skull"/>). Each body gets a capsule fitted to its part of the skin, and a joint to its
     /// parent whose limits follow from where it sits in the tree.
     /// </summary>
     internal sealed class RagdollPlan
@@ -65,9 +65,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             public float SamePlace = .01f;
             /// <summary>Lane B425: an end within this share of the model's size of a heavier sibling is a helper bone.</summary>
             public float Beside = .05f;
-            /// <summary>Lane B589: an end that is its parent's only child and starts beside the parent joins it (false: the
-            /// plan before B589, for the census's unchanged-standard-models check).</summary>
-            public bool OnlyChildJoins = true;
+            /// <summary>
+            /// Lane B589: the skull bone (the rig map's <c>Head</c>; -1 unknown). It and every bone under it (face, jaw,
+            /// eyes, lids, lashes, hair cards) are one body, so no part of the head swings apart from the rest.
+            /// </summary>
+            public int Skull = -1;
         }
 
         internal struct Body
@@ -115,6 +117,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
             int Find(int i) { while (head[i] != i) i = head[i]; return i; }
             void Merge(int c) { int p = Find(parent[c]); head[c] = p; mass[p] += mass[c]; mass[c] = 0; }
 
+            // Lane B589: the skull and every bone under it are one group, before any other grouping, so the head is one
+            // body (HD Rikku's face bone, Lulu's face and hair bones and FFX-2 Rikku's ponytail were bodies of their own
+            // that swung apart from the skull; Wakka's skull was taken into his chest)
+            int skull = options.Skull;
+            if (skull > 0 && skull < n)
+                for (int i = skull + 1; i < n; i++)
+                {
+                    int k = parent[i];
+                    while (k > skull) k = parent[k];
+                    if (k != skull) continue;
+                    head[i] = skull; mass[skull] += mass[i]; mass[i] = 0;
+                }
             // bones at their parent's place are one joint
             float near = options.SamePlace * size;
             for (int i = n - 1; i >= 0; i--)
@@ -190,22 +204,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     }
                 }
             }
-            // Lane B589: an end that is its parent group's only child and starts beside the parent's own first bone (a
-            // high-detail face bone hung off the skull, whose hair, eyes and lashes stay on the skull) is part of that
-            // body, not a limb: as its own body it turned the skull into a limb root and swung away from the hair
-            // (one pass, children after their parents: a parent that just took its end in is not visited again, so the
-            // rule never climbs a chain of short bodies)
-            if (options.OnlyChildJoins)
-                for (int g = 0; g < n; g++)
-                {
-                    if (!IsGroup(g) || HasChildGroup(g)) continue;
-                    int over = Find(parent[g]);
-                    if ((Place(rest[g]) - Place(rest[over])).magnitude >= beside) continue;
-                    bool alone = true;
-                    for (int o = 0; o < n && alone; o++)
-                        if (o != g && IsGroup(o) && Find(parent[o]) == over) alone = false;
-                    if (alone) Merge(g);
-                }
+
 
             var index = new int[n];
             var leads = new List<int>();
