@@ -335,7 +335,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   slowdown planted in the work (about 2x-2.5x idle), with the idle ratio, the measured one and the raw ms printed.
   Work that cannot run twice as it is gets a fresh setup per block, outside the timed part (`Least(prepare, work)`),
   and several such works take their blocks in rounds, so one burst of load cannot sit on every block of one.
-  Step-count asserts stay as they are. A bound that only says "does not hang" (200 ms and up, on work that should
+  Step-count asserts stay as they are, with one limit (lane B592): a bound under `ModBudget.MostInstructions` is a
+  speed assert in disguise whenever the call's time budget is worth about that many instructions. Every EditMode
+  test starts with a 500 ms load budget (`RealDataIsolation`), which a tight Lua loop spends in about 50 million
+  instructions in the editor, the cap itself: `AnEndlessLoopIsStoppedWithinItsBudget` and `NativeCapsStopPatternDos`
+  failed at exactly 50,000,000 (releases 277, 283, 284). Such a test accepts either stop, the cap or the clock, and
+  asserts what the budget guarantees; a stop the clock must make gets a budget that has already run out
+  (`TheClockAloneStopsAnEndlessLoop`). A bound that only says "does not hang" (200 ms and up, on work that should
   take about 0 ms) may stay on the wall clock.
 
 ## Definition of done (a lane's deliverable)
