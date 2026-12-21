@@ -104,14 +104,17 @@ namespace FFXU.Tests.EditMode
             System.Array.ConvertAll(keys, _ => Quaternion.identity));
 
         private static void Run(ClothChainDriver cloth, Body b, int frames, System.Action<int>? pose = null,
-            System.Action<int>? after = null)
+            System.Action<int>? after = null, bool holdOdd = false)
         {
             const float dt = 1f / 60f;
             cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
             for (int f = 1; f <= frames; f++)
             {
-                pose?.Invoke(f);
-                cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                // Lane B585: holdOdd draws two frames an update (60 fps over 30 updates): every other frame no game time
+                // passes and the cloth is ticked with dt 0, as StateView3D does; the body moves only on the stepping frames.
+                bool held = holdOdd && (f & 1) == 1;
+                if (!held) pose?.Invoke(f);
+                cloth.Tick(null, 0, held ? 0f : (holdOdd ? 2f * dt : dt), 1f, cut: false, null, b.Root.transform);
                 after?.Invoke(f);
             }
         }
@@ -558,7 +561,8 @@ namespace FFXU.Tests.EditMode
         }
 
         private static (float Joint, float Skin, float Deepest, int Under) StillTrain(bool rest, bool skinFloor, float ribH, float thick = 0f,
-            int panels = 3, float stepH = 0f, float walk = 0f, float deck = 0f)
+            int panels = 3, float stepH = 0f, float walk = 0f, float deck = 0f, bool holdOdd = false,
+            System.Action<ClothChainDriver, List<Transform>>? end = null)
         {
             var b = Build(body =>
             {
@@ -669,7 +673,7 @@ namespace FFXU.Tests.EditMode
                 // walking: the body moves away from the train (-z) after the train has settled, dragging it along
                 // the walk speeds up over half a second, as a walk starts (a step to full speed is itself a jolt)
                 System.Action<int>? move = walk > 0f
-                    ? f => { if (f > 120) b.Root.transform.position += Vector3.back * (walk / 60f * Mathf.Min(1f, (f - 120) / 30f)); }
+                    ? f => { if (f > 120) b.Root.transform.position += Vector3.back * ((holdOdd ? 2f : 1f) * walk / 60f * Mathf.Min(1f, (f - 120) / 30f)); }
                     : null;
                 LastWorst = "";
                 LastDrawnUnder = 0f;
@@ -704,7 +708,8 @@ namespace FFXU.Tests.EditMode
                         if (f > 120) skin = Mathf.Max(skin, (q - lastS[i]).magnitude);
                         lastS[i] = q;
                     }
-                });
+                }, holdOdd);
+                end?.Invoke(drv, joints);
                 return (joint, skin, deepest, under);
             }
             finally
@@ -843,6 +848,93 @@ namespace FFXU.Tests.EditMode
             {
                 ClothChainDriver.DrawLift = was;
             }
+        }
+
+        /// <summary>Lane B585: the dragged deck train's joints at the end of a run, local to their parents, after
+        /// <paramref name="off"/> takes the drawing lift off (null: as left).</summary>
+        private static Vector3[] DeckJoints(bool lift, bool holdOdd, System.Action<ClothChainDriver>? off, out float drawLift,
+            out int liftedAfter)
+        {
+            Vector3[] at = System.Array.Empty<Vector3>();
+            float most = 0f;
+            int after = 0;
+            bool was = ClothChainDriver.DrawLift;
+            try
+            {
+                ClothChainDriver.DrawLift = lift;
+                StillTrain(true, true, 0f, 0f, walk: 3f, deck: 0.07f, holdOdd: holdOdd, end: (drv, joints) =>
+                {
+                    most = drv.LastDrawLift;
+                    off?.Invoke(drv);
+                    after = ClothChainDriver.LiftedDriverCount;
+                    at = new Vector3[joints.Count];
+                    for (int i = 0; i < joints.Count; i++) at[i] = joints[i].localPosition;
+                });
+            }
+            finally
+            {
+                ClothChainDriver.DrawLift = was;
+                ClothChainDriver.UnliftAll();
+            }
+            drawLift = most;
+            liftedAfter = after;
+            return at;
+        }
+
+        private static float Apart(Vector3[] a, Vector3[] b)
+        {
+            Assert.AreEqual(a.Length, b.Length);
+            float most = 0f;
+            for (int i = 0; i < a.Length; i++) most = Mathf.Max(most, (a[i] - b[i]).magnitude);
+            return most;
+        }
+
+        [Test]
+        public void TheDrawingLiftComesOffWithoutAnotherTick()
+        {
+            // Lane B585 (lead, risk 3: the tick or the lift turned off mid-run: a room change pools the actor, F7 to
+            // Classic stops the cloth tick, an attach replaces the driver; risk 2: readers between lift and restore). The
+            // lift is put back by the frame's start (UnliftAll, before the ragdolls and the game's pose) and by Reset (the
+            // pool), whether or not the driver is ticked again: every joint is then exactly where the run without the lift
+            // left it.
+            var plain = DeckJoints(false, false, null, out _, out _);
+            var lifted = DeckJoints(true, false, null, out float lift, out _);
+            var frame = DeckJoints(true, false, _ => ClothChainDriver.UnliftAll(), out _, out int left);
+            var pooled = DeckJoints(true, false, d => d.Reset(), out _, out _);
+            float shown = Apart(lifted, plain), afterFrame = Apart(frame, plain), afterPool = Apart(pooled, plain);
+            TestContext.WriteLine($"dragged deck train: drawing lift {lift:F4}, joints moved by it {shown:F4}; after the " +
+                $"frame-start unlift {afterFrame:F6} ({left} drivers still lifted), after Reset (pool) {afterPool:F6}");
+            Assert.Greater(lift, 0.01f, "the deck train is lifted for drawing");
+            Assert.Greater(shown, 0.01f, "the lift moves joints");
+            Assert.Less(afterFrame, 1e-5f, "the frame-start unlift puts every joint back");
+            Assert.AreEqual(0, left, "no driver is left lifted");
+            Assert.Less(afterPool, 1e-5f, "Reset (pooling) puts every joint back");
+        }
+
+        [Test]
+        public void FramesWithNoTickNeitherLoseNorStackTheLift()
+        {
+            // Lane B585 (lead, risk 1: at 60 fps over 30 updates every other drawn frame has no game time; the cloth is
+            // ticked with dt 0 there). Each tick takes the last lift off before anything else, so a held frame draws the
+            // train lifted again (not lost), lifted once (not stacked), and the simulation under it is the same as a run
+            // with no lift at all (nothing blended into the next pose).
+            var plain = DeckJoints(false, true, null, out _, out _);
+            var lifted = DeckJoints(true, true, _ => ClothChainDriver.UnliftAll(), out float lift, out _);
+            float sim = Apart(lifted, plain);
+            float drawn;
+            bool was = ClothChainDriver.DrawLift;
+            try
+            {
+                ClothChainDriver.DrawLift = true;
+                StillTrain(true, true, 0f, 0f, walk: 3f, deck: 0.07f, holdOdd: true);
+                drawn = LastDrawnUnder;
+            }
+            finally { ClothChainDriver.DrawLift = was; ClothChainDriver.UnliftAll(); }
+            TestContext.WriteLine($"60 fps over 30 updates, dragged deck train: drawn vertex under the floor {drawn:F4}, " +
+                $"last lift {lift:F4}, joints after the unlift vs no lift {sim:F6}");
+            Assert.LessOrEqual(drawn, 0.02f, "a held frame draws the train on the plating (the lift is not lost)");
+            Assert.LessOrEqual(lift, ClothChainDriver.DrawLiftMax, "the lift is not stacked frame on frame");
+            Assert.Less(sim, 1e-5f, "the lift never reaches the simulated joints");
         }
 
         [Test]
