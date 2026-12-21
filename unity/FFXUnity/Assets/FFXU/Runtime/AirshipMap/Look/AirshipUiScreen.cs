@@ -740,6 +740,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             var hop = _hop;
             if (hop == null) return;
             if (!Shown) { hop.Release(); return; }
+            hop.SetOrbitSlow(true);
             var focus = new Vector2((_viewLeft + PanelSize.x) * 0.5f, ViewY);
             if (chosen >= 0)
             {
