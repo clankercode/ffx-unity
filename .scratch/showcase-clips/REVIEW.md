@@ -1,5 +1,5 @@
 land with follow-ups
-reviewed head 6cb1cbde1 (lead delta review of 4b921db51..6cb1cbde1: "walks let go short of exits; fail names cause")
+reviewed head 2d576f3ac (lead delta review of 6cb1cbde1..2d576f3ac tooling: auto orbit, zoom, pace, boosters, turn ring, pointer)
 
 ## Findings
 - MapExit.KeepClear (25) is the one value: FieldLoopPlanner.ExitMargin and ShowcaseMath.WalkExitMargin both alias it;
@@ -26,5 +26,19 @@ reviewed head 6cb1cbde1 (lead delta review of 4b921db51..6cb1cbde1: "walks let g
   line where a walk was aimed at a door, and no room change.
 - Earlier follow-ups from the tooling review still stand (PullFrames 1 ms main-thread sleep, HideOverlays closure every
   16th frame, WarpWait scan-rule doc).
+
+## Delta review 2d576f3ac (lead): land with follow-ups
+Tooling delta from ffxu-dev, 5 files.
+- Checked OK: auto orbit (radius 0/auto = 1.3x the room scale; fails cleanly when the scale isn't known); the
+  --showcase-zoom clamp; PaceHoldsOwed (owed accumulated per frame at that frame's speed, so shot 18 is judged right);
+  boosters read back from game state with a 12-try cap; the turn ring matched by texture + tech 2 + UV row, its flag a
+  static bool in the draw loop (negligible), cleared in Finish and at clip end; the BoosterView hide cleared the same
+  way; the pointer texture destroyed in OnDestroy; the earlier PlayerRoot summary nit is fixed.
+- Follow-up nit (fix if touched again, not blocking): a glide or drag with no earlier mouse action creates the pointer
+  at the target (MouseAt(to)), so the first glide doesn't move. Start it at the screen centre, or say in the header
+  that a glide needs an earlier mouse= action. (Takes put a mouse= action before any glide.)
+- Follow-up: HideTurnRing and ShowcaseHide are statics, so a clip that dies without Finish/OnDestroy would leave them
+  set. Fine for a self-test-only process; noted in REPORT.
+- Tools stay frozen; any new flag goes to the lead first.
 
 Owner check: none (dev tooling only).
