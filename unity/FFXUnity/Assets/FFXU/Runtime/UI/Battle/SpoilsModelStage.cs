@@ -67,8 +67,13 @@ namespace FFXU.Runtime.UI.Battle
             public readonly SkinMirrorCull MirrorCull = new();
             public int MirrorRevision;
             public readonly List<DrawCall> Draws = new();
-            /// <summary>Skinned parts told to skin on every draw (lane B590), reset when the slot clears.</summary>
+            /// <summary>Skinned parts told to skin on every draw (lane B590), let go when the slot clears.</summary>
             public readonly List<SkinnedMeshRenderer> Skins = new();
+            /// <summary>
+            /// Each of <see cref="Skins"/>'s own <c>updateWhenOffscreen</c> before the stage set it, in the same order:
+            /// the slot clears back to that (the library gives its skins on), never to off.
+            /// </summary>
+            public readonly List<bool> SkinOffscreen = new();
         }
 
         private static readonly int LinearOut = Shader.PropertyToID("_ffx_linear_out");
@@ -457,9 +462,13 @@ namespace FFXU.Runtime.UI.Battle
                 // and LoadingView do for their hidden actors.
                 if (part.Renderer is SkinnedMeshRenderer skin && !LegacySkinningForTest)
                 {
+                    if (!slot.Skins.Contains(skin))
+                    {
+                        slot.Skins.Add(skin);
+                        slot.SkinOffscreen.Add(skin.updateWhenOffscreen); // its own value, kept for when the slot clears
+                    }
                     skin.forceMatrixRecalculationPerRender = true;
                     skin.updateWhenOffscreen = true;
-                    if (!slot.Skins.Contains(skin)) slot.Skins.Add(skin);
                 }
                 part.Renderer.GetSharedMaterials(_materials);
                 int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
@@ -704,9 +713,10 @@ namespace FFXU.Runtime.UI.Battle
                 if (slot.Skins[i] != null)
                 {
                     slot.Skins[i].forceMatrixRecalculationPerRender = false;
-                    slot.Skins[i].updateWhenOffscreen = false;
+                    slot.Skins[i].updateWhenOffscreen = slot.SkinOffscreen[i];
                 }
             slot.Skins.Clear();
+            slot.SkinOffscreen.Clear();
         }
 
         /// <summary>Destroys every render texture, command buffer, and model instance when the screen closes.</summary>
