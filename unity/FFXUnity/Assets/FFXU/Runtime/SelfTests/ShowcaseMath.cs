@@ -115,6 +115,36 @@ namespace FFXU.Runtime
         internal static bool FreeCamPassesStick(bool showcaseRun, bool scripted, bool stickActions) =>
             showcaseRun && scripted && stickActions;
 
+        /// <summary>Lane B588: the game's boosters a clip asks for with --showcase-boost (a random battle mid-walk stalls
+        /// the lockstep clip; a lost staged battle ends it in a game over).</summary>
+        [Flags]
+        internal enum Boost { None = 0, NoEncounters = 1, Supercharge = 2 }
+
+        /// <summary>The game's booster keys: F3 cycles the encounter rate (1 normal, 0 none, 2 frequent), F2 is
+        /// supercharge.</summary>
+        internal const int EncounterKey = 0x3d, SuperchargeKey = 0x3c;
+
+        /// <summary>Reads --showcase-boost=noenc,super (either or both, any order); null when a word is unknown.</summary>
+        internal static Boost? ParseBoost(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Boost.None;
+            var b = Boost.None;
+            foreach (string part in text!.Split(','))
+                switch (part.Trim().ToLowerInvariant())
+                {
+                    case "noenc": b |= Boost.NoEncounters; break;
+                    case "super": b |= Boost.Supercharge; break;
+                    default: return null;
+                }
+            return b;
+        }
+
+        /// <summary>The key to tap next for the wanted boosters given what the game reads now, or 0 when they hold.</summary>
+        internal static int BoostKey(Boost want, int encounters, bool supercharge) =>
+            (want & Boost.NoEncounters) != 0 && encounters != 0 ? EncounterKey
+            : (want & Boost.Supercharge) != 0 && !supercharge ? SuperchargeKey
+            : 0;
+
         /// <summary>The farthest --showcase-walk goes without a fourth number (game units: about two character heights
         /// past the save sphere, well short of a room's exits).</summary>
         internal const float WalkMaxDefault = 30f;

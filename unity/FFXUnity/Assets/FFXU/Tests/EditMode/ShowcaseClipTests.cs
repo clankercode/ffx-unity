@@ -97,6 +97,22 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void BoostersReadAndTapUntilTheGameHoldsThem()
+        {
+            Assert.That(ShowcaseMath.ParseBoost(null), Is.EqualTo(ShowcaseMath.Boost.None));
+            Assert.That(ShowcaseMath.ParseBoost("noenc"), Is.EqualTo(ShowcaseMath.Boost.NoEncounters));
+            Assert.That(ShowcaseMath.ParseBoost(" super , NOENC"), Is.EqualTo(ShowcaseMath.Boost.NoEncounters | ShowcaseMath.Boost.Supercharge));
+            Assert.That(ShowcaseMath.ParseBoost("noenc,fast"), Is.Null, "an unknown word fails the clip, not ignored");
+            var both = ShowcaseMath.Boost.NoEncounters | ShowcaseMath.Boost.Supercharge;
+            Assert.That(ShowcaseMath.BoostKey(both, encounters: 1, supercharge: false), Is.EqualTo(0x3d), "F3 cycles encounters first");
+            Assert.That(ShowcaseMath.BoostKey(both, encounters: 2, supercharge: false), Is.EqualTo(0x3d), "frequent is not none");
+            Assert.That(ShowcaseMath.BoostKey(both, encounters: 0, supercharge: false), Is.EqualTo(0x3c), "then F2");
+            Assert.That(ShowcaseMath.BoostKey(both, encounters: 0, supercharge: true), Is.EqualTo(0));
+            Assert.That(ShowcaseMath.BoostKey(ShowcaseMath.Boost.Supercharge, encounters: 1, supercharge: true), Is.EqualTo(0), "encounters left alone");
+            Assert.That(ShowcaseMath.BoostKey(ShowcaseMath.Boost.None, encounters: 2, supercharge: false), Is.EqualTo(0));
+        }
+
+        [Test]
         public void ANormalLaunchNeverRecords()
         {
             var normal = new[] { "FFXUnity", "--devsave=7" };

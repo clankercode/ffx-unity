@@ -10,6 +10,8 @@
 //   --showcase-jump=MAP,ENTRANCE     once in the field, jump there first (MAP decimal or 0x..)
 //   --showcase-battle=F,G,N          then start that battle (with --party=HEX, eight bytes, to choose who fights)
 //   --showcase-auto                  in battle, turn the game's auto-battle on and confirm its turns
+//   --showcase-boost=noenc,super     before the battle or walk, the game's boosters: no random encounters (F3) and/or
+//                                    supercharge (F2), read back from the game's state; the clip fails if they don't hold
 //   --showcase-speed=X               the game's speed for the clip (1 without)
 //   --showcase-look=classic|remastered   the look at the start (the player's own without)
 //   --showcase-cam=game|free|third|first the camera (game without); free with one of:
@@ -175,6 +177,27 @@ namespace FFXU.Runtime
                 }
                 yield return WaitFor(() => Ready(host), 120, "map " + map);
                 Say($"in map {map}");
+            }
+
+            if (ShowcaseMath.ParseBoost(GameSettings.Arg("showcase-boost")) is not { } boost)
+            { Finish(false, "--showcase-boost is not noenc,super: " + GameSettings.Arg("showcase-boost")); yield break; }
+            if (boost != ShowcaseMath.Boost.None)
+            {
+                // the game's own boosters, read back from its state: a random battle would stall a walking clip, and a
+                // staged battle the party loses ends in a game over
+                yield return WaitFor(() => host.View.Current is { } s && s.World.PlayerControl && Ready(host), 120, "the control before the boosters");
+                int key = 0;
+                for (int tries = 0; tries < 12; tries++)
+                {
+                    var b = host.View.Current!.Boosters;
+                    if ((key = ShowcaseMath.BoostKey(boost, b.Encounters, b.Powerup)) == 0) break;
+                    SelfTestInput.TapIfIdle(host, key, 3);
+                    yield return new WaitForSecondsRealtime(0.6f);
+                }
+                var now = host.View.Current!.Boosters;
+                if (ShowcaseMath.BoostKey(boost, now.Encounters, now.Powerup) != 0)
+                { Finish(false, $"the boosters did not switch (encounters {now.Encounters}, supercharge {now.Powerup})"); yield break; }
+                Say($"boosters: encounters {now.Encounters}, supercharge {now.Powerup}");
             }
 
             if (GameSettings.Arg("showcase-battle") is { Length: > 0 } battle)
