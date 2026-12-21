@@ -24,6 +24,14 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   432 B, and under the same load `FrameDecodeDoesNotAllocateWireIndicesOrFlagsForBattleDraw` failed 18/20 and
   `FallingWaterShapesLoopTurnoverAndReentryDoNotAllocate` 20/20; both assert after the window now. The source scan
   fails both shapes. All six `EffectAllocTests` windows: 0/40 under load after.
+- (e) `ModdingTests.AnEndlessLoopIsStoppedWithinItsBudget`: release 283 (2026-12-22) failed it in the full run
+  and in its one-test rerun on x-boss at load ~11 (also failed once in 277). `pcall-loop`'s `BudgetSteps` reached
+  the 50,000,000 hard cap before its 4 ms (warm-up: load-budget) clock stopped it, so line 439 (`< MostInstructions`)
+  failed; the class alone passed 480/479/0/1. The stop itself worked (both loops stopped with "budget"). Fix: let the
+  test accept either stop when the clock is starved, or have the budget read the clock more often inside a `pcall`
+  re-entry; never raise the cap. Logged in `.scratch/release-283/flakes.txt`.
+- (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
+  283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
 
 
 
@@ -88,6 +96,44 @@ once (genk09, Moonflow) draws its first frames before the foliage worker ends: 8
 Native set; the same holds for any uncovered room with a long foliage build. Fix the class: hold the room's first
 drawn frame (or fade plants in) until the foliage build ends, capped like the 2 s reveal timeout; census uncovered
 room entries for frames drawn before plants.
+
+## B589 hd-rikku-ragdoll: LANDED 76464bd9a (lane b9af21b13, review head 3d31a74bb, REVIEW bb62c6f81)
+Owner (build 281, Calm Lands nagi00_a, HD Rikku KO'd at x2): blue ribbons stood stiff in a V; face pulled down from
+the neck, hair where the skull was. Landed: skull rule in `RagdollPlan.Build` (the rig view's `Head` bone and every
+bone under it are one ragdoll body; standard plans byte-for-byte unchanged, Classic views name no Head); ragdoll-only
+`ClothChainDriver` per swapped HD node on its first ragdolled frame (B483 unmapped strips, outfit hair), standing
+driver skipped while lying and resumed with `ContinueFromPose` on get-up. Review (Opus high): land with follow-ups,
+3 fixes: KO close-ups from front/behind/above, never under the ground (78b05e731); close-up eye clamped near the head
+bone (c107's skin box reaches 5 units over her head, 3d31a74bb); doc model names (27ea9b9ad). Census with
+FFXU_HD_CENSUS_DIR 167/164/0/3; live x1 16/16 on 3d31a74bb, ragdolls 0.220 ms, cloth about +0.29 ms main; batch 267
+236/230/0/6 (census skipped: no cache in the batch). Owner check 534.
+Follow-ups: (a) HD Rikku "census c007: not curled" hit exactly 10.0 deg once in 7 runs (SkeletonNode_3, was <= 2.5
+before): watch release self-tests; if it repeats retune that joint or the skull mass, never the threshold; (b)
+`--rig-seam=identity` gives standard models a Head and so changes their plans (dev only; ignore the seam in
+OptionsFor or accept); (c) unity.sh should forward FFXU_HD_CENSUS_DIR (and the cache be synced) so the census runs
+on x-left and in land batches; (d) x4 not run live; (e) skull-carrying joint kinds differ (LimbMiddle on c102/c043/
+c121, Trunk on x2_c001), limits not retuned for the heavier head; (f) `_replacementClothCount` counts undrawn actors
+(log only).
+
+## B590 spoils-model-blank: LANDED 2759c2be2 (lane 3ed62654c, review head 52213adb6) - owner fault still OPEN
+Owner (build 281, Calm Lands nagi07, results after Abaddon): Rikku's Devastator tile was dark with a tiny speck.
+Landed: tiles show a loading arc (`SpoilsModelStage.Loading`, class `br-spoil-loading`) until the model is drawn
+once, `Failed` slots keep the old empty tile; staged skins get `forceMatrixRecalculationPerRender` +
+`updateWhenOffscreen`, each skin's own flags given back on clear (review fix 0d1dd6457); framing bounds from
+`BakeMesh` (once per staging, scratch mesh freed in Release); log lines `ffx spoils 3D: wNNN staged: ...` and a
+`moved after staging` line on first draw (review fix f1358b369); framing census (`SpoilsFramingCensusTests`, 75
+models, MinFill 0.35, lowest real 0.39; needs `FFXU_SPOILS_CENSUS_DIR`). Lane by Opus medium; review glm54 medium:
+land with follow-ups. The lane's cause does not hold: the library already set `updateWhenOffscreen` on every skin,
+and posed bounds equal rest bounds in all 20 skinned weapon models, so neither half changes a real model.
+Devastator is w061 (w_name.bin record 0x03e), not w064 (Iron Grip). The owner's picture is the whole claw at about
+0.22 scale, turned ~90 degrees, up-left: drawn where it was not framed. Not reproduced. Filter 99/98/0/1; batch 266
+165/164/0/1. Owner check 533.
+Follow-ups: (a) the owner's fault: the next report's `ffx spoils 3D:` lines decide it: `moved after staging` -> re-
+frame at first draw; a sane `staged` line (w061: 1 part, 1 skinned, long side ~4.5) with a small claw -> the draw
+side (tile UVs, viewport, driver skinning); (b) reproduce under the owner's conditions: real battle from the Calm
+Lands field, x2, UI scale 85 %, HD models on, OpenGLCore, the owner's mods; (c) `tools/unity.sh` should forward
+`FFXU_SPOILS_CENSUS_DIR` to x-left so the census runs; (d) give the first skin test an assertion it does not set
+itself; (e) the arc can stay on a slot that is ready but never drawn (no time cap, by design).
 
 ## B585 wedding-train-floor: LANDED 790a0babe (lane 8842968f8, review head bb5199718)
 Owner (hiku19, Yuna's wedding dress): the train flickered and clipped into the deck, its tail stood off the plating,

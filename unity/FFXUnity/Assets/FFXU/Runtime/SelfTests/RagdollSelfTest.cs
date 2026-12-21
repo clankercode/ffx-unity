@@ -58,6 +58,7 @@ namespace FFXU.Runtime
         private readonly List<string> _verdicts = new();
         private bool _failed;
         private float _costSeconds;
+        private int _costBodies = 3;
         private double _costOnMs, _costOffMs, _costHookMs, _costHookMost;
         private long _costFrames, _costOffFrames, _costBytes, _costBytesMost, _costHookFrames;
         private (double StepMs, double FollowMs, long Steps) _costSplit;
@@ -184,9 +185,18 @@ namespace FFXU.Runtime
                     }
                     if (_costSeconds > 0)
                     {
-                        RagdollDirector.SimulatedKo = 1u << 0 | 1u << 1 | 1u << 4;
+                        // Lane B589: the front-line fighters drawn (a party battler's index is its character), not 0, 1 and 4
+                        // only, so a --party with Rikku or Lulu in front measures their bodies too
+                        uint front = 0;
+                        foreach (var b in s.Battlers)
+                            if (b.Index < BattlerInfo.FirstMonster && b.Index < 32 && b.Exists && !b.Dead
+                                && BattleHudView.ActorOf(s, b.Index) is { } a && GameStateView.Drawn(a))
+                                front |= 1u << b.Index;
+                        RagdollDirector.SimulatedKo = front != 0 ? front : 1u << 0 | 1u << 1 | 1u << 4;
+                        _costBodies = 0;
+                        for (uint m = RagdollDirector.SimulatedKo; m != 0; m &= m - 1) _costBodies++;
                         director.TakeCost();
-                        Debug.Log($"ffx selftest ragdolls: the three fighters KO'd in the drawing only at update {s.Update}, for the cost");
+                        Debug.Log($"ffx selftest ragdolls: {_costBodies} front-line fighter(s) KO'd in the drawing only at update {s.Update}, for the cost");
                         Next(Step.Cost, now);
                         break;
                     }
@@ -588,7 +598,9 @@ namespace FFXU.Runtime
                             Shot($"census-b{battler}-rest", s);
                             _closeAt = now; _closeShots = 0; _deadline = now + 15;
                         }
-                        if (!AimFace(world)) { Debug.Log($"ffx selftest ragdolls: no face close-up for battler {battler}"); _closeAt = -1; }
+                        // B589 review: front, behind, above, each over the head (never under the ground)
+                        var koView = _closeShots == 0 ? KoView.Front : _closeShots == 1 ? KoView.Behind : KoView.Above;
+                        if (!AimFace(world, koView)) { Debug.Log($"ffx selftest ragdolls: no face close-up for battler {battler}"); _closeAt = -1; }
                         else if (now - _closeAt >= 1.0 + .5 * _closeShots)
                         {
                             FaceShot($"face-b{battler}-ko-{_closeShots + 1}", s, world, battler);
@@ -970,7 +982,7 @@ namespace FFXU.Runtime
                     (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
                     _costDrift = director.TakeDrift();
                     _costAsleep = director.TakeAsleep();
-                    Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
+                    Verdict(director.Bodies.Count == _costBodies, $"{director.Bodies.Count} of {_costBodies} bodies lay through the measurement");
                     CostLine("falling and coming to rest, at 60 fps");
                     Debug.Log($"ffx selftest ragdolls: cost: the first KO's first two steps {director.FirstStepMs[0]:F3} and {director.FirstStepMs[1]:F3} ms "
                         + "(the session's first steps with ragdolls: a one-off)");
@@ -1220,8 +1232,9 @@ namespace FFXU.Runtime
                 how = "the skeleton bone nearest its eye height";
             }
             if (bone == null) { Debug.Log($"ffx selftest ragdolls: battler {battler} has no head bone"); return false; }
-            // the head's middle over the bone (the skin's box middle is the body's, and a stance leans)
-            eye = new Vector3(bone.position.x, eye.y, bone.position.z);
+            // the head's middle over the bone (the skin's box middle is the body's, and a stance leans); the height
+            // is kept near the head bone, since a skin's box can reach well over the head
+            eye = new Vector3(bone.position.x, EyeHeight(box.max.y, height, bone.position.y), bone.position.z);
             var face = PoseSelfTest.FacingOf(root);
             _faceBone = bone;
             _faceSlot = a.Slot;
@@ -1229,7 +1242,7 @@ namespace FFXU.Runtime
             _faceLocalDir = bone.InverseTransformDirection(face);
             _faceDist = height / 3; // a fighter is about 1.8 m tall: 0.6 m out
             Debug.Log(FormattableString.Invariant(
-                $"ffx selftest ragdolls: face of battler {battler} ({world.VisualModelName(a.Slot)}): head {bone.name} ({how}), eye at {eye:F1}, faces ({face.x:F2}, {face.z:F2}), height {height:F1}, camera {_faceDist:F1} out"));
+                $"ffx selftest ragdolls: face of battler {battler} ({world.VisualModelName(a.Slot)}): head {bone.name} ({how}) at height {bone.position.y:F1}, skin top {box.max.y:F1}, eye at {eye:F1}, faces ({face.x:F2}, {face.z:F2}), height {height:F1}, camera {_faceDist:F1} out"));
             return true;
         }
 
@@ -1237,20 +1250,68 @@ namespace FFXU.Runtime
         /// B462 review: holds the drawn camera in front of the face found by <see cref="CaptureFace"/>, about 0.6 m out
         /// along the way the face points now (standing, or lying however the body fell), looking at eye height.
         /// </summary>
-        private bool AimFace(StateView3D world)
+        private bool AimFace(StateView3D world, KoView view = KoView.Standing)
         {
             if (_faceBone == null || !_faceBone) return false;
             var at = _faceBone.TransformPoint(_faceLocalAt);
             var dir = _faceBone.TransformDirection(_faceLocalDir);
             if (!(dir.sqrMagnitude > 1e-8f) || !RagdollGuard.Finite(at)) return false;
-            dir.Normalize();
-            var from = at + dir * _faceDist;
-            // a face turned straight up (lying on its back): look down from a hair off the vertical, so the view keeps
-            // a steady roll
-            if (Mathf.Abs(dir.y) > .97f) from += Vector3.forward * (_faceDist * .05f);
-            world.CloseUp = (from, at);
+            world.CloseUp = (CloseUpFrom(at, dir, _faceDist, view), at);
             world.CloseUpFov = 35f;
             return true;
+        }
+
+        /// <summary>The most the eye sits over the head bone, as a part of the skin's height (a head is about 1/8).</summary>
+        internal const float EyeOverHead = .07f;
+
+        /// <summary>
+        /// B589 review: the eye height of a face close-up: the skin box's top twelfth, but never more than
+        /// <see cref="EyeOverHead"/> of the height over the head bone, nor under it. HD Rikku's (c107) skins reach about 5
+        /// units over her head (a box 21.2 high against Yuna's 17), so the top-twelfth eye sat in the air: the standing
+        /// close-up showed only grass, and, kept in the head bone's frame, the KO close-up aimed at the ground beside her.
+        /// </summary>
+        internal static float EyeHeight(float boxTop, float height, float headY)
+        {
+            float eye = boxTop - height / 12;
+            return Mathf.Clamp(eye, headY, headY + height * EyeOverHead);
+        }
+
+        /// <summary>B589 review: where a face close-up looks from.</summary>
+        internal enum KoView { Standing, Front, Behind, Above }
+
+        /// <summary>The least rise of a KO close-up over the head (sin 20°): never under the ground the body lies on.</summary>
+        internal const float KoMinRise = .34f;
+
+        /// <summary>
+        /// B589 review: the camera of a face close-up, <paramref name="dist"/> from <paramref name="at"/> (the head).
+        /// Standing: along the face. A KO'd body's face can point into the ground (lying face down), where the old
+        /// close-up put the camera under the floor and showed a boot or a cloth strip against the sky; so a KO view
+        /// rises at least <see cref="KoMinRise"/> over the head: Front on the face's side, Behind on the back of the
+        /// head (the owner's 0214/0216 view), Above nearly straight down.
+        /// </summary>
+        internal static Vector3 CloseUpFrom(Vector3 at, Vector3 face, float dist, KoView view)
+        {
+            var dir = face.sqrMagnitude > 1e-8f ? face.normalized : Vector3.back;
+            var flat = new Vector3(dir.x, 0, dir.z);
+            flat = flat.sqrMagnitude > 1e-6f ? flat.normalized : Vector3.back;
+            switch (view)
+            {
+                case KoView.Behind:
+                    dir = -dir;
+                    flat = -flat;
+                    break;
+                case KoView.Above:
+                    // a hair off the vertical toward the face, so the view keeps a steady roll
+                    dir = (Vector3.up + flat * .05f).normalized;
+                    break;
+            }
+            if (view != KoView.Standing && dir.y < KoMinRise)
+                dir = flat * Mathf.Sqrt(1 - KoMinRise * KoMinRise) + Vector3.up * KoMinRise;
+            // a face turned straight up (lying on its back): look down from a hair off the vertical, so the view keeps
+            // a steady roll
+            var from = at + dir * dist;
+            if (view != KoView.Above && Mathf.Abs(dir.y) > .97f) from += Vector3.forward * (dist * .05f);
+            return from;
         }
 
         /// <summary>B462 review: a face still and its eye line (HP, the drawing-only KO bit, lids and closed-eye frame).</summary>
