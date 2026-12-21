@@ -3761,6 +3761,13 @@ with no flicker and no clipping into the deck; while she stands, the back feathe
 train past the console can look detached from some angles (older than this change, a follow-up).
 Result:
 
+### 533. B590 spoils-model-blank: results-screen weapon tiles show a loading arc, then the model (cause still open)
+Build: the first build with B590, OpenGLCore if you can. Win a battle that drops weapons (Calm Lands, Rikku's
+Devastator if it comes up): each 3D weapon tile shows a small turning arc until its model is drawn, then the model
+fills the tile. If a tile is dark or shows a tiny turned model again, send a bug report from that screen: its log
+lines starting `ffx spoils 3D:` say whether the model moved after it was framed or was drawn wrong.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -24,6 +24,14 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   432 B, and under the same load `FrameDecodeDoesNotAllocateWireIndicesOrFlagsForBattleDraw` failed 18/20 and
   `FallingWaterShapesLoopTurnoverAndReentryDoNotAllocate` 20/20; both assert after the window now. The source scan
   fails both shapes. All six `EffectAllocTests` windows: 0/40 under load after.
+- (e) `ModdingTests.AnEndlessLoopIsStoppedWithinItsBudget`: release 283 (2026-12-22) failed it in the full run
+  and in its one-test rerun on x-boss at load ~11 (also failed once in 277). `pcall-loop`'s `BudgetSteps` reached
+  the 50,000,000 hard cap before its 4 ms (warm-up: load-budget) clock stopped it, so line 439 (`< MostInstructions`)
+  failed; the class alone passed 480/479/0/1. The stop itself worked (both loops stopped with "budget"). Fix: let the
+  test accept either stop when the clock is starved, or have the budget read the clock more often inside a `pcall`
+  re-entry; never raise the cap. Logged in `.scratch/release-283/flakes.txt`.
+- (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
+  283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
 
 
 
@@ -88,6 +96,26 @@ once (genk09, Moonflow) draws its first frames before the foliage worker ends: 8
 Native set; the same holds for any uncovered room with a long foliage build. Fix the class: hold the room's first
 drawn frame (or fade plants in) until the foliage build ends, capped like the 2 s reveal timeout; census uncovered
 room entries for frames drawn before plants.
+
+## B590 spoils-model-blank: LANDED 2759c2be2 (lane 3ed62654c, review head 52213adb6) - owner fault still OPEN
+Owner (build 281, Calm Lands nagi07, results after Abaddon): Rikku's Devastator tile was dark with a tiny speck.
+Landed: tiles show a loading arc (`SpoilsModelStage.Loading`, class `br-spoil-loading`) until the model is drawn
+once, `Failed` slots keep the old empty tile; staged skins get `forceMatrixRecalculationPerRender` +
+`updateWhenOffscreen`, each skin's own flags given back on clear (review fix 0d1dd6457); framing bounds from
+`BakeMesh` (once per staging, scratch mesh freed in Release); log lines `ffx spoils 3D: wNNN staged: ...` and a
+`moved after staging` line on first draw (review fix f1358b369); framing census (`SpoilsFramingCensusTests`, 75
+models, MinFill 0.35, lowest real 0.39; needs `FFXU_SPOILS_CENSUS_DIR`). Lane by Opus medium; review glm54 medium:
+land with follow-ups. The lane's cause does not hold: the library already set `updateWhenOffscreen` on every skin,
+and posed bounds equal rest bounds in all 20 skinned weapon models, so neither half changes a real model.
+Devastator is w061 (w_name.bin record 0x03e), not w064 (Iron Grip). The owner's picture is the whole claw at about
+0.22 scale, turned ~90 degrees, up-left: drawn where it was not framed. Not reproduced. Filter 99/98/0/1; batch 266
+165/164/0/1. Owner check 533.
+Follow-ups: (a) the owner's fault: the next report's `ffx spoils 3D:` lines decide it: `moved after staging` -> re-
+frame at first draw; a sane `staged` line (w061: 1 part, 1 skinned, long side ~4.5) with a small claw -> the draw
+side (tile UVs, viewport, driver skinning); (b) reproduce under the owner's conditions: real battle from the Calm
+Lands field, x2, UI scale 85 %, HD models on, OpenGLCore, the owner's mods; (c) `tools/unity.sh` should forward
+`FFXU_SPOILS_CENSUS_DIR` to x-left so the census runs; (d) give the first skin test an assertion it does not set
+itself; (e) the arc can stay on a slot that is ready but never drawn (no time cap, by design).
 
 ## B585 wedding-train-floor: LANDED 790a0babe (lane 8842968f8, review head bb5199718)
 Owner (hiku19, Yuna's wedding dress): the train flickered and clipped into the deck, its tail stood off the plating,
