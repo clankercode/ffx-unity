@@ -471,6 +471,67 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheHemPastTheLastJointRestsOnTheFloor()
+        {
+            // Owner report hiku19 (B585): the wedding train "clips into the ground a lot" even where its joints lay on the
+            // floor. The floor held the joints only; the dress's skin reaches past the last joint (the hem's edge), and
+            // where the last link slopes down onto the floor that skin went under it. Rule: the skin pass lifts sampled
+            // cloth skin under the floor too, by turning the link that carries it.
+            const float floorY = 2f;
+            float Deepest(bool floorEveryPath)
+            {
+                var b = Build(body =>
+                {
+                    var c0 = Node(body, "centre0", body.ByName[CanonicalRig.Hips], new Vector3(-0.15f, -0.2f, 0.9f));
+                    var c1 = Node(body, "centre1", c0, new Vector3(0f, -2.4f, 0f));
+                    var c2 = Node(body, "centre2", c1, new Vector3(0f, -2.4f, 0f));
+                    Node(body, "centre3", c2, new Vector3(0f, -2.4f, 0f));
+                });
+                var owner = new object();
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                var tris = new[]
+                {
+                    new Vector3(-400f, floorY, -400f), new Vector3(400f, floorY, -400f), new Vector3(400f, floorY, 400f),
+                    new Vector3(-400f, floorY, -400f), new Vector3(400f, floorY, 400f), new Vector3(-400f, floorY, 400f),
+                };
+                FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+                bool was = ClothChainDriver.FloorEveryPath;
+                try
+                {
+                    ClothChainDriver.FloorEveryPath = floorEveryPath;
+                    // The hem's edge: a row a unit past the last joint, on the last bone.
+                    var cloth = new List<(Vector3 P, string A, float WA, string B)>();
+                    for (int k = -2; k <= 2; k++)
+                        cloth.Add((b.ByName["centre3"].position + new Vector3(0.3f * k, -1f, 0f), "centre3", 1f, "centre2"));
+                    Skin(b, cloth);
+                    _bind.Clear();
+                    _bind["centre3"] = b.ByName["centre3"].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                    var map = Map(b, Chain(b, "Cloth.3", "centre0", "centre1", "centre2", "centre3"));
+                    var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                    var drv = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                    Assert.Greater(drv.SkinSampleCount, 0, "the hem is sampled");
+                    float deepest = float.NegativeInfinity;
+                    Run(drv, b, 180, after: f =>
+                    {
+                        if (f < 30) return;
+                        foreach (var (p, a, _, _) in cloth) deepest = Mathf.Max(deepest, floorY - Pose(b, a, p).y);
+                    });
+                    return deepest;
+                }
+                finally
+                {
+                    ClothChainDriver.FloorEveryPath = was;
+                    FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                    Object.DestroyImmediate(b.Root);
+                }
+            }
+            float without = Deepest(false), with = Deepest(true);
+            TestContext.WriteLine($"hem edge under the floor: {without:F3} -> {with:F3}");
+            Assert.Greater(without, 0.2f, $"with the joints alone on the floor the hem's edge goes under it ({without:F2})");
+            Assert.LessOrEqual(with, 0.05f, $"the hem's edge stays on the floor ({with:F2}; {without:F2} without)");
+        }
+
+        [Test]
         public void SkinBelowAShortLinkIsPushedByTheLinkAbove()
         {
             // Lane B577 (census c121): the wedding dress's panels hang on 7-link chains, and the shin walks into a hem seam
