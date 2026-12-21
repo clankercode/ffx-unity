@@ -392,9 +392,13 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>The least height a body fills on the picture (a share of its height) for its shot to be a close-up.</summary>
         internal const float CloseUpShare = 0.5f;
         /// <summary>The keepers' reach round the framed point, as a share of the picture's half-height there.</summary>
-        internal const float KeeperReach = 0.45f;
-        /// <summary>Where the keepers sit in the framed body's depth: 0 its box's nearest point, 1 its farthest.</summary>
-        internal const float KeeperDepth = 0.35f;
+        internal const float KeeperReach = 0.55f;
+        /// <summary>
+        /// Where the keepers sit in the framed body's depth: 0 its box's nearest point, 1 its farthest. The middle (review
+        /// of B584): the keepers fly round the body, seen beside it and hidden where the body stands in front of them,
+        /// never over the face (at 0.35 they sat on Auron's forehead and glasses in the sins06 stills).
+        /// </summary>
+        internal const float KeeperDepth = 0.5f;
         /// <summary>A keeper's head at most this many pixels wide on a 540-pixel-high picture (PyreSmoke's measure).</summary>
         internal const float KeeperMaxHalfPx = 24f;
 
@@ -463,8 +467,8 @@ namespace FFXU.Runtime.Looks.Fire
             if (!(z1 > camera.nearClipPlane)) return false;
             float cy0 = Mathf.Clamp01(y0), cy1 = Mathf.Clamp01(y1), cx0 = Mathf.Clamp01(x0), cx1 = Mathf.Clamp01(x1);
             if (cx1 <= cx0 || cy1 - cy0 < CloseUpShare) return false;
-            // a little nearer than the body box's middle (KeeperDepth): the keepers circle the body, most in front of it,
-            // some behind, as the swarm circles the person. The swarm's own depth is often the back of the box (the game's
+            // the body box's middle (KeeperDepth): the keepers fly at and behind it (PlaceKeepers), so the body hides
+            // those behind it and the rest show beside it. The swarm's own depth is often the back of the box (the game's
             // flies circle the root, which a posed body may stand far in front of), where every keeper would be hidden.
             float depth = Mathf.Max(Mathf.Lerp(z0, z1, KeeperDepth), 3f * camera.nearClipPlane);
             var at = new Vector3(Mathf.Clamp(0.5f * (cx0 + cx1), 0.3f, 0.7f), Mathf.Clamp(cy1 - 0.3f * (cy1 - cy0), 0.35f, 0.7f), depth);
@@ -520,7 +524,8 @@ namespace FFXU.Runtime.Looks.Fire
             { ReleaseKeepers(smoke); _keeperWhy = "not a close-up of the swarm's person"; return; }
             _keeping = true;
             _keeperWhy = "close-up";
-            float anchorDepth = Mathf.Max(Vector3.Dot(anchor - camera.transform.position, camera.transform.forward), 1e-3f);
+            var forward = camera.transform.forward;
+            float anchorDepth = Mathf.Max(Vector3.Dot(anchor - camera.transform.position, forward), 1e-3f);
             int room = Math.Max(Capacity - _tracker.ActiveCount - _companionCount, 0);
             int k = 0;
             _keeperCount = 0;
@@ -539,10 +544,15 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 _keeperSlot[k] = i;
                 _keeperOwner[k] = t.StableId;
-                var pos = anchor + (t.LastRenderPos - centre) * scale;
+                // the fly's own swirl, shrunk, but never nearer the camera than the body's middle depth (KeeperDepth): the
+                // body hides the keepers behind it, the rest show beside it, and none comes over the face
+                var offset = t.LastRenderPos - centre;
+                float toward = Vector3.Dot(offset, forward);
+                if (toward < 0f) offset -= forward * toward;
+                var pos = anchor + offset * scale;
                 float light = t.LastRenderAlpha * KeeperLight;
                 // no wider than KeeperMaxHalfPx at its own depth (maxWidth is the anchor's)
-                float kDepth = Vector3.Dot(pos - camera.transform.position, camera.transform.forward);
+                float kDepth = Vector3.Dot(pos - camera.transform.position, forward);
                 float width = Mathf.Min(t.HeadWidth, maxWidth * Mathf.Clamp(kDepth / anchorDepth, 0f, 1f));
                 if (!h.IsValid)
                     h = smoke.SpawnPlaced(pos, light, width, t.Seed * 131u + (uint)k + 7u, trailScale: Mathf.Clamp(width * 1.9f, 0.4f, 5.5f),

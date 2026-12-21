@@ -751,6 +751,48 @@ public sealed class FieldPyrefliesTests
         finally { Object.DestroyImmediate(go); }
     }
 
+    // review of B584: the keepers fly round the body, at and behind its middle depth, so the body hides the ones behind
+    // it and none is drawn over the face (the lane's keepers sat at 0.35 of the depth, on Auron's forehead and glasses)
+    [Test]
+    public void KeepersNeverComeNearerThanTheBodysMiddle()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var go = new GameObject("FieldPyrefliesTests sins06 keeper depth");
+        try
+        {
+            var camera = Sins06Camera(go);
+            var people = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, Sins06AuronBody) };
+            var field = new FieldPyreflies(smoke, () => false, into => { into.AddRange(people); return true; });
+            var ctx = new EffectContext(1f / 60f, 0.0, null, camera, true, null, Matrix4x4.identity);
+            var cap = Sins06Capture(Vector3.zero);
+            field.EnterLevel("/map/sins/sins06/", smoke);
+            field.Step(cap.Frame, i => cap.Ids[i], 2268u, 1f, false, smoke);
+            field.Place(smoke, 1f, in ctx);
+            Assert.That(field.KeeperCount, Is.GreaterThan(0), "the close-up keeps flies on the picture");
+            // the body's middle depth: its box's nearest and farthest corners along the view
+            var box = Sins06AuronBody;
+            float z0 = float.MaxValue, z1 = float.MinValue;
+            for (int c = 0; c < 8; c++)
+            {
+                var corner = box.center + Vector3.Scale(box.extents, new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1));
+                float z = camera.WorldToViewportPoint(corner).z;
+                z0 = Mathf.Min(z0, z);
+                z1 = Mathf.Max(z1, z);
+            }
+            float middle = 0.5f * (z0 + z1);
+            var pos = new List<Vector3>();
+            var width = new List<float>();
+            field.KeepersForTest(pos, width);
+            for (int k = 0; k < pos.Count; k++)
+                Assert.That(camera.WorldToViewportPoint(pos[k]).z, Is.GreaterThanOrEqualTo(middle - 1e-2f),
+                    $"keeper {k} at {pos[k]} is nearer the camera than the body's middle ({middle:F2})");
+            field.Kill();
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
     [Test]
     public void CloseUpFrameRefusesFarShotsAndBadInput()
     {
