@@ -147,6 +147,9 @@ namespace FFXU.Runtime.Animation
             public readonly Vector3[] PrevRest;
             public readonly Vector3[] PrevRestVel;
             public readonly bool[] RestPrimed;
+            /// <summary>Lane B585 (owner report 0207_hiku19, the wings twitch): how far the body pushed each link's rest
+            /// tip last tick (the pushed rest tip less the unpushed one).</summary>
+            public readonly Vector3[] PrevRestPush;
             // Lane B438: each link's origin at the last step, so a frame's substeps move the origin along its path.
             public readonly Vector3[] PrevOrigin;
             // Lane B438: each joint's bind-pose place in the chain root's parent space. A link's authored side of a leg,
@@ -177,6 +180,9 @@ namespace FFXU.Runtime.Animation
             /// last tick and after each stage of this one, and each link's highest footprint rise this tick.</summary>
             public Vector3[]? JumpAt;
             public float[]? JumpRise;
+            /// <summary>Lane B585 jump trace (sprung links): how far the rest tip's body push changed this tick, and how
+            /// far the body and cone moved the stepped tip.</summary>
+            public float[]? JumpRestPush, JumpTipCol;
             public bool JumpValid;
             /// <summary>Lane B585 (draw lift): how far each joint is lifted for drawing this frame (world units, straight
             /// up), its local position before and after the lift, and whether any joint of the chain is lifted. The next
@@ -224,6 +230,7 @@ namespace FFXU.Runtime.Animation
                 PrevRest = new Vector3[LinkCount];
                 PrevRestVel = new Vector3[LinkCount];
                 RestPrimed = new bool[LinkCount];
+                PrevRestPush = new Vector3[LinkCount];
                 PrevOrigin = new Vector3[LinkCount];
                 PoseRest = new Quaternion[LinkCount];
                 Written = new Quaternion[LinkCount];
@@ -1222,7 +1229,13 @@ namespace FFXU.Runtime.Animation
         private static void JumpSnap(ChainState st, int stage)
         {
             int n = st.LinkCount + 1;
-            if (st.JumpAt == null) { st.JumpAt = new Vector3[5 * n]; st.JumpRise = new float[st.LinkCount]; }
+            if (st.JumpAt == null)
+            {
+                st.JumpAt = new Vector3[5 * n];
+                st.JumpRise = new float[st.LinkCount];
+                st.JumpRestPush = new float[st.LinkCount];
+                st.JumpTipCol = new float[st.LinkCount];
+            }
             if (stage == 1 && !st.JumpValid) return;
             Vector3 root = st.Transforms[0].position;
             for (int k = 1; k < n; k++)
@@ -1265,11 +1278,13 @@ namespace FFXU.Runtime.Animation
                     float Part(int s) => (a[s * n + k] - a[(s - 1) * n + k]).magnitude / scale;
                     _jumpLines++;
                     Debug.Log(FormattableString.Invariant(
-                        $"ffx cloth jump: u {TraceUpdate} f {Time.frameCount} {st.Spec.Name} j {k} d {d:F3} dy {(a[4 * n + k].y - a[k].y) / scale:F3} pose {Part(1):F3} phys {Part(2):F3} skin {Part(3):F3} rest {Part(4):F3} rise {rise[k - 1]:F3} over {over:F3} dt {dt * 1000f:F1} cut {(cut ? 1 : 0)} still {st.Still:F2} seen {seen:F3} hi {hi:F3} od {od:F3} root {rootF:F3}"));
+                        $"ffx cloth jump: u {TraceUpdate} f {Time.frameCount} {st.Spec.Name} j {k} d {d:F3} dy {(a[4 * n + k].y - a[k].y) / scale:F3} pose {Part(1):F3} phys {Part(2):F3} skin {Part(3):F3} rest {Part(4):F3} rise {rise[k - 1]:F3} over {over:F3} dt {dt * 1000f:F1} cut {(cut ? 1 : 0)} still {st.Still:F2} seen {seen:F3} hi {hi:F3} od {od:F3} root {rootF:F3} rpush {st.JumpRestPush![k - 1]:F3} tcol {st.JumpTipCol![k - 1]:F3}"));
                 }
             }
             System.Array.Copy(a, 4 * n, a, 0, n);
             System.Array.Clear(rise, 0, rise.Length);
+            System.Array.Clear(st.JumpRestPush!, 0, rise.Length);
+            System.Array.Clear(st.JumpTipCol!, 0, rise.Length);
             st.JumpValid = !cut;
         }
 
@@ -1298,13 +1313,31 @@ namespace FFXU.Runtime.Animation
                     if (worldScale < 1e-5f || !float.IsFinite(worldScale)) worldScale = 1f;
                     if (!OnFloor(st, i, ref x, o, len, worldScale, count: false)) continue;
                     Quaternion q = Quaternion.FromToRotation(t - o, x - o);
+                    // Lane B585 round 3 (deck test, per-stage trace): turning the link swung every joint after its tip
+                    // about its joint, a lever: a tip lifted 0.09 onto a deck plate threw the next joint 0.18 up into
+                    // the air, and the next update's physics dropped it again (LastBack 0.16 at 0.09 plates). The
+                    // joints after the tip keep their lines and rise with it, by the tip's own lift.
+                    Quaternion keep = tip.rotation;
                     bone.rotation = q * bone.rotation;
                     // a pose-rest chain takes a local rotation it did not write for the pose: this one is ours
                     if (st.Spec.RestFromPose && st.WrittenValid) st.Written[i] = bone.localRotation;
-                    for (int k = i; k < st.LinkCount; k++)
+                    Vector3 lift = tip.position - t;
+                    bool carry = !RestCarryOld && i + 1 < st.LinkCount;
+                    if (carry)
                     {
-                        st.CurTip[k] = o + q * (st.CurTip[k] - o);
-                        st.PrevTip[k] = o + q * (st.PrevTip[k] - o);
+                        tip.rotation = keep;
+                        if (st.Spec.RestFromPose && st.WrittenValid) st.Written[i + 1] = tip.localRotation;
+                    }
+                    st.CurTip[i] = o + q * (st.CurTip[i] - o);
+                    st.PrevTip[i] = o + q * (st.PrevTip[i] - o);
+                    for (int k = i + 1; k < st.LinkCount; k++)
+                    {
+                        if (carry) { st.CurTip[k] += lift; st.PrevTip[k] += lift; }
+                        else
+                        {
+                            st.CurTip[k] = o + q * (st.CurTip[k] - o);
+                            st.PrevTip[k] = o + q * (st.PrevTip[k] - o);
+                        }
                     }
                     LastFloorLifts++;
                 }
@@ -1444,7 +1477,13 @@ namespace FFXU.Runtime.Animation
                     if (pd.sqrMagnitude > 1e-10f) bendParent = pd.normalized;
                 }
                 Vector3 restTip = origin + restDir * len;
-                if (collides) CollideBody(st, i + 1, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
+                if (collides)
+                {
+                    Vector3 freeRest = restTip;
+                    CollideBody(st, i + 1, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
+                    if (spec.HairSpring) SmoothRestPush(st, i, rootParent, origin, freeRest, ref restDir, ref restTip, len,
+                        worldScale, dt, cut);
+                }
 
                 if (cut || !st.Initialized || (st.CurTip[i] - origin).sqrMagnitude > len * len * 100f
                     || (spec.HairSpring && st.RestPrimed[i] && (restTip - st.PrevRest[i]).sqrMagnitude > len * len * 100f))
@@ -1483,6 +1522,8 @@ namespace FFXU.Runtime.Animation
                         dir = ClampCone(targetDir, dir, spec.MaxAngleDeg);
                         resolvedTip = origin + dir * len;
                         if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, authoredTip, targetDir, len, worldScale);
+                        if (st.JumpTipCol != null)
+                            st.JumpTipCol[i] = Mathf.Max(st.JumpTipCol[i], (resolvedTip - nextTip).magnitude / worldScale);
                     }
                     else
                     {
@@ -1682,6 +1723,59 @@ namespace FFXU.Runtime.Animation
             st.Vel[i] = v;
             return restTip + x;
         }
+
+        /// <summary>
+        /// Lane B585 (owner report 0207_hiku19: "the wings on the wedding dress kind of twitch"): the body's push on a
+        /// sprung link's rest tip, let go over <see cref="RestPushSeconds"/> in the chain root's parent frame. The
+        /// capsule rules switch on and off at their edges, so a feather resting against her side had its rest tip jump a
+        /// third of a unit for one tick and back; the spring holds its offset from that rest tip and reads its speed for
+        /// inertia, so the drawn feather jumped with it and was kicked. The stepped tip still meets the body every tick.
+        /// </summary>
+        private static void SmoothRestPush(ChainState st, int i, Transform? frame, Vector3 origin, Vector3 freeRest,
+            ref Vector3 restDir, ref Vector3 restTip, float len, float worldScale, float dt, bool cut)
+        {
+            Vector3 pushW = restTip - freeRest;
+            Vector3 push = frame != null ? frame.InverseTransformVector(pushW) : pushW;
+            Vector3 prev = st.PrevRestPush[i];
+            if (st.JumpRestPush != null)
+            {
+                Vector3 prevW = frame != null ? frame.TransformVector(prev) : prev;
+                st.JumpRestPush[i] = Mathf.Max(st.JumpRestPush[i], (pushW - prevW).magnitude / worldScale);
+            }
+            // A cut, the first tick, or a spring restarted (a pause, a reset): the push is taken whole, as before.
+            if (SprayPushOld || cut || !st.Initialized || !st.RestPrimed[i])
+            {
+                st.PrevRestPush[i] = push;
+                return;
+            }
+            // A push that grows is taken whole (a rest tip left inside her would have the spring fight the body every tick
+            // and pump the feather up to its cone); only a push that lets go is eased out, so one tick off and back on no
+            // longer moves the rest tip.
+            if (push.sqrMagnitude >= prev.sqrMagnitude)
+            {
+                st.PrevRestPush[i] = push;
+                return;
+            }
+            Vector3 eased = RestPushSeconds <= 1e-6f ? push
+                : dt > 1e-6f ? prev + (push - prev) * (1f - Mathf.Exp(-dt / RestPushSeconds)) : prev;
+            st.PrevRestPush[i] = eased;
+            Vector3 tip = freeRest + (frame != null ? frame.TransformVector(eased) : eased) - origin;
+            if (tip.sqrMagnitude <= 1e-10f) return;
+            restDir = tip.normalized;
+            restTip = origin + restDir * len;
+        }
+
+        /// <summary>Lane B585: how long (seconds) the body's push on a sprung link's rest tip takes to let go (a time
+        /// constant).</summary>
+        internal static float RestPushSeconds = ParseSeconds(GameSettings.Arg("cloth-spray-push-tau"), 0.06f);
+
+        private static float ParseSeconds(string? text, float fallback) =>
+            float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                out float v) && float.IsFinite(v) && v >= 0f ? v : fallback;
+
+        /// <summary>Lane B585, for the tests and the before clip (<c>--cloth-spray-push-old</c>): the body's push on a
+        /// sprung link's rest tip is taken whole every tick, as before.</summary>
+        internal static bool SprayPushOld = GameSettings.Flag("cloth-spray-push-old");
 
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
@@ -1886,6 +1980,9 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B585, for the tests that show the fault (and <c>--cloth-parent-guard-old</c> for the before
         /// clip): a link whose joint is less than half a clearance over the tip's floor is refused, as before.</summary>
         internal static bool ParentGuardOld = GameSettings.Flag("cloth-parent-guard-old");
+        /// <summary>Lane B585 round 3, for the deck test and the before clip (<c>--cloth-rest-carry-old</c>): the end-of-tick
+        /// floor pass turns the joints after a lifted tip with its link (a lever), as before.</summary>
+        internal static bool RestCarryOld = GameSettings.Flag("cloth-rest-carry-old");
 
         /// <summary>
         /// Lane B585: replaces <paramref name="floor"/> by a higher floor under the link's footprint, if there is one: the
