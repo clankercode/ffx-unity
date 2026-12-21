@@ -281,6 +281,9 @@ namespace FFXU.Runtime.Looks.Underwater
         /// <summary>Walks the leader through the room's points with the game's stick (the dive key held for <c>+dive</c>).</summary>
         private IEnumerator Walk(GameHost host, Room r)
         {
+            string? held = null; // lane B588: not while a room hold stops the game; the cap fails the census
+            yield return WarpWait.UntilGameRunning(host, why => held = why);
+            if (held != null) { Finish(false, $"walk in {r.Spec}: {held}"); yield break; }
             string level = host.View.Current?.World.Level ?? "";
             if (r.Dive) host.Game!.ScanInput(DiveKey, true);
             try

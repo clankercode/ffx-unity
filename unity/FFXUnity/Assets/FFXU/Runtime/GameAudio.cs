@@ -42,6 +42,9 @@ namespace FFXU.Runtime
         /// <summary>Diagnostics (<c>--selftest-focus-audio</c>): when on, the audio thread sums the squares of the mix's
         /// first channel before the gain (<see cref="MeterRms"/>).</summary>
         internal static volatile bool Meter;
+        /// <summary>Lane B588: while set, Unity's audio thread takes nothing from the game's mix (it plays silence), because
+        /// a lockstep showcase clip pulls it on the main thread in step with the frames it records.</summary>
+        internal static volatile bool PulledByClip;
         private static double _meterSum;
         private static long _meterFrames;
         private static readonly object MeterLock = new();
@@ -156,7 +159,9 @@ namespace FFXU.Runtime
         {
             var pull = Volatile.Read(ref _pull);
             var resampler = Volatile.Read(ref _resampler);
-            if (pull == null || resampler == null || channels <= 0)
+            // Lane B588: a lockstep showcase clip pulls the mix itself, one video frame's worth per captured frame
+            // (ShowcaseClip), so the mixer advances with the game; the device hears silence meanwhile
+            if (PulledByClip || pull == null || resampler == null || channels <= 0)
             {
                 Array.Clear(data, 0, data.Length);
                 return;

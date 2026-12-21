@@ -333,13 +333,15 @@ namespace FFXU.Modding
             if (Late()) { Finish(false, "timed out turning F4 off"); yield break; }
             yield return WaitFrames(10);
             bool f4Stopped = restarted && !rt.Host.LoopActive;
+            // lane B588: a stopped loop must leave no stick held (the driver releases only a stick it set itself)
+            bool stickFree = GameInput.SyntheticStick == Vector2.zero;
             bool windowClosed = rt.DrawnTitle("smart-autobattle", "autorun") == null;
             yield return CapturePng("f4off_rem.png");
 
             bool ok = path >= 50.0 && maxR <= 260.0 && room == level0 && windowClosed && (!restarted || f4Stopped)
-                && resumedBattles >= 3;
+                && resumedBattles >= 3 && stickFree;
             Finish(ok, $"path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} restarts={restarts} sawBattle={sawBattle} level={level0} map={map0} "
-                + $"menuStopped=true f4Stopped={f4Stopped} windowClosed={windowClosed} clipFrames={(clip?.Frames ?? 0)}");
+                + $"menuStopped=true f4Stopped={f4Stopped} stickFree={stickFree} windowClosed={windowClosed} clipFrames={(clip?.Frames ?? 0)}");
         }
 
         /// <summary>The longest leader move between two frames that is a walk (lane B553 review).</summary>
@@ -542,10 +544,11 @@ namespace FFXU.Modding
             string status = win != null && statusIdx >= 0 ? win.Items[statusIdx].Value : "";
             yield return CapturePng("item_stopped_rem.png");
 
+            bool stickFree = GameInput.SyntheticStick == Vector2.zero; // lane B588: the stopped loop let go of the stick
             bool ok = mh.LoopLastEnd == "stopped" && mh.LoopOwner == null && after >= goal
-                && status == $"Stopped: {itemName} ×{after}";
+                && status == $"Stopped: {itemName} ×{after}" && stickFree;
             Finish(ok, $"item={itemName} id=0x{itemId:x4} goal={goal} count {count}->{after} battles={battles} resumed={resumed} "
-                + $"granted={granted} lastEnd={mh.LoopLastEnd} status=\"{status}\" path={path:F0}");
+                + $"granted={granted} lastEnd={mh.LoopLastEnd} stickFree={stickFree} status=\"{status}\" path={path:F0}");
         }
 
         /// <summary>
