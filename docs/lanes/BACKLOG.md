@@ -30,6 +30,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   failed; the class alone passed 480/479/0/1. The stop itself worked (both loops stopped with "budget"). Fix: let the
   test accept either stop when the clock is starved, or have the budget read the clock more often inside a `pcall`
   re-entry; never raise the cap. Logged in `.scratch/release-283/flakes.txt`.
+  B592 (2026-12-22, tests only): cause found, and it is neither. Since batch 252 every EditMode test starts with a
+  500 ms load budget (`RealDataIsolation.TestLoadBudgetMs`), and a tight Lua loop runs 94-102 million instructions a
+  second in the editor at about 4.9 GHz, so 500 ms is the 50,000,000 cap itself and a few percent decides which one
+  stops a runaway's first call. At 96-99M a second the clock wins with 46.9-49.6M steps (`BudgetMs` 500,
+  `HostCreditMs` 0, `TrippedByLimit` false, `OverrunMs` under 0.06); at 100M or more the cap wins with exactly
+  50,000,000. CPU loops lower the clock to 4.2 GHz and the loop to 82-87M a second, so they hide it: before the fix
+  2 of 4 quiet runs were red and 0 of 8 loaded. `NativeCapsStopPatternDos` had the same race on `coro`. Both now
+  assert what the budget guarantees (a limit stop is exactly the cap, a time stop before it);
+  `TheClockAloneStopsAnEndlessLoop` pins the clock's own stop with a spent budget (20,224 steps). After the fix:
+  20 of 20 runs under 16 busy loops (load 13-20) and 20 of 20 quiet runs passed; one more loaded session died in
+  Unity's build backend before running a test (no result; its rerun is one of the 20).
 - (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
   283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
 
