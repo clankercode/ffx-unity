@@ -241,5 +241,19 @@ namespace FFXU.Tests
             Assert.That(c.Tick(false, true, 10), Is.False, "off the top menu");
             Assert.That(c.Tick(true, false, 10.1), Is.False, "back on it: waits for the mouse again");
         }
+
+        [Test]
+        public void TheGamesSubScreensTakeTheMouseBackAsCancel()
+        {
+            // live run 2026-12-21 (Airship map: game): a right click on the game's own list did nothing; on these
+            // screens of map 382 the mouse's Back is the game's Cancel too (the list, Input, Search, its yes/no ask)
+            int map = AirshipMapData.NavMapRoom;
+            foreach (int over in new[] { 10, 11, 12, 26, 27, 29 })
+                Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(map, 4, 5, 6, over)), Is.True, "layer " + over);
+            Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(map, 10)), Is.True, "the list without the rows");
+            Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(map, 4, 5, 6)), Is.False, "the top menu itself");
+            Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(map)), Is.False, "nothing up");
+            Assert.That(NavMapTopMenuMouse.SubScreenShown(Room(194, 10, 11)), Is.False, "another room");
+        }
     }
 }
