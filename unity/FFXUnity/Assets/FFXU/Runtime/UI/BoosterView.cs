@@ -14,6 +14,9 @@ namespace FFXU.Runtime.UI
         private readonly List<string> _active = new();
         private int _key = -1;
         private bool _hudOffset;
+        /// <summary>Lane B588: a showcase clip hides the booster badge (the boosters it turns on are a capture aid,
+        /// not part of the scene); set and cleared by <c>ShowcaseClip</c> only.</summary>
+        internal static bool ShowcaseHide;
         // Both panels use the 1280×720 reference units FpsHud uses; with the HUD showing they move down below it.
         private const float BadgeTop = 22, TipTop = 105;
         internal BoosterView(VisualElement root)
@@ -46,7 +49,7 @@ namespace FFXU.Runtime.UI
                 if (b.AutoBattle) _active.Add("Auto battle");
                 Ui.Text(_badges, string.Join("   /   ", _active));
             }
-            Ui.Show(_badge, _active.Count != 0 && !s.Menus.EscMenu);
+            Ui.Show(_badge, _active.Count != 0 && !s.Menus.EscMenu && !ShowcaseHide);
             Ui.Show(_tip, now < flash.TipUntil && !s.Menus.EscMenu);
             if (now < flash.TipUntil) Ui.Text(_tipText, flash.Tip);
         }
