@@ -568,10 +568,17 @@ namespace FFXU.Runtime.Animation
         /// rests on (a plate seam, a slope across the panel), in mesh units scaled like the clearance.</summary>
         internal const float SkinStepTolerance = 0.1f;
 
-        private static void TipFloor(SkinBone[] bones, int b, float w, ref float top, ref bool any)
+        private void TipFloor(SkinBone[] bones, int b, float w, ref float top, ref bool any)
         {
             if (b < 0 || w <= 0f) return;
             var sb = bones[b];
+            if (float.IsNaN(sb.FloorY))
+            {
+                // Lane B585 (round 3 cost, draw lift): the link's tip floor, found once for all its entries
+                var key = sb.Key >= 0 ? bones[sb.Key] : sb;
+                if (float.IsNaN(key.FloorY)) key.FloorY = LinkFloorY(key);
+                sb.FloorY = key.FloorY;
+            }
             // a link with no floor under its tip (none found) holds nothing: it does not cap the sample
             if (sb.Chain < 0 || sb.Link < 0 || float.IsNegativeInfinity(sb.FloorY)) return;
             any = true;
@@ -645,7 +652,9 @@ namespace FFXU.Runtime.Animation
             {
                 var sb = bones[e];
                 sb.Now = sb.T != null ? sb.T.localToWorldMatrix * sb.Bind : Matrix4x4.identity;
-                sb.FloorY = LinkFloorY(sb);
+                // Lane B585 (round 3 cost): found when a sample first asks (TipFloor), once per link: this tick's
+                // transforms, which do not move until every sample is read
+                sb.FloorY = float.NaN;
                 sb.Lift = 0f;
             }
             bool any = false;

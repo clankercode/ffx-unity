@@ -297,6 +297,9 @@ namespace FFXU.Runtime.Rooms3D
         private int[] _cellStart = new int[2];
         private int[] _cellTris = System.Array.Empty<int>();
         private int[] _fill = System.Array.Empty<int>();
+        // Lane B585 (round 3 cost): each triangle's footprint (min x, max x, min z, max z, as the height test takes them),
+        // so a triangle the point is not over is passed without reading its corners
+        private float[] _box = System.Array.Empty<float>();
         /// <summary>The footprint slack of <see cref="Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt"/>, and a little.</summary>
         private const float Slack = 2e-4f;
 
@@ -319,6 +322,8 @@ namespace FFXU.Runtime.Rooms3D
                 if (p.z > maxZ) maxZ = p.z;
             }
             if (!float.IsFinite(minX + maxX + minZ + maxZ)) { _nx = _nz = 0; _count = 0; return; }
+            if (_box.Length < n * 4) _box = new float[Mathf.Max(n * 4, _box.Length * 2)];
+            for (int t = 0; t < n; t++) FloorTris.Footprint(tris[t * 3], tris[t * 3 + 1], tris[t * 3 + 2], _box, t * 4);
             _x0 = minX - Slack; _z0 = minZ - Slack; _x1 = maxX + Slack; _z1 = maxZ + Slack;
             float w = Mathf.Max(_x1 - _x0, 1e-3f), d = Mathf.Max(_z1 - _z0, 1e-3f);
             // about two triangles a cell, at most 64 cells a side
@@ -381,9 +386,12 @@ namespace FFXU.Runtime.Rooms3D
                 if (!(at.x >= _x0 && at.x <= _x1 && at.z >= _z0 && at.z <= _z1)) return false;
                 int c = CellZ(at.z) * _nx + CellX(at.x);
                 float best = float.NegativeInfinity;
+                var box = _box;
                 for (int k = _cellStart[c], end = _cellStart[c + 1]; k < end; k++)
                 {
                     int i = _cellTris[k];
+                    int b = i / 3 * 4;
+                    if (FloorTris.Outside(box, b, at.x, at.z)) continue;
                     if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(tris[i], tris[i + 1], tris[i + 2], at.x, at.z,
                             out float y))
                         continue;
