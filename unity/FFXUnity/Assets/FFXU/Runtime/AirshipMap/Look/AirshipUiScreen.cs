@@ -291,7 +291,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _avoid = new Rect[_covers.Count + MaxExternalCovers + 2 * _marks.Length + 8];
             _planItems = new LabelPlanItem[_marks.Length];
             _planOut = new LabelPlanOut[_marks.Length];
-            if (AirshipUiCameraHop.Enabled) _hop = AirshipUiCameraHop.Ensure();
+            if (Application.isPlaying && AirshipUiCameraHop.Enabled) _hop = AirshipUiCameraHop.Ensure();
             PlaceOnMap(force: true);
             Retarget(now, snap: true);
             foreach (var m in _marks) m.Vis.Snap(m.Clear ? 1f : 0f);
@@ -299,7 +299,11 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         private void OnDestroy()
         {
-            if (_settings != null) Destroy(_settings);
+            if (_settings != null)
+            {
+                if (Application.isPlaying) Destroy(_settings);
+                else DestroyImmediate(_settings);
+            }
             // a screen faded out (the look switch's old one) has already let the view go; the new one holds it now
             if (_hop != null)
             {

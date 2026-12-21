@@ -172,11 +172,56 @@ namespace FFXU.Runtime.AirshipMapLooks
                 string name = Name(take);
                 if (!Open(take)) yield break;
                 var s = _screen!;
-                yield return Steps(30);
+                yield return Steps(45);
                 // the view eases in on the opening row: the stills and the pointer's aim wait for it to land
                 yield return HopLanded();
+                yield return ScreenSettled(s);
+                Say($"{name}: map marks={s.MapMarkCount} (places={s.Places.Length}) visible labels={s.VisibleLabelCount}");
+                if (s.MapMarkCount <= s.Places.Length) { Finish(false, $"{name}: expected marks for story places too ({s.MapMarkCount} <= {s.Places.Length})"); yield break; }
+                if (s.VisibleLabelCount <= s.Places.Length) { Finish(false, $"{name}: expected more than {s.Places.Length} visible labels, got {s.VisibleLabelCount}"); yield break; }
                 if (!Check(s, name)) yield break;
                 yield return Shot(shots, name + "-idle-" + size + ".png");
+
+                // B586: hovering an unselected story place mark on the map highlights its row and brings up its name tag
+                int storyMark = -1;
+                for (int k = s.Places.Length; k < s.MapMarkCount; k++)
+                {
+                    if (!s.MarkClear(k)) continue;
+                    if (!s.MarkLabelVisible(k)) { storyMark = k; break; }
+                    if (storyMark < 0) storyMark = k;
+                }
+                if (storyMark < 0) { Finish(false, $"{name}: no clear story destination mark on screen to hover"); yield break; }
+                Vector2 storyAt = s.MarkAt(storyMark);
+                s.PointerMove(storyAt + new Vector2(-36f, 24f));
+                yield return Steps(2);
+                s.PointerMove(storyAt);
+                yield return Steps(40);
+                if (s.HoveredMarkIndex != storyMark) { Finish(false, $"{name}: hovering story mark {storyMark} left HoveredMarkIndex={s.HoveredMarkIndex}"); yield break; }
+                if (!s.MarkLabelVisible(storyMark)) { Finish(false, $"{name}: hovering story mark {storyMark} did not show its name tag"); yield break; }
+                if (!Check(s, name + " hover-story")) yield break;
+                yield return Shot(shots, name + "-hover-story-" + size + ".png");
+
+                // B586: wheel over the list scrolls Top, updates highlight to row under pointer, holds on small mouse move, and sounds
+                Vector2 listSpot = s.RowCentre(3);
+                s.PointerMove(listSpot + new Vector2(0f, -20f));
+                yield return Steps(2);
+                s.PointerMove(listSpot);
+                yield return Steps(12);
+                int topBefore = s.Cursor.Top;
+                int rowBefore = s.Cursor.Index;
+                int soundsBefore = s.CursorSoundsPlayed;
+                s.Wheel(1); yield return Steps(8);
+                s.Wheel(1); yield return Steps(8);
+                s.Wheel(1); yield return Steps(8);
+                if (s.Cursor.Top != topBefore + 3) { Finish(false, $"{name}: 3 wheel notches moved Top from {topBefore} to {s.Cursor.Top}"); yield break; }
+                if (s.Cursor.Index != rowBefore + 3) { Finish(false, $"{name}: wheel over list left Index={s.Cursor.Index}, expected {rowBefore + 3}"); yield break; }
+                s.PointerMove(listSpot + new Vector2(2f, 1f));
+                yield return Steps(6);
+                if (s.Cursor.Index != rowBefore + 3) { Finish(false, $"{name}: small mouse move after wheel reset Index to {s.Cursor.Index}, expected {rowBefore + 3}"); yield break; }
+                if (s.CursorSoundsPlayed <= soundsBefore) { Finish(false, $"{name}: wheel row changes played no cursor sound ({s.CursorSoundsPlayed} vs {soundsBefore})"); yield break; }
+                Say($"{name}: wheel scrolled Top {topBefore}->{s.Cursor.Top}, highlight {rowBefore}->{s.Cursor.Index}, sounds={s.CursorSoundsPlayed - soundsBefore}");
+                yield return Shot(shots, name + "-wheel-" + size + ".png");
+                s.Wheel(-3); yield return Steps(12);
 
                 Vector2 at = s.MarkAt(ShowPlace) + new Vector2(3f, 2f);
                 s.PointerMove(at + new Vector2(-40f, 30f));
@@ -345,6 +390,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             int frames = seconds * 60;
             var aim = new Vector2(3f, 2f);
             Vector2 from = s.MarkAt(ShowPlace) + aim + new Vector2(260f, -150f);
+            Vector2 listAim = s.RowCentre(3);
+            Vector2 listFrom = default;
+            int hoverStory = -1;
             for (int f = 0; f < frames; f++)
             {
                 if (f > 0) _clock += 1f / 60f;
@@ -353,10 +401,18 @@ namespace FFXU.Runtime.AirshipMapLooks
                     case 30: case 45: case 60: case 75: s.Step(1); break;
                     // where the place stands now: the view may still be gliding after the key steps
                     case 180: s.Click(s.MarkAt(ShowPlace) + aim); break;
-                    case 252: s.BackKey(); break;
+                    case 252:
+                        s.BackKey();
+                        listFrom = s.MarkAt(ShowPlace) + aim;
+                        listAim = s.RowCentre(3);
+                        break;
                     case 276: s.Wheel(1); break;
                     case 288: s.Wheel(1); break;
                     case 300: s.Wheel(1); break;
+                    case 315:
+                        for (int k = s.Places.Length; k < s.MapMarkCount; k++)
+                            if (s.MarkClear(k)) { hoverStory = k; break; }
+                        break;
                 }
                 // the pointer comes in from open sea and slows onto the place (1.6 s .. 2.6 s)
                 if (f >= 96 && f <= 156)
@@ -364,6 +420,20 @@ namespace FFXU.Runtime.AirshipMapLooks
                     float t = (f - 96) / 60f;
                     float e = 1f - (1f - t) * (1f - t) * (1f - t);
                     s.PointerMove(Vector2.Lerp(from, s.MarkAt(ShowPlace) + aim, e));
+                }
+                // B586: glide pointer onto the list before wheeling so the clip shows list scroll + hover follow
+                if (f >= 256 && f <= 272)
+                {
+                    float t = (f - 256) / 16f;
+                    float e = 1f - (1f - t) * (1f - t) * (1f - t);
+                    s.PointerMove(Vector2.Lerp(listFrom, listAim, e));
+                }
+                // B586: glide pointer onto a story destination mark so the clip shows its name tag popping up on hover
+                if (hoverStory >= 0 && f >= 316 && f <= 346)
+                {
+                    float t = (f - 316) / 30f;
+                    float e = 1f - (1f - t) * (1f - t) * (1f - t);
+                    s.PointerMove(Vector2.Lerp(listAim, s.MarkAt(hoverStory), e));
                 }
                 yield return end;
                 clip.Frame((uint)Time.frameCount);
