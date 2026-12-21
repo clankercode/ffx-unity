@@ -388,6 +388,19 @@ namespace FFXU.Tests.EditMode
                 "the wall-clock cap is the constant the clip fails on");
         }
 
+        // Review (B588): the game's update count goes back on a load (MapLayers, TickMeter); the count starts again
+        // from there instead of waiting for the old count to come back (a walker then sat out the 20 s cap and failed)
+        [Test]
+        public void TheGameRunsCountsAgainAfterTheUpdatesGoBack()
+        {
+            var r = new WarpWait.GameRunning();
+            Assert.That(r.Step(true, 5000), Is.False);
+            Assert.That(r.Step(true, 5002), Is.False);
+            Assert.That(r.Step(true, 40), Is.False, "a load: the updates went back");
+            Assert.That(r.Step(true, 42), Is.False);
+            Assert.That(r.Step(true, 43), Is.True, "three updates since the count went back");
+        }
+
         [Test]
         public void ACappedWaitForTheGameToRunReportsItAndEveryWalkerStops()
         {
