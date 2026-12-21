@@ -86,6 +86,28 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AClearedSlotGivesItsSkinItsOwnFlagsBack()
+        {
+            // the library makes every skin with updateWhenOffscreen on (it stays skinned while no camera sees it);
+            // a slot that clears must leave that as it found it, not switch it off
+            var (model, skin) = NewSkinnedWeapon(Vector3.zero);
+            skin.updateWhenOffscreen = true;
+            var stage = new SpoilsModelStage();
+            try
+            {
+                stage.StageSlotForTest(model, "w061");
+                Assert.That(skin.forceMatrixRecalculationPerRender, Is.True, "the stage draws it by hand");
+                model.Root.transform.SetParent(null, true); // the test keeps its model; the stage only lets it go
+                stage.Release();
+                Assert.That(stage.ForcedSkinsForTest, Is.Empty);
+                Assert.That(skin, Is.Not.Null, "the model was taken off the pivot before the slot cleared");
+                Assert.That(skin.forceMatrixRecalculationPerRender, Is.False, "nothing draws it by hand any more");
+                Assert.That(skin.updateWhenOffscreen, Is.True, "on before the stage came, so on after it leaves");
+            }
+            finally { stage.Dispose(); }
+        }
+
+        [Test]
         public void ASkinnedWeaponIsFramedWhereItsBonesHoldIt()
         {
             // the bind pose puts the staff at the origin; its bone carries it 3 units off: framed on the bind-pose
