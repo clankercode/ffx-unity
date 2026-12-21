@@ -2702,6 +2702,8 @@ namespace FFXU.Runtime
             // Lane B577: the room's walk mesh as the floor draped cloth rests on, in every room (a rebuilt 2D room's own
             // floor wins while it draws).
             Rooms3D.WalkMeshFloor.Tick(cur.World.Level, cur.World.Map, IsBattleSnapshot(cur));
+            // Lane B585: a 3D room's drawn floor beside its walk mesh (the Airship's plating stands above its walk mesh)
+            Rooms3D.DrawnFloor.Tick(MapParts, IsBattleSnapshot(cur));
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
@@ -4025,6 +4027,7 @@ namespace FFXU.Runtime
             if (Instance == this)
             {
                 Rooms3D.WalkMeshFloor.Clear();
+                Rooms3D.DrawnFloor.Clear();
                 HasGameViewProjection = false;
                 GameViewProjection = Matrix4x4.identity;
                 _gameVpCurrentUpdate = -1;
