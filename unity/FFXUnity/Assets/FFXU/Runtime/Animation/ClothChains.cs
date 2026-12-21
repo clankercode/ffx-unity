@@ -265,6 +265,12 @@ namespace FFXU.Runtime.Animation
         /// it (a cut, a sleeping ragdoll, a pause, the skin pass, the hair spring); off only in the tests that show the
         /// fault without it.</summary>
         internal static bool FloorEveryPath = true;
+        /// <summary>Lane B585 diagnosis switches (live A/B): <c>--no-rest-floor</c> drops the end-of-tick floor pass,
+        /// <c>--no-skin-floor</c> the skin pass's floor need.</summary>
+        internal static bool RestFloor = !GameSettings.Flag("no-rest-floor");
+        internal static bool SkinFloor = !GameSettings.Flag("no-skin-floor");
+        /// <summary>Lane B585 census: log how far the floor under the skin rises over its joints' floor (--cloth-floor-trace).</summary>
+        internal static readonly bool FloorTrace = GameSettings.Flag("cloth-floor-trace");
         /// <summary>Lane B585: links the end-of-tick floor pass lifted in the last tick (for tests and the census).</summary>
         public int LastFloorLifts { get; private set; }
         /// <summary>Lane B514, for diagnostics: links held up by the walk floor in the last tick.</summary>
@@ -1138,7 +1144,7 @@ namespace FFXU.Runtime.Animation
             // Lane B585 (owner, hiku19: the train "flickering a lot and clips into the ground a lot"): the floor held only
             // the Verlet substep. A cut snapped the chain to hanging straight down, a sleeping ragdoll's chain, a paused
             // frame whose root moved and the skin pass's turns all left joints under the floor for the frames they drew.
-            if (_hasFloor && FloorEveryPath) RestOnFloor();
+            if (_hasFloor && FloorEveryPath && RestFloor) RestOnFloor();
         }
 
         /// <summary>

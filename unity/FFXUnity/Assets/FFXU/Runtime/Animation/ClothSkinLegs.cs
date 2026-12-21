@@ -27,6 +27,8 @@ namespace FFXU.Runtime.Animation
             public int Key = -1;
             public Vector3 Push, PushAt;
             public float PushLen;
+            /// <summary>Lane B585: the height of the floor this link's tip rests on, this pass (-inf for none).</summary>
+            public float FloorY;
         }
 
         private struct SkinSample
@@ -262,7 +264,7 @@ namespace FFXU.Runtime.Animation
             var samples = _skinSamples;
             var stepped = _skinStepped;
             if (bones == null || samples == null || stepped == null) return;
-            bool floor = _hasFloor && FloorEveryPath;
+            bool floor = _hasFloor && FloorEveryPath && SkinFloor;
             for (int pass = 0; pass < SkinPasses; pass++)
             {
                 for (int e = 0; e < bones.Length; e++)
@@ -270,6 +272,7 @@ namespace FFXU.Runtime.Animation
                     var sb = bones[e];
                     sb.Now = sb.T != null ? sb.T.localToWorldMatrix * sb.Bind : Matrix4x4.identity;
                     sb.PushLen = 0f;
+                    if (floor) sb.FloorY = LinkFloorY(sb);
                 }
                 // Leg segments in world space (the body was read at the start of the tick and the chains do not move it).
                 bool any = false;
@@ -288,7 +291,7 @@ namespace FFXU.Runtime.Animation
                     LegNeed(p, _pRLower, _pRFoot, _legSkinR[3] * scale, sm.Inside, ref need, ref normal);
                     // Lane B585: the cloth drawn between the joints rests on the floor too (the hem between two panels'
                     // ends sagged under the plating while every joint was on it)
-                    if (floor) FloorNeed(p, scale, ref need, ref normal);
+                    if (floor) FloorNeed(p, scale, SkinCeiling(bones, ref sm, p, scale), ref need, ref normal);
                     if (need <= 0f) continue;
                     // Each chain's highest link among the vertex's bones carries the others with it: turn that one.
                     float movable = 0f;
@@ -389,15 +392,99 @@ namespace FFXU.Runtime.Animation
             normal = off / dist;
         }
 
+        /// <summary>Lane B585: the height of the floor under <paramref name="sb"/>'s link tip, found as the joint rule finds
+        /// it (<see cref="OnFloor"/>: no higher than the joint the link hangs from); -inf if the bone is no chain link.</summary>
+        private float LinkFloorY(SkinBone sb)
+        {
+            if (sb.Chain < 0 || sb.Link < 0) return float.NegativeInfinity;
+            var st = _chains[sb.Chain];
+            if (sb.Link + 1 >= st.Transforms.Length) return float.NegativeInfinity;
+            var pivot = st.Transforms[sb.Link];
+            var tip = st.Transforms[sb.Link + 1];
+            if (pivot == null || tip == null) return float.NegativeInfinity;
+            Vector3 t = tip.position;
+            // null chain: the height alone is wanted (ties are within TieHeight), and the joint rule's tie hint stays its own
+            Plane plane = FloorUnder(null, 0, t, pivot.position.y);
+            Vector3 n = plane.normal;
+            return n.y > 1e-4f ? -(plane.distance + n.x * t.x + n.z * t.z) / n.y : float.NegativeInfinity;
+        }
+
+        /// <summary>
+        /// Lane B585: the highest floor a skin sample may rest on: the floor its carrying links' tips rest on (the joint
+        /// rule's floor), plus <see cref="SkinStepTolerance"/>. One rule for the joints and the skin between them: where the floor under
+        /// the skin is higher than under the joints that carry it (a plating rib, a step's edge), the skin is at a riser,
+        /// not on a floor, and the floor pass leaves it alone. Live hiku19 (after the drawn floor): the skin pass took any
+        /// floor within StepUp (1.5) over the sample, turned whole panels up onto the plating's raised strips, gravity
+        /// dropped them back, and the train lying still took a new splayed shape every frame. Unbounded (the sample's
+        /// StepUp) when no chain link carries the sample.
+        /// </summary>
+        private float SkinCeiling(SkinBone[] bones, ref SkinSample sm, Vector3 p, float scale)
+        {
+            float top = float.NegativeInfinity;
+            bool any = false;
+            TipFloor(bones, sm.B0, sm.W0, ref top, ref any);
+            TipFloor(bones, sm.B1, sm.W1, ref top, ref any);
+            TipFloor(bones, sm.B2, sm.W2, ref top, ref any);
+            TipFloor(bones, sm.B3, sm.W3, ref top, ref any);
+            if (!any) return p.y + Rooms3D.WalkFloor.StepUp;
+            if (FloorTrace) TraceRise(p, top, scale);
+            return top + SkinStepTolerance * scale;
+        }
+
+        // Lane B585 census (--cloth-floor-trace): the rise of the floor under skin samples near the floor over their
+        // joints' floor, in units of the cloth's scale (the EditMode train's units), bucketed, logged every 600 frames.
+        private static readonly float[] TraceEdges = { 0.02f, 0.05f, 0.1f, 0.2f, 0.4f, 0.8f };
+        private static readonly int[] TraceCounts = new int[7];
+        private static float _traceMax;
+        private static int _traceSamples, _traceFrame = -1, _traceFrames;
+
+        private void TraceRise(Vector3 p, float jointFloor, float scale)
+        {
+            if (scale < 1e-5f) return;
+            // samples lying near their joints' floor (within a link's sag), where a rib under them would count
+            if (p.y - jointFloor > 0.5f * scale) return;
+            Plane plane = FloorUnder(null, 0, p, p.y + Rooms3D.WalkFloor.StepUp);
+            Vector3 n = plane.normal;
+            if (n.y <= 1e-4f) return;
+            float y = -(plane.distance + n.x * p.x + n.z * p.z) / n.y;
+            float rise = Mathf.Max(0f, (y - jointFloor) / scale);
+            int b = 0;
+            while (b < TraceEdges.Length && rise >= TraceEdges[b]) b++;
+            TraceCounts[b]++;
+            _traceSamples++;
+            if (rise > _traceMax) _traceMax = rise;
+            if (Time.frameCount != _traceFrame)
+            {
+                _traceFrame = Time.frameCount;
+                if (++_traceFrames % 600 == 0)
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx cloth floor census: {_traceSamples} samples, rise max {_traceMax:F3}; <0.02 {TraceCounts[0]}, <0.05 {TraceCounts[1]}, <0.1 {TraceCounts[2]}, <0.2 {TraceCounts[3]}, <0.4 {TraceCounts[4]}, <0.8 {TraceCounts[5]}, >=0.8 {TraceCounts[6]}"));
+            }
+        }
+
+        /// <summary>Lane B585: how far the floor under skin may rise over its joints' floor and still be the floor it
+        /// rests on (a plate seam, a slope across the panel), in mesh units scaled like the clearance.</summary>
+        internal const float SkinStepTolerance = 0.1f;
+
+        private static void TipFloor(SkinBone[] bones, int b, float w, ref float top, ref bool any)
+        {
+            if (b < 0 || w <= 0f) return;
+            var sb = bones[b];
+            // a link with no floor under its tip (none found) holds nothing: it does not cap the sample
+            if (sb.Chain < 0 || sb.Link < 0 || float.IsNegativeInfinity(sb.FloorY)) return;
+            any = true;
+            if (sb.FloorY > top) top = sb.FloorY;
+        }
+
         /// <summary>Lane B585: how far up a skin sample at <paramref name="p"/> must go to sit
-        /// <see cref="FloorClearance"/> above the floor under it, if further than the legs' need. A floor more than
-        /// <see cref="Rooms3D.WalkFloor.StepUp"/> above the sample is not under it (a table the dress passes, a ledge).</summary>
-        private void FloorNeed(Vector3 p, float scale, ref float need, ref Vector3 normal)
+        /// <see cref="FloorClearance"/> above the floor under it, if further than the legs' need. Only a floor no higher
+        /// than <paramref name="ceiling"/> (<see cref="SkinCeiling"/>) is under it.</summary>
+        private void FloorNeed(Vector3 p, float scale, float ceiling, ref float need, ref Vector3 normal)
         {
             float clear = FloorClearance * scale;
             float dRoot = _floor.GetDistanceToPoint(p);
             if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return;
-            Plane plane = FloorUnder(null, 0, p, p.y + Rooms3D.WalkFloor.StepUp);
+            Plane plane = FloorUnder(null, 0, p, Mathf.Min(ceiling, p.y + Rooms3D.WalkFloor.StepUp));
             float n = clear - plane.GetDistanceToPoint(p);
             if (n <= need) return;
             need = n;

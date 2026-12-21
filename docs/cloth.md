@@ -157,6 +157,15 @@ Which side of a bone a link is pushed to is the part that has broken most:
   `TheDrawnFloorIsTheRoomsOpaqueUpwardTriangles`, `TheDrawnFloorStandsBesideTheWalkMeshAndARebuiltRoomsFloorWins`.
   Each has an off switch for the before case (`WalkFloor.UseDrawn`, `WalkFloor.HighestFirst`,
   `ClothChainDriver.FloorEveryPath`).
+- One floor for joints and skin (B585): with the drawn floor in, the skin pass took any floor within StepUp (1.5) over
+  a sample as its floor, so a plating rib under the skin between two resting joints turned whole panels up onto it,
+  gravity dropped them back, and the train lying still took a new splayed shape every frame (live hiku19; the joint
+  rule alone, `--no-skin-floor`, lay still). Now a skin sample rests on floor no higher than the floor its carrying
+  links' tips rest on (the joint rule's floor, `LinkFloorY`) plus `SkinStepTolerance` (0.1, scaled): skin over a
+  higher rib is at a riser, not on a floor. Test `ATrainLyingOnTheFloorLiesStill` (ribs 0, 0.15 and 0.8 high; joint
+  and skin steps at most 0.02 a frame after 2 s): 1.75 a frame at 0.8 before, 0.009 after. Diagnosis switches
+  `--no-rest-floor`, `--no-skin-floor`; census `--cloth-floor-trace` logs how far the floor under resting skin
+  rises over its joints' floor.
 
 ### Reset
 
