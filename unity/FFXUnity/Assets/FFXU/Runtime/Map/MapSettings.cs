@@ -28,6 +28,13 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public bool FogOfWar = true;
         /// <summary>
+        /// Lane B593 (map-fog-strength): how strongly the fog hides unexplored ground's layout, 0..1. 0 is B539's
+        /// look (unexplored ground drawn as lit relief under the ground mist); 1 lays one xz haze over it that hides
+        /// corridors, ledges and cliffs from every angle. Default 1. Override: <c>--minimap-fog-strength=</c>.
+        /// </summary>
+        public float FogStrength = DefaultFogStrength;
+        public const float DefaultFogStrength = 1f;
+        /// <summary>
         /// Lane B96: show the map number and short level name beside the room map's place name.
         /// -1 = default (on when F12 developer tools are available, off in release builds), 0 = off, 1 = on.
         /// </summary>
@@ -41,7 +48,16 @@ namespace FFXU.Runtime.RoomMap
             Size = float.IsNaN(Size) ? DefaultSize : Mathf.Clamp(Size, MinSize, MaxSize);
             Opacity = float.IsNaN(Opacity) ? 1 : Mathf.Clamp(Opacity, .35f, 1);
             RoomNumber = Mathf.Clamp(RoomNumber, -1, 1);
+            FogStrength = ClampFogStrength(FogStrength);
         }
+
+        /// <summary>Lane B593: a fog strength from settings or the command line, in 0..1 (NaN = the default).</summary>
+        public static float ClampFogStrength(float strength) => float.IsNaN(strength) ? DefaultFogStrength : Mathf.Clamp01(strength);
+
+        /// <summary>Lane B593: <c>--minimap-fog-strength=S</c> parsed (invariant culture), or null when absent or unreadable.</summary>
+        public static float? ParseFogStrength(string? value)
+            => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float s)
+                ? ClampFogStrength(s) : (float?)null;
 
         /// <summary>These settings with the run's command-line overrides.</summary>
         public MapSettings WithOverrides(Func<string, string?> arg)
@@ -50,6 +66,7 @@ namespace FFXU.Runtime.RoomMap
             run.Enabled = Switch(arg("minimap"), Enabled);
             run.Markers = Switch(arg("minimap-markers"), Markers);
             run.FogOfWar = Switch(arg("minimap-fog"), FogOfWar);
+            if (ParseFogStrength(arg("minimap-fog-strength")) is float strength) run.FogStrength = strength;
             if (float.TryParse(arg("minimap-size"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float size)) run.Size = size;
             if (float.TryParse(arg("minimap-opacity"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float opacity)) run.Opacity = opacity;
             string? rotation = arg("minimap-rotation");

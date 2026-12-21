@@ -635,6 +635,18 @@ namespace FFXU.Runtime.UI
                     RoomMap.MapView.Instance?.NotifyFogSettingChanged();
                 }, commandLine: mapFogArg.HasValue,
                 description: "Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet.");
+            // lane B593 (map-fog-strength): how much of the unwalked layout the fog hides (default Strong)
+            float? mapFogStrengthArg = RoomMap.MapSettings.ParseFogStrength(GameSettings.Arg("minimap-fog-strength"));
+            ChoiceRow(InterfacePage, "Minimap: fog strength", FogStrengthLabels,
+                () => FogStrengthChoice(mapFogStrengthArg ?? _prefs.Minimap.FogStrength),
+                i =>
+                {
+                    if (mapFogStrengthArg.HasValue) return;
+                    _prefs.Minimap.FogStrength = FogStrengthValues[Mathf.Clamp(i, 0, FogStrengthValues.Length - 1)];
+                    RoomMap.MapView.Instance?.NotifyFogSettingChanged();
+                }, commandLine: mapFogStrengthArg.HasValue,
+                visible: () => mapFogArg ?? _prefs.Minimap.FogOfWar,
+                description: "Strong hides the shape of the ground you haven't walked; Light keeps its relief faintly readable.");
             // lane B96 / B397: map number beside the room map's place name (default on with F12 dev tools, off in release)
             bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             ChoiceRow(InterfacePage, "Minimap: room number", OffOnLabels,
@@ -735,6 +747,17 @@ namespace FFXU.Runtime.UI
         private UserSettings Run() => _run = UserSettings.Effective();
 
         internal static string MapFogArgForTest;
+        /// <summary>Lane B593: the fog strength row's choices and the strengths they set (MapSettings.FogStrength).</summary>
+        internal static readonly string[] FogStrengthLabels = { "Light", "Strong" };
+        internal static readonly float[] FogStrengthValues = { .5f, 1f };
+        /// <summary>Lane B593: the row choice nearest a stored strength (a hand-edited value still shows a choice).</summary>
+        internal static int FogStrengthChoice(float strength)
+        {
+            int best = 0;
+            for (int i = 1; i < FogStrengthValues.Length; i++)
+                if (Mathf.Abs(FogStrengthValues[i] - strength) < Mathf.Abs(FogStrengthValues[best] - strength)) best = i;
+            return best;
+        }
         internal static string SkipFmvArgForTest;
         internal static string EscMusicArgForTest;
         private static bool EscMusicOverridden =>

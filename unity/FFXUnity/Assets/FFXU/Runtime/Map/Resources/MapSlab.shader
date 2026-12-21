@@ -71,9 +71,13 @@ Shader "Hidden/FFXU/Map/Slab"
                 float floorY = MapField(i.world).y;
                 float mist = MapFogMist(i.world, floorY, fogVis);
                 col = lerp(col, MapFogMistTone(i.world), mist);
+                // lane B593: the same veil as MapSurface
+                float veil = MapFogVeil(fogVis);
+                float sideFall = _Side < .5 ? 0 : saturate(i.uv.y); // a side keeps its fall to the background
+                col = lerp(col, lerp(MapFogVeilTone(i.world.xz), _MapBack.rgb, sideFall * sideFall), veil);
                 col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (_Side < .5 ? 1 : shown)
                     * MapFogFrontierGround(i.world.y - floorY));
-                shown *= MapFogShapePresence(fogVis) * (_MapFogCensus > .5 ? 1 : 1 - .55 * mist);
+                shown *= MapFogShapePresence(fogVis) * (_MapFogCensus > .5 ? 1 : (1 - .55 * mist) * MapFogVeilInk(veil));
                 #endif
                 Targets o;
                 o.colour = float4(MapLinear(col), 1);
