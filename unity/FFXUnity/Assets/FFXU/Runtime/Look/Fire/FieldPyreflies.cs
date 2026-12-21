@@ -399,6 +399,12 @@ namespace FFXU.Runtime.Looks.Fire
         /// never over the face (at 0.35 they sat on Auron's forehead and glasses in the sins06 stills).
         /// </summary>
         internal const float KeeperDepth = 0.5f;
+        /// <summary>
+        /// The widest a swarm may reach (from its middle), as a share of its person's drawn height, to count as gathered
+        /// round that person (review of B584): a room's ambient flies spread over the whole room (Macalania, the Farplane,
+        /// Guadosalam) are no one's, and a close-up of anyone there keeps none.
+        /// </summary>
+        internal const float GatherReach = 1f;
         /// <summary>A keeper's head at most this many pixels wide on a 540-pixel-high picture (PyreSmoke's measure).</summary>
         internal const float KeeperMaxHalfPx = 24f;
 
@@ -446,6 +452,7 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < bodies.Count; i++)
             {
                 var b = bodies[i];
+                if (!(swarmRadius <= GatherReach * b.Box.size.y)) continue;
                 float across = new Vector2(swarmCentre.x - b.Root.x, swarmCentre.z - b.Root.z).magnitude;
                 if (!(across <= swarmRadius + 0.5f)) continue;
                 float rise = swarmCentre.y - b.Root.y;
