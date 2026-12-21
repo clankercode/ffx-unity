@@ -764,8 +764,9 @@ public sealed class FieldPyrefliesTests
             Assert.That(scale, Is.GreaterThan(0f).And.LessThanOrEqualTo(1f));
             Assert.That(maxWidth, Is.GreaterThan(0f));
             var v = camera.WorldToViewportPoint(anchor);
-            Assert.That(v.x, Is.InRange(0.3f, 0.7f));
-            Assert.That(v.y, Is.InRange(0.35f, 0.7f));
+            // the anchor is clamped to these bands; allow float round-off from the projection round trip
+            Assert.That(v.x, Is.InRange(0.3f - 1e-3f, 0.7f + 1e-3f));
+            Assert.That(v.y, Is.InRange(0.35f - 1e-3f, 0.7f + 1e-3f));
             // the same body far away fills little of the picture: not a close-up
             var far = new List<FieldPyreflies.SceneBody> { new(Sins06AuronRoot, new Bounds(Sins06AuronBody.center + camera.transform.forward * 300f, Sins06AuronBody.size)) };
             Assert.That(FieldPyreflies.CloseUpFrame(camera, far, centre, 10.1f, out _, out _, out _), Is.False);
