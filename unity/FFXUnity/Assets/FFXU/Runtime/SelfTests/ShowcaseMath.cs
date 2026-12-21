@@ -335,10 +335,35 @@ namespace FFXU.Runtime
             return Mathf.Clamp(z, Cameras.ThirdPersonView.MinZoom, Cameras.ThirdPersonView.MaxZoom);
         }
 
+        /// <summary>Reads an orbit; a RADIUS of <c>auto</c> or 0 reads as radius 0, which the clip sets from the room's
+        /// scale (<see cref="OrbitRadiusFor"/>). Null when it does not read or the radius is below 0.</summary>
         internal static Orbit? ParseOrbit(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || !Numbers(text!, out var v) || v.Length is not (4 or 5) || !(v[0] > 0)) return null;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string t = text!.Trim();
+            int comma = t.IndexOf(',');
+            if (comma > 0 && t.Substring(0, comma).Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)) t = "0" + t.Substring(comma);
+            if (!Numbers(t, out var v) || v.Length is not (4 or 5) || !(v[0] >= 0) || !float.IsFinite(v[0])) return null;
             return new Orbit(v[0], v[1], v[2], v[3], v.Length == 5 ? v[4] : 0);
+        }
+
+        /// <summary>The auto orbit radius is this many times the game camera's level distance from the leader: a
+        /// little wider than the room's own framing, so a hero orbit shows as much of the room as the game does.</summary>
+        internal const float AutoOrbitScale = 1.3f;
+
+        /// <summary>The game camera's level (x-z) distance from the leader: the room's own scale. Rooms differ by tens of
+        /// times (a corridor ~10 units, the Calm Lands ~140, Gagazet ~160), so a fixed orbit radius suits only some.</summary>
+        internal static float RoomScale(Vector3 gameCamera, Vector3 leader)
+            => new Vector2(gameCamera.x - leader.x, gameCamera.z - leader.z).magnitude;
+
+        /// <summary>The orbit with its radius set: a given radius (above 0) stays; radius 0 (<c>auto</c>) becomes
+        /// <see cref="AutoOrbitScale"/> × <paramref name="roomScale"/>. Null when the radius is auto and the room's
+        /// scale is not known (no game camera, or the camera on the leader).</summary>
+        internal static Orbit? OrbitRadiusFor(Orbit o, float roomScale)
+        {
+            if (o.Radius > 0) return o;
+            if (!float.IsFinite(roomScale) || !(roomScale >= 1)) return null;
+            return new Orbit(AutoOrbitScale * roomScale, o.Height, o.Yaw0, o.Yaw1, o.LookUp);
         }
 
         /// <summary>The orbit's eye and target around <paramref name="centre"/> at <paramref name="share"/> (0..1) of
@@ -463,5 +488,61 @@ namespace FFXU.Runtime
         }
 
         internal const float TurnRingV0 = 0.5005f, TurnRingV1 = 0.531f;
+
+        // ---- the clip's own pointer (lane B588: a screen capture has no OS cursor, so mouse shots draw one) ----------
+
+        /// <summary>Where a glide from <paramref name="from"/> to <paramref name="to"/>, started at
+        /// <paramref name="t0"/> and lasting <paramref name="seconds"/>, is at <paramref name="t"/>: eased, so the
+        /// pointer starts and stops gently as a hand does; at the end (or with no length) it is at the target.</summary>
+        internal static Vector2 GlideAt(Vector2 from, Vector2 to, float t0, float seconds, float t) =>
+            seconds <= 0 ? to : Vector2.Lerp(from, to, Ease((t - t0) / seconds));
+
+        /// <summary>The pointer's arrow, its tip at (0,0), x right and y down, in units of its height: a tip, a
+        /// straight left edge, and a tail notch, the usual desktop arrow's shape.</summary>
+        private static readonly Vector2[] Arrow =
+        {
+            new(0f, 0f), new(0f, 0.78f), new(0.19f, 0.62f), new(0.31f, 0.9f), new(0.42f, 0.85f), new(0.3f, 0.58f),
+            new(0.53f, 0.58f),
+        };
+
+        /// <summary>True when (x, y), in arrow units (tip at 0,0, y down), is inside the arrow.</summary>
+        internal static bool InArrow(float x, float y)
+        {
+            bool inside = false;
+            for (int i = 0, j = Arrow.Length - 1; i < Arrow.Length; j = i++)
+            {
+                var a = Arrow[i]; var b = Arrow[j];
+                if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+            }
+            return inside;
+        }
+
+        /// <summary>The pointer image, <paramref name="size"/> pixels square, rows from the top: a white arrow with a
+        /// dark rim <paramref name="edge"/> arrow units wide, 4×4 supersampled so its edges are smooth at any size.
+        /// Element 0 is the top left pixel (the tip); outside the arrow is clear.</summary>
+        internal static Color32[] PointerPixels(int size, float edge = 0.06f)
+        {
+            var px = new Color32[size * size];
+            for (int py = 0; py < size; py++)
+            for (int pxx = 0; pxx < size; pxx++)
+            {
+                int fill = 0, rim = 0;
+                for (int s = 0; s < 16; s++)
+                {
+                    float x = (pxx + (s % 4 + 0.5f) / 4f) / size, y = (py + (s / 4 + 0.5f) / 4f) / size;
+                    // white well inside the arrow, a dark rim `edge` wide along its outline
+                    if (!InArrow(x, y)) continue;
+                    if (InArrowInset(x, y, edge)) fill++; else rim++;
+                }
+                float a = (fill + rim) / 16f, white = fill + rim > 0 ? fill / (float)(fill + rim) : 0;
+                byte c = (byte)Mathf.RoundToInt(Mathf.Lerp(24, 255, white));
+                px[py * size + pxx] = new Color32(c, c, c, (byte)Mathf.RoundToInt(a * 255));
+            }
+            return px;
+        }
+
+        /// <summary>Inside the arrow by at least <paramref name="edge"/> (all four neighbours at that distance in).</summary>
+        private static bool InArrowInset(float x, float y, float edge) =>
+            InArrow(x, y) && InArrow(x + edge, y) && InArrow(x - edge, y) && InArrow(x, y + edge) && InArrow(x, y - edge);
     }
 }
