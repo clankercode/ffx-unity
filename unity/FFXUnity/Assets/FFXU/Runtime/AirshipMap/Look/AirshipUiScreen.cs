@@ -128,6 +128,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             public int Shown = AirshipUiLabels.None, Want = AirshipUiLabels.None;
             public bool Swapping, LabelWanted, LabelPendingShow;
             public int LabelPriority = 2;
+            /// <summary>EditMode tests: plate size fallback when no runtime panel layout has run.</summary>
+            public Vector2 TestPlateSize;
             /// <summary>The leader's three points (from the place), read by its painter.</summary>
             public Vector2 LeaderA, LeaderB, LeaderC;
             /// <summary>The take's side-dependent plate styling (a tab on the leader's side, padding).</summary>
@@ -612,6 +614,18 @@ namespace FFXU.Runtime.AirshipMapLooks
             && _marks[markIndex].Shown != AirshipUiLabels.None && _marks[markIndex].LabelVis.Value(Now) > 0.5f;
         internal bool MarkLabelWanted(int markIndex) =>
             (uint)markIndex < (uint)_marks.Length && _marks[markIndex].LabelWanted;
+        internal float MarkLabelOpacity(int markIndex) =>
+            (uint)markIndex < (uint)_marks.Length ? _marks[markIndex].Plate.style.opacity.value : 0f;
+        internal void ConfigureMarkForLabelTest(int markIndex, Vector2 at, Vector2 plateSize)
+        {
+            var m = _marks[markIndex];
+            m.Clear = m.Front = true;
+            m.At = at;
+            m.TestPlateSize = plateSize;
+        }
+        internal void ApplyLabelPlanForTest(int markIndex, bool wantShown, int wantPose, int priority, bool hoverActive, float now) =>
+            ApplyMarkLabelPlan(_marks[markIndex], new LabelPlanOut { WantShown = wantShown, WantPose = wantPose }, priority, hoverActive, now);
+        internal void PoseForTest(float now) => Pose(now);
         internal int VisibleLabelCount
         {
             get
@@ -1036,38 +1050,71 @@ namespace FFXU.Runtime.AirshipMapLooks
 
             bool hoverActive = _hoveredMark >= 0;
             for (int k = 0; k < _marks.Length; k++)
+                ApplyMarkLabelPlan(_marks[k], _planOut[k], _planItems[k].Priority, hoverActive, now);
+            _labelsPending = pending;
+        }
+
+        private void ApplyMarkLabelPlan(Mark m, LabelPlanOut o, int priority, bool hoverActive, float now)
+        {
+            m.LabelPriority = priority;
+            if (!o.WantShown)
             {
-                var m = _marks[k];
-                var o = _planOut[k];
-                m.LabelPriority = _planItems[k].Priority;
-                if (!o.WantShown)
+                if (m.LabelWanted)
                 {
-                    if (m.LabelWanted)
-                    {
-                        m.LabelWanted = false;
-                        m.LabelPendingShow = false;
-                        To(ref m.LabelVis, 0f, now, hoverActive ? LabelHoverFadeOut : LabelFadeOut, LookCurve.OutCubic, snap: false);
-                        _dirty = true;
-                    }
-                    continue;
-                }
-                m.LabelWanted = true;
-                if (m.Shown == AirshipUiLabels.None || m.LabelVis.Value(now) <= 0.02f)
-                {
-                    m.Shown = m.Want = o.WantPose;
-                    m.Swapping = false;
-                    ApplyPose(m);
-                    m.LabelPendingShow = true;
+                    m.LabelWanted = false;
+                    m.LabelPendingShow = false;
+                    To(ref m.LabelVis, 0f, now, hoverActive ? LabelHoverFadeOut : LabelFadeOut, LookCurve.OutCubic, snap: false);
                     _dirty = true;
                 }
-                else if (o.WantPose != m.Want)
+                return;
+            }
+            m.LabelWanted = true;
+            float visNow = m.LabelVis.Value(now);
+            if (m.Shown == AirshipUiLabels.None || (m.LabelVis.Target < 0.5f && visNow <= 0.02f))
+            {
+                m.LabelVis.Snap(0f);
+                m.Shown = m.Want = o.WantPose;
+                m.Swapping = false;
+                ApplyPose(m);
+                m.LabelPendingShow = true;
+                _dirty = true;
+                return;
+            }
+            if (m.LabelVis.Target < 0.5f)
+            {
+                // Label was fading out (> 0.02) and became wanted again: resume cleanly if same pose & unobstructed,
+                // otherwise let it finish fading to 0 before reappearing at the new pose.
+                if (o.WantPose == m.Shown && !m.Swapping && !BlockedByOutgoingLabel(m, o.WantPose, now))
                 {
                     m.Want = o.WantPose;
-                    if (!m.Swapping && o.WantPose != m.Shown) StartSwap(m, now);
+                    m.LabelPendingShow = false;
+                    float dur = m.LabelPriority == 0 ? HoverIn : LabelFadeIn;
+                    To(ref m.LabelVis, 1f, now, dur, LookCurve.OutCubic, snap: false);
+                }
+                else
+                {
+                    m.Want = o.WantPose;
+                    m.LabelPendingShow = true;
+                }
+                _dirty = true;
+                return;
+            }
+            if (m.LabelPendingShow)
+            {
+                if (o.WantPose != m.Shown)
+                {
+                    m.Shown = m.Want = o.WantPose;
+                    ApplyPose(m);
                     _dirty = true;
                 }
+                return;
             }
-            _labelsPending = pending;
+            if (o.WantPose != m.Want)
+            {
+                m.Want = o.WantPose;
+                if (!m.Swapping && o.WantPose != m.Shown) StartSwap(m, now);
+                _dirty = true;
+            }
         }
 
         private static void StartSwap(Mark m, float now)
@@ -1330,16 +1377,28 @@ namespace FFXU.Runtime.AirshipMapLooks
             foreach (var m in _marks)
             {
                 m.Root.style.opacity = Mathf.Clamp01(m.Vis.Value(now));
-                if (m.LabelWanted && m.LabelPendingShow && m.Shown != AirshipUiLabels.None)
+                if (m.LabelWanted && m.LabelPendingShow)
                 {
-                    if (!BlockedByOutgoingLabel(m, now))
+                    if (m.LabelVis.Target < 0.5f && m.LabelVis.Value(now) <= 0.02f)
+                    {
+                        m.LabelVis.Snap(0f);
+                        if (m.Shown != m.Want || m.Swapping)
+                        {
+                            m.Shown = m.Want;
+                            m.Swapping = false;
+                            ApplyPose(m);
+                        }
+                    }
+                    if ((m.LabelVis.Target >= 0.5f || m.LabelVis.Value(now) <= 0.02f)
+                        && m.Shown != AirshipUiLabels.None
+                        && !BlockedByOutgoingLabel(m, m.Shown, now))
                     {
                         m.LabelPendingShow = false;
                         float dur = m.LabelPriority == 0 ? HoverIn : LabelFadeIn;
                         To(ref m.LabelVis, 1f, now, dur, LookCurve.OutCubic, snap: false);
                     }
                 }
-                float label = Mathf.Clamp01(m.LabelVis.Value(now)) * SwapStep(m, now);
+                float label = Mathf.Clamp01(m.LabelVis.Value(now)) * SwapStep(m, now, checkBlocking: true);
                 m.Plate.style.opacity = label;
                 float deco = Mathf.Clamp01(m.Deco.Value(now)), selRaw = m.Sel.Value(now), sel = Mathf.Clamp01(selRaw);
                 if (m.Lit != null) m.Lit.style.opacity = deco * (1f - sel);
@@ -1357,31 +1416,55 @@ namespace FFXU.Runtime.AirshipMapLooks
             PoseExtras(now, chosen);
         }
 
-        /// <summary>True while an outgoing label still fading out overlaps <paramref name="incoming"/>'s plate,
-        /// so the incoming label waits cleanly and two visible labels never overlap mid-rotation.</summary>
-        private bool BlockedByOutgoingLabel(Mark incoming, float now)
+        private static Rect PlateAtPose(Mark m, int pose)
         {
-            Rect a = PlateNow(incoming);
+            Vector2 size = m.Plate.layout.size;
+            if (!(size.x > 0f) || !(size.y > 0f)) size = m.TestPlateSize;
+            return AirshipUiLabels.PoseOf(pose, m.Home).Plate(m.At, size);
+        }
+
+        /// <summary>True while an outgoing or mid-swap-vacating label still visibly (&gt; 0.02 opacity) overlaps
+        /// <paramref name="incoming"/>'s plate at <paramref name="pose"/>, so two visible labels never overlap
+        /// even mid-fade or mid-swap.</summary>
+        private bool BlockedByOutgoingLabel(Mark incoming, int pose, float now)
+        {
+            if (pose == AirshipUiLabels.None) return false;
+            Rect a = PlateAtPose(incoming, pose);
             if (!(a.width > 0f)) return false;
             a = new Rect(a.x - 2f, a.y - 2f, a.width + 4f, a.height + 4f);
             for (int i = 0; i < _marks.Length; i++)
             {
                 var o = _marks[i];
-                if (ReferenceEquals(o, incoming) || o.LabelWanted || o.Shown == AirshipUiLabels.None) continue;
-                if (o.LabelVis.Value(now) <= 0.02f) continue;
-                if (PlateNow(o).Overlaps(a)) return true;
+                if (ReferenceEquals(o, incoming) || o.Shown == AirshipUiLabels.None) continue;
+                bool vacating = !o.LabelWanted
+                    || (o.Swapping && o.Shown != o.Want)
+                    || (o.LabelPendingShow && o.LabelVis.Target < 0.5f);
+                if (!vacating) continue;
+                float oVis = Mathf.Clamp01(o.LabelVis.Value(now)) * (o.Swapping ? Mathf.Abs(1f - 2f * o.Swap.Value(now)) : 1f);
+                if (oVis <= 0.02f) continue;
+                if (PlateAtPose(o, o.Shown).Overlaps(a)) return true;
             }
             return false;
         }
 
         /// <summary>A label's swap this frame: its opacity (it fades out, moves at the middle and fades in where it now
         /// hangs); a label not yet placed (its plate's size waits for layout) is not drawn.</summary>
-        private static float SwapStep(Mark m, float now)
+        private float SwapStep(Mark m, float now, bool checkBlocking)
         {
             float label = m.Shown == AirshipUiLabels.None ? 0f : 1f;
             if (!m.Swapping) return label;
             float t = m.Swap.Value(now);
-            if (t >= 0.5f && m.Shown != m.Want) { m.Shown = m.Want; ApplyPose(m); }
+            if (t >= 0.5f && m.Shown != m.Want)
+            {
+                if (checkBlocking && BlockedByOutgoingLabel(m, m.Want, now))
+                {
+                    m.Swap.Snap(0.5f);
+                    m.Swap.To(1f, now, LabelSwap * 0.5f, LookCurve.InOutQuad);
+                    return 0f;
+                }
+                m.Shown = m.Want;
+                ApplyPose(m);
+            }
             label = Mathf.Abs(1f - 2f * t);
             if (m.Swap.Settled(now))
             {

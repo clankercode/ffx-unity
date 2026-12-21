@@ -116,6 +116,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 output[i] = new LabelPlanOut { WantShown = false, WantPose = AirshipUiLabels.None };
                 _markAvoidSlot[i] = -1;
                 if (!items[i].Clear) continue;
+                if (!float.IsFinite(items[i].At.x) || !float.IsFinite(items[i].At.y)) continue;
                 if (!(items[i].Size.x > 1f) || !(items[i].Size.y > 1f))
                 {
                     pending = true;
@@ -143,8 +144,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             for (int i = 0; i < itemCount; i++)
             {
                 if (!items[i].Clear) continue;
-                _markAvoidSlot[i] = avoidCount;
                 Vector2 at = items[i].At;
+                if (!float.IsFinite(at.x) || !float.IsFinite(at.y)) continue;
+                _markAvoidSlot[i] = avoidCount;
                 _workAvoid[avoidCount++] = new Rect(
                     at.x - MarkClearance, at.y - MarkClearance,
                     2f * MarkClearance, 2f * MarkClearance);
