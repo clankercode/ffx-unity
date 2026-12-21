@@ -822,6 +822,18 @@ Lane B76 added:
   capture was compared: the last `ffx fx-verify:` line of a log always sums up the run (lane B315). A check, not a
   bench: it costs what the old paths did.
 
+Lane B585 (review: a cloth lane benched without its cloth):
+- **Replacement-model cloth has to be drawn to be measured.** The C# cloth (dresses, skirts, costumes, the wedding
+  train) runs only for a replacement model, and the bundled walk-model mod ships `enabled = false`. A bench of a cloth
+  change copies that mod into its own folder, sets `enabled = true` in `mod.toml` and the walker in `main.lua` (for
+  example `yuna-wedding`), and passes `--mods --mods-dir=<copy>`. The log's `ffx cloth skin:` and `ffx cloth floor:`
+  lines show the cloth ran; without them the run measured Tidus.
+- **Read the cloth's own span.** The cloth tick is `probe/pose/cloth`, outside `probe/pose/actors_total`; cite both,
+  with main work minus waits and the GPU (mean/p95) and `gc_alloc_kb_per_frame`.
+- **Against ffxu-dev, on the same box.** Run the last published player (or an ffxu-dev build) and the lane's player
+  alternately (A B A B, two rounds each) with `--exclusive` on test-box, at the same save (`--devsave=107` is hiku19 with
+  Yuna on the Airship's deck plating). Lane B585's `.scratch/wedding-train-floor/r3/bench.sh` is a working example.
+
 ## Developer-save sweep
 
 See [the reference oracle](reference-oracle.md) for the required Classic map-only manifest and images. With the Linux build ready:

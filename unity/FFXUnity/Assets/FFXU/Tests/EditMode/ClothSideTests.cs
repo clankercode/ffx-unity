@@ -506,6 +506,59 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [TestCase(1f)]
+        [TestCase(2f)]
+        public void WeddingSpraysDoNotTwitchStandingStill(float speed)
+        {
+            // Owner report 0207_hiku19 (x2, standing): "the wings on the wedding dress kind of twitch". The live trace has
+            // a spray creep a little each tick, then jump a third of a unit in one tick and back the next, with no floor,
+            // skin or rest pass in it. Rule: standing (an idle's slow breath in the chest and arms) a spray moves smoothly:
+            // no frame steps far more than the breath moves it.
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                Transform[] sprays = { b.ByName["sprayL"], b.ByName["sprayR"] };
+                Transform[] tips = { b.ByName["sprayL1"], b.ByName["sprayR1"] };
+                Transform spine = b.ByName[CanonicalRig.Spine];
+                Transform lua = b.ByName[CanonicalRig.LeftUpperArm], rua = b.ByName[CanonicalRig.RightUpperArm];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                var prev = new Vector3[2];
+                float worst = 0f, sum = 0f;
+                int steps = 0, big = 0;
+                var where = new System.Text.StringBuilder();
+                for (int f = 1; f <= 360; f++)
+                {
+                    // The idle: a breath every 3.2 s lifts the chest a degree and the arms a little out and forward.
+                    float t = f * dt, s = Mathf.Sin(2f * Mathf.PI * t / 3.2f);
+                    spine.localRotation = Quaternion.Euler(1f * s, 0f, 0f);
+                    lua.localRotation = Quaternion.Euler(2f * s, 0f, -1.5f * s);
+                    rua.localRotation = Quaternion.Euler(2f * s, 0f, 1.5f * s);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    for (int k = 0; k < 2; k++)
+                    {
+                        Vector3 d = (tips[k].position - sprays[k].position).normalized;
+                        if (f > 60)
+                        {
+                            float step = Vector3.Angle(prev[k], d);
+                            sum += step;
+                            steps++;
+                            if (step > 1f * speed) big++;
+                            if (step > worst && where.Length < 300) where.Append($" s{k}f{f}:{step:F2}");
+                            worst = Mathf.Max(worst, step);
+                        }
+                        prev[k] = d;
+                    }
+                }
+                TestContext.WriteLine($"x{speed}: spray step per frame mean {sum / steps:F3} deg, worst {worst:F2} deg, " +
+                    $"{big} frames over {speed:F0} deg ({where})");
+                Assert.LessOrEqual(worst, 1f * speed, $"x{speed}: a spray jumped standing still:{where}");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         [Test]
         public void AnArmPressedIntoASprayNeverPushesItPastItsCone()
         {
@@ -1112,6 +1165,160 @@ namespace FFXU.Tests.EditMode
             }
             finally
             {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void AHemRestsOnTheDrawnFloorAboveTheWalkMesh(float speed)
+        {
+            // Owner report hiku19 (B585, Airship bridge): the wedding train "is flickering a lot and clips into the ground
+            // a lot". Cloth rested on the room's walk mesh, which in a 3D room lies under the drawn floor plating; the
+            // train lay under the plating and showed only over its lower channels. Rule: a draped joint rests on the
+            // highest floor under it, the drawn floor's or the walk mesh's. Here the walk mesh is at 0 everywhere and a
+            // plate is drawn at 1.4 from z 1.0 back, under the whole hem.
+            var (without, _) = PanelOverDrawnPlate(speed, useDrawn: false);
+            var (with, over) = PanelOverDrawnPlate(speed, useDrawn: true);
+            TestContext.WriteLine($"x{speed}: lowest joint over the plate {without:F3} -> {with:F3} (plate at {PlateY}), {over} samples");
+            Assert.Greater(over, 0, "no panel joint over the plate: the test means nothing");
+            Assert.Less(without, PlateY - .2f, "on the walk mesh alone the hem sinks under the drawn plate (the fault)");
+            Assert.GreaterOrEqual(with, PlateY - .02f, $"x{speed}: the hem went under the drawn floor");
+        }
+
+        private const float PlateY = 1.4f;
+
+        /// <summary>Lane B585: the dress panel standing over a walk mesh at 0 with a drawn plate at <see cref="PlateY"/>
+        /// from z 1.0 back. Returns the lowest panel joint over the plate after the first second.</summary>
+        private static (float Lowest, int Over) PanelOverDrawnPlate(float speed, bool useDrawn)
+        {
+            var walkOwner = new object();
+            var drawnOwner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            FFXU.Runtime.Rooms3D.WalkFloor.UseDrawn = useDrawn;
+            var walk = new[]
+            {
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 400f),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 400f), new Vector3(-400f, 0f, 400f),
+            };
+            var plate = new[]
+            {
+                new Vector3(-400f, PlateY, 1f), new Vector3(400f, PlateY, 1f), new Vector3(400f, PlateY, 400f),
+                new Vector3(-400f, PlateY, 1f), new Vector3(400f, PlateY, 400f), new Vector3(-400f, PlateY, 400f),
+            };
+            FFXU.Runtime.Rooms3D.WalkFloor.SetBase(walkOwner, walk, walk.Length);
+            FFXU.Runtime.Rooms3D.WalkFloor.SetDrawn(drawnOwner, FFXU.Runtime.Rooms3D.FloorTris.Of(plate));
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float lowest = float.PositiveInfinity;
+                int over = 0;
+                for (float t = dt; t <= 3f; t += dt)
+                {
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < 1f) continue;
+                    foreach (int j in panel)
+                    {
+                        Vector3 p = b.Bones[j].position;
+                        if (p.z <= 1.05f) continue;
+                        over++;
+                        lowest = Mathf.Min(lowest, p.y);
+                    }
+                }
+                return (lowest, over);
+            }
+            finally
+            {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
+        }
+
+        [Test]
+        public void AHemIsOnTheFloorEveryFrameItIsDrawn()
+        {
+            // Owner report hiku19 (B585): "flickering a lot". The floor held only the cloth's Verlet substep: a cut (a
+            // camera cut, a room change) snapped the chain to hanging straight down, and a paused frame (dt 0) whose body
+            // moved kept the links' directions, both with no floor, so the hem was drawn under it on those frames and on
+            // it on the next. Rule: after every tick, whatever path stepped it, every draped joint is on or above the
+            // floor. Here: a cut, a second of standing, a paused frame with the hips dropped (a crouch), a second, a cut.
+            var (before, _, _) = WorstUnderFloor(floorEveryPath: false);
+            // Lane B585 (jump trace): the floor pass also refused a link whose joint was under half a clearance over the
+            // tip's floor (a joint lying on the ground beside the raised floor its tip went onto): the rule as it was
+            float oldGuard;
+            try
+            {
+                ClothChainDriver.ParentGuardOld = true;
+                (oldGuard, _, _) = WorstUnderFloor(floorEveryPath: true);
+            }
+            finally { ClothChainDriver.ParentGuardOld = false; }
+            var (after, frames, where) = WorstUnderFloor(floorEveryPath: true);
+            TestContext.WriteLine($"deepest joint under the floor over {frames} drawn frames: {before:F3} -> old parent guard {oldGuard:F3} -> {after:F3}{where}");
+            Assert.Greater(before, .2f, "the cut and the paused frame leave the hem under the floor today (the fault)");
+            Assert.LessOrEqual(after, .02f, $"a drawn frame shows a joint under the floor:{where}");
+        }
+
+        /// <summary>Lane B585: the deepest a panel joint goes under a floor at <see cref="PlateY"/> right after any tick
+        /// (cuts and a paused frame included).</summary>
+        private static (float Deepest, int Frames, string Where) WorstUnderFloor(bool floorEveryPath)
+        {
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var tris = new[]
+            {
+                // the ground the root stands on (the cloth's floor is found from the root), and a floor at PlateY under
+                // the panel, a step the root is not on
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 400f),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 400f), new Vector3(-400f, 0f, 400f),
+                new Vector3(-400f, PlateY, 1f), new Vector3(400f, PlateY, 1f), new Vector3(400f, PlateY, 400f),
+                new Vector3(-400f, PlateY, 1f), new Vector3(400f, PlateY, 400f), new Vector3(-400f, PlateY, 400f),
+            };
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            bool was = ClothChainDriver.FloorEveryPath;
+            var b = PanelBody(out var panel);
+            try
+            {
+                ClothChainDriver.FloorEveryPath = floorEveryPath;
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                var hips = b.ByName[CanonicalRig.Hips];
+                const float dt = 1f / 60f;
+                float deepest = float.NegativeInfinity;
+                int frames = 0;
+                string where = "";
+                void Tick(float step, bool cut)
+                {
+                    cloth.Tick(null, 0, step, 1f, cut, null, b.Root.transform);
+                    frames++;
+                    for (int k = 0; k < panel.Length; k++)
+                    {
+                        // the floor under the joint, as the rule takes it: the raised floor from z 1 on when the joint it
+                        // hangs from is not under its top, else the ground. A link hanging from below the step's top
+                        // reaches its riser, not its top: keeping a tip out of a riser is a wall's work, not the floor's.
+                        Vector3 at = b.Bones[panel[k]].position;
+                        float above = (k == 0 ? hips.position : b.Bones[panel[k - 1]].position).y;
+                        float under = (at.z >= 1f && above >= PlateY ? PlateY : 0f) - at.y;
+                        if (under <= deepest) continue;
+                        deepest = under;
+                        var chain = new System.Text.StringBuilder();
+                        foreach (int j in panel) chain.Append($" ({b.Bones[j].position.y:F2},{b.Bones[j].position.z:F2})");
+                        where = $" (frame {frames}{(cut ? " cut" : step <= 0f ? " paused" : "")}, joint {k}, chain y,z:{chain})";
+                    }
+                }
+                Tick(dt, cut: true);
+                for (int f = 0; f < 60; f++) Tick(dt, cut: false);
+                hips.localPosition += Vector3.down * 1.5f;
+                Tick(0f, cut: false);
+                for (int f = 0; f < 60; f++) Tick(dt, cut: false);
+                Tick(dt, cut: true);
+                return (deepest, frames, where);
+            }
+            finally
+            {
+                ClothChainDriver.FloorEveryPath = was;
                 Object.DestroyImmediate(b.Root);
                 FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
             }
