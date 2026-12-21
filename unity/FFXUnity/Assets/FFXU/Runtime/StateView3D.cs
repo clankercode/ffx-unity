@@ -913,6 +913,8 @@ namespace FFXU.Runtime
             // reads the bones (normally already off: ClothChainDriver.UnliftAll runs first in the frame)
             n.ClothChains?.UnliftForDraw();
             RegisterActorBounds(n);
+            n.RagdollCloth = null; n.RagdollClothMap = null;
+            n.RagdollClothWanted = n.RagdollClothTried = n.RagdollClothStepping = false;
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
@@ -944,6 +946,7 @@ namespace FFXU.Runtime
                 n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed, shownMap);
                 n.RetargetView = null;
                 n.ClothChains = null;
+                n.RagdollClothWanted = skelMap != null;
                 n.MappedTried = true;
                 n.MappedView = gameMap != null && shownMap != null
                     ? Animation.RigMappedView.Create(n, gameMap, shownMap, n.Instance!.Root.transform)
@@ -995,6 +998,9 @@ namespace FFXU.Runtime
                 // lane B511: the menus build their figures' chains through this same rule (UI.MenuFigure)
                 n.ClothChains = Animation.ClothChainDriver.CreateRetargeted(driver, n.GameModel, n.Model, shownMap, rig,
                     n.Instance!.Parts, n.MappedView);
+                // Lane B589: lying, its hair and cloth chains hang from a ragdoll driver built from the same map
+                n.RagdollClothMap = shownMap;
+                n.RagdollClothWanted = true;
                 Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
                     + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "
                     + $"cloth={n.Instance.Cloth.Count}, chains={n.ClothChains?.ChainCount ?? 0})");
@@ -1963,6 +1969,18 @@ namespace FFXU.Runtime
             public Animation.RetargetRigView? RetargetView;
             /// <summary>Lane B173: cloth/hair chain driver on a replacement model (null on Classic: zero cost).</summary>
             public Animation.ClothChainDriver? ClothChains;
+            /// <summary>
+            /// Lane B589: a swapped high-detail model (<c>c10x</c> on its <c>c00x</c>'s motions) has no
+            /// <see cref="ClothChains"/>: standing, the game poses its cloth (HD Rikku's strips take c007's strip elements).
+            /// A ragdoll's Direct override stops that pose and moves only its bodies, so the cloth froze in the fall pose.
+            /// This driver hangs its cloth runs while the body is a ragdoll (<see cref="RagdollClothWanted"/>), made on the
+            /// first ragdolled frame and reset when the game poses it again.
+            /// </summary>
+            public Animation.ClothChainDriver? RagdollCloth;
+            /// <summary>Lane B589: an outfit on the canonical rig (FFX-2, the wedding dress) also hangs its rig map's hair
+            /// and cloth chains while lying; its standing <see cref="ClothChains"/> waits until the body gets up.</summary>
+            public Animation.RigMap? RagdollClothMap;
+            public bool RagdollClothWanted, RagdollClothTried, RagdollClothStepping;
             /// <summary>Whether <see cref="MappedView"/> was asked for (a node attached in Classic is asked on its first
             /// Remastered frame with the seam on).</summary>
             public bool MappedTried;
@@ -2347,7 +2365,8 @@ namespace FFXU.Runtime
                         bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic),
                         // lane B172: pack clips never show in Classic
                         clipsAllowed, view.Span);
-                if (n.ClothChains != null) _replacementClothCount++;
+                bool ragdollCloth = n.RagdollClothWanted && WantsRagdollCloth(n);
+                if (n.ClothChains != null || ragdollCloth) _replacementClothCount++;
                 if (bones.RigidCount > 0)
                 {
                     long tRigid = BenchProbe.Begin();
@@ -2715,6 +2734,8 @@ namespace FFXU.Runtime
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
+                if (n.RagdollCloth != null && n.Root != null && n.Root.activeInHierarchy
+                    && TickRagdollCloth(n, kv.Key, dt, alpha, view.Cut, clothView)) continue;
                 if (n.ClothChains == null || n.Root == null || !n.Root.activeInHierarchy) continue;
                 // review (B511): a reserve portrait's chains are its figure's, stepped by the pose clock (MenuFigure.AfterPose).
                 // The holder has no frame of its own here, and the world only ran while another actor had chains, so the
@@ -2725,7 +2746,56 @@ namespace FFXU.Runtime
                 // Lane B577: a body whose override owns the root is a ragdoll (KO'd, thrown): its cloth hangs along it.
                 n.ClothChains.Ragdolled = n.Override is { OwnsRoot: true };
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
+                n.ClothChains.ContinueFromPose = false;
             }
+        }
+
+        /// <summary>Lane B589, <c>--no-ragdoll-cloth</c>: no ragdoll cloth driver (cost A/B against the same build).</summary>
+        private static readonly bool NoRagdollCloth = GameSettings.Flag("no-ragdoll-cloth");
+
+        /// <summary>
+        /// Lane B589: whether a swapped high-detail node's ragdoll cloth steps this frame (its body a ragdoll), making the
+        /// driver on the first such frame. Off the ragdoll, a driver that stepped is reset once, so the next fall starts
+        /// from the pose the game gives it.
+        /// </summary>
+        private bool WantsRagdollCloth(ActorNode n)
+        {
+            bool lying = n.Override is { OwnsRoot: true } && Animation.ClothChainDriver.RagdollAware;
+            if (!lying)
+            {
+                if (n.RagdollClothStepping)
+                {
+                    n.RagdollCloth?.Reset();
+                    n.RagdollClothStepping = false;
+                    // the standing driver waited while the body lay: it goes on from the pose the body gets up in
+                    if (n.ClothChains != null) { n.ClothChains.Reset(); n.ClothChains.ContinueFromPose = true; }
+                }
+                return false;
+            }
+            if (!n.RagdollClothTried)
+            {
+                n.RagdollClothTried = true;
+                if (NoRagdollCloth) return false; // the cost's A/B: lying bodies without B589's cloth
+                var rig = n.Bones?.Retarget?.Rig;
+                if (rig != null && n.Instance != null)
+                {
+                    n.RagdollCloth = Animation.ClothChainDriver.CreateForRagdoll(n.Bones!, rig, n.Instance.Parts, n.MappedView,
+                        n.RagdollClothMap);
+                    Debug.Log($"ffx ragdoll-cloth: {n.GameModel} -> {n.Model} {n.RagdollCloth?.ChainCount ?? 0} chain(s)");
+                }
+            }
+            return n.RagdollCloth != null;
+        }
+
+        /// <summary>Lane B589: steps a ragdolled high-detail body's cloth (<see cref="ActorNode.RagdollCloth"/>). True when
+        /// it stepped: the node's standing <see cref="ActorNode.ClothChains"/> then waits (it would pull the same bones).</summary>
+        private static bool TickRagdollCloth(ActorNode n, ushort slot, float dt, float alpha, bool cut, Effects.ClothView? clothView)
+        {
+            if (n.Override is not { OwnsRoot: true } || !Animation.ClothChainDriver.RagdollAware) return false;
+            n.RagdollCloth!.Ragdolled = true;
+            n.RagdollCloth.Tick(n.Frame, slot, dt, alpha, cut, clothView, n.Root!.transform);
+            n.RagdollClothStepping = true;
+            return true;
         }
 
         /// <summary>Lane B514 (for self-tests): largest deflection from hanging of a draped cloth chain on the walker.</summary>
@@ -3279,6 +3349,7 @@ namespace FFXU.Runtime
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
+            n.RagdollCloth?.Reset(); n.RagdollClothStepping = false;
             n.Frame = null; n.FramePrevious = null; // lane B166: a pooled node answers no socket from its last room
             _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
