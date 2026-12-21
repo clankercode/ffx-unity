@@ -98,10 +98,13 @@ stick each frame, so every stick-driven self-test travelled 0 units; the driver 
 gate five walkers; a capped wait must fail its caller (source-scan test). Opus high review: land with follow-ups, fix
 4a5400250 (GameRunning restarts its count when the update count drops after a load). EditMode 163/163; batch 263
 198/198. Footage stays out of git (`/data/progress/ffxu/showcase/`, gallery `ffxu/showcase/`).
-Follow-ups: (a) the clip records through a room change (lane is adding an exit guard); (b) PullFrames sleeps 1 ms
-on the main thread per refused pull, fine offline only; (c) HideOverlays allocates a closure every 16th frame in a
-showcase run; (d) note the scan test's `held`/`capped` next-line rule in WarpWait's docs; (e) the lane's later
-commits (exit guard, fail-cause message) need a short delta review.
+Delta LANDED 84f0c8c09 (lane 272c708e0; lead review: land with follow-ups, nit fixed c884dc79a): walks and held
+sticks let go 25 units short of an exit they approach (MapExit.KeepClear, shared with FieldLoopPlanner.ExitMargin);
+a failed clip names its cause (short / late steps / off pace / audio). Batch 264 229/231 (2 skip).
+Follow-ups: (a) live proof of the exit guard ("walk stopped"/"stick let go") once the lane's player is rebuilt;
+(b) PullFrames sleeps 1 ms on the main thread per refused pull, fine offline only; (c) HideOverlays allocates a
+closure every 16th frame in a showcase run; (d) note the scan test's `held`/`capped` next-line rule in WarpWait's
+docs; (e) a small green diamond top right in an underwater battle scout (s11g, 4-5 s): check clean mode hides it.
 
 ## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
 Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
