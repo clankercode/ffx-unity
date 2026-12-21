@@ -1003,6 +1003,8 @@ namespace FFXU.Runtime.RoomMap
         private sealed class CensusResult
         {
             public int Baseline, Leaks, Revealed, Hidden, Shaped;
+            /// <summary>Lane B593: how readable the unexplored ground's layout is in the finished room picture.</summary>
+            public FogLegibility Legibility;
             public string? SaveMask;
             // lane B501 diagnosis: the census's own ground-crossing map — every pixel painted by the reveal its
             // ray-plane crossing sampled (R) and that crossing's 40-unit cell fracs (G/B), the same encoding the
@@ -1081,18 +1083,24 @@ namespace FFXU.Runtime.RoomMap
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
                     float shapeShare = census.Baseline > 0 ? (float)census.Shaped / census.Baseline : 0f;
                     Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit} revealed={census.Revealed} hidden={census.Hidden} hlimit={HiddenLimit} shaped={census.Shaped} shapeShare={shapeShare:F3} smin={ShapeMin:F2}");
-                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}/{census.Hidden}/{shapeShare:F2}");
+                    var leg = census.Legibility;
+                    bool legible = !LegibilityPasses(leg, out var legWhy);
+                    Debug.Log($"ffx map fog legibility: look={look} pitch={pose.Pitch:F0} strength={map.FogStrength:F2} {leg} gapMax={LegibilityGapMax:F1} edgeMax={LegibilityEdgeMax:F2} {(legible ? "FAIL " + legWhy : "PASS")}");
+                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}/{census.Hidden}/{shapeShare:F2}"
+                        + $"/g{(leg.GapJudged ? leg.Gap.ToString("F1", CultureInfo.InvariantCulture) : "-")}"
+                        + $"/e{(leg.EdgeJudged ? leg.EdgeRatio.ToString("F2", CultureInfo.InvariantCulture) : "-")}");
                     if (census.Baseline <= 0) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} no census baseline"); }
                     else if (census.Leaks > LeakLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} leaks={census.Leaks}/{census.Baseline} (share {share:F4})"); }
                     else if (census.Hidden > HiddenLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} hidden={census.Hidden}/{census.Revealed} revealed fragments covered by the fog volume"); }
                     else if (shapeShare < ShapeMin) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} shapeShare={shapeShare:F3} < {ShapeMin:F2}: unexplored geometry lost its shape"); }
+                    else if (legible) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} unexplored layout legible: {legWhy}"); }
                 }
                 map.ForcedProgress = null;
                 for (int k = 0; k < 4; k++) yield return null;
             }
             Looks.LiveLook.Set(false, "fog-walls");
             map.PollFog(game);
-            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit} shape>={ShapeMin:F2}"
+            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit} shape>={ShapeMin:F2} gap<={LegibilityGapMax:F1} edge<={LegibilityEdgeMax:F2} strength={map.FogStrength:F2}"
                 + (failed.Count > 0 ? " FAILED: " + string.Join("; ", failed) : $"; pictures in {dir}"));
         }
 
@@ -1165,6 +1173,121 @@ namespace FFXU.Runtime.RoomMap
         internal static bool CensusMarked(byte r, byte g, byte b, float censusW) => r >= 200 && g <= 60 && b >= 200 && censusW < .5f;
 
         /// <summary>
+        /// Lane B593 (map-fog-strength): the census's fourth measure, how much of the unexplored ground's layout the
+        /// finished room picture (after the ink pass) gives away. The owner's report on B539: unwalked corridors,
+        /// ledges and cliffs all stayed readable. Two numbers, from deep-unexplored pixels only (the census fragment
+        /// itself won the normal render, its visibility under .05 and the map does not fade it out):
+        /// <list type="bullet">
+        /// <item><see cref="Gap"/>: the brightness gap (8-bit luma levels) between unexplored walkable floor and the
+        /// unexplored surfaces beside it. B539's pale ground mist drew every unwalked corridor as a band.</item>
+        /// <item><see cref="EdgeRatio"/>: the detail (mean luma step between neighbouring pixels) inside deep
+        /// unexplored ground over the detail of the explored room in the same picture. Relief and ink lines make
+        /// cliffs and edges readable; a haze has almost none.</item>
+        /// </list>
+        /// </summary>
+        internal struct FogLegibility
+        {
+            public int Floor, Off, Deep, Explored;
+            public double FloorSum, OffSum, DeepEdgeSum, ExploredEdgeSum;
+            public int DeepEdges, ExploredEdges;
+            public float FloorMean => Floor > 0 ? (float)(FloorSum / Floor) : 0f;
+            public float OffMean => Off > 0 ? (float)(OffSum / Off) : 0f;
+            /// <summary>Whether both sides have enough pixels to judge the floor gap.</summary>
+            public bool GapJudged => Floor >= LegibilityMinPixels && Off >= LegibilityMinPixels;
+            public float Gap => GapJudged ? Mathf.Abs(FloorMean - OffMean) : 0f;
+            public bool EdgeJudged => DeepEdges >= LegibilityMinPixels && ExploredEdges >= LegibilityMinPixels;
+            public float DeepEdge => DeepEdges > 0 ? (float)(DeepEdgeSum / DeepEdges) : 0f;
+            public float ExploredEdge => ExploredEdges > 0 ? (float)(ExploredEdgeSum / ExploredEdges) : 0f;
+            public float EdgeRatio => EdgeJudged && ExploredEdge > 1e-3f ? DeepEdge / ExploredEdge : 0f;
+            public override string ToString()
+                => $"floor={Floor}@{FloorMean:F1} off={Off}@{OffMean:F1} gap={(GapJudged ? Gap.ToString("F1", CultureInfo.InvariantCulture) : "n/a")}"
+                    + $" edge={DeepEdge:F2}/{ExploredEdge:F2} ratio={(EdgeJudged ? EdgeRatio.ToString("F3", CultureInfo.InvariantCulture) : "n/a")}";
+        }
+
+        /// <summary>Lane B593: the fewest pixels (or neighbour pairs) a legibility number is judged on.</summary>
+        internal const int LegibilityMinPixels = 200;
+        /// <summary>Lane B593: the most brightness gap (8-bit luma levels) unexplored floor may keep from the
+        /// unexplored ground beside it. Set from the census (REPORT.md): B539 (strength 0) is over it at the
+        /// owner's angles, the veil well under.</summary>
+        internal const float LegibilityGapMax = 6f;
+        /// <summary>Lane B593: the most of the explored room's detail deep unexplored ground may keep.</summary>
+        internal const float LegibilityEdgeMax = .30f;
+
+        /// <summary>Lane B593, testable: the zone the census pass wrote in a marked pixel's aux w (MapFogCensusZone):
+        /// 0 walkable floor, 1 off it, 2 faded out by the map.</summary>
+        internal static int CensusZone(float censusW) => Mathf.Clamp((int)(censusW * 5f + .001f), 0, 2);
+        /// <summary>Lane B593, testable: the reveal visibility the census pass wrote beside the zone.</summary>
+        internal static float CensusZoneVisibility(float censusW) => Mathf.Max(0f, censusW - CensusZone(censusW) * .2f) * 10f;
+        /// <summary>Lane B593: luma of an 8-bit pixel as read back (levels, 0..255).</summary>
+        internal static float Luma(Color32 c) => .299f * c.r + .587f * c.g + .114f * c.b;
+
+        /// <summary>Lane B593, testable: whether a room picture's legibility passes (a number with too few pixels to
+        /// judge passes; the census's other checks catch an empty picture).</summary>
+        internal static bool LegibilityPasses(in FogLegibility l, out string why)
+        {
+            why = "";
+            if (l.GapJudged && l.Gap > LegibilityGapMax) why = $"floor gap {l.Gap:F1} > {LegibilityGapMax:F1}";
+            else if (l.EdgeJudged && l.EdgeRatio > LegibilityEdgeMax) why = $"edge ratio {l.EdgeRatio:F3} > {LegibilityEdgeMax:F2}";
+            return why.Length == 0;
+        }
+
+        /// <summary>
+        /// Lane B593, testable: the legibility numbers of one pose. <paramref name="census"/> is the census pass's
+        /// scene (magenta = unexplored), <paramref name="censusAux"/> its aux (w = zone, z = depth),
+        /// <paramref name="normalAux"/> the normal render's aux and <paramref name="picture"/> the finished room
+        /// picture, all the same size and row order.
+        /// </summary>
+        internal static FogLegibility CensusLegibility(Color32[] census, Color[] censusAux, Color[] normalAux, Color32[] picture, int width, int height)
+        {
+            var l = new FogLegibility();
+            int n = width * height;
+            if (census.Length < n || censusAux.Length < n || normalAux.Length < n || picture.Length < n) return l;
+            // 0 = not judged, 1 = deep unexplored (own fragment drawn), 2 = explored room
+            var kind = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                var c = census[i];
+                float w0 = censusAux[i].a, d0 = censusAux[i].b;
+                if (CensusMarked(c.r, c.g, c.b, w0))
+                {
+                    float tol = Mathf.Max(.5f, d0 * .003f);
+                    if (Mathf.Abs(normalAux[i].b - d0) > tol) continue; // something nearer won: not this surface
+                    int zone = CensusZone(w0);
+                    if (zone == 2 || CensusZoneVisibility(w0) >= .05f) continue;
+                    kind[i] = 1;
+                    float luma = Luma(picture[i]);
+                    l.Deep++;
+                    if (zone == 0) { l.Floor++; l.FloorSum += luma; }
+                    else { l.Off++; l.OffSum += luma; }
+                }
+                else if (d0 < 50000f && normalAux[i].a > .5f)
+                {
+                    kind[i] = 2;
+                    l.Explored++;
+                }
+            }
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    int i = y * width + x;
+                    byte k = kind[i];
+                    if (k == 0) continue;
+                    float luma = Luma(picture[i]);
+                    if (x + 1 < width && kind[i + 1] == k) Add(ref l, k, Mathf.Abs(luma - Luma(picture[i + 1])));
+                    if (y + 1 < height && kind[i + width] == k) Add(ref l, k, Mathf.Abs(luma - Luma(picture[i + width])));
+                }
+            }
+            return l;
+
+            static void Add(ref FogLegibility l, byte k, float step)
+            {
+                if (k == 1) { l.DeepEdgeSum += step; l.DeepEdges++; }
+                else { l.ExploredEdgeSum += step; l.ExploredEdges++; }
+            }
+        }
+
+        /// <summary>
         /// Lane B539 (map-fog-angles), testable: the census's third direction. The owner's report on B501 was that
         /// unexplored space was a box over the room ("only looks okay from the top"): the leak rule alone passed a
         /// slab that hid the room's shape. Unexplored geometry must now stay legible as a faint shape: the census
@@ -1196,6 +1319,7 @@ namespace FFXU.Runtime.RoomMap
             renderer.FogCensus = false;
             for (int k = 0; k < 8 && !late(); k++) yield return null;
             var auxNow = ReadBackRoom(renderer, aux: true);
+            var picture = ReadBackRoom(renderer.LiveBaseForChecks, aux: false); // lane B593: the finished picture
             try
             {
                 if (scene == null || auxBase == null || auxNow == null
@@ -1474,6 +1598,9 @@ namespace FFXU.Runtime.RoomMap
                 result.Revealed = revealed;
                 result.Hidden = hidden;
                 result.Shaped = shaped;
+                if (picture != null && picture.width == scene.width && picture.height == scene.height)
+                    result.Legibility = CensusLegibility(px, a0, a1, picture.GetPixels32(), scene.width, scene.height);
+                else Debug.Log("ffx map fog census: legibility read-back failed (missing or resized room picture)");
                 if (mask != null && (leaks > 0 || hidden > 0))
                 {
                     var mtex = new Texture2D(scene.width, scene.height, TextureFormat.RGBA32, false, true)
@@ -1544,12 +1671,15 @@ namespace FFXU.Runtime.RoomMap
             finally
             {
                 Destroy(scene); Destroy(auxBase); Destroy(auxNow);
+                if (picture != null) Destroy(picture);
             }
         }
 
         private static Texture2D? ReadBackRoom(MapRenderer renderer, bool aux)
+            => ReadBackRoom(aux ? renderer.LiveAuxForChecks : renderer.LiveSceneForChecks, aux);
+
+        private static Texture2D? ReadBackRoom(RenderTexture? rt, bool aux)
         {
-            var rt = aux ? renderer.LiveAuxForChecks : renderer.LiveSceneForChecks;
             if (rt == null) return null;
             var prev = RenderTexture.active;
             RenderTexture.active = rt;
