@@ -30,7 +30,9 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// Lane B593 (map-fog-strength): how strongly the fog hides unexplored ground's layout, 0..1. 0 is B539's
         /// look (unexplored ground drawn as lit relief under the ground mist); 1 lays one xz haze over it that hides
-        /// corridors, ledges and cliffs from every angle. Default 1. Override: <c>--minimap-fog-strength=</c>.
+        /// corridors, ledges and cliffs from every angle. Default 1. No Options row: a half veil still drew the
+        /// room's outline (B593 census), so only the full veil ships; the field and <c>--minimap-fog-strength=</c>
+        /// stay for checks.
         /// </summary>
         public float FogStrength = DefaultFogStrength;
         public const float DefaultFogStrength = 1f;
