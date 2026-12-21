@@ -118,8 +118,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             void Merge(int c) { int p = Find(parent[c]); head[c] = p; mass[p] += mass[c]; mass[c] = 0; }
 
             // Lane B589: the skull and every bone under it are one group, before any other grouping, so the head is one
-            // body (HD Rikku's face bone, Lulu's face and hair bones and FFX-2 Rikku's ponytail were bodies of their own
-            // that swung apart from the skull; Wakka's skull was taken into his chest)
+            // body (HD Rikku's face bone, HD Auron's face and hair bones and FFX-2 Rikku's ponytail were bodies of their
+            // own that swung apart from the skull; HD Yuna's skull was taken into her chest)
             int skull = options.Skull;
             if (skull > 0 && skull < n)
                 for (int i = skull + 1; i < n; i++)

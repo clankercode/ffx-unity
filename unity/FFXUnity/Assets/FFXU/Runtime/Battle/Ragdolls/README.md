@@ -17,8 +17,8 @@ A KO'd party member in battle is drawn as a physics ragdoll. FFXU only draws dif
     (`RagdollPlan.Options.Skull`). The skull is the bone the model's rig view names `Head`
     (`RagdollModels.OptionsFor`): a swapped or retargeted HD model's mapped view names it, a classic view names none,
     so the standard `c00x` plans are unchanged. Before this, HD Rikku's (`c107`) face bone was its own body and swung
-    away from her hair, eyes and lashes; Lulu's (`c103`) face and hair bones, the FFX-2 ponytails (`x2_c026`,
-    `x2_c202`) did the same, and Wakka's (`c102`) skull was taken into his chest. `HdRagdollCensusTests` checks every
+    away from her hair, eyes and lashes; Auron's (`c103`) face and hair bones, the FFX-2 ponytails (`x2_c026`,
+    `x2_c202`) did the same, and HD Yuna's (`c102`) skull was taken into her chest. `HdRagdollCensusTests` checks every
     bone under the rig map's `Head` rides the skull's body on all HD and outfit models.
   - Lane B589, cloth on a lying HD body: a swapped HD model (`c10x` on its `c00x`'s motions) has no chain driver;
     standing, the game poses its cloth (HD Rikku's strips take `c007`'s strip elements). A ragdoll writes only its
