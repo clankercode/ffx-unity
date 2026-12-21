@@ -117,6 +117,8 @@ namespace FFXU.Runtime.UI
         private FreeCamToast _freeCamToast; // lane B497
         private ModStopToast _modStopToast; // lane B544
         private IntroSkipHintView _introSkipHint;
+        private NavMapTopMenuHint _navMapTopHint; // lane B587
+        internal NavMapTopMenuHint NavMapTopHint => _navMapTopHint;
         internal bool SaveNoticeHasPicture => _saveNoticeUntil > 0 && _saveNoticePicture.image != null;
         /// <summary>Lane B86: F7 look status toast (for checks).</summary>
         internal bool LookToastShown => _lookToast != null && _lookToast.Shown;
@@ -407,6 +409,7 @@ namespace FFXU.Runtime.UI
             _modStopToast = new ModStopToast(_noticeLayer); // lane B544: a stopped mod is news; nothing covers this
             SayHeldStop(); // lane B544 review: a stop from before this box existed is said now, whole
             _introSkipHint = new IntroSkipHintView(root);
+            _navMapTopHint = new NavMapTopMenuHint(root); // lane B587
             if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
             _saveController.GameSaved += e =>
@@ -665,6 +668,7 @@ namespace FFXU.Runtime.UI
                 }
                 else _opening.NotTicked();
                 _introSkipHint?.TickVisual(now, Looks.LiveLook.Classic, !PictureUp ? _bootCurtain : null);
+                _navMapTopHint?.Tick(AirshipMap.NavMapTopMenuMouseHost.OnTopMenu && !Pause.Blocking, Looks.LiveLook.Classic, now);
                 if (!_warmUpStarted)
                 {
                     // Pick the boot language once: the warm-up spans many frames, and UserSettings.Effective() allocates.
