@@ -1307,6 +1307,104 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        /// <summary>Lane B589: a strip of cloth off the chest whose bones the game's match maps (HD Rikku's strips take
+        /// c007's strip elements), on a body falling onto its back and lying still. <paramref name="cloth"/> false: no
+        /// driver steps it (before B589), so it rides the chest rigidly. Returns the frames of the fall on which the strip
+        /// moved against the chest, how far its tip dropped below where a rigid strip's tip lies, and its fastest joint
+        /// once the body lay still.</summary>
+        private static (int movedFrames, int fallFrames, float drop, float stillSpeed, bool finite, int chains) RagdollStrip(bool cloth)
+        {
+            bool was = ClothChainDriver.RagdollAware;
+            ClothChainDriver.RagdollAware = true;
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var strip = new[] { "pivot", "s0", "s1", "s2", "s3" };
+            Body b = Build(body =>
+            {
+                var p = Node(body, "pivot", body.ByName[CanonicalRig.Chest], new Vector3(-1.2f, 0.3f, 0.3f));
+                p = Node(body, "s0", p, Vector3.zero);
+                p = Node(body, "s1", p, new Vector3(-1.5f, 0f, 0f));
+                p = Node(body, "s2", p, new Vector3(-3f, 0f, 0f));
+                Node(body, "s3", p, new Vector3(-3f, 0f, 0f));
+            });
+            try
+            {
+                // the HD match maps the strip: every strip bone has a game element; the rig names only the body bones
+                foreach (var name in strip) b.Rig.Bones[b.Index(name)].Slot = 0;
+                foreach (var kv in b.View.Map) b.Rig.ByName[kv.Key] = b.Bones.IndexOf(kv.Value);
+                var skin = new bool[b.Bones.Count];
+                skin[b.Index("s1")] = skin[b.Index("s2")] = true;
+                Assert.That(ClothChainDriver.UnmappedClothSpecs(b.Driver, b.Rig, skin, new HashSet<int>()), Is.Empty,
+                    "standing, a mapped strip is the game's to pose");
+                var specs = ClothChainDriver.UnmappedClothSpecs(b.Driver, b.Rig, skin, new HashSet<int>(), ragdoll: true);
+                ClothChainDriver? driver = cloth ? ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs) : null;
+                if (driver != null) driver.Ragdolled = true;
+                Transform hips = b.ByName[CanonicalRig.Hips], chest = b.ByName[CanonicalRig.Chest];
+                Transform tip = b.ByName["s3"];
+                const float dt = 1f / 60f;
+                driver?.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                int moved = 0, fallFrames = 0;
+                float stillSpeed = 0f;
+                bool finite = true;
+                var lastRel = chest.InverseTransformPoint(tip.position);
+                var last = new Vector3[strip.Length];
+                for (int f = 1; f <= 300; f++)
+                {
+                    float t = f * dt;
+                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 0.75f, t));
+                    hips.localRotation = Quaternion.Euler(90f * fall, 0f, 0f);
+                    hips.localPosition = new Vector3(0f, Mathf.Lerp(9f, 1.4f, fall), 0f);
+                    driver?.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    var rel = chest.InverseTransformPoint(tip.position);
+                    if (t > 0.4f && t <= 0.75f)
+                    {
+                        fallFrames++;
+                        if ((rel - lastRel).magnitude > 1e-3f) moved++;
+                    }
+                    lastRel = rel;
+                    for (int j = 0; j < strip.Length; j++)
+                    {
+                        Vector3 p = b.ByName[strip[j]].position;
+                        if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) finite = false;
+                        // B589: rest is judged once the chain had time to sleep. Lying flat on the floor, its last
+                        // link hangs from a joint at the clearance and OnFloor gives it no floor (the od <= clear rule),
+                        // so the tip ticks against the floor until about 2.7 s; B585 (wedding-train-floor) fixes that rule.
+                        if (t > 3.5f) stillSpeed = Mathf.Max(stillSpeed, (p - last[j]).magnitude / dt);
+                        last[j] = p;
+                    }
+                }
+                // where a strip riding the chest rigidly puts its tip, lying on the back
+                var rigidTip = chest.TransformPoint(chest.InverseTransformPoint(b.ByName["pivot"].position)
+                    + new Vector3(-7.5f, 0f, 0f));
+                float drop = rigidTip.y - tip.position.y;
+                TestContext.WriteLine($"{(cloth ? "after" : "before")}: chains {specs.Count}, moved {moved}/{fallFrames} fall frames, "
+                    + $"tip {tip.position} drop {drop:F2}, still speed {stillSpeed:F3}/s");
+                return (moved, fallFrames, drop, stillSpeed, finite, driver?.ChainCount ?? 0);
+            }
+            finally
+            {
+                ClothChainDriver.RagdollAware = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [Test]
+        public void AMappedStripOnARagdollKeepsSteppingUntilItRests()
+        {
+            // Owner report nagi00_a (B589): HD Rikku KO'd, her blue strips "frozen" sticking out in the pose she fell in.
+            // The HD match maps the strips to c007's strip elements, so no chain drove them; standing the game poses
+            // them, but a ragdoll's Direct override writes only its bodies and the strips rode the chest rigidly. Rule:
+            // a ragdolled HD body's cloth runs step as cloth, mapped or not, every frame of the fall until they rest.
+            var before = RagdollStrip(cloth: false);
+            var after = RagdollStrip(cloth: true);
+            Assert.That(before.movedFrames, Is.EqualTo(0), "the measure sees a rigid strip as frozen");
+            Assert.That(after.chains, Is.EqualTo(1), "the strip is a cloth chain on the ragdoll");
+            Assert.That(after.finite, Is.True, "no joint is NaN or infinite");
+            Assert.That(after.movedFrames, Is.GreaterThanOrEqualTo(after.fallFrames - 1),
+                "the strip moves against the chest on every frame of the fall (stepping, not frozen)");
+            Assert.That(after.drop, Is.GreaterThan(0.5f), "the strip hangs towards the ground, not out in the fall pose");
+            Assert.That(after.stillSpeed, Is.LessThanOrEqualTo(0.5f), "the strip comes to rest on the still body");
+        }
+
         [Test]
         public void APoseOfAMenuFigureAllocatesNothing()
         {

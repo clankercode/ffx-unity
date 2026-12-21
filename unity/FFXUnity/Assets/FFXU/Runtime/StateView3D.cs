@@ -906,6 +906,7 @@ namespace FFXU.Runtime
         private void Attach(ActorNode n, int seed)
         {
             RegisterActorBounds(n);
+            n.RagdollCloth = null; n.RagdollClothWanted = n.RagdollClothTried = n.RagdollClothStepping = false;
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
@@ -937,6 +938,7 @@ namespace FFXU.Runtime
                 n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed, shownMap);
                 n.RetargetView = null;
                 n.ClothChains = null;
+                n.RagdollClothWanted = skelMap != null;
                 n.MappedTried = true;
                 n.MappedView = gameMap != null && shownMap != null
                     ? Animation.RigMappedView.Create(n, gameMap, shownMap, n.Instance!.Root.transform)
@@ -1956,6 +1958,15 @@ namespace FFXU.Runtime
             public Animation.RetargetRigView? RetargetView;
             /// <summary>Lane B173: cloth/hair chain driver on a replacement model (null on Classic: zero cost).</summary>
             public Animation.ClothChainDriver? ClothChains;
+            /// <summary>
+            /// Lane B589: a swapped high-detail model (<c>c10x</c> on its <c>c00x</c>'s motions) has no
+            /// <see cref="ClothChains"/>: standing, the game poses its cloth (HD Rikku's strips take c007's strip elements).
+            /// A ragdoll's Direct override stops that pose and moves only its bodies, so the cloth froze in the fall pose.
+            /// This driver hangs its cloth runs while the body is a ragdoll (<see cref="RagdollClothWanted"/>), made on the
+            /// first ragdolled frame and reset when the game poses it again.
+            /// </summary>
+            public Animation.ClothChainDriver? RagdollCloth;
+            public bool RagdollClothWanted, RagdollClothTried, RagdollClothStepping;
             /// <summary>Whether <see cref="MappedView"/> was asked for (a node attached in Classic is asked on its first
             /// Remastered frame with the seam on).</summary>
             public bool MappedTried;
@@ -2341,6 +2352,7 @@ namespace FFXU.Runtime
                         // lane B172: pack clips never show in Classic
                         clipsAllowed, view.Span);
                 if (n.ClothChains != null) _replacementClothCount++;
+                else if (n.RagdollClothWanted && WantsRagdollCloth(n)) _replacementClothCount++;
                 if (bones.RigidCount > 0)
                 {
                     long tRigid = BenchProbe.Begin();
@@ -2705,6 +2717,8 @@ namespace FFXU.Runtime
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
+                if (n.RagdollCloth != null && n.Root != null && n.Root.activeInHierarchy)
+                    TickRagdollCloth(n, kv.Key, dt, alpha, view.Cut, clothView);
                 if (n.ClothChains == null || n.Root == null || !n.Root.activeInHierarchy) continue;
                 // review (B511): a reserve portrait's chains are its figure's, stepped by the pose clock (MenuFigure.AfterPose).
                 // The holder has no frame of its own here, and the world only ran while another actor had chains, so the
@@ -2716,6 +2730,41 @@ namespace FFXU.Runtime
                 n.ClothChains.Ragdolled = n.Override is { OwnsRoot: true };
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
             }
+        }
+
+        /// <summary>
+        /// Lane B589: whether a swapped high-detail node's ragdoll cloth steps this frame (its body a ragdoll), making the
+        /// driver on the first such frame. Off the ragdoll, a driver that stepped is reset once, so the next fall starts
+        /// from the pose the game gives it.
+        /// </summary>
+        private bool WantsRagdollCloth(ActorNode n)
+        {
+            bool lying = n.Override is { OwnsRoot: true } && Animation.ClothChainDriver.RagdollAware;
+            if (!lying)
+            {
+                if (n.RagdollClothStepping) { n.RagdollCloth?.Reset(); n.RagdollClothStepping = false; }
+                return false;
+            }
+            if (!n.RagdollClothTried)
+            {
+                n.RagdollClothTried = true;
+                var rig = n.Bones?.Retarget?.Rig;
+                if (rig != null && n.Instance != null)
+                {
+                    n.RagdollCloth = Animation.ClothChainDriver.CreateForRagdoll(n.Bones!, rig, n.Instance.Parts, n.MappedView);
+                    Debug.Log($"ffx ragdoll-cloth: {n.GameModel} -> {n.Model} {n.RagdollCloth?.ChainCount ?? 0} chain(s)");
+                }
+            }
+            return n.RagdollCloth != null;
+        }
+
+        /// <summary>Lane B589: steps a ragdolled high-detail body's cloth (<see cref="ActorNode.RagdollCloth"/>).</summary>
+        private static void TickRagdollCloth(ActorNode n, ushort slot, float dt, float alpha, bool cut, Effects.ClothView? clothView)
+        {
+            if (n.Override is not { OwnsRoot: true } || !Animation.ClothChainDriver.RagdollAware) return;
+            n.RagdollCloth!.Ragdolled = true;
+            n.RagdollCloth.Tick(n.Frame, slot, dt, alpha, cut, clothView, n.Root!.transform);
+            n.RagdollClothStepping = true;
         }
 
         /// <summary>Lane B514 (for self-tests): largest deflection from hanging of a draped cloth chain on the walker.</summary>
@@ -3269,6 +3318,7 @@ namespace FFXU.Runtime
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
+            n.RagdollCloth?.Reset(); n.RagdollClothStepping = false;
             n.Frame = null; n.FramePrevious = null; // lane B166: a pooled node answers no socket from its last room
             _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
