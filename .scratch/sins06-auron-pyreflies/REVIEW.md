@@ -1,9 +1,9 @@
 land with follow-ups
-reviewed head 7fac5b951
+reviewed head 33f9282cd
 
 # Review of B584 sins06-auron-pyreflies (Opus 5.5, high)
 
-Lane code head 7fac5b951, REPORT 7e28d2053. Review fixes are 32b33df26 and 0d27c4f93. ffxu-dev was merged at 33f9282cd and again at 36d382e2f (8b9cd1e66 touches only SelfTestRates.cs, which release 280 checked).
+Lane code head 7fac5b951, REPORT 7e28d2053. Checked head 33f9282cd = lane + the two review fixes + the ffxu-dev merge. Review fixes are 32b33df26 and 0d27c4f93. ffxu-dev was merged at 33f9282cd and again at 36d382e2f (8b9cd1e66 touches only SelfTestRates.cs, which release 280 checked).
 
 ## Cause: confirmed
 
@@ -41,6 +41,9 @@ Lane code head 7fac5b951, REPORT 7e28d2053. Review fixes are 32b33df26 and 0d27c
   - The tick has no per-frame allocations: lists and arrays are reused, with no LINQ and no closures.
   - NaN, empty-input and camera-inside-the-box cases are refused (`CloseUpFrameRefusesFarShotsAndBadInput`).
   - The code is IL2CPP-safe: plain structs, no reflection.
+  - The lane's main-thread times were taken while x-left's CPU was 97% busy with other jobs, so they are not used here.
+    - Judged on the GPU numbers and the paired before/after runs: B581 kill-burst GPU cost +1.16 → +0.69 ms (median), held-view GPU p95 3.66 → 3.82 ms, GC 0 B/frame.
+    - Keepers only run in cutscenes, never in battle, so the kill path is unchanged.
 
 ## Checks
 
@@ -57,7 +60,10 @@ Lane code head 7fac5b951, REPORT 7e28d2053. Review fixes are 32b33df26 and 0d27c
 
 ## Follow-ups
 
-- Run a live check of Auron's farewell (sins07, the ending) and of the dome and Seymour/Yunalesca rooms on a build with these fixes. Only sins06 was run live, by the lane.
+- Run a live check on a build with these fixes, developer saves only. Only sins06 was run live, by the lane.
+  - First shot: Auron's farewell in sins07.
+  - Then the lane's census rooms: sins05-07, lmyt01, kino07, znkd05/06/07/10, dome00/01/03-06, ikai01/06/08, bvyt00/05/13, azit04, maca04.
+  - Expect keepers where a swarm is gathered round one person, and none where flies spread over the room (GatherReach).
 - Correct the lane REPORT's ambient-room census claim. After 0d27c4f93 those rooms keep no keepers in close-ups, because their swarms are spread over the room.
 - Take a live still of sins06 at frame 2268 on the fixed head, to confirm keepers show beside and behind Auron at the middle depth. Warp only after sins09's room load is released.
 
