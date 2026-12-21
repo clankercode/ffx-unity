@@ -346,6 +346,9 @@ namespace FFXU.Runtime.RoomMap
     /// <summary>A trigger that changes the map: its line (or point, A == B) in Unity space and the maps it leads to.</summary>
     public readonly struct MapExit
     {
+        /// <summary>How far clear of an exit line scripted movement keeps (game units, along the floor): the field
+        /// loop's planned rings and the showcase clip's held stick both stop this short of one.</summary>
+        public const float KeepClear = 25f;
         public readonly Vector3 A, B;
         public readonly int[] Maps;
         public MapExit(Vector3 a, Vector3 b, int[] maps) { A = a; B = b; Maps = maps; }
