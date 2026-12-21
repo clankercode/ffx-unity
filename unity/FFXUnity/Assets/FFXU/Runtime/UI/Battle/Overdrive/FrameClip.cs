@@ -25,6 +25,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private readonly string _dir;
         private readonly StreamWriter _csv;
         private readonly int _max;
+        // Lane B588: the showcase clips' masters take quality 97 JPEGs or PNGs, and may keep more frames in flight
+        private readonly int _quality, _maxPending;
+        private readonly bool _png;
         private int _pending;
         private bool _closed, _warned;
         internal int Frames { get; private set; }
@@ -42,10 +45,16 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private static int _renderedFrame = -1;
         private static bool _hooked;
 
-        internal FrameClip(string dir, int max)
+        /// <summary>A clip of at most <paramref name="max"/> frames in <paramref name="dir"/>: JPEGs at
+        /// <paramref name="quality"/> (1..100; 88 for the checks), or lossless PNGs with <paramref name="png"/>; a frame
+        /// asked for while <paramref name="maxPending"/> are still being read back or written is skipped.</summary>
+        internal FrameClip(string dir, int max, int quality = 88, bool png = false, int maxPending = 24)
         {
             _dir = dir;
             _max = max;
+            _quality = Math.Max(1, Math.Min(100, quality));
+            _png = png;
+            _maxPending = Math.Max(1, maxPending);
             Directory.CreateDirectory(dir);
             _csv = new StreamWriter(Path.Combine(dir, "frames.csv")) { AutoFlush = true };
             _csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}; {SystemInfo.graphicsDeviceType}");
@@ -74,20 +83,24 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             if (_closed) { Refuse(update, "the clip is closed"); return; }
             if (Frames >= _max) return;
             if (!AtEndOfFrame) { Refuse(update, "this frame is not drawn yet"); return; }
-            if (Pending > 24) { Skipped++; _csv.WriteLine($"skipped,{update},{Time.realtimeSinceStartupAsDouble:F4}"); return; }
-            string file = Path.Combine(_dir, $"{Frames:0000}.jpg");
+            if (Pending > _maxPending) { Skipped++; _csv.WriteLine($"skipped,{update},{Time.realtimeSinceStartupAsDouble:F4}"); return; }
+            string file = Path.Combine(_dir, FileName(Frames, _png));
             _csv.WriteLine($"{Frames},{update},{Time.realtimeSinceStartupAsDouble:F4}");
             Frames++;
             if (CaptureForTests != null) { CaptureForTests(update); return; }
             Capture(file);
         }
 
+        /// <summary>Frame <paramref name="frame"/>'s file name: four digits (more past 9999), .jpg or .png.</summary>
+        internal static string FileName(int frame, bool png) => frame.ToString("0000", System.Globalization.CultureInfo.InvariantCulture) + (png ? ".png" : ".jpg");
+
         private void Capture(string file)
         {
             var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
             ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
             Interlocked.Increment(ref _pending);
-            int w = rt.width, h = rt.height;
+            int w = rt.width, h = rt.height, quality = _quality;
+            bool png = _png;
             AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
             {
                 RenderTexture.ReleaseTemporary(rt);
@@ -97,9 +110,12 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 {
                     try
                     {
-                        var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
-                        File.WriteAllBytes(file, jpg.ToArray());
-                        jpg.Dispose();
+                        var format = UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB;
+                        var bytes = png
+                            ? ImageConversion.EncodeNativeArrayToPNG(data, format, (uint)w, (uint)h)
+                            : ImageConversion.EncodeNativeArrayToJPG(data, format, (uint)w, (uint)h, 0, quality);
+                        File.WriteAllBytes(file, bytes.ToArray());
+                        bytes.Dispose();
                     }
                     finally { data.Dispose(); Interlocked.Decrement(ref _pending); }
                 });

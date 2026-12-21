@@ -92,7 +92,8 @@ namespace FFXU.Runtime
             {
                 case FieldStep.WaitField:
                     if (s.World.Battle || !s.World.PlayerControl || world.MapLevel != s.World.Level
-                        || world.Posed.Models == 0 || world.ModelsPending != 0) { _since = now; break; }
+                        || world.Posed.Models == 0 || world.ModelsPending != 0
+                        || !WarpWait.HoldsClear(host)) { _since = now; break; } // lane B588: not in a held room
                     if (now - _since < 1.5) break;
                     ClothModes.SetOverrideForTest(ClothMode.Physics);
                     _fStep = FieldStep.WalkPhysics;

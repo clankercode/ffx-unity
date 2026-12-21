@@ -243,6 +243,9 @@ namespace FFXU.Runtime.Rooms3D
 
         private IEnumerator WalkTo(Vector3 target, float arriveRadius, string label)
         {
+            string? held = null; // lane B588: not while a room hold stops the game; the cap fails the run
+            yield return WarpWait.UntilGameRunning(Host, why => held = why);
+            if (held != null) { _failures.Add($"walk {label}: {held}"); Log($"walk {label}: FAIL {held}"); yield break; }
             double start = Time.realtimeSinceStartupAsDouble;
             double lastMovedAt = start;
             Vector3 lastPos = Vector3.zero;

@@ -163,7 +163,9 @@ namespace FFXU.Runtime.Looks.FallingWater
                 ClearRoom();
             bool loading = s.World.MapChange || s.World.SceneLoading || s.World.MapLoading
                 || world == null || world.MapLevel != s.World.Level;
-            bool frozen = IsFrozen(s.World.Paused, s.Menus.EscMenu, GameStateView.Frozen, host.PauseHolds.Held, loading);
+            // lane B588: the showcase clip holds the game between its lockstep steps; the water runs on the clip's clock
+            bool held = host.PauseHolds.Held && GameStateView.ClipAlpha == null;
+            bool frozen = IsFrozen(s.World.Paused, s.Menus.EscMenu, GameStateView.Frozen, held, loading);
             float dt = _game.Advance(s.Update, host.View.Cut ? 1 : host.View.Alpha, frozen);
             double now = Time.realtimeSinceStartupAsDouble;
             if (dt > 0) _lastAdvance = now;

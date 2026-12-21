@@ -1173,5 +1173,61 @@ ffxu.loop.stop()
             public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
             { frame = default; error = "none"; return false; }
         }
+
+        // Lane B588: an idle driver gives back only a stick it set, so another walker's stick reaches the game.
+        /// <summary>Lane B588 (the class): the real idle path, not just the rule. The old driver zeroed any stick every
+        /// LateUpdate with no loop running, so every self-test walker (the showcase walk, the walk-model clips) travelled
+        /// 0 units; this fails on that code. The loop's own stick must still be given back when it ends or the driver goes.</summary>
+        [Test]
+        public void IdleDriverLateUpdateKeepsAWalkersStickButReleasesItsOwn()
+        {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var late = typeof(FieldLoopDriver).GetMethod("LateUpdate", flags);
+            var destroy = typeof(FieldLoopDriver).GetMethod("OnDestroy", flags);
+            var steered = typeof(FieldLoopDriver).GetField("_steered", flags);
+            Assert.IsNotNull(late); Assert.IsNotNull(destroy); Assert.IsNotNull(steered);
+            Assert.IsNull(ModRuntime.Instance, "no mod runtime: LateUpdate takes the idle path");
+            var go = new GameObject("b588-loop-driver");
+            var before = GameInput.SyntheticStick;
+            try
+            {
+                var driver = go.AddComponent<FieldLoopDriver>();
+                var walker = new Vector2(0.2f, 1f);
+                GameInput.SyntheticStick = walker;
+                for (int i = 0; i < 3; i++) late!.Invoke(driver, null);
+                Assert.AreEqual(walker, GameInput.SyntheticStick, "an idle driver leaves a self-test walker's stick alone");
+
+                GameInput.SyntheticStick = new Vector2(0.5f, 0.5f);
+                steered!.SetValue(driver, true);
+                late!.Invoke(driver, null);
+                Assert.AreEqual(Vector2.zero, GameInput.SyntheticStick, "the loop ended: its own stick is given back");
+                GameInput.SyntheticStick = walker;
+                late!.Invoke(driver, null);
+                Assert.AreEqual(walker, GameInput.SyntheticStick, "given back once, not every frame");
+
+                GameInput.SyntheticStick = new Vector2(-1f, 0f);
+                steered!.SetValue(driver, true);
+                destroy!.Invoke(driver, null);
+                Assert.AreEqual(Vector2.zero, GameInput.SyntheticStick, "a driver torn down mid-run leaves no stuck stick");
+            }
+            finally
+            {
+                GameInput.SyntheticStick = before;
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void IdleDriverLeavesAStickItDidNotSet()
+        {
+            bool steered = false;
+            var walker = new Vector2(0f, 1f);
+            Assert.AreEqual(walker, FieldLoopDriver.ReleasedStick(walker, ref steered), "a walker's stick survives");
+            Assert.IsFalse(steered);
+            steered = true;
+            Assert.AreEqual(Vector2.zero, FieldLoopDriver.ReleasedStick(new Vector2(.5f, .5f), ref steered), "its own stick is cleared");
+            Assert.IsFalse(steered, "once");
+            Assert.AreEqual(walker, FieldLoopDriver.ReleasedStick(walker, ref steered), "then no longer");
+        }
     }
 }

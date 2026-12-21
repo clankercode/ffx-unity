@@ -124,9 +124,17 @@ public sealed class GameStateView
                 _update = update;
             }
         }
+        if (ClipAlpha is float clip) { Alpha = Math.Clamp(clip, 0f, 1f); return; }
         var age = (double)(Stopwatch.GetTimestamp() - _arrived) / Stopwatch.Frequency;
         Alpha = (float)Math.Clamp(age / _interval, 0.0, 1.0);
     }
+
+    /// <summary>
+    /// Lane B588 (showcase capture): while set, the moment between the two snapshots comes from the clip's own clock (the
+    /// game parked and stepped an update at a time, one video frame each 1/60 s), not from the time the newest arrived.
+    /// Null: the real clock, as always.
+    /// </summary>
+    internal static float? ClipAlpha { get; set; }
 
     /// <summary>The encoded snapshots copied out of the extension (kept: ~49 KiB at Besaid an update otherwise).</summary>
     private byte[] _curBytes = Array.Empty<byte>(), _prevBytes = Array.Empty<byte>();
