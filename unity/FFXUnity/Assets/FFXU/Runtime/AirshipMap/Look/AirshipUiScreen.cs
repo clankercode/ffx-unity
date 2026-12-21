@@ -180,6 +180,11 @@ namespace FFXU.Runtime.AirshipMapLooks
         private AirshipUiRepeat _repeat;
         private Vector2? _lastPointer;
         private Vector2 _pointer = new Vector2(-100f, -100f);
+        private AudioSource? _sfxSource;
+        private AirshipUiCursorSoundGate _soundGate;
+
+        /// <summary>Cursor move sounds played on this screen (self-tests and EditMode tests).</summary>
+        internal int CursorSoundsPlayed { get; private set; }
 
         /// <summary>
         /// The screen in <paramref name="take"/>'s look. Its rows are the game's own list when one is given
@@ -238,6 +243,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             _pointerMark.style.display = DisplayStyle.None;
             _root.Add(_pointerMark);
 
+            _sfxSource = gameObject.AddComponent<AudioSource>();
+            _sfxSource.playOnAwake = false;
+            _sfxSource.spatialBlend = 0f;
+            _sfxSource.ignoreListenerVolume = false;
+            if (GameHost.Instance is { Started: true, Game: { } game }) AirshipUiCursorSound.Warm(game);
+
             Cursor.Reset(Rows.Length, _visible);
             float now = Now;
             _cursorY.Snap(0f);
@@ -294,12 +305,26 @@ namespace FFXU.Runtime.AirshipMapLooks
             _pickAnchored = false;
         }
 
-        /// <summary>The mouse wheel (notches &gt; 0 down).</summary>
+        /// <summary>The mouse wheel (notches &gt; 0 down): scrolls the list view (<see cref="AirshipUiCursor.Top"/>).
+        /// When the pointer is over the list, updates the highlight to whichever row is now under it.</summary>
         internal void Wheel(int notches)
         {
             if (Locked) return;
-            KeysMove();
-            Cursor.Wheel(notches);
+            bool scrolled = Cursor.Wheel(notches);
+            if (scrolled && _listRect.Contains(_pointer))
+            {
+                int under = ListRowAt(_pointer);
+                if (under >= 0 && Cursor.Hover(under)) _byPointer = true;
+            }
+        }
+
+        /// <summary>The list row under <paramref name="p"/> (panel units), using the logical scroll position
+        /// (<see cref="AirshipUiCursor.Top"/>) so a wheel scroll immediately targets the row scrolling under the
+        /// pointer and a small mouse move never snaps back while the scroll eases.</summary>
+        private int ListRowAt(Vector2 p)
+        {
+            int row = Mathf.FloorToInt((p.y - _listRect.y + Cursor.Top * _rowH) / _rowH);
+            return (uint)row < (uint)Rows.Length ? row : -1;
         }
 
         /// <summary>Confirm: choose the cursor's row; confirm a chosen row again to fly there.</summary>
@@ -490,11 +515,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// plate) or a destination's point on the map; -1 for none.</summary>
         internal int RowAt(Vector2 p)
         {
-            if (_listRect.Contains(p))
-            {
-                int row = Mathf.FloorToInt((p.y - _listRect.y + _scrollY.Value(Now)) / _rowH);
-                return (uint)row < (uint)Rows.Length ? row : -1;
-            }
+            if (_listRect.Contains(p)) return ListRowAt(p);
             int recent = RecentAt(p, out bool inRecent);
             if (inRecent) return recent;
             foreach (var m in _marks)
@@ -835,6 +856,15 @@ namespace FFXU.Runtime.AirshipMapLooks
             _seenVersion = Cursor.Version;
             int row = Cursor.Index, chosen = Cursor.Chosen;
             bool rowMoved = row != _shownRow, choiceChanged = chosen != _shownChosen;
+            if (snap)
+            {
+                _soundGate.Snap(row);
+            }
+            else if (rowMoved && Shown && _soundGate.ShouldPlay(row, Time.frameCount, now))
+            {
+                CursorSoundsPlayed++;
+                AirshipUiCursorSound.Play(_sfxSource);
+            }
             To(ref _cursorY, row * _rowH, now, CursorMove, LookCurve.OutCubic, snap);
             To(ref _scrollY, Cursor.Top * _rowH, now, ScrollMove, LookCurve.OutCubic, snap);
             To(ref _up, Cursor.Top > 0 ? 1f : 0f, now, 0.2f, LookCurve.OutCubic, snap);
