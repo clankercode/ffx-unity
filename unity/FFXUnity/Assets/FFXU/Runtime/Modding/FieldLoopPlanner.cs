@@ -17,7 +17,7 @@ namespace FFXU.Modding
     {
         public const int RingPoints = 12;
         public const float SnapTolerance = 6f;
-        public const float ExitMargin = 25f;
+        public const float ExitMargin = MapExit.KeepClear;
         public const float SnapRadius = 24f;
 
         /// <summary>

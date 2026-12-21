@@ -127,6 +127,38 @@ namespace FFXU.Runtime
         internal static bool WalkStops(float walked, float maxUnits, double elapsed, double seconds, bool roomChanged) =>
             roomChanged || walked >= maxUnits || elapsed >= seconds;
 
+        /// <summary>How near an exit line a held stick lets go (game units): the same margin the field loop's
+        /// planner keeps, <see cref="RoomMap.MapExit.KeepClear"/>.</summary>
+        internal const float WalkExitMargin = RoomMap.MapExit.KeepClear;
+
+        /// <summary>
+        /// Lane B588: the nearest of a room's exit lines to <paramref name="p"/> along the floor (XZ), or
+        /// <see cref="float.PositiveInfinity"/> for a room without exits.
+        /// </summary>
+        internal static float NearestExitXZ(RoomMap.MapExit[] exits, Vector3 p)
+        {
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < exits.Length; i++)
+            {
+                Vector3 a = exits[i].A, b = exits[i].B;
+                float abx = b.x - a.x, abz = b.z - a.z, apx = p.x - a.x, apz = p.z - a.z;
+                float lenSq = abx * abx + abz * abz;
+                float t = lenSq > 1e-6f ? Math.Clamp((apx * abx + apz * abz) / lenSq, 0f, 1f) : 0f;
+                float dx = apx - abx * t, dz = apz - abz * t;
+                best = Math.Min(best, (float)Math.Sqrt(dx * dx + dz * dz));
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Lane B588: whether a held stick (the pre-clip walk, or a clip's stick action) lets go before an exit: the
+        /// leader is within <paramref name="margin"/> of an exit line and nearer to it than where the stick began
+        /// (<paramref name="startDistance"/>), so a walk that starts by a door and goes away from it is not stopped.
+        /// A room change is then rare instead of the usual end of a walk aimed at a door.
+        /// </summary>
+        internal static bool StickStopsBeforeExit(float startDistance, float distance, float margin = WalkExitMargin) =>
+            distance < margin && distance < startDistance;
+
         /// <summary>Lane B588: a walk's wall-clock cap, as a multiple of its asked length (<see cref="WalkElapsed"/>).</summary>
         internal const double WalkWallCap = 4;
 
