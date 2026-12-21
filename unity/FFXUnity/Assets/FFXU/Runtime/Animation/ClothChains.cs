@@ -173,6 +173,11 @@ namespace FFXU.Runtime.Animation
             /// <summary>Lane B585: how far the cloth reaches past the chain's last joint along its line (bone-local units):
             /// the capsule's length past the end (a hem edge past the last joint), measured with <see cref="SkinR"/>.</summary>
             public float SkinReach;
+            /// <summary>Lane B585 jump trace (--cloth-jump-trace only, else null): each joint's position at the end of the
+            /// last tick and after each stage of this one, and each link's highest footprint rise this tick.</summary>
+            public Vector3[]? JumpAt;
+            public float[]? JumpRise;
+            public bool JumpValid;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -279,6 +284,16 @@ namespace FFXU.Runtime.Animation
         internal static bool SkinFloor = !GameSettings.Flag("no-skin-floor");
         /// <summary>Lane B585 census: log how far the floor under the skin rises over its joints' floor (--cloth-floor-trace).</summary>
         internal static readonly bool FloorTrace = GameSettings.Flag("cloth-floor-trace");
+        /// <summary>Lane B585 (lead steer): <c>--cloth-jump-trace[=T]</c> logs every joint that moves more than T × scale
+        /// (default 0.1) against its chain's root in one tick, with how far each stage moved it (pose, physics with its
+        /// floor, skin pass, end-of-tick rest) and the link's footprint rise. Off: no work, no allocation.</summary>
+        internal static readonly float JumpTrace = GameSettings.Flag("cloth-jump-trace") || GameSettings.Arg("cloth-jump-trace") != null
+            ? (float.TryParse(GameSettings.Arg("cloth-jump-trace") ?? "", System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var jt) && jt > 0f ? jt : 0.1f)
+            : 0f;
+        /// <summary>Lane B585: the game update the cloth is drawn at, for the jump trace (StateView3D sets it).</summary>
+        internal static uint TraceUpdate;
+        private static int _jumpLines;
         /// <summary>Lane B585: links the end-of-tick floor pass lifted in the last tick (for tests and the census).</summary>
         public int LastFloorLifts { get; private set; }
         /// <summary>Lane B514, for diagnostics: links held up by the walk floor in the last tick.</summary>
@@ -1143,16 +1158,81 @@ namespace FFXU.Runtime.Animation
 
                 // Physics mode (or Game mode fallback when actor has no active PS2 cloth segments):
                 if (st.Spec.RestFromPose) CapturePoseRest(st);
+                if (JumpTrace > 0f) JumpSnap(st, 1);
                 StepPhysics(st, stepDt, cut, mode == ClothMode.Game ? clothView : null, slot, alpha);
+                if (JumpTrace > 0f) JumpSnap(st, 2);
                 if (st.Spec.RestFromPose) MarkWritten(st);
                 RigReadAudit.NoteClothChain(gameMode: mode == ClothMode.Game && clothView != null);
                 if (stepped != null) stepped[c] = Collides(st.Spec);
             }
             if (stepped != null && stepDt > 1e-6f && SkinLegs) CollideSkin();
+            if (JumpTrace > 0f)
+                for (int c = 0; c < _chains.Length; c++)
+                    if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpSnap(_chains[c], 3);
             // Lane B585 (owner, hiku19: the train "flickering a lot and clips into the ground a lot"): the floor held only
             // the Verlet substep. A cut snapped the chain to hanging straight down, a sleeping ragdoll's chain, a paused
             // frame whose root moved and the skin pass's turns all left joints under the floor for the frames they drew.
             if (_hasFloor && FloorEveryPath && RestFloor) RestOnFloor();
+            if (JumpTrace > 0f)
+                for (int c = 0; c < _chains.Length; c++)
+                    if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpEnd(_chains[c], cut, stepDt);
+        }
+
+        /// <summary>Lane B585 jump trace: each joint's position against the chain's root into stage
+        /// <paramref name="stage"/> (0 last tick's end, 1 this tick's start, 2 after physics, 3 after the skin pass,
+        /// 4 the end). The arrays are made on the first traced tick.</summary>
+        private static void JumpSnap(ChainState st, int stage)
+        {
+            int n = st.LinkCount + 1;
+            if (st.JumpAt == null) { st.JumpAt = new Vector3[5 * n]; st.JumpRise = new float[st.LinkCount]; }
+            if (stage == 1 && !st.JumpValid) return;
+            Vector3 root = st.Transforms[0].position;
+            for (int k = 1; k < n; k++)
+            {
+                var t = st.Transforms[k];
+                st.JumpAt[stage * n + k] = t != null ? t.position - root : Vector3.zero;
+            }
+        }
+
+        /// <summary>Lane B585 jump trace: logs each joint that moved more than <see cref="JumpTrace"/> × scale against the
+        /// chain's root this tick, with each stage's share, its link's footprint rise and its height over the floor.</summary>
+        private void JumpEnd(ChainState st, bool cut, float dt)
+        {
+            JumpSnap(st, 4);
+            var a = st.JumpAt!;
+            var rise = st.JumpRise!;
+            int n = st.LinkCount + 1;
+            float scale = st.Transforms[0].lossyScale.magnitude / Mathf.Sqrt(3f);
+            if (scale < 1e-5f || !float.IsFinite(scale)) scale = 1f;
+            if (st.JumpValid && _jumpLines < 6000)
+            {
+                Vector3 root = st.Transforms[0].position;
+                for (int k = 1; k < n; k++)
+                {
+                    float d = (a[4 * n + k] - a[k]).magnitude / scale;
+                    if (d <= JumpTrace) continue;
+                    Vector3 p = root + a[4 * n + k];
+                    float over = float.NaN, seen = float.NaN, hi = float.NaN, od = float.NaN, rootF = float.NaN;
+                    Vector3 po = root + a[4 * n + k - 1];
+                    if (_hasFloor)
+                    {
+                        over = (p.y - HeightAt(FloorUnder(null, 0, p, p.y + 1.5f * scale), p)) / scale;
+                        // what the floor pass sees under the tip (ceiling: the parent joint), the highest floor within
+                        // 20 units over the tip, the parent's height over its own floor, the tip against the root's plane
+                        seen = (p.y - HeightAt(FloorUnder(null, 0, p, po.y), p)) / scale;
+                        hi = (p.y - HeightAt(FloorUnder(null, 0, p, p.y + 20f * scale), p)) / scale;
+                        od = (po.y - HeightAt(FloorUnder(null, 0, po, po.y + 1.5f * scale), po)) / scale;
+                        rootF = (p.y - HeightAt(_floor, p)) / scale;
+                    }
+                    float Part(int s) => (a[s * n + k] - a[(s - 1) * n + k]).magnitude / scale;
+                    _jumpLines++;
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx cloth jump: u {TraceUpdate} f {Time.frameCount} {st.Spec.Name} j {k} d {d:F3} dy {(a[4 * n + k].y - a[k].y) / scale:F3} pose {Part(1):F3} phys {Part(2):F3} skin {Part(3):F3} rest {Part(4):F3} rise {rise[k - 1]:F3} over {over:F3} dt {dt * 1000f:F1} cut {(cut ? 1 : 0)} still {st.Still:F2} seen {seen:F3} hi {hi:F3} od {od:F3} root {rootF:F3}"));
+                }
+            }
+            System.Array.Copy(a, 4 * n, a, 0, n);
+            System.Array.Clear(rise, 0, rise.Length);
+            st.JumpValid = !cut;
         }
 
         /// <summary>
@@ -1688,12 +1768,22 @@ namespace FFXU.Runtime.Animation
             // the old `od <= clear` stopped a one-pass rest one link down the hem.
             // Lane B585 (skin radius): the joint's own floor test is against the floor at the plain clearance, not the
             // capsule's: a joint sunk into its capsule's radius is still above the floor and its link must climb.
+            // Lane B585 (hiku19 jump trace, u70-u80): the floor under the tip is never above the joint it hangs from (the
+            // ceiling is that joint), so a joint a little over it is resting at or above it: its link climbs onto it.
+            // The old `od < jointClear * 0.5` refused a link whose tip went over a deck plate 0.19 above the joint's own
+            // floor (od 0.018): the tip sank through the plate to the floor 52 units under it, the joints after it
+            // followed (their ceiling is that joint), and the end-of-tick pass lifted them 4-12 units the next update and
+            // physics dropped them again (the owner's flicker). Only a joint genuinely under the tip's floor (a slope's
+            // plane carried under it) has nothing to rest on.
             float jointClear = FloorClearance * worldScale;
-            if (od < jointClear * 0.5f) return false;
+            if (od < (ParentGuardOld ? jointClear * 0.5f : -jointClear)) return false;
             // Lane B585: the highest floor under the link's footprint (its tip's disc of radius r and its middle), not
             // the point under the tip: a joint sliding across a plating rib then sees the rib before it is over it, and
             // the floor does not jump from one frame to the next.
+            _lastRise = 0f;
             if (FootprintFloor && FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale)) { d = floor.GetDistanceToPoint(x); od = floor.GetDistanceToPoint(o); }
+            if (st.JumpRise != null && _lastRise / Mathf.Max(worldScale, 1e-5f) > st.JumpRise[link])
+                st.JumpRise[link] = _lastRise / Mathf.Max(worldScale, 1e-5f);
             if (d >= clear) return false;
             Vector3 n = floor.normal;
             // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
@@ -1721,6 +1811,11 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B585: the narrowest footprint (units at scale 1, twice the clearance): a thin cloth (no skin
         /// radius) still sees a rib edge a little before its joint is over it, so it does not step on and off it.</summary>
         internal const float FootprintMin = 0.2f;
+        /// <summary>Lane B585 jump trace: how far the last footprint test's floor rose over the point under the tip.</summary>
+        private float _lastRise;
+        /// <summary>Lane B585, for the tests that show the fault (and <c>--cloth-parent-guard-old</c> for the before
+        /// clip): a link whose joint is less than half a clearance over the tip's floor is refused, as before.</summary>
+        internal static bool ParentGuardOld = GameSettings.Flag("cloth-parent-guard-old");
 
         /// <summary>
         /// Lane B585: replaces <paramref name="floor"/> by a higher floor under the link's footprint, if there is one: the
@@ -1744,6 +1839,7 @@ namespace FFXU.Runtime.Animation
             }
             // census (--cloth-floor-trace): how far the footprint's floor rises over the point under the tip
             if (FloorTrace && float.IsFinite(under)) TraceRise((any ? best - under : 0f) / Mathf.Max(worldScale, 1e-5f));
+            _lastRise = any && float.IsFinite(under) ? best - under : 0f;
             if (!any) return false;
             Vector3 nn = top.normal;
             floor = new Plane(nn, new Vector3(x.x, best, x.z));
