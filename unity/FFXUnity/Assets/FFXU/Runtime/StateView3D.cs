@@ -503,6 +503,10 @@ namespace FFXU.Runtime
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             // lane B193/B326: read current + previous update's HSV/Petrify and shade tint before BeforeActors (RagdollDirector) checks IsSlotPetrified
             _stoneLook.Read(host.Game, view.Decoded, s.Update, view.Previous?.Update ?? s.Update);
+            // Lane B585: the last drawn frame's lift of the cloth comes off before anything this frame reads or poses a joint
+            // (the ragdolls, the game's pose and its between-update blend, sockets, the cloth), ticked again or not. A frame
+            // that returns before here (a load hold) poses nothing and keeps the picture as it was drawn.
+            Animation.ClothChainDriver.UnliftAll();
             BeforeActors?.Invoke(this, view);
             long actorsProbe = BenchProbe.Begin();
             UpdateActors(view);
@@ -905,6 +909,9 @@ namespace FFXU.Runtime
 
         private void Attach(ActorNode n, int seed)
         {
+            // Lane B585: a drawing lift on the cloth driver this attach replaces or drops comes off before the new driver
+            // reads the bones (normally already off: ClothChainDriver.UnliftAll runs first in the frame)
+            n.ClothChains?.UnliftForDraw();
             RegisterActorBounds(n);
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
@@ -2702,6 +2709,9 @@ namespace FFXU.Runtime
             // Lane B577: the room's walk mesh as the floor draped cloth rests on, in every room (a rebuilt 2D room's own
             // floor wins while it draws).
             Rooms3D.WalkMeshFloor.Tick(cur.World.Level, cur.World.Map, IsBattleSnapshot(cur));
+            // Lane B585: a 3D room's drawn floor beside its walk mesh (the Airship's plating stands above its walk mesh)
+            Rooms3D.DrawnFloor.Tick(MapParts, IsBattleSnapshot(cur));
+            Animation.ClothChainDriver.TraceUpdate = cur.Update;
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
@@ -4025,6 +4035,7 @@ namespace FFXU.Runtime
             if (Instance == this)
             {
                 Rooms3D.WalkMeshFloor.Clear();
+                Rooms3D.DrawnFloor.Clear();
                 HasGameViewProjection = false;
                 GameViewProjection = Matrix4x4.identity;
                 _gameVpCurrentUpdate = -1;
