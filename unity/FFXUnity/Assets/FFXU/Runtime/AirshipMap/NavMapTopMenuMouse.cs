@@ -63,8 +63,11 @@ namespace FFXU.Runtime.AirshipMap
         /// <summary>How long a clicked row waits for the cursor to reach it before the click is dropped.</summary>
         internal const double ClickWaitSeconds = 1.5;
 
+        private static readonly Vector2 NoPointer = new Vector2(float.NaN, float.NaN);
+
         private int _target = -1, _pendingPick = -1, _hovered = -1;
         private double _pickSince;
+        private Vector2 _lastPointer = NoPointer;
         private UI.CursorWalk _walk;
 
         /// <summary>The hovered row the cursor walks to (-1: none).</summary>
@@ -158,6 +161,20 @@ namespace FFXU.Runtime.AirshipMap
             _target = -1;
             _pendingPick = -1;
             _hovered = -1;
+            _lastPointer = NoPointer;
+        }
+
+        /// <summary>
+        /// The pointer is at <paramref name="point"/> over <paramref name="row"/> this frame: a move is a
+        /// <see cref="Hover"/>. The first frame on the menu (after <see cref="Reset"/>) only notes where the pointer
+        /// rests: a menu that opens under a still pointer keeps the game's cursor where the game put it (review B587).
+        /// </summary>
+        internal void Pointer(Vector2 point, int row)
+        {
+            bool seen = !float.IsNaN(_lastPointer.x);
+            bool moved = seen && point != _lastPointer;
+            _lastPointer = point;
+            if (moved) Hover(row);
         }
 
         /// <summary>
