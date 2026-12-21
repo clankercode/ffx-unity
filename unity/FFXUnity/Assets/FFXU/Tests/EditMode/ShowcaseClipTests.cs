@@ -1,0 +1,214 @@
+// FFXU (lane B588, showcase-clips): the showcase capture's rules. A clip of S seconds is S x 60 frames; its WAV lasts
+// exactly as long as those frames whatever the recording gave; the overlays a frame must never show are hidden; a
+// normal launch never records; a showcase run counts as a self-ending check (no FPS counter, measured); the camera's
+// path passes its keys and eases to a stop; the timeline of actions reads in time order.
+#nullable enable
+using System;
+using System.IO;
+using FFXU.Runtime;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class ShowcaseClipTests
+    {
+        [TestCase(10.0, 600)]
+        [TestCase(6.0, 360)]
+        [TestCase(20.0, 1200)]
+        [TestCase(7.5, 450)]
+        [TestCase(0.001, 1)]
+        public void AClipOfSSecondsIsSTimesSixtyFrames(double seconds, int frames) =>
+            Assert.That(ShowcaseMath.FrameCount(seconds), Is.EqualTo(frames));
+
+        [TestCase(600, 48000, 480000L)]
+        [TestCase(600, 44100, 441000L)]
+        [TestCase(361, 48000, 288800L)]
+        public void TheAudioLastsAsLongAsTheFrames(int frames, int rate, long audioFrames)
+        {
+            Assert.That(ShowcaseMath.AudioFramesFor(frames, rate), Is.EqualTo(audioFrames));
+            // the length the WAV says, in seconds, is the frames' length to a sample
+            Assert.That(audioFrames / (double)rate, Is.EqualTo(frames / 60.0).Within(1.0 / rate));
+        }
+
+        [Test]
+        public void TheWavIsCutOrPaddedToTheFramesLength()
+        {
+            long want = ShowcaseMath.AudioFramesFor(600, 48000);
+            foreach (int got in new[] { 0, 1000, 480000, 480000 + 4800, 2 * 48000 * 12 })
+            {
+                var recorded = new float[got * 2];
+                for (int i = 0; i < recorded.Length; i++) recorded[i] = 0.5f;
+                var fitted = ShowcaseMath.Fit(recorded, 2, want);
+                Assert.That(fitted.Length, Is.EqualTo(want * 2), "recorded " + got);
+                using var stream = new MemoryStream();
+                ShowcaseMath.WriteWav(stream, fitted, 2, 48000);
+                Assert.That(stream.Length, Is.EqualTo(ShowcaseMath.WavBytes(want, 2)), "recorded " + got);
+                var bytes = stream.ToArray();
+                Assert.That(System.Text.Encoding.ASCII.GetString(bytes, 0, 4), Is.EqualTo("RIFF"));
+                Assert.That(BitConverter.ToInt32(bytes, 4), Is.EqualTo(bytes.Length - 8), "RIFF size");
+                Assert.That(BitConverter.ToInt16(bytes, 22), Is.EqualTo(2), "channels");
+                Assert.That(BitConverter.ToInt32(bytes, 24), Is.EqualTo(48000), "rate");
+                Assert.That(BitConverter.ToInt32(bytes, 40), Is.EqualTo(want * 4), "data size");
+                // what was recorded comes first; silence after it
+                if (got > 0) Assert.That(BitConverter.ToInt16(bytes, 44), Is.EqualTo((short)Math.Round(0.5 * 32767)));
+                if (got < want) Assert.That(BitConverter.ToInt16(bytes, bytes.Length - 2), Is.EqualTo(0));
+            }
+        }
+
+        [Test]
+        public void SamplesAreClampedNotWrapped()
+        {
+            using var stream = new MemoryStream();
+            ShowcaseMath.WriteWav(stream, new[] { 2f, -2f, 1f, -1f }, 2, 48000);
+            var b = stream.ToArray();
+            Assert.That(BitConverter.ToInt16(b, 44), Is.EqualTo(32767));
+            Assert.That(BitConverter.ToInt16(b, 46), Is.EqualTo(-32767));
+            Assert.That(BitConverter.ToInt16(b, 48), Is.EqualTo(32767));
+            Assert.That(BitConverter.ToInt16(b, 50), Is.EqualTo(-32767));
+        }
+
+        [Test]
+        public void TheNoticeLayerIsHidden()
+        {
+            // the notice layer holds the save notice, the F7 look toast, the free camera's toast and the mod toast
+            var root = new VisualElement();
+            var layer = new VisualElement { name = "save-notice-safe" };
+            var toast = new Label("Look: Classic");
+            layer.Add(toast);
+            root.Add(layer);
+            var other = new VisualElement { name = "battle-hud" };
+            root.Add(other);
+            Assert.That(ShowcaseMath.HideOverlays(root), Is.EqualTo(1));
+            Assert.That(layer.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(other.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "only the notice layer is hidden");
+            Assert.That(ShowcaseMath.HideOverlays(null), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheNoticeLayerNameIsTheUisOwn()
+        {
+            // the name the capture hides must be the one Ui gives its notice layer
+            string ui = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "UI", "Ui.cs"));
+            foreach (string name in ShowcaseMath.HiddenOverlayNames)
+                Assert.That(ui, Does.Contain("\"" + name + "\""), name);
+        }
+
+        [Test]
+        public void ANormalLaunchNeverRecords()
+        {
+            var normal = new[] { "FFXUnity", "--devsave=7" };
+            Assert.That(ShowcaseClip.WantedFor(normal, dev: true), Is.False);
+            var showcase = new[] { "FFXUnity", "--devsave=7", "--selftest-showcase=/tmp/x" };
+            Assert.That(ShowcaseClip.WantedFor(showcase, dev: true), Is.True);
+            Assert.That(ShowcaseClip.WantedFor(showcase, dev: false), Is.False, "never in a player's build");
+            Assert.That(ShowcaseClip.WantedFor(new[] { "FFXUnity", "--selftest-showcase=" }, dev: true), Is.False, "an empty folder records nothing");
+        }
+
+        [Test]
+        public void AShowcaseRunIsASelfEndingCheck()
+        {
+            // the FPS counter and the dev overlays stay off; the run's rates are measured
+            var args = new[] { "FFXUnity", "--devsave=7", "--selftest-showcase=/tmp/x" };
+            Assert.That(FpsHud.IsAutomated(args), Is.True, "no FPS counter");
+            Assert.That(FpsHud.InitialVisibility(true, args), Is.False);
+            Assert.That(SelfTestRates.IsCheckRun(args), Is.True);
+        }
+
+        [Test]
+        public void ClipsAtShowcaseQualityNameTheirFrames()
+        {
+            Assert.That(FrameClip.FileName(0, png: false), Is.EqualTo("0000.jpg"));
+            Assert.That(FrameClip.FileName(1199, png: true), Is.EqualTo("1199.png"));
+            Assert.That(FrameClip.FileName(12345, png: false), Is.EqualTo("12345.jpg"));
+        }
+
+        [Test]
+        public void APathPassesEveryKeyAndHoldsAtBothEnds()
+        {
+            var keys = ShowcaseMath.ParsePath("0,0,1,-10,0,1,0;4,10,2,-10,10,1,0;8,10,3,0,10,1,10,40");
+            Assert.That(keys, Is.Not.Null);
+            Assert.That(keys!.Count, Is.EqualTo(3));
+            foreach (var k in keys)
+            {
+                var at = ShowcaseMath.Sample(keys, k.Time, ease: false, clipSeconds: 8);
+                Assert.That(Vector3.Distance(at.Eye, k.Eye), Is.LessThan(1e-4f), "key at " + k.Time);
+                Assert.That(Vector3.Distance(at.Target, k.Target), Is.LessThan(1e-4f), "key at " + k.Time);
+            }
+            Assert.That(ShowcaseMath.Sample(keys, -1, false, 8).Eye, Is.EqualTo(keys[0].Eye));
+            Assert.That(ShowcaseMath.Sample(keys, 99, false, 8).Eye, Is.EqualTo(keys[2].Eye));
+            Assert.That(keys[2].Fov, Is.EqualTo(40));
+        }
+
+        [Test]
+        public void AnEasedPathStartsAndEndsStill()
+        {
+            var keys = ShowcaseMath.ParsePath("0,0,0,0,0,0,1;10,10,0,0,10,0,1")!;
+            float step(float t) => Vector3.Distance(ShowcaseMath.Sample(keys, t + 1f / 60, true, 10).Eye, ShowcaseMath.Sample(keys, t, true, 10).Eye);
+            float start = step(0), middle = step(5), end = step(10 - 1f / 60);
+            Assert.That(start, Is.LessThan(middle * 0.01f));
+            Assert.That(end, Is.LessThan(middle * 0.01f));
+            Assert.That(Vector3.Distance(ShowcaseMath.Sample(keys, 10, true, 10).Eye, keys[1].Eye), Is.LessThan(1e-4f));
+        }
+
+        [Test]
+        public void APathThatDoesNotReadIsRefused()
+        {
+            Assert.That(ShowcaseMath.ParsePath(null), Is.Null);
+            Assert.That(ShowcaseMath.ParsePath("0,1,2"), Is.Null);
+            Assert.That(ShowcaseMath.ParsePath("1,0,0,0,0,0,1;0,0,0,0,0,0,1"), Is.Null, "times go backwards");
+            Assert.That(ShowcaseMath.ParsePath("0,a,0,0,0,0,1"), Is.Null);
+        }
+
+        [Test]
+        public void AnOrbitKeepsItsRadiusAndLooksAtTheCentre()
+        {
+            var o = ShowcaseMath.ParseOrbit("6,2,0,90,1")!.Value;
+            var centre = new Vector3(3, 1, -2);
+            for (float s = 0; s <= 1; s += 0.125f)
+            {
+                var (eye, target) = ShowcaseMath.OrbitAt(o, centre, s);
+                var flat = new Vector2(eye.x - centre.x, eye.z - centre.z);
+                Assert.That(flat.magnitude, Is.EqualTo(6).Within(1e-4f));
+                Assert.That(eye.y - centre.y, Is.EqualTo(2).Within(1e-4f));
+                Assert.That(target, Is.EqualTo(centre + Vector3.up));
+            }
+            // yaw 0 looks along +z: the eye is south of the centre
+            var (e0, _) = ShowcaseMath.OrbitAt(o, centre, 0);
+            Assert.That(e0.z, Is.LessThan(centre.z));
+            Assert.That(ShowcaseMath.ParseOrbit("0,1,0,90"), Is.Null, "no radius");
+        }
+
+        [Test]
+        public void APushGlidesAlongTheCamerasOwnAxes()
+        {
+            var p = ShowcaseMath.ParsePush("4,1,0,0")!.Value;
+            var (start, f0) = ShowcaseMath.PushAt(p, Vector3.zero, Vector3.right, 0);
+            var (end, f1) = ShowcaseMath.PushAt(p, Vector3.zero, Vector3.right, 1);
+            Assert.That(start, Is.EqualTo(Vector3.zero));
+            Assert.That(Vector3.Distance(end, new Vector3(4, 1, 0)), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(f1, Vector3.right), Is.LessThan(1e-4f));
+            var turn = ShowcaseMath.ParsePush("0,0,0,90")!.Value;
+            var (_, turned) = ShowcaseMath.PushAt(turn, Vector3.zero, Vector3.forward, 1);
+            Assert.That(Vector3.Distance(turned, Vector3.right), Is.LessThan(1e-4f), "90 degrees right of +z is +x");
+        }
+
+        [Test]
+        public void TheTimelineReadsInTimeOrder()
+        {
+            var list = ShowcaseMath.ParseTimeline("5:look=classic; 2:speed=2;2:key=F7;0.5:Cam=free")!;
+            Assert.That(list.Count, Is.EqualTo(4));
+            Assert.That(list[0].Seconds, Is.EqualTo(0.5f));
+            Assert.That(list[0].Name, Is.EqualTo("cam"));
+            Assert.That(list[1].Name, Is.EqualTo("speed"), "two at one time keep their order");
+            Assert.That(list[2].Name, Is.EqualTo("key"));
+            Assert.That(list[2].Value, Is.EqualTo("F7"));
+            Assert.That(list[3].Value, Is.EqualTo("classic"));
+            Assert.That(ShowcaseMath.ParseTimeline(null)!.Count, Is.EqualTo(0));
+            Assert.That(ShowcaseMath.ParseTimeline("x:look=classic"), Is.Null);
+            Assert.That(ShowcaseMath.ParseTimeline("look=classic"), Is.Null);
+        }
+    }
+}

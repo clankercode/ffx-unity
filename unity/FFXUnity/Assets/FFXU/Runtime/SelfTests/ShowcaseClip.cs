@@ -1,0 +1,449 @@
+// FFXU (lane B588, showcase-clips): the showcase capture. One clip of the running game for the announcement video:
+// every frame at the window's full size (JPEG quality 97, or PNG), the game's sound as a WAV exactly as long as the
+// frames, no developer overlay or toast on screen, and a scripted camera. Dev builds only, and only with its flag: a
+// normal launch never runs any of it. Each run records one clip and quits.
+//   --selftest-showcase=DIR          where the clip goes: DIR/frames/NNNN.jpg (+ frames.csv), DIR/audio.wav, DIR/clip.txt
+//   --showcase-seconds=S             the clip's length (10 without; S x 60 frames)
+//   --showcase-quality=Q             JPEG quality (97 without); --showcase-png writes lossless PNGs instead
+//   --showcase-pending=N             frames that may be in flight to the encoder before one is skipped (64 without)
+//   --showcase-wait=S                after the scene is ready, let it run S seconds before recording (3 without)
+//   --showcase-jump=MAP,ENTRANCE     once in the field, jump there first (MAP decimal or 0x..)
+//   --showcase-battle=F,G,N          then start that battle (with --party=HEX, eight bytes, to choose who fights)
+//   --showcase-auto                  in battle, turn the game's auto-battle on and confirm its turns
+//   --showcase-speed=X               the game's speed for the clip (1 without)
+//   --showcase-look=classic|remastered   the look at the start (the player's own without)
+//   --showcase-cam=game|free|third|first the camera (game without); free with one of:
+//     --showcase-path=T,EX,EY,EZ,TX,TY,TZ[,FOV];...   keys of a path through the eye and the look-at point
+//     --showcase-rel                                   the path is relative to the leader's feet at the clip's start
+//     --showcase-ease                                  the whole path is eased: still at both ends
+//     --showcase-orbit=RADIUS,HEIGHT,YAW0,YAW1[,LOOKUP] an orbit around the leader's feet (or --showcase-centre=X,Y,Z)
+//     --showcase-push=FORWARD,UP,RIGHT,TURN[,TILT]    a glide from where the game camera is when the clip starts
+//   --showcase-fov=F                 the free camera's vertical field of view
+//   --showcase-hold                  keep the free camera's hold on the game (a still world; the game runs without)
+//   --showcase-clean                 hide every UI document and canvas too (vistas: no subtitles, minimap or menus)
+//   --showcase-at=T:NAME=VALUE;...   timed actions, T seconds into the clip: look=classic|remastered, speed=X,
+//                                    key=KEY (a key press, e.g. F7, Escape), tap=0xSCAN (a game key, once the last is
+//                                    done), cam=game|free|third|first, mouse=FX,FY (screen fractions, top left 0,0),
+//                                    click=FX,FY, stick=X,Y (the left stick; stick=0,0 lets go)
+// Runs with --mute-pull keep the game's sound when xleft.sh adds --mute. The FAIL/PASS line is the usual
+// `ffx selftest:` one; clip.txt says the frames, skipped frames, the longest real gap between frames and the audio.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime
+{
+    internal sealed class ShowcaseClip : MonoBehaviour
+    {
+        internal const string DirFlag = "selftest-showcase";
+        internal static string? Dir => GameSettings.Arg(DirFlag);
+
+        /// <summary>Only a dev build with the flag records: a normal launch never runs any of this.</summary>
+        internal static bool WantedFor(string[] args, bool dev) => dev && GameSettings.FindArg(args, DirFlag) is { Length: > 0 };
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (WantedFor(Environment.GetCommandLineArgs(), BuildFlavor.IsDev)) new GameObject("Showcase clip").AddComponent<ShowcaseClip>();
+        }
+
+        private readonly SelfTestInput _input = new SelfTestInput();
+        private readonly List<Behaviour> _hidden = new();
+        private string _dir = "";
+        private bool _done;
+        private double _lastInput;
+        private Mouse? _mouse;
+        private Vector2 _pointer;
+        private InputSettings.BackgroundBehavior _prevBackground;
+        private int _releaseKeysAt = -1, _releaseClickAt = -1;
+        private bool _auto;
+
+        private static void Say(string what) => Debug.Log("ffx showcase: " + what);
+        private static double Now => Time.realtimeSinceStartupAsDouble;
+        private static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+        private void Start()
+        {
+            _dir = Path.GetFullPath(Path.IsPathRooted(Dir) ? Dir! : Path.Combine(Paths.Data, Dir!));
+            Directory.CreateDirectory(_dir);
+            float seconds = GameSettings.Float("showcase-seconds", 10);
+            double limit = 420 + seconds * 6 + GameSettings.Float("showcase-wait", 3);
+            SelfTestSteps.Start(this, Run(), GameSettings.Int("selftest-timeout", (int)limit), detail => Finish(false, detail));
+        }
+
+        private void OnDestroy()
+        {
+            GameInput.SyntheticStick = Vector2.zero;
+            _input.Dispose();
+            if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; InputSystem.settings.backgroundBehavior = _prevBackground; }
+        }
+
+        // ---- getting to the moment -----------------------------------------------------------------------------
+
+        private static bool IsSystemMap(int map) => map is 0x17 or 0x15c or 0x15d;
+
+        /// <summary>The scene is drawn: the room's models are loaded and nothing is changing rooms.</summary>
+        private static bool Ready(GameHost host)
+        {
+            var world = StateView3D.Instance;
+            return host.View.Current is { } s && world != null && world.MapLevel == s.World.Level && world.ModelsPending == 0
+                && !s.World.MapChange && !s.World.SceneLoading && !IsSystemMap(s.World.Map);
+        }
+
+        private IEnumerator WaitFor(Func<bool> done, double seconds, string what)
+        {
+            double until = Now + seconds;
+            while (!done())
+            {
+                if (Now > until) throw new TimeoutException("waited " + F(seconds) + " s for " + what);
+                if (_auto) AutoBattleTick();
+                yield return null;
+            }
+        }
+
+        private static bool TryJump(string text, out int map, out int entrance)
+        {
+            map = entrance = 0;
+            var parts = text.Split(',');
+            if (parts.Length != 2) return false;
+            var style = NumberStyles.Integer;
+            string m = parts[0].Trim();
+            if (m.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) { style = NumberStyles.HexNumber; m = m.Substring(2); }
+            return int.TryParse(m, style, CultureInfo.InvariantCulture, out map)
+                && int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out entrance);
+        }
+
+        private IEnumerator Run()
+        {
+            yield return WaitFor(() => GameHost.Instance is { Game: not null } h && Ready(h), 180, "the first room");
+            var host = GameHost.Instance!;
+            var game = host.Game!;
+
+            if (GameSettings.Arg("showcase-jump") is { Length: > 0 } jump)
+            {
+                if (!TryJump(jump, out int map, out int entrance)) { Finish(false, "--showcase-jump is not MAP,ENTRANCE: " + jump); yield break; }
+                double until = Now + 120, retry = 0, field = Now;
+                while (host.View.Current is { } s && s.World.Map != map)
+                {
+                    if (Now > until) { Finish(false, $"the jump to map {map} was refused until the end: {game.LastError}"); yield break; }
+                    // a room that opens in a cutscene never gives the control: ask anyway after ten seconds
+                    if (Now >= retry && (s.World.PlayerControl || Now - field > 10) && Ready(host))
+                    {
+                        if (game.RequestMapJump(map, entrance)) { Say($"asked for map {map} entrance {entrance}"); retry = Now + 15; }
+                        else retry = Now + 1;
+                    }
+                    yield return null;
+                }
+                yield return WaitFor(() => Ready(host), 120, "map " + map);
+                Say($"in map {map}");
+            }
+
+            if (GameSettings.Arg("showcase-battle") is { Length: > 0 } battle)
+            {
+                var b = battle.Split(',');
+                if (b.Length != 3 || !int.TryParse(b[0], out int f) || !int.TryParse(b[1], out int g) || !int.TryParse(b[2], out int n))
+                { Finish(false, "--showcase-battle is not F,G,N: " + battle); yield break; }
+                yield return WaitFor(() => host.View.Current is { } s && s.World.PlayerControl && Ready(host), 120, "the control before the battle");
+                if (GameSettings.Arg("party") is { Length: 16 } party)
+                {
+                    var bytes = new byte[8];
+                    for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                    Say(game.SetBattleParty(bytes) ? "party " + party : "--party not written: " + game.LastError);
+                }
+                double until = Now + 30;
+                while (!game.RequestBattle(f, g, n))
+                {
+                    if (Now > until) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
+                    yield return new WaitForSecondsRealtime(1);
+                }
+                _auto = GameSettings.Flag("showcase-auto");
+                yield return WaitFor(() => host.View.Current is { } s && s.World.Battle && StateView3D.Instance is { ModelsPending: 0 }, 90, "the battle");
+                Say($"battle {f},{g},{n} on");
+            }
+
+            if (GameSettings.Arg("showcase-look") is { Length: > 0 } look) SetLook(look);
+            double speed = GameSettings.Float("showcase-speed", 0);
+            if (speed > 0) Say($"speed {F(game.SetSpeed(speed))}");
+
+            HideOverlays();
+            double settle = GameSettings.Float("showcase-wait", 3);
+            yield return Settle(settle);
+
+            yield return Record(host);
+        }
+
+        private IEnumerator Settle(double seconds)
+        {
+            double until = Now + seconds;
+            while (Now < until)
+            {
+                if (_auto) AutoBattleTick();
+                HideOverlays();
+                yield return null;
+            }
+        }
+
+        // ---- the clip --------------------------------------------------------------------------------------------
+
+        private IEnumerator Record(GameHost host)
+        {
+            float seconds = GameSettings.Float("showcase-seconds", 10);
+            int frames = ShowcaseMath.FrameCount(seconds);
+            var actions = ShowcaseMath.ParseTimeline(GameSettings.Arg("showcase-at"));
+            if (actions == null) { Finish(false, "--showcase-at is not T:NAME=VALUE;..."); yield break; }
+
+            // the camera
+            var modes = CameraModes.Instance;
+            string camMode = (GameSettings.Arg("showcase-cam") ?? "game").Trim().ToLowerInvariant();
+            var path = ShowcaseMath.ParsePath(GameSettings.Arg("showcase-path"));
+            var orbit = ShowcaseMath.ParseOrbit(GameSettings.Arg("showcase-orbit"));
+            var push = ShowcaseMath.ParsePush(GameSettings.Arg("showcase-push"));
+            if (GameSettings.Arg("showcase-path") != null && path == null) { Finish(false, "--showcase-path does not read"); yield break; }
+            if (GameSettings.Arg("showcase-orbit") != null && orbit == null) { Finish(false, "--showcase-orbit does not read"); yield break; }
+            if (GameSettings.Arg("showcase-push") != null && push == null) { Finish(false, "--showcase-push does not read"); yield break; }
+            bool scripted = path != null || orbit != null || push != null;
+            if (scripted) camMode = "free";
+
+            var gameCamera = Camera.main != null ? Camera.main : StateView3D.ClassicCamera;
+            Vector3 eye0 = gameCamera != null ? gameCamera.transform.position : Vector3.zero;
+            Vector3 forward0 = gameCamera != null ? gameCamera.transform.forward : Vector3.forward;
+            float fov0 = gameCamera != null ? gameCamera.fieldOfView : 60;
+            Vector3 leader = Leader(host);
+            Vector3 centre = GameSettings.Arg("showcase-centre") is { Length: > 0 } c && ShowcaseMath.Numbers(c, out var cv) && cv.Length == 3
+                ? new Vector3(cv[0], cv[1], cv[2]) : leader;
+            Vector3 offset = GameSettings.Flag("showcase-rel") ? leader : Vector3.zero;
+            bool ease = GameSettings.Flag("showcase-ease");
+            Say(string.Format(CultureInfo.InvariantCulture,
+                "start: game camera ({0:F2} {1:F2} {2:F2}) fwd ({3:F3} {4:F3} {5:F3}) fov {6:F1}, leader ({7:F2} {8:F2} {9:F2}), map {10}",
+                eye0.x, eye0.y, eye0.z, forward0.x, forward0.y, forward0.z, fov0, leader.x, leader.y, leader.z,
+                host.View.Current?.World.Map ?? -1));
+
+            if (modes != null && camMode != "game")
+            {
+                if (!AskCamera(modes, camMode)) { Finish(false, "unknown --showcase-cam " + camMode); yield break; }
+                yield return WaitFor(() => modes.Drawn == Mode(camMode), 5, camMode + " camera drawn");
+                if (modes.Drawn == CameraMode.Free)
+                {
+                    if (GameSettings.Arg("showcase-fov") is { Length: > 0 } fovText
+                        && float.TryParse(fovText, NumberStyles.Float, CultureInfo.InvariantCulture, out float fov)) modes.SetFreeFovForTest(fov);
+                    else modes.SetFreeFovForTest(fov0);
+                    // the free camera holds the game in the field: let it run, unless the clip wants it still
+                    if (modes.HoldsPause && !GameSettings.Flag("showcase-hold")) modes.PressPauseForTest();
+                    Place(modes, path, orbit, push, 0, seconds, ease, offset, centre, eye0, forward0);
+                    for (int i = 0; i < 3; i++) yield return null;
+                }
+            }
+
+            string framesDir = Path.Combine(_dir, "frames");
+            int quality = Math.Max(1, Math.Min(100, GameSettings.Int("showcase-quality", 97)));
+            bool png = GameSettings.Flag("showcase-png");
+            var clip = new FrameClip(framesDir, frames, quality, png, Math.Max(4, GameSettings.Int("showcase-pending", 64)));
+            SelfTestInput.ApplyFrameCap(ShowcaseMath.Fps);
+            GameAudio.BeginCapture((int)Math.Ceiling(seconds) + 2);
+            var end = new WaitForEndOfFrame();
+            int next = 0, asked = 0, cap = frames * 3;
+            double first = -1, last = -1, gapMax = 0;
+            uint firstUpdate = 0, lastUpdate = 0;
+            while (clip.Frames < frames && asked < cap)
+            {
+                // the camera and the actions for this frame, set before it is drawn
+                float t = clip.Frames / (float)ShowcaseMath.Fps;
+                while (next < actions.Count && actions[next].Seconds <= t) Act(host, modes, actions[next++], clip.Frames);
+                if (_releaseKeysAt >= 0 && clip.Frames >= _releaseKeysAt) { _input.ReleaseKeys(); _releaseKeysAt = -1; }
+                if (_releaseClickAt >= 0 && clip.Frames >= _releaseClickAt) { MouseAt(_pointer, false); _releaseClickAt = -1; }
+                if (modes != null && modes.Drawn == CameraMode.Free && scripted)
+                    Place(modes, path, orbit, push, t, seconds, ease, offset, centre, eye0, forward0);
+                if (_auto) AutoBattleTick();
+                if ((clip.Frames & 15) == 0) HideOverlays();
+                CameraNotice.ResetForTest();
+                yield return end;
+                uint update = host.View.Current?.Update ?? 0;
+                clip.Frame(update);
+                asked++;
+                double now = Now;
+                if (first < 0) { first = now; firstUpdate = update; }
+                else gapMax = Math.Max(gapMax, now - last);
+                last = now; lastUpdate = update;
+            }
+            var audio = GameAudio.EndCapture(out int channels, out int rate);
+            long audioFrames = ShowcaseMath.AudioFramesFor(clip.Frames, rate);
+            var fitted = ShowcaseMath.Fit(audio, channels, audioFrames);
+            string wav = Path.Combine(_dir, "audio.wav");
+            using (var stream = File.Create(wav)) ShowcaseMath.WriteWav(stream, fitted, channels, rate);
+            double peak = 0;
+            foreach (float s in audio) peak = Math.Max(peak, Math.Abs(s));
+
+            double drainUntil = Now + 60;
+            while (clip.Pending > 0 && Now < drainUntil) yield return null;
+            clip.Close();
+            foreach (var b in _hidden) if (b != null) b.enabled = true;
+            _hidden.Clear();
+
+            var lines = new[]
+            {
+                $"frames={clip.Frames} wanted={frames} skipped={clip.Skipped} refused={clip.Refused} pending_left={clip.Pending}",
+                $"size={Screen.width}x{Screen.height} quality={(png ? "png" : quality.ToString(CultureInfo.InvariantCulture))}",
+                $"real_s={F(last - first)} gap_max_ms={F(gapMax * 1000)} updates={lastUpdate - firstUpdate}",
+                $"audio_frames={audioFrames} recorded={audio.Length / Math.Max(1, channels)} rate={rate} channels={channels} peak={F(peak)}",
+                $"camera={camMode} map={host.View.Current?.World.Map ?? -1}",
+            };
+            File.WriteAllLines(Path.Combine(_dir, "clip.txt"), lines);
+            foreach (var l in lines) Say(l);
+            bool ok = clip.Frames == frames && clip.Refused == 0 && clip.Pending == 0;
+            Finish(ok, ok ? $"showcase clip of {clip.Frames} frames in {_dir}" : $"showcase clip short: {lines[0]}");
+        }
+
+        private static CameraMode Mode(string name) => name switch
+        {
+            "free" => CameraMode.Free,
+            "third" => CameraMode.Third,
+            "first" => CameraMode.First,
+            _ => CameraMode.Game,
+        };
+
+        private static bool AskCamera(CameraModes modes, string name)
+        {
+            if (name is not ("game" or "free" or "third" or "first")) return false;
+            modes.Ask(Mode(name));
+            return true;
+        }
+
+        private static Vector3 Leader(GameHost host)
+        {
+            foreach (var f in host.View.Actors()) if (f.Actor.Player) return f.Root.Origin;
+            return CameraModes.Instance?.LeaderPosition ?? Vector3.zero;
+        }
+
+        private static void Place(CameraModes modes, List<ShowcaseMath.Key>? path, ShowcaseMath.Orbit? orbit, ShowcaseMath.Push? push,
+            float t, float seconds, bool ease, Vector3 offset, Vector3 centre, Vector3 eye0, Vector3 forward0)
+        {
+            float share = seconds > 0 ? Mathf.Clamp01(t / seconds) : 1;
+            if (path != null)
+            {
+                var k = ShowcaseMath.Sample(path, t, ease, seconds);
+                if (k.Fov > 0) modes.SetFreeFovForTest(k.Fov);
+                modes.PlaceFreeForTest(k.Eye + offset, k.Target + offset);
+            }
+            else if (orbit is { } o)
+            {
+                var (eye, target) = ShowcaseMath.OrbitAt(o, centre, share);
+                modes.PlaceFreeForTest(eye, target);
+            }
+            else if (push is { } p)
+            {
+                var (eye, forward) = ShowcaseMath.PushAt(p, eye0, forward0, share);
+                modes.PlaceFreeForTest(eye, eye + forward * 10f);
+            }
+        }
+
+        // ---- timed actions ---------------------------------------------------------------------------------------
+
+        private void SetLook(string look)
+        {
+            bool classic = look.Trim().Equals("classic", StringComparison.OrdinalIgnoreCase);
+            Say(LiveLook.Set(classic, "showcase") ? "look " + (classic ? "classic" : "remastered") : "the look is pinned: " + look);
+        }
+
+        private void Act(GameHost host, CameraModes? modes, ShowcaseMath.Action a, int frame)
+        {
+            Say($"frame {frame}: {a.Name}={a.Value}");
+            switch (a.Name)
+            {
+                case "look": SetLook(a.Value); break;
+                case "speed":
+                    if (double.TryParse(a.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) && x > 0) host.Game?.SetSpeed(x);
+                    break;
+                case "key":
+                    if (Enum.TryParse(a.Value, true, out Key key)) { _input.Press(key); _releaseKeysAt = frame + 6; }
+                    else Say("no key " + a.Value);
+                    break;
+                case "tap":
+                    string scanText = a.Value.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? a.Value.Substring(2) : a.Value;
+                    if (int.TryParse(scanText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int scan))
+                        SelfTestInput.TapIfIdle(host, scan);
+                    break;
+                case "cam":
+                    if (modes != null && !AskCamera(modes, a.Value.Trim().ToLowerInvariant())) Say("no camera " + a.Value);
+                    break;
+                case "mouse":
+                case "click":
+                    if (ShowcaseMath.Numbers(a.Value, out var v) && v.Length == 2)
+                    {
+                        // screen fractions from the top left; the input system's screen space starts at the bottom left
+                        var at = new Vector2(v[0] * Screen.width, (1 - v[1]) * Screen.height);
+                        MouseAt(at, false);
+                        if (a.Name == "click") { MouseAt(at, true); _releaseClickAt = frame + 3; }
+                    }
+                    break;
+                case "stick":
+                    if (ShowcaseMath.Numbers(a.Value, out var st) && st.Length == 2) GameInput.SyntheticStick = new Vector2(st[0], st[1]);
+                    break;
+                default: Say("no action " + a.Name); break;
+            }
+        }
+
+        private void MouseAt(Vector2 at, bool down)
+        {
+            if (_mouse == null)
+            {
+                _prevBackground = InputSystem.settings.backgroundBehavior;
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _mouse = InputSystem.AddDevice<Mouse>("ShowcaseMouse");
+                _pointer = at;
+            }
+            _mouse.MakeCurrent();
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, delta = at - _pointer, buttons = (ushort)(down ? 1 : 0) });
+            _pointer = at;
+        }
+
+        /// <summary>The game's auto-battle on (F4), then its turns confirmed, at most every 0.6 s (FrameTelemetrySelfTest's).</summary>
+        private void AutoBattleTick()
+        {
+            if (GameHost.Instance is not { } host || host.View.Current is not { } s || !s.World.Battle) return;
+            double now = Now;
+            if (now - _lastInput < 0.6) return;
+            _lastInput = now;
+            if (!s.Boosters.AutoBattle) host.Tap(0x3e);
+            else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
+        }
+
+        // ---- what a showcase frame never shows ------------------------------------------------------------------
+
+        private void HideOverlays()
+        {
+            Hide<StateOverlay>();
+            Hide<FpsOverlay>();
+            if (GameSettings.Flag("showcase-clean"))
+            {
+                Hide<UIDocument>();
+                Hide<Canvas>();
+            }
+            ShowcaseMath.HideOverlays(UI.Ui.Instance != null ? UI.Ui.Instance.OverlayRoot : null);
+            CameraNotice.ResetForTest();
+        }
+
+        private void Hide<T>() where T : Behaviour
+        {
+            foreach (var b in FindObjectsByType<T>(FindObjectsSortMode.None))
+                if (b.enabled) { b.enabled = false; _hidden.Add(b); }
+        }
+
+        private void Finish(bool pass, string detail)
+        {
+            if (_done) return;
+            _done = true;
+            Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({detail})");
+            SelfTestExit.Quit(pass ? 0 : 1);
+        }
+    }
+}
