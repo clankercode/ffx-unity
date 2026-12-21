@@ -40,11 +40,16 @@ namespace FFXU.Runtime.Rooms3D
         private readonly int _nx, _nz;
         private readonly int[] _cellStart;
         private readonly int[] _cellTris;
+        // Lane B585 (round 3 cost): the pieces searched apart from the grid (moved and shown), so a query walks those,
+        // not every piece of the room; rebuilt by Refresh when one moves, hides or shows
+        private readonly int[] _moving;
+        private int _movingCount;
 
         /// <summary>Builds the corners and the grid (any thread: touches no Unity object but the matrices given).</summary>
         internal FloorTris(Piece[] pieces)
         {
             Pieces = pieces;
+            _moving = new int[pieces.Length];
             int corners = 0;
             for (int p = 0; p < pieces.Length; p++)
             {
@@ -154,7 +159,18 @@ namespace FFXU.Runtime.Rooms3D
                 if (!pc.Dynamic) { pc.Dynamic = true; changed = true; }
                 Bake(p);
             }
+            if (changed) NoteMoving();
             return changed;
+        }
+
+        private void NoteMoving()
+        {
+            _movingCount = 0;
+            for (int p = 0; p < Pieces.Length; p++)
+            {
+                var pc = Pieces[p];
+                if (pc.On && pc.Dynamic && pc.Local.Length > 0) _moving[_movingCount++] = p;
+            }
         }
 
         /// <summary>The highest triangle under <paramref name="at"/> no higher than <paramref name="top"/>, if higher than
@@ -170,10 +186,9 @@ namespace FFXU.Runtime.Rooms3D
                 if (!pc.On || pc.Dynamic) continue;
                 Test(t, at, top, ref best, ref arr, ref hit);
             }
-            for (int p = 0; p < Pieces.Length; p++)
+            for (int m = 0; m < _movingCount; m++)
             {
-                var pc = Pieces[p];
-                if (!pc.On || !pc.Dynamic || pc.Local.Length == 0) continue;
+                var pc = Pieces[_moving[m]];
                 if (at.x < pc.Min.x || at.x > pc.Max.x || at.z < pc.Min.z || at.z > pc.Max.z || pc.Min.y > top) continue;
                 for (int t = pc.Start / 3; t < (pc.Start + pc.Local.Length) / 3; t++) Test(t, at, top, ref best, ref arr, ref hit);
             }
@@ -224,10 +239,9 @@ namespace FFXU.Runtime.Rooms3D
         {
             highest = default;
             float best = float.NegativeInfinity;
-            for (int p = 0; p < Pieces.Length; p++)
+            for (int m = 0; m < _movingCount; m++)
             {
-                var pc = Pieces[p];
-                if (!pc.On || !pc.Dynamic || pc.Local.Length == 0) continue;
+                var pc = Pieces[_moving[m]];
                 if (pc.Max.x < at.x - reach || pc.Min.x > at.x + reach || pc.Max.z < at.z - reach || pc.Min.z > at.z + reach) continue;
                 if (pc.Min.y > top || pc.Max.y < bottom) continue;
                 if (pc.Max.y > best) { best = pc.Max.y; highest = new Vector3(at.x, Mathf.Min(top, pc.Max.y), at.z); }
