@@ -1748,21 +1748,28 @@ namespace FFXU.Runtime.Animation
                 st.PrevRestPush[i] = push;
                 return;
             }
-            // A push that grows is taken whole (a rest tip left inside her would have the spring fight the body every tick
-            // and pump the feather up to its cone); only a push that lets go is eased out, so one tick off and back on no
-            // longer moves the rest tip.
-            if (push.sqrMagnitude >= prev.sqrMagnitude)
-            {
-                st.PrevRestPush[i] = push;
-                return;
-            }
-            Vector3 eased = RestPushSeconds <= 1e-6f ? push
-                : dt > 1e-6f ? prev + (push - prev) * (1f - Mathf.Exp(-dt / RestPushSeconds)) : prev;
+            Vector3 eased = EaseRestPush(prev, push, dt, RestPushSeconds);
             st.PrevRestPush[i] = eased;
+            if (eased == push || !IsFinite(eased)) return;
             Vector3 tip = freeRest + (frame != null ? frame.TransformVector(eased) : eased) - origin;
             if (tip.sqrMagnitude <= 1e-10f) return;
             restDir = tip.normalized;
             restTip = origin + restDir * len;
+        }
+
+        /// <summary>
+        /// Lane B585: the rest push kept after this tick. A push that grows is taken whole (a rest tip left inside her
+        /// would have the spring fight the body every tick and pump the feather up to its cone); only a push that lets go
+        /// is eased out over <paramref name="tau"/> seconds, so one tick off and back on no longer moves the rest tip. The
+        /// ease is 1 - exp(-dt / tau): the same at any update rate or game speed; no time (dt 0) keeps the old push.
+        /// A push that is not finite is never kept (review fix): it would stay NaN every tick until the next cut.
+        /// </summary>
+        internal static Vector3 EaseRestPush(Vector3 prev, Vector3 push, float dt, float tau)
+        {
+            if (!IsFinite(push)) return IsFinite(prev) ? prev : Vector3.zero;
+            if (!IsFinite(prev) || push.sqrMagnitude >= prev.sqrMagnitude || tau <= 1e-6f) return push;
+            if (!(dt > 1e-6f)) return prev;
+            return prev + (push - prev) * (1f - Mathf.Exp(-dt / tau));
         }
 
         /// <summary>Lane B585: how long (seconds) the body's push on a sprung link's rest tip takes to let go (a time
