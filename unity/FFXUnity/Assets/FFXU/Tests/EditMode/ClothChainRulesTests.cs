@@ -539,7 +539,8 @@ namespace FFXU.Tests.EditMode
         /// <summary>Lane B585: a train of <paramref name="panels"/> 6-link panels from the hips, lying back along the floor
         /// (ground at 0, with <paramref name="ribH"/>-high plating ribs 0.4 wide every 1.2 along z, a step's height under StepUp), skinned between neighbour panels and
         /// past the last joints. The body stands still. Returns the largest joint and skin step a frame after 2 s.</summary>
-        private static (float Joint, float Skin, float Deepest) StillTrain(bool rest, bool skinFloor, float ribH, int panels = 3)
+        private static (float Joint, float Skin, float Deepest, int Under) StillTrain(bool rest, bool skinFloor, float ribH, float thick = 0f,
+            int panels = 3)
         {
             var b = Build(body =>
             {
@@ -588,6 +589,18 @@ namespace FFXU.Tests.EditMode
                             for (int k = -1; k <= 1; k++)
                                 cloth.Add((b.ByName[a].position + new Vector3(0.4f * k, -0.6f, 0.4f), a, 1f, up));
                     }
+                // a cloth with thickness: its two faces either side of the panel's bone line (the panel hangs in x-y, so
+                // its faces are +-z in the bind pose); lying down, one face is under the joints
+                if (thick > 0f)
+                {
+                    var faces = new List<(Vector3 P, string A, float WA, string B)>(cloth.Count * 2);
+                    foreach (var (p0, a, wa, c) in cloth)
+                    {
+                        faces.Add((p0 + new Vector3(0f, 0f, thick), a, wa, c));
+                        faces.Add((p0 - new Vector3(0f, 0f, thick), a, wa, c));
+                    }
+                    cloth = faces;
+                }
                 Skin(b, cloth);
                 _bind.Clear();
                 foreach (var (_, a, _, c) in cloth)
@@ -610,8 +623,10 @@ namespace FFXU.Tests.EditMode
                 var lastJ = new Vector3[joints.Count];
                 var lastS = new Vector3[cloth.Count];
                 float joint = 0f, skin = 0f, deepest = float.NegativeInfinity;
+                int under = 0;
                 Run(drv, b, 240, after: f =>
                 {
+                    if (f > 120) under = Mathf.Max(under, drv.LastSkinUnderFloor);
                     for (int i = 0; i < joints.Count; i++)
                     {
                         Vector3 q = joints[i].position;
@@ -626,7 +641,7 @@ namespace FFXU.Tests.EditMode
                         lastS[i] = q;
                     }
                 });
-                return (joint, skin, deepest);
+                return (joint, skin, deepest, under);
             }
             finally
             {
@@ -638,20 +653,24 @@ namespace FFXU.Tests.EditMode
             }
         }
 
-        [TestCase(0f)]
-        [TestCase(0.15f)]
-        [TestCase(0.8f)]
-        public void ATrainLyingOnTheFloorLiesStill(float ribH)
+        [TestCase(0f, 0f)]
+        [TestCase(0.15f, 0f)]
+        [TestCase(0.8f, 0f)]
+        [TestCase(0f, 0.3f)]
+        [TestCase(0.8f, 0.3f)]
+        public void ATrainLyingOnTheFloorLiesStill(float ribH, float thick)
         {
             // Lane B585 (live hiku19, after the floor fix): with Yuna standing still the train sat on the plating but took
             // a different splayed shape every frame. Rule: a train lying on the floor with the body still does not move
             // frame to frame (and stays on it).
             foreach (var (rest, skinFloor) in new[] { (false, false), (true, false), (false, true), (true, true) })
             {
-                var (j, s, d) = StillTrain(rest, skinFloor, ribH);
-                TestContext.WriteLine($"ribs {ribH} rest {rest} skinFloor {skinFloor}: joint step {j:F4}, skin step {s:F4}, deepest skin {d:F3}");
+                var (j, s, d, u) = StillTrain(rest, skinFloor, ribH, thick);
+                TestContext.WriteLine($"ribs {ribH} thick {thick} rest {rest} skinFloor {skinFloor}: joint step {j:F4}, skin step {s:F4}, deepest skin {d:F3}, skin under floor {u}");
             }
-            var (joint, skin, _) = StillTrain(true, true, ribH);
+            var (joint, skin, _, under) = StillTrain(true, true, ribH, thick);
+            // the skin floor only reports now: the joints carry the cloth's thickness, so no sample is left under the floor
+            TestContext.WriteLine($"skin samples under the floor (report-only skin floor): {under}");
             Assert.LessOrEqual(joint, 0.02f, "a joint of the resting train moves frame to frame");
             Assert.LessOrEqual(skin, 0.02f, "the resting train's skin moves frame to frame");
         }
