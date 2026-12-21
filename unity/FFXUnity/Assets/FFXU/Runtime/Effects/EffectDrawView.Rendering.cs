@@ -203,6 +203,9 @@ namespace FFXU.Runtime.Effects
         /// frame to get a wall-alone picture at the same pose — <c>fx-skip</c>'s all-draws form, set per frame
         /// by the selftest around a grab.</summary>
         internal static bool TestHide;
+        /// <summary>Lane B588 follow-up (e): a showcase clip under <c>--showcase-clean</c> leaves out the battle's
+        /// turn ring (<see cref="ShowcaseMath.IsTurnRing"/>); set and cleared by <c>ShowcaseClip</c> only.</summary>
+        internal static bool HideTurnRing;
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
 
@@ -565,6 +568,8 @@ namespace FFXU.Runtime.Effects
                 if (state.Mask == 0 && !state.Write) continue;
                 // lane B271 (developer flag): --fx-skip=TEXT leaves out every draw whose texture name contains TEXT
                 if (TestHide || (FxSkip != null && d.Texture != null && d.Texture.Contains(FxSkip))) continue;
+                // lane B588 (showcase clean frames): no battle turn ring
+                if (HideTurnRing && ShowcaseMath.IsTurnRing(d.Texture, d.Technique, Capture.Uvs, d.First, visible)) continue;
                 bool rwttDraw = d.Texture == RwttTextureName && state.Textured;
                 if (rwttDraw && !polledRwtt) { polledRwtt = true; Rwtt.Poll(); }
                 int first = used;

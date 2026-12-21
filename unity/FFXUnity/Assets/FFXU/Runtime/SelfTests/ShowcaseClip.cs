@@ -530,6 +530,7 @@ namespace FFXU.Runtime
             clip.Close();
             foreach (var b in _hidden) if (b != null) b.enabled = true;
             _hidden.Clear();
+            Effects.EffectDrawView.HideTurnRing = false;
 
             var lines = new[]
             {
@@ -748,15 +749,25 @@ namespace FFXU.Runtime
                 int visible = d.VisibleVertices;
                 if (visible == 0) continue;
                 float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue;
-                if (camera != null)
-                    for (int k = d.First; k < d.First + visible && k < draw.Capture.Positions.Length; k++)
+                float u0 = float.MaxValue, v0 = float.MaxValue, u1 = float.MinValue, v1 = float.MinValue;
+                var uvs = draw.Capture.Uvs;
+                for (int k = d.First; k < d.First + visible && k < draw.Capture.Positions.Length; k++)
+                {
+                    if (camera != null)
                     {
                         var p = camera.WorldToViewportPoint(draw.Capture.Positions[k]);
                         x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); y0 = Mathf.Min(y0, 1 - p.y); y1 = Mathf.Max(y1, 1 - p.y);
                         near = Mathf.Min(near, p.z);
                     }
+                    if (uvs != null && k < uvs.Length)
+                    {
+                        u0 = Mathf.Min(u0, uvs[k].x); u1 = Mathf.Max(u1, uvs[k].x); v0 = Mathf.Min(v0, uvs[k].y); v1 = Mathf.Max(v1, uvs[k].y);
+                    }
+                }
                 text.Append($"\n  draw {i} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} key {d.Key:x} pass {d.Pass} verts {visible} "
-                    + $"flags {d.Flags:x} tex {d.Texture} x {x0:F2}..{x1:F2} y {y0:F2}..{y1:F2} depth {near:F0}");
+                    + $"flags {d.Flags:x} tex {d.Texture} x {x0:F2}..{x1:F2} y {y0:F2}..{y1:F2} depth {near:F0} "
+                    + $"uv {u0:F4}..{u1:F4},{v0:F4}..{v1:F4} tech {d.Technique} blend {d.BlendAt} rgba "
+                    + (draw.Capture.Colours is { } cs && d.First < cs.Length ? ColorUtility.ToHtmlStringRGBA(cs[d.First]) : "-"));
             }
             Debug.Log(text.ToString());
         }
@@ -771,6 +782,7 @@ namespace FFXU.Runtime
             {
                 Hide<UIDocument>();
                 Hide<Canvas>();
+                Effects.EffectDrawView.HideTurnRing = true; // follow-up (e): the battle's turn ring is a marker
             }
             ShowcaseMath.HideOverlays(UI.Ui.Instance != null ? UI.Ui.Instance.OverlayRoot : null);
             CameraNotice.ResetForTest();
@@ -786,6 +798,7 @@ namespace FFXU.Runtime
         {
             if (_done) return;
             _done = true;
+            Effects.EffectDrawView.HideTurnRing = false;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(pass ? 0 : 1);
         }
