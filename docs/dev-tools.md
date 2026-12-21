@@ -3482,3 +3482,38 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
   and 13 open `{01}` lines, "I have a message from Cid. He says: …"; that day devsave 7's workers opened single-page
   lines only). The frames are turned by `SystemInfo.graphicsUVStartsAtTop`, as `FoliageSelfTest` and `BugReports` turn
   theirs; lane B461's first clips were saved upside down and were taken again.
+
+## Showcase capture (`--selftest-showcase=DIR`, lane B588)
+
+Records one clip of the running game for trailers and announcement videos, then quits. Dev builds only; a normal
+launch never runs it. Every frame is written at the window's full size (JPEG quality 97 by default, or PNG with
+`--showcase-png`) under `DIR/frames/` with `frames.csv` (frame, update, real time). The game's sound goes to
+`DIR/audio.wav`, cut or padded to exactly `frames / 60` seconds. `DIR/clip.txt` gives the frames, skipped frames,
+the longest real gap between frames and the audio peak. The FPS counter, the state overlay, the notice layer (save
+notice, F7 look toast, free-camera and mod toasts) and camera notices are hidden; `--showcase-clean` hides every UI
+document and canvas too, for vistas.
+
+Run it headless at the size you want, with `--mute-pull` so the sound survives testbox.sh's `--mute`:
+
+    FFXU_XLEFT_DIR=<runs>/<lane> tools/test-box.sh (not published) --host test-box run --headless --fresh --timeout 300 -- \
+      --devsave=13 --size 2560x1440 --mute-pull --selftest-showcase=clip1 --showcase-seconds=12 \
+      --showcase-cam=free --showcase-orbit=8,2.5,-30,40,1.2
+
+Options: `--showcase-seconds=S` (10), `--showcase-quality=Q` (97), `--showcase-pending=N` (64 frames in flight),
+`--showcase-wait=S` (3 s of settling first), `--showcase-jump=MAP,ENTRANCE`, `--showcase-battle=F,G,N` (with
+`--party=HEX`) and `--showcase-auto` (auto-battle), `--showcase-speed=X`, `--showcase-look=classic|remastered`,
+`--showcase-cam=game|free|third|first`, `--showcase-fov=F`, `--showcase-hold` (keep the free camera's hold).
+
+Camera scripts (each turns the free camera on):
+- `--showcase-path=T,EX,EY,EZ,TX,TY,TZ[,FOV];...`: a Catmull-Rom path through eye and look-at keys; `--showcase-rel`
+  makes it relative to the leader's feet, `--showcase-ease` eases the whole move so it starts and ends still.
+- `--showcase-orbit=RADIUS,HEIGHT,YAW0,YAW1[,LOOKUP]`: an eased orbit around the leader (or `--showcase-centre=X,Y,Z`).
+- `--showcase-push=FORWARD,UP,RIGHT,TURN[,TILT]`: an eased glide from where the game camera is at the start.
+
+Timed actions, `--showcase-at=T:NAME=VALUE;...` (T seconds into the clip): `look=classic|remastered`, `speed=X`,
+`key=F7` (a key on a virtual keyboard), `tap=0x1c` (a game key, once idle), `cam=third`, `mouse=FX,FY` and
+`click=FX,FY` (screen fractions from the top left), `stick=X,Y`.
+
+Encode: `ffmpeg -framerate 60 -i DIR/frames/%04d.jpg -i DIR/audio.wav -c:v libx264 -crf 12 -preset slow
+-pix_fmt yuv420p -c:a aac -b:a 256k -shortest out.mp4` (flip with `-vf vflip` when `frames.csv` says the rows are
+not from the top).
