@@ -1191,5 +1191,41 @@ namespace FFXU.Tests.EditMode
             Assert.Less(worst, 0.5f,
                 $"the strip's tip strays {worst:F2} from its path without the skin pass ({on.Pushes} link turns)");
         }
+
+        [Test]
+        public void ARestPushLetsGoSmoothlyAtAnyRateAndNeverKeepsANaN()
+        {
+            // Lane B585 review: the rest-push ease behind the wedding feathers' still wings. The live twitch was a push that
+            // switched off for one tick and back on; the rule eases only a push that lets go, the same at any update rate.
+            Vector3 held = new Vector3(0f, 0.3f, 0f);
+            const float tau = 0.06f;
+            // A push that grows is taken whole; a push that lets go moves only part of the way in a tick.
+            Assert.AreEqual(held, ClothChainDriver.EaseRestPush(Vector3.zero, held, 1f / 60f, tau));
+            Vector3 one = ClothChainDriver.EaseRestPush(held, Vector3.zero, 1f / 60f, tau);
+            Assert.Greater(one.y, 0.2f, "one tick off keeps most of the push (taken whole it dropped to 0: the twitch)");
+            // Rate independent: 0.1 s of letting go lands on the same push at 30, 60 and 144 updates a second.
+            float At(int hz)
+            {
+                Vector3 p = held;
+                int n = Mathf.RoundToInt(0.1f * hz);
+                for (int k = 0; k < n; k++) p = ClothChainDriver.EaseRestPush(p, Vector3.zero, 1f / hz, tau);
+                return p.y;
+            }
+            Assert.AreEqual(At(30), At(60), 1e-4f, "30 vs 60 updates");
+            Assert.AreEqual(At(60), At(150), 1e-4f, "60 vs 150 updates");
+            // No time passes: nothing lets go.
+            Assert.AreEqual(held, ClothChainDriver.EaseRestPush(held, Vector3.zero, 0f, tau));
+            // tau 0 is the old behaviour: taken whole.
+            Assert.AreEqual(Vector3.zero, ClothChainDriver.EaseRestPush(held, Vector3.zero, 1f / 60f, 0f));
+            // A push that is not finite for a tick is never kept: the next tick eases on from a finite push. (Before the
+            // review fix a NaN was stored and every later tick stayed NaN until a cut.)
+            Vector3 nan = new Vector3(float.NaN, 0f, 0f);
+            Vector3 kept = ClothChainDriver.EaseRestPush(held, nan, 1f / 60f, tau);
+            Assert.IsTrue(float.IsFinite(kept.x) && float.IsFinite(kept.y) && float.IsFinite(kept.z), $"kept {kept}");
+            Vector3 after = ClothChainDriver.EaseRestPush(kept, Vector3.zero, 1f / 60f, tau);
+            Assert.IsTrue(float.IsFinite(after.x) && after.y < held.y, $"after a NaN tick the push lets go again: {after}");
+            Vector3 fromNan = ClothChainDriver.EaseRestPush(nan, Vector3.zero, 1f / 60f, tau);
+            Assert.IsTrue(float.IsFinite(fromNan.x), $"a NaN left over is replaced: {fromNan}");
+        }
     }
 }
