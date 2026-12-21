@@ -94,7 +94,7 @@ Shader "Hidden/FFXU/Map/Surface"
                     // strict over the whole room, including geometry past the fog grid's edge
                     Targets o;
                     o.colour = float4(1, 0, 1, 1);
-                    o.aux = float4(MapOctEncode(n), i.depth, 0);
+                    o.aux = float4(MapOctEncode(n), i.depth, MapFogCensusZone(away, height, fade, fogVis)); // lane B593: the zone
                     return o;
                 }
             }
@@ -106,6 +106,9 @@ Shader "Hidden/FFXU/Map/Surface"
             // shapes never read brighter than faded explored ones
             float mist = MapFogMist(i.world, field.y, fogVis) * (1 - fade);
             col = lerp(col, MapFogMistTone(i.world), mist);
+            // lane B593: the veil hides the layout under one xz haze (no normal, no floor band, little ink)
+            float veil = MapFogVeil(fogVis);
+            col = lerp(col, lerp(MapFogVeilTone(i.world.xz), _MapBack.rgb, fade), veil);
             // the frontier: a lit line where explored meets unexplored, on the ground and over the mist
             col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (1 - fade)
                 * MapFogFrontierGround(i.world.y - field.y));
@@ -114,7 +117,8 @@ Shader "Hidden/FFXU/Map/Surface"
             o.colour = float4(MapLinear(col), cover);
             #ifdef FFXU_MAP_FOG
             // the census pass writes the mist-free presence, so the census can tell how much the mist took
-            o.aux = float4(MapOctEncode(n), i.depth, (1 - fade) * MapFogShapePresence(fogVis) * (_MapFogCensus > .5 ? 1 : 1 - .55 * mist));
+            o.aux = float4(MapOctEncode(n), i.depth, (1 - fade) * MapFogShapePresence(fogVis)
+                * (_MapFogCensus > .5 ? 1 : (1 - .55 * mist) * MapFogVeilInk(veil)));
             #else
             o.aux = float4(MapOctEncode(n), i.depth, 1 - fade);
             #endif
