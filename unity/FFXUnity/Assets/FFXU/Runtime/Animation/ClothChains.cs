@@ -166,6 +166,13 @@ namespace FFXU.Runtime.Animation
             // -1 none) and the gather it belongs to; a link checks its own triangle first.
             public readonly int[] FloorTri;
             public int FloorGather = -1;
+            /// <summary>Lane B585: each joint's skin radius (bone-local units): the furthest its cloth sits from the
+            /// chain's line across the link, both faces, measured once in the bind pose (<see cref="MeasureSkinRadii"/>). A
+            /// capsule radius: it does not change with the pose. 0 for a chain with no skin read.</summary>
+            public readonly float[] SkinR;
+            /// <summary>Lane B585: how far the cloth reaches past the chain's last joint along its line (bone-local units):
+            /// the capsule's length past the end (a hem edge past the last joint), measured with <see cref="SkinR"/>.</summary>
+            public float SkinReach;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -183,6 +190,7 @@ namespace FFXU.Runtime.Animation
                 PrevTip = new Vector3[LinkCount];
                 SkinnedRot = new Quaternion[LinkCount];
                 FloorTri = new int[LinkCount];
+                SkinR = new float[n];
                 Offset = new Vector3[LinkCount];
                 Vel = new Vector3[LinkCount];
                 PrevRest = new Vector3[LinkCount];
@@ -1649,27 +1657,110 @@ namespace FFXU.Runtime.Animation
         /// </summary>
         private bool OnFloor(ChainState st, int link, ref Vector3 x, Vector3 o, float len, float worldScale, bool count = true)
         {
-            float clear = FloorClearance * worldScale;
+            // Lane B585: the last link's capsule reaches as far as its cloth goes past the joint (the hem's edge); its far
+            // end is what rests on the floor, and the joint follows at its own length.
+            float reach = FloorEveryPath && link == st.LinkCount - 1 ? Mathf.Min(st.SkinReach * worldScale, len) : 0f;
+            if (reach > 1e-5f && len > 1e-6f)
+            {
+                float full = len + reach;
+                Vector3 xe = o + (x - o) * (full / len);
+                if (!OnFloorCapsule(st, link, ref xe, o, full, worldScale, count)) return false;
+                x = o + (xe - o) * (len / full);
+                return true;
+            }
+            return OnFloorCapsule(st, link, ref x, o, len, worldScale, count);
+        }
+
+        private bool OnFloorCapsule(ChainState st, int link, ref Vector3 x, Vector3 o, float len, float worldScale, bool count)
+        {
+            // Lane B585: the link is a capsule of its joints' skin radius; its line rests that much higher, so the cloth's
+            // underside (a thick train lying flat) is on the floor and the joints and the skin want one height.
+            float r = FloorEveryPath ? LinkSkinR(st, link) * worldScale : 0f;
+            float clear = FloorClearance * worldScale + r;
             // Lane B577: a tip further above the root's floor than the highest near floor (and the clearance) meets none.
             float dRoot = _floor.GetDistanceToPoint(x);
             if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return false;
             Plane floor = FloorUnder(st, link, x, o.y);
             float d = floor.GetDistanceToPoint(x);
-            if (d >= clear) return false;
             float od = floor.GetDistanceToPoint(o);
             // the joint it hangs from is under the floor (a step down, a kneel): nothing to rest on. Lane B585: a joint
             // resting on the floor (at the clearance, where the link above put it) is on it, and its link lies along it;
             // the old `od <= clear` stopped a one-pass rest one link down the hem.
-            if (od < clear * 0.5f) return false;
+            // Lane B585 (skin radius): the joint's own floor test is against the floor at the plain clearance, not the
+            // capsule's: a joint sunk into its capsule's radius is still above the floor and its link must climb.
+            float jointClear = FloorClearance * worldScale;
+            if (od < jointClear * 0.5f) return false;
+            // Lane B585: the highest floor under the link's footprint (its tip's disc of radius r and its middle), not
+            // the point under the tip: a joint sliding across a plating rib then sees the rib before it is over it, and
+            // the floor does not jump from one frame to the next.
+            if (FootprintFloor && FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale)) { d = floor.GetDistanceToPoint(x); od = floor.GetDistanceToPoint(o); }
+            if (d >= clear) return false;
             Vector3 n = floor.normal;
             // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
-            float h = od - clear;
+            // (o under a raised footprint: the link climbs onto it)
+            float h = Mathf.Clamp(od - clear, -len, len);
             Vector3 along = (x - o) - n * Vector3.Dot(x - o, n);
             float r2 = len * len - h * h;
-            if (r2 <= 0f || along.sqrMagnitude < 1e-12f) x = o - n * Mathf.Min(h, len);
+            if (r2 <= 0f || along.sqrMagnitude < 1e-12f) x = o - n * h;
             else x = o - n * h + along.normalized * Mathf.Sqrt(r2);
             if (count) LastFloorContacts++;
             return true;
+        }
+
+        /// <summary>Lane B585: the skin radius of <paramref name="link"/>: the larger of its two joints'.</summary>
+        private static float LinkSkinR(ChainState st, int link)
+        {
+            var sr = st.SkinR;
+            float a = link < sr.Length ? sr[link] : 0f, b = link + 1 < sr.Length ? sr[link + 1] : 0f;
+            return a > b ? a : b;
+        }
+
+        /// <summary>Lane B585: the joint floor is the highest under the link's footprint (off only in the test that shows
+        /// the fault without it).</summary>
+        internal static bool FootprintFloor = true;
+        /// <summary>Lane B585: the narrowest footprint (units at scale 1, twice the clearance): a thin cloth (no skin
+        /// radius) still sees a rib edge a little before its joint is over it, so it does not step on and off it.</summary>
+        internal const float FootprintMin = 0.2f;
+
+        /// <summary>
+        /// Lane B585: replaces <paramref name="floor"/> by a higher floor under the link's footprint, if there is one: the
+        /// link's middle, and points <paramref name="r"/> either side of the tip along the link and across it (the capsule's
+        /// end). The plane keeps the found triangle's slope and passes through the highest height at the tip. The plane
+        /// keeps the found triangle's slope and passes through the highest height at the tip. No allocation.
+        /// </summary>
+        private bool FootprintAbove(ref Plane floor, Vector3 x, Vector3 o, float r, float worldScale)
+        {
+            float best = HeightAt(floor, x), under = best;
+            Plane top = floor;
+            bool any = false;
+            float ceiling = o.y;
+            Sample(o + (x - o) * 0.5f);
+            if (r > 1e-5f)
+            {
+                Vector3 f = new Vector3(x.x - o.x, 0f, x.z - o.z);
+                f = f.sqrMagnitude > 1e-10f ? f.normalized : Vector3.forward;
+                Vector3 s = new Vector3(f.z, 0f, -f.x);
+                Sample(x + f * r); Sample(x - f * r); Sample(x + s * r); Sample(x - s * r);
+            }
+            // census (--cloth-floor-trace): how far the footprint's floor rises over the point under the tip
+            if (FloorTrace && float.IsFinite(under)) TraceRise((any ? best - under : 0f) / Mathf.Max(worldScale, 1e-5f));
+            if (!any) return false;
+            Vector3 nn = top.normal;
+            floor = new Plane(nn, new Vector3(x.x, best, x.z));
+            return true;
+
+            void Sample(Vector3 p)
+            {
+                Plane q = FloorUnder(null, 0, p, ceiling);
+                float y = HeightAt(q, p);
+                if (y > best + Rooms3D.WalkFloor.TieHeight) { best = y; top = q; any = true; }
+            }
+        }
+
+        private static float HeightAt(Plane plane, Vector3 at)
+        {
+            Vector3 n = plane.normal;
+            return n.y > 1e-4f ? -(plane.distance + n.x * at.x + n.z * at.z) / n.y : float.NegativeInfinity;
         }
 
         /// <summary>
