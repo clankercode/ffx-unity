@@ -794,7 +794,10 @@ namespace FFXU.Tests.EditMode
         // next joint rose twice the lift into the air) and physics dropped them again the next update. The joints after a
         // lifted tip now rise with it; the old lever (--cloth-rest-carry-old) is run too and must still bounce.
         // Still red at the unchanged 0.05 limit after the carry (0.04: 0.072 -> 0.066, 0.07: 0.125 -> 0.055, 0.09: 0.161 ->
-        // 0.090): named follow-up "deck bounce" in the lane REPORT; do not loosen the limit.
+        // 0.090): named follow-up "deck bounce" in the lane REPORT; do not loosen the limit. A second try (the next link aimed
+        // back at the joint it reached, so only the rest is carried) gave 0.066 / 0.035 / 0.090 and was not kept: the 0.04
+        // case reads the same with the old parent guard, so its bounce is not this pass. ALiftedTipDoesNotThrowTheJointsAfterIt
+        // guards the carry meanwhile.
         [Ignore("B585 follow-up deck bounce: LastBack 0.066 / 0.055 / 0.090 > 0.05 after the rest carry (was 0.071 / 0.125 / 0.160); see REPORT")]
         [TestCase(0.04f)]
         [TestCase(0.07f)]
@@ -848,6 +851,35 @@ namespace FFXU.Tests.EditMode
             Assert.LessOrEqual(still, 0.02f, "a train lying on the deck plating moves");
             Assert.LessOrEqual(LastBack, 0.05f, "a joint of the dragged train jumps and comes back on the deck plating");
             Assert.Less(deep, 1f, "the train sinks through the deck plating");
+        }
+
+        [TestCase(0.07f)]
+        [TestCase(0.09f)]
+        public void ALiftedTipDoesNotThrowTheJointsAfterIt(float deck)
+        {
+            // Lane B585 round 3 (lead: a guard for the rest carry while the 0.05 deck case is [Ignore]d). The end-of-tick
+            // floor pass used to turn a lifted tip's link and swing every joint after it with the link, a lever: the next
+            // joint rose about twice the lift into the air and fell back the next update (there-and-back 0.125 / 0.160 on
+            // 0.07 / 0.09 plates). Rule: dragged across deck plating, no joint goes and comes back more than 0.10 (the
+            // step-edge test's limit) from one update to the next. The old lever (--cloth-rest-carry-old) is run too and
+            // must fail it, so this test goes red if the lever comes back.
+            float leverBack;
+            try
+            {
+                ClothChainDriver.RestCarryOld = true;
+                StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                leverBack = LastBack;
+            }
+            finally
+            {
+                ClothChainDriver.RestCarryOld = false;
+            }
+            var (_, _, deep, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+            TestContext.WriteLine($"deck plates {deck}: dragged joint there-and-back: old lever {leverBack:F4} -> {LastBack:F4} " +
+                $"({LastWorst}); deepest skin {deep:F3}");
+            Assert.Greater(leverBack, 0.10f, "the old rest lever no longer throws the joints (the case lost its fault)");
+            Assert.LessOrEqual(LastBack, 0.10f, "a joint after a lifted tip is thrown up and falls back (the rest lever is back)");
+            Assert.Less(deep, 1f, "the dragged train sinks through the deck plating");
         }
 
         [TestCase(0.07f)]
