@@ -465,6 +465,45 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheTurnRingIsHiddenButNotTheBubblesOrSparksOnItsTexture()
+        {
+            // follow-up (e): UV cells read from shot 11's fx-list (devsave 7, battle 67,0,0)
+            const string atlas = "bat_eff/et_tex/tex/D3D11/15456_19_0_0_256_1024.dds.phyre";
+            static Vector2[] Quad(float u0, float u1, float v0, float v1) =>
+                new[] { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u0, v1), new Vector2(u1, v1) };
+            var ring4 = Quad(0.7539f, 0.8711f, 0.5010f, 0.5303f);
+            var ring8 = new Vector2[8];
+            Quad(0.1289f, 0.2500f, 0.5010f, 0.5303f).CopyTo(ring8, 0);
+            Quad(0.2500f, 0.3711f, 0.5010f, 0.5303f).CopyTo(ring8, 4);
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, ring4, 0, 4), Is.True, "a 4-vertex ring piece");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, ring8, 0, 8), Is.True, "an 8-vertex ring piece");
+
+            var bubble = Quad(0.6250f, 0.7500f, 0.4688f, 0.5000f);
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 1, bubble, 0, 4), Is.False, "a bubble (technique 1)");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, bubble, 0, 4), Is.False, "a bubble (technique 2) ends at v 0.500");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, Quad(0.5f, 0.625f, 0.7813f, 0.8125f), 0, 4), Is.False, "an attack spark");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 1, ring4, 0, 4), Is.False, "the ring's cell on technique 1");
+            Assert.That(ShowcaseMath.IsTurnRing("btlmap/mtgz/12800_19_0_0_128_128.dds.phyre", 2, ring4, 0, 4), Is.False, "another texture");
+            Assert.That(ShowcaseMath.IsTurnRing(null, 2, ring4, 0, 4), Is.False);
+
+            var mixed = new Vector2[8];
+            ring4.CopyTo(mixed, 0);
+            bubble.CopyTo(mixed, 4);
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, mixed, 0, 8), Is.False, "a draw reaching outside the ring's row is not the ring");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, mixed, 0, 4), Is.True, "the draw's own vertices only");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, ring4, 2, 4), Is.False, "past the end");
+            Assert.That(ShowcaseMath.IsTurnRing(atlas, 2, null, 0, 4), Is.False);
+
+            // only a showcase clip sets the flag: a normal launch draws the ring
+            Assert.That(FFXU.Runtime.Effects.EffectDrawView.HideTurnRing, Is.False);
+            string clip = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "SelfTests", "ShowcaseClip.cs"));
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(clip, @"HideTurnRing = false").Count, Is.GreaterThanOrEqualTo(2),
+                "cleared when the clip restores its overlays and when it finishes");
+            string draw = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Effects", "EffectDrawView.Rendering.cs"));
+            Assert.That(draw, Does.Contain("HideTurnRing && ShowcaseMath.IsTurnRing("), "the draw loop asks the rule only under the flag");
+        }
+
+        [Test]
         public void TheWalkCountsGameTimeSoAHeldRoomDoesNotEatIt()
         {
             Assert.That(ShowcaseMath.WalkElapsed(1, 1.5, 1.5), Is.EqualTo(1 / 30.0).Within(1e-9), "a held game: 1 update in 1.5 s is not the walk");

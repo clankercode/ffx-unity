@@ -421,5 +421,28 @@ namespace FFXU.Runtime
                 });
             return hidden;
         }
+
+        /// <summary>The battle atlas the active battler's turn ring is drawn from (shared with ~750 bubble and spark
+        /// quads under water, so the texture alone does not name it).</summary>
+        internal const string TurnRingTexture = "15456_19_";
+
+        /// <summary>
+        /// Follow-up (e): whether an effect draw is the green dotted turn ring the game draws round the active battler
+        /// (a battle marker, not part of the scene). Named from the fx-list of shot 11 (devsave 7, battle 67,0,0,
+        /// 661 draws over 4 frames): every ring piece is technique 2 on <see cref="TurnRingTexture"/> with all its UVs
+        /// in the atlas row v 0.501..0.530; the bubbles on the same texture end at v 0.500 and the attack sparks start
+        /// at v 0.594. <paramref name="count"/> vertices from <paramref name="first"/> in <paramref name="uvs"/>.
+        /// </summary>
+        internal static bool IsTurnRing(string? texture, int technique, Vector2[]? uvs, int first, int count)
+        {
+            if (technique != 2 || texture == null || uvs == null || count <= 0 || first < 0 || first + count > uvs.Length
+                || !texture.Contains(TurnRingTexture, StringComparison.Ordinal))
+                return false;
+            for (int k = first; k < first + count; k++)
+                if (!(uvs[k].y > TurnRingV0 && uvs[k].y < TurnRingV1)) return false;
+            return true;
+        }
+
+        internal const float TurnRingV0 = 0.5005f, TurnRingV1 = 0.531f;
     }
 }
