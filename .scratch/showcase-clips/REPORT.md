@@ -61,6 +61,8 @@ landed, has her in the party (`--party=00060504ff010302`).
   frustum. Lead put a BACKLOG item on mtgz01's field-particle draw cost.
 - r2 with `--showcase-wait=10` starts after the burst and passes (126 ms), but its orbit passes behind a near rock
   spire: a black wedge across the right third at 7.5-8.4 s. That was the agreed last try.
+- A yaw 65-85 retake (r35.sh) was approved and then withdrawn by the lead once the lane was ready. Its run was
+  stopped by PID before any frames were kept, and x-left was cleaned again. 33 stays dropped.
 
 ## Tooling commits
 
@@ -189,6 +191,15 @@ landed, has her in the party (`--party=00060504ff010302`).
   - This happened even with the 1-minute load under 6, because that average lags behind a build that just started.
 - Fix in the run scripts (tools unchanged): each take waits for no Unity process on x-left AND load < 6 (r28.sh).
 - A failed gate never makes a take. The published take stays until a retake passes and looks better.
+
+## Incident: two runs overlapped (about 07:2x)
+
+- Two of my runs (the s27c scout and the 20 retake) were launched in the background and I recorded the wrapper's PID, not
+  the script's. The "wait for the previous run" check passed at once, so both ran for about a minute alongside the
+  start of shot 35.
+- I stopped them by exact PID (checked with `ps`) and deleted their run folders. Shot 35 still passed its gate, and no
+  published take was affected.
+- Fix: later runs are chained in one script, and each wait uses the script's own PID, checked with `ps` before waiting.
 
 ## Limits found
 
