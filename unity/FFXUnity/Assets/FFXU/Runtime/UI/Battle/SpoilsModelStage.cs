@@ -74,6 +74,12 @@ namespace FFXU.Runtime.UI.Battle
             /// the slot clears back to that (the library gives its skins on), never to off.
             /// </summary>
             public readonly List<bool> SkinOffscreen = new();
+            /// <summary>
+            /// The model's bounds about the pivot when it was framed (its centre is the pivot), and whether they were
+            /// looked at again once the slot was first drawn (lane B590 review).
+            /// </summary>
+            public Bounds Framed;
+            public bool FramingChecked;
         }
 
         private static readonly int LinearOut = Shader.PropertyToID("_ffx_linear_out");
@@ -267,6 +273,12 @@ namespace FFXU.Runtime.UI.Battle
                     }
                 }
                 anyReady = true;
+                // lane B590 review: the frame a slot is first drawn, look once whether its model is still where it was framed
+                if (slot.DrawnOnce && !slot.FramingChecked)
+                {
+                    slot.FramingChecked = true;
+                    FramingHeld(i);
+                }
                 float angle = (_spinAge * 360f / TurnSeconds) + i * 35f;
                 slot.Pivot.localRotation = Quaternion.Euler(0f, angle, 0f);
                 if (slot.DrawnOnce && slot.Fade < 1f)
@@ -439,6 +451,8 @@ namespace FFXU.Runtime.UI.Battle
             slot.Near = Mathf.Max(0.01f, distance - radius * 1.5f);
             slot.Far = distance + radius * 1.5f;
             slot.Projection = Matrix4x4.Perspective(Fov, 1f, slot.Near, slot.Far);
+            slot.Framed = new Bounds(Vector3.zero, bounds.size);
+            slot.FramingChecked = false;
 
             slot.MirrorCull.Sync(model, maybeBoneMirrored: false);
             slot.MirrorRevision = slot.MirrorCull.LocalRevision;
@@ -447,6 +461,7 @@ namespace FFXU.Runtime.UI.Battle
             model.Root.SetActive(true);
             slot.Ready = slot.Draws.Count > 0;
             if (!slot.Ready) slot.Failed = true;
+            else Debug.Log(StagedLine(slot, bounds, distance)); // lane B590 review: what the tile's camera was framed on
         }
 
         private void CollectDraws(Slot slot, ClassicLibrary.Instance model)
@@ -549,15 +564,21 @@ namespace FFXU.Runtime.UI.Battle
             return true;
         }
 
-        private Bounds ComputeBounds(ClassicLibrary.Instance model)
+        private Bounds ComputeBounds(ClassicLibrary.Instance model) =>
+            ComputeBounds(model, _stage!.transform.worldToLocalMatrix);
+
+        /// <summary>
+        /// The model's box in the space <paramref name="toSpace"/> takes renderers into (the stage's, or a slot's
+        /// pivot's), over every part's mesh as it is drawn.
+        /// </summary>
+        private Bounds ComputeBounds(ClassicLibrary.Instance model, Matrix4x4 toSpace)
         {
-            var toStage = _stage!.transform.worldToLocalMatrix;
             var bounds = new Bounds();
             bool any = false;
             foreach (var part in model.Parts)
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
-                var m = toStage * part.Renderer.transform.localToWorldMatrix;
+                var m = toSpace * part.Renderer.transform.localToWorldMatrix;
                 var b = part.Mesh.bounds;
                 if (part.Renderer is SkinnedMeshRenderer skin && !LegacySkinningForTest)
                 {
@@ -577,6 +598,50 @@ namespace FFXU.Runtime.UI.Battle
                 }
             }
             return bounds;
+        }
+
+        private static string Size(Vector3 s) => FormattableString.Invariant($"({s.x:F2}, {s.y:F2}, {s.z:F2})");
+
+        /// <summary>
+        /// Lane B590 review: what a tile's camera was framed on, one line per staged model, so a player's log shows
+        /// the numbers the tile was made with.
+        /// </summary>
+        private static string StagedLine(Slot slot, Bounds bounds, float distance)
+        {
+            int parts = 0, skinned = 0;
+            if (slot.Instance is { } model)
+                foreach (var part in model.Parts)
+                {
+                    if (part.Renderer == null || part.Mesh == null) continue;
+                    parts++;
+                    if (part.Renderer is SkinnedMeshRenderer) skinned++;
+                }
+            return FormattableString.Invariant(
+                $"ffx spoils 3D: {slot.ModelName} staged: {parts} part(s), {skinned} skinned; size {Size(bounds.size)}, camera {distance:F2}");
+        }
+
+        /// <summary>
+        /// Lane B590 review: is the model still where its tile's camera was framed? Measures its bounds about the pivot
+        /// as at staging and sets them against <see cref="Slot.Framed"/>. When they moved (something re-posed the
+        /// instance after it was staged) it says so with both boxes and returns false, and only then: so a player's log
+        /// tells a tile framed on the wrong place from one that draws what it framed wrongly.
+        /// </summary>
+        internal bool FramingHeld(int slotIndex)
+        {
+            var slot = _slots[slotIndex];
+            if (!slot.Ready || slot.Instance == null || slot.Pivot == null) return true;
+            var now = ComputeBounds(slot.Instance, slot.Pivot.worldToLocalMatrix);
+            float radius = Mathf.Max(0.01f, slot.Framed.extents.magnitude);
+            bool held = (now.center - slot.Framed.center).magnitude <= radius * 0.02f
+                && (now.size - slot.Framed.size).magnitude <= radius * 0.04f;
+            if (!held)
+            {
+                string size = Size(now.size), centre = Size(now.center), framed = Size(slot.Framed.size);
+                string line = FormattableString.Invariant(
+                    $"ffx spoils 3D: {slot.ModelName} moved after staging: size {size}, centre {centre}, framed on {framed}");
+                Debug.Log(line);
+            }
+            return held;
         }
 
         private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
