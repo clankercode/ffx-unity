@@ -211,7 +211,7 @@ namespace FFXU.Runtime.UI
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.scale = InterfaceScale.Current;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-            _settings.sortingOrder = 11; // above Ui (10: the field menu pages the tutorial draws on)
+            _settings.sortingOrder = PanelSortOrder.SkipTutorial; // above Ui (the field menu pages the tutorial draws on)
 
             var document = gameObject.AddComponent<UIDocument>();
             document.panelSettings = _settings;
