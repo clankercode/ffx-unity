@@ -67,6 +67,8 @@ namespace FFXU.Runtime.UI.Battle
             public readonly SkinMirrorCull MirrorCull = new();
             public int MirrorRevision;
             public readonly List<DrawCall> Draws = new();
+            /// <summary>Skinned parts told to skin on every draw (lane B590), reset when the slot clears.</summary>
+            public readonly List<SkinnedMeshRenderer> Skins = new();
         }
 
         private static readonly int LinearOut = Shader.PropertyToID("_ffx_linear_out");
@@ -94,6 +96,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
         private readonly List<string> _pendingScratch = new();
+        private Mesh? _bakeScratch;
 
         private GameObject? _stage;
         private RenderTexture? _target;
@@ -160,6 +163,11 @@ namespace FFXU.Runtime.UI.Battle
         private void OnQuitting() => Dispose();
 
         internal bool Ready(int slot) => (uint)slot < (uint)_activeCount && _slots[slot].Ready && _slots[slot].DrawnOnce;
+        /// <summary>Lane B590: the slot's model is still loading or being staged (the tile shows its loading state).</summary>
+        internal bool Loading(int slot) => (uint)slot < (uint)_activeCount && !_slots[slot].Failed
+            && !(_slots[slot].Ready && _slots[slot].DrawnOnce);
+        /// <summary>For the checks (lane B590): slot 0's skinned parts that skin on every draw.</summary>
+        internal IReadOnlyList<SkinnedMeshRenderer> ForcedSkinsForTest => _slots[0].Skins;
         internal float Fade(int slot) => (uint)slot < (uint)_activeCount ? _slots[slot].Fade : 0f;
 
         /// <summary>UV rectangle in the atlas for <paramref name="slot"/> (v up, inset half a texel to prevent gutter bleed).</summary>
@@ -438,6 +446,16 @@ namespace FFXU.Runtime.UI.Battle
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
                 part.Renderer.shadowCastingMode = ShadowCastingMode.Off;
+                // lane B590: the stage's layer is culled from every camera, so Unity never skins these parts for a
+                // camera; cmd.DrawRenderer then drew a skinned weapon (Rikku's, Lulu's, Kimahri's...) from a skin
+                // buffer that was never written: a speck in the tile's corner. Skin on every draw, as BattlePortraits
+                // and LoadingView do for their hidden actors.
+                if (part.Renderer is SkinnedMeshRenderer skin)
+                {
+                    skin.forceMatrixRecalculationPerRender = true;
+                    skin.updateWhenOffscreen = true;
+                    if (!slot.Skins.Contains(skin)) slot.Skins.Add(skin);
+                }
                 part.Renderer.GetSharedMaterials(_materials);
                 int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
                 for (int i = 0; i < count; i++)
@@ -497,11 +515,24 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Tests (lane B258): stages a pre-instantiated model into slot 0 so Tick exercises detail sync.</summary>
-        internal void StageSlotForTest(ClassicLibrary.Instance model, string modelName = "c002")
+        internal void StageSlotForTest(ClassicLibrary.Instance model, string modelName = "c002", bool isArmor = false)
         {
             _slots[0].ModelName = modelName;
+            _slots[0].IsArmor = isArmor;
             _activeCount = Math.Max(_activeCount, 1);
             StageSlot(_slots[0], model);
+        }
+
+        /// <summary>For the checks (lane B590): the camera slot 0 draws its tile with, and its pivot (what spins).</summary>
+        internal bool SlotCameraForTest(int slot, out Matrix4x4 view, out Matrix4x4 projection, out Transform? pivot)
+        {
+            view = projection = Matrix4x4.identity;
+            pivot = null;
+            if ((uint)slot >= MaxSlots || !_slots[slot].Ready) return false;
+            view = _slots[slot].View;
+            projection = _slots[slot].Projection;
+            pivot = _slots[slot].Pivot;
+            return true;
         }
 
         private Bounds ComputeBounds(ClassicLibrary.Instance model)
@@ -514,6 +545,13 @@ namespace FFXU.Runtime.UI.Battle
                 if (part.Renderer == null || part.Mesh == null) continue;
                 var m = toStage * part.Renderer.transform.localToWorldMatrix;
                 var b = part.Mesh.bounds;
+                if (part.Renderer is SkinnedMeshRenderer skin)
+                {
+                    // lane B590: frame what is drawn: the mesh as its bones pose it, not its bind-pose box
+                    _bakeScratch ??= new Mesh { name = "FFXU spoils 3D bake", hideFlags = HideFlags.HideAndDontSave };
+                    skin.BakeMesh(_bakeScratch, false);
+                    if (_bakeScratch.vertexCount > 0) b = _bakeScratch.bounds;
+                }
                 for (int corner = 0; corner < 8; corner++)
                 {
                     var p = m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents, new Vector3(
@@ -657,6 +695,13 @@ namespace FFXU.Runtime.UI.Battle
             slot.Fade = 0f;
             slot.LoadTask = null;
             slot.Draws.Clear();
+            for (int i = 0; i < slot.Skins.Count; i++)
+                if (slot.Skins[i] != null)
+                {
+                    slot.Skins[i].forceMatrixRecalculationPerRender = false;
+                    slot.Skins[i].updateWhenOffscreen = false;
+                }
+            slot.Skins.Clear();
         }
 
         /// <summary>Destroys every render texture, command buffer, and model instance when the screen closes.</summary>
@@ -696,6 +741,11 @@ namespace FFXU.Runtime.UI.Battle
                 DestroyObject(_stage);
                 _stage = null;
             }
+            if (_bakeScratch != null)
+            {
+                DestroyObject(_bakeScratch);
+                _bakeScratch = null;
+            }
         }
 
         public void Dispose()
@@ -729,6 +779,12 @@ namespace FFXU.Runtime.UI.Battle
         private readonly SpoilsModelStage _stage;
         private int _slot = -1;
         private bool _ready;
+        private bool _loading;
+        private float _spin;
+        /// <summary>Lane B590: the loading arc's colour (the frame's border teal) and how far round it runs.</summary>
+        private static readonly Color LoadingColour = new(0.52f, 0.78f, 0.73f, 0.85f);
+        private const float LoadingSweep = 100f;
+        internal const string LoadingClass = "br-spoil-loading";
         private RenderTexture? _boundTexture;
 
         internal SpoilModelElement(SpoilsModelStage stage)
@@ -742,25 +798,39 @@ namespace FFXU.Runtime.UI.Battle
         internal bool Sync(int slot)
         {
             bool ready = _stage.Ready(slot);
+            // lane B590: until the model is drawn the tile shows a turning arc, not an empty box
+            bool loading = !ready && _stage.Loading(slot);
             var tex = _stage.Texture;
-            if (slot != _slot || ready != _ready || !ReferenceEquals(tex, _boundTexture))
+            if (slot != _slot || ready != _ready || loading != _loading || !ReferenceEquals(tex, _boundTexture))
             {
                 _slot = slot;
                 _ready = ready;
+                _loading = loading;
                 _boundTexture = tex;
+                EnableInClassList(LoadingClass, loading);
                 LivePicture.Watch(this, ready ? tex : null); // lane B471: through the one door
                 MarkDirtyRepaint();
             }
-            float fade = ready ? _stage.Fade(slot) : 0f;
+            if (loading)
+            {
+                _spin = (_spin + Time.unscaledDeltaTime * 300f) % 360f;
+                MarkDirtyRepaint();
+            }
+            float fade = ready ? _stage.Fade(slot) : loading ? 1f : 0f;
             if (Mathf.Abs(style.opacity.value - fade) > 0.01f) style.opacity = fade;
             return ready;
         }
 
         private void Generate(MeshGenerationContext context)
         {
-            if (!_ready || !LivePicture.Live(_boundTexture)) return; // lane B471: through the one door
             var r = contentRect;
             if (r.width < 1f || r.height < 1f) return;
+            if (_loading)
+            {
+                DrawLoading(context, r);
+                return;
+            }
+            if (!_ready || !LivePicture.Live(_boundTexture)) return; // lane B471: through the one door
             var uv = _stage.Uv(_slot);
             var mesh = context.Allocate(4, 6, _boundTexture);
             var tint = new Color32(255, 255, 255, 255);
@@ -772,5 +842,22 @@ namespace FFXU.Runtime.UI.Battle
             mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
             mesh.SetNextIndex(0); mesh.SetNextIndex(2); mesh.SetNextIndex(3);
         }
+
+        /// <summary>Lane B590: a short arc turning in the tile's middle while its model loads.</summary>
+        private void DrawLoading(MeshGenerationContext context, Rect r)
+        {
+            float radius = Mathf.Min(r.width, r.height) * 0.14f;
+            if (radius < 2f) return;
+            var p = context.painter2D;
+            p.strokeColor = LoadingColour;
+            p.lineWidth = Mathf.Max(1.5f, radius * 0.22f);
+            p.lineCap = LineCap.Round;
+            p.BeginPath();
+            p.Arc(r.center, radius, Angle.Degrees(_spin), Angle.Degrees(_spin + LoadingSweep));
+            p.Stroke();
+        }
+
+        /// <summary>For the checks (lane B590): whether the tile shows its loading arc.</summary>
+        internal bool LoadingForTest => _loading;
     }
 }
