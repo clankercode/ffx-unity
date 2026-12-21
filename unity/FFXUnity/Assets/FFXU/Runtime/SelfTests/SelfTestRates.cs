@@ -232,12 +232,14 @@ namespace FFXU.Runtime
         /// <summary>
         /// Checks that end the player themselves, through <see cref="SelfTestExit.Quit"/>, but start with a flag of their own:
         /// <c>--selftest-firstrun</c>, left out of Boot's list because it drives the real setup flow (GameHost.IsToolRun says the
-        /// same), and four that are in none of the three lists. Before the review of lane B467 the meter knew Boot's list only,
+        /// same), and five that are in none of the three lists (the last, B587's airship top-menu mouse). Before the review
+        /// of lane B467 the meter knew Boot's list only,
         /// so a failing run of one of these said "not measured". A source test keeps the class whole: a start-up hook that
         /// starts a check with a flag the meter does not know fails it.
         /// </summary>
         private static readonly string[] OwnFlagChecks =
-            { "--selftest-firstrun", "--farplane-probe", "--falling-water-probe", "--shadow", "--loading-check" };
+            { "--selftest-firstrun", "--farplane-probe", "--falling-water-probe", "--shadow", "--loading-check",
+              "--airship-top-mouse" };
 
         internal static void Start(double now, long frames, long updates)
         {
