@@ -137,6 +137,38 @@ float3 MapFogMistTone(float3 world)
     float n = MapFogVeilNoise(world.xz + world.y * .2) * .65 + MapFogVeilNoise(world.xz * 2.7 + 311) * .35;
     return lerp(float3(.150, .265, .285), float3(.255, .385, .395), n);
 }
+// Lane B593 (map-fog-strength): the veil. B539's relief kept every unexplored corridor readable from above: the
+// relief is lit by its normal, the ink draws its edges, and the ground mist (thickest on the floor, paler than the
+// relief) traced each unwalked corridor as a pale band. The veil lays one drifting haze over all three on
+// unexplored ground, its tone depending on nothing but the world xz, so the map says "something is here" without
+// the layout. Its outer edge is the map's own fade from the walkable floor (a soft blob a reach wide), never the
+// floor's outline. It is gone by the reveal's half-way point, so explored ground and the frontier band on it never
+// carry any. _MapFogStyle.y is the fog's strength (0: B539's look exactly, 1: the full veil).
+// C# twins: MapFog.Veil / VeilInk / VeilMax / VeilInkFloor.
+#define MAP_FOG_VEIL_MAX .94
+#define MAP_FOG_VEIL_INK .20
+float MapFogVeil(float fogVis) { return saturate(_MapFogStyle.y) * MAP_FOG_VEIL_MAX * (1 - smoothstep(0, .5, fogVis)); }
+// the ink an unexplored surface keeps under the veil (its silhouette lines): MAP_FOG_VEIL_INK under the full veil
+float MapFogVeilInk(float veil) { return 1 - (1 - MAP_FOG_VEIL_INK) * veil; }
+// the veil's own tone: a deep sea-glass dark just above the map's backdrop (MapRenderer.BackColour .030/.078/.102),
+// with two octaves of drift anchored to the world's xz only. A pale veil still drew the room's whole silhouette
+// against the empty backdrop (the first B593 round: unexplored ground 35-40 luma levels over it), so the veil sits
+// only a few levels above it: a faint drifting presence where the room is, its outline lost in the dark.
+float3 MapFogVeilTone(float2 xz)
+{
+    float n = MapFogVeilNoise(xz) * .65 + MapFogVeilNoise(xz * 2.7 + 311) * .35;
+    return lerp(float3(.036, .086, .110), float3(.054, .110, .134), n);
+}
+// Lane B593: the census pass marks unexplored fragments magenta and writes, in the aux w (float16, under the .5
+// CensusMarked needs), where the fragment lies and how far into the reveal it is, so the legibility census can
+// compare unwalked corridors with the ground beside them away from the reveal's feather: zone * .2 + .1 * fogVis,
+// zone 0 on the walkable floor, 1 off it, 2 where the map fades the surface out (fogVis < .5 here, so < .05).
+// C# twin: MapSelfTest.CensusZone / CensusZoneVisibility.
+float MapFogCensusZone(float away, float heightAboveFloor, float fade, float fogVis)
+{
+    float zone = fade > .5 ? 2 : (away < 6 && abs(heightAboveFloor) < 8 ? 0 : 1);
+    return zone * .2 + .1 * saturate(fogVis);
+}
 // Lane B539: the frontier, 1 on the reveal's edge and 0 a little way to either side. Remastered reads it from the
 // rounded reveal; Classic from one bilinear tap of its own mask, so its band follows the crisp cell edges. Either
 // way the edge of explored ground is a lit line on the surfaces themselves, seen from any angle.
