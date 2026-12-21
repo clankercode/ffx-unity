@@ -3754,6 +3754,13 @@ watch Auron's farewell in the ending (sins07). In Macalania or the Farplane, a c
 extra flies.
 Result:
 
+### 532. B585 wedding-train-floor: Yuna's wedding train lies on the deck, no flicker, still wings
+Build: the first build with B585, Remastered. Load a developer or your own save with Yuna in her wedding dress on the
+airship deck (hiku19) and walk and stand at x1 and x2: the train's tail lies on the plating and drags behind her,
+with no flicker and no clipping into the deck; while she stands, the back feathers stay still. A small piece of
+train past the console can look detached from some angles (older than this change, a follow-up).
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -89,6 +89,25 @@ Native set; the same holds for any uncovered room with a long foliage build. Fix
 drawn frame (or fade plants in) until the foliage build ends, capped like the 2 s reveal timeout; census uncovered
 room entries for frames drawn before plants.
 
+## B585 wedding-train-floor: LANDED 790a0babe (lane 8842968f8, review head bb5199718)
+Owner (hiku19, Yuna's wedding dress): the train flickered and clipped into the deck, its tail stood off the plating,
+the back feathers twitched while she stood. One floor rule for every cloth chain over every floor: the walk mesh
+plus the room's drawn upward triangles (`DrawnFloor`, `FloorTris`, built once per room off the main thread, grid
+capped), highest triangle first, bind-pose skin radius per joint; parent guard; a draw-only skin lift taken off by
+`ClothChainDriver.UnliftAll` at frame start. SmoothRestPush: a sprung chain's rest push grows at once and lets go
+over 0.06 s (`--cloth-spray-push-old`); standing jolts over 0.2: x1 11 -> 0, x2 14 -> 1 and 8 -> 1. Rest carry:
+joints after a lifted tip rise with it (`--cloth-rest-carry-old`). Cost (x-left ABAB) cloth +0.71 ms, main +0.19;
+the round-1 +11 ms is gone. Lane by Opus high (3 rounds); review Opus high: land with follow-ups, fix bb5199718 (a
+NaN rest push no longer sticks until the next cut; fail-first rule test, also pins rate independence). Filter
+98/95/0/3; batch 265 164/161/0/3. Owner check 532.
+Follow-ups: (a) the 0.05 deck bounce: `ATrainOnDeckPlatingOverADropDoesNotJump` stays [Ignore]d (LastBack
+0.066/0.055/0.090 vs 0.05); find the joint that bounces, never loosen the limit; (b) u502: the train piece past the
+console looks detached in both the lane and fixes-off clips (older than B585); retake with a camera that sees past
+the console; (c) nested chains could over-lift by up to DrawLiftMax (low risk); (d) the spray twitch test
+(`WeddingSpraysDoNotTwitchStandingStill`) passes with the old push forced on, so it guards nothing: add a test that
+reproduces the one-tick capsule on/off from the hiku19 trace; (e) SmoothRestPush also eases B534 tails and sprung hair that collides with the body
+(by design; note if a pull looks slow to let go).
+
 ## B588 showcase-clips tooling: LANDED 4b921db51 (review branch 018831382, lane head 145f0ff97)
 Dev-only capture for the owner's announcement clips: `--selftest-showcase=` (q97/PNG frames, WAV, path camera, HUD
 off), a lockstep clip clock (HoldPause + Step, updates 1,0,1,0 at 60 fps), route A audio (800 samples pulled per
@@ -101,10 +120,13 @@ gate five walkers; a capped wait must fail its caller (source-scan test). Opus h
 Delta LANDED 84f0c8c09 (lane 272c708e0; lead review: land with follow-ups, nit fixed c884dc79a): walks and held
 sticks let go 25 units short of an exit they approach (MapExit.KeepClear, shared with FieldLoopPlanner.ExitMargin);
 a failed clip names its cause (short / late steps / off pace / audio). Batch 264 229/231 (2 skip).
-Follow-ups: (a) live proof of the exit guard ("walk stopped"/"stick let go") once the lane's player is rebuilt;
+Follow-ups: (a) exit guard proven live (s07d devsave 47: "stick let go at frame 136, 24.7 units from an exit (started 89.9
+away)");
 (b) PullFrames sleeps 1 ms on the main thread per refused pull, fine offline only; (c) HideOverlays allocates a
 closure every 16th frame in a showcase run; (d) note the scan test's `held`/`capped` next-line rule in WarpWait's
-docs; (e) a small green diamond top right in an underwater battle scout (s11g, 4-5 s): check clean mode hides it.
+docs; (e) s11g's green diamond is not HUD: an underwater flora drifting mote (FloraUnderwater kind 3, MoteMesh)
+a few units from the battle camera draws large, flat and untextured; FloraNearKeep only dithers at the near plane.
+Look fix to schedule: fade motes within ~10 units of the camera (all underwater rooms and battles, not one shot).
 
 ## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
 Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
