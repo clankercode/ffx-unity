@@ -82,6 +82,10 @@ namespace FFXU.Runtime
         private bool _stickPassed;
         private int _stickPackets0;
         private Vector3? _stickFrom;
+        /// <summary>Lane B588: the room's exit lines (a held stick lets go before one) and how far the leader was from
+        /// the nearest when the clip's stick was set.</summary>
+        private RoomMap.MapExit[] _exits = Array.Empty<RoomMap.MapExit>();
+        private float _stickExit0 = float.PositiveInfinity;
         /// <summary>Lane B588: the clip pulls the game's mix on the main thread (route A); Unity's audio thread plays
         /// silence meanwhile.</summary>
         private bool _pulling;
@@ -218,6 +222,9 @@ namespace FFXU.Runtime
                 if (PlayerRoot(host) == null) yield break;
                 int map0 = host.View.Current?.World.Map ?? -1;
                 Vector3 before = PlayerRoot(host)!.Value;
+                _exits = RoomExits(host);
+                float exit0 = ShowcaseMath.NearestExitXZ(_exits, before), exitNow = exit0;
+                bool nearExit = false;
                 int packets0 = GameInput.SyntheticPadPackets, polls0 = GameInput.Polls, gates = 0;
                 long upd0 = host.View.Current?.Update ?? 0u;
                 double walkStart = Now;
@@ -231,17 +238,31 @@ namespace FFXU.Runtime
                     yield return null;
                     roomChanged = (host.View.Current?.World.Map ?? -1) != map0;
                     gates |= GameInput.LastPollGates;
-                    if (PlayerRoot(host) is { } now) { Vector3 d = now - before; d.y = 0; walked = d.magnitude; }
+                    if (PlayerRoot(host) is { } now)
+                    {
+                        Vector3 d = now - before; d.y = 0; walked = d.magnitude;
+                        exitNow = ShowcaseMath.NearestExitXZ(_exits, now);
+                        // stop short of an exit: a walk aimed at a door ends there instead of changing the room
+                        if (!roomChanged && ShowcaseMath.StickStopsBeforeExit(exit0, exitNow)) { nearExit = true; break; }
+                    }
                 }
                 GameInput.SyntheticStick = Vector2.zero;
                 if (roomChanged) { Finish(false, "--showcase-walk left the room (an exit): walk less or another way"); yield break; }
+                if (nearExit)
+                    Say(string.Format(CultureInfo.InvariantCulture,
+                        "walk stopped {0:F1} units from an exit (started {1:F1} away, {2} exits in the room)", exitNow, exit0, _exits.Length));
                 Say(string.Format(CultureInfo.InvariantCulture,
                     "walked {0:F1} units in {1:F2} s (pad packets {2}, polls {3}, gates seen {4}, hold {5}, paused {6}, updates {7})",
                     walked, Now - walkStart, GameInput.SyntheticPadPackets - packets0, GameInput.Polls - polls0, gates,
                     GameInput.HoldAll, game.IsPaused, (long)(host.View.Current?.Update ?? 0u) - upd0));
                 if (Now - walkStart >= w[2] * ShowcaseMath.WalkWallCap && walked < maxUnits)
                 { Finish(false, "--showcase-walk: the game stopped mid-walk (wall-clock cap " + F(w[2] * ShowcaseMath.WalkWallCap) + " s, walked " + F(walked) + ")"); yield break; }
-                if (walked < 1) { Finish(false, "--showcase-walk: the party did not move (the stick never reached the game)"); yield break; }
+                if (walked < 1)
+                {
+                    Finish(false, nearExit ? "--showcase-walk: an exit is ahead within " + F(ShowcaseMath.WalkExitMargin) + " units: walk another way"
+                        : "--showcase-walk: the party did not move (the stick never reached the game)");
+                    yield break;
+                }
             }
             double settle = GameSettings.Float("showcase-wait", 3);
             yield return Settle(settle);
@@ -268,6 +289,7 @@ namespace FFXU.Runtime
             int frames = ShowcaseMath.FrameCount(seconds);
             var actions = ShowcaseMath.ParseTimeline(GameSettings.Arg("showcase-at"));
             if (actions == null) { Finish(false, "--showcase-at is not T:NAME=VALUE;..."); yield break; }
+            if (actions.Exists(a => a.Name == "stick")) _exits = RoomExits(host);
 
             // the camera
             var modes = CameraModes.Instance;
@@ -379,6 +401,15 @@ namespace FFXU.Runtime
                 // the camera and the actions for this frame, set before it is drawn
                 float t = clip.Frames / (float)ShowcaseMath.Fps;
                 while (next < actions.Count && actions[next].Seconds <= t) Act(host, modes, actions[next++], clip.Frames);
+                // a held stick lets go short of an exit: the leader stops in the room instead of loading the next one
+                // (a room change mid-clip stalls its steps and sound, and the take fails)
+                if (GameInput.SyntheticStick != Vector2.zero && _exits.Length > 0 && PlayerRoot(host) is { } leaderNow
+                    && ShowcaseMath.StickStopsBeforeExit(_stickExit0, ShowcaseMath.NearestExitXZ(_exits, leaderNow)))
+                {
+                    GameInput.SyntheticStick = Vector2.zero;
+                    Say(string.Format(CultureInfo.InvariantCulture, "stick let go at frame {0}, {1:F1} units from an exit (started {2:F1} away)",
+                        clip.Frames, ShowcaseMath.NearestExitXZ(_exits, leaderNow), _stickExit0));
+                }
                 if (_releaseKeysAt >= 0 && clip.Frames >= _releaseKeysAt) { _input.ReleaseKeys(); _releaseKeysAt = -1; }
                 if (_releaseClickAt >= 0 && clip.Frames >= _releaseClickAt) { MouseAt(_pointer, false); _releaseClickAt = -1; }
                 if (modes != null && modes.Drawn == CameraMode.Free && scripted)
@@ -501,7 +532,10 @@ namespace FFXU.Runtime
             bool synced = pulled == null || (_pullShort == 0 && _pullGapMax < 0.24 && underruns == 0);
             if (!synced) Say("audio: the pulled mix is not in step (" + lines[6] + ")");
             bool ok = clip.Frames == frames && clip.Refused == 0 && clip.Pending == 0 && late == 0 && paced && synced;
-            Finish(ok, ok ? $"showcase clip of {clip.Frames} frames in {_dir}" : $"showcase clip short: {lines[0]}");
+            string why = clip.Frames != frames || clip.Refused != 0 || clip.Pending != 0 ? "short"
+                : late != 0 ? "late steps" : !paced ? "off pace" : "audio not in step";
+            Finish(ok, ok ? $"showcase clip of {clip.Frames} frames in {_dir}"
+                : $"showcase clip {why}: {lines[0]}; {lines[6]}");
         }
 
         /// <summary>
@@ -546,6 +580,14 @@ namespace FFXU.Runtime
             if (name is not ("game" or "free" or "third" or "first")) return false;
             modes.Ask(Mode(name));
             return true;
+        }
+
+        /// <summary>The current room's exit lines (none when its map data does not read).</summary>
+        private static RoomMap.MapExit[] RoomExits(GameHost host)
+        {
+            if (host.Game == null || host.View.Current is not { } snap) return Array.Empty<RoomMap.MapExit>();
+            return RoomMap.MapData.Parse(host.Game.ClassicMapGameData(snap.World.Level), snap.World.Map)?.Exits
+                ?? Array.Empty<RoomMap.MapExit>();
         }
 
         /// <summary>The leader's drawn root, or null while no player actor is drawn (never the camera's guess).</summary>
@@ -627,6 +669,7 @@ namespace FFXU.Runtime
                     if (ShowcaseMath.Numbers(a.Value, out var st) && st.Length == 2) GameInput.SyntheticStick = new Vector2(st[0], st[1]);
                     _stickPackets0 = GameInput.SyntheticPadPackets;
                     _stickFrom = PlayerRoot(host);
+                    _stickExit0 = _stickFrom is { } stickAt ? ShowcaseMath.NearestExitXZ(_exits, stickAt) : float.PositiveInfinity;
                     Say($"stick: hold {GameInput.HoldAll}, control {host.View.Current?.World.PlayerControl}, scene hold {SceneHold.Holds}");
                     break;
                 default: Say("no action " + a.Name); break;
