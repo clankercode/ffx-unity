@@ -834,6 +834,36 @@ namespace FFXU.Tests.EditMode
             Assert.Less(deep, 1f, "the train sinks through the deck plating");
         }
 
+        [TestCase(0.07f)]
+        [TestCase(0.09f)]
+        public void ADraggedTrainDoesNotDropThroughTheDeckPlating(float deck)
+        {
+            // Lane B585 round 3 (review follow-up 3: the parent guard had no active red-then-green test; the deck test that
+            // shows it is [Ignore]d for its bounce). The old guard (a link refused when its joint was less than half a
+            // clearance over the tip's floor) let a tip that went over a higher plate sink through it to the floor far
+            // below, and the joints after it followed: a dragged joint moved 2.8-3.0 in one update (the owner's flicker).
+            // Rule: dragged across deck plating, no joint moves more than 0.5 (a few plate heights, far less than the drop
+            // under the plating) in one update. The old guard is run too, so this test fails if the guard goes back.
+            float oldWalk;
+            string oldAt;
+            try
+            {
+                ClothChainDriver.ParentGuardOld = true;
+                (oldWalk, _, _, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                oldAt = LastWorst;
+            }
+            finally
+            {
+                ClothChainDriver.ParentGuardOld = false;
+            }
+            var (walk, _, deep, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+            TestContext.WriteLine($"deck plates {deck}: largest dragged joint step: old parent guard {oldWalk:F4} ({oldAt}) " +
+                $"-> {walk:F4} ({LastWorst}); deepest skin {deep:F3}");
+            Assert.Greater(oldWalk, 1f, "the old parent guard no longer shows the drop (the case lost its fault)");
+            Assert.LessOrEqual(walk, 0.5f, "a dragged joint drops through the deck plating (the old parent guard is back)");
+            Assert.Less(deep, 1f, "the dragged train sinks through the deck plating");
+        }
+
         [TestCase(0.04f)]
         [TestCase(0.07f)]
         [TestCase(0.09f)]
