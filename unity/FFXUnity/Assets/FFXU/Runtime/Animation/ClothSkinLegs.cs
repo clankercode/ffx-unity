@@ -262,6 +262,7 @@ namespace FFXU.Runtime.Animation
             var samples = _skinSamples;
             var stepped = _skinStepped;
             if (bones == null || samples == null || stepped == null) return;
+            bool floor = _hasFloor && FloorEveryPath;
             for (int pass = 0; pass < SkinPasses; pass++)
             {
                 for (int e = 0; e < bones.Length; e++)
@@ -285,6 +286,9 @@ namespace FFXU.Runtime.Animation
                     LegNeed(p, _pLLower, _pLFoot, _legSkinR[1] * scale, sm.Inside, ref need, ref normal);
                     LegNeed(p, _pRUpper, _pRLower, _legSkinR[2] * scale, sm.Inside, ref need, ref normal);
                     LegNeed(p, _pRLower, _pRFoot, _legSkinR[3] * scale, sm.Inside, ref need, ref normal);
+                    // Lane B585: the cloth drawn between the joints rests on the floor too (the hem between two panels'
+                    // ends sagged under the plating while every joint was on it)
+                    if (floor) FloorNeed(p, scale, ref need, ref normal);
                     if (need <= 0f) continue;
                     // Each chain's highest link among the vertex's bones carries the others with it: turn that one.
                     float movable = 0f;
@@ -383,6 +387,21 @@ namespace FFXU.Runtime.Animation
             if (dist < 1e-5f) return;
             need = n;
             normal = off / dist;
+        }
+
+        /// <summary>Lane B585: how far up a skin sample at <paramref name="p"/> must go to sit
+        /// <see cref="FloorClearance"/> above the floor under it, if further than the legs' need. A floor more than
+        /// <see cref="Rooms3D.WalkFloor.StepUp"/> above the sample is not under it (a table the dress passes, a ledge).</summary>
+        private void FloorNeed(Vector3 p, float scale, ref float need, ref Vector3 normal)
+        {
+            float clear = FloorClearance * scale;
+            float dRoot = _floor.GetDistanceToPoint(p);
+            if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return;
+            Plane plane = FloorUnder(null, 0, p, p.y + Rooms3D.WalkFloor.StepUp);
+            float n = clear - plane.GetDistanceToPoint(p);
+            if (n <= need) return;
+            need = n;
+            normal = plane.normal;
         }
 
         private static void Top(SkinBone[] bones, bool[] stepped, int b, float w, ref float movable, ref int top0, ref int top1)
