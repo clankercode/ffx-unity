@@ -1656,11 +1656,12 @@ ffxu.log('cached=' .. tostring(f1 == f2))
         }
 
         [Test]
-        public void FogStrengthSettingRowIsOnTheInterfacePage()
+        public void FogStrengthHasNoSettingRow()
         {
+            // lane B593: only the full veil passed the legibility census (Light, .5, left a 18-29 level silhouette in
+            // all four fog rooms), so there is one look and no Options row; the field stays for hand edits + overrides
             var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/OptionsPanel.cs"));
-            Assert.That(src, Does.Contain("\"Minimap: fog strength\""));
-            Assert.That(src, Does.Contain("Minimap.FogStrength"));
+            Assert.That(src, Does.Not.Contain("fog strength"));
         }
 
         [Test]
