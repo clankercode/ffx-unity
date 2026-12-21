@@ -388,6 +388,33 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>
+        /// Lane B589: the chain driver a swapped high-detail model (<c>c10x</c> on its <c>c00x</c>'s motions) steps only while
+        /// it is a ragdoll: its cloth runs (<see cref="UnmappedClothSpecs"/> with <c>ragdoll</c>), mapped or not. Standing,
+        /// the game's own cloth and pose move them and this driver is not stepped. Null without a cloth run.
+        /// <paramref name="shownMap"/> (an outfit on the canonical rig: FFX-2 <c>x2_*</c>, the wedding dress): its rig-map
+        /// <c>Hair.*</c> and <c>Cloth.*</c> chains too, as on another member's motions. Lying, nothing poses them, so hair
+        /// that has left the skull hangs like cloth (FFX-2 Rikku's scarf tails stood up stiff in the fall pose).
+        /// Every chain starts from the pose the body fell in (<see cref="ContinueFromPose"/>).
+        /// </summary>
+        internal static ClothChainDriver? CreateForRagdoll(StateView3D.BoneDriver driver, RetargetRig rig,
+            IReadOnlyList<ClassicLibrary.Part> parts, IRigView? rigView, RigMap? shownMap = null)
+        {
+            var specs = shownMap != null
+                ? BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f, ownMotions: false)
+                : new List<ClothChainSpec>();
+            var taken = new HashSet<int>();
+            foreach (var s in specs) taken.UnionWith(s.Bones);
+            specs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken, ragdoll: true));
+            var made = Create(driver, rig, rigView, specs);
+            if (made != null) made.ContinueFromPose = true;
+            return made;
+        }
+
+        /// <summary>Lane B589: a chain's first step (not a cut) keeps the link where the pose has it and swings on from
+        /// there, instead of snapping to its rest; a ragdoll's cloth driver starts mid-fall.</summary>
+        internal bool ContinueFromPose { get; set; }
+
+        /// <summary>
         /// Discovers unmapped multi-bone helper chains on <paramref name="driver"/> (such as a ponytail, hair or cloth
         /// chain whose bones have <c>Slot &lt; 0</c> in <paramref name="rig"/>) and creates a driver for them.
         /// Single-bone end effectors (e.g. <c>HeadTop</c>, <c>LeftFingers</c>) stay rigidly under their mapped parent.
@@ -573,8 +600,11 @@ namespace FFXU.Runtime.Animation
         /// A chain is the longest single-child run of unmapped bones through a cloth-skinned one (<paramref name="clothBones"/>,
         /// by driver bone), stopping at mapped bones and bones in <paramref name="taken"/> (the rig-map chains).
         /// </summary>
+        /// <param name="ragdoll">Lane B589: specs for a ragdolled body. Lying, the game poses no bone of the model, so a
+        /// cloth run the game's match maps (HD Rikku's strips, c107 57-62 and 109-114, take c007's strip elements) is as
+        /// still as an unmapped one; only the rig's named body bones (the ragdoll's) stop a run.</param>
         internal static List<ClothChainSpec> UnmappedClothSpecs(StateView3D.BoneDriver driver, RetargetRig rig,
-            bool[] clothBones, ICollection<int> taken)
+            bool[] clothBones, ICollection<int> taken, bool ragdoll = false)
         {
             var result = new List<ClothChainSpec>();
             int n = Math.Min(Math.Min(driver.BoneCount, rig.Bones.Length), clothBones.Length);
@@ -587,7 +617,8 @@ namespace FFXU.Runtime.Animation
                 int p = driver.Descs[i].Parent;
                 if (p >= 0 && p < n && firstChild[p] < 0) firstChild[p] = i;
             }
-            bool Free(int b) => b >= 0 && b < n && rig.Bones[b].Slot < 0 && !taken.Contains(b);
+            var named = ragdoll ? new HashSet<int>(rig.ByName.Values) : null;
+            bool Free(int b) => b >= 0 && b < n && (named != null ? !named.Contains(b) : rig.Bones[b].Slot < 0) && !taken.Contains(b);
             var used = new bool[n];
             for (int b = 0; b < n; b++)
             {
@@ -608,11 +639,13 @@ namespace FFXU.Runtime.Animation
                 // Lane B507: a run that leads into a mapped bone is skeleton between two canonical bones, not cloth. FFX-2
                 // Rikku's foot joints 12-14 run from RightFoot to RightToes and carry boot skin; draped, they swung her
                 // toes across her other foot 35 times a minute in the idle.
-                if (LeadsIntoMapped(driver, rig, bones, n)) continue;
+                if (LeadsIntoMapped(driver, rig, bones, n, named)) continue;
                 // Lane B507: loose hair locks under the head (FFX-2 Rikku's 80-83, on her skull) stay with the head
                 // until they leave the skull, as rig-map hair does.
                 if (UnderHead(driver, rig, bones[0]))
                 {
+                    // Lane B589: a ragdoll's hair rides its skull's body, as its face does (RagdollPlan's skull group)
+                    if (named != null) continue;
                     DropSkullLinks(driver, rig, bones);
                     if (bones.Count < 2) continue;
                 }
@@ -633,10 +666,11 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>Lane B507: whether a bone of <paramref name="run"/> has a mapped canonical bone as a child.</summary>
-        private static bool LeadsIntoMapped(StateView3D.BoneDriver driver, RetargetRig rig, List<int> run, int n)
+        private static bool LeadsIntoMapped(StateView3D.BoneDriver driver, RetargetRig rig, List<int> run, int n,
+            HashSet<int>? named = null)
         {
             for (int b = 0; b < n; b++)
-                if (rig.Bones[b].Slot >= 0 && run.Contains(driver.Descs[b].Parent)) return true;
+                if ((named != null ? named.Contains(b) : rig.Bones[b].Slot >= 0) && run.Contains(driver.Descs[b].Parent)) return true;
             return false;
         }
 
@@ -1495,6 +1529,14 @@ namespace FFXU.Runtime.Animation
                     st.RestPrimed[i] = false;
                     Vector3 initTip = restTip;
                     Vector3 initDir = restDir;
+                    if (ContinueFromPose && !cut && !st.Initialized)
+                    {
+                        // lane B589: the link stays where the pose left it this first step
+                        st.CurTip[i] = st.PrevTip[i] = tip.position;
+                        if (spec.HairSpring) st.Offset[i] = tip.position - restTip;
+                        st.PrevOrigin[i] = origin;
+                        continue;
+                    }
                     st.CurTip[i] = initTip;
                     st.PrevTip[i] = initTip;
                     st.PrevOrigin[i] = origin;
