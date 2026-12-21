@@ -284,5 +284,93 @@ namespace FFXU.Tests.EditMode
             finally { GameStateView.ClipAlpha = null; }
             Assert.That(GameStateView.ClipAlpha, Is.Null, "a normal run draws on the real clock");
         }
+
+        // Lane B588: the lockstep pull of the game's mix (route A): each frame takes its own share, the queue's lead is
+        // dropped so update k's block starts on update k's frame, and only a 1x moving clip pulls
+        [TestCase(48000)]
+        [TestCase(44100)]
+        public void EachFramesPullSumsToTheClipsAudio(int rate)
+        {
+            long sum = 0;
+            for (int f = 0; f < 721; f++)
+            {
+                int n = ShowcaseMath.AudioFramesOfFrame(f, rate);
+                Assert.That(n, Is.InRange(rate / 60, rate / 60 + 1), "frame " + f);
+                sum += n;
+            }
+            Assert.That(sum, Is.EqualTo(ShowcaseMath.AudioFramesFor(721, rate)));
+            if (rate == 48000) Assert.That(ShowcaseMath.AudioFramesOfFrame(0, rate), Is.EqualTo(800));
+        }
+
+        [TestCase(4800L, 3200L)]
+        [TestCase(6399L, 4799L)]
+        [TestCase(1600L, 0L)]
+        [TestCase(0L, 0L)]
+        public void ThePullDropsTheQueueLessOneUpdate(long queued, long drop) =>
+            Assert.That(ShowcaseMath.PulledLead(queued, 48000), Is.EqualTo(drop));
+
+        [Test]
+        public void UpdateKsBlockStartsOnUpdateKsFrame()
+        {
+            // the queue holds Q frames at the start; block k (mixed after update k) starts at pulled frame Q + (k-1) x 1600
+            const long q = 4800;
+            long drop = ShowcaseMath.PulledLead(q, 48000);
+            for (int k = 1; k <= 10; k++)
+            {
+                long blockStart = q + (k - 1) * 1600 - drop;
+                int frameShown = (int)ShowcaseMath.FrameCount(k / 30.0); // update k drawn whole at k / 30 s
+                Assert.That(blockStart, Is.EqualTo(ShowcaseMath.AudioFramesFor(frameShown, 48000)), "update " + k);
+            }
+        }
+
+        [Test]
+        public void OnlyAMovingOneTimesClipPullsInStep()
+        {
+            Assert.That(ShowcaseMath.PullsInStep(1, false, false, false), Is.True);
+            Assert.That(ShowcaseMath.PullsInStep(2, false, false, false), Is.False, "the stretch reads the wall clock");
+            Assert.That(ShowcaseMath.PullsInStep(0.5, false, false, false), Is.False);
+            Assert.That(ShowcaseMath.PullsInStep(1, true, false, false), Is.False, "a still world");
+            Assert.That(ShowcaseMath.PullsInStep(1, false, true, false), Is.False, "a speed change mid-clip");
+            Assert.That(ShowcaseMath.PullsInStep(1, false, false, true), Is.False, "--showcase-audio-take");
+        }
+
+        [Test]
+        public void ThePulledAudioSkipsTheLeadAndPads()
+        {
+            var pulled = new float[20];
+            for (int i = 0; i < pulled.Length; i++) pulled[i] = i;
+            var fitted = ShowcaseMath.FitFrom(pulled, 2, 3, 5);
+            Assert.That(fitted, Is.EqualTo(new float[] { 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }));
+            var padded = ShowcaseMath.FitFrom(pulled, 2, 8, 4);
+            Assert.That(padded, Is.EqualTo(new float[] { 16, 17, 18, 19, 0, 0, 0, 0 }));
+            Assert.That(ShowcaseMath.FitFrom(pulled, 2, 50, 2), Is.EqualTo(new float[4]));
+        }
+
+        // Lane B588 (lead): the free camera gives the stick back only to a showcase clip; a player's free camera keeps
+        // all input (B497/B520/B528)
+        [Test]
+        public void TheFreeCameraPassesTheStickOnlyInAShowcaseClip()
+        {
+            Assert.That(ShowcaseMath.FreeCamPassesStick(true, true, true), Is.True);
+            Assert.That(ShowcaseMath.FreeCamPassesStick(false, true, true), Is.False, "a normal launch: the camera keeps input");
+            Assert.That(ShowcaseMath.FreeCamPassesStick(true, false, true), Is.False, "an unscripted camera reads the keys");
+            Assert.That(ShowcaseMath.FreeCamPassesStick(true, true, false), Is.False, "no walk asked");
+            // a normal launch never even creates the clip, so nothing can lift the hold
+            Assert.That(ShowcaseClip.WantedFor(new[] { "FFXUnity" }, dev: true), Is.False);
+            Assert.That(ShowcaseClip.WantedFor(new[] { "FFXUnity", "--selftest-showcase=x" }, dev: false), Is.False);
+            Assert.That(ShowcaseClip.WantedFor(new[] { "FFXUnity", "--selftest-showcase=x" }, dev: true), Is.True);
+            // and the player's free camera holds every input in the field (the hold the clip lifts)
+            Assert.That(FFXU.Runtime.Cameras.CameraModes.HoldsInput(FFXU.Runtime.Cameras.CameraMode.Free, false, false), Is.True);
+        }
+
+        [Test]
+        public void ThePreClipWalkStopsByDistanceTimeOrARoomChange()
+        {
+            Assert.That(ShowcaseMath.WalkStops(5, ShowcaseMath.WalkMaxDefault, 0.5, 1.5, false), Is.False);
+            Assert.That(ShowcaseMath.WalkStops(ShowcaseMath.WalkMaxDefault, ShowcaseMath.WalkMaxDefault, 0.5, 1.5, false), Is.True, "far enough");
+            Assert.That(ShowcaseMath.WalkStops(5, ShowcaseMath.WalkMaxDefault, 1.5, 1.5, false), Is.True, "time up");
+            Assert.That(ShowcaseMath.WalkStops(0, ShowcaseMath.WalkMaxDefault, 0, 1.5, true), Is.True, "an exit: stop at once");
+            Assert.That(ShowcaseMath.WalkMaxDefault, Is.InRange(10f, 40f), "off the sphere, short of an exit");
+        }
 }
 }

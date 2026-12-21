@@ -66,6 +66,67 @@ namespace FFXU.Runtime
         internal static bool PaceHolds(int frames, long updates, double speed, int fps = Fps) =>
             frames > 0 && Math.Abs(updates - UpdatesFor((frames - 1) * UpdatesPerFrame(speed, fps))) <= 1;
 
+        /// <summary>
+        /// Lane B588: the audio frames video frame <paramref name="frame"/> (0-based) owns when the clip pulls the
+        /// game's mix in lockstep: what <see cref="AudioFramesFor"/> owes by its end less what it owed by its start, so
+        /// any number of frames sums to exactly <see cref="AudioFramesFor"/> (800 a frame at 48 kHz and 60 fps).
+        /// </summary>
+        internal static int AudioFramesOfFrame(int frame, int rate, int fps = Fps) =>
+            (int)(AudioFramesFor(frame + 1, rate, fps) - AudioFramesFor(frame, rate, fps));
+
+        /// <summary>
+        /// Lane B588: the pulled frames to drop from the front of a lockstep pull so the sound lines up with the
+        /// picture. When the clip starts the queue already holds <paramref name="queued"/> frames mixed before it; the
+        /// block mixed right after update k (the one with its sounds) then starts at pulled frame queued + (k − 1)
+        /// updates of audio, and update k is drawn whole at clip time k / 30 s. Dropping queued − one update's frames
+        /// puts that block's start on update k's frame. Never below 0.
+        /// </summary>
+        internal static long PulledLead(long queued, int rate) =>
+            Math.Max(0, queued - (long)Math.Round(rate / UpdatesPerSecond));
+
+        /// <summary>
+        /// Lane B588: whether a lockstep clip can pull the mix in step with its frames: the game moves (not a still
+        /// world), the clip runs at 1× throughout (the native time-stretch reads the wall clock at any other speed), and
+        /// the separate take is not asked for.
+        /// </summary>
+        internal static bool PullsInStep(double speed, bool still, bool speedActions, bool takeAsked) =>
+            !still && !speedActions && !takeAsked && Math.Abs(speed - 1) < 1e-9;
+
+        /// <summary>
+        /// Lane B588: <paramref name="audioFrames"/> frames of <paramref name="channels"/> from
+        /// <paramref name="interleaved"/>, starting <paramref name="skipFrames"/> frames in (the queue's lead), padded
+        /// with silence if fewer were pulled.
+        /// </summary>
+        internal static float[] FitFrom(float[] interleaved, int channels, long skipFrames, long audioFrames)
+        {
+            var fitted = new float[audioFrames * channels];
+            long from = Math.Max(0, skipFrames) * channels;
+            if (from < interleaved.Length)
+                Array.Copy(interleaved, from, fitted, 0, Math.Min(interleaved.Length - from, fitted.Length));
+            return fitted;
+        }
+
+        /// <summary>
+        /// Lane B588: whether the free camera gives the left stick back to the game during a clip. Only a showcase run
+        /// (<paramref name="showcaseRun"/>: a dev build launched with --selftest-showcase) with a scripted camera (it
+        /// reads no keys) and a stick action in its timeline; a player's free camera always keeps all input
+        /// (<see cref="Cameras.CameraModes.HoldsInput"/>).
+        /// </summary>
+        internal static bool FreeCamPassesStick(bool showcaseRun, bool scripted, bool stickActions) =>
+            showcaseRun && scripted && stickActions;
+
+        /// <summary>The farthest --showcase-walk goes without a fourth number (game units: about two character heights
+        /// past the save sphere, well short of a room's exits).</summary>
+        internal const float WalkMaxDefault = 30f;
+
+        /// <summary>
+        /// Lane B588: whether the pre-clip walk stops now: it has gone <paramref name="walked"/> units of at most
+        /// <paramref name="maxUnits"/>, <paramref name="elapsed"/> of <paramref name="seconds"/>, or the room changed
+        /// (an exit was reached: the clip then fails).
+        /// </summary>
+        internal static bool WalkStops(float walked, float maxUnits, double elapsed, double seconds, bool roomChanged) =>
+            roomChanged || walked >= maxUnits || elapsed >= seconds;
+
         /// <summary>A 16-bit PCM WAV's whole size in bytes: the 44-byte header and the samples.</summary>
         internal static long WavBytes(long audioFrames, int channels) => 44 + audioFrames * channels * 2;
 

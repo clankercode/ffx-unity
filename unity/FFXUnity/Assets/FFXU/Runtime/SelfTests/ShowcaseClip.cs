@@ -22,7 +22,13 @@
 //   --showcase-hold                  keep the free camera's hold on the game (a still world; the game runs without)
 //   --showcase-realtime              record the game as it runs (movies) instead of the lockstep clock: by default the
 //                                    game is held and stepped 30 x speed updates per second of clip, every view drawn at
-//                                    the clip's own moment, and the sound is a real-time take of the scene right after
+//                                    the clip's own moment; at 1x the sound is pulled from the mix in step (other
+//                                    speeds: a real-time take of the scene right after)
+//   --showcase-audio-take            a lockstep clip's sound as a separate real-time take after the frames, as before
+//                                    (default at 1x: the clip pulls the game's mix itself, 1/60 s per frame, frame-synced)
+//   --showcase-walk=X,Y,S[,MAX]      before the clip, hold the left stick at X,Y (camera-relative, as a pad) for up to
+//                                    S seconds or MAX game units (30 without), whichever comes first, to walk the party
+//                                    off the save sphere a devsave starts at; a room change on the way fails the clip
 //   --showcase-clean                 hide every UI document and canvas too (vistas: no subtitles, minimap or menus)
 //   --showcase-at=T:NAME=VALUE;...   timed actions, T seconds into the clip: look=classic|remastered, speed=X,
 //                                    key=KEY (a key press, e.g. F7, Escape), tap=0xSCAN (a game key, once the last is
@@ -73,6 +79,13 @@ namespace FFXU.Runtime
         /// <summary>The game's speed for the clip's clock (lockstep: 30 × speed updates a second of clip).</summary>
         private double _clipSpeed = 1;
         private bool _holding;
+        private bool _stickPassed;
+        /// <summary>Lane B588: the clip pulls the game's mix on the main thread (route A); Unity's audio thread plays
+        /// silence meanwhile.</summary>
+        private bool _pulling;
+        private float[] _pullBuf = Array.Empty<float>();
+        private double _lastPull = -1, _pullGapMax;
+        private int _pullShort, _pullRetries;
 
         private static void Say(string what) => Debug.Log("ffx showcase: " + what);
         private static double Now => Time.realtimeSinceStartupAsDouble;
@@ -91,6 +104,7 @@ namespace FFXU.Runtime
         {
             GameStateView.ClipAlpha = null;
             Time.captureDeltaTime = 0;
+            GameAudio.PulledByClip = false;
             if (_holding && GameHost.Instance is { } host) host.HoldPause(this, false);
             GameInput.SyntheticStick = Vector2.zero;
             _input.Dispose();
@@ -185,6 +199,29 @@ namespace FFXU.Runtime
             if (speed > 0) Say($"speed {F(_clipSpeed = game.SetSpeed(speed))}");
 
             HideOverlays();
+            if (GameSettings.Arg("showcase-walk") is { Length: > 0 } walk)
+            {
+                if (!ShowcaseMath.Numbers(walk, out var w) || w.Length is < 3 or > 4 || w[2] <= 0 || (w.Length == 4 && w[3] <= 0))
+                { Finish(false, "--showcase-walk is not X,Y,S[,MAX]: " + walk); yield break; }
+                float maxUnits = w.Length == 4 ? w[3] : ShowcaseMath.WalkMaxDefault;
+                int map0 = host.View.Current?.World.Map ?? -1;
+                Vector3 before = Leader(host);
+                double walkStart = Now;
+                float walked = 0;
+                bool roomChanged = false;
+                GameInput.SyntheticStick = new Vector2(w[0], w[1]);
+                while (!ShowcaseMath.WalkStops(walked, maxUnits, Now - walkStart, w[2], roomChanged))
+                {
+                    HideOverlays();
+                    yield return null;
+                    roomChanged = (host.View.Current?.World.Map ?? -1) != map0;
+                    Vector3 d = Leader(host) - before; d.y = 0;
+                    walked = d.magnitude;
+                }
+                GameInput.SyntheticStick = Vector2.zero;
+                if (roomChanged) { Finish(false, "--showcase-walk left the room (an exit): walk less or another way"); yield break; }
+                Say(string.Format(CultureInfo.InvariantCulture, "walked {0:F1} units in {1:F2} s", walked, Now - walkStart));
+            }
             double settle = GameSettings.Float("showcase-wait", 3);
             yield return Settle(settle);
 
@@ -248,6 +285,14 @@ namespace FFXU.Runtime
                     else modes.SetFreeFovForTest(fov0);
                     // the free camera holds the game in the field: let it run, unless the clip wants it still
                     if (modes.HoldsPause && !GameSettings.Flag("showcase-hold")) modes.PressPauseForTest();
+                    // a scripted camera reads no keys, so a clip that walks the party gives the stick back to the game
+                    // (the free camera holds all input otherwise: GameInput.HoldAll)
+                    if (ShowcaseMath.FreeCamPassesStick(WantedFor(Environment.GetCommandLineArgs(), BuildFlavor.IsDev), scripted,
+                            actions.Exists(x => x.Name == "stick")))
+                    {
+                        GameInput.HoldAll = false;
+                        _stickPassed = true;
+                    }
                     Place(modes, path, orbit, push, 0, seconds, ease, offset, centre, eye0, forward0);
                     for (int i = 0; i < 3; i++) yield return null;
                 }
@@ -266,13 +311,28 @@ namespace FFXU.Runtime
             bool lockstep = !GameSettings.Flag("showcase-realtime");
             // --showcase-hold: a still world (the free camera's own hold), so the clock does not move
             bool still = GameSettings.Flag("showcase-hold");
+            // Lane B588 (route A): at 1x the clip pulls the game's mix itself, one video frame's share (800 frames at
+            // 48 kHz) per captured frame. The native feeder only mixes to keep the queue at its target while something
+            // pulls (ffx-host audio.rs `feeder`, `feed_due_to`), and the time-stretch stays out at 1x, so the mixer moves
+            // with the frames as the game does: the sound is in step by construction. Unity's audio thread plays silence.
+            bool speedActions = actions.Exists(a => a.Name == "speed");
+            _pulling = lockstep && ShowcaseMath.PullsInStep(_clipSpeed, still, speedActions, GameSettings.Flag("showcase-audio-take"));
+            int rate = GameAudio.SampleRate;
+            if (_pulling)
+            {
+                GameAudio.PulledByClip = true;
+                _pullBuf = new float[(rate / ShowcaseMath.Fps + 2) * 2];
+                // an audio callback already past the flag finishes first (it would hold the pull's gate)
+                for (int i = 0; i < 3; i++) { yield return null; PullFrames(game, rate / ShowcaseMath.Fps, null); }
+            }
             if (lockstep)
             {
                 host.HoldPause(this, _holding = true);
                 double parkUntil = Now + 5;
-                while (!game.IsPaused && Now < parkUntil) yield return null;
-                if (!game.IsPaused) { host.HoldPause(this, _holding = false); Finish(false, "the game would not hold for the lockstep clip: " + game.LastError); yield break; }
+                while (!game.IsPaused && Now < parkUntil) { yield return null; if (_pulling) PullFrames(game, rate / ShowcaseMath.Fps, null); }
+                if (!game.IsPaused) { host.HoldPause(this, _holding = false); GameAudio.PulledByClip = false; Finish(false, "the game would not hold for the lockstep clip: " + game.LastError); yield break; }
                 yield return null; // the views take the snapshot the game parked on
+                if (_pulling) PullFrames(game, rate / ShowcaseMath.Fps, null);
                 GameStateView.ClipAlpha = 1f;
                 Time.captureDeltaTime = 1f / ShowcaseMath.Fps;
             }
@@ -283,6 +343,16 @@ namespace FFXU.Runtime
             long stepped = 0;
             uint firstUpdate = 0, lastUpdate = 0;
             long firstTick = game.SnapshotTick;
+            // the pulled mix: the queue's lead (mixed before the clip) is measured now and trimmed after
+            List<float>? pulled = null;
+            long queued0 = 0, underruns0 = 0;
+            if (_pulling)
+            {
+                var st0 = game.State;
+                queued0 = st0.AudioQueued; underruns0 = st0.AudioUnderruns;
+                pulled = new List<float>((int)((ShowcaseMath.AudioFramesFor(frames, rate) + queued0 + rate) * 2));
+                _pullShort = 0; _pullRetries = 0; _pullGapMax = 0; _lastPull = Now;
+            }
             while (clip.Frames < frames && asked < cap)
             {
                 // the camera and the actions for this frame, set before it is drawn
@@ -306,26 +376,53 @@ namespace FFXU.Runtime
                 if (first < 0) { first = now; firstUpdate = update; }
                 else gapMax = Math.Max(gapMax, now - last);
                 last = now; lastUpdate = update;
-                if (!lockstep || clip.Frames == before || clip.Frames >= frames) continue;
+                if (!lockstep || clip.Frames == before) continue;
                 // the next frame's updates, run now (while this one is read back and written) and waited for here, so
-                // every view sees them from the start of the next frame
-                if (still) continue;
-                owed += ShowcaseMath.UpdatesPerFrame(_clipSpeed);
-                long need = ShowcaseMath.UpdatesFor(owed) - stepped;
-                if (need <= 0) continue;
-                long from = game.SnapshotUpdate;
-                if (!game.Step((uint)need)) { Say("step refused: " + game.LastError); late++; continue; }
-                stepped += need;
-                double asked0 = Now, until = asked0 + 5;
-                while (game.SnapshotUpdate < from + need && Now < until) System.Threading.Thread.Sleep(1);
-                waitMax = Math.Max(waitMax, Now - asked0);
-                if (game.SnapshotUpdate < from + need) late++;
+                // every view sees them from the start of the next frame; then this frame's share of the mix, so a block
+                // the feeder mixes for it holds those updates' sounds
+                if (!still && clip.Frames < frames)
+                {
+                    owed += ShowcaseMath.UpdatesPerFrame(_clipSpeed);
+                    long need = ShowcaseMath.UpdatesFor(owed) - stepped;
+                    if (need > 0)
+                    {
+                        long from = game.SnapshotUpdate;
+                        if (!game.Step((uint)need)) { Say("step refused: " + game.LastError); late++; }
+                        else
+                        {
+                            stepped += need;
+                            double asked0 = Now, until = asked0 + 5;
+                            while (game.SnapshotUpdate < from + need && Now < until) System.Threading.Thread.Sleep(1);
+                            waitMax = Math.Max(waitMax, Now - asked0);
+                            if (game.SnapshotUpdate < from + need) late++;
+                        }
+                    }
+                }
+                if (pulled != null) PullFrames(game, ShowcaseMath.AudioFramesOfFrame(clip.Frames - 1, rate), pulled);
             }
             Time.captureDeltaTime = 0;
             GameStateView.ClipAlpha = null;
-            float[] audio;
-            int channels, rate;
-            if (lockstep)
+            GameInput.SyntheticStick = Vector2.zero;
+            if (_stickPassed && CameraModes.Instance is { Drawn: CameraMode.Free }) GameInput.HoldAll = true;
+            float[] audio = Array.Empty<float>();
+            int channels = 2;
+            long lead = 0, underruns = 0;
+            if (pulled != null)
+            {
+                // the frames the queue held when the clip began (less one update: see PulledLead) are the front of what
+                // was pulled; pull as many again past the end, still held, so the trimmed sound is the clip's length
+                lead = ShowcaseMath.PulledLead(queued0, rate);
+                for (long left = lead; left > 0;)
+                {
+                    int n = (int)Math.Min(left, rate / ShowcaseMath.Fps);
+                    PullFrames(game, n, pulled);
+                    left -= n;
+                }
+                underruns = game.State.AudioUnderruns - underruns0;
+                GameAudio.PulledByClip = false;
+                audio = pulled.ToArray();
+            }
+            else if (lockstep)
             {
                 // a held game has no sound to record in step with its pictures: the sound is a take of the same scene,
                 // as long, run in real time straight after the frames (the camera where the clip ends)
@@ -338,9 +435,9 @@ namespace FFXU.Runtime
                     yield return null;
                 }
             }
-            audio = GameAudio.EndCapture(out channels, out rate);
+            if (pulled == null) audio = GameAudio.EndCapture(out channels, out rate);
             long audioFrames = ShowcaseMath.AudioFramesFor(clip.Frames, rate);
-            var fitted = ShowcaseMath.Fit(audio, channels, audioFrames);
+            var fitted = pulled != null ? ShowcaseMath.FitFrom(audio, channels, lead, audioFrames) : ShowcaseMath.Fit(audio, channels, audioFrames);
             string wav = Path.Combine(_dir, "audio.wav");
             using (var stream = File.Create(wav)) ShowcaseMath.WriteWav(stream, fitted, channels, rate);
             double peak = 0;
@@ -361,7 +458,10 @@ namespace FFXU.Runtime
                     + $"step_wait_max_ms={F(waitMax * 1000)} dt_mean_ms={F(dtSum * 1000 / Math.Max(1, asked))} "
                     + $"unscaled_dt_mean_ms={F(udtSum * 1000 / Math.Max(1, asked))}",
                 $"ticks={game.SnapshotTick - firstTick} (the game's world ticks over the clip)",
-                $"audio={(lockstep ? "separate real-time take after the frames" : "recorded with the frames")}",
+                pulled != null
+                    ? $"audio=pulled in lockstep, frame-synced (lead trimmed {lead} frames = {F(lead * 1000.0 / rate)} ms, queue {queued0})"
+                    : $"audio={(lockstep ? "separate real-time take after the frames" : "recorded with the frames")}",
+                $"audio_short={_pullShort} audio_retries={_pullRetries} audio_gap_max_ms={F(_pullGapMax * 1000)} underruns={underruns}",
                 $"audio_frames={audioFrames} recorded={audio.Length / Math.Max(1, channels)} rate={rate} channels={channels} peak={F(peak)}",
                 $"camera={camMode} map={host.View.Current?.World.Map ?? -1}",
             };
@@ -369,8 +469,41 @@ namespace FFXU.Runtime
             foreach (var l in lines) Say(l);
             bool paced = !lockstep || still || ShowcaseMath.PaceHolds(clip.Frames, lastUpdate - firstUpdate, _clipSpeed);
             if (!paced) Say($"pace: {lastUpdate - firstUpdate} updates over {clip.Frames} frames is not the clip's own length of game time");
-            bool ok = clip.Frames == frames && clip.Refused == 0 && clip.Pending == 0 && late == 0 && paced;
+            // a pulled clip is only in step if every frame got its whole share and the feeder never fell back to the wall
+            // clock (no pull for 250 ms: the native ring goes idle and drops what it holds)
+            bool synced = pulled == null || (_pullShort == 0 && _pullGapMax < 0.24 && underruns == 0);
+            if (!synced) Say("audio: the pulled mix is not in step (" + lines[6] + ")");
+            bool ok = clip.Frames == frames && clip.Refused == 0 && clip.Pending == 0 && late == 0 && paced && synced;
             Finish(ok, ok ? $"showcase clip of {clip.Frames} frames in {_dir}" : $"showcase clip short: {lines[0]}");
+        }
+
+        /// <summary>
+        /// Lane B588: pulls <paramref name="frames"/> frames of the game's mix on this thread and adds them to
+        /// <paramref name="into"/> (or drops them, before the clip). A pull the native ring refuses for a moment (its
+        /// lock busy with a push, or the queue back under its prefill after an underrun) is tried again for up to 100 ms;
+        /// what is still missing then is silence and counted short.
+        /// </summary>
+        private void PullFrames(FFXU.Interop.FfxGame game, int frames, List<float>? into)
+        {
+            double now = Now;
+            if (_lastPull >= 0) _pullGapMax = Math.Max(_pullGapMax, now - _lastPull);
+            int got = 0;
+            double giveUp = now + 0.1;
+            while (got < frames)
+            {
+                int n = game.AudioPull(_pullBuf, frames - got);
+                if (into != null) for (int i = 0; i < n * 2; i++) into.Add(_pullBuf[i]);
+                got += n;
+                if (got >= frames) break;
+                if (Now > giveUp)
+                {
+                    if (into != null) { for (int i = 0; i < (frames - got) * 2; i++) into.Add(0f); _pullShort++; }
+                    break;
+                }
+                _pullRetries++;
+                System.Threading.Thread.Sleep(1);
+            }
+            _lastPull = Now;
         }
 
         private static CameraMode Mode(string name) => name switch
