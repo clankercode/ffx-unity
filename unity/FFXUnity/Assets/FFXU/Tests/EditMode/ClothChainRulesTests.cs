@@ -536,6 +536,126 @@ namespace FFXU.Tests.EditMode
             Assert.LessOrEqual(with, 0.05f, $"the hem's edge stays on the floor ({with:F2}; {without:F2} without)");
         }
 
+        /// <summary>Lane B585: a train of <paramref name="panels"/> 6-link panels from the hips, lying back along the floor
+        /// (ground at 0, with <paramref name="ribH"/>-high plating ribs 0.4 wide every 1.2 along z, a step's height under StepUp), skinned between neighbour panels and
+        /// past the last joints. The body stands still. Returns the largest joint and skin step a frame after 2 s.</summary>
+        private static (float Joint, float Skin, float Deepest) StillTrain(bool rest, bool skinFloor, float ribH, int panels = 3)
+        {
+            var b = Build(body =>
+            {
+                var hips = body.ByName[CanonicalRig.Hips];
+                for (int p = 0; p < panels; p++)
+                {
+                    float x = (p - (panels - 1) * 0.5f) * 1.1f;
+                    Transform parent = Node(body, $"t{p}_0", hips, new Vector3(x, -0.4f, 0.9f));
+                    for (int l = 1; l <= 6; l++) parent = Node(body, $"t{p}_{l}", parent, new Vector3(0f, -2.2f, 0.25f));
+                }
+            });
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var tris = new List<Vector3>
+            {
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 400f),
+                new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 400f), new Vector3(-400f, 0f, 400f),
+            };
+            if (ribH > 0f)
+                for (float z = 0.6f; z < 20f; z += 1.2f)
+                {
+                    float h = ribH; const float w = 0.4f;
+                    tris.Add(new Vector3(-400f, h, z)); tris.Add(new Vector3(400f, h, z)); tris.Add(new Vector3(400f, h, z + w));
+                    tris.Add(new Vector3(-400f, h, z)); tris.Add(new Vector3(400f, h, z + w)); tris.Add(new Vector3(-400f, h, z + w));
+                }
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris.ToArray(), tris.Count);
+            bool wasEvery = ClothChainDriver.FloorEveryPath, wasRest = ClothChainDriver.RestFloor, wasSkin = ClothChainDriver.SkinFloor;
+            try
+            {
+                ClothChainDriver.RestFloor = rest;
+                ClothChainDriver.SkinFloor = skinFloor;
+                var cloth = new List<(Vector3 P, string A, float WA, string B)>();
+                for (int p = 0; p < panels; p++)
+                    for (int l = 1; l <= 6; l++)
+                    {
+                        // down the panel between its links, across to the next panel, and past the last joint
+                        string a = $"t{p}_{l}", up = $"t{p}_{l - 1}";
+                        cloth.Add((Vector3.Lerp(b.ByName[up].position, b.ByName[a].position, 0.5f), a, 0.5f, up));
+                        if (p + 1 < panels)
+                        {
+                            string n = $"t{p + 1}_{l}";
+                            for (int k = 1; k <= 3; k++)
+                                cloth.Add((Vector3.Lerp(b.ByName[a].position, b.ByName[n].position, k / 4f), a, 1f - k / 4f, n));
+                        }
+                        if (l == 6)
+                            for (int k = -1; k <= 1; k++)
+                                cloth.Add((b.ByName[a].position + new Vector3(0.4f * k, -0.6f, 0.4f), a, 1f, up));
+                    }
+                Skin(b, cloth);
+                _bind.Clear();
+                foreach (var (_, a, _, c) in cloth)
+                {
+                    _bind[a] = b.ByName[a].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                    _bind[c] = b.ByName[c].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                }
+                var chains = new RigMap.Chain[panels];
+                for (int p = 0; p < panels; p++)
+                {
+                    var keys = new string[7];
+                    for (int l = 0; l <= 6; l++) keys[l] = $"t{p}_{l}";
+                    chains[p] = Chain(b, "Cloth." + (3 + p), keys);
+                }
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, Map(b, chains), b.Rig, ownMotions: false);
+                var drv = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                Assert.Greater(drv.SkinSampleCount, 0, "the train is sampled");
+                var joints = new List<Transform>();
+                for (int p = 0; p < panels; p++) for (int l = 1; l <= 6; l++) joints.Add(b.ByName[$"t{p}_{l}"]);
+                var lastJ = new Vector3[joints.Count];
+                var lastS = new Vector3[cloth.Count];
+                float joint = 0f, skin = 0f, deepest = float.NegativeInfinity;
+                Run(drv, b, 240, after: f =>
+                {
+                    for (int i = 0; i < joints.Count; i++)
+                    {
+                        Vector3 q = joints[i].position;
+                        if (f > 120) joint = Mathf.Max(joint, (q - lastJ[i]).magnitude);
+                        lastJ[i] = q;
+                    }
+                    for (int i = 0; i < cloth.Count; i++)
+                    {
+                        var (p, a, wa, c) = cloth[i];
+                        Vector3 q = wa * Pose(b, a, p) + (1f - wa) * Pose(b, c, p);
+                        if (f > 120) { skin = Mathf.Max(skin, (q - lastS[i]).magnitude); deepest = Mathf.Max(deepest, -q.y); }
+                        lastS[i] = q;
+                    }
+                });
+                return (joint, skin, deepest);
+            }
+            finally
+            {
+                ClothChainDriver.FloorEveryPath = wasEvery;
+                ClothChainDriver.RestFloor = wasRest;
+                ClothChainDriver.SkinFloor = wasSkin;
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [TestCase(0f)]
+        [TestCase(0.15f)]
+        [TestCase(0.8f)]
+        public void ATrainLyingOnTheFloorLiesStill(float ribH)
+        {
+            // Lane B585 (live hiku19, after the floor fix): with Yuna standing still the train sat on the plating but took
+            // a different splayed shape every frame. Rule: a train lying on the floor with the body still does not move
+            // frame to frame (and stays on it).
+            foreach (var (rest, skinFloor) in new[] { (false, false), (true, false), (false, true), (true, true) })
+            {
+                var (j, s, d) = StillTrain(rest, skinFloor, ribH);
+                TestContext.WriteLine($"ribs {ribH} rest {rest} skinFloor {skinFloor}: joint step {j:F4}, skin step {s:F4}, deepest skin {d:F3}");
+            }
+            var (joint, skin, _) = StillTrain(true, true, ribH);
+            Assert.LessOrEqual(joint, 0.02f, "a joint of the resting train moves frame to frame");
+            Assert.LessOrEqual(skin, 0.02f, "the resting train's skin moves frame to frame");
+        }
+
         [Test]
         public void SkinBelowAShortLinkIsPushedByTheLinkAbove()
         {
