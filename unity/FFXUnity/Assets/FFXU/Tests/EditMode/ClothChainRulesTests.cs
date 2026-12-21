@@ -562,7 +562,7 @@ namespace FFXU.Tests.EditMode
 
         private static (float Joint, float Skin, float Deepest, int Under) StillTrain(bool rest, bool skinFloor, float ribH, float thick = 0f,
             int panels = 3, float stepH = 0f, float walk = 0f, float deck = 0f, bool holdOdd = false,
-            System.Action<ClothChainDriver, List<Transform>>? end = null)
+            System.Action<ClothChainDriver, List<Transform>>? end = null, bool countUnder = true)
         {
             var b = Build(body =>
             {
@@ -612,10 +612,13 @@ namespace FFXU.Tests.EditMode
                 }
             FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris.ToArray(), tris.Count);
             bool wasEvery = ClothChainDriver.FloorEveryPath, wasRest = ClothChainDriver.RestFloor, wasSkin = ClothChainDriver.SkinFloor;
+            bool wasCount = ClothChainDriver.SkinUnderCount;
             try
             {
                 ClothChainDriver.RestFloor = rest;
                 ClothChainDriver.SkinFloor = skinFloor;
+                // the tests log how many skin samples end under the floor (in the game only --cloth-floor-trace counts)
+                ClothChainDriver.SkinUnderCount = countUnder;
                 var cloth = new List<(Vector3 P, string A, float WA, string B)>();
                 for (int p = 0; p < panels; p++)
                     for (int l = 1; l <= 6; l++)
@@ -717,6 +720,7 @@ namespace FFXU.Tests.EditMode
                 ClothChainDriver.FloorEveryPath = wasEvery;
                 ClothChainDriver.RestFloor = wasRest;
                 ClothChainDriver.SkinFloor = wasSkin;
+                ClothChainDriver.SkinUnderCount = wasCount;
                 FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
                 Object.DestroyImmediate(b.Root);
             }
@@ -752,6 +756,21 @@ namespace FFXU.Tests.EditMode
             TestContext.WriteLine($"skin samples under the floor (report-only skin floor): {under}");
             Assert.LessOrEqual(joint, 0.02f, "a joint of the resting train moves frame to frame");
             Assert.LessOrEqual(skin, 0.02f, "the resting train's skin moves frame to frame");
+        }
+
+        [Test]
+        public void TheReportOnlySkinFloorSearchesNoFloorInTheGame()
+        {
+            // Review B585 (hiku19, wedding Yuna drawn): with the skin floor only reporting, the skin pass still searched the
+            // floor under every skin sample (566) and every link's tip, four passes a tick, to count samples under the
+            // floor for a number nothing in the game reads: 4.4 ms of the cloth's 15.5. Rule: unless the skin floor turns
+            // links or the count is asked for (tests, --cloth-floor-trace), the skin pass makes no floor search.
+            int game = -1, counted = -1;
+            StillTrain(true, true, 0.15f, 0.3f, countUnder: false, end: (drv, _) => game = drv.LastSkinFloorQueries);
+            StillTrain(true, true, 0.15f, 0.3f, countUnder: true, end: (drv, _) => counted = drv.LastSkinFloorQueries);
+            TestContext.WriteLine($"skin pass floor searches a tick: game {game}, counting {counted}");
+            Assert.Greater(counted, 0, "the count still searches the floor when asked for");
+            Assert.AreEqual(0, game, "the skin pass searches the floor though nothing reads what it finds");
         }
 
         [Test]

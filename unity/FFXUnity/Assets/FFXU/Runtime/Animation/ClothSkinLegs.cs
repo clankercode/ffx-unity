@@ -86,6 +86,12 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B585: the skin floor turns links (true only in the test that shows the two rules fighting). The
         /// joints carry the cloth's thickness (<see cref="ChainState.SkinR"/>) instead; the skin floor only counts.</summary>
         internal static bool SkinFloorTurns = false;
+        /// <summary>Review B585: count <see cref="LastSkinUnderFloor"/> (tests and <c>--cloth-floor-trace</c>). With the skin
+        /// floor only reporting, the count was its only work: a floor search for every skin sample and every link, four
+        /// passes a tick, 4.4 ms of the cloth's 15.5 at hiku19 (wedding Yuna) for a number nothing in the game reads.</summary>
+        internal static bool SkinUnderCount = GameSettings.Flag("cloth-floor-trace");
+        /// <summary>Review B585, for tests: floor searches the skin pass made in the last tick.</summary>
+        internal int LastSkinFloorQueries { get; private set; }
         /// <summary>Lane B585: how far under the floor a skin sample counts, in units of the cloth's scale.</summary>
         internal const float SkinUnderReport = 0.02f;
 
@@ -353,19 +359,23 @@ namespace FFXU.Runtime.Animation
         {
             LastSkinPushes = 0;
             LastSkinUnderFloor = 0;
+            LastSkinFloorQueries = 0;
             var bones = _skinBones;
             var samples = _skinSamples;
             var stepped = _skinStepped;
             if (bones == null || samples == null || stepped == null) return;
-            bool floor = _hasFloor && FloorEveryPath && SkinFloor;
+            // Review B585: with the skin floor only reporting, its floor searches run only when the report is asked for
+            bool floor = _hasFloor && FloorEveryPath && SkinFloor && (SkinFloorTurns || SkinUnderCount);
             for (int pass = 0; pass < SkinPasses; pass++)
             {
+                // the tip floors cap only a turning skin floor (SkinCeiling); the report searches each sample's own
+                bool tips = floor && SkinFloorTurns;
                 for (int e = 0; e < bones.Length; e++)
                 {
                     var sb = bones[e];
                     sb.Now = sb.T != null ? sb.T.localToWorldMatrix * sb.Bind : Matrix4x4.identity;
                     sb.PushLen = 0f;
-                    if (floor) sb.FloorY = LinkFloorY(sb);
+                    if (tips) { sb.FloorY = LinkFloorY(sb); LastSkinFloorQueries++; }
                 }
                 // Leg segments in world space (the body was read at the start of the tick and the chains do not move it).
                 bool any = false;
@@ -386,8 +396,8 @@ namespace FFXU.Runtime.Animation
                     // ends sagged under the plating while every joint was on it)
                     if (floor)
                     {
-                        if (SkinFloorTurns) FloorNeed(p, scale, SkinCeiling(bones, ref sm, p, scale), ref need, ref normal);
-                        else if (pass == 0) CountUnderFloor(p, scale);
+                        if (SkinFloorTurns) { FloorNeed(p, scale, SkinCeiling(bones, ref sm, p, scale), ref need, ref normal); LastSkinFloorQueries++; }
+                        else if (pass == 0) { CountUnderFloor(p, scale); LastSkinFloorQueries++; }
                     }
                     if (need <= 0f) continue;
                     // Each chain's highest link among the vertex's bones carries the others with it: turn that one.
