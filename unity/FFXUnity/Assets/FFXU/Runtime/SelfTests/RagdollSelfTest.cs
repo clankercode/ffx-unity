@@ -58,6 +58,7 @@ namespace FFXU.Runtime
         private readonly List<string> _verdicts = new();
         private bool _failed;
         private float _costSeconds;
+        private int _costBodies = 3;
         private double _costOnMs, _costOffMs, _costHookMs, _costHookMost;
         private long _costFrames, _costOffFrames, _costBytes, _costBytesMost, _costHookFrames;
         private (double StepMs, double FollowMs, long Steps) _costSplit;
@@ -184,9 +185,18 @@ namespace FFXU.Runtime
                     }
                     if (_costSeconds > 0)
                     {
-                        RagdollDirector.SimulatedKo = 1u << 0 | 1u << 1 | 1u << 4;
+                        // Lane B589: the front-line fighters drawn (a party battler's index is its character), not 0, 1 and 4
+                        // only, so a --party with Rikku or Lulu in front measures their bodies too
+                        uint front = 0;
+                        foreach (var b in s.Battlers)
+                            if (b.Index < BattlerInfo.FirstMonster && b.Index < 32 && b.Exists && !b.Dead
+                                && BattleHudView.ActorOf(s, b.Index) is { } a && GameStateView.Drawn(a))
+                                front |= 1u << b.Index;
+                        RagdollDirector.SimulatedKo = front != 0 ? front : 1u << 0 | 1u << 1 | 1u << 4;
+                        _costBodies = 0;
+                        for (uint m = RagdollDirector.SimulatedKo; m != 0; m &= m - 1) _costBodies++;
                         director.TakeCost();
-                        Debug.Log($"ffx selftest ragdolls: the three fighters KO'd in the drawing only at update {s.Update}, for the cost");
+                        Debug.Log($"ffx selftest ragdolls: {_costBodies} front-line fighter(s) KO'd in the drawing only at update {s.Update}, for the cost");
                         Next(Step.Cost, now);
                         break;
                     }
@@ -970,7 +980,7 @@ namespace FFXU.Runtime
                     (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
                     _costDrift = director.TakeDrift();
                     _costAsleep = director.TakeAsleep();
-                    Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
+                    Verdict(director.Bodies.Count == _costBodies, $"{director.Bodies.Count} of {_costBodies} bodies lay through the measurement");
                     CostLine("falling and coming to rest, at 60 fps");
                     Debug.Log($"ffx selftest ragdolls: cost: the first KO's first two steps {director.FirstStepMs[0]:F3} and {director.FirstStepMs[1]:F3} ms "
                         + "(the session's first steps with ragdolls: a one-off)");

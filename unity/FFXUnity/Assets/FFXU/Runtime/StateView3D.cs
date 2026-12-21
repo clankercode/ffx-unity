@@ -2740,6 +2740,9 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>Lane B589, <c>--no-ragdoll-cloth</c>: no ragdoll cloth driver (cost A/B against the same build).</summary>
+        private static readonly bool NoRagdollCloth = GameSettings.Flag("no-ragdoll-cloth");
+
         /// <summary>
         /// Lane B589: whether a swapped high-detail node's ragdoll cloth steps this frame (its body a ragdoll), making the
         /// driver on the first such frame. Off the ragdoll, a driver that stepped is reset once, so the next fall starts
@@ -2762,6 +2765,7 @@ namespace FFXU.Runtime
             if (!n.RagdollClothTried)
             {
                 n.RagdollClothTried = true;
+                if (NoRagdollCloth) return false; // the cost's A/B: lying bodies without B589's cloth
                 var rig = n.Bones?.Retarget?.Rig;
                 if (rig != null && n.Instance != null)
                 {
