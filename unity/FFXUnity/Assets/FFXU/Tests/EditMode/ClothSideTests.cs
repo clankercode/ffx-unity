@@ -1405,6 +1405,97 @@ namespace FFXU.Tests.EditMode
             Assert.That(after.stillSpeed, Is.LessThanOrEqualTo(0.5f), "the strip comes to rest on the still body");
         }
 
+        /// <summary>Lane B589: FFX-2 Rikku's scarf tails (<see cref="ScarfTailBody"/>, a rig-map <c>Hair.0</c> on her own
+        /// motions) on a body falling onto its front and lying still. <paramref name="ragdollDriver"/> false: the
+        /// standing driver's spec (a hair spring to the authored shape, before B589); true: the ragdoll driver
+        /// (<see cref="ClothChainDriver.CreateForRagdoll"/> with the map). Returns how far the tip rises above the tie
+        /// once lying, the fall frames it moved against the head, its fastest joint once still, and how far the first
+        /// step moved the tip from the pose (a pop).</summary>
+        private static (float rise, int moved, int fallFrames, float stillSpeed, float firstStep, bool finite, bool spring)
+            RagdollScarf(bool ragdollDriver)
+        {
+            bool was = ClothChainDriver.RagdollAware;
+            ClothChainDriver.RagdollAware = true;
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var (b, map, links) = ScarfTailBody();
+            try
+            {
+                ClothChainDriver driver;
+                if (ragdollDriver)
+                    driver = ClothChainDriver.CreateForRagdoll(b.Driver, b.Rig, System.Array.Empty<ClassicLibrary.Part>(), b.View, map)!;
+                else
+                    driver = ClothChainDriver.Create(b.Driver, b.Rig, b.View,
+                        ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: true))!;
+                Assert.That(driver, Is.Not.Null);
+                driver.Ragdolled = true;
+                bool spring = ragdollDriver
+                    ? ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false)[0].HairSpring
+                    : true;
+                Transform hips = b.ByName[CanonicalRig.Hips], head = b.ByName[CanonicalRig.Head];
+                Transform tie = b.ByName[links[0]], tip = b.ByName[links[links.Length - 1]];
+                const float dt = 1f / 60f;
+                Vector3 posed = tip.position;
+                // the driver is made on the body's first ragdolled frame (not a cut): it starts from the pose
+                driver.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                float firstStep = (tip.position - posed).magnitude;
+                int moved = 0, fallFrames = 0;
+                float stillSpeed = 0f;
+                bool finite = true;
+                var lastRel = head.InverseTransformPoint(tip.position);
+                var last = new Vector3[links.Length];
+                for (int f = 1; f <= 300; f++)
+                {
+                    float t = f * dt;
+                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 0.75f, t));
+                    hips.localRotation = Quaternion.Euler(-90f * fall, 0f, 0f);
+                    hips.localPosition = new Vector3(0f, Mathf.Lerp(9f, 1.4f, fall), 0f);
+                    driver.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    var rel = head.InverseTransformPoint(tip.position);
+                    if (t > 0.4f && t <= 0.75f)
+                    {
+                        fallFrames++;
+                        if ((rel - lastRel).magnitude > 1e-3f) moved++;
+                    }
+                    lastRel = rel;
+                    for (int j = 0; j < links.Length; j++)
+                    {
+                        Vector3 p = b.ByName[links[j]].position;
+                        if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) finite = false;
+                        if (t > 3.5f) stillSpeed = Mathf.Max(stillSpeed, (p - last[j]).magnitude / dt);
+                        last[j] = p;
+                    }
+                }
+                float rise = tip.position.y - tie.position.y;
+                TestContext.WriteLine($"{(ragdollDriver ? "ragdoll driver" : "standing spec")}: rise {rise:F2}, moved "
+                    + $"{moved}/{fallFrames}, still {stillSpeed:F3}/s, first step {firstStep:F4}");
+                return (rise, moved, fallFrames, stillSpeed, firstStep, finite, spring);
+            }
+            finally
+            {
+                ClothChainDriver.RagdollAware = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [Test]
+        public void AnOutfitsHairOnARagdollHangsAndSettles()
+        {
+            // Lane B589 (FFX-2 Rikku KO'd face down, x2_c202 on c007): her scarf tails are rig-map hair on her own motions,
+            // a spring to the authored shape (60 deg out behind the head). Lying, nothing poses them, so they stood up
+            // stiff in a V. Rule for every outfit on the canonical rig: a ragdoll's rig-map hair and cloth hang as on
+            // another member's motions, from the pose the body fell in, until they rest.
+            var before = RagdollScarf(ragdollDriver: false);
+            var after = RagdollScarf(ragdollDriver: true);
+            Assert.Greater(before.rise, 2f, "the measure sees the standing spring hold the tails up (before B589)");
+            Assert.That(after.spring, Is.False, "lying, the tails are draped cloth, not a spring to the authored shape");
+            Assert.That(after.finite, Is.True, "no joint is NaN or infinite");
+            Assert.Less(after.firstStep, 0.05f, "the ragdoll driver starts from the pose (no pop on its first frame)");
+            Assert.That(after.moved, Is.GreaterThanOrEqualTo(after.fallFrames - 1),
+                "the tails move against the head on every frame of the fall");
+            Assert.Less(after.rise, 0.35f * before.rise, "the tails fall over the back, not standing up");
+            Assert.That(after.stillSpeed, Is.LessThanOrEqualTo(0.5f), "the tails come to rest on the still body");
+        }
+
         [Test]
         public void APoseOfAMenuFigureAllocatesNothing()
         {

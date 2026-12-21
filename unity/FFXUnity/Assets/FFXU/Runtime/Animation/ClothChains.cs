@@ -317,10 +317,28 @@ namespace FFXU.Runtime.Animation
         /// Lane B589: the chain driver a swapped high-detail model (<c>c10x</c> on its <c>c00x</c>'s motions) steps only while
         /// it is a ragdoll: its cloth runs (<see cref="UnmappedClothSpecs"/> with <c>ragdoll</c>), mapped or not. Standing,
         /// the game's own cloth and pose move them and this driver is not stepped. Null without a cloth run.
+        /// <paramref name="shownMap"/> (an outfit on the canonical rig: FFX-2 <c>x2_*</c>, the wedding dress): its rig-map
+        /// <c>Hair.*</c> and <c>Cloth.*</c> chains too, as on another member's motions. Lying, nothing poses them, so hair
+        /// that has left the skull hangs like cloth (FFX-2 Rikku's scarf tails stood up stiff in the fall pose).
+        /// Every chain starts from the pose the body fell in (<see cref="ContinueFromPose"/>).
         /// </summary>
         internal static ClothChainDriver? CreateForRagdoll(StateView3D.BoneDriver driver, RetargetRig rig,
-            IReadOnlyList<ClassicLibrary.Part> parts, IRigView? rigView) =>
-            Create(driver, rig, rigView, UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), Array.Empty<int>(), ragdoll: true));
+            IReadOnlyList<ClassicLibrary.Part> parts, IRigView? rigView, RigMap? shownMap = null)
+        {
+            var specs = shownMap != null
+                ? BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f, ownMotions: false)
+                : new List<ClothChainSpec>();
+            var taken = new HashSet<int>();
+            foreach (var s in specs) taken.UnionWith(s.Bones);
+            specs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken, ragdoll: true));
+            var made = Create(driver, rig, rigView, specs);
+            if (made != null) made.ContinueFromPose = true;
+            return made;
+        }
+
+        /// <summary>Lane B589: a chain's first step (not a cut) keeps the link where the pose has it and swings on from
+        /// there, instead of snapping to its rest; a ragdoll's cloth driver starts mid-fall.</summary>
+        internal bool ContinueFromPose { get; set; }
 
         /// <summary>
         /// Discovers unmapped multi-bone helper chains on <paramref name="driver"/> (such as a ponytail, hair or cloth
@@ -1276,6 +1294,14 @@ namespace FFXU.Runtime.Animation
                     st.RestPrimed[i] = false;
                     Vector3 initTip = restTip;
                     Vector3 initDir = restDir;
+                    if (ContinueFromPose && !cut && !st.Initialized)
+                    {
+                        // lane B589: the link stays where the pose left it this first step
+                        st.CurTip[i] = st.PrevTip[i] = tip.position;
+                        if (spec.HairSpring) st.Offset[i] = tip.position - restTip;
+                        st.PrevOrigin[i] = origin;
+                        continue;
+                    }
                     st.CurTip[i] = initTip;
                     st.PrevTip[i] = initTip;
                     st.PrevOrigin[i] = origin;
