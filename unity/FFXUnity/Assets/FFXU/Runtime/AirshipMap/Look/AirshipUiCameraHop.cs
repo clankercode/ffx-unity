@@ -78,6 +78,56 @@ namespace FFXU.Runtime.AirshipMapLooks
         internal static float RestOf(float value, float velocity, float omega) =>
             omega > 0f ? value + velocity / omega : value;
 
+        /// <summary>
+        /// Lane B586: slows the game's continuous world-map orbit around the vertical axis through
+        /// <paramref name="pivot"/> to <paramref name="speedScale"/> (0.5 = 50%). Tracks the raw camera's horizontal
+        /// angle around <paramref name="pivot"/> and accumulates a counter-rotation of
+        /// <c>-(1 - speedScale) * deltaYaw</c> while <paramref name="active"/> is true, ignoring camera cuts (&gt;= 30°).
+        /// Applies the counter-rotation rigidly around the vertical axis so height, radius and pitch stay exact.
+        /// </summary>
+        internal static void StepSlowOrbit(
+            Vector3 rawPos,
+            Quaternion rawRot,
+            Vector3 pivot,
+            float speedScale,
+            bool active,
+            ref bool hasLastYaw,
+            ref float lastRawYaw,
+            ref float counterYaw,
+            out Vector3 pos,
+            out Quaternion rot)
+        {
+            float dx = rawPos.x - pivot.x, dz = rawPos.z - pivot.z;
+            if (dx * dx + dz * dz > 1e-4f)
+            {
+                float rawYaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                if (!hasLastYaw)
+                {
+                    hasLastYaw = true;
+                    lastRawYaw = rawYaw;
+                }
+                else
+                {
+                    float delta = Mathf.DeltaAngle(lastRawYaw, rawYaw);
+                    lastRawYaw = rawYaw;
+                    if (active && Mathf.Abs(delta) < 30f)
+                    {
+                        counterYaw = Mathf.Repeat(counterYaw - (1f - speedScale) * delta + 180f, 360f) - 180f;
+                    }
+                }
+            }
+            if (Mathf.Abs(counterYaw) < 1e-4f)
+            {
+                pos = rawPos;
+                rot = rawRot;
+                return;
+            }
+            var turn = Quaternion.AngleAxis(counterYaw, Vector3.up);
+            var flatPivot = new Vector3(pivot.x, 0f, pivot.z);
+            pos = flatPivot + turn * (rawPos - flatPivot);
+            rot = turn * rawRot;
+        }
+
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
     }
 
@@ -97,7 +147,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (Instance != null) return Instance;
             var go = new GameObject("Airship UI camera hop");
-            DontDestroyOnLoad(go);
+            if (Application.isPlaying) DontDestroyOnLoad(go);
             return go.AddComponent<AirshipUiCameraHop>();
         }
 
@@ -111,6 +161,8 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         // how fast each part settles (rad/s of a critically damped spring: about 6.6/omega seconds to 1%)
         internal const float TravelOmega = 6.5f, CloseOmega = 5.5f, SpinOmega = 4.5f, LiftOmega = 7f;
+        /// <summary>Lane B586: world-map idle globe rotation speed while Glass/Minimal is shown (50% of the game's).</summary>
+        internal const float OrbitSpeedScale = 0.5f;
         /// <summary>How far the view backs off while it travels between places (a share of its distance), at a uv
         /// distance of <see cref="LiftFar"/> or more still to go.</summary>
         internal const float Lift = 0.12f, LiftFar = 0.2f;
@@ -127,7 +179,12 @@ namespace FFXU.Runtime.AirshipMapLooks
         // the place held (board uv), the screen point it is held at (panel units), and how far the view goes there
         private Part _u, _v, _ax, _ay, _pull, _zoom, _spin, _lift;
         private bool _aimed, _held;
+        private bool _orbitSlowActive, _hasLastOrbitYaw;
+        private float _lastOrbitYaw, _orbitCounterYaw, _orbitCounterVel;
         private float _lastNow = float.NaN;
+
+        /// <summary>Current counter-rotation applied to slow the idle globe orbit (degrees; 0 when at rest).</summary>
+        internal float OrbitCounterYaw => _orbitCounterYaw;
 
         /// <summary>The game's pose for the drawn camera as StateView3D left it on the last frame it ran (before the
         /// offset).</summary>
@@ -193,6 +250,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             _held = true;
         }
 
+        /// <summary>Enables or pauses the 50% idle globe orbit slowdown while our Glass/Minimal screen is shown.</summary>
+        internal void SetOrbitSlow(bool active)
+        {
+            _orbitSlowActive = active;
+            if (active) _orbitCounterVel = 0f;
+        }
+
         /// <summary>Back to the game's own view, eased (the screen closed).</summary>
         internal void Release()
         {
@@ -200,6 +264,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _zoom.Target = 0f;
             _spin.Target = 0f;
             _held = false;
+            _orbitSlowActive = false;
         }
 
         /// <summary>At once to the game's own view (the room changed, a self-test's fresh start).</summary>
@@ -211,14 +276,21 @@ namespace FFXU.Runtime.AirshipMapLooks
             _lift.Snap(0f);
             _aimed = false;
             _held = false;
+            _orbitSlowActive = false;
+            _hasLastOrbitYaw = false;
+            _orbitCounterYaw = 0f;
+            _orbitCounterVel = 0f;
         }
 
         /// <summary>Every part at its target (the view holds still over the game's camera).</summary>
         internal bool Settled => _u.Settled && _v.Settled && _ax.Settled && _ay.Settled && _pull.Settled && _zoom.Settled
             && _spin.Settled && _lift.Settled;
 
-        /// <summary>Nothing to put on: released and settled, or never aimed.</summary>
+        /// <summary>Nothing to put on for the hop itself: released and settled, or never aimed.</summary>
         internal bool AtRest => !_aimed || (_pull.Target == 0f && _zoom.Target == 0f && _spin.Target == 0f && Settled);
+
+        /// <summary>True when neither the hop nor the slowed-orbit counter-rotation has any offset to apply.</summary>
+        internal bool OrbitAtRest => !_orbitSlowActive && Mathf.Abs(_orbitCounterYaw) < 1e-4f && Mathf.Abs(_orbitCounterVel) < 1e-3f;
 
         /// <summary>The springs to <paramref name="now"/> on the screen's clock (the step is capped: a stall does not
         /// fling the view).</summary>
@@ -241,6 +313,26 @@ namespace FFXU.Runtime.AirshipMapLooks
             _zoom.Step(CloseOmega, dt);
             _spin.Step(SpinOmega, dt);
             _lift.Step(LiftOmega, dt);
+            // When our screen closes (Release), ease the orbit counter-rotation back to 0 so the game's own look and
+            // its 2D map overlay arrows line up with the 3D globe again instead of keeping a permanent yaw offset.
+            if (!_orbitSlowActive && (Mathf.Abs(_orbitCounterYaw) > 0f || Mathf.Abs(_orbitCounterVel) > 0f))
+            {
+                AirshipHopMath.Spring(ref _orbitCounterYaw, ref _orbitCounterVel, 0f, SpinOmega, dt);
+                if (Mathf.Abs(_orbitCounterYaw) < 1e-3f && Mathf.Abs(_orbitCounterVel) < 1e-2f)
+                {
+                    _orbitCounterYaw = 0f;
+                    _orbitCounterVel = 0f;
+                }
+            }
+        }
+
+        /// <summary>Steps the idle-orbit slowdown against <paramref name="rawPos"/>/<paramref name="rawRot"/> around
+        /// <paramref name="pivot"/>. Returns false when no counter-rotation is applied (game camera untouched).</summary>
+        internal bool ApplySlowOrbit(Vector3 rawPos, Quaternion rawRot, Vector3 pivot, out Vector3 pos, out Quaternion rot)
+        {
+            AirshipHopMath.StepSlowOrbit(rawPos, rawRot, pivot, OrbitSpeedScale, _orbitSlowActive,
+                ref _hasLastOrbitYaw, ref _lastOrbitYaw, ref _orbitCounterYaw, out pos, out rot);
+            return Mathf.Abs(_orbitCounterYaw) >= 1e-4f;
         }
 
         /// <summary>
@@ -286,10 +378,16 @@ namespace FFXU.Runtime.AirshipMapLooks
             _applied = false;
             var s = GameHost.Instance?.View.Current;
             // off the NavMap room the board's points mean nothing: no ease from them into another room's camera
-            if (s != null && s.World.Map != AirshipMapData.NavMapRoom) { if (_aimed) Rest(); return; }
+            if (s != null && s.World.Map != AirshipMapData.NavMapRoom) { if (_aimed || _hasLastOrbitYaw || _orbitCounterYaw != 0f) Rest(); return; }
             if (!Allowed(s)) return;
+            Vector3 pivot = s != null && s.Camera.Valid
+                ? GameStateView.FieldPoint(s.Camera.Target)
+                : new Vector3(AirshipMapMath.BoardSize * 0.5f, 0f, -AirshipMapMath.BoardSize * 0.5f);
+            bool orbited = ApplySlowOrbit(RawPos, RawRot, pivot, out var basePos, out var baseRot);
             Rect rect = cam.targetTexture != null ? new Rect(0f, 0f, 1f, 1f) : cam.rect;
-            if (!Pose(RawPos, RawRot, cam.projectionMatrix, rect, PanelSize, out var pos, out var rot)) return;
+            bool hopped = Pose(basePos, baseRot, cam.projectionMatrix, rect, PanelSize, out var pos, out var rot);
+            if (!hopped && !orbited) return;
+            if (!hopped) { pos = basePos; rot = baseRot; }
             t.SetPositionAndRotation(pos, rot);
             _appliedPos = t.position;
             _appliedRot = t.rotation;

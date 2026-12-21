@@ -21,7 +21,7 @@ namespace FFXU.Runtime.Saves
             if (InterfaceScale.Parse(GameSettings.Arg("ui-scale")) is float runScale)
                 UserSettings.Current.UiScale = runScale;
             settings.scale = InterfaceScale.Current;
-            settings.sortingOrder = 100;
+            settings.sortingOrder = PanelSortOrder.SavePagePreview;
             var doc = new GameObject("Save page preview").AddComponent<UIDocument>();
             doc.panelSettings = settings;
             var root = doc.rootVisualElement;

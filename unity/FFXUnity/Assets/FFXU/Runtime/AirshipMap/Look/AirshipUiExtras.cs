@@ -657,7 +657,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 }
             foreach (var o in _marks)
             {
-                if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None) continue;
+                if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None || o.LabelVis.Value(Now) <= 0.02f) continue;
                 if (PlateNow(o).Overlaps(a))
                 {
                     why = "the ship's tag and " + o.Place.Name + "'s label overlap";
@@ -735,7 +735,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             bool seen = _cam != null && ToPanelWorld(_cam, new Vector3(_shipX.Value, AirshipUiShip.Height, _shipZ.Value), out m.At);
             if (seen) m.Root.style.translate = new Translate(m.At.x, m.At.y);
             m.Root.style.opacity = seen ? Mathf.Clamp01(m.Vis.Value(now)) : 0f;
-            float label = SwapStep(m, now);
+            float label = SwapStep(m, now, checkBlocking: false);
             m.Plate.style.opacity = label;
             m.Leader.style.opacity = label;
 
