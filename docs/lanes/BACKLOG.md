@@ -41,6 +41,11 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   `TheClockAloneStopsAnEndlessLoop` pins the clock's own stop with a spent budget (20,224 steps). After the fix:
   20 of 20 runs under 16 busy loops (load 13-20) and 20 of 20 quiet runs passed; one more loaded session died in
   Unity's build backend before running a test (no result; its rerun is one of the 20).
+  LANDED e95483e49 (lane 92137feb5; lead review: land with follow-ups); batch 269 POSTLAND OK. Follow-ups: (1)
+  `NativeCapsStopPatternDos` lost its step asserts on `pattern` and `recurse` (stop/error asserts kept); a
+  `TrippedByLimit` false guard on `pattern` would restore some; (2) `RealDataIsolation.cs` comment still says "500 ms
+  instead of 100"; a smaller test load budget is an option; (3) the "about 0.7 s" comment in `ModHost.Eval.cs` /
+  `LuaEvalTests.cs` is wrong.
 - (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
   283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
 
