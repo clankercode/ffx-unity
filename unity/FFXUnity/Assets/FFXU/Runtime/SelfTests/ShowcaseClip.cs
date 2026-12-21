@@ -80,6 +80,8 @@ namespace FFXU.Runtime
         private double _clipSpeed = 1;
         private bool _holding;
         private bool _stickPassed;
+        private int _stickPackets0;
+        private Vector3? _stickFrom;
         /// <summary>Lane B588: the clip pulls the game's mix on the main thread (route A); Unity's audio thread plays
         /// silence meanwhile.</summary>
         private bool _pulling;
@@ -204,8 +206,14 @@ namespace FFXU.Runtime
                 if (!ShowcaseMath.Numbers(walk, out var w) || w.Length is < 3 or > 4 || w[2] <= 0 || (w.Length == 4 && w[3] <= 0))
                 { Finish(false, "--showcase-walk is not X,Y,S[,MAX]: " + walk); yield break; }
                 float maxUnits = w.Length == 4 ? w[3] : ShowcaseMath.WalkMaxDefault;
+                // the game must have handed the player control (a devsave fades in first) and the leader must be drawn:
+                // a stick before that is ignored, and a position read before it is not the leader's
+                yield return WaitFor(() => host.View.Current is { } s && s.World.PlayerControl && Ready(host) && PlayerRoot(host) != null,
+                    60, "the control before the walk");
+                if (PlayerRoot(host) == null) yield break;
                 int map0 = host.View.Current?.World.Map ?? -1;
-                Vector3 before = Leader(host);
+                Vector3 before = PlayerRoot(host)!.Value;
+                int packets0 = GameInput.SyntheticPadPackets;
                 double walkStart = Now;
                 float walked = 0;
                 bool roomChanged = false;
@@ -215,12 +223,13 @@ namespace FFXU.Runtime
                     HideOverlays();
                     yield return null;
                     roomChanged = (host.View.Current?.World.Map ?? -1) != map0;
-                    Vector3 d = Leader(host) - before; d.y = 0;
-                    walked = d.magnitude;
+                    if (PlayerRoot(host) is { } now) { Vector3 d = now - before; d.y = 0; walked = d.magnitude; }
                 }
                 GameInput.SyntheticStick = Vector2.zero;
                 if (roomChanged) { Finish(false, "--showcase-walk left the room (an exit): walk less or another way"); yield break; }
-                Say(string.Format(CultureInfo.InvariantCulture, "walked {0:F1} units in {1:F2} s", walked, Now - walkStart));
+                Say(string.Format(CultureInfo.InvariantCulture, "walked {0:F1} units in {1:F2} s (pad packets {2}, hold {3})",
+                    walked, Now - walkStart, GameInput.SyntheticPadPackets - packets0, GameInput.HoldAll));
+                if (walked < 1) { Finish(false, "--showcase-walk: the party did not move (the stick never reached the game)"); yield break; }
             }
             double settle = GameSettings.Float("showcase-wait", 3);
             yield return Settle(settle);
@@ -403,6 +412,12 @@ namespace FFXU.Runtime
             Time.captureDeltaTime = 0;
             GameStateView.ClipAlpha = null;
             GameInput.SyntheticStick = Vector2.zero;
+            if (_stickFrom is { } from0)
+            {
+                Vector3 moved = (PlayerRoot(host) ?? from0) - from0; moved.y = 0;
+                Say(string.Format(CultureInfo.InvariantCulture, "stick: the leader moved {0:F1} units (pad packets {1}, hold {2})",
+                    moved.magnitude, GameInput.SyntheticPadPackets - _stickPackets0, GameInput.HoldAll));
+            }
             if (_stickPassed && CameraModes.Instance is { Drawn: CameraMode.Free }) GameInput.HoldAll = true;
             float[] audio = Array.Empty<float>();
             int channels = 2;
@@ -521,6 +536,13 @@ namespace FFXU.Runtime
             return true;
         }
 
+        /// <summary>The leader's drawn root, or null while no player actor is drawn (never the camera's guess).</summary>
+        private static Vector3? PlayerRoot(GameHost host)
+        {
+            foreach (var f in host.View.Actors()) if (f.Actor.Player) return f.Root.Origin;
+            return null;
+        }
+
         private static Vector3 Leader(GameHost host)
         {
             foreach (var f in host.View.Actors()) if (f.Actor.Player) return f.Root.Origin;
@@ -591,6 +613,9 @@ namespace FFXU.Runtime
                     break;
                 case "stick":
                     if (ShowcaseMath.Numbers(a.Value, out var st) && st.Length == 2) GameInput.SyntheticStick = new Vector2(st[0], st[1]);
+                    _stickPackets0 = GameInput.SyntheticPadPackets;
+                    _stickFrom = PlayerRoot(host);
+                    Say($"stick: hold {GameInput.HoldAll}, control {host.View.Current?.World.PlayerControl}, scene hold {SceneHold.Holds}");
                     break;
                 default: Say("no action " + a.Name); break;
             }
