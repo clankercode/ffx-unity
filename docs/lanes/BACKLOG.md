@@ -24,6 +24,14 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   432 B, and under the same load `FrameDecodeDoesNotAllocateWireIndicesOrFlagsForBattleDraw` failed 18/20 and
   `FallingWaterShapesLoopTurnoverAndReentryDoNotAllocate` 20/20; both assert after the window now. The source scan
   fails both shapes. All six `EffectAllocTests` windows: 0/40 under load after.
+- (e) `ModdingTests.AnEndlessLoopIsStoppedWithinItsBudget`: release 283 (2026-12-22) failed it in the full run
+  and in its one-test rerun on x-boss at load ~11 (also failed once in 277). `pcall-loop`'s `BudgetSteps` reached
+  the 50,000,000 hard cap before its 4 ms (warm-up: load-budget) clock stopped it, so line 439 (`< MostInstructions`)
+  failed; the class alone passed 480/479/0/1. The stop itself worked (both loops stopped with "budget"). Fix: let the
+  test accept either stop when the clock is starved, or have the budget read the clock more often inside a `pcall`
+  re-entry; never raise the cap. Logged in `.scratch/release-283/flakes.txt`.
+- (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
+  283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
 
 
 
