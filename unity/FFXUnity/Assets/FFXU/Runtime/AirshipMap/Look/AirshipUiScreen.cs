@@ -38,8 +38,9 @@ namespace FFXU.Runtime.AirshipMapLooks
     [DefaultExecutionOrder(1130)]
     internal sealed partial class AirshipUiScreen : MonoBehaviour
     {
-        /// <summary>Over the game's UI (Ui, 10), under the developer overlays (40+).</summary>
-        public const int PanelOrder = 12;
+        /// <summary>Under plugin windows (<see cref="FFXU.Runtime.UI.PanelSortOrder.ModPanels"/>,
+        /// <see cref="FFXU.Runtime.UI.PanelSortOrder.GameUi"/>), the bug report, toasts and the FPS HUD.</summary>
+        public const int PanelOrder = FFXU.Runtime.UI.PanelSortOrder.AirshipScreen;
 
         // motion (seconds): quick enough to follow the keys, slow enough to read as movement
         internal const float CursorMove = 0.16f, ScrollMove = 0.22f, ReticleMove = 0.30f, HoverIn = 0.22f, HoverOut = 0.30f;
@@ -433,15 +434,56 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (mouse != null && _root.panel != null)
             {
                 Vector2 sp = mouse.position.ReadValue();
-                Vector2 p = RuntimePanelUtils.ScreenToPanel(_root.panel, new Vector2(sp.x, Screen.height - sp.y));
-                PointerMove(p);
-                ChipHover(p);
-                if (mouse.leftButton.wasPressedThisFrame) Click(p);
-                if (mouse.rightButton.wasPressedThisFrame || mouse.backButton.wasPressedThisFrame) BackKey();
-                float scroll = mouse.scroll.ReadValue().y;
-                if (scroll > 0.01f) Wheel(-1);
-                else if (scroll < -0.01f) Wheel(1);
+                HandleMouseInput(
+                    sp,
+                    mouse.leftButton.wasPressedThisFrame,
+                    mouse.rightButton.wasPressedThisFrame || mouse.backButton.wasPressedThisFrame,
+                    mouse.scroll.ReadValue().y);
             }
+        }
+
+        /// <summary>EditMode tests: override higher-panel hit-testing (plugin windows, bug report, FPS HUD).</summary>
+        internal static Func<Vector2, bool>? HigherPanelHitOverrideForTest;
+
+        /// <summary>
+        /// Lane B586: true when <paramref name="screenPos"/> (Input System screen pixels, y=0 at bottom) lies over a
+        /// UI Toolkit panel sorted above this screen (plugin windows on <c>Ui</c>, Esc menu, bug report, toasts, FPS
+        /// HUD, frame telemetry). Clicks, hovers and wheel events there belong to that panel, never to the airship
+        /// list or map beneath it.
+        /// </summary>
+        internal static bool PointerOverHigherPanel(Vector2 screenPos)
+        {
+            if (HigherPanelHitOverrideForTest is { } testOverride) return testOverride(screenPos);
+            if (FpsHud.ClaimsPress(screenPos)) return true;
+            if (FrameTelemetryView.ClaimsPress(screenPos)) return true;
+            var ui = FFXU.Runtime.UI.Ui.Instance;
+            if (ui == null) return false;
+            var doc = ui.GetComponent<UIDocument>();
+            if (doc == null || !doc.enabled || doc.rootVisualElement?.panel is not { } panel) return false;
+            Vector2 topLeft = new Vector2(screenPos.x, Screen.height - screenPos.y);
+            Vector2 panelPos = RuntimePanelUtils.ScreenToPanel(panel, topLeft);
+            return panel.Pick(panelPos) != null;
+        }
+
+        /// <summary>Processes one frame of mouse input, yielding to any higher-sorted panel under the pointer.</summary>
+        internal bool HandleMouseInput(Vector2 screenPos, bool leftPressed, bool backPressed, float scrollY)
+        {
+            if (PointerOverHigherPanel(screenPos))
+            {
+                _lastPointer = null;
+                ChipHover(new Vector2(-1000f, -1000f));
+                return false;
+            }
+            Vector2 p = _root != null && _root.panel != null
+                ? RuntimePanelUtils.ScreenToPanel(_root.panel, new Vector2(screenPos.x, Screen.height - screenPos.y))
+                : screenPos;
+            PointerMove(p);
+            ChipHover(p);
+            if (leftPressed) Click(p);
+            if (backPressed) BackKey();
+            if (scrollY > 0.01f) Wheel(-1);
+            else if (scrollY < -0.01f) Wheel(1);
+            return true;
         }
 
         /// <summary>The row under <paramref name="p"/> (panel units): a list row, a marked place (its diamond or its name

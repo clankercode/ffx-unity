@@ -646,7 +646,7 @@ namespace FFXU.Runtime
             AllocateMeshes();
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             DevPanelScale.Apply(_settings, Screen.width, Screen.height);
-            _settings.sortingOrder = 42;
+            _settings.sortingOrder = FFXU.Runtime.UI.PanelSortOrder.DevOverlay;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
 
             var layer = new GameObject("Frame-telemetry panel");
