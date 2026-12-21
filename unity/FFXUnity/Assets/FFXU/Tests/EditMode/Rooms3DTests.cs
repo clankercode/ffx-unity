@@ -476,6 +476,58 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheGatheredFloorGridFindsWhatTheScanFinds()
+        {
+            // Lane B585 round 3 (review: cloth 15.5 ms at hiku19, most of it linear scans of the gathered walk triangles):
+            // the grid over a driver's gathered triangles must answer every query exactly as the scan did (same triangle,
+            // same plane), for overlapping floors, shared edges, points on edges and outside, every ceiling and hint.
+            var rnd = new System.Random(585);
+            float R(float a, float b) => a + (float)rnd.NextDouble() * (b - a);
+            for (int round = 0; round < 8; round++)
+            {
+                int n = 20 + round * 40;
+                var tris = new Vector3[n * 3];
+                for (int t = 0; t < n; t++)
+                {
+                    // a quarter share their corners with the last triangle (an even mesh); the rest overlap freely
+                    Vector3 a = t > 0 && t % 4 == 0 ? tris[t * 3 - 1] : new Vector3(R(-20f, 20f), R(-2f, 2f), R(-20f, 20f));
+                    tris[t * 3] = a;
+                    tris[t * 3 + 1] = a + new Vector3(R(-6f, 6f), R(-0.5f, 0.5f), R(-6f, 6f));
+                    tris[t * 3 + 2] = a + new Vector3(R(-6f, 6f), R(-0.5f, 0.5f), R(-6f, 6f));
+                }
+                var grid = new NearTris();
+                grid.Build(tris, tris.Length);
+                for (int q = 0; q < 2000; q++)
+                {
+                    // half the points on a triangle's corner or edge, where the footprint tolerance decides
+                    Vector3 at;
+                    if (q % 2 == 0)
+                    {
+                        int t = rnd.Next(n) * 3;
+                        float u = (float)rnd.NextDouble();
+                        at = Vector3.Lerp(tris[t + rnd.Next(3)], tris[t + rnd.Next(3)], u);
+                    }
+                    else at = new Vector3(R(-30f, 30f), 0f, R(-30f, 30f));
+                    float ceiling = R(-3f, 3f);
+                    int hint = q % 3 == 0 ? rnd.Next(n) * 3 : -1;
+                    bool a1 = WalkFloor.TryPlaneUnderIn(tris, tris.Length, at, ceiling, hint, out var p1, out int t1);
+                    bool a2 = grid.TryPlaneUnder(at, ceiling, hint, out var p2, out int t2);
+                    Assert.That(a2, Is.EqualTo(a1), $"round {round} query {q}: found");
+                    Assert.That(t2, Is.EqualTo(t1), $"round {round} query {q}: triangle");
+                    if (a1)
+                    {
+                        Assert.That(p2.normal, Is.EqualTo(p1.normal), $"round {round} query {q}: plane");
+                        Assert.That(p2.distance, Is.EqualTo(p1.distance), $"round {round} query {q}: plane");
+                    }
+                }
+            }
+            var none = new NearTris();
+            none.Build(System.Array.Empty<Vector3>(), 0);
+            Assert.That(none.TryPlaneUnder(Vector3.zero, 1f, -1, out _, out int tn), Is.False);
+            Assert.That(tn, Is.EqualTo(-1));
+        }
+
+        [Test]
         public void TheDrawnFloorIsTheRoomsOpaqueUpwardTriangles()
         {
             // Lane B585: the drawn floor is a 3D room's own geometry, chosen as the ragdolls' floor is: opaque triangles
