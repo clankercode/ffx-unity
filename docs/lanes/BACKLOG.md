@@ -52,6 +52,18 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B593 map-fog-strength: LANDED cb0417e0b (lane f9ecc2eea)
+Owner report omeg00 (build 281): B539's fog left every unexplored corridor readable. Remastered unexplored ground now
+gets a veil (`MapFogVeil` in MapCommon.hlsl, C# twin `MapFog.Veil`) whose tone sits 2-8 luma above the map backdrop
+and depends only on world xz, so one rule hides the layout in every room at every angle; ink drops to 20% under it.
+Census `MapSelfTest.FogLegibility` adds floor/off gap, edge ratio and silhouette (<= 10 luma over backdrop); today's
+look failed all 4 rooms (silhouette 32-53), the veil passes (2.8-4.7). Half strength (.5) still failed, so no Options
+row; `MapSettings.FogStrength` (default 1) and `--minimap-fog-strength=` stay for checks. Lead review: land with
+follow-ups (`.scratch/landed/map-fog-strength/REVIEW.md`); batch 270 POSTLAND OK. Follow-ups: (a) main thread
++.26/+.25 ms mean in the two "redrawn every frame" stress phases (n=2, likely noise; rerun n>=5 if map cost comes
+up); (b) owner check 535 asks whether unexplored ground is now too hard to tell from outside the room; (c) if no
+Options row ever comes, the FogStrength field could become a constant.
+
 ## test-hold-resets: LANDED 6ff0b3a67 (lane c4c8f7e67)
 B463 seam-2 follow-up, test-only. `RealDataIsolation.ResetRuntime()` now clears `MapLayers` UI overlay holds,
 `MessageView` hidden message-window holds and (review) the `ClipOverrides` registry before and after every test, so a
