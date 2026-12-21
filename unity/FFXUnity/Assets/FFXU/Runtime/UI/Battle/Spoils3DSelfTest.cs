@@ -94,6 +94,9 @@ namespace FFXU.Runtime.UI.Battle
             _limit = _leakTarget > 0 ? Math.Max(limit, 240 + 35 * _leakTarget) : limit;
             if (GameSettings.Arg("drops-3d-shots") is { } sdir)
                 _shotDir = Path.IsPathRooted(sdir) ? sdir : Path.Combine(Paths.Data, sdir);
+            // lane B590: the survey's staged drop shows these weapon models (--drops-3d-models=064,061,...), and
+            // --drops-3d-legacy draws them as before the fix (skinned parts not posed for the stage)
+            SpoilsModelStage.LegacySkinningForTest = GameSettings.Flag("drops-3d-legacy");
             if (GameSettings.Arg("drops-3d-survey") is { } svdir)
                 _surveyDir = Path.IsPathRooted(svdir) ? svdir : Path.Combine(Paths.Data, svdir);
             if (GameSettings.Arg("drops-3d-clip") is { } cdir)
@@ -709,6 +712,20 @@ namespace FFXU.Runtime.UI.Battle
             (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0), (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0),
         };
 
+        /// <summary>Lane B590: the weapon model numbers <c>--drops-3d-models</c> names (064,061 or w064,w061).</summary>
+        private static List<int> ModelsArg()
+        {
+            var list = new List<int>();
+            if (GameSettings.Arg("drops-3d-models") is not { Length: > 0 } raw) return list;
+            foreach (var part in raw.Split(','))
+            {
+                string t = part.Trim().TrimStart('w', 'W');
+                if (int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n > 0
+                    && n <= SpoilsModelResolver.ArmorModelMax) list.Add(n);
+            }
+            return list;
+        }
+
         private static void StageSurveyDrop(Snapshot s, BattleEndView view, int stressGear)
         {
             bool stress = Stress;
@@ -740,6 +757,18 @@ namespace FFXU.Runtime.UI.Battle
                 e.GearSpoils.Clear();
                 for (int i = 0; i < Math.Min(stressGear, StressGear.Length); i++)
                     e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + i), Used = true, NameId = StressGear[i].Name, Character = StressGear[i].Character });
+            }
+            else if (ModelsArg() is { Count: > 0 } models && GameHost.Instance?.Game is { } game && Ui.Instance is { } ui)
+            {
+                e.GearSpoils.Clear();
+                for (int i = 0; i < models.Count && i < GameMostGear; i++)
+                {
+                    var g = GearExchangeSelfTest.FindGearForModel(game, ui.GameText, SpoilsModelResolver.WeaponModelPrefix | models[i],
+                        preferName: null, fallbackName: 0x5001, fallbackChr: 0);
+                    e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + i), Used = true, NameId = g.Name, Character = g.Character });
+                    Debug.Log($"ffx drops-3d: staged model w{models[i]:000} as gear name 0x{g.Name:x4} character {g.Character}"
+                        + (SpoilsModelStage.LegacySkinningForTest ? " (legacy skinning)" : ""));
+                }
             }
             view.Staged = e;
             view.StagedView = v;
