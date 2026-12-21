@@ -1,5 +1,11 @@
 # B591 horizon-fill-flip: the picture turns upside down when an own camera leaves a room's seal
 
+**WITHDRAWN 2026-12-22: no bug.** B588 retracted the finding. On Vulkan, FrameClip writes raw frames bottom-up
+(`frames.csv`: "rows from the top: False") and `encode.sh` flips them when it encodes a take. Every "flipped" sample
+was a raw frame from a run that failed the audio gate and was never encoded; every "upright" one was an encoded take.
+A raw shot-22 frame flipped by the encoder's `vflip` is upright. Lane stopped before any code; read raw frames through
+`encode.sh`'s orientation rule.
+
 Found by B588 showcase-clips (no owner report yet). Its scouts are under the B588 lane's scratch
 (`/data/projects/ffx-unity-wt/showcase-clips/.scratch/showcase-clips/takes/`, runs s33g, s33h, s33i and r21/r22; read
 only, copy what you need into your own `.scratch/horizon-fill-flip/`).
