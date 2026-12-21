@@ -1651,8 +1651,10 @@ namespace FFXU.Runtime.Animation
             float d = floor.GetDistanceToPoint(x);
             if (d >= clear) return false;
             float od = floor.GetDistanceToPoint(o);
-            // the joint it hangs from is on or under the floor (a step down, a kneel): nothing to rest on
-            if (od <= clear) return false;
+            // the joint it hangs from is under the floor (a step down, a kneel): nothing to rest on. Lane B585: a joint
+            // resting on the floor (at the clearance, where the link above put it) is on it, and its link lies along it;
+            // the old `od <= clear` stopped a one-pass rest one link down the hem.
+            if (od < clear * 0.5f) return false;
             Vector3 n = floor.normal;
             // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
             float h = od - clear;

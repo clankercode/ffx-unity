@@ -1230,7 +1230,12 @@ namespace FFXU.Tests.EditMode
                 {
                     cloth.Tick(null, 0, step, 1f, cut, null, b.Root.transform);
                     frames++;
-                    foreach (int j in panel) deepest = Mathf.Max(deepest, PlateY - b.Bones[j].position.y);
+                    foreach (int j in panel)
+                    {
+                        // the floor under the joint: the raised floor from z 1 on, the ground before it
+                        Vector3 at = b.Bones[j].position;
+                        deepest = Mathf.Max(deepest, (at.z >= 1f ? PlateY : 0f) - at.y);
+                    }
                 }
                 Tick(dt, cut: true);
                 for (int f = 0; f < 60; f++) Tick(dt, cut: false);

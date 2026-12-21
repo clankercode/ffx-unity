@@ -477,7 +477,8 @@ namespace FFXU.Tests.EditMode
             // floor. The floor held the joints only; the dress's skin reaches past the last joint (the hem's edge), and
             // where the last link slopes down onto the floor that skin went under it. Rule: the skin pass lifts sampled
             // cloth skin under the floor too, by turning the link that carries it.
-            const float floorY = 2f;
+            // within a step of the root (WalkFloor.StepUp): a floor further above the feet is not one the cloth stands on
+            const float floorY = 1.4f;
             float Deepest(bool floorEveryPath)
             {
                 var b = Build(body =>
