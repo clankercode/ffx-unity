@@ -6,6 +6,7 @@
 using System;
 using System.IO;
 using FFXU.Runtime;
+using FFXU.Runtime.Cameras;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using NUnit.Framework;
 using UnityEngine;
@@ -195,6 +196,17 @@ namespace FFXU.Tests.EditMode
             var (e0, _) = ShowcaseMath.OrbitAt(o, centre, 0);
             Assert.That(e0.z, Is.LessThan(centre.z));
             Assert.That(ShowcaseMath.ParseOrbit("0,1,0,90"), Is.Null, "no radius");
+        }
+
+        [Test]
+        public void AClipZoomReadsAndStaysInsideTheOperationsRowLimits()
+        {
+            Assert.That(ShowcaseMath.ParseZoom("0.7"), Is.EqualTo(0.7f).Within(1e-6f));
+            Assert.That(ShowcaseMath.ParseZoom(" 2 "), Is.EqualTo(2f));
+            Assert.That(ShowcaseMath.ParseZoom("0.1"), Is.EqualTo(ThirdPersonView.MinZoom), "clamped up");
+            Assert.That(ShowcaseMath.ParseZoom("50"), Is.EqualTo(ThirdPersonView.MaxZoom), "clamped down");
+            foreach (var bad in new[] { null, "", "x", "0", "-1", "NaN", "Infinity" })
+                Assert.That(ShowcaseMath.ParseZoom(bad), Is.Null, bad ?? "null");
         }
 
         [Test]

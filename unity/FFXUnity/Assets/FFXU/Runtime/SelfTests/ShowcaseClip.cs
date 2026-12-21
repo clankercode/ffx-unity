@@ -21,6 +21,7 @@
 //     --showcase-orbit=RADIUS,HEIGHT,YAW0,YAW1[,LOOKUP] an orbit around the leader's feet (or --showcase-centre=X,Y,Z)
 //     --showcase-push=FORWARD,UP,RIGHT,TURN[,TILT]    a glide from where the game camera is when the clip starts
 //   --showcase-fov=F                 the free camera's vertical field of view
+//   --showcase-zoom=Z                the third camera's boom distance (× its zoom-1 boom, 0.45..10; not saved)
 //   --showcase-hold                  keep the free camera's hold on the game (a still world; the game runs without)
 //   --showcase-realtime              record the game as it runs (movies) instead of the lockstep clock: by default the
 //                                    game is held and stepped 30 x speed updates per second of clip, every view drawn at
@@ -344,6 +345,12 @@ namespace FFXU.Runtime
             {
                 if (!AskCamera(modes, camMode)) { Finish(false, "unknown --showcase-cam " + camMode); yield break; }
                 yield return WaitFor(() => modes.Drawn == Mode(camMode), 5, camMode + " camera drawn");
+                // the third-person boom's distance for the clip (not saved: the operations row keeps its own)
+                if (modes.Drawn == CameraMode.Third && GameSettings.Arg("showcase-zoom") is { } zoomText)
+                {
+                    if (ShowcaseMath.ParseZoom(zoomText) is not { } zoom) { Finish(false, "--showcase-zoom does not read"); yield break; }
+                    modes.Zoom = zoom;
+                }
                 if (modes.Drawn == CameraMode.Free)
                 {
                     if (GameSettings.Arg("showcase-fov") is { Length: > 0 } fovText

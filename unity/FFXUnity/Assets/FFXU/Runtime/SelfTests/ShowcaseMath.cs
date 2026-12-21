@@ -316,6 +316,16 @@ namespace FFXU.Runtime
             { Radius = radius; Height = height; Yaw0 = yaw0; Yaw1 = yaw1; LookUp = lookUp; }
         }
 
+        /// <summary><c>--showcase-zoom=Z</c>: the third-person boom's distance (× the boom at zoom 1) for a clip, inside
+        /// the operations row's limits; null when it does not read or is not above 0.</summary>
+        internal static float? ParseZoom(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)
+                || !float.TryParse(text!.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float z)
+                || !float.IsFinite(z) || !(z > 0)) return null;
+            return Mathf.Clamp(z, Cameras.ThirdPersonView.MinZoom, Cameras.ThirdPersonView.MaxZoom);
+        }
+
         internal static Orbit? ParseOrbit(string? text)
         {
             if (string.IsNullOrWhiteSpace(text) || !Numbers(text!, out var v) || v.Length is not (4 or 5) || !(v[0] > 0)) return null;
