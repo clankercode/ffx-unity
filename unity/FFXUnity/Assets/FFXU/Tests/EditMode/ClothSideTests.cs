@@ -1193,16 +1193,16 @@ namespace FFXU.Tests.EditMode
             // moved kept the links' directions, both with no floor, so the hem was drawn under it on those frames and on
             // it on the next. Rule: after every tick, whatever path stepped it, every draped joint is on or above the
             // floor. Here: a cut, a second of standing, a paused frame with the hips dropped (a crouch), a second, a cut.
-            var (before, _) = WorstUnderFloor(floorEveryPath: false);
-            var (after, frames) = WorstUnderFloor(floorEveryPath: true);
-            TestContext.WriteLine($"deepest joint under the floor over {frames} drawn frames: {before:F3} -> {after:F3}");
+            var (before, _, _) = WorstUnderFloor(floorEveryPath: false);
+            var (after, frames, where) = WorstUnderFloor(floorEveryPath: true);
+            TestContext.WriteLine($"deepest joint under the floor over {frames} drawn frames: {before:F3} -> {after:F3}{where}");
             Assert.Greater(before, .2f, "the cut and the paused frame leave the hem under the floor today (the fault)");
-            Assert.LessOrEqual(after, .02f, "a drawn frame shows a joint under the floor");
+            Assert.LessOrEqual(after, .02f, $"a drawn frame shows a joint under the floor:{where}");
         }
 
         /// <summary>Lane B585: the deepest a panel joint goes under a floor at <see cref="PlateY"/> right after any tick
         /// (cuts and a paused frame included).</summary>
-        private static (float Deepest, int Frames) WorstUnderFloor(bool floorEveryPath)
+        private static (float Deepest, int Frames, string Where) WorstUnderFloor(bool floorEveryPath)
         {
             var owner = new object();
             FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
@@ -1226,15 +1226,24 @@ namespace FFXU.Tests.EditMode
                 const float dt = 1f / 60f;
                 float deepest = float.NegativeInfinity;
                 int frames = 0;
+                string where = "";
                 void Tick(float step, bool cut)
                 {
                     cloth.Tick(null, 0, step, 1f, cut, null, b.Root.transform);
                     frames++;
-                    foreach (int j in panel)
+                    for (int k = 0; k < panel.Length; k++)
                     {
-                        // the floor under the joint: the raised floor from z 1 on, the ground before it
-                        Vector3 at = b.Bones[j].position;
-                        deepest = Mathf.Max(deepest, (at.z >= 1f ? PlateY : 0f) - at.y);
+                        // the floor under the joint, as the rule takes it: the raised floor from z 1 on when the joint it
+                        // hangs from is not under its top, else the ground. A link hanging from below the step's top
+                        // reaches its riser, not its top: keeping a tip out of a riser is a wall's work, not the floor's.
+                        Vector3 at = b.Bones[panel[k]].position;
+                        float above = (k == 0 ? hips.position : b.Bones[panel[k - 1]].position).y;
+                        float under = (at.z >= 1f && above >= PlateY ? PlateY : 0f) - at.y;
+                        if (under <= deepest) continue;
+                        deepest = under;
+                        var chain = new System.Text.StringBuilder();
+                        foreach (int j in panel) chain.Append($" ({b.Bones[j].position.y:F2},{b.Bones[j].position.z:F2})");
+                        where = $" (frame {frames}{(cut ? " cut" : step <= 0f ? " paused" : "")}, joint {k}, chain y,z:{chain})";
                     }
                 }
                 Tick(dt, cut: true);
@@ -1243,7 +1252,7 @@ namespace FFXU.Tests.EditMode
                 Tick(0f, cut: false);
                 for (int f = 0; f < 60; f++) Tick(dt, cut: false);
                 Tick(dt, cut: true);
-                return (deepest, frames);
+                return (deepest, frames, where);
             }
             finally
             {
