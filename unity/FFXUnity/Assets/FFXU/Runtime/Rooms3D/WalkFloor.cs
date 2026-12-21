@@ -279,4 +279,129 @@ namespace FFXU.Runtime.Rooms3D
         /// <summary>Lane B585: a link's last triangle within this height (world units) of the highest still counts as it.</summary>
         internal const float TieHeight = 0.01f;
     }
+
+    /// <summary>
+    /// Lane B585 round 3 (review: cloth 15.5 ms at hiku19, most of it floor searches): an XZ grid over a cloth driver's
+    /// gathered walk triangles, so the triangle under a point costs a cell, not the gather (about 540 triangles at hiku19,
+    /// asked a few thousand times a frame). Exactly <see cref="WalkFloor.TryPlaneUnderIn"/>: each cell lists its
+    /// triangles in gather order and a triangle is in every cell its footprint (widened by the height test's tolerance)
+    /// touches, so the same first-highest triangle wins. Rebuilt only when the driver gathers again. No allocation once
+    /// its arrays have grown.
+    /// </summary>
+    internal sealed class NearTris
+    {
+        private Vector3[] _tris = System.Array.Empty<Vector3>();
+        private int _count;
+        private float _x0, _z0, _x1, _z1, _inv;
+        private int _nx, _nz;
+        private int[] _cellStart = new int[2];
+        private int[] _cellTris = System.Array.Empty<int>();
+        private int[] _fill = System.Array.Empty<int>();
+        /// <summary>The footprint slack of <see cref="Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt"/>, and a little.</summary>
+        private const float Slack = 2e-4f;
+
+        /// <summary>Indexes <paramref name="tris"/> (<paramref name="count"/> corners); the array is read, not copied, so
+        /// the caller must rebuild after changing it.</summary>
+        internal void Build(Vector3[] tris, int count)
+        {
+            _tris = tris;
+            _count = count - count % 3;
+            int n = _count / 3;
+            if (n == 0) { _nx = _nz = 0; return; }
+            float minX = float.PositiveInfinity, minZ = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxZ = float.NegativeInfinity;
+            for (int i = 0; i < _count; i++)
+            {
+                Vector3 p = tris[i];
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.z < minZ) minZ = p.z;
+                if (p.z > maxZ) maxZ = p.z;
+            }
+            if (!float.IsFinite(minX + maxX + minZ + maxZ)) { _nx = _nz = 0; _count = 0; return; }
+            _x0 = minX - Slack; _z0 = minZ - Slack; _x1 = maxX + Slack; _z1 = maxZ + Slack;
+            float w = Mathf.Max(_x1 - _x0, 1e-3f), d = Mathf.Max(_z1 - _z0, 1e-3f);
+            // about two triangles a cell, at most 64 cells a side
+            float cell = Mathf.Max(Mathf.Sqrt(w * d / n) * 1.5f, Mathf.Max(w, d) / 64f);
+            _nx = Mathf.Clamp(Mathf.CeilToInt(w / cell), 1, 64);
+            _nz = Mathf.Clamp(Mathf.CeilToInt(d / cell), 1, 64);
+            _inv = 1f / cell;
+            int cells = _nx * _nz;
+            if (_cellStart.Length < cells + 1) _cellStart = new int[cells + 1];
+            if (_fill.Length < cells) _fill = new int[cells];
+            System.Array.Clear(_cellStart, 0, cells + 1);
+            for (int t = 0; t < n; t++)
+            {
+                Range(t, out int ax, out int az, out int bx, out int bz);
+                for (int z = az; z <= bz; z++)
+                    for (int x = ax; x <= bx; x++) _cellStart[z * _nx + x + 1]++;
+            }
+            for (int c = 0; c < cells; c++) _cellStart[c + 1] += _cellStart[c];
+            int total = _cellStart[cells];
+            if (_cellTris.Length < total) _cellTris = new int[Mathf.Max(total, _cellTris.Length * 2)];
+            System.Array.Clear(_fill, 0, cells);
+            for (int t = 0; t < n; t++)
+            {
+                Range(t, out int ax, out int az, out int bx, out int bz);
+                for (int z = az; z <= bz; z++)
+                    for (int x = ax; x <= bx; x++)
+                    {
+                        int c = z * _nx + x;
+                        _cellTris[_cellStart[c] + _fill[c]++] = t * 3;
+                    }
+            }
+        }
+
+        private void Range(int t, out int ax, out int az, out int bx, out int bz)
+        {
+            Vector3 a = _tris[t * 3], b = _tris[t * 3 + 1], c = _tris[t * 3 + 2];
+            ax = CellX(Mathf.Min(a.x, Mathf.Min(b.x, c.x)) - Slack);
+            bx = CellX(Mathf.Max(a.x, Mathf.Max(b.x, c.x)) + Slack);
+            az = CellZ(Mathf.Min(a.z, Mathf.Min(b.z, c.z)) - Slack);
+            bz = CellZ(Mathf.Max(a.z, Mathf.Max(b.z, c.z)) + Slack);
+        }
+
+        private int CellX(float x) => Mathf.Clamp((int)((x - _x0) * _inv), 0, _nx - 1);
+        private int CellZ(float z) => Mathf.Clamp((int)((z - _z0) * _inv), 0, _nz - 1);
+
+        /// <summary>As <see cref="WalkFloor.TryPlaneUnderIn"/> over the indexed triangles.</summary>
+        internal bool TryPlaneUnder(Vector3 at, float ceiling, int hint, out Plane plane, out int tri)
+        {
+            plane = default;
+            tri = -1;
+            if (_count == 0 || _nx == 0) return false;
+            var tris = _tris;
+            if (!WalkFloor.HighestFirst && hint >= 0 && hint + 2 < _count
+                && Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(tris[hint], tris[hint + 1], tris[hint + 2], at.x, at.z,
+                    out float oy) && oy <= ceiling)
+                tri = hint;
+            else
+            {
+                // outside every footprint: no triangle can be under it
+                if (!(at.x >= _x0 && at.x <= _x1 && at.z >= _z0 && at.z <= _z1)) return false;
+                int c = CellZ(at.z) * _nx + CellX(at.x);
+                float best = float.NegativeInfinity;
+                for (int k = _cellStart[c], end = _cellStart[c + 1]; k < end; k++)
+                {
+                    int i = _cellTris[k];
+                    if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(tris[i], tris[i + 1], tris[i + 2], at.x, at.z,
+                            out float y))
+                        continue;
+                    if (y > ceiling || y <= best) continue;
+                    best = y;
+                    tri = i;
+                }
+                if (tri < 0) return false;
+                if (hint >= 0 && hint != tri && hint + 2 < _count
+                    && Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(tris[hint], tris[hint + 1], tris[hint + 2], at.x, at.z,
+                        out float hy) && hy <= ceiling && hy >= best - WalkFloor.TieHeight)
+                    tri = hint;
+            }
+            Vector3 nrm = Vector3.Cross(tris[tri + 1] - tris[tri], tris[tri + 2] - tris[tri]);
+            if (nrm.y < 0f) nrm = -nrm;
+            if (nrm.sqrMagnitude < 1e-12f) { tri = -1; return false; }
+            plane = new Plane(nrm.normalized, tris[tri]);
+            return true;
+        }
+    }
 }

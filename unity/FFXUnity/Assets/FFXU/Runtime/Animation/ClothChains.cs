@@ -273,6 +273,8 @@ namespace FFXU.Runtime.Animation
         // Lane B577: walk-floor triangles near the character this tick (three corners each), reused between ticks.
         private Vector3[] _nearTris = new Vector3[96];
         private int _nearCount;
+        // Lane B585 round 3: a grid over the gathered triangles (rebuilt with each gather); a link's floor costs a cell
+        private readonly Rooms3D.NearTris _nearGrid = new Rooms3D.NearTris();
         // how far above the root's floor plane the highest gathered corner is: a tip further above it than that (and the
         // clearance) cannot meet any floor, so it skips the per-link search (all but the hem)
         private float _nearTopAboveRoot;
@@ -1113,6 +1115,7 @@ namespace FFXU.Runtime.Animation
                     _nearAt = at;
                     _nearVersion = Rooms3D.WalkFloor.Version;
                     _nearCount = Rooms3D.WalkFloor.GatherNear(at, _nearReach, _nearReach, ref _nearTris);
+                    _nearGrid.Build(_nearTris, _nearCount);
                     _drawnTopValid = Rooms3D.WalkFloor.DrawnTopNear(at, _nearReach, _nearReach, out _drawnTop);
                     _nearGather++;
                 }
@@ -1902,7 +1905,7 @@ namespace FFXU.Runtime.Animation
                     }
                     hint = st.FloorTri[link];
                 }
-                if (Rooms3D.WalkFloor.TryPlaneUnderIn(_nearTris, _nearCount, x, ceiling, hint, out var under, out int tri))
+                if (_nearGrid.TryPlaneUnder(x, ceiling, hint, out var under, out int tri))
                 {
                     floor = under;
                     Vector3 n = under.normal;
