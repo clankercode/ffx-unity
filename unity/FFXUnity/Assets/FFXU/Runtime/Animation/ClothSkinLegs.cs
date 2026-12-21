@@ -661,6 +661,9 @@ namespace FFXU.Runtime.Animation
                 float dRoot = _floor.GetDistanceToPoint(p);
                 if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) continue;
                 float ceiling = Mathf.Min(SkinCeiling(bones, ref sm, p, scale), p.y + Rooms3D.WalkFloor.StepUp);
+                // Lane B585 (round 3 cost): a floor found is never above the ceiling, and where none is found the root's
+                // plane stands in; a sample at the clearance over both needs no lift and reports no depth: no search
+                if (p.y >= ceiling + clear && p.y >= HeightAt(_floor, p) + clear) continue;
                 float h = HeightAt(FloorUnder(null, 0, p, ceiling), p);
                 if (!float.IsFinite(h)) continue;
                 if (h - p.y > under) under = h - p.y;

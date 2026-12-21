@@ -186,6 +186,12 @@ namespace FFXU.Runtime.Animation
             public readonly float[] LiftY0;
             public readonly bool[] LiftMoved;
             public bool Lifted;
+            /// <summary>Lane B585 (round 3 cost): each link's footprint floor, found once a tick (the first floor test of
+            /// the link that tick, <see cref="FootprintAbove"/>) and kept for its later substeps and the rest pass: the
+            /// tick it was found in, its height (-inf: no footprint floor above the tip's), slope and rise.</summary>
+            public readonly int[] FootTick;
+            public readonly float[] FootY, FootRise;
+            public readonly Vector3[] FootN;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
@@ -203,6 +209,10 @@ namespace FFXU.Runtime.Animation
                 PrevTip = new Vector3[LinkCount];
                 SkinnedRot = new Quaternion[LinkCount];
                 FloorTri = new int[LinkCount];
+                FootTick = new int[LinkCount];
+                FootY = new float[LinkCount];
+                FootRise = new float[LinkCount];
+                FootN = new Vector3[LinkCount];
                 SkinR = new float[n];
                 Lift = new float[n];
                 LiftFrom = new Vector3[n];
@@ -284,6 +294,8 @@ namespace FFXU.Runtime.Animation
         private float _nearReach;
         private int _nearVersion = -1;
         private int _nearGather;
+        // Lane B585 (round 3 cost): this tick's number for the per-link footprint cache (ChainState.FootTick); never 0
+        private int _floorTick;
         // Lane B585: the drawn floor (a 3D room's own floor, above its walk mesh in the Airship) is asked through its grid,
         // not gathered: whether it is near this tick
         private bool _drawnNear;
@@ -1089,6 +1101,7 @@ namespace FFXU.Runtime.Animation
             _drapeLinks = 0;
             LastFloorContacts = 0;
             LastFloorLifts = 0;
+            if (++_floorTick == 0) _floorTick = 1;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
             // Lane B577: a ragdoll's root lies on the ground it fell on (RagdollDirector puts it at the body's floor), so
@@ -1806,7 +1819,36 @@ namespace FFXU.Runtime.Animation
             // the point under the tip: a joint sliding across a plating rib then sees the rib before it is over it, and
             // the floor does not jump from one frame to the next.
             _lastRise = 0f;
-            if (FootprintFloor && FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale)) { d = floor.GetDistanceToPoint(x); od = floor.GetDistanceToPoint(o); }
+            // Lane B585 (round 3 cost): the footprint is searched once a link a tick, at the link's first floor test;
+            // its later substeps and the rest pass take that height where it is still above the floor under the tip
+            if (FootprintFloor && FootprintOnce)
+            {
+                if (st.FootTick[link] != _floorTick)
+                {
+                    st.FootTick[link] = _floorTick;
+                    st.FootY[link] = float.NegativeInfinity;
+                    if (FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale))
+                    {
+                        st.FootY[link] = HeightAt(floor, x);
+                        st.FootN[link] = floor.normal;
+                        st.FootRise[link] = _lastRise;
+                        d = floor.GetDistanceToPoint(x);
+                        od = floor.GetDistanceToPoint(o);
+                    }
+                }
+                else
+                {
+                    float fy = st.FootY[link];
+                    if (fy <= o.y && fy > HeightAt(floor, x) + Rooms3D.WalkFloor.TieHeight)
+                    {
+                        floor = new Plane(st.FootN[link], new Vector3(x.x, fy, x.z));
+                        _lastRise = st.FootRise[link];
+                        d = floor.GetDistanceToPoint(x);
+                        od = floor.GetDistanceToPoint(o);
+                    }
+                }
+            }
+            else if (FootprintFloor && FootprintAbove(ref floor, x, o, Mathf.Max(r, FootprintMin * worldScale), worldScale)) { d = floor.GetDistanceToPoint(x); od = floor.GetDistanceToPoint(o); }
             if (st.JumpRise != null && _lastRise / Mathf.Max(worldScale, 1e-5f) > st.JumpRise[link])
                 st.JumpRise[link] = _lastRise / Mathf.Max(worldScale, 1e-5f);
             if (d >= clear) return false;
@@ -1836,6 +1878,9 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B585: the narrowest footprint (units at scale 1, twice the clearance): a thin cloth (no skin
         /// radius) still sees a rib edge a little before its joint is over it, so it does not step on and off it.</summary>
         internal const float FootprintMin = 0.2f;
+        /// <summary>Lane B585 (round 3 cost): the footprint is searched once a link a tick (off: every floor test, as
+        /// before, for the tests that compare the two).</summary>
+        internal static bool FootprintOnce = true;
         /// <summary>Lane B585 jump trace: how far the last footprint test's floor rose over the point under the tip.</summary>
         private float _lastRise;
         /// <summary>Lane B585, for the tests that show the fault (and <c>--cloth-parent-guard-old</c> for the before
