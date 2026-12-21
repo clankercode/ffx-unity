@@ -389,6 +389,34 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ACappedWaitForTheGameToRunReportsItAndEveryWalkerStops()
+        {
+            // the cap calls back with the hold it saw (here: no game at all) and ends the wait at once
+            string? why = null;
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("warp-wait: the game did not run"));
+            var wait = WarpWait.UntilGameRunning(null, w => why = w, 0);
+            Assert.That(wait.MoveNext(), Is.False, "a capped wait ends instead of yielding on");
+            Assert.That(why, Does.Contain("did not run").And.Contain("no game"), "the cap names what held the game");
+
+            // every caller acts on the cap (fails the run) before it steers: no walk "as if the game ran"
+            string root = Path.Combine(Application.dataPath, "FFXU", "Runtime");
+            int callers = 0;
+            foreach (string file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories))
+            {
+                string[] lines = File.ReadAllLines(file);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (!lines[i].Contains("WarpWait.UntilGameRunning(")) continue;
+                    callers++;
+                    Assert.That(i + 1 < lines.Length && System.Text.RegularExpressions.Regex.IsMatch(lines[i + 1], @"if \((held|capped) != null\)")
+                        && (lines[i + 1].Contains("Finish(false") || lines[i + 1].Contains("_failures.Add") || lines[i + 1].Contains("Quit(1)")),
+                        Is.True, $"{Path.GetFileName(file)}:{i + 1}: the line after UntilGameRunning must fail the run on the cap");
+                }
+            }
+            Assert.That(callers, Is.GreaterThanOrEqualTo(3), "UnderwaterCensus, RoomShadowSelfTest and FarplaneProbe wait on it");
+        }
+
+        [Test]
         public void TheWalkCountsGameTimeSoAHeldRoomDoesNotEatIt()
         {
             Assert.That(ShowcaseMath.WalkElapsed(1, 1.5, 1.5), Is.EqualTo(1 / 30.0).Within(1e-9), "a held game: 1 update in 1.5 s is not the walk");

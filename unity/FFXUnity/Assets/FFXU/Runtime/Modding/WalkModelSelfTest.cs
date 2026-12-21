@@ -268,7 +268,8 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance?.View.Current is not { } s || StateView3D.Instance is not { } world) return false;
             return !s.World.Battle && !s.World.MapChange && s.World.PlayerControl && world.MapLevel == s.World.Level
-                && world.ModelsPending == 0 && world.Posed.Models > 0;
+                && world.ModelsPending == 0 && world.Posed.Models > 0
+                && WarpWait.HoldsClear(GameHost.Instance); // lane B588: a held room ignores the stick
         }
 
         private static string Describe()
