@@ -65,9 +65,36 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>Lane B539: the ink presence a surface writes to the aux target (the census reads it).
-        /// HLSL twin: the aux w in MapSurface/MapSlab, (1 - fade) · ShapePresence(fogVis) · (1 - .55 · mist).</summary>
-        public static float SurfacePresence(float fade, float fogVis, float mist)
-            => (1f - Mathf.Clamp01(fade)) * ShapePresence(fogVis) * (1f - .55f * Mathf.Clamp01(mist));
+        /// HLSL twin: the aux w in MapSurface/MapSlab, (1 - fade) · ShapePresence(fogVis) · (1 - .55 · mist) ·
+        /// VeilInk(veil) (lane B593; veil 0 gives B539's presence).</summary>
+        public static float SurfacePresence(float fade, float fogVis, float mist, float veil = 0f)
+            => (1f - Mathf.Clamp01(fade)) * ShapePresence(fogVis) * (1f - .55f * Mathf.Clamp01(mist)) * VeilInk(veil);
+        /// <summary>Lane B593 (map-fog-strength): the most of the veil's haze an unexplored surface takes at full
+        /// strength. HLSL twin: MAP_FOG_VEIL_MAX in MapCommon.hlsl.</summary>
+        public const float VeilMax = .94f;
+        /// <summary>Lane B593: the ink (silhouette lines) an unexplored surface keeps under the full veil.
+        /// HLSL twin: MAP_FOG_VEIL_INK.</summary>
+        public const float VeilInkFloor = .20f;
+
+        /// <summary>
+        /// Lane B593: how much of the veil's haze covers a surface (0..VeilMax). B539's look kept every unexplored
+        /// corridor readable from above (the relief is lit by its normal, the ink draws its edges, the ground mist is
+        /// thickest and palest on the floor); the veil lays one haze over all three whose tone depends only on the
+        /// world xz. It is gone by the reveal's half-way point, so explored ground and the frontier band never carry
+        /// it. HLSL twin: MapFogVeil.
+        /// </summary>
+        public static float Veil(float strength, float fogVis) => Mathf.Clamp01(strength) * VeilMax * (1f - HlslSmooth(0f, .5f, fogVis));
+
+        /// <summary>Lane B593: the ink an unexplored surface keeps under <paramref name="veil"/>. HLSL twin: MapFogVeilInk.</summary>
+        public static float VeilInk(float veil) => 1f - (1f - VeilInkFloor) * Mathf.Clamp01(veil);
+
+        /// <summary>HLSL's smoothstep (Mathf.SmoothStep interpolates between two values instead).</summary>
+        internal static float HlslSmooth(float a, float b, float x)
+        {
+            float t = Mathf.Clamp01((x - a) / (b - a));
+            return t * t * (3f - 2f * t);
+        }
+
         /// <summary>Resolution of the smoothed Remastered fog mask texture (2x the 64x64 native grid).</summary>
         public const int SmoothSize = 128;
 

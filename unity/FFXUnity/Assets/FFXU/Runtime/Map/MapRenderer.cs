@@ -279,6 +279,21 @@ namespace FFXU.Runtime.RoomMap
             set { if (_fogCensus == value) return; _fogCensus = value; _live.HasBase = _still.HasBase = false; }
         }
         private bool _fogCensus;
+        /// <summary>Lane B593: the fog's strength, <c>_MapFogStyle.y</c> (0 = B539's relief look, 1 = the full veil).
+        /// A change redraws the room picture (live and still).</summary>
+        internal float FogStrength
+        {
+            get => _fogStrength;
+            set
+            {
+                float v = MapSettings.ClampFogStrength(value);
+                if (v == _fogStrength) return;
+                _fogStrength = v;
+                _fogVersion++;
+                _live.HasBase = _still.HasBase = false;
+            }
+        }
+        private float _fogStrength = MapSettings.DefaultFogStrength;
         private bool _fogDiag;
         /// <summary>Lane B501 census diagnosis (<c>--map-fog-walls=...-diag</c>): while on, the fog volume draws
         /// without its discards and tints every fragment by what its own ground lookup saw (the shader's
@@ -293,6 +308,9 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>Lane B501 census: the live targets' last drawn room picture, for <c>--map-fog-walls</c> read-backs.</summary>
         internal RenderTexture? LiveSceneForChecks => _live.Scene;
         internal RenderTexture? LiveAuxForChecks => _live.Aux;
+        /// <summary>Lane B593 census: the live room picture after the ink pass (what the map shows), for the
+        /// legibility measure.</summary>
+        internal RenderTexture? LiveBaseForChecks => _live.Base;
 
         // lane B501: the last census draw's camera, so a leaked census pixel can be unprojected to the world
         // position of the geometry that leaked (MapSelfTest.FogCensus logs it when a room fails)
@@ -1240,7 +1258,7 @@ namespace FFXU.Runtime.RoomMap
                 cmd.EnableKeyword(FogKeyword);
                 cmd.SetGlobalTexture(FogTex, fogTex);
                 cmd.SetGlobalVector(FogRect, _fogRect);
-                cmd.SetGlobalVector(FogStyle, new Vector4(_fogClassicLook ? 0f : 1f, 0f, 0f, 0f));
+                cmd.SetGlobalVector(FogStyle, new Vector4(_fogClassicLook ? 0f : 1f, _fogStrength, 0f, 0f));
                 FogStatePush('r');
                 var gpuVp = GL.GetGPUProjectionMatrix(projection, true) * view;
                 cmd.SetGlobalMatrix(FogClipToPlane, PlaneToClip(gpuVp, f.Pose.Target.y).inverse);
