@@ -135,6 +135,19 @@ and Home's escape not run live (no developer save); (c) a real room-changing sce
 figure, likely the game's own Rikku; (f) mutation H (`review-h.sh`, x-left after the land): 109 run, 106 passed, 1 failed (only
 `TheJechtShotDropIsReadByTheUpdateTakingStep`, as predicted), 2 skipped: the update-taking Step is covered.
 
+## B586 airship-glass-mouse: LANDED ba5f24fae (lane e634b0bd0, code c2f4326aa)
+Airship destination screen (Glass and Minimal): the wheel scrolls the list's top row, never the selection, and the
+row under the pointer is highlighted; hover on rows or map marks highlights and raises the name tag; the game's SE 1
+cursor sound, decoded once off the main thread, gated to one per row change (0.045 s minimum); AirshipUiLabelPlanner
+shows every label that fits and rotates crowded ones every 4.5 s; one shared PanelSortOrder list for every runtime
+PanelSettings site (AirshipScreen 4 < ModPanels 5 < GameUi 10 < HUD 40+), mouse input yields to any higher panel;
+marks with halo, ring and diamond; idle orbit at 50% while Glass/Minimal is open. Lane by agy Gemini 4 Neon; review
+agy Gemini 4 Neon: land, 3 fixes (orbit counter-yaw eased back to 0 on close, zero-alloc external covers + hidden
+toast hosts/off-screen bug report, label fade reversal + mid-swap overlap + non-finite guards). Filter 250/250. Batch
+260 post-land on x-left 266/266. Owner check 529.
+Follow-ups: (a) MovieFrameGenSelfTest and F11MovieFillSelfTest still set sortingOrder = 10 by hand (self-tests only;
+move to PanelSortOrder.GameUi).
+
 ## B578 moonflow-flora: LANDED df6d1761d (lane a9013a327, code d4464839e + merge bd0a80163)
 Moonflow region set (every genk room, Remastered; Classic draws none): the room is classed Field, so the generic ferns
 and generated bushes are gone; the room's own repeated small plants are re-instanced (water lilies, blossoms and reeds

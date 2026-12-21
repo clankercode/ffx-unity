@@ -3728,6 +3728,16 @@ third of the old amplitude). Classic draws none of it. Gallery: http://x-boss:10
 Look for a plant floating above open water or one hanging over a bank edge.
 Result:
 
+### 529. B586 airship-glass-mouse: wheel scrolls the destination list, hover names, cursor sound, more labels, HUD order
+Build: the first build with B586, Remastered. On the Airship bridge, open the destination screen in Glass, then
+Minimal: the mouse wheel scrolls the list (not the selection) and the row under the pointer lights up after a
+scroll; hovering a row or a map mark highlights it and shows its name; each row change plays the game's cursor sound
+once, never a burst on a fast wheel spin. More place names show, never overlapping each other, and crowded ones take
+turns every few seconds. Plugin windows, toasts and the bug report draw over the list, and clicking them never clicks
+through. Marks have a dark halo and ring. The globe spins at half speed while Glass/Minimal is open and lines up again
+when you back out to the game's own airship menu.
+Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
