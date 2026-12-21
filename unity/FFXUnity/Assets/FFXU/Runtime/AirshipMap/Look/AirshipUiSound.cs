@@ -38,7 +38,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// should play the cursor sound.</summary>
         public bool ShouldPlay(int row, int frame, float now)
         {
-            if (row < 0) return false;
+            if (row < 0 || !float.IsFinite(now)) return false;
             if (!_seeded)
             {
                 _lastRow = row;

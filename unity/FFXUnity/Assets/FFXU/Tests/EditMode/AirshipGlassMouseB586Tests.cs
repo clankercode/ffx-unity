@@ -537,6 +537,95 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void LabelFadeReversalResumesVisibilityAndNeverOverlapsMidSwap()
+        {
+            var screen = AirshipUiScreen.Create(AirshipUiTake.Glass);
+            try
+            {
+                screen.ReadDevices = false;
+                float now = 10f;
+                screen.Clock = () => now;
+                var size = new Vector2(140f, 32f);
+                // Place marks 0 and 1 at the same anchor so pose 0 (45 deg right) collides between them,
+                // while pose 1 (135 deg left) is disjoint.
+                screen.ConfigureMarkForLabelTest(0, new Vector2(900f, 500f), size);
+                screen.ConfigureMarkForLabelTest(1, new Vector2(900f, 500f), size);
+
+                // 1. Fade mark 0 in to full visibility at pose 0.
+                screen.ApplyLabelPlanForTest(0, wantShown: true, wantPose: 0, priority: 2, hoverActive: false, now);
+                screen.PoseForTest(now);
+                // High-FPS re-plan 0.001s later (while LabelVis <= 0.02): must not stall/restart the fade-in.
+                now += 0.001f;
+                screen.ApplyLabelPlanForTest(0, wantShown: true, wantPose: 0, priority: 2, hoverActive: false, now);
+                screen.PoseForTest(now);
+                now += 0.50f;
+                screen.PoseForTest(now);
+                Assert.That(screen.MarkLabelOpacity(0), Is.EqualTo(1f).Within(1e-3f), "mark 0 reached full opacity");
+
+                // 2. Start fading mark 0 out (e.g. brief hover elsewhere), then reverse mid-fade (> 0.02).
+                screen.ApplyLabelPlanForTest(0, wantShown: false, wantPose: AirshipUiLabels.None, priority: 2, hoverActive: true, now);
+                now += 0.03f;
+                screen.PoseForTest(now);
+                Assert.That(screen.MarkLabelOpacity(0), Is.GreaterThan(0.1f).And.LessThan(0.95f), "mark 0 is mid-fade-out");
+
+                screen.ApplyLabelPlanForTest(0, wantShown: true, wantPose: 0, priority: 2, hoverActive: false, now);
+                now += 0.50f;
+                screen.PoseForTest(now);
+                Assert.That(screen.MarkLabelOpacity(0), Is.EqualTo(1f).Within(1e-3f),
+                    "reversing fade-out mid-flight must return mark 0 to opacity 1 (never stuck invisible)");
+
+                // 3. Mark 0 swaps from pose 0 -> pose 1 while mark 1 tries to claim pose 0:
+                // mark 1 must wait while mark 0 is still > 0.02 at pose 0 so the two never overlap mid-swap.
+                screen.ApplyLabelPlanForTest(0, wantShown: true, wantPose: 1, priority: 2, hoverActive: false, now);
+                screen.ApplyLabelPlanForTest(1, wantShown: true, wantPose: 0, priority: 2, hoverActive: false, now);
+                now += 0.04f; // mark 0 still fading out at pose 0 (~0.8 opacity)
+                screen.PoseForTest(now);
+                Assert.That(screen.MarkLabelOpacity(0), Is.GreaterThan(0.2f), "mark 0 still visible at old pose 0");
+                Assert.That(screen.MarkLabelOpacity(1), Is.LessThanOrEqualTo(0.02f),
+                    "mark 1 must not fade in at pose 0 while mark 0 is still vacating pose 0");
+
+                // Once mark 0 crosses midpoint (opacity 0 at old pose 0 -> switches to pose 1), mark 1 fades in cleanly.
+                for (int i = 0; i < 60; i++)
+                {
+                    now += 1f / 60f;
+                    screen.PoseForTest(now);
+                }
+                Assert.That(screen.MarkLabelOpacity(0), Is.EqualTo(1f).Within(1e-3f), "mark 0 settled at pose 1");
+                Assert.That(screen.MarkLabelOpacity(1), Is.EqualTo(1f).Within(1e-3f), "mark 1 settled at pose 0");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+            }
+        }
+
+        [Test]
+        public void PlannerAndSoundGateHandleEmptyAndNonFiniteInputsSafely()
+        {
+            var planner = new AirshipUiLabelPlanner();
+            var emptyIn = Array.Empty<LabelPlanItem>();
+            var emptyOut = Array.Empty<LabelPlanOut>();
+            var screen = new Rect(12f, 12f, 1896f, 1056f);
+            Assert.That(planner.Plan(emptyIn, 0, screen, Array.Empty<Rect>(), 0, epoch: 0, emptyOut), Is.False);
+
+            var items = new[]
+            {
+                new LabelPlanItem { Clear = true, At = new Vector2(float.NaN, 500f), Size = new Vector2(120f, 30f), Home = new LabelPose(45f, 52f, 1), CurrentPose = AirshipUiLabels.None, Priority = 2 },
+                new LabelPlanItem { Clear = true, At = new Vector2(900f, 500f), Size = new Vector2(120f, 30f), Home = new LabelPose(45f, 52f, 1), CurrentPose = AirshipUiLabels.None, Priority = 2 },
+            };
+            var output = new LabelPlanOut[2];
+            planner.Plan(items, 2, screen, Array.Empty<Rect>(), 0, epoch: 0, output);
+            Assert.That(output[0].WantShown, Is.False, "NaN anchor is safely skipped");
+            Assert.That(output[1].WantShown, Is.True, "valid sibling is still placed cleanly");
+
+            var gate = new AirshipUiCursorSoundGate();
+            gate.Snap(0);
+            Assert.That(gate.ShouldPlay(1, frame: 5, now: float.NaN), Is.False, "NaN clock rejected");
+            Assert.That(gate.ShouldPlay(1, frame: 6, now: float.PositiveInfinity), Is.False, "Infinity clock rejected");
+            Assert.That(gate.ShouldPlay(1, frame: 7, now: 1.0f), Is.True, "valid move plays after rejected non-finite clocks");
+        }
+
+        [Test]
         public void EveryUniqueDestinationHasAMapMarkInBothGlassAndMinimal()
         {
             foreach (var take in new[] { AirshipUiTake.Glass, AirshipUiTake.Readout })
