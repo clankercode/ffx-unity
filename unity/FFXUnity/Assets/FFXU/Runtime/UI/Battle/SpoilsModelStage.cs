@@ -146,6 +146,11 @@ namespace FFXU.Runtime.UI.Battle
         internal long FallbackDraws { get; private set; }
         /// <summary>For the cost check: disables 3D spoils rendering without changing the saved setting.</summary>
         internal static bool SuppressRender;
+        /// <summary>
+        /// Lane B590's before pictures (<c>--drops-3d-legacy</c>, self-test only): skinned parts are neither skinned
+        /// for the stage nor framed as posed, as before the fix, so one player shows both.
+        /// </summary>
+        internal static bool LegacySkinningForTest;
         /// <summary>The colour behind the models (lane B182: the Equipment page's Classic tile is navy).</summary>
         internal Color Backdrop = TileBackdrop;
 
@@ -450,7 +455,7 @@ namespace FFXU.Runtime.UI.Battle
                 // camera; cmd.DrawRenderer then drew a skinned weapon (Rikku's, Lulu's, Kimahri's...) from a skin
                 // buffer that was never written: a speck in the tile's corner. Skin on every draw, as BattlePortraits
                 // and LoadingView do for their hidden actors.
-                if (part.Renderer is SkinnedMeshRenderer skin)
+                if (part.Renderer is SkinnedMeshRenderer skin && !LegacySkinningForTest)
                 {
                     skin.forceMatrixRecalculationPerRender = true;
                     skin.updateWhenOffscreen = true;
@@ -545,7 +550,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (part.Renderer == null || part.Mesh == null) continue;
                 var m = toStage * part.Renderer.transform.localToWorldMatrix;
                 var b = part.Mesh.bounds;
-                if (part.Renderer is SkinnedMeshRenderer skin)
+                if (part.Renderer is SkinnedMeshRenderer skin && !LegacySkinningForTest)
                 {
                     // lane B590: frame what is drawn: the mesh as its bones pose it, not its bind-pose box
                     _bakeScratch ??= new Mesh { name = "FFXU spoils 3D bake", hideFlags = HideFlags.HideAndDontSave };
