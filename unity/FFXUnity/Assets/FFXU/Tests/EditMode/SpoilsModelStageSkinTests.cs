@@ -4,10 +4,12 @@
 // checks need no game data: a made-up skinned model whose bone holds it far from its bind pose.
 #nullable enable
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests.EditMode
 {
@@ -103,6 +105,28 @@ namespace FFXU.Tests.EditMode
                 Assert.That(skin, Is.Not.Null, "the model was taken off the pivot before the slot cleared");
                 Assert.That(skin.forceMatrixRecalculationPerRender, Is.False, "nothing draws it by hand any more");
                 Assert.That(skin.updateWhenOffscreen, Is.True, "on before the stage came, so on after it leaves");
+            }
+            finally { stage.Dispose(); }
+        }
+
+        [Test]
+        public void AModelThatMovedAfterItWasStagedIsNamedOnceItIsDrawn()
+        {
+            // the owner's Devastator tile (2026-12-22) drew a whole claw, small and off-centre: drawn where it was not
+            // framed. The stage now says in the log what it framed, and whether the model was still there once drawn
+            var (model, _) = NewSkinnedWeapon(Vector3.zero);
+            var stage = new SpoilsModelStage();
+            try
+            {
+                LogAssert.Expect(LogType.Log, new Regex(@"ffx spoils 3D: w061 staged: 1 part\(s\), 1 skinned; size .*, camera [0-9.]+"));
+                stage.StageSlotForTest(model, "w061");
+                Assert.That(stage.FramingHeld(0), Is.True, "nothing has moved it");
+                LogAssert.NoUnexpectedReceived();
+
+                model.Root.transform.localPosition += Vector3.right; // something re-poses the instance after staging
+                LogAssert.Expect(LogType.Log, new Regex(
+                    @"ffx spoils 3D: w061 moved after staging: size .*, centre .+, framed on .+"));
+                Assert.That(stage.FramingHeld(0), Is.False, "the tile's camera no longer has it in the middle");
             }
             finally { stage.Dispose(); }
         }
