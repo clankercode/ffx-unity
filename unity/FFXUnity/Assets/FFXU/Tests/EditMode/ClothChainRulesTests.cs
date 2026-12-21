@@ -491,8 +491,12 @@ namespace FFXU.Tests.EditMode
                 FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
                 var tris = new[]
                 {
-                    new Vector3(-400f, floorY, -400f), new Vector3(400f, floorY, -400f), new Vector3(400f, floorY, 400f),
-                    new Vector3(-400f, floorY, -400f), new Vector3(400f, floorY, 400f), new Vector3(-400f, floorY, 400f),
+                    // the ground the root stands on (the cloth's floor is found from the root), and a floor at floorY
+                    // under the hem, a step the root is not on
+                    new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, -400f), new Vector3(400f, 0f, 400f),
+                    new Vector3(-400f, 0f, -400f), new Vector3(400f, 0f, 400f), new Vector3(-400f, 0f, 400f),
+                    new Vector3(-400f, floorY, 0.5f), new Vector3(400f, floorY, 0.5f), new Vector3(400f, floorY, 400f),
+                    new Vector3(-400f, floorY, 0.5f), new Vector3(400f, floorY, 400f), new Vector3(-400f, floorY, 400f),
                 };
                 FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
                 bool was = ClothChainDriver.FloorEveryPath;
