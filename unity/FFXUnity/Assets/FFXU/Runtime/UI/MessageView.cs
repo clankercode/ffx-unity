@@ -2141,11 +2141,9 @@ namespace FFXU.Runtime.UI
         /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
         /// </summary>
         /// <summary>
-        /// Lane B389: returns the laid-out box of window <paramref name="id"/> in <c>_root</c> coordinates when shown,
-        /// so overlays anchored to a game window (e.g. the Classic blitz tech footer under window 4) never overlap it.
+        /// Lane B587: <see cref="TryWindowRect"/> in panel coordinates (as <c>worldBound</c>), for a check that a hint
+        /// elsewhere on the screen never covers a game window.
         /// </summary>
-        /// <summary>Lane B587: <see cref="TryWindowRect"/> in panel coordinates (as <c>worldBound</c>), for a check that a
-        /// hint elsewhere on the screen never covers a game window.</summary>
         internal bool TryWindowPanelRect(int id, out Rect rect)
         {
             if (!TryWindowRect(id, out var r)) { rect = default; return false; }
@@ -2153,6 +2151,10 @@ namespace FFXU.Runtime.UI
             return true;
         }
 
+        /// <summary>
+        /// Lane B389: returns the laid-out box of window <paramref name="id"/> in <c>_root</c> coordinates when shown,
+        /// so overlays anchored to a game window (e.g. the Classic blitz tech footer under window 4) never overlap it.
+        /// </summary>
         internal bool TryWindowRect(int id, out Rect rect)
         {
             if (_windows.TryGetValue(id, out var w) && w.Shown && w.Seen)
