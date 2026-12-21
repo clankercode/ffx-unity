@@ -89,6 +89,20 @@ Native set; the same holds for any uncovered room with a long foliage build. Fix
 drawn frame (or fade plants in) until the foliage build ends, capped like the 2 s reveal timeout; census uncovered
 room entries for frames drawn before plants.
 
+## B588 showcase-clips tooling: LANDED 4b921db51 (review branch 018831382, lane head 145f0ff97)
+Dev-only capture for the owner's announcement clips: `--selftest-showcase=` (q97/PNG frames, WAV, path camera, HUD
+off), a lockstep clip clock (HoldPause + Step, updates 1,0,1,0 at 60 fps), route A audio (800 samples pulled per
+frame), the pre-clip `--showcase-walk`. Class fix b9c995e61: since B524 (12-18) FieldLoopDriver.Idle zeroed every
+stick each frame, so every stick-driven self-test travelled 0 units; the driver now clears only its own stick
+(WalkModel wall devsave 67: 0.0 on all legs → 91/4.2/106.5/33.5). WarpWait.HoldsClear/GameRunning/UntilGameRunning
+gate five walkers; a capped wait must fail its caller (source-scan test). Opus high review: land with follow-ups, fix
+4a5400250 (GameRunning restarts its count when the update count drops after a load). EditMode 163/163; batch 263
+198/198. Footage stays out of git (`/data/progress/ffxu/showcase/`, gallery `ffxu/showcase/`).
+Follow-ups: (a) the clip records through a room change (lane is adding an exit guard); (b) PullFrames sleeps 1 ms
+on the main thread per refused pull, fine offline only; (c) HideOverlays allocates a closure every 16th frame in a
+showcase run; (d) note the scan test's `held`/`capped` next-line rule in WarpWait's docs; (e) the lane's later
+commits (exit guard, fail-cause message) need a short delta review.
+
 ## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
 Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
 has 7 places, so the Sisters (battlers 15-17) stood at the origin, 1636 away, and Yuna's exit walk never arrived.
