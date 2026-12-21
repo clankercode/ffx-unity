@@ -648,7 +648,8 @@ namespace FFXU.Runtime
         /// <summary>Analog left stick (x right, y forward in active view frame, [-1, 1]) driven by click-to-move;
         /// merged into pad 0 before <see cref="Turn"/> is applied. Any real key or pad input wins.</summary>
         internal static Vector2 SyntheticStick;
-        /// <summary>Invoked right before polling mouse buttons so click-to-move can claim a field click before the game sees it.</summary>
+        /// <summary>Invoked right before polling mouse buttons so click-to-move can claim a field click before the game sees it.
+        /// Lane B587: several screens hook it (click-to-move, the airship top menu): add and remove with += and -=.</summary>
         internal static Action? BeforeMousePoll;
         private static int _withholdMouseMaskPending;
         /// <summary>Withholds mouse button 0 (left click) from the game until it is released.</summary>

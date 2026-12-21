@@ -66,6 +66,16 @@ int32_t ffxu_completion_navmap(ffxu_game *g, ffxu_completion_navmap *out);
  * row is out of 1..26 (out untouched then). Lane B463b. */
 int32_t ffxu_completion_navmap_list(ffxu_game *g, uint8_t *out, int32_t cap);
 
+/* ffxu_completion_navmap_cursor: the NavMap event's cursor alone (hi/hiku2100 worker 9: v7 = row, v16 = last
+ * row), whatever its list holds: the game's own top menu (List / Input / Search) has v16 = 2 and no list yet.
+ * Returns 1 while active. Lane B587. */
+typedef struct ffxu_completion_navmap_cursor {
+    uint32_t active;    /* 1 when hi/hiku2100 runs and 0 <= v7 <= v16 */
+    int32_t row;        /* v7 */
+    int32_t last_row;   /* v16 */
+} ffxu_completion_navmap_cursor;
+int32_t ffxu_completion_navmap_cursor(ffxu_game *g, ffxu_completion_navmap_cursor *out);
+
 #ifdef __cplusplus
 }
 #endif
