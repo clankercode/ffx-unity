@@ -1194,8 +1194,17 @@ namespace FFXU.Tests.EditMode
             // it on the next. Rule: after every tick, whatever path stepped it, every draped joint is on or above the
             // floor. Here: a cut, a second of standing, a paused frame with the hips dropped (a crouch), a second, a cut.
             var (before, _, _) = WorstUnderFloor(floorEveryPath: false);
+            // Lane B585 (jump trace): the floor pass also refused a link whose joint was under half a clearance over the
+            // tip's floor (a joint lying on the ground beside the raised floor its tip went onto): the rule as it was
+            float oldGuard;
+            try
+            {
+                ClothChainDriver.ParentGuardOld = true;
+                (oldGuard, _, _) = WorstUnderFloor(floorEveryPath: true);
+            }
+            finally { ClothChainDriver.ParentGuardOld = false; }
             var (after, frames, where) = WorstUnderFloor(floorEveryPath: true);
-            TestContext.WriteLine($"deepest joint under the floor over {frames} drawn frames: {before:F3} -> {after:F3}{where}");
+            TestContext.WriteLine($"deepest joint under the floor over {frames} drawn frames: {before:F3} -> old parent guard {oldGuard:F3} -> {after:F3}{where}");
             Assert.Greater(before, .2f, "the cut and the paused frame leave the hem under the floor today (the fault)");
             Assert.LessOrEqual(after, .02f, $"a drawn frame shows a joint under the floor:{where}");
         }
