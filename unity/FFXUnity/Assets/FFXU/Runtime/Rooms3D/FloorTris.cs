@@ -44,6 +44,24 @@ namespace FFXU.Runtime.Rooms3D
         // not every piece of the room; rebuilt by Refresh when one moves, hides or shows
         private readonly int[] _moving;
         private int _movingCount;
+        // Lane B585 (round 3 cost): each triangle's footprint (Footprint), baked with its corners
+        private readonly float[] _box;
+
+        /// <summary>Lane B585 (round 3 cost): the footprint <see cref="Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt"/>
+        /// tests first (min x, max x, min z, max z), worked out the same way, into <paramref name="box"/> at
+        /// <paramref name="at"/>.</summary>
+        internal static void Footprint(Vector3 a, Vector3 b, Vector3 c, float[] box, int at)
+        {
+            box[at] = Mathf.Min(a.x, Mathf.Min(b.x, c.x));
+            box[at + 1] = Mathf.Max(a.x, Mathf.Max(b.x, c.x));
+            box[at + 2] = Mathf.Min(a.z, Mathf.Min(b.z, c.z));
+            box[at + 3] = Mathf.Max(a.z, Mathf.Max(b.z, c.z));
+        }
+
+        /// <summary>Lane B585 (round 3 cost): true where the height test's own footprint test would refuse the point:
+        /// the same comparisons on the same numbers, so a search gives what it gave without it.</summary>
+        internal static bool Outside(float[] box, int at, float x, float z) =>
+            x < box[at] - 1e-4f || x > box[at + 1] + 1e-4f || z < box[at + 2] - 1e-4f || z > box[at + 3] + 1e-4f;
 
         /// <summary>Builds the corners and the grid (any thread: touches no Unity object but the matrices given).</summary>
         internal FloorTris(Piece[] pieces)
@@ -58,6 +76,7 @@ namespace FFXU.Runtime.Rooms3D
             }
             Corners = new Vector3[corners];
             PieceOf = new int[corners / 3];
+            _box = new float[corners / 3 * 4];
             float minX = float.PositiveInfinity, minZ = float.PositiveInfinity, maxX = float.NegativeInfinity, maxZ = float.NegativeInfinity;
             for (int p = 0; p < pieces.Length; p++)
             {
@@ -134,6 +153,8 @@ namespace FFXU.Runtime.Rooms3D
                 min = Vector3.Min(min, w);
                 max = Vector3.Max(max, w);
             }
+            for (int t = pc.Start / 3; t < (pc.Start + pc.Local.Length) / 3; t++)
+                Footprint(Corners[t * 3], Corners[t * 3 + 1], Corners[t * 3 + 2], _box, t * 4);
             pc.Min = min;
             pc.Max = max;
         }
@@ -197,6 +218,7 @@ namespace FFXU.Runtime.Rooms3D
         private void Test(int t, Vector3 at, float top, ref float best, ref Vector3[]? arr, ref int hit)
         {
             int i = t * 3;
+            if (Outside(_box, t * 4, at.x, at.z)) return;
             if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(Corners[i], Corners[i + 1], Corners[i + 2], at.x, at.z, out float y))
                 return;
             if (y > top || y <= best) return;
