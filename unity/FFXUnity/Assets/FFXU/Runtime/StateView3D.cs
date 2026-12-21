@@ -2704,6 +2704,7 @@ namespace FFXU.Runtime
             Rooms3D.WalkMeshFloor.Tick(cur.World.Level, cur.World.Map, IsBattleSnapshot(cur));
             // Lane B585: a 3D room's drawn floor beside its walk mesh (the Airship's plating stands above its walk mesh)
             Rooms3D.DrawnFloor.Tick(MapParts, IsBattleSnapshot(cur));
+            Animation.ClothChainDriver.TraceUpdate = cur.Update;
             foreach (var kv in _actors)
             {
                 var n = kv.Value;
