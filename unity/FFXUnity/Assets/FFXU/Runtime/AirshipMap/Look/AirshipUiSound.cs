@@ -128,9 +128,17 @@ namespace FFXU.Runtime.AirshipMapLooks
                         }
                     }
                 }
-                if (bank == null || sample < 0) return;
+                if (bank == null || sample < 0)
+                {
+                    Debug.LogWarning("ffx airship ui: cursor sound SE 1 not found in classic sfx banks");
+                    return;
+                }
                 var (info, pcm) = game.ClassicSound(bank, sample);
-                if (!info.found || info.rate <= 0 || info.channels <= 0 || pcm == null || pcm.Length < 2) return;
+                if (!info.found || info.rate <= 0 || info.channels <= 0 || pcm == null || pcm.Length < 2)
+                {
+                    Debug.LogWarning("ffx airship ui: cursor sound SE 1 PCM decode failed (" + bank + " sample " + sample + ")");
+                    return;
+                }
                 int sampleCount = pcm.Length / 2;
                 var floats = new float[sampleCount];
                 for (int i = 0; i < sampleCount; i++)
@@ -138,6 +146,9 @@ namespace FFXU.Runtime.AirshipMapLooks
                     short s = (short)(pcm[i * 2] | (pcm[i * 2 + 1] << 8));
                     floats[i] = s / 32768f;
                 }
+                int frames = sampleCount / Math.Max(1, info.channels);
+                Debug.Log("ffx airship ui: loaded cursor sound SE 1 (" + info.rate + " Hz, " + info.channels + " ch, "
+                    + (frames * 1000 / Math.Max(1, info.rate)) + " ms)");
                 lock (Sync)
                 {
                     _pendingSamples = floats;

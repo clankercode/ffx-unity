@@ -222,7 +222,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 yield return Steps(6);
                 if (s.Cursor.Index != rowBefore + 3) { Finish(false, $"{name}: small mouse move after wheel reset Index to {s.Cursor.Index}, expected {rowBefore + 3}"); yield break; }
                 if (s.CursorSoundsPlayed <= soundsBefore) { Finish(false, $"{name}: wheel row changes played no cursor sound ({s.CursorSoundsPlayed} vs {soundsBefore})"); yield break; }
-                Say($"{name}: wheel scrolled Top {topBefore}->{s.Cursor.Top}, highlight {rowBefore}->{s.Cursor.Index}, sounds={s.CursorSoundsPlayed - soundsBefore}");
+                Say($"{name}: wheel scrolled Top {topBefore}->{s.Cursor.Top}, highlight {rowBefore}->{s.Cursor.Index}, sounds={s.CursorSoundsPlayed - soundsBefore}, clipReady={AirshipUiCursorSound.ClipReady}");
                 yield return Shot(shots, name + "-wheel-" + size + ".png");
                 s.Wheel(-3); yield return Steps(12);
 
