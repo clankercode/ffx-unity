@@ -1,6 +1,355 @@
-blocked 7fb328f75
+partial e14e7889d
 
-# B585 wedding-train-floor: report
+# B585 wedding-train-floor: report (round 2, final)
+
+Lane `lane/wedding-train-floor`, Opus (high). Owner report (build 277, hiku19, map 374): "yuna's wedding dress
+tail/end does interact with the ground, but it's flickering a lot and clips into the ground a lot."
+
+## Summary
+
+- **Round 1 (kept, 9faefe16c).** One guard in the cloth floor pass let joints fall through the deck plating and jump
+  back. The fix removed those falls: the live trace went from 79 there-and-back events to 3. The panels between
+  joints still dipped under the plates.
+- **Round 2 (9abfa6a0e + 180d0f4c3): a draw-only skin lift.** After each cloth tick, the joints of any panel whose
+  drawn skin is under the floor are moved up for drawing only. The simulation never sees it. The lift comes off
+  before anything else poses or simulates in the next frame.
+  - New test `NoDrawnTrainVertexIsUnderTheDeckPlating`: red at 0.11-0.21 without the lift, green at 0.0000 with it.
+    The limit stays ≤ 0.02.
+  - The five still-train cases stay at 0.0000.
+- **The lead's three risks** (no-tick frames, readers between lift and restore, toggles mid-run) are covered by two
+  new tests and a list of readers. Checking them found one real gap: a driver that was not ticked again kept its
+  lift. It is fixed in 180d0f4c3 by `UnliftAll` at frame start, plus `Reset` and `Attach` unlifts.
+- **Live hiku19, judged by eye:** u361, u362, u363 and u503 show no plate cutting through the train; before, every
+  one of them did. **u502 still shows one dark wedge mid-train.** Flicker p99 went from 2.09 to 1.56, and updates
+  over 2 from 6 to 1.
+- **Partial** (lead's call, 12-22): a clear improvement, to be reviewed and landed now. Two items are left for
+  round 3:
+  1. The u502 wedge.
+  2. The deck test's `LastBack ≤ 0.05`, still red (0.071 / 0.125 / 0.160). This round's per-joint trace shows a
+     real mid-air bounce on a single plate top, not a plate-edge crossing, so I cannot argue that the limit is
+     wrong.
+  - The limit is unchanged. Only that test is marked `[Ignore("B585 round 3: ...")]`, with the measured values in
+    the message, so the suite is green and the red stays visible in the code.
+  - The skin lift does not touch the simulation, so it cannot close the bounce. What is left, and why, is under
+    "What is left".
+- Sweep 7 15 27 is exact. Cost: see the cost section.
+
+## What the hem test's −0.100 measures
+
+`AHemIsOnTheFloorEveryFrameItIsDrawn` (ClothSideTests) reads `WorstUnderFloor`: over every drawn frame, the deepest
+panel **joint** below the floor under it, as `floor height − joint height`, at scale 1.
+- Sign: **positive = under the floor**, negative = above it.
+- Limit: **≤ 0.02** (a joint may sit at most 0.02 × scale under the floor).
+- −0.100 means the deepest joint in the run rests 0.100 **above** the 1.4 plate. That is exactly `FloorClearance`
+  (0.1 × scale), the height the floor rule keeps joints at. So it is a pass, not a sink. On 0ca85ef47 the same test
+  read +0.332: joint 6 was 0.332 under the plate.
+- The test measures joints only, not the skinned vertices between them. The skin is what the owner sees cut by the
+  plates, so this round adds a second test for drawn vertices (below).
+
+Still from the shipping clip (`pa-hiku19w`, parent-guard fix, no draw lift), update 363, frame 351, flipped upright:
+`pics/hem-on-deck-pa-u363-f351.jpg`. The hem lies on the deck plating with no gap, but one plate still shows
+through the panel near the lower left. That is the skin dip the draw lift is meant to remove.
+
+## Round 2: the drawn train lifted onto the floor (follow-up 1)
+
+### Design (9abfa6a0e)
+
+`ClothChainDriver.LiftForDraw` (ClothSkinLegs.cs) runs at the end of every cloth tick, after the joint rule
+(`OnFloorCapsule` with the parent guard), the skin pass and the end-of-tick rest. For each CPU skin sample (≤ 768,
+the set the skin floor already uses):
+- The sample is skinned from the bones' current matrices.
+- Its floor is found the way the skin floor finds it: `FloorUnder` (walk-mesh tris gathered this tick + the drawn
+  floor grid `WalkFloor.TryDrawnAbove` + the root plane), with the ceiling `SkinCeiling`. That ceiling is the
+  highest floor under the sample's carrying links' tips plus `SkinStepTolerance` (0.1 × scale), so a sample beside
+  a plate it is not over is never put on it. No raycasts: the grid answers.
+- A sample under floor + `FloorClearance` (0.1 × scale) asks each chain joint it is skinned to for `need / weight`,
+  capped at `DrawLiftMax` (0.5 × scale; deeper than that is a joint the floor rule lost, not cloth between joints).
+  Each joint is drawn at the largest lift its samples ask. Joints with no asking samples keep their ancestors' lift.
+- Only the transforms move, straight up. The chain's state (CurTip, PrevTip, the floor contacts) is untouched, and
+  `UnliftForDraw` puts every moved joint back at the start of the next world frame (180d0f4c3: `UnliftAll` before
+  the ragdolls and the pose; see the risks section), before anything poses or simulates from it. A joint posed
+  by someone else in between (localPosition no longer what the lift left) is not touched.
+- Every draw of the train (colour, depth, shadow, outline) uses those bones, so all of them see the lift.
+- Buffers are per chain and made once (`Lift`, `LiftFrom`, `LiftTo`, `LiftY0`, `LiftMoved`): no per-frame
+  allocation. `--no-cloth-draw-lift` turns it off.
+
+Why the CPU bones and not the shader: the character shader (ClassicSurface.hlsl Vert under FFX_CHARACTER/FFX_CLOTH)
+has no free per-vertex channel on this mesh (uv4/uv5 carry the hair weights, uv6/uv7 the cloth set), so a per-vertex
+floor height could not be handed to the GPU without a new vertex stream.
+
+### Tests that fail first
+
+`NoDrawnTrainVertexIsUnderTheDeckPlating` (new): the deck-plating train (strips 0.8 wide, plates `deck` higher,
+a floor 50 below), lying still and dragged at walking speed. It measures the deepest drawn cloth vertex under the
+floor under it (positive = under), after the train has settled. Limit ≤ 0.02 × scale, unchanged.
+
+| deck plates | lift off: still | lift off: dragged | lift on: still | lift on: dragged | limit |
+|---|---|---|---|---|---|
+| 0.04 | 0.1116 FAIL | 0.1562 FAIL | 0.0000 PASS | 0.0000 PASS | ≤ 0.02 |
+| 0.07 | 0.1116 FAIL | 0.1859 FAIL | 0.0000 PASS | 0.0000 PASS | ≤ 0.02 |
+| 0.09 | 0.1116 FAIL | 0.2057 FAIL | 0.0000 PASS | 0.0000 PASS | ≤ 0.02 |
+
+The five still-train cases (`ATrainLyingOnTheFloorLiesStill`, ribs 0/0.15/0.8 × thickness 0/0.3): joint step 0.0000
+and skin step 0.0000 in all five, with the lift on (the default).
+
+Red then green on x-left (`ClothChainRulesTests|ClothSideTests|Rooms3DTests`, 87 tests; `runs/redgreen3.sh`, logs
+`logs/red-lift.log` and `logs/green-lift.log`):
+
+| run | passed / total | failed |
+|---|---|---|
+| red: 9abfa6a0e with the `LiftForDraw()` call taken out by hand | 81 / 87 | the 3 new drawn-vertex cases (0.1116 each), the 3 deck `LastBack` cases |
+| green: 9abfa6a0e as committed | 84 / 87 | only the 3 deck `LastBack` cases (0.0713 / 0.1247 / 0.1604, the same as red) |
+
+The hem test (`AHemIsOnTheFloorEveryFrameItIsDrawn`) passes in both at −0.100, and the five still cases are 0.0000
+in both.
+
+### The deck test's 0.05: still red, and the limit stands
+
+`ATrainOnDeckPlatingOverADropDoesNotJump` asserts three things. Two pass: the lying train does not move (0.0000)
+and nothing sinks through the plating (deepest skin −0.14 to −0.19, i.e. above it). The third, `LastBack ≤ 0.05`,
+fails at 0.0713 / 0.1247 / 0.1604 (plates 0.04 / 0.07 / 0.09). That is the same as round 1, and the same with the
+lift off. The lift does not touch the simulation, so it cannot change these numbers.
+
+Round 1 guessed that this was a joint crossing a plate edge: up onto the plate, then back. This round ran a
+per-joint trace to check (the test, plus a temporary log of where `LastBack` happens; not committed;
+`logs/deck-trace.keep.log`). The trace rules that guess out:
+
+| plates | frame | joint | move up, then back (y) | floor under the joint (before / between / after) | joint height over the plate |
+|---|---|---|---|---|---|
+| 0.04 | 133 | SkeletonNode_32 | +0.071, −0.080 | 0.04 / 0.04 / 0.04 | 0.35 |
+| 0.07 | 226 | SkeletonNode_32 | +0.123, −0.139 | 0.07 / 0.07 / 0.07 | 0.34 |
+| 0.09 | 226 | SkeletonNode_32 | +0.159, −0.179 | 0.09 / 0.09 / 0.09 | 0.34 |
+
+- The floor under the joint stays the same plate top for all three updates, so no edge is crossed.
+- The joint is 0.34 above the plate, well clear of it and of the 0.1 clearance. It goes up and comes back in mid-air.
+- The bounce grows with the plate height, at about 1.8 × the plate. So the plating drives it, but through something
+  other than the floor under this joint. Two suspects: the footprint floor of a neighbouring link, which sees the
+  highest plate under its disc, or the skin pass.
+
+So the 0.05 limit is **not** shown to be wrong. This is a real there-and-back of a simulated joint, larger than the
+limit, on the deck plating. I did not loosen the test. Its stage-by-stage cause (pose, physics, skin, rest) was not
+traced this round, because the jump trace is a start-up flag the EditMode test cannot turn on. That trace is the
+next step (follow-up 1 below).
+
+### The lift-then-restore risks (lead, round 2)
+
+The draw lift moves cloth joint transforms up after the cloth tick, so the drawn train lies on the plating. The
+simulation never sees the lift. Three risks were checked: frames with no tick, readers between lift and restore,
+and the tick or the lift being turned off mid-run. Checking them found one real gap, now fixed in 180d0f4c3:
+- Before the fix, the lift came off only at the start of that driver's next tick.
+- A driver that was not ticked again kept its lift. That happened in the Classic look (F7), when the actor was not
+  posed, when it was pooled at a room change, and when an attach replaced or dropped the driver.
+- In the next frame, the game's pose, its between-update blend and the ragdolls also saw the lifted joints first.
+
+The fix:
+- `ClothChainDriver.UnliftAll()` runs once per world frame in `StateView3D.LateUpdateCore`. It runs just before
+  `BeforeActors` (the ragdolls) and `UpdateActors` (the game's pose and its blend). Every driver that lifted anything
+  is on a small static list. The lift comes off whether or not that driver is ticked again.
+- `ClothChainDriver.Reset()` (the pool) unlifts first.
+- `Attach` unlifts the old driver before a new `BoneDriver` reads the bones.
+- A lift now lasts from the end of the cloth tick to the end of that frame's drawing, and no longer.
+
+**(1) Frames with no tick (60 fps over 30 updates).**
+- `TickReplacementCloth` runs on every drawn frame. On a frame with no new game time it ticks with dt 0 rather than
+  skipping, so there is no frame without a tick while the cloth is shown.
+- On each frame the order is:
+  1. UnliftAll: last frame's lift comes off.
+  2. The game's pose and the between-update blend write the bones.
+  3. The cloth tick turns the chain joints from its own state (CurTip, PrevTip). It never reads a joint's
+     localPosition. The lift has already come off when step 1 ran.
+  4. LiftForDraw lifts the joints again, from scratch.
+- This rules out all three failure modes:
+  - **Lost:** every drawn frame is lifted.
+  - **Applied twice:** each lift is computed from the unlifted pose.
+  - **Blended into the next pose:** the blend only writes the game skeleton. It never reads a cloth joint, and it
+    runs after the unlift.
+- The restore puts a joint back only if its localPosition is still what the lift left. A joint that someone else
+  posed since then is not touched.
+- Test `FramesWithNoTickNeitherLoseNorStackTheLift`: the deck-plating train is dragged at walking speed, drawn at two
+  frames per update, with every other tick at dt 0. Results:
+  - drawn vertex under the floor: 0.0000 (limit 0.02);
+  - last lift: 0.2181 (no more than one lift, at most `DrawLiftMax`);
+  - simulated joints after the unlift against a run with no lift at all: 0.000000 (limit 1e-5).
+
+**(2) What reads cloth joints between the lift and the restore.**
+
+| Reader | When | Reads | Sees the lift? | OK? |
+|---|---|---|---|---|
+| Skinned mesh draw: colour, depth, shadow caster, outline (`SkinnedMeshRenderer` bones) | render, after LateUpdate | cloth joints | yes | wanted: this is what the lift is for |
+| Pyrefly / stone-crumble emitters (`BodySampler`, CPU skinning from `skin.bones`) | LateUpdate (EffectsRuntime), after the cloth tick | all bones, cloth included | yes | yes: they start on the drawn surface |
+| Ragdolls (`RagdollDirector` BeforeActors/AfterActors) | before UpdateActors | the body rig's bones | no: UnliftAll runs first | yes |
+| Game pose and between-update blend (`RetargetClipPose`, `BoneDriver`) | UpdateActors | game skeleton, written onto the shown rig | no: runs after the unlift | yes |
+| Sockets and attachments (`PlaceOnSockets`, held gear) | after AfterActors, before the cloth tick | hand/back sockets on the body | no | yes |
+| Cameras and close-up / KO framing (`CameraModes` 120, `KoFraming`) | LateUpdate | the snapshot's game skeleton (`GameStateView.BonePoint`), not Unity transforms | no | yes |
+| Blob ground shadows (`GroundShadowView` 160) | LateUpdate | feet, pelvis, torso and head bones | no (no cloth joint) | yes |
+| Party hair (`PartyHairRuntime` 155) | LateUpdate | skips replacement models (their hair is a cloth chain) | no | yes |
+| Look-at / head turn | in the pose (UpdateActors) | head and neck | no | yes |
+| Menu figures (`MenuFigure`) | own tick | pass no actor root, so `_hasFloor` is false and there is no lift | no | yes |
+| Cloth self-tests (`WalkerDrapeAngleDeg`, `LastFloorContacts`) | read stored values | the chain's own state | no | yes |
+
+Everything that reads a cloth joint between the lift and the restore is drawing or sampling the drawn surface. Both
+should see the lifted train. Nothing that poses or simulates reads it.
+
+**(3) The tick or the lift turned off mid-run.**
+- Room change: the node is pooled. `Pool` calls `ClothChains.Reset()`, which now unlifts. UnliftAll at the next
+  frame start would also catch it.
+- Ragdoll handover: the ragdoll's `Override` takes the root while the cloth tick continues (`Ragdolled`). The
+  ragdolls run in BeforeActors, which is after UnliftAll, so they never see a lift.
+- F7 to Classic: `_replacementClothCount` is 0, so the cloth is not ticked. Before the fix, the last lift stayed on.
+  Now UnliftAll restores it on the next frame.
+- An attach that replaces or drops the driver unlifts it first. AttachStandIn destroys the instance, so there is
+  nothing left to restore.
+- Culled actors or reserve holders that are not ticked: UnliftAll restores them.
+- `--no-cloth-draw-lift`, or turning `DrawLift` off at run time: there is no new lift, and UnliftAll restores the
+  last one.
+
+Test `TheDrawingLiftComesOffWithoutAnotherTick`: the dragged deck train ends with the lift on (lift 0.2181; joints
+moved 0.2181). Then:
+- UnliftAll alone, with no further tick: joints match the run without the lift to within 0.000000; drivers left
+  lifted: 0.
+- Reset (the pool path) alone: joints match to within 0.000000.
+
+Run on x-left (`ClothChainRulesTests|ClothSideTests|Rooms3DTests`, 180d0f4c3, `logs/risks-test.log`):
+**89 tests, 86 passed, 3 failed**. The 3 failures are the deck `LastBack` cases, the same as before the fix. Both new
+risk tests pass. All 84 earlier passes still pass.
+
+## Live: hiku19 pair clips and pair sheets (round 2)
+
+All clips use the same exclusive x-left hiku19 wedding walk: devsave 107, `--mods`,
+`--selftest-walk-model=wall --walk-rest=1.5`, 60 fps capture. `runs/flicker_upd.py` scores one picture per game
+update, so the capture rate does not change the score.
+
+| clip | player | fps | updates scored | flicker mean | p95 | p99 | max | updates > 2 |
+|---|---|---|---|---|---|---|---|---|
+| `pb-hiku19w` (round 1) | 0ca85ef47, before this lane's guard fix | 43.5 | 478 | 0.383 | 1.235 | 2.092 | – | 6 |
+| `pa-hiku19w` (round 1) | 9faefe16c, guard fix, no lift | 43.1 | 479 | 0.430 | 1.750 | 2.153 | – | 9 |
+| `pn2-hiku19w` | 9abfa6a0e with `--no-cloth-draw-lift` | 27.2 | 251 | 0.375 | 1.565 | 1.929 | 2.547 | 1 |
+| **`pa2-hiku19w`** | **9abfa6a0e, draw lift on** | 34.8 | 469 | **0.338** | **1.180** | **1.562** | 2.151 | **1** |
+
+- The lift gives the lowest mean, p95 and p99 of the four clips.
+- `pb2` (0ca85ef47 again) did not record this round. On x-left, `mkdir -p` fails on the symlinked `classic` folder in
+  the before copy, so the run never made `data/out`. The folder is fixed on the box and in `runs/round2.sh`. The
+  round-1 `pb-hiku19w` clip comes from the same player with the same arguments, so it is the "before" clip in the
+  sheet below.
+- The clips use the 9abfa6a0e player. 180d0f4c3 only moves the restore to the start of the frame. In this walk Yuna's
+  cloth is ticked on every frame and nothing else poses her cloth joints, so the drawn picture is unchanged. It was
+  not recorded again.
+
+**Judged by eye.** The bar is "no plate cutting through the train". Each sheet shows the same updates side by side,
+the train crop flipped upright:
+- `pics/r2-pair-pb-pa2-u361-363-502-503.jpg`: before (0ca85ef47) on the left, lift on the right.
+- `pics/r2-pair-nolift-lift-u361-363-502-503.jpg`: the same build without and with the lift. Its left column has no
+  picture at u361 and u363, because that clip ran at 27 fps and those updates were never drawn. u362, u502 and u503
+  are there.
+
+| update | before / no lift | lift |
+|---|---|---|
+| u361 | plates cut through the panels (pb) | train whole on the plating: **pass** |
+| u362 | panels in strips with deck plates between them (pb and pn2) | train whole: **pass** |
+| u363 | plates cut through (pb) | train whole: **pass** |
+| u502 | several plates cut across the train (pn2: three strips) | **one** dark wedge mid-train, between two panel strips: **not a pass** |
+| u503 | the same strips | train whole: **pass** |
+
+`pics/r2-pa2-f444-453-u498-506.jpg` follows that wedge in the lift clip across u498-u506 (frames 444-453). It sits
+in the same place for about 8 updates and changes shape between them, and the green floor strip shows through it at
+f448 and f451. By eye I cannot tell whether a plate pokes up through a panel or the floor shows through a gap
+between two panels. The second seems more likely: one straight edge runs along a panel's side, and the floor shows
+through it. It is the only plate-like cut left in the shots I checked. Before the lift there were several on every
+one of these updates.
+
+## maca01 (round 2)
+
+`r2-maca01` (9abfa6a0e, devsave 67, `--walk-jump=215,0`): `pics/r2-maca01-sheet.jpg`, 9 frames across 611. The train
+lies whole on the floor in every frame, and the B577 frames 314-315 look the same as in round 1. No regression.
+
+## Cost (round 2)
+
+The bench ran on x-left with `--exclusive`, in 20 s windows, with before and after interleaved (B A B A) and two rounds
+per room (`runs/bench.sh`, summary from `runs/bench-sum.py bench`).
+- **Before:** 0ca85ef47, the base player with no B585 change.
+- **After:** 9abfa6a0e, round 1's guard fix plus the draw lift. 180d0f4c3 only moves the restore to frame start, a
+  list walk over the drivers that lifted (one here), so it was not benched again.
+- **Rooms:** hiku19 (devsave 107, wedding Yuna standing on the deck) and maca01 (devsave 67, warp 215,0).
+
+Main is main-thread work minus sleeps and waits. Times are in ms and are the means of the two rounds. GC is managed
+allocation per frame (1 KB = 1024 B).
+
+| room | build | main mean | main p95 | render mean | GPU mean | GPU p95 | cloth pose/actors_total | GC B/frame |
+|---|---|---|---|---|---|---|---|---|
+| hiku19 | before | 7.63 | 16.72 | 1.53 | 4.38 | 5.20 | 0.565 | 5053 |
+| hiku19 | after | 7.18 | 15.07 | 1.43 | 4.51 | 5.19 | 0.552 | 5028 |
+| maca01 | before | 5.18 | 7.55 | 0.95 | 2.21 | 2.21 | 0.441 | 4342 |
+| maca01 | after | 5.02 | 7.41 | 0.93 | 2.40 | 2.62 | 0.421 | 4311 |
+
+- **Main thread and GC:** no cost shows. After is 0.15-0.45 ms lower on main, and GC is the same to within about
+  30 B/frame. Both are run-to-run noise.
+  - hiku19's first round was noisy on both builds: main p95 was 20.9 before and 17.8 after. In the second round it
+    was 12.6 and 12.3.
+  - The lift allocates nothing per frame. The driver list grows once, when a driver first lifts.
+- **GPU:** the lift adds no draw, pass or vertex, because it only moves joint transforms before skinning. Even so, GPU
+  reads in steps on this box: maca01's percentiles only ever land on 2.20 or 2.62.
+  - maca01's after-runs put more frames on the upper step, giving +0.19 ms mean.
+  - hiku19 is +0.13 mean with a flat p95.
+  - I read both as the timer's steps and box noise, not as a cost of the lift. A longer GPU-only run would settle
+    it if the reviewer wants that.
+- **Cloth probe (`pose/actors_total`):** 0.565→0.552 ms on hiku19 and 0.441→0.421 ms on maca01. The lift's extra
+  per-joint floor look-up, done only for panels whose skin is under the floor, does not show above the noise.
+
+## What is left, and why (round 3)
+
+1. **The deck test's joint bounce (`LastBack` 0.071 / 0.125 / 0.160 > 0.05).** This is the simulation, not the
+   drawing. The trace above shows one joint 0.34 over a single plate top, going up and coming back down by about
+   1.8 × the plate height in the dragged train. The lift does not touch the simulation, so it cannot close this.
+   Next step: run the dragged deck case with the per-stage jump trace (pose / physics / skin / rest, already in
+   `--cloth-jump-trace`) driven from the test. Then find which stage makes the bounce, and whether a neighbour's
+   footprint floor or the skin pass drives it.
+2. **u502 in the live hiku19 walk:** one dark wedge mid-train, steady for about 8 updates (u498-u506). The green
+   floor shows through it, and it lies along a panel's side. It looks like a gap between two panels, not a plate
+   pushing through, but I could not show which. The drawn-vertex test checks for skin under the floor, not for gaps
+   between panels. A check that the panels meet, and a per-vertex dump at u502, are the way to settle it.
+3. The walk self-test reports "travelled 0.0 units" (rc=1 on every walk clip, before this lane too).
+
+## Decisions (with reasons)
+
+- **Partial, not ready or blocked** (lead, 12-22). Four of the five checked shots pass the brief's bar ("no plate
+  cutting through the train", by eye). u502 still shows one wedge, and the deck test is red with no proof that its
+  limit is wrong. Both go to round 3.
+- **The deck test is `[Ignore]`d, not loosened** (lead). The 0.05 limit stays, and the measured values are in the
+  ignore message and the comment above it.
+- **The deck test's 0.05 limit is unchanged.** Round 1 argued that the limit was wrong (plate-edge crossings). This
+  round's trace disproved that, so that argument is withdrawn.
+- **The lift moves the bones, not the shader.** The character shader has no free per-vertex channel on this mesh.
+  Moving bones means every draw (colour, depth, shadow, outline) sees the lift, with no shader change.
+- **`UnliftAll` runs at frame start, rather than relying on each driver unlifting at the start of its own next
+  tick.** A driver that is not ticked again (Classic look, pooled, culled, replaced) would otherwise keep its lift,
+  and the pose and ragdolls would see lifted joints.
+- **The clips were not recorded again on 180d0f4c3.** It changes only when the restore happens. In this walk the
+  cloth is ticked on every frame, so the drawn picture is the same.
+- **No merge needed:** ffxu-dev is still at f44120ce6, which 7fb328f75 already merged.
+- **No Opus review here; the lead starts it.**
+
+## Commits (round 2)
+
+- e14e7889d test: the deck case is `[Ignore]`d for round 3, with its measured values; the limit is unchanged.
+  Run on x-left (`ClothChainRulesTests|ClothSideTests|Rooms3DTests`, `logs/ignore-test.log`): 89 tests, 86 passed,
+  0 failed, 3 skipped (the three deck cases).
+- 180d0f4c3 fix: the draw lift comes off at frame start for every lifted driver (no-tick, Classic, pool, attach);
+  tests `TheDrawingLiftComesOffWithoutAnotherTick`, `FramesWithNoTickNeitherLoseNorStackTheLift`.
+- 9abfa6a0e cloth: draw-only skin lift onto the floor; test `NoDrawnTrainVertexIsUnderTheDeckPlating`.
+- Round 1: 8175334a3 (report), 7fb328f75 (merge), 9faefe16c (guard fix + jump trace), e9c4cf6ae (deck tests).
+
+## Pictures (round 2)
+
+All are in `.scratch/wedding-train-floor/pics/` (lane scratch, not tracked):
+- `pics/hem-on-deck-pa-u363-f351.jpg`: the hem test's −0.100 case in the game. It shows the guard fix with no lift.
+- `pics/r2-pair-pb-pa2-u361-363-502-503.jpg`: before (0ca85ef47) vs lift, at the same updates.
+- `pics/r2-pair-nolift-lift-u361-363-502-503.jpg`: the same build with the lift off vs on.
+- `pics/r2-pa2-f444-453-u498-506.jpg`: the u502 wedge across 8 updates.
+- `pics/r2-maca01-sheet.jpg`: maca01 with the lift, 9 frames.
+
+# Round 1 report (kept as it was at 8175334a3)
+
+## Round 1
 
 Lane `lane/wedding-train-floor`, Opus (high). Owner report (build 277, hiku19, map 374): "yuna's wedding dress
 tail/end does interact with the ground, but it's flickering a lot and clips into the ground a lot."
