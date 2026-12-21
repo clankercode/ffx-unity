@@ -293,6 +293,36 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AClipWhoseSpeedChangesIsJudgedOnWhatEachFrameOwed()
+        {
+            // shot 18: 900 frames, x1 to 5 s, x2 to 10 s, x4 after; the loop owed and ran 1,048 updates
+            double owed = 0; long stepped = 0;
+            for (int f = 1; f < 900; f++)
+            {
+                double speed = f < 300 ? 1 : f < 600 ? 2 : 4;
+                owed += ShowcaseMath.UpdatesPerFrame(speed); stepped = ShowcaseMath.UpdatesFor(owed);
+            }
+            Assert.That(stepped, Is.InRange(1046, 1050));
+            Assert.That(ShowcaseMath.PaceHolds(900, stepped, 4), Is.False, "the one-speed rule reads x4 throughout");
+            Assert.That(ShowcaseMath.PaceHoldsOwed(900, stepped, owed), Is.True);
+            Assert.That(ShowcaseMath.PaceHoldsOwed(900, stepped - 2, owed), Is.False, "two updates short");
+            Assert.That(ShowcaseMath.PaceHoldsOwed(900, stepped + 2, owed), Is.False, "two updates over");
+            Assert.That(ShowcaseMath.PaceHoldsOwed(0, 0, 0), Is.False, "no frames");
+        }
+
+        [Test]
+        public void TheBoosterBadgeIsHiddenOnlyWhileAClipRuns()
+        {
+            // the boosters a clip turns on (no encounters, supercharge) are a capture aid: their badge is never in frame
+            string clip = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "SelfTests", "ShowcaseClip.cs"));
+            string view = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "UI", "BoosterView.cs"));
+            Assert.That(clip, Does.Contain("UI.BoosterView.ShowcaseHide = true"));
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(clip, @"UI\.BoosterView\.ShowcaseHide = false").Count,
+                Is.EqualTo(2), "cleared at the clip's end and in Finish");
+            Assert.That(view, Does.Contain("!ShowcaseHide"));
+        }
+
+        [Test]
         public void ASpeedThatIsNotAPositiveNumberIsOneTimes()
         {
             Assert.That(ShowcaseMath.UpdatesPerFrame(0), Is.EqualTo(0.5));

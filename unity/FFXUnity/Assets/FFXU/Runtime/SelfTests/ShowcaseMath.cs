@@ -67,6 +67,15 @@ namespace FFXU.Runtime
             frames > 0 && Math.Abs(updates - UpdatesFor((frames - 1) * UpdatesPerFrame(speed, fps))) <= 1;
 
         /// <summary>
+        /// Lane B588: the pace rule for a clip whose speed changes part-way (<c>--showcase-at=T:speed=X</c>, shot 18):
+        /// <paramref name="updates"/> within 1 of <paramref name="owed"/>, the updates the lockstep loop owed frame by
+        /// frame at each frame's own speed. <see cref="PaceHolds"/> reads one speed for the whole clip, so it judged
+        /// shot 18's x1/x2/x4 take (1,048 updates owed and run) against x4 throughout (1,798) and failed it.
+        /// </summary>
+        internal static bool PaceHoldsOwed(int frames, long updates, double owed) =>
+            frames > 0 && owed >= 0 && Math.Abs(updates - UpdatesFor(owed)) <= 1;
+
+        /// <summary>
         /// Lane B588: the audio frames video frame <paramref name="frame"/> (0-based) owns when the clip pulls the
         /// game's mix in lockstep: what <see cref="AudioFramesFor"/> owes by its end less what it owed by its start, so
         /// any number of frames sums to exactly <see cref="AudioFramesFor"/> (800 a frame at 48 kHz and 60 fps).

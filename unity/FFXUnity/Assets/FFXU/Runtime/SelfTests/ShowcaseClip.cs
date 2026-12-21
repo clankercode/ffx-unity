@@ -538,6 +538,7 @@ namespace FFXU.Runtime
             foreach (var b in _hidden) if (b != null) b.enabled = true;
             _hidden.Clear();
             Effects.EffectDrawView.HideTurnRing = false;
+            UI.BoosterView.ShowcaseHide = false;
 
             var lines = new[]
             {
@@ -557,7 +558,10 @@ namespace FFXU.Runtime
             };
             File.WriteAllLines(Path.Combine(_dir, "clip.txt"), lines);
             foreach (var l in lines) Say(l);
-            bool paced = !lockstep || still || ShowcaseMath.PaceHolds(clip.Frames, lastUpdate - firstUpdate, _clipSpeed);
+            // a clip whose speed changes part-way is judged on what each frame owed at its own speed (shot 18)
+            bool paced = !lockstep || still || (speedActions
+                ? ShowcaseMath.PaceHoldsOwed(clip.Frames, lastUpdate - firstUpdate, owed)
+                : ShowcaseMath.PaceHolds(clip.Frames, lastUpdate - firstUpdate, _clipSpeed));
             if (!paced) Say($"pace: {lastUpdate - firstUpdate} updates over {clip.Frames} frames is not the clip's own length of game time");
             // a pulled clip is only in step if every frame got its whole share and the feeder never fell back to the wall
             // clock (no pull for 250 ms: the native ring goes idle and drops what it holds)
@@ -785,6 +789,7 @@ namespace FFXU.Runtime
         {
             Hide<StateOverlay>();
             Hide<FpsOverlay>();
+            UI.BoosterView.ShowcaseHide = true; // the boosters a clip turns on are a capture aid, never in frame
             if (GameSettings.Flag("showcase-clean"))
             {
                 Hide<UIDocument>();
@@ -806,6 +811,7 @@ namespace FFXU.Runtime
             if (_done) return;
             _done = true;
             Effects.EffectDrawView.HideTurnRing = false;
+            UI.BoosterView.ShowcaseHide = false;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(pass ? 0 : 1);
         }
