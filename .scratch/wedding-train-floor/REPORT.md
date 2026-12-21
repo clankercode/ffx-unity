@@ -1,6 +1,120 @@
-ready a4661bbba
+ready 8842968f8
 
-# B585 wedding-train-floor: round 3 (cost)
+# B585 wedding-train-floor: round 3b (owner hiku19 notes, wings, rest carry)
+
+Lead's order for round 3: merge ffxu-dev, re-take the pairs, the owner's two notes (the tail on the floor, the wings at
+rest) at x1 and x2, then the deck bounce and the u502 wedge. Items 1 and 2 are done. The deck bounce and u502 are
+named follow-ups below.
+
+## Commits this round
+
+1. **f88755ef9.** Merge of ffxu-dev.
+2. **b0fc9af68.** Two cloth changes:
+   - **Wings (SmoothRestPush).** The feather chains (`Cloth.0`, `Cloth.0.1`) were thrown each time the body's
+     rest push shrank in one tick. A push that grows is still taken whole, so nothing goes into the body. A
+     push that shrinks is now let go over τ = 0.06 s. The old behaviour is `--cloth-spray-push-old`, and the
+     time is `--cloth-spray-push-tau`.
+   - **Rest carry (RestOnFloor).** When the floor pass lifts a tip, the joints after it now rise with the lift.
+     Before, they swung up as a lever. The old behaviour is `--cloth-rest-carry-old`.
+3. **8842968f8.** Tests:
+   - New live guard `ALiftedTipDoesNotThrowTheJointsAfterIt` at 0.07 and 0.09. It is not ignored.
+   - The 0.05 deck case stays `[Ignore]`, with the new numbers in its reason.
+
+## Owner note 1: the tail lies on the drawn floor and drags
+
+- **The old pairs never walked.** The pb/pa and pa2 clips of rounds 1-2, and the ffxu-dev base player
+  (39e8e6428), all show `travelled 0.0`, because they predate the B588 stick fix. Their "u502" is a standing
+  frame.
+- **pa3 (lane player, merged head) is the first real walking clip.** At x1 and x2 the train lies on the plating
+  and drags behind her: wa1/wa2 and pa3 sheets `r3/look/pa3-walk.jpg`, `pa3-f26-40.jpg`.
+- **x2 tail on the lane player (wn2)**: lies on the plating at f0/f580, drags behind her at f40/f620, no plate through it (`r3/look/wn2-tail.jpg`).
+- **po3 is the walking "before".** It is the same player with all four lane fixes switched off
+  (`--cloth-parent-guard-old --cloth-rest-carry-old --cloth-spray-push-old --no-cloth-draw-lift`).
+  - Both clips walk (`travelled` > 0).
+  - Same updates, side by side (`r3/look/po3-pa3.jpg`): at u494-495 the old train is flung up off the deck in a wide
+    flare, with her boot showing through it. On the lane it lies on the plating and trails behind her.
+  - Whole-clip flicker is about the same (po3 mean 2.04, p99 7.81, max 10.10; pa3 2.05 / 7.90 / 8.48). On a walk the
+    moving camera dominates this measure. The two worst po3 updates are u494-495, the flare above.
+
+## Owner note 2: the back wings twitch at rest
+
+Jump trace of the feather chains (`--cloth-jump-trace=0.03`) on the lane player, old push (wo) against new (wn).
+The same run has a stand, a walk, then a stand again.
+
+| run | window | ticks over 0.1 | over 0.2 | max |
+|---|---|---|---|---|
+| x1 old (wo1) | standing, before the walk | 20 | 11 | 0.497 |
+| x1 new (wn1) | standing, before the walk | 2 | 0 | 0.139 |
+| x2 old (wo2) | standing, before the walk | 23 | 14 | 0.536 |
+| x2 old (wo2) | standing, after the walk | 16 | 8 | 0.555 |
+| x2 new (wn2) | standing, before the walk | 4 | 1 | 0.226 |
+| x2 new (wn2) | standing, after the walk | 6 | 1 | 0.238 |
+
+- Walking is unchanged by design. x1 over 0.2: 15 (wo1) against 25 (wn1), with a max of 1.31 against 1.28. The
+  wings swing with her steps.
+- x2 walking, f320-450: over 0.2 is 79 (wo2) against 58 (wn2), max 1.08 against 1.29.
+- Stills: `r3/look/wing-x1-old-new.jpg`. A twitch is a one-tick kick, so the table is the evidence, not the
+  stills.
+
+## Deck bounce (follow-up, named)
+
+- `ATrainOnDeckPlatingOverADropDoesNotJump`, `LastBack` at 0.04 / 0.07 / 0.09:
+  - before the carry: 0.071 / 0.125 / 0.160;
+  - with the carry: **0.066 / 0.055 / 0.090**.
+  - Still over 0.05, so the test stays `[Ignore]` with these numbers in its reason.
+- One more try was made: the next link aimed back at the joint it reached. It gave 0.066 / 0.035 / 0.090 and was
+  not kept. The 0.04 case reads the same with the old parent guard, so its bounce comes from somewhere else.
+- **Live guard for the carry.** `ALiftedTipDoesNotThrowTheJointsAfterIt`, plates 0.07 and 0.09:
+  - Passes when `LastBack` ≤ 0.10 with the carry, and when it is > 0.10 under `--cloth-rest-carry-old`.
+  - Measured (x-left): plates 0.07: old lever 0.1249 -> carry 0.0549; plates 0.09: 0.1607 -> 0.0897. Deepest skin
+    stays above the plating.
+  - 0.04 is left out, since the old 0.071 would pass at 0.10.
+
+## u502 wedge (follow-up, named)
+
+- On the walking pair, at u502 (`r3/look/po3-pa3.jpg`, bottom row), a detached light piece of the lane train shows at
+  the lower left beside the console, apart from the rest of the train. The round-2 wedge was at the same spot.
+- Cause not traced in this round. Kept as a named follow-up.
+
+## Cost
+
+Bench: hiku19, wedding Yuna, x-left `--exclusive`, ABAB, 2 rounds (`r3/bench.sh r3b 2`). The lane player is built
+from b0fc9af68; 8842968f8 adds only tests. Each lane run shows "wedding cloth seen".
+
+| run | frames | cloth `probe/pose/cloth` | main thread (work) | render | GPU mean | GC KB/frame |
+|---|---|---|---|---|---|---|
+| ffxu-dev base 1 | 1190 | 2.64 | 9.76 | 1.18 | 4.61 | 4.14 |
+| ffxu-dev base 2 (disturbed) | 1039 | 3.55 | 15.69 | 2.04 | 4.41 | 6.40 |
+| lane 1 | 1186 | 3.39 | 9.96 | 1.12 | 4.47 | 4.14 |
+| lane 2 | 1192 | 3.31 | 9.94 | 1.17 | 4.36 | 5.97 |
+| **lane mean vs clean base** | | **3.35 vs 2.64 (+0.71)** | **9.95 vs 9.76 (+0.19)** | flat | flat | |
+
+- Base run 2 was disturbed (1039 frames, main 15.7 ms), so the clean base is run 1 alone. Against the round-3 base
+  mean (2.65 / 9.36) the lane is cloth +0.70 and main +0.59.
+- So this round's two changes add nothing measurable on top of a4661bbba (3.43 / 9.97 then, 3.35 / 9.95 now).
+- GC on lane 2 reads 5.97 KB against 4.14 on lane 1, which is the same build. Base runs read 4.14-6.40 too. The
+  new code paths allocate nothing per frame (fixed arrays, no closures), so this is run-to-run noise.
+- Raw data: `r3/bench/r3b-{base,lane}-{1,2}.json`, log `r3/bb-r3b.log`.
+
+## Tests
+
+- `ClothChainRulesTests|ClothSideTests|Rooms3DTests` on 8842968f8 (x-left): 97 total, 94 passed, 0 failed, 3 skipped.
+  The 3 skipped are the `[Ignore]`d 0.04/0.07/0.09 cases of `ATrainOnDeckPlatingOverADropDoesNotJump`.
+
+## Named follow-ups
+
+1. **Deck bounce at 0.05.** `ATrainOnDeckPlatingOverADropDoesNotJump` stays `[Ignore]`, with `LastBack` 0.066 / 0.055 /
+   0.090 at 0.04 / 0.07 / 0.09. The limit is unchanged. The 0.04 case does not come from the lever, so it needs its
+   own trace.
+2. **u502 piece.** In the walking pair, a light piece of the lane train shows detached beside the console at the
+   lower left. The cause is not traced.
+3. **Round-2 pairs.** The pa2 pair clips in round 2 below never walked (`travelled 0.0`, before the B588 stick fix).
+   Their walking claims are replaced by the pa3/po3 clips above.
+
+
+---
+
+# Round 3a (cost, kept)
 
 The cost against ffxu-dev is now within the round-3 targets. Bench: hiku19, wedding Yuna, x-left `--exclusive`, ABAB.
 
@@ -71,11 +185,9 @@ need a floor search, which finds about 29 link floors.
 - **5-shot pairs not re-taken.** Walk clips are on hold until the lead says go. The merge for the B588 stick fix is
   in (b93290221), so the round-2 pair recipe (`runs/pair.sh`) can run as soon as it is allowed.
 
-## Still open (unchanged from round 2)
+## Still open
 
-1. Deck bounce: `LastBack` 0.071 / 0.125 / 0.160 > 0.05. The test is still `[Ignore]`.
-2. The u502 wedge.
-3. Each could be its own small lane, or a round 4 here.
+Superseded by round 3b above: the deck bounce and the u502 piece are named follow-ups there.
 
 ---
 
