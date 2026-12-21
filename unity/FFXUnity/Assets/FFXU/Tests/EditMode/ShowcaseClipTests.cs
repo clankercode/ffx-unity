@@ -372,5 +372,29 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShowcaseMath.WalkStops(0, ShowcaseMath.WalkMaxDefault, 0, 1.5, true), Is.True, "an exit: stop at once");
             Assert.That(ShowcaseMath.WalkMaxDefault, Is.InRange(10f, 40f), "off the sphere, short of an exit");
         }
+
+        [Test]
+        public void TheGameRunsOnlyAfterThreeUpdatesWithTheHoldsClear()
+        {
+            var r = new WarpWait.GameRunning();
+            Assert.That(r.Step(false, 100), Is.False, "a hold is up");
+            Assert.That(r.Step(true, 100), Is.False, "clear, but the game has not advanced");
+            Assert.That(r.Step(true, 102), Is.False, "two updates are not enough");
+            Assert.That(r.Step(false, 103), Is.False, "a hold coming back starts the count again");
+            Assert.That(r.Step(true, 103), Is.False);
+            Assert.That(r.Step(true, 105), Is.False);
+            Assert.That(r.Step(true, 106), Is.True, "three updates with the holds clear");
+            Assert.That(ShowcaseMath.WalkElapsed(0, 1.5 * ShowcaseMath.WalkWallCap, 1.5), Is.EqualTo(double.MaxValue),
+                "the wall-clock cap is the constant the clip fails on");
+        }
+
+        [Test]
+        public void TheWalkCountsGameTimeSoAHeldRoomDoesNotEatIt()
+        {
+            Assert.That(ShowcaseMath.WalkElapsed(1, 1.5, 1.5), Is.EqualTo(1 / 30.0).Within(1e-9), "a held game: 1 update in 1.5 s is not the walk");
+            Assert.That(ShowcaseMath.WalkElapsed(45, 1.5, 1.5), Is.EqualTo(1.5).Within(1e-9), "a running game: 45 updates are 1.5 s");
+            Assert.That(ShowcaseMath.WalkElapsed(0, 6.0, 1.5), Is.EqualTo(double.MaxValue), "a game that never runs still ends the walk");
+            Assert.That(ShowcaseMath.WalkStops(0, ShowcaseMath.WalkMaxDefault, ShowcaseMath.WalkElapsed(0, 6.0, 1.5), 1.5, false), Is.True);
+        }
 }
 }

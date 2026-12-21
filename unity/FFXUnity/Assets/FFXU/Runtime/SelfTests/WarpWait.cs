@@ -75,6 +75,38 @@ namespace FFXU.Runtime
                 Step(IsReady(host, targetMap), host?.View.Current?.World.PlayerControl == true, now);
         }
 
+        /// <summary>
+        /// Lane B588: a room's holds are over: no loading cover or load hold, no foliage reveal hold
+        /// (<see cref="Looks.Foliage.FoliageRuntime.RevealHolding"/>), and the game is not paused. The game hands the
+        /// player control before these end, so a scripted stick or tap sent on control alone can fall on a held game.
+        /// </summary>
+        internal static bool HoldsClear(GameHost? host) =>
+            host?.Game is { IsPaused: false } && !CoverUp && Looks.Foliage.FoliageRuntime.Instance is not { RevealHolding: true };
+
+        /// <summary>Lane B588: game updates the holds must stay clear across before scripted input counts as live.</summary>
+        internal const int RunningUpdates = 3;
+
+        /// <summary>
+        /// Lane B588: "the game runs": <see cref="HoldsClear"/> held while the game's update count advanced by
+        /// <see cref="RunningUpdates"/>. A hold coming back starts the count again. One per wait.
+        /// </summary>
+        internal sealed class GameRunning
+        {
+            private long _from = -1;
+
+            /// <summary>Pure: <paramref name="clear"/> is <see cref="HoldsClear"/>, <paramref name="update"/> the
+            /// snapshot's update count.</summary>
+            internal bool Step(bool clear, long update)
+            {
+                if (!clear) { _from = -1; return false; }
+                if (_from < 0) _from = update;
+                return update - _from >= RunningUpdates;
+            }
+
+            /// <summary>Live on <paramref name="host"/>.</summary>
+            internal bool Step(GameHost? host) => Step(HoldsClear(host), (long)(host?.View.Current?.Update ?? 0u));
+        }
+
         /// <summary>True while any loading cover or room-load hold is up.</summary>
         internal static bool CoverUp =>
             Saves.LoadCover.Rule.Active
