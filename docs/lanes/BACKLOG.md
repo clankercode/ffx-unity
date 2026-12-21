@@ -173,6 +173,20 @@ closure every 16th frame in a showcase run; (d) note the scan test's `held`/`cap
 docs; (e) s11g's green diamond is not HUD: an underwater flora drifting mote (FloraUnderwater kind 3, MoteMesh)
 a few units from the battle camera draws large, flat and untextured; FloraNearKeep only dithers at the near plane.
 Look fix to schedule: fade motes within ~10 units of the camera (all underwater rooms and battles, not one shot).
+Final LANDED def49552d (lane f4ee18336, ready 8812c315a; lead delta review of 2d576f3ac: land with follow-ups): auto
+orbit, --showcase-zoom, pace holds owed per frame, boosters, turn ring and BoosterView hidden in clips, a drawn pointer.
+26 of 35 shots published (01-20, 22 r2, 23, 26, 31, 32, 35; 2560x1440 or 3440x1440, 60 fps, with audio) in gallery
+`ffxu/showcase/`; masters stay out of git. Dropped: 25 (lead), 27, 33. Not shot: 21, 24, 28-30, 34. Batch 268 122/122.
+Follow-ups: (f) a `choose=<entry id>` clip action: in lockstep a key= action is held ~0.32 s real time, past the
+launcher's 0.233 s menu repeat, and the clip's wheel does not scroll that list, so shot 27 never reached Room graph;
+(g) a glide or drag with no earlier mouse= action starts the pointer at its target and does not move; (h)
+HideTurnRing/ShowcaseHide are statics: a clip that dies without Finish/OnDestroy leaves them set (self-test only);
+(i) mtgz01 (Gagazet): the field-particle snow (yiCallFieldParticle -> pppDrawShapeCameraDisPos) gave a ~500 ms worst
+frame gap in updates 181-190 of a lockstep clip; check whether it costs frame time in normal play; a near rock spire
+also blacks out the right third at orbit yaw 88-95; (j) the audio gate (240 ms between pulls) fails every take while
+a Unity build runs on x-left; (k) realtime capture cannot hold 60 fps at any size on x-left (1080p 32.3 fps), so
+FSR 3 movie shot 34 needs an external recorder; (l) incident: a chained wait on wrapper PIDs ran two takes at once
+(killed by exact PID; wait on the player's own PID).
 
 ## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
 Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
