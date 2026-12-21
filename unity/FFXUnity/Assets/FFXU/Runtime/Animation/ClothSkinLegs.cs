@@ -29,6 +29,11 @@ namespace FFXU.Runtime.Animation
             public float PushLen;
             /// <summary>Lane B585: the height of the floor this link's tip rests on, this pass (-inf for none).</summary>
             public float FloorY;
+            /// <summary>Lane B585 (draw lift): this bone's index in its chain's <see cref="ChainState.Transforms"/>, -1 for
+            /// a bone that is no chain joint (the body's).</summary>
+            public int Joint = -1;
+            /// <summary>Lane B585 (draw lift): how far up this joint must be drawn for the skin it carries (world).</summary>
+            public float Lift;
         }
 
         private struct SkinSample
@@ -166,7 +171,11 @@ namespace FFXU.Runtime.Animation
                     if (bi < 0 || bi >= sb.Length || sb[bi] == null) return -1;
                     if (entry[bi] >= 0) return entry[bi];
                     var e = new SkinBone { T = sb[bi], Bind = binds[bi] };
-                    if (chainOf.TryGetValue(sb[bi], out var cl)) { e.Chain = cl.Chain; e.Link = cl.Link; }
+                    if (chainOf.TryGetValue(sb[bi], out var cl))
+                    {
+                        e.Chain = cl.Chain; e.Link = cl.Link;
+                        e.Joint = Array.IndexOf(_chains[cl.Chain].Transforms, sb[bi]);
+                    }
                     bones.Add(e);
                     return entry[bi] = bones.Count - 1;
                 }
@@ -595,6 +604,140 @@ namespace FFXU.Runtime.Animation
                 slot = ref top1;
             }
             if (slot < 0 || sb.Link < bones[slot].Link) slot = sb.Key;
+        }
+        /// <summary>Lane B585 (lead, follow-up 1): the drawn cloth is lifted onto the floor after the joint rule, for the
+        /// picture only (<c>--no-cloth-draw-lift</c> and the tests that show the fault turn it off).</summary>
+        internal static bool DrawLift = !GameSettings.Flag("no-cloth-draw-lift");
+        /// <summary>Lane B585: the most a joint is lifted for drawing, in units of the cloth's scale. Skin further under
+        /// the floor than this is a joint the floor rule lost, not cloth between joints; the lift does not hide it.</summary>
+        internal const float DrawLiftMax = 0.5f;
+        /// <summary>Lane B585: the largest drawing lift of a joint in the last tick (world units).</summary>
+        internal float LastDrawLift { get; private set; }
+        /// <summary>Lane B585: the deepest skin sample under its floor before the drawing lift, in the last tick (world).</summary>
+        internal float LastDrawUnder { get; private set; }
+
+        /// <summary>
+        /// Lane B585 (lead, follow-up 1: plates cut through the train between joints that rest on them). After the joint
+        /// rule, every skin sample is skinned on the CPU and its floor found as the skin floor finds it (the floor under the
+        /// sample no higher than its carrying links' tip floors plus <see cref="SkinStepTolerance"/>, <see cref="SkinCeiling"/>:
+        /// a sample beside a plate it is not over is never put on it). A sample under that floor plus the clearance raises the
+        /// chain joints it is skinned to, straight up, by what it lacks over its weight on them; each joint is drawn at the
+        /// largest raise its samples ask. Only the transforms move, after the tick: the chain's own state (CurTip, PrevTip)
+        /// is untouched, and the next tick puts the joints back before anything reads them (<see cref="UnliftForDraw"/>).
+        /// No allocation.
+        /// </summary>
+        private void LiftForDraw()
+        {
+            var bones = _skinBones;
+            var samples = _skinSamples;
+            if (bones == null || samples == null) return;
+            for (int e = 0; e < bones.Length; e++)
+            {
+                var sb = bones[e];
+                sb.Now = sb.T != null ? sb.T.localToWorldMatrix * sb.Bind : Matrix4x4.identity;
+                sb.FloorY = LinkFloorY(sb);
+                sb.Lift = 0f;
+            }
+            bool any = false;
+            float under = 0f;
+            for (int s = 0; s < samples.Length; s++)
+            {
+                ref var sm = ref samples[s];
+                if (sm.B0 < 0) continue;
+                Vector3 p = Skin(bones, ref sm, sm.B0, sm.W0) + Skin(bones, ref sm, sm.B1, sm.W1)
+                    + Skin(bones, ref sm, sm.B2, sm.W2) + Skin(bones, ref sm, sm.B3, sm.W3);
+                float scale = ((Vector3)bones[sm.B0].Now.GetColumn(0)).magnitude;
+                float clear = FloorClearance * scale;
+                float dRoot = _floor.GetDistanceToPoint(p);
+                if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) continue;
+                float ceiling = Mathf.Min(SkinCeiling(bones, ref sm, p, scale), p.y + Rooms3D.WalkFloor.StepUp);
+                float h = HeightAt(FloorUnder(null, 0, p, ceiling), p);
+                if (!float.IsFinite(h)) continue;
+                if (h - p.y > under) under = h - p.y;
+                float need = Mathf.Min(h + clear - p.y, DrawLiftMax * scale);
+                if (need <= 0f) continue;
+                float onChain = JointWeight(bones, sm.B0, sm.W0) + JointWeight(bones, sm.B1, sm.W1)
+                    + JointWeight(bones, sm.B2, sm.W2) + JointWeight(bones, sm.B3, sm.W3);
+                if (onChain < 0.05f) continue;
+                float lift = Mathf.Min(need / onChain, DrawLiftMax * scale);
+                Raise(bones, sm.B0, sm.W0, lift);
+                Raise(bones, sm.B1, sm.W1, lift);
+                Raise(bones, sm.B2, sm.W2, lift);
+                Raise(bones, sm.B3, sm.W3, lift);
+                any = true;
+            }
+            LastDrawUnder = under;
+            if (!any) return;
+            // each chain joint's wanted lift; -1: no skin on it, it goes with its parent
+            for (int c = 0; c < _chains.Length; c++) System.Array.Fill(_chains[c].Lift, -1f);
+            for (int e = 0; e < bones.Length; e++)
+            {
+                var sb = bones[e];
+                if (sb.Joint < 0 || sb.Chain < 0) continue;
+                var lifts = _chains[sb.Chain].Lift;
+                if (sb.Lift > lifts[sb.Joint]) lifts[sb.Joint] = sb.Lift;
+            }
+            float most = 0f;
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                var lifts = st.Lift;
+                bool chainAny = false;
+                for (int j = 0; j < lifts.Length; j++) if (lifts[j] > 0f) { chainAny = true; break; }
+                if (!chainAny) continue;
+                var ts = st.Transforms;
+                for (int j = 0; j < ts.Length; j++) if (ts[j] != null) st.LiftY0[j] = ts[j].position.y;
+                for (int j = 0; j < ts.Length; j++)
+                {
+                    var t = ts[j];
+                    st.LiftMoved[j] = false;
+                    if (t == null) continue;
+                    // how far its lifted ancestors have carried it already
+                    Vector3 at = t.position;
+                    float carried = at.y - st.LiftY0[j];
+                    float want = lifts[j] < 0f ? carried : lifts[j];
+                    float delta = want - carried;
+                    if (Mathf.Abs(delta) < 1e-6f) continue;
+                    st.LiftFrom[j] = t.localPosition;
+                    t.position = new Vector3(at.x, at.y + delta, at.z);
+                    st.LiftTo[j] = t.localPosition;
+                    st.LiftMoved[j] = true;
+                    st.Lifted = true;
+                    if (want > most) most = want;
+                }
+            }
+            LastDrawLift = most;
+        }
+
+        private static float JointWeight(SkinBone[] bones, int b, float w) =>
+            b >= 0 && w > 0f && bones[b].Joint >= 0 ? w : 0f;
+
+        private static void Raise(SkinBone[] bones, int b, float w, float lift)
+        {
+            if (b < 0 || w <= 0f) return;
+            var sb = bones[b];
+            if (sb.Joint >= 0 && lift > sb.Lift) sb.Lift = lift;
+        }
+
+        /// <summary>Lane B585: takes last frame's drawing lift off (<see cref="LiftForDraw"/>): each lifted joint goes back
+        /// to where the tick left it, unless something has posed it since. Called first in every tick, and by the owner when
+        /// it drops the driver.</summary>
+        internal void UnliftForDraw()
+        {
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (!st.Lifted) continue;
+                st.Lifted = false;
+                var ts = st.Transforms;
+                for (int j = 0; j < ts.Length; j++)
+                {
+                    if (!st.LiftMoved[j]) continue;
+                    st.LiftMoved[j] = false;
+                    var t = ts[j];
+                    if (t != null && (t.localPosition - st.LiftTo[j]).sqrMagnitude < 1e-12f) t.localPosition = st.LiftFrom[j];
+                }
+            }
         }
     }
 }
