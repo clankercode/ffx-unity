@@ -134,6 +134,38 @@ Which side of a bone a link is pushed to is the part that has broken most:
   maca01: the train's outer edge sank under a higher stretch of walk mesh, so the under-floor pass (which hides cloth
   more than 0.4 under the drawn floor) bit it frame to frame. Tests: `AHemRestsOnTheFloorUnderItNotThePlaneUnderTheFeet`
   (a floor that steps up 1.4 behind the character; 0.867 before) and `AHemOverAGapInTheWalkMeshKeepsTheRootFloor`.
+- The drawn floor (B585, owner hiku19: the train "flickering a lot and clips into the ground a lot"). In a 3D room the
+  walk mesh is the game's movement surface, not what is drawn: the Airship's floor plating stands above it, so the train
+  lay under the plating and showed only over its lower channels, and which parts showed changed as she turned.
+  `DrawnFloor` reads the 3D map's opaque upward triangles (RagdollFloor's rules: no sky shell, water, alpha-cut,
+  blended or no-ZWrite material; normal y > 0.65) off the main thread once a map, into `FloorTris` (an XZ grid, about
+  two triangles a cell). `WalkFloor.SetDrawn` publishes it beside the walk mesh; a rebuilt 2D room's own floor replaces
+  both. A link's floor is the highest of the gathered walk triangles and the drawn floor's under it, no higher than its
+  joint (`FloorUnder`). The drawn floor is asked through its grid, not gathered (a room has thousands of triangles).
+  Pieces that move (room animations) are baked again where they are and searched outside the grid; hidden pieces are
+  no floor. `--no-drawn-floor` turns it off.
+- Highest first (B585): a link kept its last triangle while that triangle was still under it, so a link that met the
+  lower of two overlapping floors stayed on it. Now the highest qualifying triangle wins; the last one only breaks a
+  tie within `WalkFloor.TieHeight` (0.01).
+- Every path (B585): the floor held only the Verlet substep. A cut snapped the chain to hanging straight down, a
+  sleeping ragdoll's chain, a paused frame (dt 0) whose body moved, the hair spring and the skin pass's turns all left
+  joints under the floor on the frames they drew. `RestOnFloor` runs after every step and pass and lifts any draped
+  link whose tip is under the floor (root first; the chain's state turns with it). The skin pass (`CollideSkin`) also
+  lifts sampled cloth skin under the floor (`FloorNeed`): the hem past the last joint and between two panels' ends.
+  Tests: `AHemRestsOnTheDrawnFloorAboveTheWalkMesh`, `AHemIsOnTheFloorEveryFrameItIsDrawn`,
+  `TheHemPastTheLastJointRestsOnTheFloor`, `ALinksFloorIsTheHighestUnderItNotTheLastItMet`,
+  `TheDrawnFloorIsTheRoomsOpaqueUpwardTriangles`, `TheDrawnFloorStandsBesideTheWalkMeshAndARebuiltRoomsFloorWins`.
+  Each has an off switch for the before case (`WalkFloor.UseDrawn`, `WalkFloor.HighestFirst`,
+  `ClothChainDriver.FloorEveryPath`).
+- One floor for joints and skin (B585): with the drawn floor in, the skin pass took any floor within StepUp (1.5) over
+  a sample as its floor, so a plating rib under the skin between two resting joints turned whole panels up onto it,
+  gravity dropped them back, and the train lying still took a new splayed shape every frame (live hiku19; the joint
+  rule alone, `--no-skin-floor`, lay still). Now a skin sample rests on floor no higher than the floor its carrying
+  links' tips rest on (the joint rule's floor, `LinkFloorY`) plus `SkinStepTolerance` (0.1, scaled): skin over a
+  higher rib is at a riser, not on a floor. Test `ATrainLyingOnTheFloorLiesStill` (ribs 0, 0.15 and 0.8 high; joint
+  and skin steps at most 0.02 a frame after 2 s): 1.75 a frame at 0.8 before, 0.009 after. Diagnosis switches
+  `--no-rest-floor`, `--no-skin-floor`; census `--cloth-floor-trace` logs how far the floor under resting skin
+  rises over its joints' floor.
 
 ### Reset
 
