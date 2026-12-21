@@ -20,6 +20,9 @@
 //     --showcase-push=FORWARD,UP,RIGHT,TURN[,TILT]    a glide from where the game camera is when the clip starts
 //   --showcase-fov=F                 the free camera's vertical field of view
 //   --showcase-hold                  keep the free camera's hold on the game (a still world; the game runs without)
+//   --showcase-realtime              record the game as it runs (movies) instead of the lockstep clock: by default the
+//                                    game is held and stepped 30 x speed updates per second of clip, every view drawn at
+//                                    the clip's own moment, and the sound is a real-time take of the scene right after
 //   --showcase-clean                 hide every UI document and canvas too (vistas: no subtitles, minimap or menus)
 //   --showcase-at=T:NAME=VALUE;...   timed actions, T seconds into the clip: look=classic|remastered, speed=X,
 //                                    key=KEY (a key press, e.g. F7, Escape), tap=0xSCAN (a game key, once the last is
@@ -67,6 +70,9 @@ namespace FFXU.Runtime
         private InputSettings.BackgroundBehavior _prevBackground;
         private int _releaseKeysAt = -1, _releaseClickAt = -1;
         private bool _auto;
+        /// <summary>The game's speed for the clip's clock (lockstep: 30 × speed updates a second of clip).</summary>
+        private double _clipSpeed = 1;
+        private bool _holding;
 
         private static void Say(string what) => Debug.Log("ffx showcase: " + what);
         private static double Now => Time.realtimeSinceStartupAsDouble;
@@ -83,6 +89,9 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
+            GameStateView.ClipAlpha = null;
+            Time.captureDeltaTime = 0;
+            if (_holding && GameHost.Instance is { } host) host.HoldPause(this, false);
             GameInput.SyntheticStick = Vector2.zero;
             _input.Dispose();
             if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; InputSystem.settings.backgroundBehavior = _prevBackground; }
@@ -173,7 +182,7 @@ namespace FFXU.Runtime
 
             if (GameSettings.Arg("showcase-look") is { Length: > 0 } look) SetLook(look);
             double speed = GameSettings.Float("showcase-speed", 0);
-            if (speed > 0) Say($"speed {F(game.SetSpeed(speed))}");
+            if (speed > 0) Say($"speed {F(_clipSpeed = game.SetSpeed(speed))}");
 
             HideOverlays();
             double settle = GameSettings.Float("showcase-wait", 3);
@@ -249,11 +258,31 @@ namespace FFXU.Runtime
             bool png = GameSettings.Flag("showcase-png");
             var clip = new FrameClip(framesDir, frames, quality, png, Math.Max(4, GameSettings.Int("showcase-pending", 64)));
             SelfTestInput.ApplyFrameCap(ShowcaseMath.Fps);
-            GameAudio.BeginCapture((int)Math.Ceiling(seconds) + 2);
+            var game = host.Game!;
+            // Lockstep (the default): the game is held at its frame boundary and stepped exactly as many updates as each
+            // video frame's 1/60 s owes, and the views draw the moment the clip's own clock is at, so the clip plays at
+            // the game's real pace however slowly the frames are written. --showcase-realtime records the running game
+            // as it goes (movies; anything whose picture must match its sound).
+            bool lockstep = !GameSettings.Flag("showcase-realtime");
+            // --showcase-hold: a still world (the free camera's own hold), so the clock does not move
+            bool still = GameSettings.Flag("showcase-hold");
+            if (lockstep)
+            {
+                host.HoldPause(this, _holding = true);
+                double parkUntil = Now + 5;
+                while (!game.IsPaused && Now < parkUntil) yield return null;
+                if (!game.IsPaused) { host.HoldPause(this, _holding = false); Finish(false, "the game would not hold for the lockstep clip: " + game.LastError); yield break; }
+                yield return null; // the views take the snapshot the game parked on
+                GameStateView.ClipAlpha = 1f;
+                Time.captureDeltaTime = 1f / ShowcaseMath.Fps;
+            }
+            else GameAudio.BeginCapture((int)Math.Ceiling(seconds) + 2);
             var end = new WaitForEndOfFrame();
-            int next = 0, asked = 0, cap = frames * 3;
-            double first = -1, last = -1, gapMax = 0;
+            int next = 0, asked = 0, cap = frames * 3, late = 0;
+            double first = -1, last = -1, gapMax = 0, waitMax = 0, owed = 0, dtSum = 0, udtSum = 0;
+            long stepped = 0;
             uint firstUpdate = 0, lastUpdate = 0;
+            long firstTick = game.SnapshotTick;
             while (clip.Frames < frames && asked < cap)
             {
                 // the camera and the actions for this frame, set before it is drawn
@@ -263,19 +292,53 @@ namespace FFXU.Runtime
                 if (_releaseClickAt >= 0 && clip.Frames >= _releaseClickAt) { MouseAt(_pointer, false); _releaseClickAt = -1; }
                 if (modes != null && modes.Drawn == CameraMode.Free && scripted)
                     Place(modes, path, orbit, push, t, seconds, ease, offset, centre, eye0, forward0);
+                if (lockstep) { GameStateView.ClipAlpha = ShowcaseMath.AlphaFor(owed); host.View.Refresh(game); }
                 if (_auto) AutoBattleTick();
                 if ((clip.Frames & 15) == 0) HideOverlays();
                 CameraNotice.ResetForTest();
                 yield return end;
                 uint update = host.View.Current?.Update ?? 0;
+                int before = clip.Frames;
                 clip.Frame(update);
                 asked++;
+                dtSum += Time.deltaTime; udtSum += Time.unscaledDeltaTime;
                 double now = Now;
                 if (first < 0) { first = now; firstUpdate = update; }
                 else gapMax = Math.Max(gapMax, now - last);
                 last = now; lastUpdate = update;
+                if (!lockstep || clip.Frames == before || clip.Frames >= frames) continue;
+                // the next frame's updates, run now (while this one is read back and written) and waited for here, so
+                // every view sees them from the start of the next frame
+                if (still) continue;
+                owed += ShowcaseMath.UpdatesPerFrame(_clipSpeed);
+                long need = ShowcaseMath.UpdatesFor(owed) - stepped;
+                if (need <= 0) continue;
+                long from = game.SnapshotUpdate;
+                if (!game.Step((uint)need)) { Say("step refused: " + game.LastError); late++; continue; }
+                stepped += need;
+                double asked0 = Now, until = asked0 + 5;
+                while (game.SnapshotUpdate < from + need && Now < until) System.Threading.Thread.Sleep(1);
+                waitMax = Math.Max(waitMax, Now - asked0);
+                if (game.SnapshotUpdate < from + need) late++;
             }
-            var audio = GameAudio.EndCapture(out int channels, out int rate);
+            Time.captureDeltaTime = 0;
+            GameStateView.ClipAlpha = null;
+            float[] audio;
+            int channels, rate;
+            if (lockstep)
+            {
+                // a held game has no sound to record in step with its pictures: the sound is a take of the same scene,
+                // as long, run in real time straight after the frames (the camera where the clip ends)
+                host.HoldPause(this, _holding = false);
+                GameAudio.BeginCapture((int)Math.Ceiling(seconds) + 2);
+                double takeUntil = Now + seconds + 0.1;
+                while (Now < takeUntil)
+                {
+                    if (_auto) AutoBattleTick();
+                    yield return null;
+                }
+            }
+            audio = GameAudio.EndCapture(out channels, out rate);
             long audioFrames = ShowcaseMath.AudioFramesFor(clip.Frames, rate);
             var fitted = ShowcaseMath.Fit(audio, channels, audioFrames);
             string wav = Path.Combine(_dir, "audio.wav");
@@ -294,12 +357,19 @@ namespace FFXU.Runtime
                 $"frames={clip.Frames} wanted={frames} skipped={clip.Skipped} refused={clip.Refused} pending_left={clip.Pending}",
                 $"size={Screen.width}x{Screen.height} quality={(png ? "png" : quality.ToString(CultureInfo.InvariantCulture))}",
                 $"real_s={F(last - first)} gap_max_ms={F(gapMax * 1000)} updates={lastUpdate - firstUpdate}",
+                $"clock={(lockstep ? "lockstep" : "realtime")} speed={F(_clipSpeed)} stepped={stepped} late={late} "
+                    + $"step_wait_max_ms={F(waitMax * 1000)} dt_mean_ms={F(dtSum * 1000 / Math.Max(1, asked))} "
+                    + $"unscaled_dt_mean_ms={F(udtSum * 1000 / Math.Max(1, asked))}",
+                $"ticks={game.SnapshotTick - firstTick} (the game's world ticks over the clip)",
+                $"audio={(lockstep ? "separate real-time take after the frames" : "recorded with the frames")}",
                 $"audio_frames={audioFrames} recorded={audio.Length / Math.Max(1, channels)} rate={rate} channels={channels} peak={F(peak)}",
                 $"camera={camMode} map={host.View.Current?.World.Map ?? -1}",
             };
             File.WriteAllLines(Path.Combine(_dir, "clip.txt"), lines);
             foreach (var l in lines) Say(l);
-            bool ok = clip.Frames == frames && clip.Refused == 0 && clip.Pending == 0;
+            bool paced = !lockstep || still || ShowcaseMath.PaceHolds(clip.Frames, lastUpdate - firstUpdate, _clipSpeed);
+            if (!paced) Say($"pace: {lastUpdate - firstUpdate} updates over {clip.Frames} frames is not the clip's own length of game time");
+            bool ok = clip.Frames == frames && clip.Refused == 0 && clip.Pending == 0 && late == 0 && paced;
             Finish(ok, ok ? $"showcase clip of {clip.Frames} frames in {_dir}" : $"showcase clip short: {lines[0]}");
         }
 
@@ -361,7 +431,8 @@ namespace FFXU.Runtime
             {
                 case "look": SetLook(a.Value); break;
                 case "speed":
-                    if (double.TryParse(a.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) && x > 0) host.Game?.SetSpeed(x);
+                    if (double.TryParse(a.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) && x > 0 && host.Game != null)
+                        _clipSpeed = host.Game.SetSpeed(x);
                     break;
                 case "key":
                     if (Enum.TryParse(a.Value, true, out Key key)) { _input.Press(key); _releaseKeysAt = frame + 6; }
