@@ -1173,5 +1173,19 @@ ffxu.loop.stop()
             public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
             { frame = default; error = "none"; return false; }
         }
+
+        // Lane B588: an idle driver gives back only a stick it set, so another walker's stick reaches the game.
+        [Test]
+        public void IdleDriverLeavesAStickItDidNotSet()
+        {
+            bool steered = false;
+            var walker = new Vector2(0f, 1f);
+            Assert.AreEqual(walker, FieldLoopDriver.ReleasedStick(walker, ref steered), "a walker's stick survives");
+            Assert.IsFalse(steered);
+            steered = true;
+            Assert.AreEqual(Vector2.zero, FieldLoopDriver.ReleasedStick(new Vector2(.5f, .5f), ref steered), "its own stick is cleared");
+            Assert.IsFalse(steered, "once");
+            Assert.AreEqual(walker, FieldLoopDriver.ReleasedStick(walker, ref steered), "then no longer");
+        }
     }
 }

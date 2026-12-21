@@ -213,7 +213,8 @@ namespace FFXU.Runtime
                 if (PlayerRoot(host) == null) yield break;
                 int map0 = host.View.Current?.World.Map ?? -1;
                 Vector3 before = PlayerRoot(host)!.Value;
-                int packets0 = GameInput.SyntheticPadPackets;
+                int packets0 = GameInput.SyntheticPadPackets, polls0 = GameInput.Polls, gates = 0;
+                long upd0 = host.View.Current?.Update ?? 0u;
                 double walkStart = Now;
                 float walked = 0;
                 bool roomChanged = false;
@@ -223,12 +224,15 @@ namespace FFXU.Runtime
                     HideOverlays();
                     yield return null;
                     roomChanged = (host.View.Current?.World.Map ?? -1) != map0;
+                    gates |= GameInput.LastPollGates;
                     if (PlayerRoot(host) is { } now) { Vector3 d = now - before; d.y = 0; walked = d.magnitude; }
                 }
                 GameInput.SyntheticStick = Vector2.zero;
                 if (roomChanged) { Finish(false, "--showcase-walk left the room (an exit): walk less or another way"); yield break; }
-                Say(string.Format(CultureInfo.InvariantCulture, "walked {0:F1} units in {1:F2} s (pad packets {2}, hold {3})",
-                    walked, Now - walkStart, GameInput.SyntheticPadPackets - packets0, GameInput.HoldAll));
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "walked {0:F1} units in {1:F2} s (pad packets {2}, polls {3}, gates seen {4}, hold {5}, paused {6}, updates {7})",
+                    walked, Now - walkStart, GameInput.SyntheticPadPackets - packets0, GameInput.Polls - polls0, gates,
+                    GameInput.HoldAll, game.IsPaused, (long)(host.View.Current?.Update ?? 0u) - upd0));
                 if (walked < 1) { Finish(false, "--showcase-walk: the party did not move (the stick never reached the game)"); yield break; }
             }
             double settle = GameSettings.Float("showcase-wait", 3);
