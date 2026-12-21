@@ -117,7 +117,7 @@ namespace FFXU.Modding
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
-            _settings.sortingOrder = 5; // over the world, under FFXU's game UI and menus (10)
+            _settings.sortingOrder = FFXU.Runtime.UI.PanelSortOrder.ModPanels; // over the world and airship UI, under FFXU's game UI and menus
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             _host = new GameObject("FFXU mod panels");
             Object.DontDestroyOnLoad(_host);
