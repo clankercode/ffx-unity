@@ -4,7 +4,7 @@
 // mouse the way a player does. It hovers Search, Input and List in turn and waits for the game's own cursor (the
 // script's v7) to reach each row. It checks the "Right Click: Back" hint shows and covers no game window. It left-clicks
 // List and waits for the list to open, then right-clicks and waits for the top menu to come back. Last, it right-clicks
-// on the top menu and waits for the game's Cancel to close it. Each step fails after 6 s.
+// on the top menu and waits for the game's Cancel to close it. Reaching the menu may take 150 s; each step after fails after 6 s.
 #nullable enable
 using System;
 using System.Collections;
@@ -23,6 +23,7 @@ namespace FFXU.Runtime.SelfTests
     internal sealed class NavMapTopMenuMouseSelfTest : MonoBehaviour
     {
         private const double StepLimit = 6.0;
+        private const double ReachLimit = 150.0; // boot, boarding and the NavMap before the first step
         private const int ClipMax = 60 * 40;
 
         /// <summary>Whether this check owns the NavMap: the language check stops at the top menu.</summary>
@@ -66,13 +67,13 @@ namespace FFXU.Runtime.SelfTests
             return false;
         }
 
-        private IEnumerator WaitFor(Func<bool> ok, string what)
+        private IEnumerator WaitFor(Func<bool> ok, string what, double limit = StepLimit)
         {
             _stepOk = false;
             double began = Now;
             while (!ok())
             {
-                if (Now - began > StepLimit) { Finish(false, "stalled waiting for " + what); yield break; }
+                if (Now - began > limit) { Finish(false, "stalled waiting for " + what); yield break; }
                 yield return null;
             }
             Say($"{what} after {Now - began:F2}s");
@@ -144,7 +145,7 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator Run()
         {
-            yield return WaitFor(() => NavMapTopMenuMouseHost.OnTopMenu, "the game's top menu");
+            yield return WaitFor(() => NavMapTopMenuMouseHost.OnTopMenu, "the game's top menu", ReachLimit);
             if (!_stepOk) yield break;
 
             _prevBackground = InputSystem.settings.backgroundBehavior;
