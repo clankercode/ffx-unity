@@ -5,12 +5,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using FFXU.Runtime.AirshipMap;
 using FFXU.Runtime.AirshipMapLooks;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -434,6 +436,103 @@ namespace FFXU.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void ExternalCoverCollectionSkipsHiddenToastHostsAndClosedBugReportAndFindsVisibleOnes()
+        {
+            const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+            var owner = ScriptableObject.CreateInstance<PanelSettings>();
+            try
+            {
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel")!;
+                var panel = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null)!
+                    .Invoke(null, new object[] { owner })!;
+                var basePanelType = panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase")!;
+                var updater = basePanelType.GetField("m_VisualTreeUpdater", Any)!.GetValue(panel)!;
+                var updatePhase = updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null)!;
+                var phaseStyles = Enum.Parse(phaseType, "Styles");
+                var phaseLayout = Enum.Parse(phaseType, "Layout");
+                var phaseTransform = Enum.Parse(phaseType, "TransformClip");
+                var root = (VisualElement)basePanelType.GetProperty("visualTree", Any)!.GetValue(panel)!;
+                root.style.width = 1280f;
+                root.style.height = 720f;
+
+                void StepLayout()
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        updatePhase.Invoke(updater, new[] { phaseStyles });
+                        updatePhase.Invoke(updater, new[] { phaseLayout });
+                        updatePhase.Invoke(updater, new[] { phaseTransform });
+                    }
+                }
+
+                // save-notice-safe with a full-width transparent look-toast-host whose toast box is translated off-screen
+                var noticeLayer = new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore };
+                noticeLayer.style.position = Position.Absolute;
+                noticeLayer.style.left = noticeLayer.style.top = noticeLayer.style.right = noticeLayer.style.bottom = 0f;
+                var toastHost = new VisualElement { name = "look-toast-host", pickingMode = PickingMode.Ignore };
+                toastHost.style.position = Position.Absolute;
+                toastHost.style.left = 0f; toastHost.style.right = 0f; toastHost.style.top = 28f; toastHost.style.height = 36f;
+                var toastBox = new VisualElement { name = "look-toast", pickingMode = PickingMode.Ignore };
+                toastBox.style.width = 300f; toastBox.style.height = 36f;
+                toastBox.style.backgroundColor = new Color(0.05f, 0.14f, 0.18f, 0.92f);
+                toastBox.style.translate = new Translate(-100000f, 0f);
+                toastHost.Add(toastBox);
+                noticeLayer.Add(toastHost);
+                root.Add(noticeLayer);
+
+                // pc-report-layer translated off-screen when closed (OptionsPanel.Move)
+                var reportLayer = new VisualElement { name = "pc-report-layer", pickingMode = PickingMode.Ignore };
+                reportLayer.style.position = Position.Absolute;
+                reportLayer.style.left = reportLayer.style.top = reportLayer.style.right = reportLayer.style.bottom = 0f;
+                reportLayer.style.translate = new Translate(-100000f, 0f);
+                var reportBox = new VisualElement { name = "pc-report", pickingMode = PickingMode.Position };
+                reportBox.style.width = 540f; reportBox.style.height = 280f;
+                reportBox.style.backgroundColor = new Color(0.08f, 0.2f, 0.26f, 0.96f);
+                reportLayer.Add(reportBox);
+                root.Add(reportLayer);
+
+                // ui-safe -> pickup-feed (initially hidden)
+                var uiSafe = new VisualElement { name = SafeArea.Name, pickingMode = PickingMode.Ignore };
+                uiSafe.style.position = Position.Absolute;
+                uiSafe.style.left = uiSafe.style.top = uiSafe.style.right = uiSafe.style.bottom = 0f;
+                var pickupFeed = new VisualElement { name = "pickup-feed", pickingMode = PickingMode.Ignore };
+                pickupFeed.style.position = Position.Absolute;
+                pickupFeed.style.left = 440f; pickupFeed.style.top = 560f; pickupFeed.style.width = 400f; pickupFeed.style.height = 36f;
+                pickupFeed.style.display = DisplayStyle.None;
+                var pickupRow = new VisualElement { pickingMode = PickingMode.Ignore };
+                pickupRow.style.width = 360f; pickupRow.style.height = 34f;
+                pickupRow.style.backgroundColor = new Color(0.04f, 0.1f, 0.15f, 0.88f);
+                pickupFeed.Add(pickupRow);
+                uiSafe.Add(pickupFeed);
+                root.Add(uiSafe);
+
+                StepLayout();
+                var covers = new List<Rect>(8);
+                AirshipUiScreen.CollectExternalFrom(root, 1280f, 720f, 1.5f, 1.5f, covers);
+                Assert.That(covers, Is.Empty,
+                    "hidden look-toast-host, closed off-screen pc-report-layer and hidden pickup-feed must add 0 covers");
+
+                // Show toast, bug report and pickup feed: all three tight boxes are collected in 1080p panel units.
+                toastBox.style.translate = new Translate(0f, 0f);
+                reportLayer.style.translate = new Translate(0f, 0f);
+                pickupFeed.style.display = DisplayStyle.Flex;
+                StepLayout();
+                covers.Clear();
+                AirshipUiScreen.CollectExternalFrom(root, 1280f, 720f, 1.5f, 1.5f, covers);
+                Assert.That(covers.Count, Is.EqualTo(3), "visible toast, open bug report and active pickup toast collected");
+                Assert.That(covers[0].width, Is.EqualTo(450f).Within(2f), "tight toast width (300 * 1.5), not full screen");
+                Assert.That(covers[1].width, Is.EqualTo(810f).Within(2f), "tight bug report box width (540 * 1.5)");
+                Assert.That(covers[2].width, Is.EqualTo(540f).Within(2f), "active pickup row width (360 * 1.5)");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
             }
         }
 

@@ -522,9 +522,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (FpsHud.ClaimsPress(screenPos)) return true;
             if (FrameTelemetryView.ClaimsPress(screenPos)) return true;
             var ui = FFXU.Runtime.UI.Ui.Instance;
-            if (ui == null) return false;
-            var doc = ui.GetComponent<UIDocument>();
-            if (doc == null || !doc.enabled || doc.rootVisualElement?.panel is not { } panel) return false;
+            if (ui == null || !ui.isActiveAndEnabled) return false;
+            if (ui.OverlayRoot?.panel is not { } panel) return false;
             Vector2 topLeft = new Vector2(screenPos.x, Screen.height - screenPos.y);
             Vector2 panelPos = RuntimePanelUtils.ScreenToPanel(panel, topLeft);
             return panel.Pick(panelPos) != null;
@@ -914,19 +913,56 @@ namespace FFXU.Runtime.AirshipMapLooks
             return changed;
         }
 
-        private static void CollectExternalFrom(VisualElement root, float uiW, float uiH, float sx, float sy, List<Rect> into)
+        private static bool IsExternalCoverContainer(string? name)
         {
-            for (int c = 0; c < ExternalCoverContainers.Length && into.Count < MaxExternalCovers; c++)
+            if (string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < ExternalCoverContainers.Length; i++)
+                if (string.Equals(name, ExternalCoverContainers[i], StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>Collects visible external UI obstacle boxes (plugin windows, toasts, bug report, pickup feed)
+        /// from <paramref name="root"/> in 1080p panel units without per-frame UQuery allocations.</summary>
+        internal static void CollectExternalFrom(VisualElement root, float uiW, float uiH, float sx, float sy, List<Rect> into)
+        {
+            int n = root.childCount;
+            for (int i = 0; i < n && into.Count < MaxExternalCovers; i++)
             {
-                var container = root.Q<VisualElement>(ExternalCoverContainers[c]);
-                if (container == null || container.resolvedStyle.display == DisplayStyle.None
-                    || container.resolvedStyle.opacity <= 0.01f) continue;
-                CollectVisibleChildBoxes(container, uiW, uiH, sx, sy, into, depth: 0);
+                var child = root[i];
+                string? name = child.name;
+                if (IsExternalCoverContainer(name))
+                {
+                    CollectContainerBoxes(child, uiW, uiH, sx, sy, into);
+                    continue;
+                }
+                if (string.Equals(name, FFXU.Runtime.UI.SafeArea.Name, StringComparison.Ordinal))
+                {
+                    int sn = child.childCount;
+                    for (int j = 0; j < sn && into.Count < MaxExternalCovers; j++)
+                    {
+                        var sc = child[j];
+                        if (string.Equals(sc.name, "pickup-feed", StringComparison.Ordinal))
+                            CollectContainerBoxes(sc, uiW, uiH, sx, sy, into);
+                    }
+                }
             }
         }
 
-        private static void CollectVisibleChildBoxes(VisualElement parent, float uiW, float uiH, float sx, float sy,
-            List<Rect> into, int depth)
+        private static void CollectContainerBoxes(VisualElement container, float uiW, float uiH, float sx, float sy, List<Rect> into)
+        {
+            if (container.resolvedStyle.display == DisplayStyle.None || container.resolvedStyle.opacity <= 0.01f) return;
+            Rect cb = container.worldBound;
+            if (cb.width > 0f && cb.height > 0f && !IntersectsViewport(cb, uiW, uiH)) return;
+            float pw = cb.width > 1f ? cb.width : uiW;
+            float ph = cb.height > 1f ? cb.height : uiH;
+            CollectVisibleChildBoxes(container, uiW, uiH, pw, ph, sx, sy, into, depth: 0);
+        }
+
+        private static bool IntersectsViewport(Rect b, float uiW, float uiH) =>
+            b.xMax > 0f && b.yMax > 0f && b.xMin < uiW && b.yMin < uiH;
+
+        private static void CollectVisibleChildBoxes(VisualElement parent, float uiW, float uiH, float parentW, float parentH,
+            float sx, float sy, List<Rect> into, int depth)
         {
             if (depth > 3 || into.Count >= MaxExternalCovers) return;
             int n = parent.childCount;
@@ -936,10 +972,18 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (child.resolvedStyle.display == DisplayStyle.None || child.resolvedStyle.opacity <= 0.01f) continue;
                 Rect b = child.worldBound;
                 if (!(b.width > 8f) || !(b.height > 8f)) continue;
-                // Skip transparent full-screen wrappers (e.g., SafeArea or dimmer backdrop) and descend into their dialog/cards.
-                if (b.width >= uiW * 0.92f && b.height >= uiH * 0.92f)
+                if (!IntersectsViewport(b, uiW, uiH)) continue;
+                // Skip transparent full-screen wrappers (SafeArea, dimmer backdrop) and transparent full-width/height
+                // layout bars (look-toast-host, free-cam-toast-host, mod-stop-toast-host) and descend into their real
+                // boxes so hidden off-screen toasts never leave phantom obstacle strips across the screen.
+                bool fullScreen = b.width >= parentW * 0.92f && b.height >= parentH * 0.92f;
+                bool transparentBar = child.childCount > 0
+                    && child.pickingMode == PickingMode.Ignore
+                    && child.resolvedStyle.backgroundColor.a <= 0.01f
+                    && (b.width >= parentW * 0.92f || b.height >= parentH * 0.92f);
+                if (fullScreen || transparentBar)
                 {
-                    CollectVisibleChildBoxes(child, uiW, uiH, sx, sy, into, depth + 1);
+                    CollectVisibleChildBoxes(child, uiW, uiH, b.width, b.height, sx, sy, into, depth + 1);
                     continue;
                 }
                 into.Add(new Rect(b.x * sx, b.y * sy, b.width * sx, b.height * sy));
