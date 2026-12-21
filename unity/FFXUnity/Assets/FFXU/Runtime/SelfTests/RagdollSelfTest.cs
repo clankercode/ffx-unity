@@ -598,7 +598,9 @@ namespace FFXU.Runtime
                             Shot($"census-b{battler}-rest", s);
                             _closeAt = now; _closeShots = 0; _deadline = now + 15;
                         }
-                        if (!AimFace(world)) { Debug.Log($"ffx selftest ragdolls: no face close-up for battler {battler}"); _closeAt = -1; }
+                        // B589 review: front, behind, above, each over the head (never under the ground)
+                        var koView = _closeShots == 0 ? KoView.Front : _closeShots == 1 ? KoView.Behind : KoView.Above;
+                        if (!AimFace(world, koView)) { Debug.Log($"ffx selftest ragdolls: no face close-up for battler {battler}"); _closeAt = -1; }
                         else if (now - _closeAt >= 1.0 + .5 * _closeShots)
                         {
                             FaceShot($"face-b{battler}-ko-{_closeShots + 1}", s, world, battler);
@@ -1247,20 +1249,53 @@ namespace FFXU.Runtime
         /// B462 review: holds the drawn camera in front of the face found by <see cref="CaptureFace"/>, about 0.6 m out
         /// along the way the face points now (standing, or lying however the body fell), looking at eye height.
         /// </summary>
-        private bool AimFace(StateView3D world)
+        private bool AimFace(StateView3D world, KoView view = KoView.Standing)
         {
             if (_faceBone == null || !_faceBone) return false;
             var at = _faceBone.TransformPoint(_faceLocalAt);
             var dir = _faceBone.TransformDirection(_faceLocalDir);
             if (!(dir.sqrMagnitude > 1e-8f) || !RagdollGuard.Finite(at)) return false;
-            dir.Normalize();
-            var from = at + dir * _faceDist;
-            // a face turned straight up (lying on its back): look down from a hair off the vertical, so the view keeps
-            // a steady roll
-            if (Mathf.Abs(dir.y) > .97f) from += Vector3.forward * (_faceDist * .05f);
-            world.CloseUp = (from, at);
+            world.CloseUp = (CloseUpFrom(at, dir, _faceDist, view), at);
             world.CloseUpFov = 35f;
             return true;
+        }
+
+        /// <summary>B589 review: where a face close-up looks from.</summary>
+        internal enum KoView { Standing, Front, Behind, Above }
+
+        /// <summary>The least rise of a KO close-up over the head (sin 20°): never under the ground the body lies on.</summary>
+        internal const float KoMinRise = .34f;
+
+        /// <summary>
+        /// B589 review: the camera of a face close-up, <paramref name="dist"/> from <paramref name="at"/> (the head).
+        /// Standing: along the face. A KO'd body's face can point into the ground (lying face down), where the old
+        /// close-up put the camera under the floor and showed a boot or a cloth strip against the sky; so a KO view
+        /// rises at least <see cref="KoMinRise"/> over the head: Front on the face's side, Behind on the back of the
+        /// head (the owner's 0214/0216 view), Above nearly straight down.
+        /// </summary>
+        internal static Vector3 CloseUpFrom(Vector3 at, Vector3 face, float dist, KoView view)
+        {
+            var dir = face.sqrMagnitude > 1e-8f ? face.normalized : Vector3.back;
+            var flat = new Vector3(dir.x, 0, dir.z);
+            flat = flat.sqrMagnitude > 1e-6f ? flat.normalized : Vector3.back;
+            switch (view)
+            {
+                case KoView.Behind:
+                    dir = -dir;
+                    flat = -flat;
+                    break;
+                case KoView.Above:
+                    // a hair off the vertical toward the face, so the view keeps a steady roll
+                    dir = (Vector3.up + flat * .05f).normalized;
+                    break;
+            }
+            if (view != KoView.Standing && dir.y < KoMinRise)
+                dir = flat * Mathf.Sqrt(1 - KoMinRise * KoMinRise) + Vector3.up * KoMinRise;
+            // a face turned straight up (lying on its back): look down from a hair off the vertical, so the view keeps
+            // a steady roll
+            var from = at + dir * dist;
+            if (view != KoView.Above && Mathf.Abs(dir.y) > .97f) from += Vector3.forward * (dist * .05f);
+            return from;
         }
 
         /// <summary>B462 review: a face still and its eye line (HP, the drawing-only KO bit, lids and closed-eye frame).</summary>
