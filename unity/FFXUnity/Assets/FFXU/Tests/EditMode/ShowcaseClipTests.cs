@@ -195,7 +195,54 @@ namespace FFXU.Tests.EditMode
             // yaw 0 looks along +z: the eye is south of the centre
             var (e0, _) = ShowcaseMath.OrbitAt(o, centre, 0);
             Assert.That(e0.z, Is.LessThan(centre.z));
-            Assert.That(ShowcaseMath.ParseOrbit("0,1,0,90"), Is.Null, "no radius");
+            Assert.That(ShowcaseMath.ParseOrbit("-1,1,0,90"), Is.Null, "a radius below 0");
+            Assert.That(ShowcaseMath.ParseOrbit("6,1,0"), Is.Null, "three numbers");
+        }
+
+        [Test]
+        public void AnOrbitWithoutARadiusTakesItFromTheRoomsScale()
+        {
+            // auto and 0 both read as "no radius given"
+            var auto = ShowcaseMath.ParseOrbit(" auto ,60,0,90,20")!.Value;
+            Assert.That(auto.Radius, Is.EqualTo(0));
+            Assert.That(auto.Height, Is.EqualTo(60));
+            Assert.That(auto.LookUp, Is.EqualTo(20));
+            Assert.That(ShowcaseMath.ParseOrbit("AUTO,1,0,90")!.Value.Radius, Is.EqualTo(0));
+            Assert.That(ShowcaseMath.ParseOrbit("0,1,0,90")!.Value.Radius, Is.EqualTo(0));
+            Assert.That(ShowcaseMath.ParseOrbit("autox,1,0,90"), Is.Null);
+
+            // the room's scale is the game camera's level distance from the leader (the Gagazet trail: ~157 units)
+            var camera = new Vector3(-1163.62f, 451.75f, 317.40f);
+            var leader = new Vector3(-1224.37f, 517.37f, 172.89f);
+            float scale = ShowcaseMath.RoomScale(camera, leader);
+            Assert.That(scale, Is.EqualTo(156.76f).Within(0.05f));
+
+            // no radius: 1.2-1.5x the room's scale; everything else kept
+            var sized = ShowcaseMath.OrbitRadiusFor(auto, scale)!.Value;
+            Assert.That(sized.Radius, Is.InRange(1.2f * scale, 1.5f * scale));
+            Assert.That(sized.Radius, Is.EqualTo(ShowcaseMath.AutoOrbitScale * scale).Within(1e-3f));
+            Assert.That((sized.Height, sized.Yaw0, sized.Yaw1, sized.LookUp), Is.EqualTo((60f, 0f, 90f, 20f)));
+
+            // a given radius always wins, even where the room's scale is unknown
+            var given = ShowcaseMath.ParseOrbit("40,14,-30,50,9")!.Value;
+            Assert.That(ShowcaseMath.OrbitRadiusFor(given, scale)!.Value.Radius, Is.EqualTo(40));
+            Assert.That(ShowcaseMath.OrbitRadiusFor(given, float.NaN)!.Value.Radius, Is.EqualTo(40));
+
+            // no radius and no scale (no game camera, or the camera on the leader): the clip fails rather than guess
+            Assert.That(ShowcaseMath.OrbitRadiusFor(auto, float.NaN), Is.Null);
+            Assert.That(ShowcaseMath.OrbitRadiusFor(auto, 0.2f), Is.Null);
+        }
+
+        [Test]
+        public void TheClipLogsTheRoomsScaleAndSizesAnAutoOrbitBeforePlacingTheCamera()
+        {
+            string src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/SelfTests/ShowcaseClip.cs"));
+            int log = src.IndexOf("room scale: game camera", StringComparison.Ordinal);
+            int size = src.IndexOf("ShowcaseMath.OrbitRadiusFor(", StringComparison.Ordinal);
+            int place = src.IndexOf("Place(modes, path, orbit", StringComparison.Ordinal);
+            Assert.That(log, Is.GreaterThan(0), "the room's scale is logged");
+            Assert.That(size, Is.GreaterThan(log), "an auto orbit is sized from it");
+            Assert.That(place, Is.GreaterThan(size), "before the camera is first placed");
         }
 
         [Test]
@@ -552,6 +599,54 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShowcaseMath.WalkElapsed(45, 1.5, 1.5), Is.EqualTo(1.5).Within(1e-9), "a running game: 45 updates are 1.5 s");
             Assert.That(ShowcaseMath.WalkElapsed(0, 6.0, 1.5), Is.EqualTo(double.MaxValue), "a game that never runs still ends the walk");
             Assert.That(ShowcaseMath.WalkStops(0, ShowcaseMath.WalkMaxDefault, ShowcaseMath.WalkElapsed(0, 6.0, 1.5), 1.5, false), Is.True);
+        }
+
+        [Test]
+        public void AGlideEasesFromItsStartToItsEndAndStays()
+        {
+            var a = new Vector2(100, 200); var b = new Vector2(500, 600);
+            Assert.That(ShowcaseMath.GlideAt(a, b, 2, 1, 1.5f), Is.EqualTo(a), "before it starts");
+            Assert.That(ShowcaseMath.GlideAt(a, b, 2, 1, 2), Is.EqualTo(a));
+            Assert.That((ShowcaseMath.GlideAt(a, b, 2, 1, 2.5f) - (a + b) / 2).magnitude, Is.LessThan(0.01f), "half way at half time");
+            Assert.That(ShowcaseMath.GlideAt(a, b, 2, 1, 3), Is.EqualTo(b));
+            Assert.That(ShowcaseMath.GlideAt(a, b, 2, 1, 9), Is.EqualTo(b), "after it ends");
+            Assert.That(ShowcaseMath.GlideAt(a, b, 2, 0, 2), Is.EqualTo(b), "a zero-length glide is a jump");
+            float early = (ShowcaseMath.GlideAt(a, b, 2, 1, 2.1f) - a).magnitude, mid = (ShowcaseMath.GlideAt(a, b, 2, 1, 2.6f)
+                - ShowcaseMath.GlideAt(a, b, 2, 1, 2.5f)).magnitude;
+            Assert.That(early, Is.LessThan(mid), "eased: slow out of the start, faster in the middle");
+        }
+
+        [Test]
+        public void ThePointerIsAnArrowWithItsTipAtTheTopLeft()
+        {
+            Assert.That(ShowcaseMath.InArrow(0.05f, 0.2f), Is.True, "down the left edge");
+            Assert.That(ShowcaseMath.InArrow(0.35f, 0.75f), Is.True, "the tail");
+            Assert.That(ShowcaseMath.InArrow(0.6f, 0.1f), Is.False, "top right is empty");
+            Assert.That(ShowcaseMath.InArrow(-0.01f, 0.3f), Is.False, "nothing left of the tip");
+            Assert.That(ShowcaseMath.InArrow(0.1f, 0.95f), Is.False, "below the left edge's end");
+
+            const int size = 32;
+            var px = ShowcaseMath.PointerPixels(size);
+            Assert.That(px.Length, Is.EqualTo(size * size));
+            Assert.That(px[0].a, Is.GreaterThan(0), "the tip pixel (row 0 is the top) is drawn");
+            Assert.That(px[size - 1].a, Is.EqualTo(0), "top right is clear");
+            Assert.That(px[(size - 1) * size].a, Is.EqualTo(0), "bottom left is clear");
+            // a white fill inside a dark rim, so it shows on light and dark screens alike
+            var inner = px[(int)(0.5f * size) * size + (int)(0.12f * size)];
+            Assert.That(inner.a, Is.EqualTo(255)); Assert.That(inner.r, Is.GreaterThan(200), "white inside");
+            bool darkRim = false;
+            foreach (var c in px) if (c.a > 128 && c.r < 80) darkRim = true;
+            Assert.That(darkRim, Is.True, "a dark outline");
+        }
+
+        [Test]
+        public void TheClipDrawsItsPointerOnlyOnceTheMouseMoved()
+        {
+            string clip = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "SelfTests", "ShowcaseClip.cs"));
+            Assert.That(clip, Does.Contain("if (_mouse == null || Event.current.type != EventType.Repaint) return;"),
+                "no pointer in clips that never touch the mouse");
+            Assert.That(clip, Does.Contain("case \"glide\":").And.Contain("case \"drag\":").And.Contain("case \"wheel\":"));
+            Assert.That(clip, Does.Contain("MovePointer(t);"), "glides step once a captured frame");
         }
 }
 }
