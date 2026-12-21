@@ -104,7 +104,9 @@ a failed clip names its cause (short / late steps / off pace / audio). Batch 264
 Follow-ups: (a) live proof of the exit guard ("walk stopped"/"stick let go") once the lane's player is rebuilt;
 (b) PullFrames sleeps 1 ms on the main thread per refused pull, fine offline only; (c) HideOverlays allocates a
 closure every 16th frame in a showcase run; (d) note the scan test's `held`/`capped` next-line rule in WarpWait's
-docs; (e) a small green diamond top right in an underwater battle scout (s11g, 4-5 s): check clean mode hides it.
+docs; (e) s11g's green diamond is not HUD: an underwater flora drifting mote (FloraUnderwater kind 3, MoteMesh)
+a few units from the battle camera draws large, flat and untextured; FloraNearKeep only dithers at the near plane.
+Look fix to schedule: fade motes within ~10 units of the camera (all underwater rooms and battles, not one shot).
 
 ## B576 battle-leftovers: LANDED b6dd94c72 (lane 33d4197da)
 Report audit items (mtgz08, lmyt01_a). (1) Sanctuary Keeper: aeon i stood at kind-4 place i-8, and Keeper (stage 68)
