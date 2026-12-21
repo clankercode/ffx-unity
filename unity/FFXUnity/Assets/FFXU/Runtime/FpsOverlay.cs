@@ -62,7 +62,7 @@ namespace FFXU.Runtime
         {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             DevPanelScale.Apply(_settings, Screen.width, Screen.height);
-            _settings.sortingOrder = 41;
+            _settings.sortingOrder = UI.PanelSortOrder.FpsOverlay;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             var layer = new GameObject("Frame-time panel");
             layer.SetActive(false);

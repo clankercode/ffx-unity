@@ -141,28 +141,35 @@ namespace FFXU.Tests
         [Test]
         public void TheWheelStopsAtTheEnds()
         {
-            // catches: a spun wheel throwing the list round to its other end
+            // catches: a spun wheel throwing the list round to its other end, or scrolling past the last page
             var c = new AirshipUiCursor(24, 10);
-            Assert.That(c.Wheel(-1), Is.False, "nothing above the first row for the wheel");
+            Assert.That(c.Wheel(-1), Is.False, "nothing above the first page for the wheel");
+            Assert.That(c.Top, Is.EqualTo(0));
             Assert.That(c.Index, Is.EqualTo(0));
-            c.Wheel(40);
-            Assert.That(c.Index, Is.EqualTo(23));
+            Assert.That(c.Wheel(40), Is.True);
+            Assert.That(c.Top, Is.EqualTo(14), "clamped to the last page (24 - 10)");
+            Assert.That(c.Index, Is.EqualTo(0), "wheel alone scrolls Top without changing Index");
             Assert.That(c.Wheel(1), Is.False);
-            Assert.That(c.Index, Is.EqualTo(23));
+            Assert.That(c.Top, Is.EqualTo(14));
         }
 
         [Test]
-        public void TheWheelMovesTheSameCursorOneRowANotch()
+        public void TheWheelScrollsTopWithoutMovingIndexUntilHoverUpdatesIt()
         {
-            // catches: a wheel that scrolls the list on its own and leaves the keys' cursor behind
+            // catches (lane B586): wheel changing selection instead of scrolling the list view
             var c = new AirshipUiCursor(24, 10);
             c.Step(1);
             Assert.That(c.Wheel(3), Is.True);
+            Assert.That(c.Top, Is.EqualTo(3));
+            Assert.That(c.Index, Is.EqualTo(1), "wheel scrolls Top, not Index");
+            Assert.That(c.Wheel(-2), Is.True);
+            Assert.That(c.Top, Is.EqualTo(1));
+            Assert.That(c.Index, Is.EqualTo(1));
+            Assert.That(c.Hover(4), Is.True, "hover updates Index to the row under the pointer");
             Assert.That(c.Index, Is.EqualTo(4));
-            c.Wheel(-2);
-            Assert.That(c.Index, Is.EqualTo(2));
+            Assert.That(c.Top, Is.EqualTo(1), "visible hovered row does not scroll");
             c.Step(1);
-            Assert.That(c.Index, Is.EqualTo(3), "keys carry on from where the wheel left the cursor");
+            Assert.That(c.Index, Is.EqualTo(5), "keys carry on from the highlighted row");
             Assert.That(c.Wheel(0), Is.False);
         }
 

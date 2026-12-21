@@ -38,8 +38,9 @@ namespace FFXU.Runtime.AirshipMapLooks
     [DefaultExecutionOrder(1130)]
     internal sealed partial class AirshipUiScreen : MonoBehaviour
     {
-        /// <summary>Over the game's UI (Ui, 10), under the developer overlays (40+).</summary>
-        public const int PanelOrder = 12;
+        /// <summary>Under plugin windows (<see cref="FFXU.Runtime.UI.PanelSortOrder.ModPanels"/>,
+        /// <see cref="FFXU.Runtime.UI.PanelSortOrder.GameUi"/>), the bug report, toasts and the FPS HUD.</summary>
+        public const int PanelOrder = FFXU.Runtime.UI.PanelSortOrder.AirshipScreen;
 
         // motion (seconds): quick enough to follow the keys, slow enough to read as movement
         internal const float CursorMove = 0.16f, ScrollMove = 0.22f, ReticleMove = 0.30f, HoverIn = 0.22f, HoverOut = 0.30f;
@@ -108,12 +109,16 @@ namespace FFXU.Runtime.AirshipMapLooks
         private sealed class Mark
         {
             public AirshipUiPlace Place = null!;
+            /// <summary>Every list row index sharing this map point (PrimaryRow first).</summary>
+            public int[] Rows = Array.Empty<int>();
+            public int PrimaryRow = -1, DisplayRow = -1;
+            public bool IsDiscoverable;
             public VisualElement Root = null!, Plate = null!, Leader = null!, Fill = null!;
-            public VisualElement? Lit, Chosen, Glow;
+            public VisualElement? Lit, Chosen, Glow, OuterRingHot;
             public Label Name = null!;
             public Color Text, TextLit, TextChosen;
-            public float LeaderIdle = 0.7f, DiamondR;
-            public LookTween Deco, Sel, Vis, Swap;
+            public float LeaderIdle = 0.7f, DiamondR, RingR;
+            public LookTween Deco, Sel, Vis, Swap, LabelVis;
             public Vector2 At;
             /// <summary>In front of the camera; Clear: and not under one of the take's panels (drawn and clickable).</summary>
             public bool Front, Clear;
@@ -121,36 +126,58 @@ namespace FFXU.Runtime.AirshipMapLooks
             /// cross-fades (<see cref="Swap"/>) and moves the geometry at the fade's midpoint.</summary>
             public LabelPose Home;
             public int Shown = AirshipUiLabels.None, Want = AirshipUiLabels.None;
-            public bool Swapping;
+            public bool Swapping, LabelWanted, LabelPendingShow;
+            public int LabelPriority = 2;
+            /// <summary>EditMode tests: plate size fallback when no runtime panel layout has run.</summary>
+            public Vector2 TestPlateSize;
             /// <summary>The leader's three points (from the place), read by its painter.</summary>
             public Vector2 LeaderA, LeaderB, LeaderC;
             /// <summary>The take's side-dependent plate styling (a tab on the leader's side, padding).</summary>
             public Action<bool>? Sided;
+
+            public bool ContainsRow(int row)
+            {
+                if (row < 0) return false;
+                for (int i = 0; i < Rows.Length; i++) if (Rows[i] == row) return true;
+                return false;
+            }
         }
 
         /// <summary>A label switching poses fades out, moves and fades back in over this long (seconds).</summary>
         internal const float LabelSwap = 0.36f;
+        /// <summary>Soft fade durations for rotating map labels (seconds).</summary>
+        internal const float LabelFadeIn = 0.38f, LabelFadeOut = 0.32f, LabelHoverFadeOut = 0.12f;
         /// <summary>The leader's drawing box, each way from the place (longer than any pose's leader and run).</summary>
         private const float LeaderBox = 128f;
         /// <summary>Labels keep this far from the screen's edges (on top of the chooser's margin).</summary>
         private const float EdgeInset = 12f;
+        private const int MaxExternalCovers = 32;
 
         private Mark[] _marks = Array.Empty<Mark>();
-        private VisualElement?[] _pips = Array.Empty<VisualElement?>();
         private Vector2[] _rowAt = Array.Empty<Vector2>();
         // a row's point is in front of the camera; and clear of the take's panels (drawn, clickable, aimed at)
         private bool[] _rowFront = Array.Empty<bool>(), _rowClear = Array.Empty<bool>();
         // what the take's panels cover (panel units; an area held to the right keeps its x as the gap to the right edge,
         // one held to the bottom right its y as the gap to the bottom: AnchorTopLeft, AnchorBottomRight, AnchorTopRight)
         private readonly List<(Rect r, int anchor)> _covers = new List<(Rect, int)>();
+        // live external UI rects (plugin windows, toasts, bug report) in 1080p panel units
+        private readonly List<Rect> _externalCovers = new List<Rect>(MaxExternalCovers);
+        private readonly List<Rect> _lastExternalCovers = new List<Rect>(MaxExternalCovers);
         // the areas a label keeps clear of, filled in place each placement (no allocation per frame)
         private Rect[] _avoid = Array.Empty<Rect>();
+        private readonly AirshipUiLabelPlanner _labelPlanner = new AirshipUiLabelPlanner();
+        private LabelPlanItem[] _planItems = Array.Empty<LabelPlanItem>();
+        private LabelPlanOut[] _planOut = Array.Empty<LabelPlanOut>();
+        private int _hoveredMark = -1, _lastLabelEpoch = int.MinValue;
         private bool _labelsPending = true;
         private Camera? _cam;
         private VisualElement? _reticle;
         private readonly VisualElement?[] _corners = new VisualElement?[4];
         private float _retClosed = 12f, _retOpen = 10f;
         private VisualElement? _pointerMark;
+
+        /// <summary>EditMode tests: override live external UI covers (plugin windows, bug report, toasts).</summary>
+        internal static Action<Vector2, List<Rect>>? ExternalCoversOverrideForTest;
 
         // ---- motion ----
         // the reticle travels on the board (_retU, _retV), so it stays on its place while the game's camera moves
@@ -179,6 +206,11 @@ namespace FFXU.Runtime.AirshipMapLooks
         private AirshipUiRepeat _repeat;
         private Vector2? _lastPointer;
         private Vector2 _pointer = new Vector2(-100f, -100f);
+        private AudioSource? _sfxSource;
+        private AirshipUiCursorSoundGate _soundGate;
+
+        /// <summary>Cursor move sounds played on this screen (self-tests and EditMode tests).</summary>
+        internal int CursorSoundsPlayed { get; private set; }
 
         /// <summary>
         /// The screen in <paramref name="take"/>'s look. Its rows are the game's own list when one is given
@@ -237,6 +269,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             _pointerMark.style.display = DisplayStyle.None;
             _root.Add(_pointerMark);
 
+            _sfxSource = gameObject.AddComponent<AudioSource>();
+            _sfxSource.playOnAwake = false;
+            _sfxSource.spatialBlend = 0f;
+            _sfxSource.ignoreListenerVolume = false;
+            if (GameHost.Instance is { Started: true, Game: { } game }) AirshipUiCursorSound.Warm(game);
+
             Cursor.Reset(Rows.Length, _visible);
             float now = Now;
             _cursorY.Snap(0f);
@@ -249,11 +287,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             _down.Snap(Rows.Length > _visible ? 1f : 0f);
             _bearing.Snap(0f);
             _shown.Snap(1f);
-            foreach (var m in _marks) { m.Deco.Snap(0f); m.Sel.Snap(0f); m.Vis.Snap(0f); m.Swap.Snap(1f); }
+            foreach (var m in _marks) { m.Deco.Snap(0f); m.Sel.Snap(0f); m.Vis.Snap(0f); m.Swap.Snap(1f); m.LabelVis.Snap(0f); }
             SnapExtras(now);
-            // the covers, each place's diamond and label, and the ship's ring stack, ring and tag
-            _avoid = new Rect[_covers.Count + 2 * _marks.Length + 3];
-            if (AirshipUiCameraHop.Enabled) _hop = AirshipUiCameraHop.Ensure();
+            // the covers, external UI windows, each place's mark and label, and the ship's ring stack, ring and tag
+            _avoid = new Rect[_covers.Count + MaxExternalCovers + 2 * _marks.Length + 8];
+            _planItems = new LabelPlanItem[_marks.Length];
+            _planOut = new LabelPlanOut[_marks.Length];
+            if (Application.isPlaying && AirshipUiCameraHop.Enabled) _hop = AirshipUiCameraHop.Ensure();
             PlaceOnMap(force: true);
             Retarget(now, snap: true);
             foreach (var m in _marks) m.Vis.Snap(m.Clear ? 1f : 0f);
@@ -261,7 +301,11 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         private void OnDestroy()
         {
-            if (_settings != null) Destroy(_settings);
+            if (_settings != null)
+            {
+                if (Application.isPlaying) Destroy(_settings);
+                else DestroyImmediate(_settings);
+            }
             // a screen faded out (the look switch's old one) has already let the view go; the new one holds it now
             if (_hop != null)
             {
@@ -293,12 +337,26 @@ namespace FFXU.Runtime.AirshipMapLooks
             _pickAnchored = false;
         }
 
-        /// <summary>The mouse wheel (notches &gt; 0 down).</summary>
+        /// <summary>The mouse wheel (notches &gt; 0 down): scrolls the list view (<see cref="AirshipUiCursor.Top"/>).
+        /// When the pointer is over the list, updates the highlight to whichever row is now under it.</summary>
         internal void Wheel(int notches)
         {
             if (Locked) return;
-            KeysMove();
-            Cursor.Wheel(notches);
+            bool scrolled = Cursor.Wheel(notches);
+            if (scrolled && _listRect.Contains(_pointer))
+            {
+                int under = ListRowAt(_pointer);
+                if (under >= 0 && Cursor.Hover(under)) _byPointer = true;
+            }
+        }
+
+        /// <summary>The list row under <paramref name="p"/> (panel units), using the logical scroll position
+        /// (<see cref="AirshipUiCursor.Top"/>) so a wheel scroll immediately targets the row scrolling under the
+        /// pointer and a small mouse move never snaps back while the scroll eases.</summary>
+        private int ListRowAt(Vector2 p)
+        {
+            int row = Mathf.FloorToInt((p.y - _listRect.y + Cursor.Top * _rowH) / _rowH);
+            return (uint)row < (uint)Rows.Length ? row : -1;
         }
 
         /// <summary>Confirm: choose the cursor's row; confirm a chosen row again to fly there.</summary>
@@ -326,6 +384,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (on)
             {
                 _putAway = false;
+                _hoveredMark = -1;
+                _lastLabelEpoch = int.MinValue;
+                _labelPlanner.Reset();
                 _root.style.display = DisplayStyle.Flex;
                 ShipAnew(Now);
             }
@@ -364,6 +425,13 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             _pointer = p;
             if (Locked) { _lastPointer = p; return; }
+            int hoverMark = MapMarkAt(p);
+            if (hoverMark != _hoveredMark)
+            {
+                _hoveredMark = hoverMark;
+                _labelsPending = true;
+                _dirty = true;
+            }
             int under = RowAt(p);
             int next = AirshipMapMath.PointerHover(p, _lastPointer, -1, under);
             _lastPointer = p;
@@ -433,44 +501,100 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (mouse != null && _root.panel != null)
             {
                 Vector2 sp = mouse.position.ReadValue();
-                Vector2 p = RuntimePanelUtils.ScreenToPanel(_root.panel, new Vector2(sp.x, Screen.height - sp.y));
-                PointerMove(p);
-                ChipHover(p);
-                if (mouse.leftButton.wasPressedThisFrame) Click(p);
-                if (mouse.rightButton.wasPressedThisFrame || mouse.backButton.wasPressedThisFrame) BackKey();
-                float scroll = mouse.scroll.ReadValue().y;
-                if (scroll > 0.01f) Wheel(-1);
-                else if (scroll < -0.01f) Wheel(1);
+                HandleMouseInput(
+                    sp,
+                    mouse.leftButton.wasPressedThisFrame,
+                    mouse.rightButton.wasPressedThisFrame || mouse.backButton.wasPressedThisFrame,
+                    mouse.scroll.ReadValue().y);
             }
         }
 
-        /// <summary>The row under <paramref name="p"/> (panel units): a list row, a marked place (its diamond or its name
-        /// plate) or a destination's point on the map; -1 for none.</summary>
-        internal int RowAt(Vector2 p)
+        /// <summary>EditMode tests: override higher-panel hit-testing (plugin windows, bug report, FPS HUD).</summary>
+        internal static Func<Vector2, bool>? HigherPanelHitOverrideForTest;
+
+        /// <summary>
+        /// Lane B586: true when <paramref name="screenPos"/> (Input System screen pixels, y=0 at bottom) lies over a
+        /// UI Toolkit panel sorted above this screen (plugin windows on <c>Ui</c>, Esc menu, bug report, toasts, FPS
+        /// HUD, frame telemetry). Clicks, hovers and wheel events there belong to that panel, never to the airship
+        /// list or map beneath it.
+        /// </summary>
+        internal static bool PointerOverHigherPanel(Vector2 screenPos)
         {
-            if (_listRect.Contains(p))
+            if (HigherPanelHitOverrideForTest is { } testOverride) return testOverride(screenPos);
+            if (FpsHud.ClaimsPress(screenPos)) return true;
+            if (FrameTelemetryView.ClaimsPress(screenPos)) return true;
+            var ui = FFXU.Runtime.UI.Ui.Instance;
+            if (ui == null || !ui.isActiveAndEnabled) return false;
+            if (ui.OverlayRoot?.panel is not { } panel) return false;
+            Vector2 topLeft = new Vector2(screenPos.x, Screen.height - screenPos.y);
+            Vector2 panelPos = RuntimePanelUtils.ScreenToPanel(panel, topLeft);
+            return panel.Pick(panelPos) != null;
+        }
+
+        /// <summary>Processes one frame of mouse input, yielding to any higher-sorted panel under the pointer.</summary>
+        internal bool HandleMouseInput(Vector2 screenPos, bool leftPressed, bool backPressed, float scrollY)
+        {
+            if (PointerOverHigherPanel(screenPos))
             {
-                int row = Mathf.FloorToInt((p.y - _listRect.y + _scrollY.Value(Now)) / _rowH);
-                return (uint)row < (uint)Rows.Length ? row : -1;
+                _lastPointer = null;
+                if (_hoveredMark >= 0) { _hoveredMark = -1; _labelsPending = true; _dirty = true; }
+                ChipHover(new Vector2(-1000f, -1000f));
+                return false;
             }
-            int recent = RecentAt(p, out bool inRecent);
-            if (inRecent) return recent;
-            foreach (var m in _marks)
-            {
-                if (!m.Clear || m.Place.Row < 0) continue;
-                if ((p - m.At).sqrMagnitude <= 22f * 22f || m.Plate.worldBound.Contains(p)) return m.Place.Row;
-            }
-            // nothing under a panel is picked through it
+            Vector2 p = _root != null && _root.panel != null
+                ? RuntimePanelUtils.ScreenToPanel(_root.panel, new Vector2(screenPos.x, Screen.height - screenPos.y))
+                : screenPos;
+            PointerMove(p);
+            ChipHover(p);
+            if (leftPressed) Click(p);
+            if (backPressed) BackKey();
+            if (scrollY > 0.01f) Wheel(-1);
+            else if (scrollY < -0.01f) Wheel(1);
+            return true;
+        }
+
+        /// <summary>The map mark index under <paramref name="p"/> (its ring/diamond or visible name plate), or -1.</summary>
+        private int MapMarkAt(Vector2 p)
+        {
+            if (_listRect.Contains(p)) return -1;
+            RecentAt(p, out bool inRecent);
+            if (inRecent) return -1;
             if (UnderCover(p, 0f)) return -1;
+            float now = Now;
+            // Closest mark circle first (prevents a nearby plate from stealing direct point hits).
             int best = -1;
-            float bestSq = 16f * 16f;
-            for (int i = 0; i < _rowAt.Length; i++)
+            float bestSq = 22f * 22f;
+            for (int i = 0; i < _marks.Length; i++)
             {
-                if (!_rowClear[i]) continue;
-                float sq = (_rowAt[i] - p).sqrMagnitude;
+                var m = _marks[i];
+                if (!m.Clear || m.PrimaryRow < 0) continue;
+                float sq = (p - m.At).sqrMagnitude;
                 if (sq <= bestSq) { bestSq = sq; best = i; }
             }
-            return best;
+            if (best >= 0) return best;
+            for (int i = 0; i < _marks.Length; i++)
+            {
+                var m = _marks[i];
+                if (!m.Clear || m.PrimaryRow < 0) continue;
+                if (m.LabelVis.Value(now) > 0.25f && m.Plate.worldBound.Contains(p)) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>The row under <paramref name="p"/> (panel units): a list row, a recent row, or any destination's
+        /// mark (its ring/diamond or visible name plate) on the map; -1 for none.</summary>
+        internal int RowAt(Vector2 p)
+        {
+            if (_listRect.Contains(p)) return ListRowAt(p);
+            int recent = RecentAt(p, out bool inRecent);
+            if (inRecent) return recent;
+            int mark = MapMarkAt(p);
+            if (mark >= 0)
+            {
+                var m = _marks[mark];
+                return m.ContainsRow(Cursor.Index) ? Cursor.Index : m.PrimaryRow;
+            }
+            return -1;
         }
 
         // ================================================================== queries (self-tests)
@@ -483,41 +607,86 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>The label pose the place shows: <see cref="AirshipUiLabels.Designed"/> or an index into
         /// <see cref="AirshipUiLabels.Around"/>.</summary>
         internal int LabelPoseOf(int place) => _marks[place].Shown;
+        internal int MapMarkCount => _marks.Length;
+        internal int HoveredMarkIndex => _hoveredMark;
+        internal bool MarkLabelVisible(int markIndex) =>
+            (uint)markIndex < (uint)_marks.Length && _marks[markIndex].Clear
+            && _marks[markIndex].Shown != AirshipUiLabels.None && _marks[markIndex].LabelVis.Value(Now) > 0.5f;
+        internal bool MarkLabelWanted(int markIndex) =>
+            (uint)markIndex < (uint)_marks.Length && _marks[markIndex].LabelWanted;
+        internal float MarkLabelOpacity(int markIndex) =>
+            (uint)markIndex < (uint)_marks.Length ? _marks[markIndex].Plate.style.opacity.value : 0f;
+        internal void ConfigureMarkForLabelTest(int markIndex, Vector2 at, Vector2 plateSize)
+        {
+            var m = _marks[markIndex];
+            m.Clear = m.Front = true;
+            m.At = at;
+            m.TestPlateSize = plateSize;
+        }
+        internal void ApplyLabelPlanForTest(int markIndex, bool wantShown, int wantPose, int priority, bool hoverActive, float now) =>
+            ApplyMarkLabelPlan(_marks[markIndex], new LabelPlanOut { WantShown = wantShown, WantPose = wantPose }, priority, hoverActive, now);
+        internal void PoseForTest(float now) => Pose(now);
+        internal int VisibleLabelCount
+        {
+            get
+            {
+                float now = Now;
+                int count = 0;
+                for (int i = 0; i < _marks.Length; i++)
+                    if (_marks[i].Clear && _marks[i].Shown != AirshipUiLabels.None && _marks[i].LabelVis.Value(now) > 0.5f)
+                        count++;
+                return count;
+            }
+        }
+        internal int MarkIndexOfRow(int row)
+        {
+            for (int i = 0; i < _marks.Length; i++)
+                if (_marks[i].ContainsRow(row)) return i;
+            return -1;
+        }
         internal int CoverCount => _covers.Count;
         internal Rect CoverRect(int i) => CoverAt(i, PanelSize);
 
         /// <summary>
-        /// Every shown label on the screen, clear of the take's panels and of the other labels (the plates at their
-        /// unscaled size, as placed); false and why for the first that is not. A label mid-swap is skipped.
+        /// Every visibly shown label on the screen, clear of the take's panels, external UI windows and of the other
+        /// visible labels (the plates at their unscaled size, as placed); false and why for the first that is not. A
+        /// label mid-swap is skipped.
         /// </summary>
         internal bool LabelsClear(out string why)
         {
             var panel = PanelSize;
             var screen = new Rect(0f, 0f, panel.x, panel.y);
+            float now = Now;
             for (int k = 0; k < _marks.Length; k++)
             {
                 var m = _marks[k];
-                if (!m.Clear || m.Swapping || m.Shown == AirshipUiLabels.None) continue;
+                if (!m.Clear || m.Swapping || m.Shown == AirshipUiLabels.None || m.LabelVis.Value(now) <= 0.02f) continue;
                 Rect a = PlateNow(m);
                 if (!(a.width > 0f)) continue;
                 if (a.xMin < 0f || a.yMin < 0f || a.xMax > screen.xMax || a.yMax > screen.yMax)
                 {
-                    why = m.Place.Name + "'s label leaves the screen at " + a;
+                    why = m.Name.text + "'s label leaves the screen at " + a;
                     return false;
                 }
                 for (int c = 0; c < _covers.Count; c++)
                     if (CoverAt(c, panel).Overlaps(a))
                     {
-                        why = m.Place.Name + "'s label is under panel " + c + " (" + CoverAt(c, panel) + ") at " + a;
+                        why = m.Name.text + "'s label is under panel " + c + " (" + CoverAt(c, panel) + ") at " + a;
+                        return false;
+                    }
+                for (int e = 0; e < _externalCovers.Count; e++)
+                    if (_externalCovers[e].Overlaps(a))
+                    {
+                        why = m.Name.text + "'s label is under external window " + e + " (" + _externalCovers[e] + ") at " + a;
                         return false;
                     }
                 for (int j = 0; j < k; j++)
                 {
                     var o = _marks[j];
-                    if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None) continue;
+                    if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None || o.LabelVis.Value(now) <= 0.02f) continue;
                     if (PlateNow(o).Overlaps(a))
                     {
-                        why = "the labels of " + o.Place.Name + " and " + m.Place.Name + " overlap";
+                        why = "the labels of " + o.Name.text + " and " + m.Name.text + " overlap";
                         return false;
                     }
                 }
@@ -556,17 +725,22 @@ namespace FFXU.Runtime.AirshipMapLooks
                 return;
             }
             UpdateShip(now);
+            if (RefreshExternalCovers(PanelSize)) _labelsPending = true;
+            if (LabelEpoch(now) != _lastLabelEpoch) _labelsPending = true;
             PlaceOnMap(force: false);
             if (_readNameFit) FitReadName();
             if (_dirty || Moving(now)) Pose(now);
         }
+
+        private int LabelEpoch(float now) =>
+            Mathf.FloorToInt(Mathf.Max(0f, now - _shownAt) / AirshipUiLabelPlanner.RotationSeconds);
 
         /// <summary>Where row <paramref name="row"/>'s place stands on screen now (its mark, else its point), false when
         /// it is not drawn.</summary>
         private bool PlaceAt(int row, out Vector2 at)
         {
             foreach (var m in _marks)
-                if (m.Place.Row == row && m.Front) { at = m.At; return true; }
+                if (m.ContainsRow(row) && m.Front) { at = m.At; return true; }
             if ((uint)row < (uint)_rowAt.Length && _rowFront[row]) { at = _rowAt[row]; return true; }
             at = default;
             return false;
@@ -583,6 +757,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             var hop = _hop;
             if (hop == null) return;
             if (!Shown) { hop.Release(); return; }
+            hop.SetOrbitSlow(true);
             var focus = new Vector2((_viewLeft + PanelSize.x) * 0.5f, ViewY);
             if (chosen >= 0)
             {
@@ -633,18 +808,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             for (int i = 0; i < Rows.Length; i++)
             {
                 _rowFront[i] = Rows[i].HasUv && ToPanel(cam, Rows[i].Uv, out _rowAt[i]);
-                _rowClear[i] = _rowFront[i] && OnScreen(_rowAt[i], panel, 8f) && !UnderCover(_rowAt[i], 6f);
-                var pip = i < _pips.Length ? _pips[i] : null;
-                if (pip != null)
-                {
-                    pip.style.translate = new Translate(_rowAt[i].x, _rowAt[i].y);
-                    pip.style.display = _rowFront[i] ? DisplayStyle.Flex : DisplayStyle.None;
-                }
+                _rowClear[i] = _rowFront[i] && OnScreen(_rowAt[i], panel, 10f) && !UnderCover(_rowAt[i], 10f);
             }
             foreach (var m in _marks)
             {
                 m.Front = ToPanel(cam, m.Place.Uv, out m.At);
-                bool clear = m.Front && OnScreen(m.At, panel, m.DiamondR + 6f) && !UnderCover(m.At, m.DiamondR + 4f);
+                float clearance = Mathf.Max(m.DiamondR, m.RingR);
+                bool clear = m.Front && OnScreen(m.At, panel, clearance + 6f) && !UnderCover(m.At, clearance + 4f);
                 if (clear != m.Clear) To(ref m.Vis, clear ? 1f : 0f, now, clear ? HoverIn : HoverOut, LookCurve.OutCubic, snap: false);
                 m.Clear = clear;
                 m.Root.style.translate = new Translate(m.At.x, m.At.y);
@@ -698,50 +868,253 @@ namespace FFXU.Runtime.AirshipMapLooks
                 var c = CoverAt(i, panel);
                 if (p.x >= c.xMin - pad && p.x <= c.xMax + pad && p.y >= c.yMin - pad && p.y <= c.yMax + pad) return true;
             }
+            for (int i = 0; i < _externalCovers.Count; i++)
+            {
+                var c = _externalCovers[i];
+                if (p.x >= c.xMin - pad && p.x <= c.xMax + pad && p.y >= c.yMin - pad && p.y <= c.yMax + pad) return true;
+            }
             return false;
         }
 
+        private static readonly string[] ExternalCoverContainers =
+        {
+            "mod-windows-safe",
+            "mod-windows-full",
+            "mod-windows-over-hud",
+            "mod-windows-over-hud-full",
+            "mod-windows-pc",
+            "save-notice-safe",
+            "pc-report-layer",
+        };
+
+        /// <summary>Collects live screen rects of visible plugin windows, toasts and the bug report into
+        /// <see cref="_externalCovers"/> (1080p panel units); returns true if the set changed.</summary>
+        private bool RefreshExternalCovers(Vector2 panel)
+        {
+            _externalCovers.Clear();
+            if (ExternalCoversOverrideForTest is { } testOverride)
+            {
+                testOverride(panel, _externalCovers);
+            }
+            else if (FFXU.Runtime.UI.Ui.Instance?.OverlayRoot is { } uiRoot && uiRoot.panel != null)
+            {
+                Rect uiBounds = uiRoot.panel.visualTree.worldBound;
+                if (uiBounds.width > 1f && uiBounds.height > 1f)
+                {
+                    float sx = panel.x / uiBounds.width, sy = panel.y / uiBounds.height;
+                    CollectExternalFrom(uiRoot, uiBounds.width, uiBounds.height, sx, sy, _externalCovers);
+                }
+            }
+            bool changed = _externalCovers.Count != _lastExternalCovers.Count;
+            if (!changed)
+            {
+                for (int i = 0; i < _externalCovers.Count; i++)
+                {
+                    Rect a = _externalCovers[i], b = _lastExternalCovers[i];
+                    if (Mathf.Abs(a.x - b.x) > 1f || Mathf.Abs(a.y - b.y) > 1f
+                        || Mathf.Abs(a.width - b.width) > 1f || Mathf.Abs(a.height - b.height) > 1f)
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed)
+            {
+                _lastExternalCovers.Clear();
+                for (int i = 0; i < _externalCovers.Count; i++) _lastExternalCovers.Add(_externalCovers[i]);
+            }
+            return changed;
+        }
+
+        private static bool IsExternalCoverContainer(string? name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < ExternalCoverContainers.Length; i++)
+                if (string.Equals(name, ExternalCoverContainers[i], StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>Collects visible external UI obstacle boxes (plugin windows, toasts, bug report, pickup feed)
+        /// from <paramref name="root"/> in 1080p panel units without per-frame UQuery allocations.</summary>
+        internal static void CollectExternalFrom(VisualElement root, float uiW, float uiH, float sx, float sy, List<Rect> into)
+        {
+            int n = root.childCount;
+            for (int i = 0; i < n && into.Count < MaxExternalCovers; i++)
+            {
+                var child = root[i];
+                string? name = child.name;
+                if (IsExternalCoverContainer(name))
+                {
+                    CollectContainerBoxes(child, uiW, uiH, sx, sy, into);
+                    continue;
+                }
+                if (string.Equals(name, FFXU.Runtime.UI.SafeArea.Name, StringComparison.Ordinal))
+                {
+                    int sn = child.childCount;
+                    for (int j = 0; j < sn && into.Count < MaxExternalCovers; j++)
+                    {
+                        var sc = child[j];
+                        if (string.Equals(sc.name, "pickup-feed", StringComparison.Ordinal))
+                            CollectContainerBoxes(sc, uiW, uiH, sx, sy, into);
+                    }
+                }
+            }
+        }
+
+        private static void CollectContainerBoxes(VisualElement container, float uiW, float uiH, float sx, float sy, List<Rect> into)
+        {
+            if (container.resolvedStyle.display == DisplayStyle.None || container.resolvedStyle.opacity <= 0.01f) return;
+            Rect cb = container.worldBound;
+            if (cb.width > 0f && cb.height > 0f && !IntersectsViewport(cb, uiW, uiH)) return;
+            float pw = cb.width > 1f ? cb.width : uiW;
+            float ph = cb.height > 1f ? cb.height : uiH;
+            CollectVisibleChildBoxes(container, uiW, uiH, pw, ph, sx, sy, into, depth: 0);
+        }
+
+        private static bool IntersectsViewport(Rect b, float uiW, float uiH) =>
+            b.xMax > 0f && b.yMax > 0f && b.xMin < uiW && b.yMin < uiH;
+
+        private static void CollectVisibleChildBoxes(VisualElement parent, float uiW, float uiH, float parentW, float parentH,
+            float sx, float sy, List<Rect> into, int depth)
+        {
+            if (depth > 3 || into.Count >= MaxExternalCovers) return;
+            int n = parent.childCount;
+            for (int i = 0; i < n && into.Count < MaxExternalCovers; i++)
+            {
+                var child = parent[i];
+                if (child.resolvedStyle.display == DisplayStyle.None || child.resolvedStyle.opacity <= 0.01f) continue;
+                Rect b = child.worldBound;
+                if (!(b.width > 8f) || !(b.height > 8f)) continue;
+                if (!IntersectsViewport(b, uiW, uiH)) continue;
+                // Skip transparent full-screen wrappers (SafeArea, dimmer backdrop) and transparent full-width/height
+                // layout bars (look-toast-host, free-cam-toast-host, mod-stop-toast-host) and descend into their real
+                // boxes so hidden off-screen toasts never leave phantom obstacle strips across the screen.
+                bool fullScreen = b.width >= parentW * 0.92f && b.height >= parentH * 0.92f;
+                bool transparentBar = child.childCount > 0
+                    && child.pickingMode == PickingMode.Ignore
+                    && child.resolvedStyle.backgroundColor.a <= 0.01f
+                    && (b.width >= parentW * 0.92f || b.height >= parentH * 0.92f);
+                if (fullScreen || transparentBar)
+                {
+                    CollectVisibleChildBoxes(child, uiW, uiH, b.width, b.height, sx, sy, into, depth + 1);
+                    continue;
+                }
+                into.Add(new Rect(b.x * sx, b.y * sy, b.width * sx, b.height * sy));
+            }
+        }
+
         /// <summary>
-        /// Each shown place's label pose for where its place is now: clear of the screen's edges, the take's panels, the
-        /// other places' diamonds and the labels already placed (in the places' order). A new pose cross-fades in (the
-        /// pose's geometry moves at the fade's middle, <see cref="Pose"/>); a label with no size yet waits a frame.
+        /// Plans non-overlapping map labels for all clear destinations: clear of screen edges, take panels, live
+        /// plugin windows, toasts, the bug report, the ship, all destination marks and each other. A hovered map mark
+        /// gets top priority, the selected/chosen row next, and remaining crowded destinations rotate smoothly across
+        /// slow epochs.
         /// </summary>
         private void PlaceLabels(float now, Vector2 panel)
         {
             var screen = new Rect(EdgeInset, EdgeInset, panel.x - 2f * EdgeInset, panel.y - 2f * EdgeInset);
+            int needed = _covers.Count + _externalCovers.Count + 2 * _marks.Length + 8;
+            if (_avoid.Length < needed) _avoid = new Rect[needed];
             int n = 0;
             for (int i = 0; i < _covers.Count; i++) _avoid[n++] = CoverAt(i, panel);
-            int diamonds = n;
-            foreach (var o in _marks)
-                if (o.Clear) _avoid[n++] = new Rect(o.At.x - 12f, o.At.y - 12f, 24f, 24f);
+            for (int i = 0; i < _externalCovers.Count; i++) _avoid[n++] = _externalCovers[i];
             bool pending = false;
             // the ship's tag first: the places' labels keep clear of it and of the game's rings over the ship
             PlaceShipLabel(now, screen, ref n, ref pending);
+
+            if (_planItems.Length != _marks.Length)
+            {
+                _planItems = new LabelPlanItem[_marks.Length];
+                _planOut = new LabelPlanOut[_marks.Length];
+            }
+            int selRow = Cursor.Index, chosenRow = Cursor.Chosen;
             for (int k = 0; k < _marks.Length; k++)
             {
                 var m = _marks[k];
-                if (!m.Clear) continue;
-                Vector2 size = m.Plate.layout.size;
-                if (!(size.x > 1f) || !(size.y > 1f)) { pending = true; continue; }
-                // its own diamond is not in its way
-                int count = n;
-                Rect own = new Rect(m.At.x - 12f, m.At.y - 12f, 24f, 24f);
-                for (int i = diamonds; i < count; i++)
-                    if (_avoid[i] == own) { _avoid[i] = _avoid[count - 1]; _avoid[count - 1] = own; count--; break; }
-                int want = AirshipUiLabels.Choose(m.At, size, m.Home, m.Want, screen, _avoid, count);
-                if (m.Shown == AirshipUiLabels.None)
+                int priority = k == _hoveredMark ? 0
+                    : (m.ContainsRow(selRow) || (chosenRow >= 0 && m.ContainsRow(chosenRow))) ? 1 : 2;
+                _planItems[k] = new LabelPlanItem
                 {
-                    m.Shown = m.Want = want;
-                    ApplyPose(m);
-                }
-                else if (want != m.Want)
-                {
-                    m.Want = want;
-                    if (!m.Swapping && want != m.Shown) StartSwap(m, now);
-                }
-                _avoid[n++] = AirshipUiLabels.PoseOf(m.Want, m.Home).Plate(m.At, size);
+                    Clear = m.Clear,
+                    At = m.At,
+                    Size = m.Plate.layout.size,
+                    Home = m.Home,
+                    CurrentPose = m.Want,
+                    WasShown = m.LabelWanted,
+                    Priority = priority,
+                };
             }
+            int epoch = LabelEpoch(now);
+            _lastLabelEpoch = epoch;
+            pending |= _labelPlanner.Plan(_planItems, _marks.Length, screen, _avoid, n, epoch, _planOut);
+
+            bool hoverActive = _hoveredMark >= 0;
+            for (int k = 0; k < _marks.Length; k++)
+                ApplyMarkLabelPlan(_marks[k], _planOut[k], _planItems[k].Priority, hoverActive, now);
             _labelsPending = pending;
+        }
+
+        private void ApplyMarkLabelPlan(Mark m, LabelPlanOut o, int priority, bool hoverActive, float now)
+        {
+            m.LabelPriority = priority;
+            if (!o.WantShown)
+            {
+                if (m.LabelWanted)
+                {
+                    m.LabelWanted = false;
+                    m.LabelPendingShow = false;
+                    To(ref m.LabelVis, 0f, now, hoverActive ? LabelHoverFadeOut : LabelFadeOut, LookCurve.OutCubic, snap: false);
+                    _dirty = true;
+                }
+                return;
+            }
+            m.LabelWanted = true;
+            float visNow = m.LabelVis.Value(now);
+            if (m.Shown == AirshipUiLabels.None || (m.LabelVis.Target < 0.5f && visNow <= 0.02f))
+            {
+                m.LabelVis.Snap(0f);
+                m.Shown = m.Want = o.WantPose;
+                m.Swapping = false;
+                ApplyPose(m);
+                m.LabelPendingShow = true;
+                _dirty = true;
+                return;
+            }
+            if (m.LabelVis.Target < 0.5f)
+            {
+                // Label was fading out (> 0.02) and became wanted again: resume cleanly if same pose & unobstructed,
+                // otherwise let it finish fading to 0 before reappearing at the new pose.
+                if (o.WantPose == m.Shown && !m.Swapping && !BlockedByOutgoingLabel(m, o.WantPose, now))
+                {
+                    m.Want = o.WantPose;
+                    m.LabelPendingShow = false;
+                    float dur = m.LabelPriority == 0 ? HoverIn : LabelFadeIn;
+                    To(ref m.LabelVis, 1f, now, dur, LookCurve.OutCubic, snap: false);
+                }
+                else
+                {
+                    m.Want = o.WantPose;
+                    m.LabelPendingShow = true;
+                }
+                _dirty = true;
+                return;
+            }
+            if (m.LabelPendingShow)
+            {
+                if (o.WantPose != m.Shown)
+                {
+                    m.Shown = m.Want = o.WantPose;
+                    ApplyPose(m);
+                    _dirty = true;
+                }
+                return;
+            }
+            if (o.WantPose != m.Want)
+            {
+                m.Want = o.WantPose;
+                if (!m.Swapping && o.WantPose != m.Shown) StartSwap(m, now);
+                _dirty = true;
+            }
         }
 
         private static void StartSwap(Mark m, float now)
@@ -755,7 +1128,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         private static void ApplyPose(Mark m)
         {
             var pose = AirshipUiLabels.PoseOf(m.Shown, m.Home);
-            m.LeaderA = pose.Dir * (m.DiamondR + 4f);
+            float startR = Mathf.Max(m.DiamondR, m.RingR);
+            m.LeaderA = pose.Dir * (startR + 3f);
             m.LeaderB = pose.End;
             m.LeaderC = pose.Elbow;
             m.Leader.MarkDirtyRepaint();
@@ -793,6 +1167,15 @@ namespace FFXU.Runtime.AirshipMapLooks
             _seenVersion = Cursor.Version;
             int row = Cursor.Index, chosen = Cursor.Chosen;
             bool rowMoved = row != _shownRow, choiceChanged = chosen != _shownChosen;
+            if (snap)
+            {
+                _soundGate.Snap(row);
+            }
+            else if (rowMoved && Shown && _soundGate.ShouldPlay(row, Time.frameCount, now))
+            {
+                CursorSoundsPlayed++;
+                AirshipUiCursorSound.Play(_sfxSource);
+            }
             To(ref _cursorY, row * _rowH, now, CursorMove, LookCurve.OutCubic, snap);
             To(ref _scrollY, Cursor.Top * _rowH, now, ScrollMove, LookCurve.OutCubic, snap);
             To(ref _up, Cursor.Top > 0 ? 1f : 0f, now, 0.2f, LookCurve.OutCubic, snap);
@@ -835,10 +1218,18 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             foreach (var m in _marks)
             {
-                bool hot = m.Place.Row >= 0 && m.Place.Row == row, picked = m.Place.Row >= 0 && m.Place.Row == chosen;
+                bool hot = m.ContainsRow(row), picked = chosen >= 0 && m.ContainsRow(chosen);
+                int wantDisplay = hot ? row : (picked ? chosen : m.PrimaryRow);
+                if (wantDisplay >= 0 && wantDisplay != m.DisplayRow && wantDisplay < Rows.Length)
+                {
+                    m.DisplayRow = wantDisplay;
+                    m.Name.text = Rows[wantDisplay].Name;
+                    _labelsPending = true;
+                }
                 To(ref m.Deco, hot ? 1f : 0f, now, hot ? HoverIn : HoverOut, LookCurve.OutCubic, snap);
                 To(ref m.Sel, picked ? 1f : 0f, now, picked ? ChooseIn : ChooseOut, picked ? LookCurve.OutBack : LookCurve.OutCubic, snap);
             }
+            if (rowMoved || choiceChanged) _labelsPending = true;
             _shownChosen = chosen;
             _dirty = true;
             RetargetExtras(now, snap, chosen, choiceChanged || snap);
@@ -857,7 +1248,8 @@ namespace FFXU.Runtime.AirshipMapLooks
                 || !_retTravel.Settled(now) || !_retAlpha.Settled(now) || !_bearing.Settled(now) || !_readFade.Settled(now)
                 || !_chosen.Settled(now) || !_up.Settled(now) || !_down.Settled(now) || !_shown.Settled(now)) return true;
             foreach (var m in _marks)
-                if (!m.Deco.Settled(now) || !m.Sel.Settled(now) || !m.Vis.Settled(now) || m.Swapping) return true;
+                if (!m.Deco.Settled(now) || !m.Sel.Settled(now) || !m.Vis.Settled(now)
+                    || !m.LabelVis.Settled(now) || m.LabelPendingShow || m.Swapping) return true;
             return MovingExtras(now);
         }
 
@@ -985,13 +1377,35 @@ namespace FFXU.Runtime.AirshipMapLooks
             foreach (var m in _marks)
             {
                 m.Root.style.opacity = Mathf.Clamp01(m.Vis.Value(now));
-                float label = SwapStep(m, now);
+                if (m.LabelWanted && m.LabelPendingShow)
+                {
+                    if (m.LabelVis.Target < 0.5f && m.LabelVis.Value(now) <= 0.02f)
+                    {
+                        m.LabelVis.Snap(0f);
+                        if (m.Shown != m.Want || m.Swapping)
+                        {
+                            m.Shown = m.Want;
+                            m.Swapping = false;
+                            ApplyPose(m);
+                        }
+                    }
+                    if ((m.LabelVis.Target >= 0.5f || m.LabelVis.Value(now) <= 0.02f)
+                        && m.Shown != AirshipUiLabels.None
+                        && !BlockedByOutgoingLabel(m, m.Shown, now))
+                    {
+                        m.LabelPendingShow = false;
+                        float dur = m.LabelPriority == 0 ? HoverIn : LabelFadeIn;
+                        To(ref m.LabelVis, 1f, now, dur, LookCurve.OutCubic, snap: false);
+                    }
+                }
+                float label = Mathf.Clamp01(m.LabelVis.Value(now)) * SwapStep(m, now, checkBlocking: true);
                 m.Plate.style.opacity = label;
                 float deco = Mathf.Clamp01(m.Deco.Value(now)), selRaw = m.Sel.Value(now), sel = Mathf.Clamp01(selRaw);
                 if (m.Lit != null) m.Lit.style.opacity = deco * (1f - sel);
                 if (m.Chosen != null) m.Chosen.style.opacity = sel;
                 if (m.Glow != null) m.Glow.style.opacity = Mathf.Max(deco * 0.8f, sel);
-                m.Fill.style.opacity = Mathf.Max(sel, 0.35f * deco);
+                if (m.OuterRingHot != null) m.OuterRingHot.style.opacity = Mathf.Max(deco, sel);
+                m.Fill.style.opacity = m.IsDiscoverable ? Mathf.Max(sel, 0.35f * deco) : Mathf.Max(sel, 0.55f * deco);
                 float grow = 1f + 0.18f * deco + 0.12f * (selRaw - sel) * 4f + 0.08f * sel;
                 m.Fill.style.scale = new Scale(new Vector2(grow, grow));
                 m.Leader.style.opacity = label * (m.LeaderIdle + (1f - m.LeaderIdle) * Mathf.Max(deco, sel));
@@ -1002,14 +1416,55 @@ namespace FFXU.Runtime.AirshipMapLooks
             PoseExtras(now, chosen);
         }
 
+        private static Rect PlateAtPose(Mark m, int pose)
+        {
+            Vector2 size = m.Plate.layout.size;
+            if (!(size.x > 0f) || !(size.y > 0f)) size = m.TestPlateSize;
+            return AirshipUiLabels.PoseOf(pose, m.Home).Plate(m.At, size);
+        }
+
+        /// <summary>True while an outgoing or mid-swap-vacating label still visibly (&gt; 0.02 opacity) overlaps
+        /// <paramref name="incoming"/>'s plate at <paramref name="pose"/>, so two visible labels never overlap
+        /// even mid-fade or mid-swap.</summary>
+        private bool BlockedByOutgoingLabel(Mark incoming, int pose, float now)
+        {
+            if (pose == AirshipUiLabels.None) return false;
+            Rect a = PlateAtPose(incoming, pose);
+            if (!(a.width > 0f)) return false;
+            a = new Rect(a.x - 2f, a.y - 2f, a.width + 4f, a.height + 4f);
+            for (int i = 0; i < _marks.Length; i++)
+            {
+                var o = _marks[i];
+                if (ReferenceEquals(o, incoming) || o.Shown == AirshipUiLabels.None) continue;
+                bool vacating = !o.LabelWanted
+                    || (o.Swapping && o.Shown != o.Want)
+                    || (o.LabelPendingShow && o.LabelVis.Target < 0.5f);
+                if (!vacating) continue;
+                float oVis = Mathf.Clamp01(o.LabelVis.Value(now)) * (o.Swapping ? Mathf.Abs(1f - 2f * o.Swap.Value(now)) : 1f);
+                if (oVis <= 0.02f) continue;
+                if (PlateAtPose(o, o.Shown).Overlaps(a)) return true;
+            }
+            return false;
+        }
+
         /// <summary>A label's swap this frame: its opacity (it fades out, moves at the middle and fades in where it now
         /// hangs); a label not yet placed (its plate's size waits for layout) is not drawn.</summary>
-        private static float SwapStep(Mark m, float now)
+        private float SwapStep(Mark m, float now, bool checkBlocking)
         {
             float label = m.Shown == AirshipUiLabels.None ? 0f : 1f;
             if (!m.Swapping) return label;
             float t = m.Swap.Value(now);
-            if (t >= 0.5f && m.Shown != m.Want) { m.Shown = m.Want; ApplyPose(m); }
+            if (t >= 0.5f && m.Shown != m.Want)
+            {
+                if (checkBlocking && BlockedByOutgoingLabel(m, m.Want, now))
+                {
+                    m.Swap.Snap(0.5f);
+                    m.Swap.To(1f, now, LabelSwap * 0.5f, LookCurve.InOutQuad);
+                    return 0f;
+                }
+                m.Shown = m.Want;
+                ApplyPose(m);
+            }
             label = Mathf.Abs(1f - 2f * t);
             if (m.Swap.Settled(now))
             {
@@ -1171,54 +1626,118 @@ namespace FFXU.Runtime.AirshipMapLooks
             _mapLayer.Add(_reticle);
         }
 
-        /// <summary>Dim points for the destinations that carry no label, so the reticle always lands on something.</summary>
-        private void BuildPips(Color fill, Color edge, float r)
+        /// <summary>
+        /// Builds one prominent, interactive mark (halo, contrasting outer ring, diamond and name tag) for every
+        /// unique-UV destination on the map. Indices 0..Places.Length-1 remain 1:1 with <see cref="Places"/>.
+        /// </summary>
+        private void BuildAllMarks(float discoverableR, float discoverableRingR, float regularR, float regularRingR,
+            Color discoverableEdge, Color discoverableRing, Color regularFill, Color regularRing,
+            Color fillChosen, Color ringHot, float leaderWidth, Color leader, Color leaderUnder, Action<Mark, bool> dress)
         {
-            _pips = new VisualElement?[Rows.Length];
+            var list = new List<Mark>(Rows.Length);
+            var rowLists = new List<List<int>>(Rows.Length);
+
+            for (int k = 0; k < Places.Length; k++)
+            {
+                var m = BuildMark(Places[k], discoverableR, discoverableRingR, isDiscoverable: true,
+                    discoverableEdge, UiArt.A(UiArt.Night, 0.60f), fillChosen, discoverableRing, ringHot,
+                    leaderWidth, leader, leaderUnder, dress);
+                list.Add(m);
+                rowLists.Add(new List<int> { Places[k].Row });
+            }
+
             for (int i = 0; i < Rows.Length; i++)
             {
                 if (!Rows[i].HasUv || Rows[i].Mark >= 0) continue;
-                // a point shared with a marked place (Besaid Island and Besaid Falls) needs no second pip
-                bool shared = false;
-                foreach (var p in Places) if ((p.Uv - Rows[i].Uv).sqrMagnitude < 1e-6f) shared = true;
-                if (shared) continue;
-                var holder = UiArt.Box();
-                UiArt.At(holder, 0f, 0f, 0f, 0f);
-                holder.Add(DiamondShape(r, fill, edge, 1f));
-                _pips[i] = holder;
-                _mapLayer.Add(holder);
+                int sharedIdx = -1;
+                for (int j = 0; j < list.Count; j++)
+                {
+                    if ((list[j].Place.Uv - Rows[i].Uv).sqrMagnitude < 1e-6f) { sharedIdx = j; break; }
+                }
+                if (sharedIdx >= 0)
+                {
+                    rowLists[sharedIdx].Add(i);
+                    continue;
+                }
+                var home = AirshipUiModel.DefaultPoseFor(Rows[i].Uv);
+                var place = new AirshipUiPlace
+                {
+                    Bit = -1,
+                    Row = i,
+                    Name = Rows[i].Name,
+                    Uv = Rows[i].Uv,
+                    LeaderAngle = home.Angle,
+                    LeaderLength = home.Length,
+                    Side = home.Side,
+                };
+                var m = BuildMark(place, regularR, regularRingR, isDiscoverable: false,
+                    UiArt.A(UiArt.Night, 0.80f), regularFill, fillChosen, regularRing, ringHot,
+                    leaderWidth, leader, leaderUnder, dress);
+                list.Add(m);
+                rowLists.Add(new List<int> { i });
             }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                list[i].Rows = rowLists[i].ToArray();
+                list[i].PrimaryRow = list[i].Place.Row;
+                list[i].DisplayRow = list[i].Place.Row;
+            }
+            _marks = list.ToArray();
         }
 
-        /// <summary>One marked place: its diamond, the leader out into open sea and the name plate at its end. The take
-        /// dresses the plate (<paramref name="dress"/>) and fills in the mark's colours.</summary>
-        private Mark BuildMark(AirshipUiPlace place, float diamondR, Color diamondEdge, Color diamondFill, Color fillChosen,
+        /// <summary>One map destination mark: halo, contrasting outer ring, diamond, leader and name plate.</summary>
+        private Mark BuildMark(AirshipUiPlace place, float diamondR, float ringR, bool isDiscoverable,
+            Color diamondEdge, Color diamondBaseFill, Color fillChosen, Color ringColour, Color ringHot,
             float leaderWidth, Color leader, Color leaderUnder, Action<Mark, bool> dress)
         {
             var m = new Mark
             {
                 Place = place,
+                IsDiscoverable = isDiscoverable,
                 DiamondR = diamondR,
+                RingR = ringR,
                 Home = new LabelPose(place.LeaderAngle, place.LeaderLength, place.Side),
             };
-            m.Root = UiArt.Box("mark-" + place.Bit);
+            m.Root = UiArt.Box(isDiscoverable ? "mark-" + place.Bit : "mark-row-" + place.Row);
             UiArt.At(m.Root, 0f, 0f, 0f, 0f);
 
             // the designed pose until the first placement picks one (the plate's size is known only after layout)
-            m.LeaderA = m.Home.Dir * (diamondR + 4f);
+            float startR = Mathf.Max(diamondR, ringR);
+            m.LeaderA = m.Home.Dir * (startR + 3f);
             m.LeaderB = m.Home.End;
             m.LeaderC = m.Home.Elbow;
             Vector2 elbow = m.LeaderC;
             m.Leader = Elbow(m, leaderWidth, leader, leaderUnder, leaderWidth + 2.5f);
             m.Root.Add(m.Leader);
 
-            var halo = UiArt.Glow(UiArt.A(UiArt.Night, 0.45f), 10f);
+            // Soft dark backdrop halo so the mark pops clearly over bright clouds and sunlit land alike.
+            var halo = UiArt.Glow(UiArt.A(UiArt.Night, 0.55f), isDiscoverable ? 12f : 10f);
             var haloBox = UiArt.Box();
-            UiArt.At(haloBox, -diamondR, -diamondR, 2f * diamondR, 2f * diamondR);
+            UiArt.At(haloBox, -ringR, -ringR, 2f * ringR, 2f * ringR);
             haloBox.Add(halo);
             m.Root.Add(haloBox);
-            m.Root.Add(DiamondShape(diamondR, UiArt.A(UiArt.Night, 0.55f), diamondEdge, 1.5f));
-            m.Fill = DiamondShape(diamondR - 2.5f, fillChosen.a > 0f ? fillChosen : diamondFill, Color.clear, 0f);
+
+            // Contrasting outer ring (dark under-stroke + bright ring) so unselected points read clearly at a glance.
+            float ringBox = 2f * ringR + 10f;
+            var outerRing = new UiPaint((p, r) =>
+            {
+                Vector2 c = r.center;
+                Ring(p, c, ringR, UiArt.A(UiArt.Night, 0.78f), isDiscoverable ? 3.4f : 3.0f);
+                Ring(p, c, ringR, ringColour, isDiscoverable ? 1.7f : 1.5f);
+            });
+            UiArt.At(outerRing, -ringBox * 0.5f, -ringBox * 0.5f, ringBox, ringBox);
+            m.Root.Add(outerRing);
+
+            var hotRing = new UiPaint((p, r) => Ring(p, r.center, ringR, ringHot, 2.0f));
+            UiArt.At(hotRing, -ringBox * 0.5f, -ringBox * 0.5f, ringBox, ringBox);
+            hotRing.style.opacity = 0f;
+            m.OuterRingHot = hotRing;
+            m.Root.Add(hotRing);
+
+            m.Root.Add(DiamondShape(diamondR, diamondBaseFill, diamondEdge, isDiscoverable ? 1.6f : 1.2f));
+            float innerR = isDiscoverable ? Mathf.Max(2f, diamondR - 2.5f) : Mathf.Max(2f, diamondR - 1.2f);
+            m.Fill = DiamondShape(innerR, fillChosen, Color.clear, 0f);
             m.Root.Add(m.Fill);
 
             m.Plate = UiArt.Box("plate");
@@ -1231,6 +1750,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             m.Plate.style.translate = new Translate(left ? Length.Percent(-100) : Length.Percent(0), Length.Percent(-50));
             m.Plate.style.transformOrigin = new TransformOrigin(left ? Length.Percent(100) : Length.Percent(0), Length.Percent(50));
             dress(m, left);
+            if (!isDiscoverable) m.LeaderIdle *= 0.85f;
+            m.Plate.style.opacity = 0f;
+            m.Leader.style.opacity = 0f;
             m.Root.Add(m.Plate);
             _mapLayer.Add(m.Root);
             return m;

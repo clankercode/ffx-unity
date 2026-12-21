@@ -327,7 +327,7 @@ namespace FFXU.Runtime.Media
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             _settings.scaleMode = PanelScaleMode.ConstantPixelSize;
-            _settings.sortingOrder = 5; // above world, below the game's messages and UI
+            _settings.sortingOrder = FFXU.Runtime.UI.PanelSortOrder.Movie; // above world, below the game's messages and UI
             var document = gameObject.AddComponent<UIDocument>();
             document.panelSettings = _settings;
             var root = document.rootVisualElement;
