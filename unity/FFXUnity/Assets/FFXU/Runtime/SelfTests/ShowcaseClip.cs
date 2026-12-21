@@ -445,6 +445,7 @@ namespace FFXU.Runtime
                 uint update = host.View.Current?.Update ?? 0;
                 int before = clip.Frames;
                 clip.Frame(update);
+                if (clip.Frames != before) ListEffects(clip.Frames - 1);
                 asked++;
                 dtSum += Time.deltaTime; udtSum += Time.unscaledDeltaTime;
                 double now = Now;
@@ -722,6 +723,42 @@ namespace FFXU.Runtime
             _lastInput = now;
             if (!s.Boosters.AutoBattle) host.Tap(0x3e);
             else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
+        }
+
+        // --showcase-fx-list=F,F,...: at those clip frames, every effect draw the frame holds (its effect id, owner word,
+        // key, texture and box on the screen), so a game mark seen in a frame can be named
+        private static readonly HashSet<int> FxListFrames = ParseFrames(GameSettings.Arg("showcase-fx-list"));
+
+        private static HashSet<int> ParseFrames(string? text)
+        {
+            var set = new HashSet<int>();
+            foreach (string part in (text ?? "").Split(','))
+                if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int f)) set.Add(f);
+            return set;
+        }
+
+        private static void ListEffects(int frame)
+        {
+            if (!FxListFrames.Contains(frame) || Effects.EffectsRuntime.Instance?.Draw is not { } draw) return;
+            var camera = StateView3D.ClassicCamera;
+            var text = new System.Text.StringBuilder($"ffx showcase: effects at frame {frame}, capture {draw.Capture.Update}:");
+            for (int i = 0; i < draw.Capture.Draws.Count; i++)
+            {
+                var d = draw.Capture.Draws[i];
+                int visible = d.VisibleVertices;
+                if (visible == 0) continue;
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue;
+                if (camera != null)
+                    for (int k = d.First; k < d.First + visible && k < draw.Capture.Positions.Length; k++)
+                    {
+                        var p = camera.WorldToViewportPoint(draw.Capture.Positions[k]);
+                        x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); y0 = Mathf.Min(y0, 1 - p.y); y1 = Mathf.Max(y1, 1 - p.y);
+                        near = Mathf.Min(near, p.z);
+                    }
+                text.Append($"\n  draw {i} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} key {d.Key:x} pass {d.Pass} verts {visible} "
+                    + $"flags {d.Flags:x} tex {d.Texture} x {x0:F2}..{x1:F2} y {y0:F2}..{y1:F2} depth {near:F0}");
+            }
+            Debug.Log(text.ToString());
         }
 
         // ---- what a showcase frame never shows ------------------------------------------------------------------
