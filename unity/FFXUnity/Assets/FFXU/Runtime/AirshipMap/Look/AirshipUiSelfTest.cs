@@ -202,6 +202,9 @@ namespace FFXU.Runtime.AirshipMapLooks
                 yield return Shot(shots, name + "-hover-story-" + size + ".png");
 
                 // B586: wheel over the list scrolls Top, updates highlight to row under pointer, holds on small mouse move, and sounds
+                // Reset scroll to the top first (hovering a far story mark may have scrolled the list down).
+                s.Wheel(-64);
+                yield return ScreenSettled(s);
                 Vector2 listSpot = s.RowCentre(3);
                 s.PointerMove(listSpot + new Vector2(0f, -20f));
                 yield return Steps(2);
@@ -404,7 +407,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                     case 252:
                         s.BackKey();
                         listFrom = s.MarkAt(ShowPlace) + aim;
-                        listAim = s.RowCentre(3);
+                        listAim = s.RowCentre(s.Cursor.Top + 3);
                         break;
                     case 276: s.Wheel(1); break;
                     case 288: s.Wheel(1); break;
