@@ -143,7 +143,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         public override string Describe() =>
             $"{ActiveFlyCount} field pyrefly(s) on {LiveCardCount} card(s), {RefusedCards} left to the game, "
-            + $"{SkippedDraws} draw(s) hidden ({_started} spawned)";
+            + $"{SkippedDraws} draw(s) hidden ({_started} spawned); keepers {_keeperCount} ({_keeperWhy})";
 
         internal int CopyTrackedSnapshot(PyreflyCardTracker.TrackedSnapshot[] dst) => _tracker.CopyTrackedSnapshot(dst);
         /// <summary>The tracker itself (the dev probe's trace reads its slots).</summary>
@@ -393,6 +393,8 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float CloseUpShare = 0.5f;
         /// <summary>The keepers' reach round the framed point, as a share of the picture's half-height there.</summary>
         internal const float KeeperReach = 0.45f;
+        /// <summary>Where the keepers sit in the framed body's depth: 0 its box's nearest point, 1 its farthest.</summary>
+        internal const float KeeperDepth = 0.35f;
         /// <summary>A keeper's head at most this many pixels wide on a 540-pixel-high picture (PyreSmoke's measure).</summary>
         internal const float KeeperMaxHalfPx = 24f;
 
@@ -404,6 +406,8 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly List<SceneBody> _bodies = new(16);
         private bool _keeping;
         private int _keeperCount;
+        /// <summary>Why the keepers are (not) shown this frame, for the dev probe's line (a constant string: no allocation).</summary>
+        private string _keeperWhy = "none yet";
         internal int KeeperCount => _keeperCount;
         /// <summary>Tests: the live keepers' places and head widths this frame (<paramref name="pos"/> cleared first).</summary>
         internal void KeepersForTest(List<Vector3> pos, List<float> width)
@@ -419,8 +423,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// <paramref name="swarmRadius"/>) belongs to the person whose root it is gathered round (across the ground, at
         /// up to a body's height and the swarm's reach above it); the shot is a close-up of them when their drawn body
         /// fills at least <see cref="CloseUpShare"/> of the picture's height. Then <paramref name="anchor"/> is the upper
-        /// part of that body on the picture (held inside its middle), at the swarm's own depth held within the body's
-        /// (so the keepers are round the body, some behind it, as the swarm is), <paramref name="scale"/> shrinks the swarm's reach to <see cref="KeeperReach"/>
+        /// part of that body on the picture (held inside its middle), at <see cref="KeeperDepth"/> of the body's depth
+        /// (so the keepers are round the body, most in front of it, as the swarm is round the person), <paramref name="scale"/> shrinks the swarm's reach to <see cref="KeeperReach"/>
         /// of the picture's half-height there, and <paramref name="maxWidth"/> is the widest head that stays within
         /// <see cref="KeeperMaxHalfPx"/>. False: no such person or no close-up.
         /// </summary>
@@ -459,8 +463,10 @@ namespace FFXU.Runtime.Looks.Fire
             if (!(z1 > camera.nearClipPlane)) return false;
             float cy0 = Mathf.Clamp01(y0), cy1 = Mathf.Clamp01(y1), cx0 = Mathf.Clamp01(x0), cx1 = Mathf.Clamp01(x1);
             if (cx1 <= cx0 || cy1 - cy0 < CloseUpShare) return false;
-            float swarmDepth = Vector3.Dot(swarmCentre - camera.transform.position, camera.transform.forward);
-            float depth = Mathf.Max(Mathf.Clamp(swarmDepth, z0, z1), 3f * camera.nearClipPlane);
+            // a little nearer than the body box's middle (KeeperDepth): the keepers circle the body, most in front of it,
+            // some behind, as the swarm circles the person. The swarm's own depth is often the back of the box (the game's
+            // flies circle the root, which a posed body may stand far in front of), where every keeper would be hidden.
+            float depth = Mathf.Max(Mathf.Lerp(z0, z1, KeeperDepth), 3f * camera.nearClipPlane);
             var at = new Vector3(Mathf.Clamp(0.5f * (cx0 + cx1), 0.3f, 0.7f), Mathf.Clamp(cy1 - 0.3f * (cy1 - cy0), 0.35f, 0.7f), depth);
             anchor = camera.ViewportToWorldPoint(at);
             float half = 0.5f * depth * viewHeight;
@@ -481,7 +487,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>Lane B584: the keepers, after the tracked flies and their companions (their places this frame).</summary>
         private void PlaceKeepers(PyreSmoke smoke, Camera? camera, float dt)
         {
-            if (camera == null) { ReleaseKeepers(smoke); return; }
+            if (camera == null) { ReleaseKeepers(smoke); _keeperWhy = "no camera"; return; }
             // the swarm: the live tracked flies' middle and reach; on or off the picture
             Vector3 sum = Vector3.zero;
             int live = 0;
@@ -496,11 +502,13 @@ namespace FFXU.Runtime.Looks.Fire
                 if (!anyWell && OnPicture(camera, t.LastRenderPos, -0.05f)) anyWell = true;
             }
             // on once no tracked fly is near the picture; off once one is well inside it (no flicker at its edge)
-            if (live == 0 || anyWell || !_keeping && anyNear) { ReleaseKeepers(smoke); return; }
+            if (live == 0 || anyWell || !_keeping && anyNear)
+            { ReleaseKeepers(smoke); _keeperWhy = live == 0 ? "no live fly" : "a fly is on the picture"; return; }
             // only now (no tracked fly on the picture) ask for the scene's people: a cutscene's, none otherwise
             _bodies.Clear();
             bool cutscene = _bodiesProvider != null ? _bodiesProvider(_bodies) : RuntimeBodies(_bodies);
-            if (!cutscene || _bodies.Count == 0) { ReleaseKeepers(smoke); return; }
+            if (!cutscene || _bodies.Count == 0)
+            { ReleaseKeepers(smoke); _keeperWhy = !cutscene ? "not a cutscene" : "no drawn person"; return; }
             Vector3 centre = sum / live;
             float reach = 0f;
             for (int i = 0; i < _tracker.Capacity; i++)
@@ -508,8 +516,10 @@ namespace FFXU.Runtime.Looks.Fire
                 ref var t = ref _tracker.Slot(i);
                 if (t.Active && t.Handle.IsValid) reach = Mathf.Max(reach, (t.LastRenderPos - centre).magnitude);
             }
-            if (!CloseUpFrame(camera, _bodies, centre, reach, out var anchor, out float scale, out float maxWidth)) { ReleaseKeepers(smoke); return; }
+            if (!CloseUpFrame(camera, _bodies, centre, reach, out var anchor, out float scale, out float maxWidth))
+            { ReleaseKeepers(smoke); _keeperWhy = "not a close-up of the swarm's person"; return; }
             _keeping = true;
+            _keeperWhy = "close-up";
             float anchorDepth = Mathf.Max(Vector3.Dot(anchor - camera.transform.position, camera.transform.forward), 1e-3f);
             int room = Math.Max(Capacity - _tracker.ActiveCount - _companionCount, 0);
             int k = 0;
