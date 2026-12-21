@@ -134,6 +134,7 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         public bool OpenLive()
         {
+            if (GameHost.Instance is { Started: true, Game: { } game }) AirshipUiCursorSound.Warm(game);
             int count = ReadList(ListReader, _read, _ids);
             // a new list, or a look picked in Settings while the screen was shut or busy, builds the screen afresh
             if (_screen == null || !SameList(count) || _screen.Take != _take)

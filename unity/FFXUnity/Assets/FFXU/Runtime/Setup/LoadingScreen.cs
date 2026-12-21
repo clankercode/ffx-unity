@@ -99,7 +99,7 @@ namespace FFXU.Runtime.Setup
             _settings.referenceResolution = new Vector2Int(1280, 720);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.scale = Scale; // lane B280
-            _settings.sortingOrder = 70; // above the game's UI, below the welcome (80)
+            _settings.sortingOrder = UI.PanelSortOrder.LoadingScreen; // above the game's UI, below the welcome
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             // a child of its own: a UIDocument on GameHost's object would take in the panels made under it later
             var layer = new GameObject("Loading screen");
