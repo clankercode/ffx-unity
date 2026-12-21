@@ -847,7 +847,7 @@ namespace FFXU.Runtime.UI.Battle
             view.StagedView = v;
         }
 
-        private static (ushort Name, byte Character) FindGearForModel(FfxGame game, UiText text, int targetModelId, string? preferName, ushort fallbackName, byte fallbackChr)
+        internal static (ushort Name, byte Character) FindGearForModel(FfxGame game, UiText text, int targetModelId, string? preferName, ushort fallbackName, byte fallbackChr)
         {
             var probe = new GearSpoil { Used = true };
             (ushort Name, byte Character)? first = null;
