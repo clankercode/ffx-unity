@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
-    public sealed class ClothChainRulesTests
+    public sealed partial class ClothChainRulesTests
     {
         private sealed class BodyView : ClassicRigView, IRigView
         {
