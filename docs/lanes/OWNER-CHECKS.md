@@ -3761,6 +3761,13 @@ with no flicker and no clipping into the deck; while she stands, the back feathe
 train past the console can look detached from some angles (older than this change, a follow-up).
 Result:
 
+### 534. B589 hd-rikku-ragdoll: HD Rikku's ribbons fall as cloth when she is KO'd; face and hair stay on her neck
+Build: the first build with B589. A Calm Lands battle with Rikku on her HD model, Remastered, at x1 and x2: when she is
+KO'd her two long blue ribbons fall and settle on the ground as fabric (not standing stiff in a V), and in a
+free-camera close-up from the front and from behind her face, chin and hair stay on her neck. Then the same with HD
+Lulu and HD Yuna, and with the FFX-2 outfits (Rikku and Yuna).
+Result:
+
 ### 533. B590 spoils-model-blank: results-screen weapon tiles show a loading arc, then the model (cause still open)
 Build: the first build with B590, OpenGLCore if you can. Win a battle that drops weapons (Calm Lands, Rikku's
 Devastator if it comes up): each 3D weapon tile shows a small turning arc until its model is drawn, then the model
