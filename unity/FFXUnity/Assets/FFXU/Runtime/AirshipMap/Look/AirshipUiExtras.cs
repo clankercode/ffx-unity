@@ -657,7 +657,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 }
             foreach (var o in _marks)
             {
-                if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None) continue;
+                if (!o.Clear || o.Swapping || o.Shown == AirshipUiLabels.None || o.LabelVis.Value(Now) <= 0.02f) continue;
                 if (PlateNow(o).Overlaps(a))
                 {
                     why = "the ship's tag and " + o.Place.Name + "'s label overlap";
