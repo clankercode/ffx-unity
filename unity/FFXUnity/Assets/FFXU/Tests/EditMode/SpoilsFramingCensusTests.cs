@@ -1,6 +1,6 @@
 // FFXU (lane B590, spoils-model-blank): every party weapon and armour model (chr/wep w001..w098) staged on the results
-// screen's 3D spoils stage fills its tile. The owner's Devastator (Rikku, Calm Lands) showed as a speck in the tile's
-// corner: the stage framed the model on bounds that were not where it was drawn.
+// screen's 3D spoils stage fills its tile. The owner's Devastator (Rikku, Calm Lands, model w061) showed small and
+// off-centre in its tile; this is the guard that a model staged as these are is framed whole.
 // The models come from the player's own game (never from git): the test runs only when FFXU_SPOILS_CENSUS_DIR (or
 // FFXU_HD_CENSUS_DIR) points at an import cache's chr folder holding wNNN.glb (`ffx-import --out DIR chr w001 ...`).
 #nullable enable
@@ -23,7 +23,7 @@ namespace FFXU.Tests.EditMode
         /// <summary>
         /// The drawn model's widest side as a share of the tile, at its smallest over a turn. The stage frames each
         /// model on the sphere round it, so nothing leaves the tile as it spins: a flat ring or shield seen edge-on
-        /// fills less (armour w076-w089 measured 0.39-0.44), weapons 0.47-0.74. The owner's speck was about 0.05.
+        /// fills less (armour w076-w089 measured 0.39-0.44), weapons 0.47-0.74. The owner's tile held its model at about 0.16 by this measure.
         /// </summary>
         internal const float MinFill = 0.35f;
         /// <summary>At most this share of the drawn points may fall outside the tile, at any angle of the turn.</summary>

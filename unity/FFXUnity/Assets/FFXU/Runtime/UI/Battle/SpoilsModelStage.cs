@@ -158,8 +158,8 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>For the cost check: disables 3D spoils rendering without changing the saved setting.</summary>
         internal static bool SuppressRender;
         /// <summary>
-        /// Lane B590's before pictures (<c>--drops-3d-legacy</c>, self-test only): skinned parts are neither skinned
-        /// for the stage nor framed as posed, as before the fix, so one player shows both.
+        /// Lane B590's before pictures (<c>--drops-3d-legacy</c>, self-test only): the stage as it was before the
+        /// lane, which set no per-draw skinning flag and framed skinned parts on their bind-pose box.
         /// </summary>
         internal static bool LegacySkinningForTest;
         /// <summary>The colour behind the models (lane B182: the Equipment page's Classic tile is navy).</summary>
@@ -471,10 +471,10 @@ namespace FFXU.Runtime.UI.Battle
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
                 part.Renderer.shadowCastingMode = ShadowCastingMode.Off;
-                // lane B590: the stage's layer is culled from every camera, so Unity never skins these parts for a
-                // camera; cmd.DrawRenderer then drew a skinned weapon (Rikku's, Lulu's, Kimahri's...) from a skin
-                // buffer that was never written: a speck in the tile's corner. Skin on every draw, as BattlePortraits
-                // and LoadingView do for their hidden actors.
+                // lane B590: the stage draws these parts by hand (cmd.DrawRenderer on a layer no camera renders).
+                // forceMatrixRecalculationPerRender is Unity's switch for that: the skin's matrices are made for every
+                // draw. updateWhenOffscreen keeps a skin skinned while unseen; the library already sets it on each skin
+                // it makes, so this only makes sure, and the value found goes back when the slot clears.
                 if (part.Renderer is SkinnedMeshRenderer skin && !LegacySkinningForTest)
                 {
                     if (!slot.Skins.Contains(skin))

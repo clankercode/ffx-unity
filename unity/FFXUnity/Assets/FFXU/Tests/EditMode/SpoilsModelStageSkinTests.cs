@@ -1,7 +1,7 @@
 // FFXU (lane B590, spoils-model-blank): the results screen's 3D spoils stage draws its models on a layer no camera
-// sees, with cmd.DrawRenderer. Unity skins a SkinnedMeshRenderer only for a camera that sees it, so a skinned weapon
-// (Rikku's Devastator, w064) was drawn from a skin buffer that was never written: a speck in the tile's corner. These
-// checks need no game data: a made-up skinned model whose bone holds it far from its bind pose.
+// sees, with cmd.DrawRenderer, and frames each on the bounds its camera is to see. Rikku's Devastator (model w061,
+// the w_name table's 0x403d) once showed small and off-centre in its tile (owner report 2026-12-22; not reproduced on
+// test-box, its cause not shown). These checks need no game data: a made-up skinned model whose bone is off its bind pose.
 #nullable enable
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -76,10 +76,10 @@ namespace FFXU.Tests.EditMode
             var stage = new SpoilsModelStage();
             try
             {
-                stage.StageSlotForTest(model, "w064");
+                stage.StageSlotForTest(model, "w061");
                 Assert.That(stage.SlotCameraForTest(0, out _, out _, out _), Is.True, "the weapon was staged");
                 Assert.That(skin.forceMatrixRecalculationPerRender, Is.True,
-                    "no camera sees the stage's layer, so the skin must be posed for the stage's own draws");
+                    "the stage draws it by hand, so its matrices are made for every draw");
                 Assert.That(stage.ForcedSkinsForTest, Has.Count.EqualTo(1));
                 stage.Release();
                 Assert.That(stage.ForcedSkinsForTest, Is.Empty, "a cleared slot lets its skins go");
@@ -135,12 +135,12 @@ namespace FFXU.Tests.EditMode
         public void ASkinnedWeaponIsFramedWhereItsBonesHoldIt()
         {
             // the bind pose puts the staff at the origin; its bone carries it 3 units off: framed on the bind-pose
-            // box, the tile would show nothing (the owner's dark tile) or a corner of it
+            // box, the tile would show nothing (an empty tile) or a corner of it
             var (model, _) = NewSkinnedWeapon(new Vector3(3f, -2f, 1f));
             var stage = new SpoilsModelStage();
             try
             {
-                stage.StageSlotForTest(model, "w064");
+                stage.StageSlotForTest(model, "w061");
                 Assert.That(stage.SlotCameraForTest(0, out var view, out var projection, out var pivot), Is.True);
                 for (int a = 0; a < 8; a++)
                 {
@@ -160,7 +160,7 @@ namespace FFXU.Tests.EditMode
             var tile = new SpoilModelElement(stage);
             try
             {
-                var entries = new[] { new SpoilModelEntry(0, 64, "w064", "Devastator", false) };
+                var entries = new[] { new SpoilModelEntry(0, 0x403d, "w061", "Devastator", false) };
                 stage.Sync(entries, 1, null, true); // no library yet: the model is still to load
                 Assert.That(stage.Loading(0), Is.True);
                 Assert.That(tile.Sync(0), Is.False, "nothing to show yet");

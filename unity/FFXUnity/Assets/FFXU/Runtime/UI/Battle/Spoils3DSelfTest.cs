@@ -95,7 +95,7 @@ namespace FFXU.Runtime.UI.Battle
             if (GameSettings.Arg("drops-3d-shots") is { } sdir)
                 _shotDir = Path.IsPathRooted(sdir) ? sdir : Path.Combine(Paths.Data, sdir);
             // lane B590: the survey's staged drop shows these weapon models (--drops-3d-models=064,061,...), and
-            // --drops-3d-legacy draws them as before the fix (skinned parts not posed for the stage)
+            // --drops-3d-legacy draws them as the stage did before lane B590 (no per-draw skinning flag, bind-pose bounds)
             SpoilsModelStage.LegacySkinningForTest = GameSettings.Flag("drops-3d-legacy");
             if (GameSettings.Arg("drops-3d-survey") is { } svdir)
                 _surveyDir = Path.IsPathRooted(svdir) ? svdir : Path.Combine(Paths.Data, svdir);
