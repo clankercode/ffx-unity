@@ -76,11 +76,14 @@ namespace FFXU.Runtime.AirshipMapLooks
     internal static class AirshipUiLabels
     {
         /// <summary>The poses tried round a place after its designed one, in order: diagonals first (they leave the
-        /// place itself in view), then level, then straight up and down.</summary>
+        /// place itself in view), then level, then straight up and down, then compact diagonals and alternate-side
+        /// verticals so dense clusters can still fit clear labels.</summary>
         internal static readonly LabelPose[] Around =
         {
             new LabelPose(45f, 64f, 1), new LabelPose(135f, 64f, -1), new LabelPose(315f, 60f, 1), new LabelPose(225f, 60f, -1),
             new LabelPose(10f, 44f, 1), new LabelPose(170f, 44f, -1), new LabelPose(90f, 76f, 1), new LabelPose(270f, 64f, 1),
+            new LabelPose(35f, 38f, 1), new LabelPose(145f, 38f, -1), new LabelPose(325f, 38f, 1), new LabelPose(215f, 38f, -1),
+            new LabelPose(90f, 48f, -1), new LabelPose(270f, 48f, -1),
         };
 
         /// <summary>The designed pose's index (the place's own leader).</summary>
@@ -128,6 +131,28 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (c < bestCost - 0.5f) { bestCost = c; best = i; }
             }
             return best;
+        }
+
+        /// <summary>
+        /// Like <see cref="Choose"/>, but succeeds only when a completely clear pose exists (zero overlap with
+        /// <paramref name="screen"/> edges or the first <paramref name="count"/> entries of <paramref name="avoid"/>,
+        /// including <see cref="Margin"/>). Returns false (with <paramref name="pose"/> = <see cref="None"/>) when
+        /// every pose would overlap something.
+        /// </summary>
+        internal static bool TryChooseClear(Vector2 at, Vector2 size, LabelPose designed, int current, Rect screen,
+            IReadOnlyList<Rect> avoid, int count, out int pose)
+        {
+            bool Clear(int i, float margin) => Cost(PoseOf(i, designed).Plate(at, size), margin, screen, avoid, count) < 0.5f;
+            if (current == Designed && Clear(Designed, Margin)) { pose = Designed; return true; }
+            if (current != Designed && Clear(Designed, 2f * Margin)) { pose = Designed; return true; }
+            if (current != None && current != Designed && Clear(current, Margin)) { pose = current; return true; }
+            if (Clear(Designed, Margin)) { pose = Designed; return true; }
+            for (int i = 0; i < Around.Length; i++)
+            {
+                if (Clear(i, Margin)) { pose = i; return true; }
+            }
+            pose = None;
+            return false;
         }
 
         private static float Overlap(Rect a, Rect b)
@@ -277,6 +302,18 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>The board's centre under the game's NavMap camera (field x 31, z -42) in uv: where the compass and
         /// the radar take their bearings from.</summary>
         internal static readonly Vector2 ViewCentre = new Vector2(31f / AirshipMapMath.BoardSize, (AirshipMapMath.BoardSize - 42f) / AirshipMapMath.BoardSize);
+
+        /// <summary>Default outward-pointing leader pose for a story destination at <paramref name="uv"/>: points
+        /// away from <see cref="ViewCentre"/> so adjacent continents' labels fan outward.</summary>
+        internal static LabelPose DefaultPoseFor(Vector2 uv)
+        {
+            Vector2 d = uv - ViewCentre;
+            if (d.sqrMagnitude < 1e-6f) return new LabelPose(45f, 52f, 1);
+            float deg = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+            if (deg < 0f) deg += 360f;
+            int side = d.x >= 0f ? 1 : -1;
+            return new LabelPose(deg, 52f, side);
+        }
 
         /// <summary>Bearing (degrees clockwise from north, 0..360) from the view's centre to <paramref name="uv"/>.</summary>
         internal static float Bearing(Vector2 uv)

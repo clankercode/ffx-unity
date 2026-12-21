@@ -184,7 +184,7 @@ namespace FFXU.Runtime
         {
             _panel = ScriptableObject.CreateInstance<PanelSettings>();
             DevPanelScale.Apply(_panel, Screen.width, Screen.height);
-            _panel.sortingOrder = 42;
+            _panel.sortingOrder = FFXU.Runtime.UI.PanelSortOrder.DevOverlay;
             _panel.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             _layer = new GameObject("Developer panel");
             _layer.SetActive(false);

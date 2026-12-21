@@ -377,7 +377,7 @@ namespace FFXU.Runtime
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = UI.SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
-            _settings.sortingOrder = 40;
+            _settings.sortingOrder = FFXU.Runtime.UI.PanelSortOrder.FpsHud;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
 
             var layer = new GameObject("FPS HUD");

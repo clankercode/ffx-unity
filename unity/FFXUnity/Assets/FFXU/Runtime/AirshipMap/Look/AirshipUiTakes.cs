@@ -166,13 +166,19 @@ namespace FFXU.Runtime.AirshipMapLooks
             CoverRight(44f, 42f, rw + 8f, rh + 8f);
 
             // --- the map ---
-            BuildPips(UiArt.A(UiArt.Silver, 0.85f), UiArt.A(UiArt.Night, 0.75f), 3.5f);
-            _marks = new Mark[Places.Length];
-            for (int k = 0; k < Places.Length; k++)
-                _marks[k] = BuildMark(Places[k], 6.5f, UiArt.A(UiArt.White, 0.95f), UiArt.BrassLight, UiArt.BrassLight,
-                    1.5f, UiArt.A(UiArt.White, 0.88f), UiArt.A(UiArt.Night, 0.5f), DressGlass);
+            BuildAllMarks(
+                discoverableR: 7.0f, discoverableRingR: 11.5f,
+                regularR: 5.0f, regularRingR: 9.5f,
+                discoverableEdge: UiArt.A(UiArt.White, 0.95f),
+                discoverableRing: UiArt.A(UiArt.BrassLight, 0.90f),
+                regularFill: UiArt.A(UiArt.White, 0.95f),
+                regularRing: UiArt.A(UiArt.Silver, 0.92f),
+                fillChosen: UiArt.BrassLight,
+                ringHot: UiArt.BrassLight,
+                leaderWidth: 1.5f, leader: UiArt.A(UiArt.White, 0.88f), leaderUnder: UiArt.A(UiArt.Night, 0.55f),
+                dress: DressGlass);
             BuildReticle(UiArt.BrassLight, 9f, 2f, UiArt.A(UiArt.Night, 0.6f));
-            _retClosed = 13f;
+            _retClosed = 15f;
             _retOpen = 12f;
         }
 
@@ -475,13 +481,19 @@ namespace FFXU.Runtime.AirshipMapLooks
             CoverRight(0f, 0f, 474f, 186f);
 
             // --- the map ---
-            BuildPips(UiArt.A(UiArt.White, 0.8f), UiArt.A(UiArt.Night, 0.7f), 3f);
-            _marks = new Mark[Places.Length];
-            for (int k = 0; k < Places.Length; k++)
-                _marks[k] = BuildMark(Places[k], 5.5f, UiArt.White, UiArt.White, UiArt.White,
-                    1.2f, UiArt.A(UiArt.White, 0.85f), UiArt.A(UiArt.Night, 0.5f), DressReadout);
+            BuildAllMarks(
+                discoverableR: 6.5f, discoverableRingR: 10.5f,
+                regularR: 4.5f, regularRingR: 8.5f,
+                discoverableEdge: UiArt.White,
+                discoverableRing: UiArt.A(UiArt.Amber, 0.88f),
+                regularFill: UiArt.A(UiArt.White, 0.95f),
+                regularRing: UiArt.A(UiArt.White, 0.88f),
+                fillChosen: UiArt.Amber,
+                ringHot: UiArt.Amber,
+                leaderWidth: 1.2f, leader: UiArt.A(UiArt.White, 0.85f), leaderUnder: UiArt.A(UiArt.Night, 0.55f),
+                dress: DressReadout);
             BuildReticle(UiArt.White, 8f, 1.5f, UiArt.A(UiArt.Night, 0.55f));
-            _retClosed = 12f;
+            _retClosed = 14f;
             _retOpen = 10f;
         }
 
