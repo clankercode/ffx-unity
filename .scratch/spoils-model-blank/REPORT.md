@@ -2,6 +2,12 @@ ready 3ed62654c
 
 # B590 spoils-model-blank — report
 
+> **Review corrections (see REVIEW.md):** the census holds 75 models, not 78. Devastator is model w061 (the w_name
+> table's 0x403d for Rikku, the one the survey calls Claw); w064 is Iron Grip, the weapon Rikku held. The library
+> had already set `updateWhenOffscreen` on every skin, and in all 20 skinned models the bones' pose equals the bind
+> pose, so neither half of the cause below changes a real model. The owner's picture is a whole claw at about a fifth
+> of its size, turned and off-centre: its cause is still not shown.
+
 Branch `lane/spoils-model-blank`. The lane commits are 172d602ee (fix + tests) and 3ed62654c (self-test flags).
 `ffxu-dev` was merged: already up to date at 94bd33ad5. This report is the last commit.
 
