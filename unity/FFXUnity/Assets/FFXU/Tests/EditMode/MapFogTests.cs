@@ -1677,9 +1677,10 @@ ffxu.log('cached=' .. tostring(f1 == f2))
                 }
         }
 
-        static (Color32[] census, Color[] cAux, Color[] nAux, Color32[] pic) LegibilityScene(int w, int h, Func<int, int, byte> floorLuma, Func<int, int, byte> offLuma)
+        static (Color32[] census, Color[] cAux, Color[] nAux, Color32[] pic) LegibilityScene(int w, int h, Func<int, int, byte> floorLuma, Func<int, int, byte> offLuma, byte backLuma = 20)
         {
-            // left half: unexplored (top rows a floor corridor, the rest beside it); right half: explored room
+            // left half: unexplored (top rows a floor corridor, the rest beside it); right half: explored room;
+            // the last 10 columns: empty backdrop (nothing drawn in either pass, the depth clear)
             int n = w * h;
             var census = new Color32[n]; var cAux = new Color[n]; var nAux = new Color[n]; var pic = new Color32[n];
             for (int y = 0; y < h; y++)
@@ -1687,7 +1688,14 @@ ffxu.log('cached=' .. tostring(f1 == f2))
                 {
                     int i = y * w + x;
                     bool unexplored = x < w / 2, floor = y < h / 2;
-                    if (unexplored)
+                    if (x >= w - 10)
+                    {
+                        census[i] = new Color32(8, 20, 26, 255);
+                        cAux[i] = new Color(0, 0, 60000f, 0f);
+                        nAux[i] = new Color(0, 0, 60000f, 0f);
+                        pic[i] = new Color32(backLuma, backLuma, backLuma, 255);
+                    }
+                    else if (unexplored)
                     {
                         census[i] = new Color32(255, 0, 255, 255);
                         cAux[i] = new Color(0, 0, 100f, floor ? 0f : .2f);
@@ -1717,12 +1725,56 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             Assert.That(before.GapJudged && before.EdgeJudged, Is.True);
             Assert.That(MapSelfTest.LegibilityPasses(before, out var why1), Is.False, before.ToString());
             Assert.That(why1, Is.Not.Empty);
-            // the veil: one gentle haze, floor and beside alike
-            var (c2, a2, n2, p2) = LegibilityScene(W, H, (x, y) => (byte)(52 + x / 10), (x, y) => (byte)(52 + x / 10));
+            // the veil: one gentle haze just over the backdrop, floor and beside alike
+            var (c2, a2, n2, p2) = LegibilityScene(W, H, (x, y) => (byte)(24 + x / 20), (x, y) => (byte)(24 + x / 20));
             var after = MapSelfTest.CensusLegibility(c2, a2, n2, p2, W, H);
             Assert.That(MapSelfTest.LegibilityPasses(after, out var why2), Is.True, why2 + " " + after);
             Assert.That(after.Gap, Is.LessThan(1f));
             Assert.That(after.EdgeRatio, Is.LessThan(.05f));
+            Assert.That(after.SilhouetteJudged, Is.True);
+        }
+
+        [Test]
+        public void LegibilityFailsAPaleEvenHazeAgainstTheDarkBackdrop()
+        {
+            // the first B593 round: an even haze (no gap, no edges) but 35 levels over the backdrop, so the room's
+            // outline drew every corridor; the veil that sinks to a few levels over the backdrop passes
+            const int W = 80, H = 60;
+            var (c1, a1, n1, p1) = LegibilityScene(W, H, (x, y) => 55, (x, y) => 55, backLuma: 20);
+            var pale = MapSelfTest.CensusLegibility(c1, a1, n1, p1, W, H);
+            Assert.That(pale.Gap, Is.LessThan(MapSelfTest.LegibilityGapMax));
+            Assert.That(pale.SilhouetteJudged, Is.True);
+            Assert.That(pale.Silhouette, Is.EqualTo(35f).Within(.5f));
+            Assert.That(MapSelfTest.LegibilityPasses(pale, out var why), Is.False, pale.ToString());
+            Assert.That(why, Does.Contain("silhouette"));
+            var (c2, a2, n2, p2) = LegibilityScene(W, H, (x, y) => (byte)(24 + x / 20), (x, y) => (byte)(24 + x / 20), backLuma: 20);
+            var sunk = MapSelfTest.CensusLegibility(c2, a2, n2, p2, W, H);
+            Assert.That(MapSelfTest.LegibilityPasses(sunk, out var why2), Is.True, why2 + " " + sunk);
+        }
+
+        [Test]
+        public void VeilToneSitsJustAboveTheMapBackdrop()
+        {
+            // the veil's tone range (MapFogVeilTone) stays within a few levels of MapRenderer.BackColour, so the
+            // unexplored room's silhouette is lost in the dark (LegibilitySilhouetteMax)
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            var m = System.Text.RegularExpressions.Regex.Match(hlsl,
+                @"float3 MapFogVeilTone\(float2 xz\)\s*\{[^}]*lerp\(float3\(([^)]*)\),\s*float3\(([^)]*)\)");
+            Assert.That(m.Success, Is.True, "MapFogVeilTone lerps between two float3 tones");
+            float Luma(string rgb)
+            {
+                var v = rgb.Split(',');
+                float F(int k) => float.Parse(v[k].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                return (.299f * F(0) + .587f * F(1) + .114f * F(2)) * 255f;
+            }
+            var back = MapRenderer.BackColour;
+            float backLuma = (.299f * back.r + .587f * back.g + .114f * back.b) * 255f;
+            foreach (var g in new[] { m.Groups[1].Value, m.Groups[2].Value })
+            {
+                float d = Luma(g) - backLuma;
+                Assert.That(d, Is.GreaterThan(0f), $"veil tone {g} is above the backdrop (something is there)");
+                Assert.That(d, Is.LessThan(MapSelfTest.LegibilitySilhouetteMax), $"veil tone {g} stays near the backdrop");
+            }
         }
 
         [Test]

@@ -1085,10 +1085,11 @@ namespace FFXU.Runtime.RoomMap
                     Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit} revealed={census.Revealed} hidden={census.Hidden} hlimit={HiddenLimit} shaped={census.Shaped} shapeShare={shapeShare:F3} smin={ShapeMin:F2}");
                     var leg = census.Legibility;
                     bool legible = !LegibilityPasses(leg, out var legWhy);
-                    Debug.Log($"ffx map fog legibility: look={look} pitch={pose.Pitch:F0} strength={map.FogStrength:F2} {leg} gapMax={LegibilityGapMax:F1} edgeMax={LegibilityEdgeMax:F2} {(legible ? "FAIL " + legWhy : "PASS")}");
+                    Debug.Log($"ffx map fog legibility: look={look} pitch={pose.Pitch:F0} strength={map.FogStrength:F2} {leg} gapMax={LegibilityGapMax:F1} edgeMax={LegibilityEdgeMax:F2} silhouetteMax={LegibilitySilhouetteMax:F1} {(legible ? "FAIL " + legWhy : "PASS")}");
                     censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}/{census.Hidden}/{shapeShare:F2}"
                         + $"/g{(leg.GapJudged ? leg.Gap.ToString("F1", CultureInfo.InvariantCulture) : "-")}"
-                        + $"/e{(leg.EdgeJudged ? leg.EdgeRatio.ToString("F2", CultureInfo.InvariantCulture) : "-")}");
+                        + $"/e{(leg.EdgeJudged ? leg.EdgeRatio.ToString("F2", CultureInfo.InvariantCulture) : "-")}"
+                        + $"/s{(leg.SilhouetteJudged ? leg.Silhouette.ToString("F1", CultureInfo.InvariantCulture) : "-")}");
                     if (census.Baseline <= 0) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} no census baseline"); }
                     else if (census.Leaks > LeakLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} leaks={census.Leaks}/{census.Baseline} (share {share:F4})"); }
                     else if (census.Hidden > HiddenLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} hidden={census.Hidden}/{census.Revealed} revealed fragments covered by the fog volume"); }
@@ -1100,7 +1101,7 @@ namespace FFXU.Runtime.RoomMap
             }
             Looks.LiveLook.Set(false, "fog-walls");
             map.PollFog(game);
-            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit} shape>={ShapeMin:F2} gap<={LegibilityGapMax:F1} edge<={LegibilityEdgeMax:F2} strength={map.FogStrength:F2}"
+            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit} shape>={ShapeMin:F2} gap<={LegibilityGapMax:F1} edge<={LegibilityEdgeMax:F2} silhouette<={LegibilitySilhouetteMax:F1} strength={map.FogStrength:F2}"
                 + (failed.Count > 0 ? " FAILED: " + string.Join("; ", failed) : $"; pictures in {dir}"));
         }
 
@@ -1187,8 +1188,8 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         internal struct FogLegibility
         {
-            public int Floor, Off, Deep, Explored;
-            public double FloorSum, OffSum, DeepEdgeSum, ExploredEdgeSum;
+            public int Floor, Off, Deep, Explored, Back;
+            public double FloorSum, OffSum, BackSum, DeepEdgeSum, ExploredEdgeSum;
             public int DeepEdges, ExploredEdges;
             public float FloorMean => Floor > 0 ? (float)(FloorSum / Floor) : 0f;
             public float OffMean => Off > 0 ? (float)(OffSum / Off) : 0f;
@@ -1199,9 +1200,16 @@ namespace FFXU.Runtime.RoomMap
             public float DeepEdge => DeepEdges > 0 ? (float)(DeepEdgeSum / DeepEdges) : 0f;
             public float ExploredEdge => ExploredEdges > 0 ? (float)(ExploredEdgeSum / ExploredEdges) : 0f;
             public float EdgeRatio => EdgeJudged && ExploredEdge > 1e-3f ? DeepEdge / ExploredEdge : 0f;
+            public float DeepMean => Deep > 0 ? (float)((FloorSum + OffSum) / Deep) : 0f;
+            public float BackMean => Back > 0 ? (float)(BackSum / Back) : 0f;
+            /// <summary>Whether there is enough unexplored ground and empty backdrop to judge the silhouette.</summary>
+            public bool SilhouetteJudged => Deep >= LegibilityMinPixels && Back >= LegibilityMinPixels;
+            /// <summary>How far unexplored ground stands out from the empty backdrop (luma levels): the room's outline.</summary>
+            public float Silhouette => SilhouetteJudged ? Mathf.Abs(DeepMean - BackMean) : 0f;
             public override string ToString()
                 => $"floor={Floor}@{FloorMean:F1} off={Off}@{OffMean:F1} gap={(GapJudged ? Gap.ToString("F1", CultureInfo.InvariantCulture) : "n/a")}"
-                    + $" edge={DeepEdge:F2}/{ExploredEdge:F2} ratio={(EdgeJudged ? EdgeRatio.ToString("F3", CultureInfo.InvariantCulture) : "n/a")}";
+                    + $" edge={DeepEdge:F2}/{ExploredEdge:F2} ratio={(EdgeJudged ? EdgeRatio.ToString("F3", CultureInfo.InvariantCulture) : "n/a")}"
+                    + $" back={Back}@{BackMean:F1} silhouette={(SilhouetteJudged ? Silhouette.ToString("F1", CultureInfo.InvariantCulture) : "n/a")}";
         }
 
         /// <summary>Lane B593: the fewest pixels (or neighbour pairs) a legibility number is judged on.</summary>
@@ -1212,6 +1220,10 @@ namespace FFXU.Runtime.RoomMap
         internal const float LegibilityGapMax = 6f;
         /// <summary>Lane B593: the most of the explored room's detail deep unexplored ground may keep.</summary>
         internal const float LegibilityEdgeMax = .30f;
+        /// <summary>Lane B593: the most brightness (8-bit luma levels) deep unexplored ground may keep over the empty
+        /// backdrop. Over it, the room's silhouette draws its whole layout however flat its inside is (the first
+        /// veil round: a pale even haze 20-40 levels over the backdrop still showed every corridor).</summary>
+        internal const float LegibilitySilhouetteMax = 10f;
 
         /// <summary>Lane B593, testable: the zone the census pass wrote in a marked pixel's aux w (MapFogCensusZone):
         /// 0 walkable floor, 1 off it, 2 faded out by the map.</summary>
@@ -1228,6 +1240,7 @@ namespace FFXU.Runtime.RoomMap
             why = "";
             if (l.GapJudged && l.Gap > LegibilityGapMax) why = $"floor gap {l.Gap:F1} > {LegibilityGapMax:F1}";
             else if (l.EdgeJudged && l.EdgeRatio > LegibilityEdgeMax) why = $"edge ratio {l.EdgeRatio:F3} > {LegibilityEdgeMax:F2}";
+            else if (l.SilhouetteJudged && l.Silhouette > LegibilitySilhouetteMax) why = $"silhouette {l.Silhouette:F1} > {LegibilitySilhouetteMax:F1}";
             return why.Length == 0;
         }
 
@@ -1264,6 +1277,12 @@ namespace FFXU.Runtime.RoomMap
                 {
                     kind[i] = 2;
                     l.Explored++;
+                }
+                else if (d0 >= 50000f && normalAux[i].b >= 50000f)
+                {
+                    // nothing drawn in either pass: the empty backdrop the room's silhouette stands against
+                    l.Back++;
+                    l.BackSum += Luma(picture[i]);
                 }
             }
             for (int y = 0; y < height; y++)
