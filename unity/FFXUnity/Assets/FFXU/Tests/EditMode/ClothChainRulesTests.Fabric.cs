@@ -37,6 +37,38 @@ namespace FFXU.Tests.EditMode
         };
         private static readonly string[] WeddingTrainNames = { "Cloth.3", "Cloth.2", "Cloth.6", "Cloth.4", "Cloth.5" };
 
+        /// <summary>Lane B594: the drapes as they were before the fabric rules (no seams, the full pull back to the hanging
+        /// line, no damping floor), for the "before" side of an older lane's red-then-green test. Dispose restores.</summary>
+        internal readonly struct FabricOff : IDisposable
+        {
+            private readonly bool _seams;
+            private readonly float _pull, _damping;
+
+            private FabricOff(bool seams, float pull, float damping)
+            {
+                _seams = seams;
+                _pull = pull;
+                _damping = damping;
+            }
+
+            public static FabricOff Begin()
+            {
+                var off = new FabricOff(ClothChainDriver.FabricSeams, ClothChainDriver.DrapeRestPull,
+                    ClothChainDriver.DrapeDampingRatio);
+                ClothChainDriver.FabricSeams = false;
+                ClothChainDriver.DrapeRestPull = 1f;
+                ClothChainDriver.DrapeDampingRatio = 0f;
+                return off;
+            }
+
+            public void Dispose()
+            {
+                ClothChainDriver.FabricSeams = _seams;
+                ClothChainDriver.DrapeRestPull = _pull;
+                ClothChainDriver.DrapeDampingRatio = _damping;
+            }
+        }
+
         /// <summary>What <see cref="WalkTurnStop"/> measured.</summary>
         internal struct TrainMotion
         {

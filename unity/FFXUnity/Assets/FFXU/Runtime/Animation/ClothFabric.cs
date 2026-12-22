@@ -1,0 +1,278 @@
+// FFXU (lane B594, wedding-train-fabric): draped panels that share skin are one sheet of fabric.
+#nullable enable
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Animation
+{
+    internal sealed partial class ClothChainDriver
+    {
+        // Lane B594 (owner, build 285 hiku05: "yuna's wedding train is kinda like a jellyfish in elasticity and
+        // movement"): every draped chain kept its own links' lengths exactly, but the panels swung on their own. The
+        // skin between two panels is weighted to both, so the drawn sheet between them stretched to seven times its
+        // width walking and closed again (the jelly), and stood twice as wide as authored. Joints of neighbouring draped
+        // chains that share skin vertices are kept within FabricStretch of their authored distance after each step:
+        // fabric folds and bunches, but it does not stretch.
+
+        private struct Seam
+        {
+            public int A, Ja, B, Jb;
+            /// <summary>The joints' authored distance in chain A's root-parent space.</summary>
+            public float Gap;
+        }
+
+        private Seam[]? _seams;
+        /// <summary>Per chain: stepped by the physics this tick (only those take part in the seams).</summary>
+        private bool[]? _seamStepped;
+        /// <summary>Per chain (null for a chain on no seam): its tips before the seams moved them.</summary>
+        private Vector3[]?[]? _seamBefore;
+        /// <summary>Per chain: each link's length in world units this tick.</summary>
+        private float[]?[]? _seamLen;
+
+        /// <summary>Lane B594: the seam pass (off for tests and the before picture: <c>--no-cloth-seams</c>).</summary>
+        internal static bool FabricSeams = !GameSettings.Flag("no-cloth-seams");
+
+        /// <summary>Lane B594: how far a seam may open past its authored distance (1.1: a tenth; woven cloth gives a
+        /// few percent, the rest is the skin's own give between joints).</summary>
+        internal const float FabricStretch = 1.1f;
+
+        /// <summary>Lane B594: seam solver passes a tick (each pass moves every seam, then keeps each chain's links at
+        /// their length).</summary>
+        internal const int FabricSeamPasses = 4;
+
+        /// <summary>Lane B594: a panel of a sheet leans the way it was authored (off: away from the torso axis, as
+        /// before, for the tests that show the fault).</summary>
+        internal static bool FabricAuthoredLean = true;
+
+        /// <summary>Lane B594: a vertex joins two joints in a seam when each carries at least this much of it.</summary>
+        internal const float FabricSeamWeight = 0.15f;
+
+        /// <summary>Lane B594: at most this many seam joint pairs a driver.</summary>
+        internal const int MaxFabricSeams = 512;
+
+        /// <summary>For tests: the most any seam solve moved a joint this tick (world units).</summary>
+        internal float LastSeamMove { get; private set; }
+
+        /// <summary>For tests: seam joint pairs found.</summary>
+        internal int FabricSeamCount => _seams?.Length ?? 0;
+
+        /// <summary>Lane B594: the joint pairs of different draped chains that share skin vertices (read once, from the
+        /// meshes' bone weights).</summary>
+        private void SetFabricSeams(StateView3D.BoneDriver driver)
+        {
+            if (!_hasDrape) return;
+            var jointOf = new Dictionary<Transform, (int Chain, int Joint)>();
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (!st.Spec.DrapeWithGravity || st.LinkCount == 0) continue;
+                // the root joint is the body's: a seam moves only the joints below it, so it is left out
+                for (int j = 1; j < st.Transforms.Length; j++)
+                    if (st.Transforms[j] != null && !jointOf.ContainsKey(st.Transforms[j])) jointOf[st.Transforms[j]] = (c, j);
+            }
+            if (jointOf.Count == 0) return;
+            var pairs = new HashSet<(int, int, int, int)>();
+            var on = new (int Chain, int Joint)[4];
+            var weight = new float[4];
+            foreach (var smr in driver.InstanceRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh = smr.sharedMesh;
+                if (mesh == null || !mesh.isReadable) continue;
+                var w = mesh.boneWeights;
+                var sb = smr.bones;
+                if (w.Length == 0 || sb == null) continue;
+                var seen = new (int Chain, int Joint)[sb.Length];
+                for (int i = 0; i < sb.Length; i++)
+                    seen[i] = sb[i] != null && jointOf.TryGetValue(sb[i], out var cj) ? cj : (-1, -1);
+                for (int vi = 0; vi < w.Length; vi++)
+                {
+                    var bw = w[vi];
+                    int n = 0;
+                    Add(bw.boneIndex0, bw.weight0); Add(bw.boneIndex1, bw.weight1);
+                    Add(bw.boneIndex2, bw.weight2); Add(bw.boneIndex3, bw.weight3);
+                    for (int x = 0; x < n; x++)
+                        for (int y = x + 1; y < n; y++)
+                        {
+                            if (on[x].Chain == on[y].Chain) continue;
+                            var (a, b) = on[x].Chain < on[y].Chain ? (on[x], on[y]) : (on[y], on[x]);
+                            pairs.Add((a.Chain, a.Joint, b.Chain, b.Joint));
+                        }
+                    void Add(int bi, float wt)
+                    {
+                        if (wt < FabricSeamWeight || bi < 0 || bi >= seen.Length || seen[bi].Chain < 0) return;
+                        on[n] = seen[bi];
+                        weight[n] = wt;
+                        n++;
+                    }
+                }
+            }
+            if (pairs.Count == 0) return;
+            var seams = new List<Seam>(pairs.Count);
+            foreach (var (a, ja, b, jb) in pairs)
+            {
+                if (seams.Count >= MaxFabricSeams) break;
+                var sa = _chains[a];
+                var sbs = _chains[b];
+                Transform? ra = sa.Transforms[0] != null ? sa.Transforms[0].parent : null;
+                Transform? rb = sbs.Transforms[0] != null ? sbs.Transforms[0].parent : null;
+                Vector3 pa = sa.RestInRoot[ja];
+                // chain B's authored joint in chain A's root-parent space (the same space when they hang from one bone)
+                Vector3 pb = ra == rb || ra == null || rb == null
+                    ? sbs.RestInRoot[jb]
+                    : ra.InverseTransformPoint(rb.TransformPoint(sbs.RestInRoot[jb]));
+                float gap = (pb - pa).magnitude;
+                if (!(gap > 1e-4f) || !float.IsFinite(gap)) continue;
+                seams.Add(new Seam { A = a, Ja = ja, B = b, Jb = jb, Gap = gap });
+            }
+            if (seams.Count == 0) return;
+            // a fixed order: the same seams solve the same way every run
+            seams.Sort((x, y) => x.A != y.A ? x.A.CompareTo(y.A) : x.Ja != y.Ja ? x.Ja.CompareTo(y.Ja)
+                : x.B != y.B ? x.B.CompareTo(y.B) : x.Jb.CompareTo(y.Jb));
+            _seams = seams.ToArray();
+            _seamStepped = new bool[_chains.Length];
+            _seamBefore = new Vector3[]?[_chains.Length];
+            _seamLen = new float[]?[_chains.Length];
+            foreach (var s in _seams)
+            {
+                _chains[s.A].OnSeam = _chains[s.B].OnSeam = true;
+                SetAuthoredLean(_chains[s.A]);
+                SetAuthoredLean(_chains[s.B]);
+                _seamBefore[s.A] ??= new Vector3[_chains[s.A].LinkCount];
+                _seamBefore[s.B] ??= new Vector3[_chains[s.B].LinkCount];
+                _seamLen[s.A] ??= new float[_chains[s.A].LinkCount];
+                _seamLen[s.B] ??= new float[_chains[s.B].LinkCount];
+            }
+        }
+
+        /// <summary>Lane B594: a panel's authored lean, its root-to-hem line in its root's parent space (zero when it
+        /// hangs nearly straight down: that panel leans away from the torso as before).</summary>
+        private static void SetAuthoredLean(ChainState st)
+        {
+            var r = st.RestInRoot;
+            if (r.Length < 2) return;
+            Vector3 d = r[r.Length - 1] - r[0];
+            st.AuthoredLean = d.sqrMagnitude > 1e-8f ? d.normalized : Vector3.zero;
+        }
+
+        /// <summary>Lane B594: the horizontal way a panel of a sheet leans this tick: its authored lean, carried by its
+        /// root's parent, across the body's up. Leaning each panel away from the torso spread a sheet wider than its
+        /// seams let it, so the seams pulled the panels back every update and a panel at the edge crept across whatever
+        /// was under it (beside a step's lip a joint went up and down 1.3 units every update, lying still). The
+        /// authored shape is the one the seams were measured on, so its lean never asks for more width.</summary>
+        private bool AuthoredOutward(ChainState st, out Vector3 outward)
+        {
+            outward = Vector3.zero;
+            if (st.AuthoredLean == Vector3.zero || st.Transforms[0] == null) return false;
+            Transform? parent = st.Transforms[0].parent;
+            Vector3 d = parent != null ? parent.TransformDirection(st.AuthoredLean) : st.AuthoredLean;
+            d -= _bodyUp * Vector3.Dot(d, _bodyUp);
+            // a panel hanging (nearly) straight down has no lean of its own
+            if (d.sqrMagnitude < FabricLeanMin * FabricLeanMin) return false;
+            outward = d.normalized;
+            return true;
+        }
+
+        /// <summary>Lane B594: the least horizontal share of a panel's authored line that gives it a lean of its own.</summary>
+        internal const float FabricLeanMin = 0.1f;
+
+        /// <summary>Lane B594: keeps every seam within <see cref="FabricStretch"/> of its authored distance, each chain's
+        /// links at their lengths, and turns the links to where the seams put them. The moves become velocity, so the
+        /// next step goes on from the sheet. Zero allocations.</summary>
+        private void SolveFabricSeams(float dt)
+        {
+            var seams = _seams!;
+            var stepped = _seamStepped!;
+            var before = _seamBefore!;
+            var lens = _seamLen!;
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var tips = before[c];
+                if (tips == null || !stepped[c]) continue;
+                var st = _chains[c];
+                var lenC = lens[c]!;
+                for (int i = 0; i < st.LinkCount; i++)
+                {
+                    tips[i] = st.CurTip[i];
+                    var bone = st.Transforms[i];
+                    float ws = bone != null ? bone.lossyScale.magnitude / Mathf.Sqrt(3f) : 1f;
+                    if (ws < 1e-5f || !float.IsFinite(ws)) ws = 1f;
+                    lenC[i] = st.RestLen[i] * ws;
+                }
+            }
+            bool moved = false;
+            for (int pass = 0; pass < FabricSeamPasses; pass++)
+            {
+                bool any = false;
+                for (int k = 0; k < seams.Length; k++)
+                {
+                    var s = seams[k];
+                    if (!stepped[s.A] || !stepped[s.B]) continue;
+                    var a = _chains[s.A];
+                    var b = _chains[s.B];
+                    Transform? ra = a.Transforms[0] != null ? a.Transforms[0].parent : null;
+                    float scale = ra != null ? ra.lossyScale.magnitude / Mathf.Sqrt(3f) : 1f;
+                    if (scale < 1e-5f || !float.IsFinite(scale)) scale = 1f;
+                    Vector3 pa = a.CurTip[s.Ja - 1], pb = b.CurTip[s.Jb - 1];
+                    Vector3 d = pb - pa;
+                    float dist = d.magnitude;
+                    float most = s.Gap * scale * FabricStretch;
+                    if (dist <= most || dist < 1e-6f) continue;
+                    Vector3 half = d * (0.5f * (dist - most) / dist);
+                    a.CurTip[s.Ja - 1] = pa + half;
+                    b.CurTip[s.Jb - 1] = pb - half;
+                    any = true;
+                }
+                if (!any) break;
+                moved = true;
+                // each chain's links back to their lengths, from the root down: the joints below a moved one follow it
+                for (int c = 0; c < _chains.Length; c++)
+                {
+                    if (before[c] == null || !stepped[c]) continue;
+                    var st = _chains[c];
+                    var lenC = lens[c]!;
+                    Vector3 o = st.Transforms[0]!.position;
+                    for (int i = 0; i < st.LinkCount; i++)
+                    {
+                        Vector3 dir = st.CurTip[i] - o;
+                        float m = dir.magnitude;
+                        if (m < 1e-6f) { o = st.CurTip[i]; continue; }
+                        Vector3 x = o + dir * (lenC[i] / m);
+                        // a seam never pulls a joint under the floor
+                        if (_hasFloor && FloorEveryPath)
+                        {
+                            var bone = st.Transforms[i];
+                            float ws = bone != null ? bone.lossyScale.magnitude / Mathf.Sqrt(3f) : 1f;
+                            if (ws < 1e-5f || !float.IsFinite(ws)) ws = 1f;
+                            OnFloor(st, i, ref x, o, lenC[i], ws, count: false);
+                        }
+                        st.CurTip[i] = x;
+                        o = x;
+                    }
+                }
+            }
+            if (!moved) return;
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var tips = before[c];
+                if (tips == null || !stepped[c]) continue;
+                var st = _chains[c];
+                for (int i = 0; i < st.LinkCount; i++)
+                {
+                    var bone = st.Transforms[i];
+                    var tip = st.Transforms[i + 1];
+                    if (bone == null || tip == null) continue;
+                    if (!IsFinite(st.CurTip[i])) st.CurTip[i] = tips[i];
+                    // a link whose own tip stayed may still have been carried by a turn above it: every link is set
+                    Vector3 o = bone.position;
+                    Vector3 from = tip.position - o, to = st.CurTip[i] - o;
+                    if ((tip.position - st.CurTip[i]).sqrMagnitude > 1e-12f && from.sqrMagnitude > 1e-10f
+                        && to.sqrMagnitude > 1e-10f)
+                        bone.rotation = Quaternion.FromToRotation(from, to) * bone.rotation;
+                    Vector3 move = st.CurTip[i] - tips[i];
+                    LastSeamMove = Mathf.Max(LastSeamMove, move.magnitude);
+                    st.Vel[i] += move / dt;
+                }
+            }
+        }
+    }
+}
