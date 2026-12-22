@@ -158,6 +158,10 @@ namespace FFXU.Runtime.Animation
             // Lane B469: each joint's bind-pose place in the left and right thigh's frames (joint-major; null: no legs).
             public Vector3[]? RestInThigh;
             public bool Initialized;
+            /// <summary>Lane B594: the chain shares skin with another draped chain (a panel of a sheet).</summary>
+            public bool OnSeam;
+            /// <summary>Lane B594: a panel's authored root-to-hem direction in its root's parent space (zero: none).</summary>
+            public Vector3 AuthoredLean;
             // Lane B568 (RestFromPose): each link's posed local rotation, and the one the spring left it at last tick
             // (a bone nothing re-posed still holds that: its pose is then the last one captured).
             public readonly Quaternion[] PoseRest;
@@ -458,6 +462,7 @@ namespace FFXU.Runtime.Animation
                 rigView?.Bone(CanonicalRig.RightToes));
             cloth.SetThighRests(driver);
             cloth.SetSkinSamples(driver);
+            cloth.SetFabricSeams(driver);
             return cloth;
         }
 
@@ -1197,6 +1202,7 @@ namespace FFXU.Runtime.Animation
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
             if (_hasDrape) SnapshotBody();
+            LastSeamMove = 0f;
             // Lane B577: a ragdoll's body lying still (its hips and chest hardly move this step)
             _bodyStill = false;
             if (_ragdollStep && _hipsBone != null && _chestBone != null && stepDt > 1e-6f)
@@ -1217,6 +1223,7 @@ namespace FFXU.Runtime.Animation
                 var st = _chains[c];
                 if (st.LinkCount == 0 || st.Transforms[0] == null) continue;
                 if (stepped != null) stepped[c] = false;
+                if (_seamStepped != null) _seamStepped[c] = false;
                 ClothMode mode = globalOverride ?? st.Spec.Mode;
                 if (mode == ClothMode.Off)
                 {
@@ -1238,15 +1245,30 @@ namespace FFXU.Runtime.Animation
                 if (st.Spec.RestFromPose) MarkWritten(st);
                 RigReadAudit.NoteClothChain(gameMode: mode == ClothMode.Game && clothView != null);
                 if (stepped != null) stepped[c] = Collides(st.Spec);
+                if (_seamStepped != null) _seamStepped[c] = true;
             }
-            if (stepped != null && stepDt > 1e-6f && SkinLegs) CollideSkin();
+            // Lane B594: the panels that share skin are one sheet: before the skin and floor passes, which keep the cloth
+            // out of the legs and the ground wherever the seams put it
+            if (_seams != null && stepDt > 1e-6f && FabricSeams) SolveFabricSeams(stepDt);
+            if (stepped != null && stepDt > 1e-6f && SkinLegs)
+            {
+                CollideSkin();
+                // Lane B594: the skin pass turns each panel's links on their own; the sheet is joined again before the
+                // floor rest, which has the last word
+                if (_seams != null && stepDt > 1e-6f && FabricSeams) SolveFabricSeams(stepDt);
+            }
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
                     if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpSnap(_chains[c], 3);
             // Lane B585 (owner, hiku19: the train "flickering a lot and clips into the ground a lot"): the floor held only
             // the Verlet substep. A cut snapped the chain to hanging straight down, a sleeping ragdoll's chain, a paused
             // frame whose root moved and the skin pass's turns all left joints under the floor for the frames they drew.
-            if (_hasFloor && FloorEveryPath && RestFloor) RestOnFloor();
+            if (_hasFloor && FloorEveryPath && RestFloor)
+            {
+                RestOnFloor();
+                // Lane B594: the floor rest turns each panel's links on their own; the sheet is joined again on the floor
+                if (_seams != null && stepDt > 1e-6f && FabricSeams) SolveFabricSeams(stepDt);
+            }
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
                     if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpEnd(_chains[c], cut, stepDt);
@@ -1489,7 +1511,9 @@ namespace FFXU.Runtime.Animation
                     // Lane B577 (owner report nagi00_a): a ragdoll lies down, so straight down points into its body; the
                     // drape aims along the body (from the chest to the hips) leaned to the ground, and "outward" and
                     // "above the chest" are the body's, not the world's. Upright, _bodyUp is world up: as before.
-                    Vector3 outward = ComputeOutwardHorizontal(st, origin, st.Transforms[0].position);
+                    // Lane B594: a panel of a sheet leans the way it was authored
+                    if (!(st.OnSeam && FabricSeams && FabricAuthoredLean && AuthoredOutward(st, out Vector3 outward)))
+                        outward = ComputeOutwardHorizontal(st, origin, st.Transforms[0].position);
                     float bias = spec.OutwardBias;
                     if (_chestBone != null && Vector3.Dot(st.Transforms[0].position - _pChest, _bodyUp) > 0f)
                         bias = Mathf.Max(bias, 0.24f);
@@ -1581,12 +1605,22 @@ namespace FFXU.Runtime.Animation
                         float alpha60 = 1f - Mathf.Exp(-spec.Stiffness / 60f);
                         float k = alpha60 * 3600f;
                         float c = (alpha60 - Mathf.Log(Mathf.Clamp(1f - spec.Drag, 1e-3f, 1f))) * 60f;
+                        // Lane B594 (owner, hiku05: the train moved "like a jellyfish"): a draped panel is fabric, pulled
+                        // less to its hanging line and damped at least critically, so a stop settles without swinging back.
+                        // A ragdoll's cloth has its own damping and speed cap (B577) and falls with the body as before.
+                        if (spec.DrapeWithGravity && !_ragdollStep)
+                        {
+                            k *= DrapeRestPull;
+                            c = Mathf.Max(c, 2f * DrapeDampingRatio * Mathf.Sqrt(k));
+                        }
                         // Lane B577: a tumbling ragdoll's joints swing and stop hard; its cloth follows them damped, and
                         // no faster than RagdollMaxLinkSpeed against the joint it hangs from, so a snap never flings it.
                         bool calm = _ragdollStep;
                         if (calm) c *= RagdollDamping;
                         float capSpeed = RagdollMaxLinkSpeed * worldScale;
-                        Vector3 accel = Vector3.down * (spec.Gravity * worldScale) + externalAccel * worldScale;
+                        // Lane B594: gravity is softened with the pull, so the cloth rests where it did and only answers slower
+                        float gScale = spec.DrapeWithGravity && !_ragdollStep && DrapePullScalesGravity ? DrapeRestPull : 1f;
+                        Vector3 accel = Vector3.down * (spec.Gravity * gScale * worldScale) + externalAccel * worldScale;
                         Vector3 x = st.CurTip[i], v = st.Vel[i], o0 = st.PrevOrigin[i];
                         // Lane B514 (owner report 1625_hiku20): the damper brakes the link against the point it hangs
                         // from, not against the air. Braked at its whole world speed, a running body's train met a drag
@@ -1844,6 +1878,23 @@ namespace FFXU.Runtime.Animation
         /// 30 and 60 folded more at x4 (73 and 114 degrees p95) than 45 did.</summary>
         internal static float DrapeMaxBendDeg = GameSettings.Flag("no-drape-bend") ? 0f : 45f;
 
+        /// <summary>Lane B594: a draped link's pull to its hanging line, times the spring its Stiffness gives (1, or
+        /// <c>--no-cloth-seams</c>, for the before picture). Fabric hangs by its weight, not a spring back to a pose: 0.6
+        /// (0.8 and 1 flung a running train's middle panel aside; 0.3 trailed 36 units at a walk). Gravity is scaled
+        /// with it (<see cref="DrapePullScalesGravity"/>), so a still panel rests where it did.</summary>
+        internal static float DrapeRestPull = GameSettings.Flag("no-cloth-seams") ? 1f : 0.6f;
+
+        /// <summary>Lane B594: gravity on a draped link is scaled with <see cref="DrapeRestPull"/>, so the cloth rests where it
+        /// did and only answers slower (off for the test that shows the fault: a softer pull under full gravity moved the
+        /// rest, and a joint resting on a plating rib's edge went over and back 0.36 a frame).</summary>
+        internal static bool DrapePullScalesGravity = true;
+
+        /// <summary>Lane B594: a draped link's damper against the point it hangs from, at least this share of critical
+        /// (0, or <c>--no-cloth-seams</c>, for the before picture: underdamped at about 0.64, four to six swings back after
+        /// a stop). Measured on c121's train walking 15-113 units/s, turning and stopping: 1.1 and 2 still swung back 3-4
+        /// times at a run and flung the middle panel to one side; 3 swings back none, the tip trails 0.3-0.7 units.</summary>
+        internal static float DrapeDampingRatio = GameSettings.Flag("no-cloth-seams") ? 0f : 3f;
+
         /// <summary>Lane B514: fastest a link's origin is taken to move (units/s at scale 1) for the damper; a jump
         /// above it (a snap the cut test missed) is not a speed the cloth should chase.</summary>
         internal const float MaxOriginSpeed = 200f;
@@ -2021,6 +2072,9 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B585: the narrowest footprint (units at scale 1, twice the clearance): a thin cloth (no skin
         /// radius) still sees a rib edge a little before its joint is over it, so it does not step on and off it.</summary>
         internal const float FootprintMin = 0.2f;
+        /// <summary>Lane B594: a ledge beside a link (across it) higher than its radius is not its floor (off only in the
+        /// test that shows the fault without it).</summary>
+        internal static bool SideLedgeLimit = true;
         /// <summary>Lane B585 (round 3 cost): the footprint is searched once a link a tick (off: every floor test, as
         /// before, for the tests that compare the two).</summary>
         internal static bool FootprintOnce = true;
@@ -2051,7 +2105,13 @@ namespace FFXU.Runtime.Animation
                 Vector3 f = new Vector3(x.x - o.x, 0f, x.z - o.z);
                 f = f.sqrMagnitude > 1e-10f ? f.normalized : Vector3.forward;
                 Vector3 s = new Vector3(f.z, 0f, -f.x);
-                Sample(x + f * r); Sample(x - f * r); Sample(x + s * r); Sample(x - s * r);
+                Sample(x + f * r); Sample(x - f * r);
+                // Lane B594: across the link, a ledge higher than the capsule's radius over the floor under the tip is a
+                // wall beside it, not a floor under it. Seen sideways, a 1.0 plate past a notched lip 0.06 beside a panel
+                // lifted the panel's joint onto it and dropped it back at every notch (1.3 units an update, lying still
+                // or dragged); along the link the footprint still climbs a rib before the tip is over it.
+                float side = SideLedgeLimit && float.IsFinite(under) ? under + r : float.PositiveInfinity;
+                Sample(x + s * r, side); Sample(x - s * r, side);
             }
             // census (--cloth-floor-trace): how far the footprint's floor rises over the point under the tip
             if (FloorTrace && float.IsFinite(under)) TraceRise((any ? best - under : 0f) / Mathf.Max(worldScale, 1e-5f));
@@ -2061,11 +2121,11 @@ namespace FFXU.Runtime.Animation
             floor = new Plane(nn, new Vector3(x.x, best, x.z));
             return true;
 
-            void Sample(Vector3 p)
+            void Sample(Vector3 p, float highest = float.PositiveInfinity)
             {
                 Plane q = FloorUnder(null, 0, p, ceiling);
                 float y = HeightAt(q, p);
-                if (y > best + Rooms3D.WalkFloor.TieHeight) { best = y; top = q; any = true; }
+                if (y > best + Rooms3D.WalkFloor.TieHeight && y <= highest) { best = y; top = q; any = true; }
             }
         }
 
