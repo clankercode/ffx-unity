@@ -3768,6 +3768,14 @@ free-camera close-up from the front and from behind her face, chin and hair stay
 Lulu and HD Yuna, and with the FFX-2 outfits (Rikku and Yuna).
 Result:
 
+### 536. B594 wedding-train-fabric: Yuna's wedding train hangs and drags like fabric, not jelly
+Build: the first build with B594, Remastered. With Yuna in the wedding dress on the airship (hiku05 corridor, hiku19
+deck), walk, turn and stop at x1 and x2: the train's panels stay together as one cloth, trail a little behind her and
+settle on the deck without springing back or pulsing. The back feathers stay still while she stands. After a slow
+walk the train now takes about 2 s to come to rest (0.6 s before): tell us if that reads as syrupy rather than heavy
+cloth. `--no-cloth-seams` gives the old drapes for a side-by-side.
+Result:
+
 ### 535. B593 map-fog-strength: unexplored ground on the room map hides its layout
 Build: the first build with B593, Remastered. Open the room map (M) in Omega Ruins (omeg00) or any room you have only
 partly walked, top-down and tilted low: the unwalked part of the room is a faint dark haze close to the background,

@@ -52,6 +52,21 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B594 wedding-train-fabric: LANDED 944732ee8 (lane 154c3b0bf)
+Owner report hiku05 (build 285): the wedding train moved "like a jellyfish". Cause: its panels are separate drape
+chains sharing skin with nothing holding them together (seams stretched +309-752 % walking), and an underdamped rest
+spring overshot 1-6 times per stop. Fix (every drape chain; ragdolls get none of it): `ClothFabric.cs` seams join
+panels sharing >= 3 skin vertices within 1.1x their bind gap (velocity kept only after physics, never on a cut,
+clamped); drape damping >= 3x critical, rest pull x0.6 with gravity and outside push scaled alike; seamed panels lean
+along their authored direction; side floor samples ignore ledges above the link's best floor. `--no-cloth-seams`
+restores the old drapes. Seams <= +10.4 %, 0 overshoots, tip lag 0.23-0.29 units; census leg depth fell for every
+seamed model (c121 0.536->0.205). Cost (x-boss, hidden) flat: cloth 0.120->0.121 ms. Lane Opus-high review "fix
+first", all fixed; lead review: land with follow-ups (`.scratch/landed/wedding-train-fabric/REVIEW.md` once removed);
+batch 271 POSTLAND OK 301/288/0/13. Follow-ups: (a) sweep 7 15 27 not run (x-left closed for the browser lane):
+the lane runs it when x-left reopens; (b) tests that switch `SideLedgeLimit`, `DrapePullScalesGravity`,
+`FabricAuthoredLean`; (c) slow-walk settle 0.6 -> 2.2 s, owner check 536; (d) B585 (a) deck bounce is another
+cause, still [Ignore]d; (e) GPU/x-left cost not measured.
+
 ## B593 map-fog-strength: LANDED cb0417e0b (lane f9ecc2eea)
 Owner report omeg00 (build 281): B539's fog left every unexplored corridor readable. Remastered unexplored ground now
 gets a veil (`MapFogVeil` in MapCommon.hlsl, C# twin `MapFog.Veil`) whose tone sits 2-8 luma above the map backdrop
