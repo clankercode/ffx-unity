@@ -70,6 +70,24 @@ that pin.
 - Drapes: Verlet at `ClothStepHz` = 120 substeps a second, at most `MaxClothSubsteps` = 16 a frame and
   `MaxStepSeconds` = 0.25 s a frame (B438 review: ×4 at 30 fps is still 1/120 s a substep). The spring is
   time-independent (B438).
+- Drapes are fabric (B594, owner hiku05: the wedding train moved "like a jellyfish"; `--no-cloth-seams` for the
+  before picture). `ClothFabric.cs`. Four rules, for every drape chain:
+  - **Seams.** Drape chains that share skin (a skin vertex weighted to both) are one sheet: matching joints are kept
+    within `FabricStretch` (1.1) of their rest gap, `FabricSeamPasses` (4) passes, after the physics, after the skin
+    pass and after the floor rest, each time re-projecting the links to their exact length from the root down and
+    keeping every joint on the floor. The move is kept as velocity. c121's panels stretched apart up to 7× before.
+  - **Damping and pull.** The spring back to the hanging line is `DrapeRestPull` (0.6) of the spec's, and the drape
+    is at least `DrapeDampingRatio` (3) of critical damping, so a stop settles without swinging back. Gravity is scaled
+    with the pull (`DrapePullScalesGravity`), so a panel at rest lies where it did (without it, a train lying over a
+    0.8 rib flickered). Ragdolls keep their own damping.
+  - **Authored lean.** A seamed panel's outward bias leans along its own authored root-to-hem direction, not away
+    from the torso's axis: the torso-axis lean made the sheet wider than its seams allow, so the seams fought it
+    every frame (tip lag 17.7 → 0.4).
+  - **Side ledges.** The floor footprint's sideways samples (across the link) skip floor higher than the link's floor
+    plus its radius (`SideLedgeLimit`): a ledge beside the link is a wall, not a floor to climb (a train dragged off a
+    notched step jumped 1.3 with seams on).
+  Measured at a walk-turn-stop (×1, ×2; 15/60/113 units/s): links +0.1 % max, seams ≤ +10.4 % (+309-752 % before),
+  standing seams 10 % (202 %), overshoots 0-1 (1-6), settle 1.0-2.2 s.
 - Hair and ornaments: a second-order spring on each tip's offset from its moving rest tip, 60 Hz substeps, damped
   against the rest tip's own velocity; the rest velocity is low-passed over one 30 Hz update (B442 review) so a stop
   swings the same at every draw rate when the game moves in 30 Hz steps.
@@ -185,6 +203,7 @@ a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the nex
 | Skin out of legs | ≤ 768 samples, ¼ shin radius apart, ≤ 60° a pass, 4 passes; push goes up to a link with ≥ 0.2 reach of lever | `MaxSkinSamples`, `SkinSampleSpacing`, `SkinMinLever`, `SkinLeverUp` |
 | Hair on the skull | 1.2 skull radii; skull 0.115 of head height; only inside the skull from 0.25 skull radii under the head | `SkullHugRadii`, `SkullRadiusOfHeight`, `SkullLowDepth` |
 | Drape bend | at most 45 degrees from the parent link | `DrapeMaxBendDeg` |
+| Fabric seams (B594) | ≤ 1.1 × rest gap, 4 passes, ≤ 512 seams; pull 0.6 with gravity × 0.6; ≥ 3 × critical damping | `FabricStretch`, `FabricSeamPasses`, `DrapeRestPull`, `DrapeDampingRatio`, `--no-cloth-seams` |
 | Arms | whole link clear of upper arm and forearm | `ArmLinkClear` |
 | Ragdoll holder | drape along the body, gravity ×0.5, damping ×2.5, ≤ 40 units/s, sleeps after 0.25 s still | `Ragdoll*`, `--no-ragdoll-cloth` |
 | Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
@@ -221,6 +240,8 @@ EditMode (run the filter for what you touched):
 - `ClothChainRulesTests` (B507): hair on the skull stays with the head; hair starts where it leaves the skull; a chain
   with a missing end element keeps its end link; an unmapped run between canonical bones is not cloth; draped panels
   keep their skin out of the leg.
+- `ClothChainRulesTests.Fabric` (B594): the wedding train through a walk-turn-stop at ×1/×2 and three speeds stretches
+  no more than fabric (links ≤ 3 %, seams ≤ 20 %) and settles with at most one overshoot.
 - `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
   another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in
   a leg's own skin walking and in the idle (≤ 0.25 of a leg radius) and side flips per minute of idle (0).
@@ -277,6 +298,10 @@ Live, on test-box (`tools/test-box.sh (not published)`), developer saves only:
   Left over: Rikku's side panels (`x2_c026` Cloth.1 left thigh 0.45, `x2_c202` Cloth.0 right thigh 0.55) and HD
   Yuna's `x2_c201` Cloth.2 (left shin 0.55) still go into a leg walking. Their deepest vertices are weighted to the
   panel's first link (0.93-1.00), so turning it keeps them out only as far as the 60° turn cap allows (a follow-up).
+- **B594 wedding-train-fabric**: Yuna's wedding train moved like jelly. Causes: the c121 skin is weighted across
+  panels, so panels that each kept their own links stretched the skin between them up to 7×; the drape spring was
+  under-damped (1-6 swings back after a stop); and the outward lean pushed the panels wider than the sheet. Fixed by
+  seams, damping, a softer pull with gravity scaled, the authored lean and the side-ledge floor rule, for every drape.
 
 Lessons:
 
