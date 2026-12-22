@@ -3768,6 +3768,13 @@ free-camera close-up from the front and from behind her face, chin and hair stay
 Lulu and HD Yuna, and with the FFX-2 outfits (Rikku and Yuna).
 Result:
 
+### 535. B593 map-fog-strength: unexplored ground on the room map hides its layout
+Build: the first build with B593, Remastered. Open the room map (M) in Omega Ruins (omeg00) or any room you have only
+partly walked, top-down and tilted low: the unwalked part of the room is a faint dark haze close to the background,
+with no corridor shapes, ledges or outline showing; the path you have walked and its mint edge stay bright. Tell us if
+unexplored ground is now too hard to tell from "outside the room". Classic is unchanged.
+Result:
+
 ### 533. B590 spoils-model-blank: results-screen weapon tiles show a loading arc, then the model (cause still open)
 Build: the first build with B590, OpenGLCore if you can. Win a battle that drops weapons (Calm Lands, Rikku's
 Devastator if it comes up): each 3D weapon tile shows a small turning arc until its model is drawn, then the model
