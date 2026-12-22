@@ -29,7 +29,8 @@ namespace FFXU.Runtime.Animation
         /// <summary>Per chain: each link's length in world units this tick.</summary>
         private float[]?[]? _seamLen;
 
-        /// <summary>Lane B594: the seam pass (off for tests and the before picture: <c>--no-cloth-seams</c>).</summary>
+        /// <summary>Lane B594: the seam pass (off for tests and the before picture: <c>--no-cloth-seams</c>). Not on a
+        /// ragdoll.</summary>
         internal static bool FabricSeams = !GameSettings.Flag("no-cloth-seams");
 
         /// <summary>Lane B594: how far a seam may open past its authored distance (1.1: a tenth; woven cloth gives a
@@ -41,11 +42,19 @@ namespace FFXU.Runtime.Animation
         internal const int FabricSeamPasses = 4;
 
         /// <summary>Lane B594: a panel of a sheet leans the way it was authored (off: away from the torso axis, as
-        /// before, for the tests that show the fault).</summary>
+        /// before; no test switches it yet, a follow-up). Not on a ragdoll.</summary>
         internal static bool FabricAuthoredLean = true;
 
         /// <summary>Lane B594: a vertex joins two joints in a seam when each carries at least this much of it.</summary>
         internal const float FabricSeamWeight = 0.15f;
+
+        /// <summary>Review B594: the fewest such vertices that make a seam (one stray vertex weighted to two chains, as on
+        /// c008's Cloth.0 and Cloth.1, is not a sheet between them).</summary>
+        internal const int FabricSeamMinVertices = 3;
+
+        /// <summary>Review B594: the fastest a seam's move is kept as velocity (world units a second at scale 1, as fast as
+        /// a ragdoll's link may go).</summary>
+        internal const float FabricMaxKick = RagdollMaxLinkSpeed;
 
         /// <summary>Lane B594: at most this many seam joint pairs a driver.</summary>
         internal const int MaxFabricSeams = 512;
@@ -53,8 +62,12 @@ namespace FFXU.Runtime.Animation
         /// <summary>For tests: the most any seam solve moved a joint this tick (world units).</summary>
         internal float LastSeamMove { get; private set; }
 
-        /// <summary>For tests: seam joint pairs found.</summary>
+        /// <summary>For tests and the log: seam joint pairs found.</summary>
         internal int FabricSeamCount => _seams?.Length ?? 0;
+
+        /// <summary>Lane B594: the seams solve this tick: found, switched on, and not a ragdoll (a ragdoll's cloth keeps its
+        /// own rules, review B594).</summary>
+        private bool SeamsThisTick(float stepDt) => _seams != null && FabricSeams && !_ragdollStep && stepDt > 1e-6f;
 
         /// <summary>Lane B594: the joint pairs of different draped chains that share skin vertices (read once, from the
         /// meshes' bone weights).</summary>
@@ -71,9 +84,8 @@ namespace FFXU.Runtime.Animation
                     if (st.Transforms[j] != null && !jointOf.ContainsKey(st.Transforms[j])) jointOf[st.Transforms[j]] = (c, j);
             }
             if (jointOf.Count == 0) return;
-            var pairs = new HashSet<(int, int, int, int)>();
+            var pairs = new Dictionary<(int, int, int, int), int>();
             var on = new (int Chain, int Joint)[4];
-            var weight = new float[4];
             foreach (var smr in driver.InstanceRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 var mesh = smr.sharedMesh;
@@ -95,39 +107,53 @@ namespace FFXU.Runtime.Animation
                         {
                             if (on[x].Chain == on[y].Chain) continue;
                             var (a, b) = on[x].Chain < on[y].Chain ? (on[x], on[y]) : (on[y], on[x]);
-                            pairs.Add((a.Chain, a.Joint, b.Chain, b.Joint));
+                            var key = (a.Chain, a.Joint, b.Chain, b.Joint);
+                            pairs[key] = pairs.TryGetValue(key, out int had) ? had + 1 : 1;
                         }
                     void Add(int bi, float wt)
                     {
                         if (wt < FabricSeamWeight || bi < 0 || bi >= seen.Length || seen[bi].Chain < 0) return;
                         on[n] = seen[bi];
-                        weight[n] = wt;
                         n++;
                     }
                 }
             }
             if (pairs.Count == 0) return;
-            var seams = new List<Seam>(pairs.Count);
-            foreach (var (a, ja, b, jb) in pairs)
+            // Review B594: the authored distance from the bind pose (both joints up the rest matrices), not the live pose:
+            // a ragdoll's driver is built mid-fall
+            var descs = driver.Descs;
+            var rest = new Matrix4x4[descs.Length];
+            for (int i = 0; i < descs.Length; i++)
             {
-                if (seams.Count >= MaxFabricSeams) break;
+                Matrix4x4 local = descs[i].RestMatrix;
+                int pi = descs[i].Parent;
+                rest[i] = pi >= 0 && pi < i ? rest[pi] * local : local;
+            }
+            var seams = new List<Seam>(pairs.Count);
+            foreach (var kv in pairs)
+            {
+                if (kv.Value < FabricSeamMinVertices) continue;
+                var (a, ja, b, jb) = kv.Key;
                 var sa = _chains[a];
-                var sbs = _chains[b];
-                Transform? ra = sa.Transforms[0] != null ? sa.Transforms[0].parent : null;
-                Transform? rb = sbs.Transforms[0] != null ? sbs.Transforms[0].parent : null;
-                Vector3 pa = sa.RestInRoot[ja];
-                // chain B's authored joint in chain A's root-parent space (the same space when they hang from one bone)
-                Vector3 pb = ra == rb || ra == null || rb == null
-                    ? sbs.RestInRoot[jb]
-                    : ra.InverseTransformPoint(rb.TransformPoint(sbs.RestInRoot[jb]));
+                if (!BindJoint(rest, sa, ja, out Vector3 pa) || !BindJoint(rest, _chains[b], jb, out Vector3 pb)) continue;
+                // in chain A's root-parent space, as the solve measures it (times that bone's scale)
+                int parentA = sa.Spec.Bones.Length > 0 && sa.Spec.Bones[0] >= 0 && sa.Spec.Bones[0] < descs.Length
+                    ? descs[sa.Spec.Bones[0]].Parent : -1;
+                if (parentA >= 0 && parentA < rest.Length)
+                {
+                    Matrix4x4 inv = rest[parentA].inverse;
+                    pa = inv.MultiplyPoint3x4(pa);
+                    pb = inv.MultiplyPoint3x4(pb);
+                }
                 float gap = (pb - pa).magnitude;
                 if (!(gap > 1e-4f) || !float.IsFinite(gap)) continue;
                 seams.Add(new Seam { A = a, Ja = ja, B = b, Jb = jb, Gap = gap });
             }
             if (seams.Count == 0) return;
-            // a fixed order: the same seams solve the same way every run
+            // a fixed order: the same seams solve the same way every run, and the cap keeps the same ones
             seams.Sort((x, y) => x.A != y.A ? x.A.CompareTo(y.A) : x.Ja != y.Ja ? x.Ja.CompareTo(y.Ja)
                 : x.B != y.B ? x.B.CompareTo(y.B) : x.Jb.CompareTo(y.Jb));
+            if (seams.Count > MaxFabricSeams) seams.RemoveRange(MaxFabricSeams, seams.Count - MaxFabricSeams);
             _seams = seams.ToArray();
             _seamStepped = new bool[_chains.Length];
             _seamBefore = new Vector3[]?[_chains.Length];
@@ -142,6 +168,29 @@ namespace FFXU.Runtime.Animation
                 _seamLen[s.A] ??= new float[_chains[s.A].LinkCount];
                 _seamLen[s.B] ??= new float[_chains[s.B].LinkCount];
             }
+            int onSeam = 0;
+            foreach (var st in _chains) if (st.OnSeam) onSeam++;
+            Debug.Log($"ffx cloth seams: {_seams.Length} joint pairs over {onSeam} chains");
+        }
+
+        /// <summary>Review B594: chain <paramref name="st"/>'s joint <paramref name="j"/> in the bind pose (the model's
+        /// space, from <paramref name="rest"/>'s rest matrices).</summary>
+        private static bool BindJoint(Matrix4x4[] rest, ChainState st, int j, out Vector3 at)
+        {
+            at = Vector3.zero;
+            var bones = st.Spec.Bones;
+            if (bones.Length == 0) return false;
+            if (j < bones.Length)
+            {
+                int b = bones[j];
+                if (b < 0 || b >= rest.Length) return false;
+                at = rest[b].GetColumn(3);
+                return true;
+            }
+            int last = bones[bones.Length - 1];
+            if (last < 0 || last >= rest.Length) return false;
+            at = rest[last].MultiplyPoint3x4(st.Spec.EndOffset);
+            return true;
         }
 
         /// <summary>Lane B594: a panel's authored lean, its root-to-hem line in its root's parent space (zero when it
@@ -176,9 +225,12 @@ namespace FFXU.Runtime.Animation
         internal const float FabricLeanMin = 0.1f;
 
         /// <summary>Lane B594: keeps every seam within <see cref="FabricStretch"/> of its authored distance, each chain's
-        /// links at their lengths, and turns the links to where the seams put them. The moves become velocity, so the
-        /// next step goes on from the sheet. Zero allocations.</summary>
-        private void SolveFabricSeams(float dt)
+        /// links at their lengths, and turns the links to where the seams put them. With <paramref name="keepVelocity"/>
+        /// (the pass after the physics, not on a cut) the moves become velocity, at most <see cref="FabricMaxKick"/>, so
+        /// the next step goes on from the sheet; the passes after the skin and floor rests move positions only, as those
+        /// rests do (review B594: else a seam pulling a pushed panel back toward a leg sped it there). Zero allocations.
+        /// </summary>
+        private void SolveFabricSeams(float dt, bool keepVelocity)
         {
             var seams = _seams!;
             var stepped = _seamStepped!;
@@ -270,7 +322,10 @@ namespace FFXU.Runtime.Animation
                         bone.rotation = Quaternion.FromToRotation(from, to) * bone.rotation;
                     Vector3 move = st.CurTip[i] - tips[i];
                     LastSeamMove = Mathf.Max(LastSeamMove, move.magnitude);
-                    st.Vel[i] += move / dt;
+                    if (!keepVelocity) continue;
+                    float ws = bone.lossyScale.magnitude / Mathf.Sqrt(3f);
+                    if (ws < 1e-5f || !float.IsFinite(ws)) ws = 1f;
+                    st.Vel[i] += Vector3.ClampMagnitude(move / dt, FabricMaxKick * ws);
                 }
             }
         }
