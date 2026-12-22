@@ -21,10 +21,14 @@ x2_c201 0.279 → 0.115, x2_c001 0.150 → 0.137, c006 0.959 → 0.898.
 
 **B585 (a) deck bounce:** different cause (still 0.066-0.085), stays [Ignore]d. **(e)** untouched.
 
-**Cost (x-boss, not x-left: closed; hidden, so no GPU).** hiku19 ABAB 2×20 s, before the review fixes (no per-tick
-work added): cloth probe 0.120 → 0.121 ms; main minus waits mean/p95 1.68/2.97 → 1.69/3.01 ms; GC 0.84 KB/f both.
+**Cost (x-boss, hidden, pre-review):** cloth probe 0.120 → 0.121 ms; main minus waits 1.68/2.97 → 1.69/3.01 ms.
 
-**Sweep 7 15 27: pending, x-left closed.**
+**Sweep 7 15 27 (x-left, after the land, a8ab017ba): PASS.** 3/3 self-checks, 3/3 exact map/update, all within
+12/255 (7 9.18, 15 6.89, 27 6.68).
+
+**Cost on x-left (after the land; windowed, `--exclusive`, real GPU).** hiku19 ABAB 2×20 s, `--no-cloth-seams` → default:
+pose/actors 0.516 → 0.510 ms; main minus waits mean/p95 9.28/17.12 → 9.00/14.80; render 1.16/1.54 → 1.16/1.59;
+GPU 4.29/4.90 → 4.28/4.77; GC 4.5 → 4.3 KB/f. No measurable cost (`bench-xleft/`).
 
 **Review** (Opus high): fix first → fixed 0348a56eb, cc15c5691 (census, velocity kick, bind gaps, 3-vertex seams,
 ragdoll gate, side-ledge floor, nits). Follow-ups: tests switching `SideLedgeLimit`/`DrapePullScalesGravity`/
