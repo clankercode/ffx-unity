@@ -995,11 +995,20 @@ namespace FFXU.Tests.EditMode
             // joint (fold p95 91 deg at x1, 88 at x4). Rule: a running panel's sharpest fold between neighbouring links is
             // at least a quarter smaller than with the links on their own (lane: 61 and 45 deg), and it still hangs (its
             // swing from hanging is no larger, give or take a few degrees).
-            var before = RunPanelFold(speed, 0f);
-            var after = RunPanelFold(speed, 45f);
+            // Lane B594: the bend limit is measured on the drapes as B577 had them (the fabric rules' damping folds less
+            // on its own); the game's drapes, with both, fold no more than the limit alone.
+            (float FoldP95, float Swing) before, after;
+            using (ClothChainRulesTests.FabricOff.Begin())
+            {
+                before = RunPanelFold(speed, 0f);
+                after = RunPanelFold(speed, 45f);
+            }
+            var fabric = RunPanelFold(speed, 45f);
             Assert.That(ClothChainDriver.DrapeMaxBendDeg, Is.EqualTo(45f), "the game runs with the bend limit tested here");
             TestContext.WriteLine($"b577 panel x{speed}: fold p95 {before.FoldP95:F1} -> {after.FoldP95:F1} deg, "
-                + $"swing {before.Swing:F1} -> {after.Swing:F1} deg");
+                + $"swing {before.Swing:F1} -> {after.Swing:F1} deg; with fabric fold {fabric.FoldP95:F1}, swing {fabric.Swing:F1}");
+            Assert.LessOrEqual(fabric.FoldP95, after.FoldP95 + 2f, $"x{speed}: the fabric drape folds more than the bend limit alone");
+            Assert.LessOrEqual(fabric.Swing, after.Swing + 4f, $"x{speed}: the fabric drape swings out further");
             Assert.Less(after.FoldP95, before.FoldP95 * 0.75f, $"x{speed}: the panel still folds at a joint");
             Assert.LessOrEqual(after.Swing, before.Swing + 4f, $"x{speed}: the stiffer panel swings out further");
         }

@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
-    public sealed class ClothChainRulesTests
+    public sealed partial class ClothChainRulesTests
     {
         private sealed class BodyView : ClassicRigView, IRigView
         {
@@ -416,10 +416,12 @@ namespace FFXU.Tests.EditMode
                     var s1 = Node(body, "side1", s0, new Vector3(0f, -2.4f, 0f));
                     Node(body, "side2", s1, new Vector3(0f, -2.4f, 0f));
                 });
-                bool was = ClothChainDriver.SkinLegs;
+                bool was = ClothChainDriver.SkinLegs, wasSeams = ClothChainDriver.FabricSeams;
                 try
                 {
                     ClothChainDriver.SkinLegs = skinLegs;
+                    // Lane B594: the seams hold the hem between the panels too; the fault is shown without either
+                    ClothChainDriver.FabricSeams = skinLegs && wasSeams;
                     // The hem and the row above it, from the centre panel to the side panel.
                     var cloth = new List<(Vector3 P, string A, float WA, string B)>();
                     for (int k = 0; k <= 8; k++)
@@ -465,6 +467,7 @@ namespace FFXU.Tests.EditMode
                 finally
                 {
                     ClothChainDriver.SkinLegs = was;
+                    ClothChainDriver.FabricSeams = wasSeams;
                     Object.DestroyImmediate(b.Root);
                 }
             }
@@ -797,7 +800,8 @@ namespace FFXU.Tests.EditMode
         // 0.090): named follow-up "deck bounce" in the lane REPORT; do not loosen the limit. A second try (the next link aimed
         // back at the joint it reached, so only the rest is carried) gave 0.066 / 0.035 / 0.090 and was not kept: the 0.04
         // case reads the same with the old parent guard, so its bounce is not this pass. ALiftedTipDoesNotThrowTheJointsAfterIt
-        // guards the carry meanwhile.
+        // guards the carry meanwhile. Lane B594 (seams, damping, softer pull) left it at 0.066 / 0.066 / 0.085: not the
+        // jelly's cause.
         [Ignore("B585 follow-up deck bounce: LastBack 0.066 / 0.055 / 0.090 > 0.05 after the rest carry (was 0.071 / 0.125 / 0.160); see REPORT")]
         [TestCase(0.04f)]
         [TestCase(0.07f)]
@@ -866,8 +870,9 @@ namespace FFXU.Tests.EditMode
             float leverBack;
             try
             {
+                // Lane B594: the fabric rules (seams, damping) hold a thrown joint down too; the lever is shown without them
                 ClothChainDriver.RestCarryOld = true;
-                StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
+                using (FabricOff.Begin()) StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
                 leverBack = LastBack;
             }
             finally
