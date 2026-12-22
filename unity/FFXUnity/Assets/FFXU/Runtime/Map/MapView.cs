@@ -81,6 +81,7 @@ namespace FFXU.Runtime.RoomMap
         private MapBackdrop? _backdrop;
         private MapSettings? _run;
         private bool? _roomNumberOverride, _fogOfWarOverride;
+        private float? _fogStrengthOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
         // owner 2026-12-15: the minimap opens and closes with the mouse. A click on the minimap (or its name) opens the
         // room map; the open map's Close button, or a click outside its panel that doesn't drag, closes it.
@@ -98,6 +99,8 @@ namespace FFXU.Runtime.RoomMap
         private float _fogOriginX, _fogOriginZ, _fogCellSize = MapFog.DefaultCellSize;
         internal int FogUiRevision { get; private set; }
         internal bool FogOfWarEnabled => _fogOfWarOverride ?? UserSettings.Current.Minimap.FogOfWar;
+        /// <summary>Lane B593: the fog's strength (0 = B539's relief look, 1 = the full veil), setting or override.</summary>
+        internal float FogStrength => _fogStrengthOverride ?? MapSettings.ClampFogStrength(UserSettings.Current.Minimap.FogStrength);
         internal bool FogRoomActive => _fogRoomActive;
         internal bool FogMaskingNow => MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
         internal int FogRevealedBits => _fogRevealedBits;
@@ -118,6 +121,7 @@ namespace FFXU.Runtime.RoomMap
             _fogSnapNext = true;
             if (_renderer != null)
             {
+                _renderer.FogStrength = FogStrength;
                 bool active = MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
                 _renderer.SetFog(active, Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ, _fogCellSize, _fogBitmap, false, Time.realtimeSinceStartupAsDouble, snap: true);
                 if (active && _roomReady && _fogRevealedBits > 0) _fogSnapNext = false;
@@ -291,6 +295,7 @@ namespace FFXU.Runtime.RoomMap
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
             _roomNumberOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             _fogOfWarOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-fog"));
+            _fogStrengthOverride = MapSettings.ParseFogStrength(GameSettings.Arg("minimap-fog-strength"));
             if (mapSelfTest) gameObject.AddComponent<MapSelfTest>();
             // lane B44: the room map in the debug launcher (~); it opens where its own key would
             DebugTools.LauncherEntries.Add("room-map", "Room map (" + OpenKeyName + ")", "The room from above: you, people, exits and treasure.",
@@ -933,6 +938,7 @@ namespace FFXU.Runtime.RoomMap
 
             bool active = info.IsActive;
             bool enabled = FogOfWarEnabled;
+            if (_renderer != null) _renderer.FogStrength = FogStrength; // lane B593: O(1); redraws only on a change
             bool classic = Looks.LiveLook.Classic;
             bool bitmapChanged = active && info.IsChanged;
             bool stateChanged = active != _fogRoomActive || bitmapChanged;

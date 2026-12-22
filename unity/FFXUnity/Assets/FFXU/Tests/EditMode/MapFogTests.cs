@@ -1558,5 +1558,242 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             }
             finally { MapRenderer.FogStateRecording = false; }
         }
+            // ---- Lane B593 (map-fog-strength) ----
+
+        [Test]
+        public void VeilConstantsAreSharedWithTheShader()
+        {
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            float Define(string name)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(hlsl, @"#define\s+" + name + @"\s+([0-9.]+)");
+                Assert.That(m.Success, Is.True, $"MapCommon.hlsl must #define {name}");
+                return float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            Assert.That(Define("MAP_FOG_VEIL_MAX"), Is.EqualTo(MapFog.VeilMax));
+            Assert.That(Define("MAP_FOG_VEIL_INK"), Is.EqualTo(MapFog.VeilInkFloor));
+            string code = System.Text.RegularExpressions.Regex.Replace(
+                System.Text.RegularExpressions.Regex.Replace(hlsl, @"//[^\n]*", ""), @"\s+", "");
+            Assert.That(code, Does.Contain("floatMapFogVeil(floatfogVis){returnsaturate(_MapFogStyle.y)*MAP_FOG_VEIL_MAX*(1-smoothstep(0,.5,fogVis));}"),
+                "the veil is the strength times VeilMax, gone by the reveal's half-way point (MapFog.Veil)");
+            Assert.That(code, Does.Contain("floatMapFogVeilInk(floatveil){return1-(1-MAP_FOG_VEIL_INK)*veil;}"));
+            // the census zone encoding the legibility measure decodes (MapSelfTest.CensusZone)
+            Assert.That(code, Does.Contain("returnzone*.2+.1*saturate(fogVis);"));
+        }
+
+        [Test]
+        public void VeilHidesUnexploredGroundAndNeverExploredGround()
+        {
+            // full strength: unexplored ground is almost all haze and keeps only a fifth of its ink
+            Assert.That(MapFog.Veil(1f, 0f), Is.EqualTo(MapFog.VeilMax).Within(1e-6));
+            Assert.That(MapFog.VeilInk(MapFog.Veil(1f, 0f)), Is.LessThan(.25f));
+            // explored ground and the frontier band (fogVis >= .5) never carry any veil, at any strength
+            foreach (float s in new[] { 0f, .5f, 1f })
+                foreach (float v in new[] { .5f, .6f, .9f, 1f })
+                    Assert.That(MapFog.Veil(s, v), Is.EqualTo(0f), $"veil on explored ground at strength {s}, fogVis {v}");
+            // strength 0 is B539's look exactly
+            foreach (float v in new[] { 0f, .2f, .4f })
+            {
+                Assert.That(MapFog.Veil(0f, v), Is.EqualTo(0f));
+                Assert.That(MapFog.SurfacePresence(0f, v, .3f, MapFog.Veil(0f, v)), Is.EqualTo(MapFog.SurfacePresence(0f, v, .3f)));
+            }
+            // monotonic in strength and falling with visibility
+            Assert.That(MapFog.Veil(.5f, 0f), Is.LessThan(MapFog.Veil(1f, 0f)));
+            Assert.That(MapFog.Veil(1f, .3f), Is.LessThan(MapFog.Veil(1f, .1f)));
+        }
+
+        [Test]
+        public void VeiledGroundStillPassesTheLeakAndShapeRules()
+        {
+            // the veil lowers unexplored ink, but the census still sees a faint shape (B539's other rule) and never a leak
+            for (float v = 0f; v < .5f; v += .05f)
+            {
+                float w = MapFog.SurfacePresence(0f, v, 1f, MapFog.Veil(1f, v));
+                Assert.That(MapSelfTest.CensusLeaks(w, 100f, 100f), Is.False, $"leak at fogVis {v}");
+                Assert.That(MapSelfTest.CensusShapeKept(w, 100f, 100f), Is.True, $"shape at fogVis {v} (w {w:F3})");
+            }
+            // explored ground keeps its full presence (the hidden rule)
+            Assert.That(MapFog.SurfacePresence(0f, 1f, 0f, MapFog.Veil(1f, 1f)), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void FogStrengthSettingDefaultsStrongAndClamps()
+        {
+            var settings = new MapSettings();
+            Assert.That(settings.FogStrength, Is.EqualTo(1f), "the stronger fog is the default");
+            settings.FogStrength = 3f; settings.Clamp(); Assert.That(settings.FogStrength, Is.EqualTo(1f));
+            settings.FogStrength = -1f; settings.Clamp(); Assert.That(settings.FogStrength, Is.EqualTo(0f));
+            settings.FogStrength = float.NaN; settings.Clamp(); Assert.That(settings.FogStrength, Is.EqualTo(MapSettings.DefaultFogStrength));
+            Assert.That(MapSettings.ParseFogStrength("0"), Is.EqualTo(0f));
+            Assert.That(MapSettings.ParseFogStrength("0.5"), Is.EqualTo(.5f));
+            Assert.That(MapSettings.ParseFogStrength("2"), Is.EqualTo(1f));
+            Assert.That(MapSettings.ParseFogStrength("strong"), Is.Null);
+            Assert.That(MapSettings.ParseFogStrength(null), Is.Null);
+            var run = new MapSettings().WithOverrides(a => a == "minimap-fog-strength" ? "0.25" : null);
+            Assert.That(run.FogStrength, Is.EqualTo(.25f));
+            // an old settings file without the field keeps the strong default
+            var old = new MapSettings();
+            JsonUtility.FromJsonOverwrite("{\"FogOfWar\":true}", old);
+            Assert.That(old.FogStrength, Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void FogStrengthReachesTheShaderAndRedrawsTheMap()
+        {
+            var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapRenderer.cs"));
+            src = System.Text.RegularExpressions.Regex.Replace(src, @"\s+", "");
+            Assert.That(src, Does.Contain("newVector4(_fogClassicLook?0f:1f,_fogStrength,0f,0f)"), "_MapFogStyle.y carries the strength");
+            Assert.That(src, Does.Contain("_fogStrength=v;_fogVersion++;_live.HasBase=_still.HasBase=false;"),
+                "a strength change redraws the live and still room pictures");
+            foreach (var file in new[] { "MapSurface.shader", "MapSlab.shader" })
+            {
+                var code = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources", file));
+                code = System.Text.RegularExpressions.Regex.Replace(code, @"\s+", "");
+                Assert.That(code, Does.Contain("floatveil=MapFogVeil(fogVis);"), $"{file} lays the veil");
+                Assert.That(code, Does.Contain("MapFogVeilTone(i.world.xz)"), $"{file}: the veil's tone is the world xz only");
+                Assert.That(code, Does.Contain("MapFogVeilInk(veil)"), $"{file} thins unexplored ink under the veil");
+            }
+        }
+
+        [Test]
+        public void FogStrengthHasNoSettingRow()
+        {
+            // lane B593: only the full veil passed the legibility census (Light, .5, left a 18-29 level silhouette in
+            // all four fog rooms), so there is one look and no Options row; the field stays for hand edits + overrides
+            var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/OptionsPanel.cs"));
+            Assert.That(src, Does.Not.Contain("fog strength"));
+        }
+
+        [Test]
+        public void CensusZoneDecodesWhatTheShaderWrites()
+        {
+            // the census pass's aux w: zone * .2 + .1 * fogVis, fogVis < .5 there
+            for (int zone = 0; zone <= 2; zone++)
+                foreach (float v in new[] { 0f, .04f, .2f, .49f })
+                {
+                    float w = zone * .2f + .1f * v;
+                    Assert.That(MapSelfTest.CensusZone(w), Is.EqualTo(zone), $"zone {zone} fogVis {v}");
+                    Assert.That(MapSelfTest.CensusZoneVisibility(w), Is.EqualTo(v).Within(1e-4f));
+                    Assert.That(MapSelfTest.CensusMarked(255, 0, 255, w), Is.True, "every zone stays census-marked (w < .5)");
+                }
+        }
+
+        static (Color32[] census, Color[] cAux, Color[] nAux, Color32[] pic) LegibilityScene(int w, int h, Func<int, int, byte> floorLuma, Func<int, int, byte> offLuma, byte backLuma = 20)
+        {
+            // left half: unexplored (top rows a floor corridor, the rest beside it); right half: explored room;
+            // the last 10 columns: empty backdrop (nothing drawn in either pass, the depth clear)
+            int n = w * h;
+            var census = new Color32[n]; var cAux = new Color[n]; var nAux = new Color[n]; var pic = new Color32[n];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    bool unexplored = x < w / 2, floor = y < h / 2;
+                    if (x >= w - 10)
+                    {
+                        census[i] = new Color32(8, 20, 26, 255);
+                        cAux[i] = new Color(0, 0, 60000f, 0f);
+                        nAux[i] = new Color(0, 0, 60000f, 0f);
+                        pic[i] = new Color32(backLuma, backLuma, backLuma, 255);
+                    }
+                    else if (unexplored)
+                    {
+                        census[i] = new Color32(255, 0, 255, 255);
+                        cAux[i] = new Color(0, 0, 100f, floor ? 0f : .2f);
+                        nAux[i] = new Color(0, 0, 100f, .1f);
+                        byte l = floor ? floorLuma(x, y) : offLuma(x, y);
+                        pic[i] = new Color32(l, l, l, 255);
+                    }
+                    else
+                    {
+                        census[i] = new Color32(40, 90, 90, 255);
+                        cAux[i] = new Color(0, 0, 100f, 1f);
+                        nAux[i] = new Color(0, 0, 100f, 1f);
+                        byte l = (byte)(((x / 3 + y / 3) & 1) == 0 ? 60 : 140); // a textured explored room
+                        pic[i] = new Color32(l, l, l, 255);
+                    }
+                }
+            return (census, cAux, nAux, pic);
+        }
+
+        [Test]
+        public void LegibilityFailsAPaleCorridorAndReliefButPassesAHaze()
+        {
+            const int W = 80, H = 60;
+            // B539's look: a pale mist band on the floor, lit relief with edges beside it
+            var (c1, a1, n1, p1) = LegibilityScene(W, H, (x, y) => 120, (x, y) => (byte)((x / 4 & 1) == 0 ? 40 : 80));
+            var before = MapSelfTest.CensusLegibility(c1, a1, n1, p1, W, H);
+            Assert.That(before.GapJudged && before.EdgeJudged, Is.True);
+            Assert.That(MapSelfTest.LegibilityPasses(before, out var why1), Is.False, before.ToString());
+            Assert.That(why1, Is.Not.Empty);
+            // the veil: one gentle haze just over the backdrop, floor and beside alike
+            var (c2, a2, n2, p2) = LegibilityScene(W, H, (x, y) => (byte)(24 + x / 20), (x, y) => (byte)(24 + x / 20));
+            var after = MapSelfTest.CensusLegibility(c2, a2, n2, p2, W, H);
+            Assert.That(MapSelfTest.LegibilityPasses(after, out var why2), Is.True, why2 + " " + after);
+            Assert.That(after.Gap, Is.LessThan(1f));
+            Assert.That(after.EdgeRatio, Is.LessThan(.05f));
+            Assert.That(after.SilhouetteJudged, Is.True);
+        }
+
+        [Test]
+        public void LegibilityFailsAPaleEvenHazeAgainstTheDarkBackdrop()
+        {
+            // the first B593 round: an even haze (no gap, no edges) but 35 levels over the backdrop, so the room's
+            // outline drew every corridor; the veil that sinks to a few levels over the backdrop passes
+            const int W = 80, H = 60;
+            var (c1, a1, n1, p1) = LegibilityScene(W, H, (x, y) => 55, (x, y) => 55, backLuma: 20);
+            var pale = MapSelfTest.CensusLegibility(c1, a1, n1, p1, W, H);
+            Assert.That(pale.Gap, Is.LessThan(MapSelfTest.LegibilityGapMax));
+            Assert.That(pale.SilhouetteJudged, Is.True);
+            Assert.That(pale.Silhouette, Is.EqualTo(35f).Within(.5f));
+            Assert.That(MapSelfTest.LegibilityPasses(pale, out var why), Is.False, pale.ToString());
+            Assert.That(why, Does.Contain("silhouette"));
+            var (c2, a2, n2, p2) = LegibilityScene(W, H, (x, y) => (byte)(24 + x / 20), (x, y) => (byte)(24 + x / 20), backLuma: 20);
+            var sunk = MapSelfTest.CensusLegibility(c2, a2, n2, p2, W, H);
+            Assert.That(MapSelfTest.LegibilityPasses(sunk, out var why2), Is.True, why2 + " " + sunk);
+        }
+
+        [Test]
+        public void VeilToneSitsJustAboveTheMapBackdrop()
+        {
+            // the veil's tone range (MapFogVeilTone) stays within a few levels of MapRenderer.BackColour, so the
+            // unexplored room's silhouette is lost in the dark (LegibilitySilhouetteMax)
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            var m = System.Text.RegularExpressions.Regex.Match(hlsl,
+                @"float3 MapFogVeilTone\(float2 xz\)\s*\{[^}]*lerp\(float3\(([^)]*)\),\s*float3\(([^)]*)\)");
+            Assert.That(m.Success, Is.True, "MapFogVeilTone lerps between two float3 tones");
+            float Luma(string rgb)
+            {
+                var v = rgb.Split(',');
+                float F(int k) => float.Parse(v[k].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                return (.299f * F(0) + .587f * F(1) + .114f * F(2)) * 255f;
+            }
+            var back = MapRenderer.BackColour;
+            float backLuma = (.299f * back.r + .587f * back.g + .114f * back.b) * 255f;
+            foreach (var g in new[] { m.Groups[1].Value, m.Groups[2].Value })
+            {
+                float d = Luma(g) - backLuma;
+                Assert.That(d, Is.GreaterThan(0f), $"veil tone {g} is above the backdrop (something is there)");
+                Assert.That(d, Is.LessThan(MapSelfTest.LegibilitySilhouetteMax), $"veil tone {g} stays near the backdrop");
+            }
+        }
+
+        [Test]
+        public void LegibilitySkipsTheRevealFeatherAndNearerGeometry()
+        {
+            const int W = 80, H = 60;
+            var (c, a, n, p) = LegibilityScene(W, H, (x, y) => 200, (x, y) => 40);
+            // every unexplored pixel either in the reveal's feather or behind nearer geometry: nothing is judged
+            for (int i = 0; i < c.Length; i++)
+            {
+                if (c[i].r != 255) continue;
+                if ((i & 1) == 0) a[i].a += .03f; // fogVis .3 in the census encoding: the feather
+                else n[i].b = 50f;                // something nearer won the normal render
+            }
+            var l = MapSelfTest.CensusLegibility(c, a, n, p, W, H);
+            Assert.That(l.Deep, Is.EqualTo(0));
+            Assert.That(l.GapJudged, Is.False);
+            Assert.That(MapSelfTest.LegibilityPasses(l, out _), Is.True);
+        }
     }
 }
