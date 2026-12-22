@@ -71,23 +71,33 @@ that pin.
   `MaxStepSeconds` = 0.25 s a frame (B438 review: ×4 at 30 fps is still 1/120 s a substep). The spring is
   time-independent (B438).
 - Drapes are fabric (B594, owner hiku05: the wedding train moved "like a jellyfish"; `--no-cloth-seams` for the
-  before picture). `ClothFabric.cs`. Four rules, for every drape chain:
-  - **Seams.** Drape chains that share skin (a skin vertex weighted to both) are one sheet: matching joints are kept
-    within `FabricStretch` (1.1) of their rest gap, `FabricSeamPasses` (4) passes, after the physics, after the skin
-    pass and after the floor rest, each time re-projecting the links to their exact length from the root down and
-    keeping every joint on the floor. The move is kept as velocity. c121's panels stretched apart up to 7× before.
+  before picture). `ClothFabric.cs`. Four rules, for every drape chain that is not a ragdoll's:
+  - **Seams.** Drape chains that share skin (`FabricSeamMinVertices`, 3 or more skin vertices each weighted at least
+    0.15 to both) are one sheet: matching joints are kept within `FabricStretch` (1.1) of their bind-pose gap,
+    `FabricSeamPasses` (4) passes, after the physics, after the skin pass and after the floor rest, each time
+    re-projecting the links to their exact length from the root down and keeping every joint on the floor. Only the
+    pass after the physics keeps its move as velocity (not on a cut, at most 40 units/s); the later two move positions
+    only. The seams have the last word over the skin pass (they keep the floor, not the legs): the census holds the
+    leg depth. c121's panels stretched apart up to 8.5× before. Seams also form on FFX-2 Yuna's panels (x2_c001,
+    x2_c201).
   - **Damping and pull.** The spring back to the hanging line is `DrapeRestPull` (0.6) of the spec's, and the drape
     is at least `DrapeDampingRatio` (3) of critical damping, so a stop settles without swinging back. Gravity is scaled
     with the pull (`DrapePullScalesGravity`), so a panel at rest lies where it did (without it, a train lying over a
-    0.8 rib flickered). Ragdolls keep their own damping.
+    0.8 rib flickered); a push from outside (Game mode's wind) is scaled with it too. Ragdolls keep their own
+    damping, gravity and lean, and get no seams.
   - **Authored lean.** A seamed panel's outward bias leans along its own authored root-to-hem direction, not away
     from the torso's axis: the torso-axis lean made the sheet wider than its seams allow, so the seams fought it
     every frame (tip lag 17.7 → 0.4).
   - **Side ledges.** The floor footprint's sideways samples (across the link) skip floor higher than the link's floor
-    plus its radius (`SideLedgeLimit`): a ledge beside the link is a wall, not a floor to climb (a train dragged off a
-    notched step jumped 1.3 with seams on).
+    plus its radius (`SideLedgeLimit`; the link's floor is the best under its tip, middle and ends, so a crack under
+    the tip alone refuses nothing): a ledge beside the link is a wall, not a floor to climb (a train dragged off a
+    notched step jumped 1.3 with seams on). `--no-cloth-seams` turns it off too.
+  `DrapePullScalesGravity`, `FabricAuthoredLean` and `SideLedgeLimit` have no test that switches them yet (a
+  follow-up); their faults were measured during the lane.
   Measured at a walk-turn-stop (×1, ×2; 15/60/113 units/s): links +0.1 % max, seams ≤ +10.4 % (+309-752 % before),
-  standing seams 10 % (202 %), overshoots 0-1 (1-6), settle 1.0-2.2 s.
+  standing seams 10 % (202 %), overshoots 0-1 (1-6), settle 1.0-2.2 s (0.6 s before at the slow walk: slower, but no
+  swing back). Census (`ClothChainCensusTests`), walk leg depth, every rule off → on: c121 0.536 → 0.205, x2_c201
+  0.279 → 0.115, x2_c001 0.150 → 0.137, c006 0.959 → 0.898 (idle 0.055 → 0).
 - Hair and ornaments: a second-order spring on each tip's offset from its moving rest tip, 60 Hz substeps, damped
   against the rest tip's own velocity; the rest velocity is low-passed over one 30 Hz update (B442 review) so a stop
   swings the same at every draw rate when the game moves in 30 Hz steps.
@@ -299,7 +309,7 @@ Live, on test-box (`tools/test-box.sh (not published)`), developer saves only:
   Yuna's `x2_c201` Cloth.2 (left shin 0.55) still go into a leg walking. Their deepest vertices are weighted to the
   panel's first link (0.93-1.00), so turning it keeps them out only as far as the 60° turn cap allows (a follow-up).
 - **B594 wedding-train-fabric**: Yuna's wedding train moved like jelly. Causes: the c121 skin is weighted across
-  panels, so panels that each kept their own links stretched the skin between them up to 7×; the drape spring was
+  panels, so panels that each kept their own links stretched the skin between them up to 8.5×; the drape spring was
   under-damped (1-6 swings back after a stop); and the outward lean pushed the panels wider than the sheet. Fixed by
   seams, damping, a softer pull with gravity scaled, the authored lean and the side-ledge floor rule, for every drape.
 
