@@ -62,10 +62,11 @@ along their authored direction; side floor samples ignore ledges above the link'
 restores the old drapes. Seams <= +10.4 %, 0 overshoots, tip lag 0.23-0.29 units; census leg depth fell for every
 seamed model (c121 0.536->0.205). Cost (x-boss, hidden) flat: cloth 0.120->0.121 ms. Lane Opus-high review "fix
 first", all fixed; lead review: land with follow-ups (`.scratch/landed/wedding-train-fabric/REVIEW.md` once removed);
-batch 271 POSTLAND OK 301/288/0/13. Follow-ups: (a) sweep 7 15 27 not run (x-left closed for the browser lane):
-the lane runs it when x-left reopens; (b) tests that switch `SideLedgeLimit`, `DrapePullScalesGravity`,
+batch 271 POSTLAND OK 301/288/0/13. After the land (3ec0e0f45, REPORT only): sweep 7 15 27 PASS on x-left (3/3
+exact, mean RGB 9.18/6.89/6.68 <= 12); x-left ABAB `--no-cloth-seams` -> default flat: pose/actors .516 -> .510 ms,
+main 9.28/17.12 -> 9.00/14.80, GPU 4.29/4.90 -> 4.28/4.77, GC 4.5 -> 4.3 KB/f. Follow-ups: (b) tests that switch `SideLedgeLimit`, `DrapePullScalesGravity`,
 `FabricAuthoredLean`; (c) slow-walk settle 0.6 -> 2.2 s, owner check 536; (d) B585 (a) deck bounce is another
-cause, still [Ignore]d; (e) GPU/x-left cost not measured.
+cause, still [Ignore]d.
 
 ## B593 map-fog-strength: LANDED cb0417e0b (lane f9ecc2eea)
 Owner report omeg00 (build 281): B539's fog left every unexplored corridor readable. Remastered unexplored ground now
