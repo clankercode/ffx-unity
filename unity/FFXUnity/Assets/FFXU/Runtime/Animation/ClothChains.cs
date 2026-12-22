@@ -1248,14 +1248,15 @@ namespace FFXU.Runtime.Animation
                 if (_seamStepped != null) _seamStepped[c] = true;
             }
             // Lane B594: the panels that share skin are one sheet: before the skin and floor passes, which keep the cloth
-            // out of the legs and the ground wherever the seams put it
-            if (_seams != null && stepDt > 1e-6f && FabricSeams) SolveFabricSeams(stepDt);
+            // out of the legs and the ground wherever the seams put it. Only this pass keeps its moves as velocity, and
+            // not on a cut (the chains were just snapped).
+            if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: !cut);
             if (stepped != null && stepDt > 1e-6f && SkinLegs)
             {
                 CollideSkin();
-                // Lane B594: the skin pass turns each panel's links on their own; the sheet is joined again before the
-                // floor rest, which has the last word
-                if (_seams != null && stepDt > 1e-6f && FabricSeams) SolveFabricSeams(stepDt);
+                // Lane B594: the skin pass turns each panel's links on their own; the sheet is joined again (positions
+                // only, as the skin pass moves them)
+                if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: false);
             }
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
@@ -1267,7 +1268,10 @@ namespace FFXU.Runtime.Animation
             {
                 RestOnFloor();
                 // Lane B594: the floor rest turns each panel's links on their own; the sheet is joined again on the floor
-                if (_seams != null && stepDt > 1e-6f && FabricSeams) SolveFabricSeams(stepDt);
+                // (positions only). The seams have the last word, over the floor rest and the skin pass: their
+                // re-projection keeps every joint on the floor but not out of the legs; the census
+                // (ClothChainCensusTests) holds the leg depth.
+                if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: false);
             }
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
@@ -1512,7 +1516,7 @@ namespace FFXU.Runtime.Animation
                     // drape aims along the body (from the chest to the hips) leaned to the ground, and "outward" and
                     // "above the chest" are the body's, not the world's. Upright, _bodyUp is world up: as before.
                     // Lane B594: a panel of a sheet leans the way it was authored
-                    if (!(st.OnSeam && FabricSeams && FabricAuthoredLean && AuthoredOutward(st, out Vector3 outward)))
+                    if (!(st.OnSeam && FabricSeams && FabricAuthoredLean && !_ragdollStep && AuthoredOutward(st, out Vector3 outward)))
                         outward = ComputeOutwardHorizontal(st, origin, st.Transforms[0].position);
                     float bias = spec.OutwardBias;
                     if (_chestBone != null && Vector3.Dot(st.Transforms[0].position - _pChest, _bodyUp) > 0f)
@@ -1620,7 +1624,8 @@ namespace FFXU.Runtime.Animation
                         float capSpeed = RagdollMaxLinkSpeed * worldScale;
                         // Lane B594: gravity is softened with the pull, so the cloth rests where it did and only answers slower
                         float gScale = spec.DrapeWithGravity && !_ragdollStep && DrapePullScalesGravity ? DrapeRestPull : 1f;
-                        Vector3 accel = Vector3.down * (spec.Gravity * gScale * worldScale) + externalAccel * worldScale;
+                        // and a push from outside (Game mode's wind) with it, so it moves the cloth as far as before
+                        Vector3 accel = (Vector3.down * spec.Gravity + externalAccel) * (gScale * worldScale);
                         Vector3 x = st.CurTip[i], v = st.Vel[i], o0 = st.PrevOrigin[i];
                         // Lane B514 (owner report 1625_hiku20): the damper brakes the link against the point it hangs
                         // from, not against the air. Braked at its whole world speed, a running body's train met a drag
@@ -1884,9 +1889,10 @@ namespace FFXU.Runtime.Animation
         /// with it (<see cref="DrapePullScalesGravity"/>), so a still panel rests where it did.</summary>
         internal static float DrapeRestPull = GameSettings.Flag("no-cloth-seams") ? 1f : 0.6f;
 
-        /// <summary>Lane B594: gravity on a draped link is scaled with <see cref="DrapeRestPull"/>, so the cloth rests where it
-        /// did and only answers slower (off for the test that shows the fault: a softer pull under full gravity moved the
-        /// rest, and a joint resting on a plating rib's edge went over and back 0.36 a frame).</summary>
+        /// <summary>Lane B594: gravity (and a push from outside) on a draped link is scaled with <see cref="DrapeRestPull"/>,
+        /// so the cloth rests where it did and only answers slower. Off: full gravity under the softer pull, which moved
+        /// the rest, and a joint resting on a plating rib's edge went over and back 0.36 a frame (measured during the
+        /// lane; no test switches it yet, a follow-up).</summary>
         internal static bool DrapePullScalesGravity = true;
 
         /// <summary>Lane B594: a draped link's damper against the point it hangs from, at least this share of critical
@@ -2072,9 +2078,9 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B585: the narrowest footprint (units at scale 1, twice the clearance): a thin cloth (no skin
         /// radius) still sees a rib edge a little before its joint is over it, so it does not step on and off it.</summary>
         internal const float FootprintMin = 0.2f;
-        /// <summary>Lane B594: a ledge beside a link (across it) higher than its radius is not its floor (off only in the
-        /// test that shows the fault without it).</summary>
-        internal static bool SideLedgeLimit = true;
+        /// <summary>Lane B594: a ledge beside a link (across it) higher than its radius over the link's own floor is not
+        /// its floor (off with <c>--no-cloth-seams</c>, for the before picture).</summary>
+        internal static bool SideLedgeLimit = !GameSettings.Flag("no-cloth-seams");
         /// <summary>Lane B585 (round 3 cost): the footprint is searched once a link a tick (off: every floor test, as
         /// before, for the tests that compare the two).</summary>
         internal static bool FootprintOnce = true;
@@ -2106,11 +2112,12 @@ namespace FFXU.Runtime.Animation
                 f = f.sqrMagnitude > 1e-10f ? f.normalized : Vector3.forward;
                 Vector3 s = new Vector3(f.z, 0f, -f.x);
                 Sample(x + f * r); Sample(x - f * r);
-                // Lane B594: across the link, a ledge higher than the capsule's radius over the floor under the tip is a
-                // wall beside it, not a floor under it. Seen sideways, a 1.0 plate past a notched lip 0.06 beside a panel
-                // lifted the panel's joint onto it and dropped it back at every notch (1.3 units an update, lying still
-                // or dragged); along the link the footprint still climbs a rib before the tip is over it.
-                float side = SideLedgeLimit && float.IsFinite(under) ? under + r : float.PositiveInfinity;
+                // Lane B594: across the link, a ledge higher than the capsule's radius over the link's own floor (the best
+                // under its tip, middle and ends, so a crack under the tip alone refuses nothing) is a wall beside it,
+                // not a floor under it. Seen sideways, a 1.0 plate past a notched lip 0.06 beside a panel lifted the
+                // panel's joint onto it and dropped it back at every notch (1.3 units an update, lying still or dragged);
+                // along the link the footprint still climbs a rib before the tip is over it.
+                float side = SideLedgeLimit && float.IsFinite(best) ? best + r : float.PositiveInfinity;
                 Sample(x + s * r, side); Sample(x - s * r, side);
             }
             // census (--cloth-floor-trace): how far the footprint's floor rises over the point under the tip
