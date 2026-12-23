@@ -149,42 +149,55 @@ namespace FFXU.Modding
             for (int i = w.Inputs.Count - 1; i >= 0; i--) if (!w.Inputs[i].Seen) w.Inputs.RemoveAt(i);
         }
 
-        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, focus=, on_change=, on_submit= }</c>.</summary>
-        private bool ReadTextInput(Mod m, ModWindow w, ModItem item, Table t, Where where)
+        /// <summary>A text_input's own values, read and checked before anything of the window changes.</summary>
+        private struct InputSpec
         {
-            string id = item.Id;
-            if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException($"{where.Format()}: a text_input needs an id of 1 to 64 characters");
-            ModTextInput input = null;
-            for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == id) { input = w.Inputs[i]; break; }
-            if (input != null && input.Seen) throw new ScriptRuntimeException($"{where.Format()}: two text_inputs have the id '{id}'");
-            var onChange = Function(t, "on_change", where);
-            var onSubmit = Function(t, "on_submit", where);
-            string placeholder = InputText(m, Text(t, "placeholder", ""), ModTextInput.PlaceholderLength);
-            int max = (int)Clamp(Number(t, "max", ModTextInput.DefaultLength), 1, ModTextInput.MaxLength);
-            bool password = t.Get("password").CastToBool();
-            var value = t.Get("value");
+            internal ModTextInput Input;
+            internal DynValue OnChange, OnSubmit;
+            internal string Placeholder, Value;
+            internal int Max;
+            internal bool Password, Focus;
+        }
 
+        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, focus=, on_change=, on_submit= }</c>.
+        /// A refusal leaves the item and the window's fields as they were (a mod may catch it and go on).</summary>
+        private static InputSpec ReadTextInput(Mod m, ModWindow w, string id, Table t, Where where)
+        {
+            if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException($"{where.Format()}: a text_input needs an id of 1 to 64 characters");
+            var spec = new InputSpec();
+            for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == id) { spec.Input = w.Inputs[i]; break; }
+            if (spec.Input != null && spec.Input.Seen) throw new ScriptRuntimeException($"{where.Format()}: two text_inputs have the id '{id}'");
+            spec.OnChange = Function(t, "on_change", where);
+            spec.OnSubmit = Function(t, "on_submit", where);
+            spec.Placeholder = InputText(m, Text(t, "placeholder", ""), ModTextInput.PlaceholderLength);
+            spec.Max = (int)Clamp(Number(t, "max", ModTextInput.DefaultLength), 1, ModTextInput.MaxLength);
+            spec.Password = t.Get("password").CastToBool();
+            spec.Focus = t.Get("focus").CastToBool();
+            var value = t.Get("value");
+            if (!value.IsNil()) spec.Value = InputText(m, value.ToPrintString(), spec.Max);
+            return spec;
+        }
+
+        /// <summary>Gives the item its field; true when something drawn changed.</summary>
+        private static bool TakeTextInput(Mod m, ModWindow w, ModItem item, in InputSpec spec)
+        {
+            var input = spec.Input;
             bool changed = item.Input != input || input == null;
-            if (input == null) w.Inputs.Add(input = new ModTextInput { Id = id });
+            if (input == null) w.Inputs.Add(input = new ModTextInput { Id = item.Id });
             input.Seen = true;
             item.Input = input;
-            input.OnChange = onChange;
-            input.OnSubmit = onSubmit;
-            if (input.Placeholder != placeholder || input.Max != max || input.Password != password)
+            input.OnChange = spec.OnChange;
+            input.OnSubmit = spec.OnSubmit;
+            if (input.Placeholder != spec.Placeholder || input.Max != spec.Max || input.Password != spec.Password)
             {
-                input.Placeholder = placeholder; input.Max = max; input.Password = password;
+                input.Placeholder = spec.Placeholder; input.Max = spec.Max; input.Password = spec.Password;
                 changed = true;
             }
-            bool wants = t.Get("focus").CastToBool();
-            if (wants && !input.WantsKeys) m.Focus = new FocusAsk { Window = w, Input = input, Waits = true };
-            input.WantsKeys = wants;
+            if (spec.Focus && !input.WantsKeys) m.Focus = new FocusAsk { Window = w, Input = input, Waits = true };
+            input.WantsKeys = spec.Focus;
             int version = input.TextVersion;
-            input.SetText(ModTextInput.Clean(input.Text, max));
-            if (!value.IsNil())
-            {
-                string asked = InputText(m, value.ToPrintString(), max);
-                if (asked != input.Asked) { input.Asked = asked; input.SetText(asked); }
-            }
+            input.SetText(ModTextInput.Clean(input.Text, spec.Max));
+            if (spec.Value != null && spec.Value != input.Asked) { input.Asked = spec.Value; input.SetText(spec.Value); }
             return changed || version != input.TextVersion;
         }
 

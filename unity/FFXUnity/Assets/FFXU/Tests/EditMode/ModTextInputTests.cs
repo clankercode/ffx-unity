@@ -6,6 +6,7 @@ using System.Linq;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -839,15 +840,24 @@ namespace FFXU.Tests
             Assert.That(s.FocusedId, Is.EqualTo("chat"), "the other mod's asks were its own");
         }
 
-        [Test]
-        public void ModTextInputARefusedItemLeavesTheWindowsDrawing()
+        // A mod may catch the refusal: the window then goes on with what it had, never with half a field.
+        [TestCase("{ 'text_input' }")]
+        [TestCase("{ 'text_input', id = 'a', on_change = 3 }")]
+        [TestCase("{ 'text_input', id = 'a', color = 'no colour' }")]
+        [TestCase("{ 'text_input', id = 'a', align = 'up' }")]
+        [TestCase("{ 'text_input', id = 'a', width = 'wide' }")]
+        [TestCase("{ 'text_input', id = 'a', max = 'many' }")]
+        [TestCase("{ 'text_input', id = 'a' }, { 'text_input', id = 'a' }")]
+        public void ModTextInputARefusedItemLeavesTheWindowsDrawing(string items)
         {
             Write("bad", "ffxu.ui.window('w', { items = { { 'text', 'x' }, { 'text', 'y', id = 'y' } } })\n" +
-                "ffxu.on('room_enter', function() pcall(ffxu.ui.window, 'w', { items = { { 'text_input' } } }) end)\n" +
+                "ffxu.on('room_enter', function() ffxu.log('ok:' .. tostring(pcall(ffxu.ui.window, 'w', { items = { " + items + " } }))) end)\n" +
                 "ffxu.on('battle_start', function() ffxu.ui.window('w', { items = { { 'text_input', id = 'now' } } }) end)", Toml("bad", 58));
             Write("other", "ffxu.on('room_enter', function() ffxu.ui.window('w', { items = { { 'text_input', id = 'o' } } }) end)", Toml("other", 58));
             using var s = new TypeStage(Load());
             Redraw(s);
+            Assert.That(_services.Calls.Any(c => c.Contains("ok:false")), Is.True, "it is refused");
+            Assert.That(s.Window("bad").Items.Where(i => i.Kind == ModItemKind.TextInput && i.Input == null), Is.Empty, "no item is half a field");
             Assert.That(s.Box("other", "o"), Is.Not.Null, "every mod's windows are drawn");
             s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
             s.Tick();
@@ -958,8 +968,13 @@ namespace FFXU.Tests
             {
                 s.Tick();
                 s.Tick();
-                int allocs = Allocations.Least(() => { for (int i = 0; i < 100; i++) { texts.BeginMoves(); texts.EndMoves(); texts.Settle(s.Views); } });
-                Assert.That(allocs, Is.Zero, what);
+                long bytes = Allocations.LeastBytes(() =>
+                {
+                    long at = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 100; i++) { texts.BeginMoves(); texts.EndMoves(); texts.Settle(s.Views); }
+                    return AllocCounter.Since(at);
+                });
+                Assert.That(bytes, Is.Zero, what);
             }
             Still("an idle field");
             s.Click(s.Box("room", "code"));
