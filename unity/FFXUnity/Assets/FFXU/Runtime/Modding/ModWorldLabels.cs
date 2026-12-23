@@ -3,6 +3,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using FFXU.Api;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using UnityEngine;
@@ -106,6 +107,15 @@ namespace FFXU.Modding
         public const float HudHysteresis = 4;
         /// <summary>A cutscene fades the labels out, and control given back fades them in, over this many seconds.</summary>
         public const float FadeSeconds = .2f;
+
+        /// <summary>
+        /// Whether the room is being changed. The 3D view keeps the room left on the screen, with its camera, until the next
+        /// one can be shown; by then the game may be in the next room with control given back and no load flag set, so the
+        /// level drawn (<paramref name="drawn"/>, null without a 3D view) must be the game's too.
+        /// <paramref name="room"/>: the room the mods' state holds.
+        /// </summary>
+        public static bool IsLoading(World w, bool screen, int room, string? drawn) =>
+            ModScene.IsLoading(w, screen) || w.Map != room || drawn != null && drawn != w.Level;
 
         /// <summary>
         /// The labels' alpha on the next frame. A battle, a covering screen and a room change take them at once; a cutscene or
