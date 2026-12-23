@@ -70,7 +70,7 @@ function room.new(opts)
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
-  self.version = 0 -- another number whenever a member comes, goes or has another record
+  self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
   return self
 end
 
@@ -150,7 +150,7 @@ local function add(self, m)
     if self.waiting[m.id] then for channel in pairs(self.waiting[m.id]) do self.opened[channel].any = true end end
   end
   -- a member's record outlives an update, with what other messages said of it
-  local member = old or { link = 0, grace_left_ms = 0 }
+  local member = old or { link = 0, grace_left_ms = 0, gone = false }
   member.id, member.name, member.color, member.ready, member.role = m.id, m.name, m.color, m.ready, m.role
   member.spectator, member.ping_ms = m.spectator, m.ping_ms
   self.members[m.id] = member
@@ -195,6 +195,9 @@ function take.MemberLink(self, m)
   local member = self.members[m.id]
   if not member then return end
   member.link, member.grace_left_ms = m.state, m.grace_left_ms
+  -- lost or away: still in the room, but nothing of them comes (a quiet link is only late)
+  local gone = m.state >= 2
+  if gone ~= member.gone then member.gone, self.version = gone, self.version + 1 end
   self.on("member", member)
 end
 

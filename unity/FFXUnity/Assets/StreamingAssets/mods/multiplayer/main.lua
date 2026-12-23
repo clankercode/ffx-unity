@@ -372,7 +372,8 @@ local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 1
 local LONG = 1024
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 420
-local READING = { [JOINED] = 7000, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900 }
+-- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
+local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900 }
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
@@ -457,7 +458,8 @@ local busy = false
 local function presence(now, work, most_work)
   owed = 0
   if not room:joined() or room.replaying then return work end
-  if leaving or not app.up() then avatars:reset() return work end
+  -- (`leaving` alone does not tell: any refusal of the relay's ends it, and the room may still be one of shared battles)
+  if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then avatars:reset() return work end
   local at = ffxu.state.room
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
@@ -479,13 +481,18 @@ local function presence(now, work, most_work)
   return work
 end
 
+-- What the window and our own part of a frame take in the room as it is now.
+local function costs()
+  return DRAWING + DRAWING_EACH * math.max(0, room:count() - 8), room:joined() and PRESENCE or 0
+end
+
 ffxu.on("frame", function()
   local now, work, window = ffxu.clock.ms(), 0, 0
   local draws = lobby:due(now, busy)
   if link then
-    window = DRAWING + DRAWING_EACH * math.max(0, room:count() - 8)
+    local fixed
+    window, fixed = costs()
     local spare = draws and window or 0
-    local fixed = room:joined() and PRESENCE or 0
     behind = put_off + owed > 0 and behind + 1 or 0
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
@@ -499,7 +506,12 @@ ffxu.on("frame", function()
     announce:tick()
     pay_leave()
     busy = work > BUSY
-    work = presence(now, work + fixed, MOST_WORK - spare)
+    -- a join that was read just now brings its members' cards and our own first pose
+    local counted = window
+    window, fixed = costs()
+    work = presence(now, work + fixed, MOST_WORK - (draws and window or 0))
+    -- cards nothing was set aside for wait for the next frame, which does, unless they fit
+    if window > counted and work + window > MOST_WORK then draws = false end
   else busy = false end
   -- (what came just now is drawn at once when that fits, and else as soon as a frame has set the work aside for it)
   if draws or not busy and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now) end

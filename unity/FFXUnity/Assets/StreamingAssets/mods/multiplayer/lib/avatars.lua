@@ -67,7 +67,8 @@ function avatars:show(member, p, new)
     return
   end
   local model = avatars.MODELS[p.model] and p.model or auto
-  local visible = p.room == self.here and bit32.band(p.state, AWAY) == 0
+  -- (whose link is lost or away would stand where the last pose left them, as if they were there)
+  local visible = p.room == self.here and bit32.band(p.state, AWAY) == 0 and not member.gone
   if not f then
     if not new then return end -- with the next pose
     f = { model = model, name = member.name, color = member.color, visible = visible }
