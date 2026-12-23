@@ -618,6 +618,7 @@ namespace FFXU.Modding
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.Results = results;
             _state.PasswordEntry = passwordOpen;
+            Scene(s); // lane B599
             Screen2(s);
             HidePanels(s);
             BoundKeys();
@@ -981,6 +982,7 @@ namespace FFXU.Modding
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
             _state.PasswordEntry = false;
+            _state.SceneBits = -1; // lane B599: the next mods to load start from what is read then
             _state.Sensor = false;
             _state.NoOverkill = false;
             _state.MixMenu = false;
@@ -1184,8 +1186,22 @@ namespace FFXU.Modding
                 {
                     _state.HasLeader = true;
                     _state.LeaderX = a.Position.x; _state.LeaderY = a.Position.y; _state.LeaderZ = a.Position.z;
+                    _state.LeaderYaw = Runtime.Cameras.CameraMath.WrapRadians(a.Yaw); // API 59 (lane B599)
                     break;
                 }
+            Scene(s);
+        }
+
+        /// <summary>Lane B599 (API 59): what the player is in the middle of. Read with each update and again each frame:
+        /// FFXU's own menu, a movie and the loading screen come and go while the game stands still.</summary>
+        private void Scene(Snapshot s)
+        {
+            var w = s.World;
+            bool menu = _state.Menu || SceneHold.GameMenu(s) || Ui.Instance is { NameEntry: { Open: true } };
+            bool loading = w.MapChange || w.MapLoading || w.SceneLoading
+                || Runtime.Setup.LoadingScreen.Instance is { Shown: true };
+            _state.SceneBits = ModScene.Bits(w.Battle, menu, _state.Movie, SceneHold.PlayerControl(w), _state.Scripted,
+                _state.Results, loading, _state.HasLeader);
         }
 
         /// <summary>The place's name as the save screens and the map show it (asked four times a second at most).</summary>

@@ -1,0 +1,93 @@
+// FFXU (lane B599, mp-field-read): mod API 59 — the field as a multiplayer mod needs it. ffxu.state.leader gains the
+// facing, ffxu.state.scene says what the player is in the middle of (the Pose message's state bits). Read-only and
+// ungated: all of it is on the screen already. The leader's numbers change on every update while the player walks, so
+// each is one kept value rewritten in place: a walking leader allocates nothing.
+#nullable enable
+using MoonSharp.Interpreter;
+
+namespace FFXU.Modding
+{
+    public sealed partial class ModHost
+    {
+        public sealed partial class Mod
+        {
+            /// <summary><c>ffxu.state.scene</c>'s data (null below API 59).</summary>
+            internal Table? Scene;
+            /// <summary>The kept numbers of <c>ffxu.state.leader</c>.</summary>
+            internal DynValue? LeaderX, LeaderY, LeaderZ, LeaderYaw;
+        }
+
+        /// <summary>Adds <c>ffxu.state.scene</c>, before <c>ffxu.state</c> is wrapped.</summary>
+        private void Api59Tables(Mod m)
+        {
+            m.Scene = new Table(m.Script);
+            m.State.Set("scene", ReadOnly(m, m.Scene, "ffxu.state.scene"));
+        }
+
+        private void StopApi59(Mod m)
+        {
+            m.Scene = null;
+            m.LeaderX = m.LeaderY = m.LeaderZ = m.LeaderYaw = null;
+        }
+
+        /// <summary>
+        /// Writes a number that changes nearly every update: the table keeps one value and only its number changes.
+        /// <paramref name="place"/>: the key itself must be written (the first push, or it came or went).
+        /// </summary>
+        private static void Cell(Table t, string key, ref DynValue? cell, bool has, double value, bool place)
+        {
+            if (!has)
+            {
+                if (place) t.Set(key, DynValue.Nil);
+                return;
+            }
+            if (cell == null)
+            {
+                cell = DynValue.NewNumber(value);
+                place = true;
+            }
+            else cell.SetNumber(value);
+            if (place) t.Set(key, cell);
+        }
+
+        /// <summary>The leader's position (every API), written before <see cref="PushState59"/> reads what was pushed.</summary>
+        private static void PushLeader(Mod m, ModState s, ModState p, bool all)
+        {
+            bool place = all || p.HasLeader != s.HasLeader;
+            if (!place && p.LeaderX == s.LeaderX && p.LeaderY == s.LeaderY && p.LeaderZ == s.LeaderZ) return;
+            p.LeaderX = s.LeaderX; p.LeaderY = s.LeaderY; p.LeaderZ = s.LeaderZ;
+            Cell(m.Leader, "x", ref m.LeaderX, s.HasLeader, s.LeaderX, place);
+            Cell(m.Leader, "y", ref m.LeaderY, s.HasLeader, s.LeaderY, place);
+            Cell(m.Leader, "z", ref m.LeaderZ, s.HasLeader, s.LeaderZ, place);
+        }
+
+        /// <summary>API 59's part of the state; <paramref name="hadLeader"/> is what the last push said.</summary>
+        private void PushState59(Mod m, bool all, bool hadLeader)
+        {
+            var s = _state;
+            var p = m.Pushed;
+            bool place = all || hadLeader != s.HasLeader;
+            if (place || p.LeaderYaw != s.LeaderYaw)
+            {
+                p.LeaderYaw = s.LeaderYaw;
+                Cell(m.Leader, "yaw", ref m.LeaderYaw, s.HasLeader, s.LeaderYaw, place);
+            }
+            if ((all || p.SceneBits != s.SceneBits) && m.Scene is { } scene)
+            {
+                p.SceneBits = s.SceneBits;
+                // before the game was read there is no player to speak of
+                int bits = s.SceneBits < 0 ? ModScene.NoPlayer : s.SceneBits;
+                scene.Set("bits", DynValue.NewNumber(bits));
+                scene.Set("free", Bool(bits == 0));
+                scene.Set("battle", Bool((bits & ModScene.Battle) != 0));
+                scene.Set("menu", Bool((bits & ModScene.Menu) != 0));
+                scene.Set("cutscene", Bool((bits & ModScene.Cutscene) != 0));
+                scene.Set("dialog", Bool((bits & ModScene.Dialog) != 0));
+                scene.Set("loading", Bool((bits & ModScene.Loading) != 0));
+                scene.Set("no_player", Bool((bits & ModScene.NoPlayer) != 0));
+            }
+        }
+
+        private static DynValue Bool(bool b) => b ? DynValue.True : DynValue.False;
+    }
+}

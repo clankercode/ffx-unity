@@ -3192,6 +3192,39 @@ and failed to load still counts as on, as the Mods page shows it on.
 if ffxu.mods.enabled("magic-urn-helper") then return end
 ```
 
+## API version 59
+
+`api = 59` in `mod.toml` (lane B599, mp-field-read). Everything in API 1 to 55 stays; a mod at `api = 58` or lower
+sees none of the API 59 additions. All of it is read-only and needs no permission: it says what the screen already
+shows. It is what a multiplayer mod needs for its Pose message, and any other mod may use it.
+
+### `ffxu.state.leader`: where the player faces
+
+| Field | What it is |
+| --- | --- |
+| `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
+| `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
+
+All are `nil` while no character is the player's (the title, most scenes without a walk, a battle with no field
+character). The host writes these numbers in place, so a walking leader allocates nothing however many mods run; a
+number a mod has read into a local or a table of its own never changes behind its back.
+
+### `ffxu.state.scene`: what the player is in the middle of
+
+| Field | Bit | True when |
+| --- | --- | --- |
+| `battle` | 1 | a battle runs, from its start to the return to the field |
+| `menu` | 2 | the game's main menu, a save or shop screen, the sphere grid, the name entry, FFXU's own Esc menu, or a battle's results page is open |
+| `cutscene` | 4 | a movie plays; or the player has no control and none of `battle`, `menu`, `dialog` and `loading` says why |
+| `dialog` | 8 | a message window is open outside a battle's results page (with or without the control: a sign, a talk, a subtitle) |
+| `loading` | 16 | a room change was asked for or is under way, or FFXU's loading screen is up |
+| `no_player` | 32 | no character is the player's; also before the game was first read |
+| `free` | none set | `bits == 0`: the player can walk about |
+
+`ffxu.state.scene.bits` is the sum, the Pose's `state` byte as it stands. Bits can be set together (a talk in a
+battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
+looked at every frame, not only on a game update, so opening the Esc menu shows at once.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3232,6 +3265,10 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
+  58; the leader followed, gone and back; a number read earlier kept while the host rewrites its own; the scene
+  bits' rule case by case, the names against the bits, read-only; and a walking leader allocates no block more than
+  a standing one, nor API 59 more than API 58.
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
   JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
