@@ -3217,7 +3217,7 @@ protocol document says what is in each; FFXU does not look inside the mod's mess
    one run). Turning it off closes every link at once.
 3. The run has a relay: `--net-relay=URL`, or the player's saved address. There is no built-in one. `URL` is
    `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or `wss://host[:port]/path`. A bad `--net-relay` is an error,
-   never a fall back to the saved one.
+   never a fall back to the saved one; so is one without a value (`--net-relay=`, or `--net-relay URL` with a space).
 4. An automated run (`--selftest-*`, `--devsave=`, a benchmark) ignores the saved address and takes only a `--net-relay`
    on this machine (`127.x.x.x`, `::1`, `localhost`).
 
@@ -3263,7 +3263,12 @@ other message, and the mod has to answer it.
 **What FFXU does itself.** The socket, TLS (a `wss://` certificate is always checked) and framing; Hello and the
 session's token, which no mod and no log sees; a ping each second, confirmations, reconnecting and Bye. All of it runs
 off the game's thread. A mod that stops, fails, reloads or is switched off says Bye, and so does the game when it quits.
-A message the relay cannot read ends the link for good, since sending it again would end the next one too.
+A link closed while it is `resuming` is `closed` for the mod at once; FFXU then tries for up to 5 s to reach the relay
+once more, only to say Bye. If it cannot (or the game quits, which waits half a second, or **Allow network mods** was
+turned off, after which FFXU dials nothing), the others see a lost player until the relay's 30 s are over.
+
+**When the relay ends it.** A message the relay cannot read ends the link for good, since sending it again would end the
+next one too. So does an operator's kick or ban: the link closes with the relay's words and does not come back by itself.
 
 **Reading bytes.** This Lua's `string.byte` answers 63 for a byte of 255; `string.unicode` answers every byte rightly.
 
