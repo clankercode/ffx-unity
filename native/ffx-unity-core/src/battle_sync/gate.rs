@@ -11,10 +11,15 @@
 //! waits for a player. The game never asks again, so a waiting turn is looked at anew in the game's own input step
 //! (`MsBattleProcess_InputCue`, `0x00792a90`), where a changed seat is acted on, and a command that came meanwhile.
 //!
+//! **Fiends.** The game gives a monster's turn to its own mind when `MsCheckAutoInput(i, actor)` (`0x00792120`) says so,
+//! from the actor's `+0xdf3`, which nothing else reads. For a seated monster the answer is no, so its turn comes to the
+//! menu point as a party member's does.
+//!
 //! **Order.** A command queued for the turn and actor wins ([`super::commands`]); without one the seat decides.
 
 use std::sync::atomic::Ordering;
 
+use ffx_battle::input::bridge::MS_CHECK_AUTO_INPUT;
 use ffx_battle::process::bridge::MS_BATTLE_PROCESS_INPUT_CUE;
 use ffx_battle::state::bridge::INPUT_CUE_COUNT;
 use ffx_host::exec::{Exec, Next};
@@ -123,6 +128,19 @@ pub fn seats(owners: &[u8]) -> bool {
 pub(super) fn register(table: &mut Table) {
     assert!(table.chain(SET_BTL_ACTIVE_CHR, Link::Rust(on_menu_point)));
     assert!(table.chain(MS_BATTLE_PROCESS_INPUT_CUE, Link::Rust(on_input_step)));
+    assert!(table.chain(MS_CHECK_AUTO_INPUT, Link::Rust(on_check_auto_input)));
+}
+
+/// Whether the actor chooses for itself: not a monster with a seat, in a shared battle.
+fn on_check_auto_input(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    if !ACTIVE.load(Ordering::Acquire) || !e.is_main() {
+        return ret;
+    }
+    let actor = args.arg(Conv::Cdecl, 0) as usize;
+    let d = drive();
+    let seated = d.battle.is_some() && MONSTERS.contains(&actor) && d.gate.seats[actor] != Owner::Game;
+    if seated { Ret::eax(0) } else { ret }
 }
 
 fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -307,5 +325,30 @@ pub(super) mod tests {
         }
         step(&mut e);
         assert_eq!(window(&e), 0);
+    }
+
+    #[test]
+    fn a_seated_monster_does_not_choose_for_itself() {
+        let _one = fresh();
+        let mut e = in_field();
+        // the test game's answer: every monster does
+        let auto = |e: &mut Exec, i: u32| e.call_cdecl(MS_CHECK_AUTO_INPUT, &[i, 0]).unwrap();
+        let answers = |e: &mut Exec| [3, 0x14, 0x15].map(|i| auto(e, i));
+        assert!(arm(0) && seats(&all(|k| if k == 0x14 { Owner::Game } else { Owner::Host })));
+        assert_eq!(answers(&mut e), [0, 1, 1], "no battle");
+        e.call_cdecl(super::super::BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+        assert_eq!(answers(&mut e), [0, 1, 1], "the player's own battle");
+        end_battle(&mut e);
+        driven(&mut e);
+        assert_eq!(answers(&mut e), [0, 1, 0]);
+        for owner in [Owner::Local, Owner::Remote] {
+            assert!(seats(&all(|_| owner)));
+            assert_eq!(answers(&mut e), [0, 0, 0]);
+        }
+        assert!(seats(&all(|_| Owner::Game)));
+        assert_eq!(answers(&mut e), [0, 1, 1], "its own mind again");
+        assert!(seats(&all(|_| Owner::Host)));
+        disarm();
+        assert_eq!(answers(&mut e), [0, 1, 1]);
     }
 }

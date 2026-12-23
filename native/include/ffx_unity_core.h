@@ -475,6 +475,8 @@ int32_t ffxu_battle_sync_go(ffxu_game *g);
  * disarmed. When a turn of such a battle needs a command a POINT event says so. For a REMOTE or HOST actor, and for a
  * LOCAL monster, for which the game has no window, the turn then waits: no window opens. There is no time limit. If
  * the seat becomes LOCAL or GAME (or the tap is disarmed) the game's window opens at the next update.
+ * A monster comes to its menu point only with a seat: without one (GAME) its own mind chooses, as ever. A plain command
+ * (_submit) for it leaves the choice to that mind too.
  * Returns 1 when done, 0 (nothing changed) while disarmed, for another count or an unknown owner. */
 #define FFXU_BATTLE_SEATS 0x1Cu
 #define FFXU_BATTLE_OWNER_GAME 0u   /* as without a seat */

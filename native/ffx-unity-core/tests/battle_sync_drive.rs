@@ -91,6 +91,7 @@ const POINT: u32 = 8;
 const COMMAND: u32 = 9;
 const LOCAL: u8 = 1;
 const REMOTE: u8 = 2;
+const HOST: u8 = 3;
 
 #[allow(unused_extern_crates)]
 extern crate ffx_unity_core;
@@ -609,6 +610,106 @@ fn play_commanded(folder: &Path) {
     p.stop();
 }
 
+/// An actor's record (0xf90 bytes each, from `g_BtlChr`'s pointer): its HP is at +0x5d0.
+const CHR_TOP: u32 = 0x0113_34d4;
+/// The command cue: 0x48-byte entries, and how many (u8).
+const COMMAND_CUE: u32 = 0x0112_ac70;
+const COMMAND_CUES: u32 = 0x0112_bde1;
+
+impl Play {
+    fn word(&self, addr: u32) -> u32 {
+        u32::from_le_bytes(self.memory(addr, 4).try_into().unwrap())
+    }
+
+    fn hp(&self, actor: u32) -> u32 {
+        self.word(self.word(CHR_TOP) + 0xf90 * actor + 0x5d0)
+    }
+
+    /// The entries of the command cue.
+    fn cue(&self) -> Vec<Vec<u8>> {
+        let n = usize::from(self.memory(COMMAND_CUES, 1)[0]);
+        self.memory(COMMAND_CUE, n * 0x48).chunks(0x48).map(<[u8]>::to_vec).collect()
+    }
+}
+
+/// The guest of [`play_commanded`] with the monsters seated too. First their master is gone and the host leaves each
+/// turn to the game: the same battle. Then `inject`: the first monster's own move comes back as its next command, at
+/// the actor it did not choose there itself.
+fn play_fiends(folder: &Path, inject: bool) {
+    let r = recording();
+    let p = Play::boot(folder, 109);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    let mut seats = [REMOTE; 0x1c];
+    seats[0x14..].fill(HOST);
+    assert_eq!(unsafe { ffxu_battle_sync_seats(p.g, seats.as_ptr(), 0x1c) }, 1);
+    assert_eq!(p.drive(&r), 0);
+    p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+    let battle = p.status().battle;
+    r.commands.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
+    p.through_the_barrier(0);
+    let points = || p.events().into_iter().filter(|e| e.kind == POINT && e.a >= 0x14).collect::<Vec<_>>();
+    let plain = |turn, actor| unsafe { ffxu_battle_sync_submit(p.g, battle, turn, actor, std::ptr::null(), 0, 0) };
+    p.step_until(3000, "a monster's menu point", || !points().is_empty());
+    let first = points()[0];
+    assert_eq!(first.b, u32::from(HOST));
+    // it stays there until the host says so
+    for _ in 0..120 {
+        p.step();
+        assert_eq!((p.status().turn, p.cue().len(), points().len()), (first.turn, 0, 1));
+    }
+    let mut answered = 0;
+    // the move the monster chose itself: its entry with a command in it
+    let mut own: Option<Vec<u8>> = None;
+    let mut injected: Option<(Event, u32, u32)> = None;
+    let mut lost = None;
+    p.step_until(9000, "the battle's end", || {
+        if own.is_none() {
+            own = p.cue().into_iter().find(|c| u32::from(c[0]) == first.a && c[3] > 0);
+        }
+        if let Some((point, target, hp)) = injected
+            && lost.is_none()
+            && p.hp(target) != hp
+        {
+            lost = Some((p.status().turn, point.turn, hp, p.hp(target)));
+        }
+        for point in points().into_iter().skip(answered) {
+            answered += 1;
+            let Some(own) = own.as_ref().filter(|_| inject && injected.is_none() && point.a == first.a) else {
+                assert_eq!(plain(point.turn, point.a), 0);
+                continue;
+            };
+            let mut block = own.clone();
+            // the marks the cue put over the block
+            (block[1], block[2]) = (0, 0);
+            block[4..8].fill(0);
+            // left to itself it hits actor 4 in this turn of this battle, which the end of the test checks
+            let target = 0;
+            block[0x10..0x14].copy_from_slice(&(1u32 << target).to_le_bytes());
+            eprintln!("FIEND: its own move in turn {} for actor {target}: {:02x?}", point.turn, &block[..0x14]);
+            assert_eq!(p.submit(battle, &(point.turn, point.a, block, 0)), 0);
+            injected = Some((point, target, p.hp(target)));
+        }
+        p.status().running == 0
+    });
+    let turns = p.turns();
+    let same = turns.iter().zip(&r.turns).take_while(|(a, b)| a == b).count();
+    eprintln!("FIENDS: {answered} menu points; recorded {} turns, driven {}, the first {same} equal", r.turns.len(), turns.len());
+    let given: Vec<_> = p.commands().into_iter().filter(|c| c.actor >= 0x14).collect();
+    assert_eq!(given.len(), answered);
+    assert!(given.iter().all(|c| (c.from, c.taken) == (1, 1)));
+    if inject {
+        let (point, target, _) = injected.expect("the monster never had a second turn");
+        eprintln!("FIEND: the move of turn {} hit actor {target}: {lost:?}", point.turn);
+        let (seen, ..) = lost.expect("the injected move hit nobody");
+        assert_eq!(seen, point.turn, "hit in its own turn");
+        assert!(turns.len() as u32 > point.turn, "the battle went on");
+        assert_eq!(same as u32, point.turn, "another battle from the turn after, or it did what it would have done anyway");
+    } else {
+        assert_eq!(turns, r.turns);
+    }
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     let recordings = Recordings::new(record);
@@ -626,6 +727,8 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "started" => play_started(&folder),
         Some((k, folder)) if k == "waiting" => play_waiting(&folder),
         Some((k, folder)) if k == "commanded" => play_commanded(&folder),
+        Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
+        Some((k, folder)) if k == "fiend-move" => play_fiends(&folder, true),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -650,4 +753,14 @@ fn a_turn_of_another_player_waits_a_minute() {
 #[test]
 fn a_battle_is_replayed_from_its_start_and_its_commands() {
     run_test("a_battle_is_replayed_from_its_start_and_its_commands", "record-v1", "commanded");
+}
+
+#[test]
+fn a_fiend_without_a_master_waits_for_the_hosts_word() {
+    run_test("a_fiend_without_a_master_waits_for_the_hosts_word", "record-v1", "fiends");
+}
+
+#[test]
+fn a_seated_fiend_takes_a_players_command() {
+    run_test("a_seated_fiend_takes_a_players_command", "record-v1", "fiend-move");
 }

@@ -665,6 +665,9 @@ pub(super) mod tests {
             (EI_ABM_PARA_GET, "test_para_get", game_para_get),
             (READ_MANAGE, "test_read_manage", game_read_manage),
             (MS_BATTLE_PROCESS_INPUT_CUE, "test_input_cue", |_, _| Ret::eax(0)),
+            (ffx_battle::input::bridge::MS_CHECK_AUTO_INPUT, "test_check_auto_input", |_, args| {
+                Ret::eax(u32::from(args.arg(Conv::Cdecl, 0) >= 0x14))
+            }),
         ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }

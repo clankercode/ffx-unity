@@ -247,6 +247,23 @@ in that turn. A null block is the plain command: the actor, no entry, no gil, wh
   remote. Its 9 commands came from the recording, half of them long before their turns. All 13 turn hashes and all 9
   commands were equal, with no menu opened and the auto-battle off.
 
+### Fiend seats
+
+The game hands a monster's turn to its own mind when `MsCheckAutoInput(i, actor)` `0x00792120` says so. For a monster
+with a seat (1, 2 or 3) in a shared battle the answer is now no, so its turn comes to the menu point as a party member's
+does: a `POINT` event, no window, and it waits for a command. The byte the game keeps for this (`+0xdf3`) is not
+written, so a seat given back (0) needs no repair.
+
+- The game's menu has nothing for a monster. Whoever plays it needs their own menu.
+- **A fiend whose master left** gets seat 3, not 0. It then still comes to its menu point in every game, and the host's
+  plain command lets the game choose for it.
+- Tested on the real game, all monsters seated:
+  - Each fiend turn waited (the first for 120 updates) and then got the plain command. All 13 turn hashes were those of
+    the battle recorded with the fiends left to themselves, so the detour through the menu point draws nothing.
+  - A fiend's own move, read from the command cue in turn 3, was sent back as its command for turn 6 at another actor.
+    It hit that actor in turn 6 and the battle went on to its end.
+- Not tried: a monster with more than one menu point in a turn, bosses with scripted turns, and moves on the whole party.
+
 ## Not done here
 
 - **ParityV2's private stream.** Lane mp-ai-stream.
