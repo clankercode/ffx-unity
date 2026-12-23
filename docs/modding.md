@@ -3458,7 +3458,7 @@ ffxu.ui.window("room", {
 | --- | --- |
 | `id` | required, 1 to 64 characters, one field of that id in a window. The text, the caret and the focus belong to the id, not to the item's place: a chat may add a line above its field while the player types. |
 | `value` | the text to put in the field (see below). |
-| `placeholder` | the grey words of an empty field, 120 characters at most. |
+| `placeholder` | the words of an empty field, dimmer than typed text, 120 characters at most. |
 | `max` | the most characters it takes, 1 to 256, 64 by default. They are counted as `#text` counts them in a mod: most characters are one, an emoji is two (and is never cut in half). |
 | `password` | `true` draws dots, and the text cannot be copied or cut to the clipboard. The mod still gets the text itself. |
 | `focus` | `true` gives the field the keys when it appears, or when `focus` turns `true`. It waits while the window is hidden or something of FFXU's has the input (the loading screen, the Esc menu, a dialog), and a field that a movie or a menu hid has the keys again when it is back. It does not take them from another mod's field, and the player's Esc or click elsewhere ends it (see "Asking again" below). |
@@ -3475,7 +3475,7 @@ own `on_key`. A key still down when the field lets go stays from the game until 
 
 | Input | What it does |
 | --- | --- |
-| click on a field | gives it the keys |
+| click on a field | gives it the keys, with the caret at the end of its text; the next click puts the caret where it is |
 | click anywhere else | takes them away; the game does not get that click |
 | Esc | takes them away, and nothing else: the window stays and the Esc menu does not open |
 | Enter | calls `on_submit`; the field keeps the keys unless the mod changes that |
@@ -3502,7 +3502,7 @@ end}
 A mod may filter from `on_change`, for example `ffxu.ui.set("room", "code", string.upper(text))`: the caret stays
 where the player types.
 
-**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys; without `id` it takes them from whichever field of
+**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys, with the caret at the end of its text; without `id` it takes them from whichever field of
 that window has them. It answers `true`, or `false` and why (no such window, no `text_input` of that id). `true` means
 that the ask was taken, not that the field has the keys: it is looked at once, at the end of the frame. It does nothing
 when the window is not on screen then, when another mod's field has the keys, or when FFXU's own menus, dialogs or

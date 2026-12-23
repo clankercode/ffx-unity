@@ -854,6 +854,56 @@ namespace FFXU.Tests
             Assert.That(s.Box("bad", "now")?.panel, Is.Not.Null, "and the window takes a good item after it");
         }
 
+        // An empty field must not look filled in.
+        [Test]
+        public void ModTextInputPlaceholderIsDimmerThanTyping()
+        {
+            using var s = Room();
+            var box = s.Box("room", "code");
+            var text = box.Q<TextElement>();
+            Color placeholder = text.resolvedStyle.color, ground = box.Q(className: TextField.inputUssClassName).resolvedStyle.backgroundColor;
+            s.Click(box);
+            Assert.That(text.resolvedStyle.color, Is.EqualTo(placeholder), "it is still there, and dim, while the empty field has the keys");
+            s.Type("abc");
+            s.Tick();
+            Color typed = text.resolvedStyle.color;
+            TestContext.WriteLine($"placeholder {placeholder} typed {typed} on {ground}; classes {string.Join(" ", text.GetClasses())} / {string.Join(" ", text.parent.GetClasses())}");
+            Assert.That(ground.a, Is.EqualTo(1f));
+            Assert.That(Luminance(placeholder) / Luminance(typed), Is.InRange(0.5f, 0.62f), "dimmer than typed text");
+            Assert.That((Luminance(placeholder) + 0.05f) / (Luminance(ground) + 0.05f), Is.GreaterThanOrEqualTo(3f), "and still easy to read");
+        }
+
+        /// <summary>WCAG's relative luminance.</summary>
+        private static float Luminance(Color c) => 0.2126f * Mathf.GammaToLinearSpace(c.r) + 0.7152f * Mathf.GammaToLinearSpace(c.g) + 0.0722f * Mathf.GammaToLinearSpace(c.b);
+
+        [TestCase("click")]
+        [TestCase("code")]
+        [TestCase("item")]
+        public void ModTextInputTakesTheKeysWithTheCaretAtTheEnd(string how)
+        {
+            Write("f", "on = false\nfunction draw() ffxu.ui.window('w', { width = 320, items = { { 'text_input', id = 'a', value = 'hello', focus = on } } }) end\ndraw()\n" +
+                "ffxu.on('room_enter', function() " + (how == "item" ? "on = true draw()" : "ffxu.ui.focus('w', 'a')") + " end)", Toml("f", 58));
+            using var s = new TypeStage(Load());
+            var box = s.Box("f", "a");
+            box.SelectRange(0, 0);
+            if (how == "click")
+            {
+                var at = box.Q<TextElement>().worldBound;
+                s.PressAt(box.Q<TextElement>(), new Vector2(at.xMin + 1, at.center.y));
+                s.Tick();
+            }
+            else Redraw(s);
+            Assert.That((s.FocusedId, box.cursorIndex, box.selectIndex), Is.EqualTo(("a", 5, 5)));
+            s.Type("!");
+            Assert.That(s.Input("f", "a").Text, Is.EqualTo("hello!"));
+
+            // a click in the field that has the keys is the player's own choice of a place, and no frame moves it
+            box.SelectRange(2, 2);
+            s.Tick();
+            s.Tick();
+            Assert.That(box.cursorIndex, Is.EqualTo(2));
+        }
+
         // The player who left the field and then clicks its window, on no control of it, is back with the mod.
         [Test]
         public void ModTextInputAClickOnItsWindowEndsTheWait()
