@@ -1043,6 +1043,40 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Item("members").Cards[0].Title, Is.EqualTo("Lulu"));
         }
 
+        /// <summary>The pings of members 1 to `count`, as the relay sends them every 2 s.</summary>
+        private static byte[] LinkTable(int count, int n) => FakeRelay.Body(0x94, w =>
+        {
+            w.Write((byte)count);
+            for (uint id = 1; id <= count; id++) { w.Write(id); w.Write((ushort)(20 + n)); w.Write((ushort)1); w.Write((byte)0); }
+        });
+
+        /// <summary>Eight players at most, and eight who watch.</summary>
+        private static FakeRelay.Member InRoom(uint id, string name) => new FakeRelay.Member(id, name + id, 0x4FC3F7FF, (byte)(id > 8 ? 1 : 0));
+
+        /// <summary>
+        /// The relay tells the pings every 2 s, and the link takes them while the game's main thread stands still: the first
+        /// frames after a stall must not read them all (review 3). Only the newest counts.
+        /// </summary>
+        [Test]
+        public void LinkTablesThatPiledUpInAStallDoNotStopTheMod([Values(8, 16)] int count, [Values(5, 15, 60)] int tables)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect(8);
+            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, count).Select(i => InRoom((uint)i, "Player number ")).ToArray()), FakeRelay.ReplayDone(0));
+            l.Frame(8);
+            l.MostSteps = 0;
+            l.Dialer.Say(l.Link, Enumerable.Range(1, tables).Select(i => LinkTable(count, i)).ToArray());
+            l.Frame(60, 16);
+            TestContext.Out.WriteLine($"stall, room of {count}, {tables} LinkTables: most {l.MostSteps} steps");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood));
+            l.Frame(5);
+            Assert.That(l.Item("members").Cards.Select(c => c.Chips.Last().Text), Is.All.EqualTo(20 + tables + " ms"));
+        }
+
+        /// <summary>What a flood may take of the steps a call is never stopped under: a tenth stays for what no test thought of.</summary>
+        private const long MostInAFlood = ModBudget.FreeSteps * 9 / 10;
+
         private static readonly string[] SenderFloods =
         {
             "SetState", "SetState and relays of 3 KiB", "SetState and UpdateRoom", "7 SetState an UpdateRoom", "UpdateRoom",
@@ -1057,12 +1091,12 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         /// </summary>
         [Test]
         public void OneSenderAtTheRelaysLimitsNeitherStopsTheModNorClosesTheLink(
-            [ValueSource(nameof(SenderFloods))] string what, [Values(10, 30)] int fps)
+            [ValueSource(nameof(SenderFloods))] string what, [Values(10, 30)] int fps, [Values(8, 16)] int count)
         {
             using var l = new Lobby(_dir);
             l.Open();
             l.Connect(8);
-            var members = Enumerable.Range(1, 8).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            var members = Enumerable.Range(1, count).Select(i => InRoom((uint)i, "Player number ")).ToArray();
             l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", members), FakeRelay.ReplayDone(0));
             string settings = "{\"x\":\"" + new string('x', 4000) + "\"}";
             byte[] State(int i) => FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Player number 7") { Ready = (byte)(i % 2) });
@@ -1085,7 +1119,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 "relays of 14 KiB" => Of(i, 14570), // the size that fits worst into a frame's bytes
                 _ => i % 40 == 0 ? Of(i, 65000) : i % 2 == 0 ? State(i) : Of(i, 2700),
             };
-            double messages = 600, bytes = 2 << 20, poses = 0;
+            double messages = 600, bytes = 2 << 20, poses = 0, tables = 0;
             int next = 0, early = 0;
             byte[] waiting = One(0);
             l.MostSteps = 0;
@@ -1102,44 +1136,44 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 bytes = Math.Min(2 << 20, bytes + (double)(1 << 20) / fps);
                 // and the others walk about: 20 poses a second each
                 for (poses += 120.0 / fps; poses >= 1; poses--) l.Dialer.Say(l.Link, FakeRelay.Relayed(1 + (uint)poses % 6, 1, 0, 1, new byte[60]));
+                for (tables += 0.5 / fps; tables >= 1; tables--) l.Dialer.Say(l.Link, LinkTable(count, frame));
                 l.Frame(1, 1000.0 / fps);
                 Assert.That(l.Links.Count == 1 && !l.Link.Over, Is.True, "frame " + frame + ": the link closed\n" + l.Said);
                 if (frame == 5 * fps) early = l.Link.Stats().Waiting;
             }
             int late = l.Link.Stats().Waiting;
-            TestContext.Out.WriteLine($"{what}, {fps} fps: {next} messages, most {l.MostSteps} steps, waiting {early} after 5 s, {late} after 25 s");
-            Assert.That(l.MostSteps, Is.LessThan(ModBudget.FreeSteps), "a call under these is never stopped for its time");
+            TestContext.Out.WriteLine($"{what}, {fps} fps, room of {count}: {next} messages, most {l.MostSteps} steps, waiting {early} after 5 s, {late} after 25 s");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood), "a call under the free steps is never stopped for its time");
             Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 45)), "what waits grows until the link closes");
             // the flood over, the room is right
             l.Frame(40, 100);
             l.Relay(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Lulu")), FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Lulu", 0x4DB6ACFF)));
             Assert.That(l.Item("members").Cards.Select(c => c.Title), Does.Contain("Lulu").And.Not.Contain("Player number 7"));
-            Assert.That(l.Item("members").Cards.Count, Is.EqualTo(8));
+            Assert.That(l.Item("members").Cards.Count, Is.EqualTo(count));
         }
 
         /// <summary>
-        /// All eight at once, of every kind that is read and as large as it gets: the link may well close (they send more than
+        /// All of a room at once, of every kind that is read and as large as it gets: the link may well close (they send more than
         /// a slow frame rate can take), but no frame takes the steps the mod may be stopped after.
         /// </summary>
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(3)]
-        [TestCase(9)]
-        public void AWholeRoomFloodingNeverStopsTheMod(int settingsBetween)
+        [Test]
+        public void AWholeRoomFloodingNeverStopsTheMod([Values(0, 1, 3, 9)] int settingsBetween, [Values(8, 16)] int count, [Values(0, 7)] int tablesBetween)
         {
             using var l = new Lobby(_dir);
             l.Open();
             l.Connect(8);
-            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, new string('ú', 23) + id) { Ready = (byte)(i % 2) };
-            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, 8).Select(i => Of((uint)i, 0)).ToArray()), FakeRelay.ReplayDone(0));
+            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, new string('ú', 23) + id, 0x4FC3F7FF, (byte)(id > 8 ? 1 : 0)) { Ready = (byte)(i % 2) };
+            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, count).Select(i => Of((uint)i, 0)).ToArray()), FakeRelay.ReplayDone(0));
             string settings = "{\"x\":\"" + new string('x', 4080) + "\"}";
             int next = 0, n = 0;
             byte[] One()
             {
                 next++;
+                if (tablesBetween > 0 && next % (tablesBetween + 1) == 0) return LinkTable(count, next % 1000);
                 if (settingsBetween > 0 && next % (settingsBetween + 1) != 0) return FakeRelay.RoomUpdated(4, settings);
                 n++;
-                uint id = (uint)(1 + n / 5 % 7);
+                uint id = (uint)(1 + n / 5 % (count - 1));
+                if (id >= 8) id++; // not this player
                 return (n % 5) switch
                 {
                     0 => FakeRelay.MemberLeft(id, 0),
@@ -1155,8 +1189,65 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 while (l.Link.Stats().Waiting < 200) l.Dialer.Say(l.Link, One());
                 l.Frame(1, 100);
             }
-            TestContext.Out.WriteLine($"whole room, {settingsBetween} settings between, 10 fps: {next} messages, most {l.MostSteps} steps");
-            Assert.That(l.MostSteps, Is.LessThan(ModBudget.FreeSteps));
+            TestContext.Out.WriteLine($"whole room, of {count}, {settingsBetween} settings and {tablesBetween} between LinkTables, 10 fps: {next} messages, most {l.MostSteps} steps");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood));
+        }
+
+        /// <summary>
+        /// The link's inbox always full of a random mix, the worst of 1,231 tried in review 3's harness: everyone comes and
+        /// goes, with updates, announces, settings and LinkTables between. (The mix is the seed's, the steps are counted.)
+        /// </summary>
+        [TestCase(987)]
+        [TestCase(498)]
+        [TestCase(266)]
+        [TestCase(1056)]
+        [TestCase(1094)]
+        public void ARandomMixNeverStopsTheMod(int seed)
+        {
+            var random = new System.Random(seed);
+            int count = seed % 3 == 0 ? 8 : 16;
+            string name = new string('ú', random.Next(2) == 0 ? 5 : 23), settings = "{\"x\":\"" + new string('x', 4080) + "\"}";
+            int[] weights = Enumerable.Range(0, 7).Select(_ => random.Next(3) == 0 ? 0 : random.Next(1, 10)).ToArray();
+            int run = random.Next(1, 6);
+            double ms = random.Next(2) == 0 ? 100 : 250;
+            var announce = random.Next(3) == 0 ? Features(0) : Features(16, 26);
+            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, name + id, 0x4FC3F7FF, (byte)(id > 8 ? 1 : 0)) { Ready = (byte)(i % 2) };
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect(8);
+            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, count).Select(i => Of((uint)i, 0)).ToArray()), FakeRelay.ReplayDone(0));
+            l.Frame(6);
+            var inside = new HashSet<uint>(Enumerable.Range(1, count).Select(i => (uint)i));
+            int n = 0;
+            byte[] One()
+            {
+                n++;
+                uint id = (uint)(1 + n / run % (count - 1));
+                if (id >= 8) id++; // not this player
+                int at = random.Next(weights.Sum()), kind = 0;
+                while (at >= weights[kind]) at -= weights[kind++];
+                switch (kind)
+                {
+                    case 0:
+                        if (inside.Remove(id)) return FakeRelay.MemberLeft(id, 0);
+                        inside.Add(id);
+                        return FakeRelay.MemberJoined(Of(id, n));
+                    case 1: return FakeRelay.Relayed(id, 0xF0, 1, (ulong)n, announce);
+                    case 2: return FakeRelay.MemberUpdated(Of(id, n));
+                    case 3: return FakeRelay.Body(0x93, w => { w.Write(id); w.Write((byte)(n % 4)); w.Write(0u); });
+                    case 4: return FakeRelay.RoomUpdated(4, settings);
+                    case 5: return FakeRelay.Relayed(id, 1, 0, (ulong)n, new byte[80]);
+                    default: return LinkTable(count, n % 1000);
+                }
+            }
+            l.MostSteps = 0;
+            for (int frame = 0; frame < 150; frame++)
+            {
+                while (l.Link.Stats().Waiting < 200) l.Dialer.Say(l.Link, One());
+                l.Frame(1, ms);
+            }
+            TestContext.Out.WriteLine($"mix {seed}, room of {count}, {string.Join("/", weights)}: most {l.MostSteps} steps");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood));
         }
 
         [Test]
