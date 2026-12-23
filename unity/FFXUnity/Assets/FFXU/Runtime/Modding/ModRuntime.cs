@@ -121,6 +121,8 @@ namespace FFXU.Modding
         /// <summary>The cost run's switch: the loader off whatever the settings say (its mods unloaded).</summary>
         internal static bool ForceOff;
         public ModHost Host => _host;
+        /// <summary>Lane B597: the mod windows' text fields, for the live check.</summary>
+        internal ModTextFields TextFieldsForTest => _windows?.TextsForTest;
         public ModState State => _state;
         /// <summary>Mods were loaded in this run (the loader is on).</summary>
         public bool On => _on;
