@@ -1,10 +1,11 @@
-ready 1436ef119
+ready 2eba355c2
 
 # B601 mp-save-borrow
 
 A guest can play on the host's save block, and nothing written meanwhile reaches the guest's saves. All five items
-are done, and review rounds 1 (7 findings) and 2 (5 findings) are fixed. Notes: `docs/multiplayer-save-borrow.md`.
-Fix notes: `fix-1.txt` and `fix-2.txt` in `.scratch/mp-save-borrow/`. Merged with ffxu-dev at 40888fd90 (`f7ffde5f8`).
+are done, and review rounds 1 (7 findings), 2 (5) and 3 (3) are fixed. Notes: `docs/multiplayer-save-borrow.md`.
+Fix notes: `fix-1.txt`, `fix-2.txt` and `fix-3.txt` in `.scratch/mp-save-borrow/`. Merged with ffxu-dev at 34592fe48
+(`d7b494771`).
 
 | Item | Commit |
 |---|---|
@@ -38,6 +39,19 @@ Fix notes: `fix-1.txt` and `fix-2.txt` in `.scratch/mp-save-borrow/`. Merged wit
 | 4 minor: a load from the Saves page could be refused | no quick save first while borrowed | 1436ef119 |
 | 5 minor: AP paid on flag `0x01` alone | `0x10` (has joined) only | c1efd4d08 |
 
+## Review round 3
+
+| Finding | Fix | Commit |
+|---|---|---|
+| 1 major: the Esc menu's boosters wrote the borrowed block, and a win paid it to the guest | refused at the request and when served; the rows are grey | 13bb5c48e |
+| 2 major: a load or a developer save before the results paid the shared battle's gains into the guest's save | every exit after a battle empties the reward record, and a results screen that is up pays no more | 44d0d4400 |
+| 3 minor: AP paid when no results screen came | none then, as in the desktop mod | 320790ec4 |
+
+All 363 exports, the boundary jobs and the game's job queue were gone through; `fix-3.txt` has the table of writers.
+That found one more ungated writer, `ffxu_set_battle_party`, now refused with the self-checks' edits (13bb5c48e). One
+scene calls every writer during a borrow and compares the whole block after each. `writers.py` beside the notes lists
+exports the table does not name.
+
 ## Exposed
 
 Native, new in `ffx_unity_core.h`: `ffxu_save_borrow_state`, `ffxu_take_save_borrow_events`,
@@ -49,17 +63,17 @@ C#: `FfxGame.SaveBorrowed`, `RequestSaveBorrow`, `SaveBorrowCommanded`, `Request
 
 ## Tests
 
-All on `1436ef119`.
+All on `2eba355c2`, clean tree. Logs: `final3-*.log`.
 
 | Command | Result |
 |---|---|
-| `tools/native.sh test` | exit 0, 1223 passed, 0 failed, 4 ignored; `save_borrow` scenes 16 of 16 |
+| `tools/native.sh test` | exit 0, 1253 passed, 0 failed, 4 ignored, no game-gated skip; `save_borrow` scenes 22 of 22 |
 | `tools/native.sh clippy` | exit 0, no warnings |
 | `tools/unity.sh check` | exit 0, compile ok |
 | `tools/unity.sh test EditMode "SaveBorrowTests\|EquipmentMarks\|AutoSale\|AutoBattleResultsSkip\|SavesMenu\|SaveRules\|QuitCodes\|SelfTestRetapGuard\|FloatSortGuard\|AllocationWindowsRuleTests\|UiOrderTests"` | exit 0, 194 of 194 (8 `SaveBorrowTests`) |
-| `tools/native.sh build linux`, `build windows` | exit 0; both export the same 359 `ffxu_` names |
+| `tools/native.sh build linux`, `install-unity linux`, `build windows` | exit 0; the Linux library exports 363 `ffxu_` names |
 
-The 1223 leave out 17 result lines that the tests' own child processes print into the same log.
+The 1253 leave out 32 passes that the tests' own child processes print into the same log.
 
 ## What a reviewer should know
 
@@ -73,9 +87,18 @@ The 1223 leave out 17 result lines that the tests' own child processes print int
 - If the room changed during the borrow, the event record's place stays live, so those bytes differ from the snapshot.
 - One writer beyond the brief is guarded: `debugSave` `0x00646df0`.
 
+- `ffxu_set_battle_party` answers 0 during a borrow; the host's block brings the party with it.
+
 ## Not done, not verified
 
-- No live player run, and no shared battle between two games.
+- No live player run, and no live shared battle between two games.
+- The grey rows of Change parameters and the refusal's text were not seen in a player: the page says "Not available now." for any
+  refused request. The native answers are tested.
+- The rewards in the round 3 scenes are planted, after a normal battle that is left. The longer wait after a script
+  battle was not run.
+- Two writers are not refused: the game's own name entry screen (the player would be stuck in it) and the developer
+  builds' `ffxu_eval_write`.
+- A developer save during a battle hangs the game, with or without a borrow. Not this lane's; not fixed.
 - Whether the bug report's `snapshot.txt` names the host's gil and items while borrowed.
 - The gear marks and the load rule are tested with a borrowed flag the test sets. Their connection to a running game
   (`FfxGame.SaveBorrowed`) is compiled, not run.
