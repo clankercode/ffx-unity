@@ -48,6 +48,29 @@ What is sent, in a Wander room only and while the link is up:
   to 0.43 ms a frame on average over several runs, with the window open or shut alike (p99 1.0 to 3.1 ms). Single frames
   took up to 38 ms there; why was not looked into.
 
+## Chat
+
+**Off until you turn it on**: Settings › Mods › Multiplayer, "Chat". It counts from the next Connect, and needs a relay
+that chats; with any other there is no chat window and nothing of chat is sent.
+
+- **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
+  names the key) or "Write" to write. Enter sends; an empty line closes the field. Enter opens it only while the pointer
+  is over the window, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
+  Multiplayer, "Show the chat window", hides it and brings it back.
+- **Where a line goes**: Party (your room), Region (everybody in the same region of Spira who listens), World (the whole
+  relay), DM (one player). Region is grey, "Region chat needs a newer FFXU", as long as FFXU gives a mod no place number.
+- A line has up to 200 characters. One that the relay refuses is explained in the window and goes back into the field.
+- **Over the heads**: what a member says in Party or Region stands in place of their name for 6 seconds, cut to 24 letters.
+  Your own lines are in the window only.
+- **What you hear**, in Settings › Mods: World chat, Region chat, and direct messages from nobody, your room (as it comes)
+  or anyone.
+- **Who** lists the players; `/who yu` those whose names start so. Pick one to write to them or to block them.
+  `/dm Name text` writes to somebody at once. A DM partner is shown as online, offline or reconnecting.
+- **Block** (or `/block Name`, `/unblock Name`) hides all that a name says and tells the relay to drop its DMs. It goes by the
+  whole name: "Yuna#2" is not "Yuna".
+- **What is kept**: older lines come from the relay, which keeps some of World and Region; DMs have no history. FFXU keeps
+  200 lines a scope while it runs and **writes no chat to disk, only the names you blocked**.
+
 ## Playing with the desktop mod's players: the rules this mod keeps
 
 - It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey; a line under the list
@@ -75,13 +98,15 @@ What is sent, in a Wander room only and while the link is up:
 
 ## Not there yet
 
-Shared battles, chat, marks, watching a room as a spectator, and removing members
+Shared battles, marks, watching a room as a spectator, and removing members
 or changing a room's settings as its host.
 
 ## Files
 
 `main.lua` joins the parts and pumps the link; `lib/proto.lua` the messages, `lib/room.lua` the room, `lib/handover.lua`
 who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/pose.lua` where a player is, `lib/avatars.lua` the figures,
-`lib/place.lua` the places' names, `lib/lobby.lua` the window. Tests: EditMode `MultiplayerModTests` and
-`MultiplayerPresenceTests` (`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
+`lib/place.lua` the places' names, `lib/lobby.lua` the window; `lib/chat.lua` the chat's messages and what was said,
+`lib/chat_ui.lua` its window, `lib/regions.lua` the regions of Spira. Tests: EditMode `MultiplayerModTests`,
+`MultiplayerPresenceTests` and `MultiplayerChatTests` (`FFXU_TEST_CHAT_VECTORS` names the relay's `docs/chat-vectors.json`;
+`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
 `FFXU_TEST_PRESENCE_VECTORS` names the relay's `docs/presence-vectors.json`).
