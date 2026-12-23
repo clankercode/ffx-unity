@@ -71,7 +71,10 @@ namespace MoonSharp.Interpreter.CoreLib
 			DynValue table = args.AsType(0, "rawget", DataType.Table);
 			DynValue index = args[1];
 
-			return table.Table.Get(index);
+			// FFXU patch (lane B599): a number as a read-only copy, as indexing gives, never the table's own value: the host may
+			// rewrite that one in place (DynValue.SetNumber).
+			DynValue value = table.Table.Get(index);
+			return value.Type == DataType.Number ? value.AsReadOnly() : value;
 		}
 
 		// rawset (table, index, value)

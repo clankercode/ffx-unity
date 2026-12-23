@@ -196,8 +196,8 @@ FXAA 3.11's licence (compiled into the shipped FXAA shader):
 mods (lane B62, `docs/modding.md`). Copyright (c) 2014-2016 Marco Mastropaolo;
 parts of its string library come from KopiLua, copyright (c) 2012 LoDC. BSD
 3-Clause License (full text below, also in `Plugins/MoonSharp/LICENSE.txt`).
-Only the interpreter is vendored (no debugger, REPL or icon). FFXU's three small
-changes, each marked `FFXU patch (lane B62)` in the source:
+Only the interpreter is vendored (no debugger, REPL or icon). FFXU's four small
+changes, each marked `FFXU patch (lane B62)` (the fourth `(lane B599)`) in the source:
 
 1. `Platforms/PlatformAutoDetector.cs`: Unity 6 is detected as Unity
    (`UNITY_5_3_OR_NEWER`), and the default script loader refuses files (mods load
@@ -215,6 +215,8 @@ changes, each marked `FFXU patch (lane B62)` in the source:
    propagation past `pcall`/`xpcall`/`coroutine.resume` (including stopping nested
    `xpcall` message decoration at the catching frame) so a mod cannot bypass its
    memory, UI or time budget or overflow the CLR stack.
+4. `DataTypes/DynValue.cs`: `SetNumber`, a number the host keeps in a table is
+   changed in place instead of allocated again; `rawget` and `next` give copies.
 
 MoonSharp's licence (compiled into the shipped player):
 

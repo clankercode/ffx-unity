@@ -841,6 +841,18 @@ namespace MoonSharp.Interpreter
 			this.m_Number = num;
 		}
 
+		// FFXU patch (lane B599): a host that rewrites a table's number every frame keeps one value and changes it in
+		// place instead of allocating a new one. Indexing the table copies the value (it is not read-only), so a script
+		// that read the old number keeps it. Unlike AssignNumber the cached hash goes too: the number may be a table key.
+		/// <summary>
+		/// Changes the value of a number DynValue the host keeps in a table.
+		/// </summary>
+		public void SetNumber(double num)
+		{
+			AssignNumber(num);
+			this.m_HashCode = -1;
+		}
+
 		/// <summary>
 		/// Creates a new DynValue from a CLR object
 		/// </summary>
