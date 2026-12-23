@@ -32,6 +32,10 @@
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
+mod drive; // lane B606 (mp-battle-drive): starting and playing a battle another game started
+use drive::EVENT_REFUSED;
+pub use drive::{Refusal, check as check_drive, request as request_drive};
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -384,6 +388,9 @@ impl Recorder {
             EVENT_MENU => serde_json::json!({
                 "kind": "menu", "battle": battle, "update": update, "turn": turn, "actor": a,
             }),
+            EVENT_REFUSED => serde_json::json!({
+                "kind": "refused", "battle": battle, "update": update, "turn": turn, "why": a,
+            }),
             _ => serde_json::json!({
                 "kind": "end", "battle": battle, "update": update, "turn": turn, "result": a,
                 "end_kind": b, "game_over": c != 0,
@@ -498,6 +505,7 @@ pub fn arm(rules: u32) -> bool {
 /// more (its end is told as unknown, at the last update the tap saw). What was captured stays readable.
 pub fn disarm() {
     ARMED.store(false, Ordering::Release);
+    drive::disarmed();
     let mut s = lock();
     let update = s.turn.update.max(s.start.update);
     s.end(update, RESULT_UNKNOWN, 0, 0);
@@ -506,6 +514,7 @@ pub fn disarm() {
 /// The game stopped: the next one in this process starts with the tap off.
 pub fn reset() {
     disarm();
+    drive::reset();
     lock().recorder = None;
 }
 
@@ -536,6 +545,7 @@ pub fn register(table: &mut Table) {
     assert!(table.chain(SET_BTL_ACTIVE_CHR, Link::Rust(on_set_btl_active_chr)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
     assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
+    drive::register(table); // after the tap's, so before them
     if let Some(path) = record_path() {
         match record_to(&path) {
             Ok(()) => eprintln!("ffx battle tap: recording to {} (it holds a save)", path.display()),
@@ -649,10 +659,10 @@ mod tests {
     use ffx_host::table::{Entry, Port};
 
     /// The tap's state is the process's: one test at a time, each from a fresh one.
-    fn fresh() -> MutexGuard<'static, ()> {
+    pub(super) fn fresh() -> MutexGuard<'static, ()> {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-        disarm();
+        reset();
         let mut s = lock();
         s.rules = 0;
         s.battles = 0;
@@ -799,7 +809,7 @@ mod tests {
     }
 
     /// The events after `after`, as (kind, battle, turn, a, b, c).
-    fn told(after: u64) -> Vec<(u32, u32, u32, [u32; 3])> {
+    pub(super) fn told(after: u64) -> Vec<(u32, u32, u32, [u32; 3])> {
         let mut out = vec![Event::default(); 64];
         let (n, lost) = events_into(after, &mut out);
         assert_eq!(lost, 0);
@@ -1016,7 +1026,7 @@ mod tests {
     }
 
     /// A spare mapped place in the image for the scene's records.
-    const FIELDS: u32 = 0x0200_0000;
+    pub(super) const FIELDS: u32 = 0x0200_0000;
     const GROUP: u32 = 0x0200_0100;
     /// And one for the actor records.
     const RECORDS: u32 = 0x0201_0000;
@@ -1044,7 +1054,7 @@ mod tests {
         Ret::eax(0x1234)
     }
 
-    fn game() -> Exec {
+    pub(super) fn game() -> Exec {
         let mut table = Table::new();
         table.register(
             BATTLE_EXE,
@@ -1061,6 +1071,7 @@ mod tests {
         ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }
+        drive::tests::register_game(&mut table);
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();

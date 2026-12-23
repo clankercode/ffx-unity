@@ -5,7 +5,7 @@
 
 //! The battle tap.
 use super::with_game;
-use crate::battle_sync::{self, EVENTS, Event, SAVE_BLOCK_LEN, Start, Status};
+use crate::battle_sync::{self, EVENTS, Event, Refusal, SAVE_BLOCK_LEN, Start, Status};
 use crate::game::Game;
 
 /// Arms the tap (`on` not 0) for battles that start from now on, under the Start rules byte `rules`, or
@@ -81,6 +81,35 @@ pub unsafe extern "C" fn ffxu_battle_sync_events(
                 lost.write(gone);
             }
             n as i32
+        })
+    }
+}
+
+/// Lane B606 (mp-battle-drive): starts the battle `start` describes, on the save block `block` (null: the live
+/// one), at the next frame boundary. 0 when accepted, else why not (`FFXU_BATTLE_REFUSED_*`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_drive_start(
+    g: *mut Game,
+    start: *const Start,
+    block: *const u8,
+    block_len: u32,
+    keep: u32,
+) -> i32 {
+    let refused = |why: Refusal| why as i32;
+    // the length before the bytes: a wrong one is never read
+    if start.is_null() || (!block.is_null() && block_len as usize != SAVE_BLOCK_LEN) {
+        return refused(Refusal::BadStart);
+    }
+    if g.is_null() {
+        return refused(Refusal::NoGame);
+    }
+    unsafe {
+        with_game(g, |g| {
+            // SAFETY: the caller passes one readable `Start`, and `block_len` readable bytes or null.
+            let block = (!block.is_null()).then(|| std::slice::from_raw_parts(block, SAVE_BLOCK_LEN));
+            battle_sync::check_drive(&start.read(), block, keep)
+                .and_then(|r| battle_sync::request_drive(r, |job| g.enqueue_boundary_job(job)))
+                .map_or_else(refused, |()| 0)
         })
     }
 }

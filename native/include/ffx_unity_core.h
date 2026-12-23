@@ -426,4 +426,30 @@ typedef struct ffxu_battle_event {
 int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event *out, uint32_t max,
                                 uint64_t *lost);
 
+/* Lane B606 (mp-battle-drive): starting and playing a battle another game started. Needs the tap armed;
+ * nothing here acts otherwise. docs/multiplayer-battle-tap.md, "Drive".
+ *
+ * ffxu_battle_sync_drive_start: starts the battle start describes (scene, first_strike, encounter_a and _b,
+ * rules, brnd, rnd, rnd2, rand_fixed; its other fields are ignored) at the next frame boundary. block
+ * (block_len exactly FFXU_BATTLE_SYNC_BLOCK) is written over the live save block first, but for what keep
+ * names; null plays on the live one. The player's own block is not kept here: ffxu_save_borrow's business.
+ * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. An accepted start can still fail: then a REFUSED event
+ * says why (a), and the live block is as it was unless the game had already been asked (GAME after a START
+ * request, REPLACED). */
+#define FFXU_BATTLE_KEEP_CONFIG 1u /* the live config word, but not its sphere grid kind (bits 14-15) */
+#define FFXU_BATTLE_KEEP_NAMES 2u  /* the names the player gave */
+#define FFXU_BATTLE_REFUSED_NO_GAME 1
+#define FFXU_BATTLE_REFUSED_DISARMED 2
+#define FFXU_BATTLE_REFUSED_BAD_START 3 /* a size or a value the game cannot take */
+#define FFXU_BATTLE_REFUSED_RULES 4     /* rules other than ParityV1 0x01, NoGameOver 0x40, HashNoCues 0x80 */
+#define FFXU_BATTLE_REFUSED_IN_BATTLE 5 /* a battle runs or is asked for */
+#define FFXU_BATTLE_REFUSED_LOCKED 6    /* the game takes no battle now */
+#define FFXU_BATTLE_REFUSED_BUSY 7      /* no field, a room change, a menu, a movie: later */
+#define FFXU_BATTLE_REFUSED_PENDING 8   /* another driven start waits */
+#define FFXU_BATTLE_REFUSED_GAME 9      /* the game did not take it */
+#define FFXU_BATTLE_REFUSED_REPLACED 10 /* the game cancelled it, or started another battle instead */
+#define FFXU_BATTLE_EVENT_REFUSED 5u    /* a driven start that became no battle: a is why */
+int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
+                                     uint32_t block_len, uint32_t keep);
+
 #endif
