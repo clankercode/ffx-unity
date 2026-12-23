@@ -826,6 +826,7 @@ namespace FFXU.Runtime
         internal static bool TextFieldFocused()
         {
             if (TextFocusOverrideForTest != null) return TextFocusOverrideForTest();
+            if (ModKeys.TextInputFocused) return true; // lane B597: a mod window's field, and the frame it let go in
             for (int i = WatchedDocs.Count - 1; i >= 0; i--)
             {
                 var doc = WatchedDocs[i];
@@ -860,6 +861,11 @@ namespace FFXU.Runtime
         /// <summary>The pad for a screen's own reads, null while the bug report box or a text field has the input.</summary>
         internal static Gamepad? ScreenPad() => ScreenInputFree() ? Gamepad.current : null;
 
+        /// <summary>Lane B597: an Enter key is down now, whoever has the keys (a text field tells its first press from the
+        /// keyboard's repeats).</summary>
+        internal static bool EnterHeld() =>
+            Keyboard.current is { } k && (k.enterKey.isPressed || k.numpadEnterKey.isPressed);
+
         /// <summary>The one rule for whether non-capturing FFXU hotkeys may fire. Pure, for EditMode tests.</summary>
         internal static bool HotkeysFree(bool focused, bool captured, bool textFocused) =>
             focused && !captured && !textFocused;
@@ -876,10 +882,15 @@ namespace FFXU.Runtime
         internal static bool FullscreenKeyAllowed(bool focused, bool bindingKey) =>
             focused && !bindingKey;
 
+        /// <summary>Whether F11 may act now: <see cref="FullscreenKeyAllowed"/>, and no mod window's text field has the
+        /// keys (lane B597).</summary>
+        internal static bool FullscreenKeyFree(GameHost? host) =>
+            FullscreenKeyAllowed(WindowFocused(host), BindingKey()) && !ModKeys.TextInputFocused;
+
         /// <summary>F11 pressed while the window is focused and Settings › Controls is not waiting for a key bind.</summary>
         internal static bool FullscreenKeyReady(GameHost? host, Keyboard? k)
         {
-            if (k == null || !FullscreenKeyAllowed(WindowFocused(host), BindingKey())) return false;
+            if (k == null || !FullscreenKeyFree(host)) return false;
             var key = KeyOf(FfxuAction.Fullscreen);
             return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
         }
