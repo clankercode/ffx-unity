@@ -200,6 +200,7 @@ namespace FFXU.Modding
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
             if (action == null || action.Fn == null) return "the mod no longer has that action";
             m.LastRefusal = null;
+            PlayerActs(m);
             if (action.Toggle) return RunToggle(m, action, actionId); // lane B422
             PushState(m);
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");

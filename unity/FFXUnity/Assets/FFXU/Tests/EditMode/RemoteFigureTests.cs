@@ -110,6 +110,27 @@ public sealed class RemoteFigureTests
     }
 
     [Test]
+    public void NoTagShowsWhileTheScreenIsHeldBlack()
+    {
+        // a Remastered room is held black until its plants are ready. The black lies over the figures, which are ready under it
+        // and come with the room; the tags lie over the black and are taken off until it lifts
+        var tags = new UnityEngine.UIElements.VisualElement();
+        bool covered = false;
+        float Seen() => tags.style.opacity.value;
+        try
+        {
+            FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = true;
+            RemoteFigureStage.CoverTags(tags, ref covered);
+            Assert.That(Seen(), Is.Zero);
+            Assert.That(RemoteFigures.FieldShows(Field()), Is.True, "else the figures would come a frame after the room");
+            FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false;
+            RemoteFigureStage.CoverTags(tags, ref covered);
+            Assert.That(Seen(), Is.EqualTo(1f), "and come with the room");
+        }
+        finally { FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false; }
+    }
+
+    [Test]
     public void ATagNeedsANameAndNoMenuOverTheField()
     {
         var f = Make();
@@ -134,13 +155,83 @@ public sealed class RemoteFigureTests
         }
     }
 
-    [Test]
-    public void FeetTakeTheFloorOnlyWhenItIsTheirs()
+    /// <summary>Ground at 0 to x = 10, a bank rising 1 for 1 to x = 40, nothing beyond.</summary>
+    private static Vector3[] Bank() => new[]
     {
-        Assert.That(RemoteFigures.FloorOffset(true, 11f, 10f), Is.EqualTo(1f));
-        Assert.That(RemoteFigures.FloorOffset(true, 9.5f, 10f), Is.EqualTo(-0.5f));
-        Assert.That(RemoteFigures.FloorOffset(true, -30f, 10f), Is.Zero, "a floor of another storey");
-        Assert.That(RemoteFigures.FloorOffset(false, 10.5f, 10f), Is.Zero);
+        new Vector3(-50f, 0f, -50f), new Vector3(-50f, 0f, 50f), new Vector3(10f, 0f, 50f),
+        new Vector3(-50f, 0f, -50f), new Vector3(10f, 0f, 50f), new Vector3(10f, 0f, -50f),
+        new Vector3(10f, 0f, -50f), new Vector3(10f, 0f, 50f), new Vector3(40f, 30f, 50f),
+        new Vector3(10f, 0f, -50f), new Vector3(40f, 30f, 50f), new Vector3(40f, 30f, -50f),
+    };
+
+    private static void WithFloor(Vector3[] tris, System.Action test)
+    {
+        FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+        try { FFXU.Runtime.Rooms3D.WalkFloor.Set(tris, tris, tris.Length); test(); }
+        finally { FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest(); }
+    }
+
+    [TestCase(0f)]
+    [TestCase(1f)]
+    public void AFigureGoesUpABankThoughTheReceivedHeightStaysBehind(float received) => WithFloor(Bank(), () =>
+    {
+        // no news for a moment, or a height the mod does not know: the feet stay on the ground they walk on
+        var floor = new RemoteFigureFloor();
+        for (float x = 0f; x < 39.9f; x += 0.3f)
+            Assert.That(floor.Stand(new Vector3(x, received, 1f), false), Is.EqualTo(Mathf.Max(0f, x - 10f)).Within(0.01f), "x " + x);
+        for (float x = 40.1f; x < 60f; x += 0.3f)
+            Assert.That(floor.Stand(new Vector3(x, received, 1f), false), Is.EqualTo(30f).Within(0.4f), "past the walk mesh, x " + x);
+        for (float x = 39.9f; x > 0f; x -= 0.3f)
+            Assert.That(floor.Stand(new Vector3(x, received, 1f), false), Is.EqualTo(Mathf.Max(0f, x - 10f)).Within(0.01f), "back, x " + x);
+        Assert.That(floor.Searches, Is.LessThan(40), "400 frames");
+    });
+
+    [Test]
+    public void OffTheWalkMeshTheFeetFollowItsEdge() => WithFloor(new[]
+    {
+        // a strip that rises along x and ends at z = 10: a player walks up on it, leaves it and comes back lower down
+        new Vector3(0f, 0f, -10f), new Vector3(0f, 0f, 10f), new Vector3(40f, 40f, 10f),
+        new Vector3(0f, 0f, -10f), new Vector3(40f, 40f, 10f), new Vector3(40f, 40f, -10f),
+    }, () =>
+    {
+        var floor = new RemoteFigureFloor();
+        float x = 1f, z = 5f;
+        void Check(string where) =>
+            Assert.That(floor.Stand(new Vector3(x, 0f, z), false), Is.EqualTo(x).Within(0.05f), where + " x " + x + " z " + z);
+        for (; x < 30f; x += 0.3f) Check("up");
+        for (; z < 22f; z += 0.3f) Check("out");
+        for (; x > 8f; x -= 0.3f) Check("beside it");
+        for (; z > 5f; z -= 0.3f) Check("back on it");
+    });
+
+    [Test]
+    public void AReceivedHeightThatLeavesTheFloorIsKept() => WithFloor(Bank(), () =>
+    {
+        var floor = new RemoteFigureFloor();
+        Assert.That(floor.Stand(new Vector3(0f, 0.5f, 1f), false), Is.Zero);
+        for (float y = 0.5f; y < 30f; y += 0.25f) // a lift, a jump, a ladder
+            Assert.That(floor.Stand(new Vector3(0f, y, 1f), false), Is.EqualTo(y > RemoteFigures.FloorReach ? y : 0f), "height " + y);
+        Assert.That(floor.Stand(new Vector3(0f, 0.5f, 1f), false), Is.Zero);
+        Assert.That(floor.Stand(new Vector3(30f, 0.5f, 1f), true), Is.EqualTo(0.5f), "after a teleport the ground it stood on says nothing");
+        Assert.That(floor.Stand(new Vector3(24f, 8f, 1f), true), Is.EqualTo(8f), "6 under a slope it never stood on");
+        Assert.That(new RemoteFigureFloor().Stand(new Vector3(60f, 3f, 1f), false), Is.EqualTo(3f), "no floor at all");
+    });
+
+    [Test]
+    public void ASlopeIsFollowedWithoutLagAndAStairIsEased()
+    {
+        const float dt = 1f / 60f, step = 0.6f;
+        float drawn = 0f, was = 0f;
+        for (int i = 1; i < 60; i++)
+        {
+            float to = i * step; // 45 degrees up at 36 units a second
+            drawn = RemoteFigures.FloorStep(drawn, was, to, step, dt);
+            was = to;
+            Assert.That(drawn, Is.EqualTo(to).Within(1e-3f), "frame " + i);
+        }
+        float over = RemoteFigures.FloorStep(0f, 0f, 3f, 0.3f, dt);
+        Assert.That(over, Is.InRange(0.1f, 1.5f), "a stair of 3 on a step of 0.3 is climbed over frames");
+        Assert.That(RemoteFigures.FloorStep(over, 3f, 3f, 0f, dt), Is.InRange(over + 0.1f, 2.9f));
     }
 
     [Test]

@@ -145,6 +145,30 @@ namespace FFXU.Modding
         /// <summary>API 58 (lane B597): the windows' text fields.</summary>
         private readonly ModTextFields _texts;
         internal ModTextFields TextsForTest => _texts;
+        /// <summary>EditMode tests: the name and password screen (they have no <see cref="Ui.Instance"/>).</summary>
+        internal NameEntryView NameEntryForTest;
+        private NameEntryView NameEntry => NameEntryForTest ?? Ui.Instance?.NameEntry;
+        /// <summary>One of the fields had the keys: over the password screen its own box gets them back afterwards.</summary>
+        private bool _nameEntryOwed;
+
+        /// <summary>A click on a window beside the password screen leaves the keys with the screen's box, unless a text
+        /// field of a window has them.</summary>
+        private void KeepNameEntryKeys()
+        {
+            if (_passwordActive && _texts.Focused == null) NameEntry?.RestoreFocusAfterOverlayClick();
+        }
+
+        /// <summary>After the fields' own tick: the field over the password screen let go, so the screen's box types again.</summary>
+        private void ReturnNameEntryKeys()
+        {
+            if (_texts.Focused != null) { _nameEntryOwed = true; return; }
+            if (!_passwordOpen) _nameEntryOwed = false;
+            // not while something else types (the bug report's box): then it gets them once that is done
+            if (!_nameEntryOwed || !_passwordActive || !FfxuKeys.ScreenInputFree()) return;
+            _nameEntryOwed = false;
+            NameEntry?.RestoreFocusAfterOverlayClick();
+        }
+
         internal bool Has(ModWindow w) => _views.ContainsKey(w);
 
         /// <summary>EditMode tests: attaches directly to a test layer without a live UIDocument.</summary>
@@ -256,6 +280,7 @@ namespace FFXU.Modding
         public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
+            _texts.Now = now;
             _texts.BeginMoves(); // lane B597: a window moved in the tree keeps its typed-in field's focus
             UnderMinimapRoom(s);
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
@@ -406,6 +431,7 @@ namespace FFXU.Modding
             Shown = shown;
             _texts.EndMoves();
             _texts.Settle(this);
+            ReturnNameEntryKeys();
             Keys();
             GamepadScroll();
         }
@@ -985,7 +1011,8 @@ namespace FFXU.Modding
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
-                    root.RegisterCallback<PointerUpEvent>(_ => { if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick(); });
+                    root.RegisterCallback<PointerDownEvent>(_ => { if (v.Window != null) _texts.WindowPressed(v.Window); }, TrickleDown.TrickleDown);
+                    root.RegisterCallback<PointerUpEvent>(_ => KeepNameEntryKeys());
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
@@ -1780,7 +1807,7 @@ namespace FFXU.Modding
             if (!_views.TryGetValue(w, out var v)) return;
             int index = v.Items.IndexOf(e);
             if (index >= 0) _host.Click(w, index, row);
-            if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick();
+            KeepNameEntryKeys();
         }
 
         // ---- content -------------------------------------------------------------------------------------------------

@@ -51,7 +51,9 @@ namespace FFXU.Runtime.Field
             /// <summary>The model <see cref="Clip"/> is of: a clip never plays on another member's bones.</summary>
             public string ClipModel = "";
             public double Elapsed;
-            public float Floor;
+            /// <summary>The height the feet are drawn at, the ground's height it follows, and where the figure was then.</summary>
+            public float Feet, GroundWas;
+            public Vector3 AtWas;
             public readonly RemoteFigureFloor Ground = new RemoteFigureFloor();
             /// <summary>The HD model that could not be made for this figure: the standard one is drawn instead.</summary>
             public string Broken = "";
@@ -69,6 +71,10 @@ namespace FFXU.Runtime.Field
             public Vector2 Over;
             public VisualElement? Line;
             public bool LineOn;
+            /// <summary>What the tag and its line were last given: a style is written only when it changes.</summary>
+            public bool TagSeen;
+            public Vector2 TagAt, LineAt;
+            public float LineLength;
             public View(RemoteFigure figure, Transform parent)
             {
                 Figure = figure;
@@ -99,6 +105,7 @@ namespace FFXU.Runtime.Field
             var go = new GameObject("Remote figures");
             DontDestroyOnLoad(go);
             Instance = go.AddComponent<RemoteFigureStage>();
+            go.AddComponent<RemoteFigureTagCover>();
         }
 
         private void LateUpdate()
@@ -323,12 +330,14 @@ namespace FFXU.Runtime.Field
             if (v.Clip == null) return false;
 
             var at = GameStateView.FieldPoint(s.Position);
-            if (!InView(planes, at)) return false;
-            float offset = 0f;
-            if (v.Ground.Near(at, out float y))
-                offset = RemoteFigures.FloorOffset(true, y, at.y);
-            v.Floor = cut ? offset : RemoteFigures.Ease(v.Floor, offset, dt);
-            v.Root.transform.SetPositionAndRotation(at + new Vector3(0f, v.Floor, 0f), RemoteFigures.Turn(s.Facing));
+            // before the look at the picture: the ground a figure walks on is followed out of it and back
+            float ground = v.Ground.Stand(at, s.Snapped);
+            v.Feet = cut ? ground : RemoteFigures.FloorStep(v.Feet, v.GroundWas, ground, Vector3.Distance(at, v.AtWas), dt);
+            v.GroundWas = ground;
+            v.AtWas = at;
+            var feet = new Vector3(at.x, v.Feet, at.z);
+            if (!InView(planes, feet)) return false;
+            v.Root.transform.SetPositionAndRotation(feet, RemoteFigures.Turn(s.Facing));
 
             double time = now / 1000.0;
             float seconds = RemoteFigures.ClipSeconds(v.Elapsed, v.Clip.Length);
@@ -423,6 +432,23 @@ namespace FFXU.Runtime.Field
 
         // ---- the name tags -----------------------------------------------------------------------------------------
 
+        private bool _tagsCovered;
+
+        /// <summary>
+        /// Takes every tag off the picture while a Remastered room is held black until its plants are ready. The figures
+        /// stay posed: the black lies over them, and they come with the room in the frame it lifts.
+        /// </summary>
+        internal static void CoverTags(VisualElement? tags, ref bool covered)
+        {
+            bool black = Effects.ScreenFilterView.HoldBlack;
+            if (tags == null || black == covered) return;
+            covered = black;
+            tags.style.opacity = black ? 0f : 1f; // not visibility: a tag's own would show it all the same
+        }
+
+        /// <summary>Called by <see cref="RemoteFigureTagCover"/>, when the frame's hold is decided.</summary>
+        internal void CoverTags() => CoverTags(_tags, ref _tagsCovered);
+
         /// <summary>From the top of the hair to the tag (world units): room for the step's bob.</summary>
         private const float TagGap = 1f;
 
@@ -456,11 +482,11 @@ namespace FFXU.Runtime.Field
                 var v = _views[i];
                 if (!v.Arranged) continue;
                 var place = v.Place;
-                place.Step(dt, !v.TagOn || v.Tag!.resolvedStyle.visibility == Visibility.Hidden);
+                place.Step(dt, !v.TagOn || !v.TagSeen);
                 if (place.Gone)
                 {
                     // laid out but unseen: without display it would lose the size it is arranged by
-                    v.Tag!.style.visibility = Visibility.Hidden;
+                    SeeTag(v, false);
                     ShowLine(v, false);
                     continue;
                 }
@@ -470,15 +496,17 @@ namespace FFXU.Runtime.Field
                     v.Tag!.style.opacity = v.Line!.style.opacity = v.Alpha;
                 }
                 float y = place.Wanted.y + place.Shift;
-                v.Tag!.style.visibility = Visibility.Visible;
-                v.Tag.style.translate = new Translate(place.Box.x, y);
+                SeeTag(v, true);
+                var spot = new Vector2(place.Box.x, y);
+                if (spot != v.TagAt) { v.TagAt = spot; v.Tag!.style.translate = new Translate(spot.x, spot.y); }
                 ShowTag(v, true);
                 float from = y + place.Box.height, length = v.Over.y - from;
                 bool line = place.Shift < -LineFrom && length > 1f;
                 if (line)
                 {
-                    v.Line!.style.translate = new Translate(Mathf.Clamp(v.Over.x, place.Box.xMin + 4f, place.Box.xMax - 4f), from);
-                    v.Line.style.scale = new Scale(new Vector3(1f, length, 1f));
+                    spot = new Vector2(Mathf.Clamp(v.Over.x, place.Box.xMin + 4f, place.Box.xMax - 4f), from);
+                    if (spot != v.LineAt) { v.LineAt = spot; v.Line!.style.translate = new Translate(spot.x, spot.y); }
+                    if (length != v.LineLength) { v.LineLength = length; v.Line!.style.scale = new Scale(new Vector3(1f, length, 1f)); }
                 }
                 ShowLine(v, line);
             }
@@ -499,7 +527,7 @@ namespace FFXU.Runtime.Field
             if (!(width > 0f) || !(height > 0f))
             {
                 // display None has no size: the first frame lays the label out unseen
-                tag.style.visibility = Visibility.Hidden;
+                SeeTag(v, false);
                 Unarrange(v);
                 ShowTag(v, true);
                 return true;
@@ -570,6 +598,7 @@ namespace FFXU.Runtime.Field
             _tags.style.position = Position.Absolute;
             _tags.style.left = _tags.style.top = _tags.style.right = _tags.style.bottom = 0;
             root.Insert(0, _tags);
+            _tagsCovered = false;
             for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
@@ -612,6 +641,9 @@ namespace FFXU.Runtime.Field
                 v.Alpha = -1f;
                 v.TagColor = default;
                 v.TagOn = false;
+                v.TagSeen = true; // a new element is
+                v.TagAt = v.LineAt = new Vector2(float.NaN, 0f);
+                v.LineLength = -1f;
             }
             if (!string.Equals(v.TagText, v.Figure.Name, StringComparison.Ordinal)) v.Tag.text = v.TagText = v.Figure.Name;
             var c = v.Figure.Color;
@@ -630,6 +662,13 @@ namespace FFXU.Runtime.Field
             if (v.Tag == null || v.TagOn == on) return;
             v.TagOn = on;
             v.Tag.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private static void SeeTag(View v, bool seen)
+        {
+            if (v.Tag == null || v.TagSeen == seen) return;
+            v.TagSeen = seen;
+            v.Tag.style.visibility = seen ? Visibility.Visible : Visibility.Hidden;
         }
 
         private static void ShowLine(View v, bool on)

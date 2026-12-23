@@ -18,6 +18,15 @@ local function cut(bytes)
   return bytes:sub(1, n)
 end
 
+-- A name as the window has room for on one line: LINE letters at most, never half of a UTF-16 pair.
+local LINE = 60
+local function line(name)
+  if #name <= LINE then return name end
+  local n = LINE - 1
+  if bit32.band(name:unicode(n), 0xFC00) == 0xD800 then n = n - 1 end
+  return name:sub(1, n) .. "\u{2026}"
+end
+
 -- The payload for a room's number and name.
 function place.encode(room, name)
   local w, bytes = ffxu.bytes.writer(), cut(ffxu.bytes.to_utf8(name))
@@ -28,6 +37,16 @@ function place.encode(room, name)
   return w:str()
 end
 
+-- What a letter that is none is shown as: a control character, and what ends a line or a paragraph, as a space; the marks
+-- nobody sees, which turn the text around or join it, as nothing. Every letter is looked up in here: the classes of a
+-- pattern go by a letter's low byte, so "%c" takes the Japanese comma, U+3001, for a control character.
+local SHOWN = { ["\u{2028}"] = " ", ["\u{2029}"] = " " }
+for i = 0, 0x9F do
+  if i < 0x20 or i > 0x7E then SHOWN[string.char(i)] = " " end
+end
+for mark in ("\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}"
+  .. "\u{2060}\u{2061}\u{2062}\u{2063}\u{2064}\u{2066}\u{2067}\u{2068}\u{2069}\u{FEFF}"):gmatch(".") do SHOWN[mark] = "" end
+
 -- { room, name } of a payload, the name on one line; nil for one that is cut short, too long or not UTF-8.
 function place.decode(payload)
   local r = ffxu.bytes.reader(payload)
@@ -36,7 +55,7 @@ function place.decode(payload)
   local bytes = r:bytes(size)
   local name = r:ok() and ffxu.bytes.from_utf8(bytes)
   if not name then return nil end
-  return { room = room, name = (name:gsub("%c", " ")) }
+  return { room = room, name = (name:gsub(".", SHOWN)) }
 end
 
 -- room: a lib/room.lua room with the channel opened. send(message): true when the link took it. changed(): somebody's
@@ -62,6 +81,7 @@ function place:heard(member, body)
   r:skip(23) -- type u8, from u32, channel u8, flags u8, seq u64, server_ms u64
   local p = place.decode(r:bytes(r:u32()))
   if not p then return end
+  p.name = line(p.name)
   self.of[member.id] = p
   self.changed()
 end
@@ -78,17 +98,18 @@ function place:tick(now, at, most)
   if message and self.send(message) then self.said, self.said_room, self.next_ms = name, at.id, nil end
 end
 
--- For the window: the name of a member's place ("" when nobody said), and whether they are where we are. at: the game's
--- room we are in. posed: the room their last pose names, if one came; it is never older than their place by much, and the
--- place may be another room's by then.
+-- For the window: the name of a member's place (or that it has none yet), and whether they are where we are and can be
+-- seen. at: the game's room we are in. posed: the room their last pose names, if one came; it is never older than their
+-- place by much, and the place may be another room's by then.
 function place:where(member, at, posed)
   if member.id == self.room.me then return at.name, false end
   local p = self.of[member.id]
   local room = posed or p and p.room
-  if not room then return "", false end
-  local here = room == at.id
+  if not room then return "Unknown", false end
+  local ours = room == at.id
+  local here = ours and not member.gone
   if p and p.room == room and p.name ~= "" then return p.name, here end
-  return here and at.name or "", here
+  return ours and at.name or "Elsewhere", here
 end
 
 return place
