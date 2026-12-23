@@ -1,0 +1,302 @@
+-- Chat with the others over the relay (its protocol document, section 6): the messages, and the rules for a line's text.
+-- Chat is the relay's own service, not a room channel: a line goes to the relay, which hands it to whoever may hear it.
+local bytes = ffxu.bytes
+local chat = {}
+
+chat.PARTY, chat.REGION, chat.WORLD, chat.DM = 0, 1, 2, 3
+-- A Say's flags, a Said's, ChatSub's listen bits, a WhoList row's flags.
+chat.SAY_SPOT, chat.SAY_QUICK = 1, 2
+chat.HISTORY, chat.SPOT, chat.QUICK, chat.SYSTEM = 1, 2, 4, 8
+chat.HEAR_WORLD, chat.HEAR_REGION, chat.DM_ANY, chat.DM_ROOM = 1, 2, 4, 8
+chat.IN_ROOM, chat.DM_OPEN, chat.WEB, chat.RECONNECTING = 1, 2, 4, 8
+-- A line has at most this many characters (an emoji is one) and bytes of UTF-8; a text field on the wire this many bytes.
+chat.TEXT_MOST, chat.TEXT_BYTES, chat.WIRE_BYTES = 200, 800, 1024
+chat.HANDLE_BYTES, chat.PREFIX_BYTES, chat.SPOT_MOST, chat.REGION_MOST, chat.ROWS_MOST = 128, 96, 100000, 31, 50
+
+-- ---- the messages ---------------------------------------------------------------------------------------------------
+
+-- Fields in the order of the wire: a name, a kind and the most it may be (a number's value, a text's bytes). `tail`: only
+-- there when the message's flags have that bit. A u64 is digits in text, since a Lua number holds 53 bits.
+local U8, U16, U32 = 0xFF, 0xFFFF, 0xFFFFFFFF
+local SPOT = { { "room", "u16", U16 }, { "x", "f32" }, { "y", "f32" }, { "z", "f32" } }
+local QUICK = { { "template", "u16", U16 }, { "noun_kind", "u8", U8 }, { "noun_id", "u16", U16 } }
+local ROW = { { "id", "u32", U32 }, { "handle", "str", chat.HANDLE_BYTES }, { "color", "u32", U32 }, { "region", "u8", chat.REGION_MOST },
+  { "flags", "u8", U8 } }
+
+local TYPES = {
+  Say = { 0x12, { "scope", "u8", chat.DM }, { "to", "u32", U32 }, { "cid", "u32", U32 }, { "flags", "u8", 3 },
+    { "text", "str", chat.WIRE_BYTES }, { "spot", SPOT, tail = chat.SAY_SPOT }, { "quick", QUICK, tail = chat.SAY_QUICK } },
+  ChatSub = { 0x13, { "listen", "u8", 15 }, { "region", "u8", chat.REGION_MOST }, { "room", "u16", U16 }, { "have_world", "u64" },
+    { "have_region", "u64" } },
+  Who = { 0x14, { "prefix", "str", chat.PREFIX_BYTES }, { "region", "u8", chat.REGION_MOST } },
+  Block = { 0x15, { "id", "u32", U32 }, { "on", "u8", 1 } },
+  Said = { 0x95, { "scope", "u8", chat.DM }, { "flags", "u8", 15 }, { "mid", "u64" }, { "seq", "u64" }, { "server_ms", "u64" },
+    { "from", "u32", U32 }, { "to", "u32", U32 }, { "cid", "u32", U32 }, { "region", "u8", chat.REGION_MOST },
+    { "handle", "str", chat.HANDLE_BYTES }, { "color", "u32", U32 }, { "text", "str", chat.WIRE_BYTES },
+    { "spot", SPOT, tail = chat.SPOT }, { "quick", QUICK, tail = chat.QUICK } },
+  ChatRefused = { 0x96, { "cid", "u32", U32 }, { "reason", "u8", U8 }, { "retry_ms", "u32", U32 } },
+  WhoList = { 0x97, { "total", "u16", U16 }, { "entries", ROW, count = chat.ROWS_MOST } },
+  ContactState = { 0x98, { "id", "u32", U32 }, { "state", "u8", 2 } },
+  ChatHistoryDone = { 0x99, { "scope", "u8", chat.WORLD }, { "region", "u8", chat.REGION_MOST }, { "seq", "u64" } },
+}
+local by_id = {}
+for name, t in pairs(TYPES) do
+  local entry = { id = t[1], name = name, fields = {} }
+  for i = 2, #t do entry.fields[i - 1] = t[i] end
+  TYPES[name], by_id[entry.id] = entry, entry
+end
+
+-- The type byte of a message's name.
+function chat.id(name) return TYPES[name].id end
+-- Is a frame body with this first byte one of the relay's chat messages to us?
+function chat.is(kind) return kind >= 0x95 and kind <= 0x99 end
+
+-- What the fields alone do not say; answers why not, or nil.
+local rules = {}
+function rules.Say(m)
+  if m.cid == 0 then return "cid is 0" end
+  if m.scope ~= chat.DM and m.to ~= 0 then return "a target outside a DM" end
+  if m.spot and m.scope ~= chat.REGION then return "a spot outside region chat" end
+end
+function rules.Block(m) if m.id == 0 then return "no player has the id 0" end end
+function rules.Said(m)
+  if m.scope ~= chat.DM and m.to ~= 0 then return "a target outside a DM" end
+  if m.spot and (m.scope ~= chat.REGION or m.flags % 2 == 1) then return "a spot outside live region chat" end
+  if (m.from == 0) ~= (m.flags >= chat.SYSTEM) then return "a line of nobody that is not the relay's own" end
+end
+function rules.ChatHistoryDone(m) if m.scope == chat.PARTY then return "party history has no such end" end end
+
+local function whole(v, most) return type(v) == "number" and v >= 0 and v <= most and v % 1 == 0 end
+-- A NaN fails the comparison.
+local function near(v) return type(v) == "number" and math.abs(v) <= chat.SPOT_MOST end
+
+local write_fields
+local function write(w, field, v)
+  local kind, most = field[2], field[3]
+  if kind == "u8" or kind == "u16" or kind == "u32" then
+    if not whole(v, most) then return "is not a whole number up to " .. most end
+    w[kind](w, v)
+  elseif kind == "u64" then
+    if type(v) ~= "string" or not v:match("^%d+$") or #v > 20 or #v == 20 and v > "18446744073709551615" then return "is not a u64 in digits" end
+    w:u64(v)
+  elseif kind == "f32" then
+    if not near(v) then return "is out of range" end
+    w:f32(v)
+  elseif kind == "str" then
+    if type(v) ~= "string" then return "is not text" end
+    if #v > most or #bytes.to_utf8(v) > most then return "is over " .. most .. " bytes" end
+    w:str16(v)
+  elseif type(v) ~= "table" then return "is missing"
+  elseif field.count then
+    if #v > field.count then return "has over " .. field.count .. " entries" end
+    w:u8(#v)
+    for i = 1, #v do
+      local why = write_fields(w, kind, v[i])
+      if why then return why end
+    end
+  else return write_fields(w, kind, v) end
+end
+
+write_fields = function(w, fields, from)
+  for i = 1, #fields do
+    local field = fields[i]
+    local v = from[field[1]]
+    if field.tail and bit32.band(from.flags, field.tail) == 0 then
+      if v ~= nil then return field[1] .. " without its flag" end
+    else
+      local why = write(w, field, v)
+      if why then return field[1] .. " " .. why end
+    end
+  end
+end
+
+-- The frame body of a chat message { type = "Say", ... }, or nil and why. A line's text goes out as it is: it comes from
+-- chat.normalize.
+function chat.encode(message)
+  local entry = TYPES[message.type]
+  if not entry then return nil, "no chat message " .. tostring(message.type) end
+  local w = bytes.writer()
+  w:u8(entry.id)
+  local why = write_fields(w, entry.fields, message) or rules[entry.name] and rules[entry.name](message)
+  if not why and entry.name == "Say" then
+    local utf8 = bytes.to_utf8(message.text)
+    local letters = #utf8:gsub("[\128-\191]", "") -- the bytes that begin a character
+    if letters == 0 then why = "the text is empty"
+    elseif letters > chat.TEXT_MOST or #utf8 > chat.TEXT_BYTES then why = "the text is too long" end
+  end
+  if why then return nil, entry.name .. ": " .. why end
+  return w:str()
+end
+
+local read_fields
+local function read(r, field)
+  local kind, most = field[2], field[3]
+  if kind == "u64" then return r:u64() end
+  if kind == "f32" then
+    local v = r:f32()
+    if near(v) then return v end
+    return nil, "is out of range"
+  end
+  if kind == "str" then
+    local from = r:pos()
+    local v = r:str16()
+    if r:pos() - from - 2 > most then return nil, "is over " .. most .. " bytes" end
+    return v
+  end
+  if type(kind) == "string" then
+    local v = r[kind](r)
+    if v > most then return nil, "is over " .. most end
+    return v
+  end
+  if not field.count then return read_fields(r, kind, {}) end
+  local n, list = r:u8(), {}
+  if n > field.count then return nil, "has over " .. field.count .. " entries" end
+  for i = 1, n do
+    local row, why = read_fields(r, kind, {})
+    if not row then return nil, why end
+    if not r:ok() then return nil, "is cut short" end
+    list[i] = row
+  end
+  return list
+end
+
+read_fields = function(r, fields, into)
+  for i = 1, #fields do
+    local field = fields[i]
+    if not field.tail or bit32.band(into.flags, field.tail) ~= 0 then
+      local v, why = read(r, field)
+      if v == nil then return nil, field[1] .. " " .. why end
+      into[field[1]] = v
+    end
+  end
+  return into
+end
+
+-- The chat message in a frame body, or nil and why. Bytes missing or left over are an error, as everywhere on this link.
+function chat.decode(body)
+  local r = bytes.reader(body)
+  local entry = by_id[r:u8()]
+  if not entry then return nil, "unknown" end
+  local message, why = read_fields(r, entry.fields, { type = entry.name })
+  if not r:ok() then return nil, entry.name .. ": it is cut short or its text is not UTF-8" end
+  if message and r:left() > 0 then message, why = nil, r:left() .. " bytes too many" end
+  if message and rules[entry.name] then why = rules[entry.name](message) end
+  if why then return nil, entry.name .. ": " .. why end
+  return message
+end
+
+-- ---- a line's text --------------------------------------------------------------------------------------------------
+
+-- The code points of an emoji's picture (Unicode 15.1's Extended_Pictographic, as the relay's document lists them): first
+-- and last of each range, in order.
+local PICTURES = {
+  0xA9, 0xA9, 0xAE, 0xAE, 0x203C, 0x203C, 0x2049, 0x2049, 0x2122, 0x2122, 0x2139, 0x2139, 0x2194, 0x2199, 0x21A9, 0x21AA,
+  0x231A, 0x231B, 0x2328, 0x2328, 0x2388, 0x2388, 0x23CF, 0x23CF, 0x23E9, 0x23F3, 0x23F8, 0x23FA, 0x24C2, 0x24C2, 0x25AA, 0x25AB,
+  0x25B6, 0x25B6, 0x25C0, 0x25C0, 0x25FB, 0x25FE, 0x2600, 0x2605, 0x2607, 0x2612, 0x2614, 0x2685, 0x2690, 0x2705, 0x2708, 0x2712,
+  0x2714, 0x2714, 0x2716, 0x2716, 0x271D, 0x271D, 0x2721, 0x2721, 0x2728, 0x2728, 0x2733, 0x2734, 0x2744, 0x2744, 0x2747, 0x2747,
+  0x274C, 0x274C, 0x274E, 0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2763, 0x2767, 0x2795, 0x2797, 0x27A1, 0x27A1, 0x27B0, 0x27B0,
+  0x27BF, 0x27BF, 0x2934, 0x2935, 0x2B05, 0x2B07, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50, 0x2B55, 0x2B55, 0x3030, 0x3030, 0x303D, 0x303D,
+  0x3297, 0x3297, 0x3299, 0x3299, 0x1F000, 0x1F0FF, 0x1F10D, 0x1F10F, 0x1F12F, 0x1F12F, 0x1F16C, 0x1F171, 0x1F17E, 0x1F17F,
+  0x1F18E, 0x1F18E, 0x1F191, 0x1F19A, 0x1F1AD, 0x1F1E5, 0x1F201, 0x1F20F, 0x1F21A, 0x1F21A, 0x1F22F, 0x1F22F, 0x1F232, 0x1F23A,
+  0x1F23C, 0x1F23F, 0x1F249, 0x1F3FA, 0x1F400, 0x1F53D, 0x1F546, 0x1F64F, 0x1F680, 0x1F6FF, 0x1F774, 0x1F77F, 0x1F7D5, 0x1F7FF,
+  0x1F80C, 0x1F80F, 0x1F848, 0x1F84F, 0x1F85A, 0x1F85F, 0x1F888, 0x1F88F, 0x1F8AE, 0x1F8FF, 0x1F90C, 0x1F93A, 0x1F93C, 0x1F945,
+  0x1F947, 0x1FAFF, 0x1FC00, 0x1FFFD,
+}
+local function picture(c)
+  if c < 0xA9 or c >= 0x3300 and c < 0x1F000 then return false end
+  local low, high = 1, #PICTURES / 2
+  while low <= high do
+    local mid = math.floor((low + high) / 2)
+    if c < PICTURES[2 * mid - 1] then high = mid - 1
+    elseif c > PICTURES[2 * mid] then low = mid + 1
+    else return true end
+  end
+  return false
+end
+
+-- What a character is to the rules: nil for an ordinary one.
+local SPACE, DROP, JOINER, MARK, TINT = 1, 2, 3, 4, 5
+local ODD = { [0xA0] = SPACE, [0x1680] = SPACE, [0x2028] = SPACE, [0x2029] = SPACE, [0x202F] = SPACE, [0x205F] = SPACE, [0x3000] = SPACE,
+  [0x61C] = DROP, [0x180E] = DROP, [0x200B] = DROP, [0x200C] = DROP, [0x200E] = DROP, [0x200F] = DROP, [0x2060] = DROP, [0xFEFF] = DROP,
+  [0x200D] = JOINER, [0xFE0F] = TINT }
+local function kind_of(c)
+  if c < 0x300 then
+    if c > 0xA0 or c > 32 and c < 127 then return nil end
+    if c < 32 or c >= 127 and c < 0xA0 then return (c == 9 or c == 10 or c == 13) and SPACE or DROP end
+    return SPACE
+  end
+  if c <= 0x36F then return MARK end
+  if c >= 0x3001 and c < 0xFE00 then return nil end
+  if c >= 0x2000 and c <= 0x200A then return SPACE end
+  if c >= 0x202A and c <= 0x202E or c >= 0x2066 and c <= 0x2069 then return DROP end
+  if c >= 0x1AB0 and c <= 0x1AFF or c >= 0x1DC0 and c <= 0x1DFF or c >= 0x20D0 and c <= 0x20FF or c >= 0xFE20 and c <= 0xFE2F then return MARK end
+  if c >= 0x1F3FB and c <= 0x1F3FF then return TINT end
+  return ODD[c]
+end
+
+-- The text as the relay will pass it on (its document, 6.2), so that what the player sees counted is what counts: no
+-- control or invisible characters, two accents on a letter at most, one space between words. Nil and "empty" or "too_long".
+function chat.normalize(text)
+  if not text:find("[^\33-\126]") then -- one plain word, as most of the work would find out one by one
+    if text == "" then return nil, "empty" end
+    if #text > chat.TEXT_MOST then return nil, "too_long" end
+    return text
+  end
+  local units = { text:unicode(1, #text) }
+  local n, codes, at = 0, {}, {}
+  local i = 1
+  while i <= #units do
+    local c = units[i]
+    n = n + 1
+    at[n] = i
+    if c >= 0xD800 and c < 0xDC00 and units[i + 1] then
+      c = 0x10000 + (c - 0xD800) * 0x400 + units[i + 1] - 0xDC00
+      i = i + 1
+    end
+    codes[n] = c
+    i = i + 1
+  end
+  at[n + 1] = #units + 1
+  -- Runs of characters that stay are cut out of the text whole: from the character `start` on. A space is owed until
+  -- something follows it.
+  local out, letters, start, owed, marks, emoji = {}, 0, nil, false, 0, false
+  for k = 1, n do
+    local c = codes[k]
+    local kind = kind_of(c)
+    local keep = kind == nil or kind == TINT
+    if kind == nil then marks, emoji = 0, picture(c)
+    elseif kind == TINT then marks = 0
+    elseif kind == MARK then
+      marks, emoji = marks + 1, false
+      keep = marks <= 2
+    elseif kind == SPACE then marks, emoji = 0, false
+    elseif kind == JOINER then
+      if emoji then
+        local next_one = k + 1
+        while codes[next_one] and (kind_of(codes[next_one]) == DROP or kind_of(codes[next_one]) == JOINER) do next_one = next_one + 1 end
+        keep = codes[next_one] ~= nil and picture(codes[next_one])
+        if keep then marks = 0 end
+      end
+      emoji = false
+    end
+    if keep then
+      if owed and letters > 0 then
+        out[#out + 1] = " "
+        letters = letters + 1
+      end
+      owed, letters = false, letters + 1
+      start = start or k
+    elseif start then
+      out[#out + 1] = text:sub(at[start], at[k] - 1)
+      start = nil
+    end
+    if kind == SPACE then owed = true end
+  end
+  if start then out[#out + 1] = text:sub(at[start]) end
+  if letters == 0 then return nil, "empty" end
+  local line = table.concat(out)
+  if letters > chat.TEXT_MOST or #bytes.to_utf8(line) > chat.TEXT_BYTES then return nil, "too_long" end
+  return line
+end
+
+return chat
