@@ -96,6 +96,13 @@ Shader "Hidden/FFXU/Map/Markers"
                     sd = min(sd, Wedge(p, float2(0, 0), n, 1.08 * float2(cos(a + 1.2566371), sin(a + 1.2566371))));
                 }
             }
+            else if (shape == 9)
+            {
+                // a waypoint's pin (lane B602): a round head with a hole, its tip 1.15 below the middle (MapMarkers.PinTip)
+                float2 head = p - float2(0, .42);
+                sd = min(length(head) - .74, Wedge(p, float2(0, -1.15), float2(.68, .13), float2(-.68, .13)));
+                detail = -saturate(1.5 - length(head) / .24);
+            }
             else sd = length(p) - 1;
             float outline = .26 + px;
             float body = saturate(.5 - sd / (2 * aa));

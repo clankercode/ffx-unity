@@ -1,0 +1,228 @@
+// FFXU (lane B602, mp-world-marks): mod API 62's map markers — the heading arrow in map space, the player, ping and
+// waypoint icons, over_fog, the larger caps (and the old ones for older mods).
+using System;
+using System.Collections.Generic;
+using FFXU.Modding;
+using FFXU.Runtime;
+using FFXU.Runtime.RoomMap;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed class ModWorldMarksTests
+    {
+        // ---- the heading arrow -------------------------------------------------------------------------------------
+
+        // looking straight down with yaw 0 the map's up is Unity's +z and its right +x
+        private static MapProjector Down(float yaw) =>
+            new MapProjector(new MapPose(MapData.World(10, -5, 20), yaw, 90, 200, 30), new Vector2(400, 400), 500);
+
+        [TestCase(0f, 1f, 0f)]
+        [TestCase(Mathf.PI / 2, 0f, 1f)]
+        [TestCase(Mathf.PI, -1f, 0f)]
+        [TestCase(-Mathf.PI / 2, 0f, -1f)]
+        [TestCase(Mathf.PI / 4, .70711f, .70711f)]
+        [TestCase(Mathf.PI * 2 + Mathf.PI / 2, 0f, 1f)]
+        public void TheArrowPointsAlongItsHeadingOnTheMap(float heading, float x, float y)
+        {
+            Assert.That(MapMarkers.TryHeading(Down(0), MapData.World(10, -5, 20), heading, out var up), Is.True);
+            Assert.That(up.x, Is.EqualTo(x).Within(.01f));
+            Assert.That(up.y, Is.EqualTo(y).Within(.01f));
+        }
+
+        [Test]
+        public void TheArrowTurnsWithTheMinimap()
+        {
+            // the map turned a quarter (its heading is Unity's +x): what pointed right now points up
+            Assert.That(MapMarkers.TryHeading(Down(90), MapData.World(10, -5, 20), 0, out var up), Is.True);
+            Assert.That(up.x, Is.EqualTo(0).Within(.01f));
+            Assert.That(up.y, Is.EqualTo(1).Within(.01f));
+        }
+
+        [Test]
+        public void TheArrowPointsWhereThatHeadingWalksInFieldSpace()
+        {
+            // a heading h walks along (cos h, sin h) in the field's own x and z: the arrow points at the next step
+            var projector = new MapProjector(new MapPose(MapData.World(10, -5, 20), 37, 56, 300, 30), new Vector2(900, 700), 900);
+            for (int i = 0; i < 12; i++)
+            {
+                float h = i * Mathf.PI / 6;
+                Assert.That(MapMarkers.TryHeading(projector, MapData.World(10, -5, 20), h, out var up), Is.True);
+                projector.Project(MapData.World(10, -5, 20), out var from);
+                projector.Project(MapData.World(10 + Mathf.Cos(h) * 2, -5, 20 + Mathf.Sin(h) * 2), out var to);
+                Assert.That(Vector2.Angle(up, to - from), Is.LessThan(2f), $"heading {h}");
+            }
+        }
+
+        [Test]
+        public void NoHeadingIsNoArrow()
+        {
+            Assert.That(MapMarkers.TryHeading(Down(0), MapData.World(10, -5, 20), float.NaN, out var up), Is.False);
+            Assert.That(up, Is.EqualTo(Vector2.up), "drawn upright");
+        }
+
+        // ---- the icons ---------------------------------------------------------------------------------------------
+
+        private static MapMarker Mark(MarkerKind look, float facing = float.NaN) =>
+            new MapMarker { Icon = MarkerKind.Mod, Look = look, Facing = facing, Size = 1, Colour = MapMarkers.Colour(look) };
+
+        [Test]
+        public void ThePlayerIconIsAnArrowWithAHeadingAndADotWithout()
+        {
+            Assert.That(MapMarkers.ShapeOf(Mark(MarkerKind.OtherPlayer, 1)), Is.EqualTo(MapMarkers.Shape(MarkerKind.Player)), "the dart");
+            Assert.That(MapMarkers.ShapeOf(Mark(MarkerKind.OtherPlayer)), Is.EqualTo(MapMarkers.Shape(MarkerKind.Party)), "a dot points nowhere");
+            Assert.That(MapMarkers.Colour(MarkerKind.OtherPlayer), Is.Not.EqualTo(MapMarkers.Colour(MarkerKind.Player)), "never the player's own gold");
+            Assert.That(MapMarkers.Radius(MarkerKind.OtherPlayer), Is.LessThan(MapMarkers.Radius(MarkerKind.Player)));
+        }
+
+        [Test]
+        public void OnlyThePlayerIconTurnsTheOthersGetAPointer()
+        {
+            Assert.That(MapMarkers.Turns(Mark(MarkerKind.OtherPlayer, 1)), Is.True);
+            foreach (var look in new[] { MarkerKind.Mod, MarkerKind.Chest, MarkerKind.Ping, MarkerKind.Waypoint, MarkerKind.Exit })
+                Assert.That(MapMarkers.Turns(Mark(look, 1)), Is.False, look.ToString());
+            Assert.That(MapMarkers.Turns(MapMarker.Of(MarkerKind.OneWay, Vector3.zero)), Is.True, "the game's own arrows turn as before");
+        }
+
+        [Test]
+        public void TheWaypointHasItsOwnShapeAndBothAreInTheLegend()
+        {
+            int pin = MapMarkers.Shape(MarkerKind.Waypoint);
+            foreach (MarkerKind kind in Enum.GetValues(typeof(MarkerKind)))
+                if (kind != MarkerKind.Waypoint) Assert.That(MapMarkers.Shape(kind), Is.Not.EqualTo(pin), kind.ToString());
+            Assert.That(MapView.LegendKinds, Does.Contain(MarkerKind.Waypoint));
+            Assert.That(MapView.LegendKinds, Does.Contain(MarkerKind.OtherPlayer));
+            Assert.That(MapMarkers.LegendOf(Mark(MarkerKind.Waypoint)), Is.EqualTo(MarkerKind.Waypoint));
+            Assert.That(MapMarkers.LegendOf(Mark(MarkerKind.Ping)), Is.EqualTo(MarkerKind.Ping));
+            Assert.That(MapMarkers.LegendOf(Mark(MarkerKind.Chest)), Is.EqualTo(MarkerKind.Mod), "as in API 37: a mod's chest is a mod's marker");
+        }
+
+        [Test]
+        public void MarksOfASpotStayOnItAndThingsStillMoveApart()
+        {
+            foreach (var look in new[] { MarkerKind.OtherPlayer, MarkerKind.Ping, MarkerKind.Waypoint })
+                Assert.That(MapMarkers.StandsStill(Mark(look)), Is.True, look.ToString());
+            Assert.That(MapMarkers.StandsStill(Mark(MarkerKind.Mod)), Is.False);
+            Assert.That(MapMarkers.StandsStill(MapMarker.Of(MarkerKind.Ping, Vector3.zero)), Is.False, "the game's own ping as before");
+        }
+
+        // ---- over_fog ----------------------------------------------------------------------------------------------
+
+        [Test]
+        public void OverFogShowsAMarkWhereTheFogHidesAChest()
+        {
+            var hidden = new byte[MapFog.BitmapBytes];
+            var mark = Mark(MarkerKind.OtherPlayer);
+            Assert.That(MapFog.ShowsMarker(true, hidden, 0, 0, 40f, mark), Is.False, "fogged unless asked");
+            mark.OverFog = true;
+            Assert.That(MapFog.ShowsMarker(true, hidden, 0, 0, 40f, mark), Is.True);
+            Assert.That(MapFog.AlwaysVisible(mark), Is.True, "and it does not fade with the fog's edge");
+            Assert.That(MapFog.ShowsMarker(true, hidden, 0, 0, 40f, MapMarker.Of(MarkerKind.Chest, Vector3.zero)), Is.False);
+        }
+
+        [Test]
+        public void TheMapHoldsEveryModsMarkersBesideTheRoomsOwn()
+        {
+            Assert.That(MarkerMesh.Capacity, Is.GreaterThanOrEqualTo(ModMarkerRegistry.MaxMarkers62 + 128));
+            Assert.That(MarkerMesh.Quads, Is.GreaterThanOrEqualTo(MarkerMesh.Capacity * 3), "a mark, its rim pointer or heading, its ring");
+        }
+    }
+
+    public sealed partial class ModdingTests
+    {
+        [Test]
+        public void Api62MarkersTakeTheNewIconsHeadingAndOverFog()
+        {
+            Write("m62", @"
+                ffxu.map_markers.set('p', { room = 7, x = 1, y = 2, z = 3, icon = 'player', heading = 1.5, over_fog = true, label = 'Ann' })
+                ffxu.map_markers.set('g', { room = 7, x = 1, y = 2, z = 3, icon = 'ping' })
+                ffxu.map_markers.set('w', { room = 7, x = 1, y = 2, z = 3, icon = 'waypoint', pinned = false })
+                ffxu.map_markers.set('s', { room = 7, x = 1, y = 2, z = 3 })
+                local out = {}
+                for _, r in ipairs(ffxu.map_markers.list()) do
+                    out[#out + 1] = r.icon .. ',' .. tostring(r.heading) .. ',' .. tostring(r.over_fog) .. ',' .. tostring(r.pinned)
+                end
+                ffxu.log(table.concat(out, ' '))
+            ", Toml("m62", 62));
+            var host = Load();
+            Assert.That(host.Find("m62").Running, Is.True, host.Find("m62").Error);
+            Assert.That(LastLine(_services, "m62"), Is.EqualTo("player,1.5,true,true ping,nil,false,true waypoint,nil,false,false star,nil,false,false"));
+            var p = host.Markers.Find("m62", "p").Marker;
+            Assert.That(p.Icon, Is.EqualTo(MarkerKind.Mod), "never taken for the player's own arrow");
+            Assert.That(p.Look, Is.EqualTo(MarkerKind.OtherPlayer));
+            Assert.That(p.Facing, Is.EqualTo(1.5f));
+            Assert.That(p.OverFog, Is.True);
+            Assert.That(p.Layer, Is.EqualTo(3), "over the room's things, under the player's arrow");
+            Assert.That(host.Markers.Find("m62", "s").Marker.Layer, Is.EqualTo(2), "the star as in API 37");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api62MarkersRefuseABadHeadingAndOlderModsSeeNoneOfIt()
+        {
+            Write("m62", @"
+                local base = { room = 7, x = 1, y = 2, z = 3 }
+                local function try(k, v) local s = { room = 7, x = 1, y = 2, z = 3 }; s[k] = v; return tostring((pcall(ffxu.map_markers.set, 'a', s))) end
+                ffxu.log(try('heading', 'north') .. ' ' .. try('heading', 0 / 0) .. ' ' .. try('heading', 1 / 0) .. ' ' .. try('icon', 'ball')
+                    .. ' ' .. try('over_fog', 1) .. ' ' .. #ffxu.map_markers.list())
+            ", Toml("m62", 62));
+            Write("m61", @"
+                local fine, why = pcall(ffxu.map_markers.set, 'a', { room = 7, x = 1, y = 2, z = 3, icon = 'player' })
+                ffxu.map_markers.set('b', { room = 7, x = 1, y = 2, z = 3, heading = 'north', over_fog = true })
+                local r = ffxu.map_markers.list()[1]
+                ffxu.log(tostring(fine) .. ' ' .. tostring(string.find(why, 'player', 1, true)) .. ' ' .. tostring(r.heading) .. ' ' .. tostring(r.over_fog))
+            ", Toml("m61", 61));
+            var host = Load();
+            Assert.That(host.Find("m62").Running, Is.True, host.Find("m62").Error);
+            Assert.That(host.Find("m61").Running, Is.True, host.Find("m61").Error);
+            Assert.That(LastLine(_services, "m62"), Is.EqualTo("false false false false false 0"));
+            Assert.That(LastLine(_services, "m61"), Is.EqualTo("false nil nil nil"), "API 37's icons and fields only");
+            Assert.That(host.Markers.Find("m61", "b").Marker.OverFog, Is.False);
+            Assert.That(float.IsNaN(host.Markers.Find("m61", "b").Marker.Facing), Is.True);
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api62ModsHoldSixtyFourMarkersAndAllModsAHundredAndTwentyEight()
+        {
+            const string fill = @"
+                local ok = 0
+                for i = 1, 70 do if pcall(ffxu.map_markers.set, 'm' .. i, { room = 1, x = i, y = 0, z = 0 }) then ok = ok + 1 end end
+                ffxu.log(ok)
+            ";
+            Write("a-new", fill, Toml("a-new", 62));
+            Write("b-old", fill, Toml("b-old", 37));
+            Write("c-new", fill, Toml("c-new", 62));
+            Write("d-new", fill, Toml("d-new", 62));
+            var host = Load();
+            var held = new List<string>();
+            foreach (string id in new[] { "a-new", "b-old", "c-new", "d-new" })
+            {
+                Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+                held.Add(LastLine(_services, id));
+            }
+            Assert.That(held, Is.EqualTo(new[] { "64", "16", "48", "0" }), "64 a mod, an older one 16 beside them, 128 in all");
+            Assert.That(host.Markers.Markers.Count, Is.EqualTo(128));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api62OlderModsKeepSixtyFourBetweenThem()
+        {
+            const string fill = @"
+                local ok = 0
+                for i = 1, 17 do if pcall(ffxu.map_markers.set, 'm' .. i, { room = 1, x = i, y = 0, z = 0 }) then ok = ok + 1 end end
+                ffxu.log(ok)
+            ";
+            Write("a-new", fill, Toml("a-new", 62));
+            for (int i = 0; i < 5; i++) Write("old" + i, fill, Toml("old" + i, 37));
+            var host = Load();
+            Assert.That(LastLine(_services, "a-new"), Is.EqualTo("17"));
+            var old = new List<string>();
+            for (int i = 0; i < 5; i++) old.Add(LastLine(_services, "old" + i));
+            Assert.That(old, Is.EqualTo(new[] { "16", "16", "16", "16", "0" }), "the newer mod's markers do not count against them");
+            host.UnloadAll();
+        }
+    }
+}

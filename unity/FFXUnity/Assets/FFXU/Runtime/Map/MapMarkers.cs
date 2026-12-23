@@ -9,8 +9,8 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    // OneWay (lane B579) is last, so the number of every kind before it stays what it was
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer, Mod, OneWay }
+    // OneWay (lane B579) and a mod's OtherPlayer and Waypoint (lane B602) are last, so the number of every kind before them stays what it was
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer, Mod, OneWay, OtherPlayer, Waypoint }
 
     /// <summary>
     /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
@@ -41,6 +41,8 @@ namespace FFXU.Runtime.RoomMap
         /// choice, mod API 37). Every other kind draws as itself whatever this says.
         /// </summary>
         public MarkerKind Look;
+        /// <summary>Lane B602: shown where the fog of war hides a chest too (<see cref="MapFog.AlwaysVisible"/>).</summary>
+        public bool OverFog;
 
         /// <summary>A marker of <paramref name="icon"/> with that icon's colour, order and rim behaviour.</summary>
         public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
@@ -163,6 +165,8 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Primer => new Color32(255, 132, 206, 255), // the pink of the Al Bhed letters one knows (B47)
             MarkerKind.Mod => new Color32(198, 172, 255, 255),   // a mod's own: lavender, unlike the game's markers (B436)
             MarkerKind.OneWay => new Color32(138, 184, 255, 255), // cornflower, a sea-glass blue no other arrow takes (B579)
+            MarkerKind.OtherPlayer => new Color32(96, 222, 255, 255), // another player (B602): cyan, never the player's own gold
+            MarkerKind.Waypoint => new Color32(150, 240, 120, 255),   // a spot to walk to (B602): green, no other marker's
             _ => new Color32(255, 255, 255, 255)
         };
 
@@ -181,6 +185,8 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Exit => 4.4f,
             MarkerKind.OneWay => 4.6f,
             MarkerKind.Ping => 2.6f,
+            MarkerKind.OtherPlayer => 5.2f,
+            MarkerKind.Waypoint => 4.6f,
             _ => 3
         };
 
@@ -191,8 +197,46 @@ namespace FFXU.Runtime.RoomMap
         internal static MarkerKind LookOf(in MapMarker m) => m.Icon == MarkerKind.Mod ? m.Look : m.Icon;
         internal static int Shape(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, MarkerKind.Mod => 8, _ => 0
+            MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay or MarkerKind.OtherPlayer => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, MarkerKind.Mod => 8, MarkerKind.Waypoint => 9, _ => 0
         };
+
+        // ---- a mod's marks of players and spots (lane B602, mod API 62) ----
+
+        /// <summary>Whether a mod's marker says "someone or something is right here" (another player, a ping, a waypoint).</summary>
+        private static bool IsMark(in MapMarker m) =>
+            m.Icon == MarkerKind.Mod && m.Look is MarkerKind.OtherPlayer or MarkerKind.Ping or MarkerKind.Waypoint;
+
+        /// <summary>The shape a marker is drawn with: its look's, but another player without a heading is a dot, not an arrow
+        /// that would point somewhere it does not mean.</summary>
+        internal static int ShapeOf(in MapMarker m) =>
+            m.Icon == MarkerKind.Mod && m.Look == MarkerKind.OtherPlayer && float.IsNaN(m.Facing) ? 0 : Shape(LookOf(m));
+
+        /// <summary>Whether a marker's own shape turns to its facing. Of a mod's icons only the player arrow does: a turned chest
+        /// or star says nothing, so those stay upright and get a small pointer beside them.</summary>
+        internal static bool Turns(in MapMarker m) => m.Icon != MarkerKind.Mod || m.Look == MarkerKind.OtherPlayer;
+
+        /// <summary>Whether a marker stays exactly where it is on the map (<see cref="Spread"/> moves other things apart): a mark of a
+        /// spot that was moved aside would mark another spot.</summary>
+        internal static bool StandsStill(in MapMarker m) => IsMark(m);
+
+        /// <summary>What the legend calls a marker: a mod's player, ping or waypoint by its own name, any other of a mod's icons "Mod marker".</summary>
+        internal static MarkerKind LegendOf(in MapMarker m) => IsMark(m) ? m.Look : m.Icon;
+
+        /// <summary>How far the waypoint pin's tip is below its middle, in radii (MapMarkers.shader): the tip stands on the spot.</summary>
+        internal const float PinTip = 1.15f;
+
+        /// <summary>
+        /// The way a marker that faces <paramref name="facing"/> (the game's yaw, radians) points on the picture, a unit vector with y up:
+        /// it follows the map's own turn and tilt. False, and straight up, with no facing or none that shows.
+        /// </summary>
+        internal static bool TryHeading(in MapProjector projector, Vector3 position, float facing, out Vector2 up)
+        {
+            up = Vector2.up;
+            if (float.IsNaN(facing) || !projector.Project(position, out var from) || !projector.Project(position + Facing(facing) * 12, out var ahead)
+                || (ahead - from).sqrMagnitude <= 1e-4f) return false;
+            up = (ahead - from).normalized;
+            return true;
+        }
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6;
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
@@ -215,7 +259,7 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static float Reach(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, MarkerKind.Mod => 1.5f, _ => 1.3f
+            MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay or MarkerKind.OtherPlayer => 1.6f, MarkerKind.Waypoint => 1.55f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, MarkerKind.Mod => 1.5f, _ => 1.3f
         };
 
         /// <summary>
@@ -227,9 +271,15 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// The icons a mod's marker can take, by the name <c>ffxu.map_markers.set</c> takes (mod API 37): the star
         /// and the game's own chest, save sphere, exit and primer shapes, in the mod's colour. False for any other name.
+        /// With <paramref name="marks"/> (mod API 62) also "player", "ping" and "waypoint".
         /// </summary>
-        public static bool TryModIcon(string name, out MarkerKind look)
+        public static bool TryModIcon(string name, out MarkerKind look, bool marks = false)
         {
+            if (marks)
+            {
+                look = name switch { "player" => MarkerKind.OtherPlayer, "ping" => MarkerKind.Ping, "waypoint" => MarkerKind.Waypoint, _ => MarkerKind.None };
+                if (look != MarkerKind.None) return true;
+            }
             look = name switch
             {
                 "star" => MarkerKind.Mod, "chest" => MarkerKind.Chest, "save" => MarkerKind.SaveSphere, "exit" => MarkerKind.Exit, "primer" => MarkerKind.Primer, _ => MarkerKind.None
@@ -463,8 +513,11 @@ namespace FFXU.Runtime.RoomMap
     {
         [StructLayout(LayoutKind.Sequential)]
         private struct Vertex { public Vector3 Position; public Color32 Colour; public Vector4 Uv, Data; }
-        public const int Capacity = 192;
-        private NativeArray<Vertex> _vertices = new(Capacity * 4, Allocator.Persistent);
+        /// <summary>The most markers a frame: every mod's (128, lane B602) and as many of the room's own.</summary>
+        public const int Capacity = 256;
+        /// <summary>The most quads: a marker may add a ring and a pointer.</summary>
+        public const int Quads = Capacity * 3;
+        private NativeArray<Vertex> _vertices = new(Quads * 4, Allocator.Persistent);
         public readonly Mesh Mesh = new() { name = "Map markers", hideFlags = HideFlags.HideAndDontSave };
         public int Count { get; private set; }
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices
@@ -473,13 +526,13 @@ namespace FFXU.Runtime.RoomMap
         public MarkerMesh()
         {
             Mesh.MarkDynamic();
-            Mesh.SetVertexBufferParams(Capacity * 4,
+            Mesh.SetVertexBufferParams(Quads * 4,
                 new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
                 new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4));
-            var indices = new ushort[Capacity * 6];
-            for (int q = 0; q < Capacity; q++)
+            var indices = new ushort[Quads * 6];
+            for (int q = 0; q < Quads; q++)
             {
                 int i = q * 6, v = q * 4;
                 indices[i] = (ushort)v; indices[i + 1] = (ushort)(v + 1); indices[i + 2] = (ushort)(v + 2);
@@ -502,7 +555,7 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public void Add(Vector2 centre, Vector2 up, int shape, float radius, Color32 colour, float variant = 0, float pulse = 0)
         {
-            if (Count >= Capacity) return;
+            if (Count >= Quads) return;
             float half = radius * MapMarkers.Pad;
             var right = new Vector2(up.y, -up.x) * half;
             up *= half;
