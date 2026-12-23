@@ -36,6 +36,11 @@ namespace FFXU.Modding
         private double _mouseUsed = double.NegativeInfinity;
         private string _askedBy;
         private int _askedFrame = -2;
+        /// <summary>The item whose <c>focus = true</c> has not been answered yet (a hidden window has no fields so far).</summary>
+        private ModTextInput _waiting;
+        private ModWindow _waitingIn;
+        /// <summary>The field that had the keys at the end of the last frame, unless the player or its mod let them go.</summary>
+        private Field _kept;
 
         /// <summary>EditMode tests: the host whose input is held (they have no <see cref="GameHost.Instance"/>).</summary>
         internal GameHost HostForTest;
@@ -199,6 +204,7 @@ namespace FFXU.Modding
         private void Enter(Field f)
         {
             if (_focused == f && HasKeys(f)) return;
+            _waiting = null;
             _focused = f; // before the old field hears of it: the keys go from one to the other without being let go
             FfxuKeys.FocusField(f.Box); // inside an event the change is still to come: Settle checks that it did
             Hold();
@@ -207,6 +213,7 @@ namespace FFXU.Modding
         /// <summary>The field that has the keys lets them go.</summary>
         internal void Leave()
         {
+            _kept = null;
             if (_focused is not { } f) return;
             FfxuKeys.SetInputFocusable(f.Box, false); // blurs it: Left follows from its FocusOut
             Left(f);
@@ -234,24 +241,45 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// A mod's own ask for the keys (<c>ffxu.ui.focus</c>, <c>focus = true</c>), answered once: a window that is not
-        /// on the screen gets nothing now or later, and nobody else's keys are taken (another mod's field, an FFXU text
-        /// box, dialog or key bind). Asks on frames in a row are one ask, so a mod that asks every frame cannot undo the
-        /// player's Esc for ever.
+        /// A mod's own ask for the keys, answered once and never with somebody else's (another mod's field, an FFXU text
+        /// box, dialog or key bind). <c>ffxu.ui.focus</c> is answered now or not at all. An item's <c>focus = true</c>
+        /// waits until its window is on the screen and nothing of FFXU's has the input: a mod may draw its
+        /// window under the loading screen. It does not wait behind another mod's field. Asks on frames in a row are one ask, so
+        /// a mod that asks every frame cannot undo the player's Esc for ever.
         /// </summary>
         private void Answer(ModWindows view)
         {
             var ask = _host.TakeFocusAsk();
-            if (ask.Window is not { } w) return;
+            if (ask.Window is not { } w) { Waiting(view); return; }
+            _waiting = null;
             if (ask.Input == null) { if (_focused?.Window == w) Leave(); return; }
             bool again = _askedBy == w.ModId && ModKeys.Frame - _askedFrame <= 1;
             _askedBy = w.ModId;
             _askedFrame = ModKeys.Frame;
-            if (!view.Has(w) || !view.IsShown(w) || w.Collapsed || Of(ask.Input) is not { } f) return;
-            if (_focused != null) { if (_focused.Window.ModId == w.ModId) Enter(f); return; }
+            var f = view.Has(w) && OnScreen(view, w) ? Of(ask.Input) : null;
+            if (_focused != null) { if (f != null && _focused.Window.ModId == w.ModId) Enter(f); return; }
+            if (again) return;
+            if (f != null && InputFree()) Enter(f);
+            else if (ask.Waits) Wait(w, ask.Input);
+        }
+
+        private void Wait(ModWindow w, ModTextInput input) { _waitingIn = w; _waiting = input; }
+
+        private void Waiting(ModWindows view)
+        {
+            if (_waiting is not { } input) return;
+            var w = _waitingIn;
+            if (_focused != null && _focused.Input != input || !input.WantsKeys || !view.Has(w) || !w.Inputs.Contains(input)) _waiting = null;
+            else if (OnScreen(view, w) && Of(input) is { } f && InputFree()) Enter(f);
+        }
+
+        private static bool OnScreen(ModWindows view, ModWindow w) => view.IsShown(w) && !w.Collapsed;
+
+        /// <summary>Nothing of FFXU's holds the player's input or types with it.</summary>
+        private bool InputFree()
+        {
             var host = HostForTest != null ? HostForTest : GameHost.Instance;
-            if (again || host != null && host.Captured || !FfxuKeys.ScreenInputFree() || FfxuKeys.BindingKey()) return;
-            Enter(f);
+            return (host == null || !host.Captured) && FfxuKeys.ScreenInputFree() && !FfxuKeys.BindingKey();
         }
 
         // ---- the mouse and the pad -------------------------------------------------------------------------------------
@@ -330,6 +358,8 @@ namespace FFXU.Modding
         {
             if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
             ReadMouse();
+            // a movie or the Esc menu took the window away: with focus = true it has the keys again when it is back
+            if (_kept is { } kept && kept.Input.WantsKeys && view.Has(kept.Window) && !view.IsShown(kept.Window)) Wait(kept.Window, kept.Input);
             Answer(view); // before the fields that are gone let go: a window may hand its keys to the next one
             for (int i = _fields.Count - 1; i >= 0; i--)
             {
@@ -344,6 +374,7 @@ namespace FFXU.Modding
             for (int i = 0; i < _fields.Count; i++)
                 if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
             if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
+            _kept = _focused;
         }
 
         internal void Dispose()
@@ -351,6 +382,7 @@ namespace FFXU.Modding
             Leave();
             foreach (var f in _fields) f.Box.RemoveFromHierarchy();
             _fields.Clear();
+            _waiting = null;
             ModKeys.TextInputPad = null;
         }
     }

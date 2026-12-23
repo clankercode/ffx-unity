@@ -75,18 +75,26 @@ end
 -- send on, and to read with room:newest. Only bodies of this kind (the payload's first byte) and of `most` bytes at most
 -- are kept, one a member, and never decoded here: a flood costs a frame no more than one message of each.
 function room:open(channel, kind, most)
-  self.opened[channel] = { kind = kind, most = most, waiting = {} }
+  self.opened[channel] = { kind = kind, most = most, waiting = {}, at = 0 }
 end
 
--- Calls read(member, body) for each member whose newest message on an opened channel was not read yet.
-function room:newest(channel, read)
-  local waiting = self.opened[channel].waiting
+-- Calls read(member, body) for each member whose newest message on an opened channel was not read yet; for `most` of them
+-- (nil: all), and the next call then goes on with the member after them.
+function room:newest(channel, read, most)
+  local open = self.opened[channel]
+  local waiting, order = open.waiting, self.order or {}
   if not next(waiting) then return end
-  for _, id in ipairs(self.order or {}) do
+  for i = 0, #order - 1 do
+    local at = (open.at + i) % #order + 1
+    local id = order[at]
     local body = waiting[id]
     if body then
       waiting[id] = nil
       read(self.members[id], body)
+      if most then
+        most = most - 1
+        if most == 0 then open.at = at return end
+      end
     end
   end
 end
