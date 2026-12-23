@@ -20,9 +20,11 @@
 //! commands; noted when the window opened (the game's function does nothing with one open already).
 //!
 //! **End.** `AtelBattleEndCallback(kind, scene, map, how)` (`0x00861160`) gives the field back after a
-//! battle. A battle freed on another way (a load, the title, a battle started over it) has no such call:
-//! it is closed as aborted at the first frame boundary (`FFXApplication_animate`, `0x0042f520`) that
-//! finds no battle, or by the next start.
+//! battle; after a game over that is once the player dismissed its screen. A load leaves a battle through
+//! the same call with a flee's end kinds, so its two ways out run inside [`leaving`], and that battle is
+//! told as aborted. A battle freed without the call (one started over it) is closed as aborted at the
+//! first frame boundary (`FFXApplication_animate`, `0x0042f520`) that finds no battle, or by the next
+//! start.
 //!
 //! What happened goes into a ring of [`EVENTS`] events ([`Event`]) that `ffxu_battle_sync_events` reads.
 //!
@@ -421,6 +423,8 @@ struct State {
     running: bool,
     /// Bumped by every [`arm`] and [`disarm`]: a battle start that spans one is not tapped.
     generation: u64,
+    /// A load threw the running battle away ([`leaving`]).
+    abandoned: bool,
     /// The newest battle's start; `battle` 0 before the first.
     start: Start,
     /// Its newest accepted turn: number, actor, hash, update.
@@ -436,6 +440,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     battles: 0,
     running: false,
     generation: 0,
+    abandoned: false,
     ring: Ring::new(),
     recorder: None,
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
@@ -508,6 +513,21 @@ pub fn disarm() {
     s.generation += 1;
     let update = s.turn.update.max(s.start.update);
     s.end(update, RESULT_UNKNOWN, 0, 0);
+}
+
+/// Runs `f`, a load's way out of a battle (`battle::leave_battle`, `battle::force_end_battle`), and notes
+/// whether it threw the battle away. Both end it through the game's own paths, with the end kinds of a
+/// flee, so only this note tells them apart. An `f` that changes no end kind (refused, asked too early,
+/// already ending) changes nothing here; one that takes its end back takes the note back.
+pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, f: impl FnOnce(&mut M) -> R) -> R {
+    let kinds = |mem: &M| (END_FORCED.get(mem), END_KIND.get(mem));
+    let before = kinds(mem);
+    let ret = f(mem);
+    let after = kinds(mem);
+    if after != before {
+        lock().abandoned = after != (0, 0);
+    }
+    ret
 }
 
 /// The game stopped: the next one in this process starts with the tap off.
@@ -595,6 +615,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     s.block = block;
     s.turn = Status::default();
     s.running = true;
+    s.abandoned = false;
     s.event(EVENT_START, start.update, [start.scene, start.first_strike as u32, start.seed_digest]);
     ret
 }
@@ -641,7 +662,9 @@ fn on_battle_end_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
         let how = args.arg(Conv::Cdecl, 3) as i8;
         let raw = if forced != 0 { u32::from(forced) } else { u32::from(kind.max(how).max(0) as u8) };
         let over = u32::from(END_GAME_OVER.get(&mem) != 0);
-        lock().end(e.shared().clock.frame(), result_of(forced, kind.max(how)), raw, over);
+        let mut s = lock();
+        let result = if s.abandoned { RESULT_ABORTED } else { result_of(forced, kind.max(how)) };
+        s.end(e.shared().clock.frame(), result, raw, over);
     }
     next.call(e, args)
 }
@@ -672,6 +695,7 @@ mod tests {
         s.block = [0; SAVE_BLOCK_LEN];
         s.turn = Status::default();
         s.running = false;
+        s.abandoned = false;
         s.ring = Ring::new();
         s.recorder = None;
         drop(s);
@@ -1165,6 +1189,55 @@ mod tests {
         e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 6]).unwrap();
         assert_eq!(told(3), [(EVENT_END, 2, 0, [RESULT_ABORTED, 0, 0])]);
         assert_eq!(status().running, 0);
+    }
+
+    #[test]
+    fn a_battle_left_for_a_load_is_aborted_and_a_flee_is_not() {
+        use crate::battle::{FORCE_END_STILL_UPDATES, force_end_battle, leave_battle};
+        let _one = fresh();
+        let mut e = game();
+        assert!(arm(0));
+        let start = |e: &mut Exec| {
+            END_FORCED.set(&mut e.mem(), 0);
+            END_KIND.set(&mut e.mem(), 0);
+            e.mem().write(COMMAND_CUES, 0u8);
+            e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+            STATUS.set(&mut e.mem(), 1);
+        };
+        let leave = |e: &mut Exec| leaving(&mut e.mem(), |m| leave_battle(m)).unwrap();
+        let end = |e: &mut Exec| {
+            e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 0]).unwrap();
+            let last = *told(0).last().unwrap();
+            assert_eq!(last.0, EVENT_END);
+            last.3
+        };
+        start(&mut e);
+        assert!(leave(&mut e).contains("END_FORCED=3"));
+        // asked again while it ends, as the frontend does
+        assert!(leave(&mut e).contains("already ending"));
+        assert_eq!(end(&mut e), [RESULT_ABORTED, 3, 0], "left for a load, the game's own kind kept");
+        // the next battle is fled for real, and a load asked for meanwhile does not change that
+        start(&mut e);
+        END_FORCED.set(&mut e.mem(), 3);
+        STATUS.set(&mut e.mem(), 2);
+        assert!(leave(&mut e).contains("already ending"));
+        assert_eq!(end(&mut e), [RESULT_ESCAPE, 3, 0]);
+        // a leave taken back (a command was still queued), then a real flee
+        start(&mut e);
+        leave(&mut e);
+        e.mem().write(COMMAND_CUES, 1u8);
+        assert!(leave(&mut e).contains("resuming"));
+        END_FORCED.set(&mut e.mem(), 3);
+        assert_eq!(end(&mut e), [RESULT_ESCAPE, 3, 0]);
+        // a busy battle ended at once
+        start(&mut e);
+        leaving(&mut e.mem(), |m| force_end_battle(m, FORCE_END_STILL_UPDATES)).unwrap();
+        assert_eq!(end(&mut e), [RESULT_ABORTED, 5, 0]);
+        // refused: the battle goes on
+        start(&mut e);
+        assert!(leaving(&mut e.mem(), |m| force_end_battle(m, 0)).is_err());
+        END_FORCED.set(&mut e.mem(), 2);
+        assert_eq!(end(&mut e), [RESULT_VICTORY, 2, 0]);
     }
 
     #[test]

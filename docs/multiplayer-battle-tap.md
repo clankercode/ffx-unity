@@ -26,9 +26,14 @@ Code: `native/ffx-unity-core/src/battle_sync.rs`, exports in `src/abi/battle_syn
 - **Results** are the protocol's: 1 victory, 2 escape, 3 defeat, 4 aborted, 0 unknown. The game's own end kinds map to
   them as 2 and 4 victory (4: every monster left or was removed), 3 and 5 escape, 1 defeat, anything else aborted.
 
-A battle can also stop without the end callback: a load, the title, or another battle started over it. The tap then
-reports it as aborted at the first frame boundary that finds no battle, or at the next start. If the tap is disarmed in
-a battle, that battle's end is reported as unknown.
+**A load from a battle is aborted, not an escape.** FFXU leaves the battle first, through the game's own end path and
+with a flee's end kind (`ffxu_request_battle_leave`: 3; `ffxu_request_battle_force_end`: 5). The tap notes that a load
+did it and reports aborted, keeping the game's end kind in `b`. So `b` alone does not tell a load from a flee; the
+result does. A leave the game refuses, or a flee already under way when the load asks, changes nothing.
+
+A battle can also stop without the end callback, when another battle starts over it. The tap then reports it as aborted
+(end kind 0) at the first frame boundary that finds no battle, or at the next start. If the tap is disarmed in a battle,
+that battle's end is reported as unknown.
 
 Arming takes effect at the next battle's start, so a battle is tapped whole or not at all. A battle that is just
 starting when the tap is armed or disarmed is not tapped.
@@ -104,8 +109,8 @@ The first line that differs names the turn the two games split at.
   vectors (20 of them); without it that test is skipped.
 - `tools/native.sh test linux --test battle_sync_live -- --nocapture`: the real game, developer save 7 and battle 6 on
   the virtual clock. Needs `FFX_GAME_DIR`. It records the whole battle twice, played by the auto-battle, and compares:
-  13 turns each, all equal (2026-12-23). The recordings go to `FFXU_XLEFT_DIR`, or the temporary folder without it, and
-  are deleted at the end.
+  13 turns each, all equal (2026-12-23). A battle is also left both ways a load leaves one. The recordings go to
+  `FFXU_XLEFT_DIR`, or the temporary folder without it, and are deleted at the end.
 - `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture`: with the tap compiled in and disarmed, a
   battle plays the same events as before it existed.
 
