@@ -1,4 +1,4 @@
-ready 6ec04fbb0c856ae19041a65828db723596a543f3
+ready 56327c4ecc172b8b9793dc1c1b284d127ead11b9
 
 # mp-plugin (B604): the bundled multiplayer mod, stage 2 (lobby)
 
@@ -16,13 +16,15 @@ Off by default in every build (`mod.toml`: `enabled = false`, `net = true`, `api
 
 ## Tests
 
-- EditMode with the real relay on loopback (`tools/tests/net_relay_tests.sh "<filter>"`), on 6ec04fbb0: exit 0, 986 cases,
-  985 passed, 0 failed, 1 skipped (needs FFX_GAME_DIR). 64 cases are `MultiplayerModTests`.
-- `tools/unity.sh build linux64` on 2fd9c382d (the fixes, before the last merge): exit 0.
+- EditMode with the real relay on loopback (`tools/tests/net_relay_tests.sh "<filter>"`), on 56327c4ec: exit 0, 1017 cases,
+  1016 passed, 0 failed, 1 skipped (needs FFX_GAME_DIR). 91 cases are `MultiplayerModTests`.
+- The same run on f365b2f55 had one failure, `ModdingTests.TasksGoWithTheirModOverAHundredReloads`, a flake listed in
+  BACKLOG.md; it passed alone.
+- `tools/unity.sh build linux64` on f365b2f55 (the fixes, before the last merge): exit 0.
 - That build on x-boss (hidden, devsave 7, loopback relay over ws, two bots): connected, listed both rooms, joined the Wander
-  one, showed both members, and said so when the relay was killed. Pictures (not in git): `.scratch/mp-plugin/visual/fix-r1080`
-  and `fix-c720`. Leaving a room and disconnecting live were last run on 9e673f058.
-- Review 1's findings, one by one: `.scratch/mp-plugin/fix-1.txt`.
+  one, showed both members, and said so when the relay was killed. Both looks, 1080p and 720p. Pictures (not in git):
+  `.scratch/mp-plugin/visual3/sheet-*.png`. Leaving a room live was last run on 9e673f058.
+- Findings one by one: `.scratch/mp-plugin/fix-1.txt` and `fix-2.txt`.
 
 ## Frame cost
 
@@ -30,24 +32,30 @@ Target: under 1 ms with 8 members and a 64-room list. **Met in EditMode; the pla
 
 | Where | Mean | p99 | Worst | Over 1 ms |
 | --- | --- | --- | --- | --- |
-| EditMode, 300 rooms, 64 shown (at most 4819 steps) | 0.029 ms | 0.350 ms | 0.378 ms | 0 of 200 |
-| EditMode, room of 8 with poses (at most 6400 steps) | 0.038 ms | 0.138 ms | 0.867 ms | 0 of 1000 |
+| EditMode, 300 rooms, 64 shown (at most 5017 steps) | 0.033 ms | 0.300 ms | 0.369 ms | 0 of 200 |
+| EditMode, room of 8 with poses (at most 6504 steps) | 0.041 ms | 0.250 ms | 0.922 ms | 0 of 1000 |
 
-- Floods a member or host may send: at most 7305 steps a frame. A call under 20,000 is never stopped for its time.
+- The times are the run on f365b2f55. An earlier run of the same mod had one room frame of 31.8 ms; its cause was not looked for.
+- Floods: at most 17,754 steps a frame in the tests, one sender at the relay's limits or a whole room at once. A call under
+  20,000 is never stopped for its time.
+- One sender at the relay's limits does not fill the link's inbox at 10 fps or more. Several at once, or one at under 10 fps,
+  can: the link closes with "inbox full" and the player is out of the room.
 - Before the fixes a player had one frame of 31 ms near the first room list. Review 1 found 2 MiB allocated there by
   `ffxu.task`, which is gone; nobody has shown that this was the whole cause.
 
 ## Choices worth a look
 
 - A room that is not Wander is left at once, unannounced, on joining or when its host changes the mode.
-- A single message over 96 KiB is dropped unread and only counted, a room list of that size included.
+- A message over 8 KiB in a room, or over 128 KiB outside one, is dropped unread and only counted.
+- During a flood the window is drawn once a second instead of five times.
+- "Too fast" from the relay within 3 s of the announce sends the announce again: the relay does not say what it dropped.
 - The room list shows 64 rooms at most and says how many more there are.
 - The window says why a room was left. There is no toast: the toast rule (ModdingToastFit) wants a fixed text.
 
 ## Not done or not verified
 
-- The player build is from before the last merge (mp-net 6f055b358, mp-bytes d3a0f15a5): those have EditMode runs only.
-- Not rendered after the fixes: Classic at 1080p, Remastered at 720p.
+- The player build is from before the last merge (ffxu-dev 7155b5b17, mp-text-input fa808f20b): EditMode only for those.
+- No flood was run in a player, only in EditMode.
 - In the player nobody clicked a button or typed in a field: the check calls the functions the buttons call. The keys
   mp-text-input added last (Enter, Tab, Esc, pad) were not tried with this window.
 - 8 members and 64 rooms were measured in EditMode only, not in a player.
