@@ -424,5 +424,109 @@ function ids() local t = {} for i, m in ipairs(room:list()) do t[i] = m.id end r
             Assert.That(Said(lua), Is.EqualTo(new[] { "error 3 no such room" }));
             Assert.That(Feed(lua, FakeRelay.RoomList()), Is.False, "the lobby's");
         }
+
+        // ---- lib/handover.lua: the relay's own vectors as the messages -------------------------------------------------
+
+        private const string WithHandover = FakeLink + @"
+Handover = require('lib.handover')
+handover = Handover.new(room, send)
+takers = { handover, room }
+";
+        private const string PendingLeft = "9b000003000000020700000000000000204e0000", PendingTransfer = "9b000004000000010700000009000000401f0000",
+            OfferBattle = "9c0000030000000100b80b0000050000000103000700", OfferEmpty = "9c0000040000000100b80b000000000000",
+            Handed = "9d000003000000010900000000050000000103000700", Fallback = "9d00000300000002000000000b00000000",
+            KeptDeclined = "9d000004000000000700000001050000000103000700", RefusedBusy = "9d00000000000000070000000a050000000103000700",
+            State = "9d00000100000003070000000000000000", Probe = "9e00002a000000";
+
+        private static void FeedHex(Script lua, params string[] bodies)
+        {
+            foreach (string b in bodies) Assert.That(Feed(lua, FakeRelay.FromHex(b)), Is.True, b);
+        }
+
+        private static string[] Answer(Script lua) { lua.DoString("handover:answer()"); return Sent(lua); }
+
+        [Test]
+        public void EveryOfferIsDeclinedAsUnableOnceFromTheFrame()
+        {
+            var lua = Libraries(WithHandover);
+            Feed(lua, Joined());
+            FeedHex(lua, State, PendingLeft, OfferBattle);
+            Assert.That(Sent(lua), Is.Empty, "never where the message arrives: a stuck game must look silent");
+            Assert.That(Answer(lua), Is.EqualTo(new[] { "18" + "0000" + "03000000" + "0100" + "00" + "03" + "00000000" }), "decline, why 3, no context");
+            Assert.That(Answer(lua), Is.Empty, "once");
+
+            // only the latest offer is answered
+            FeedHex(lua, OfferBattle, "9c0000030000000200b80b000000000000");
+            Assert.That(Answer(lua), Is.EqualTo(new[] { "180000030000000200000300000000" }));
+            // an offer of another epoch, one that was settled meanwhile, and one with nothing pending are not
+            FeedHex(lua, OfferEmpty);
+            Assert.That(Answer(lua), Is.Empty);
+            FeedHex(lua, OfferBattle, Fallback);
+            Assert.That(Answer(lua), Is.Empty);
+            FeedHex(lua, OfferBattle);
+            Assert.That(Answer(lua), Is.Empty);
+        }
+
+        [Test]
+        public void AProbeIsAnsweredOnlyByTheHost()
+        {
+            var lua = Libraries(WithHandover);
+            FeedHex(lua, Probe);
+            Assert.That(Answer(lua), Is.Empty, "not in a room");
+            Feed(lua, Joined(host: 7));
+            FeedHex(lua, Probe);
+            Assert.That(Answer(lua), Is.Empty, "not the host");
+            Feed(lua, Joined(host: 9));
+            FeedHex(lua, "9e000001000000", Probe);
+            Assert.That(Answer(lua), Is.EqualTo(new[] { "1900002a000000" }), "scope 0 and the latest nonce");
+            Assert.That(Answer(lua), Is.Empty);
+        }
+
+        [Test]
+        public void PendingAndSettledMoveTheHost()
+        {
+            var lua = Libraries(WithHandover);
+            string Host() => Lua(lua, "room.host .. ' ' .. tostring(room.handover) .. ' ' .. tostring(room.pending and room.pending.epoch) .. ' ' .. tostring(handover:acts_as_host())");
+            Feed(lua, Joined());
+            Assert.That(Host(), Is.EqualTo("7 false nil false"), "a room is an old one until the relay says more");
+            FeedHex(lua, State);
+            Assert.That(Host(), Is.EqualTo("7 true nil false"));
+            Said(lua);
+
+            FeedHex(lua, PendingTransfer);
+            Assert.That(Host(), Is.EqualTo("7 true 4 false"), "a transfer leaves the host in place");
+            FeedHex(lua, KeptDeclined);
+            Assert.That(Host(), Is.EqualTo("7 true nil false"));
+            Assert.That(Said(lua), Is.EqualTo(new[] { "pending The host is handing the room over.", "settled" }), "the host did not change");
+
+            FeedHex(lua, PendingLeft);
+            Assert.That(Host(), Is.EqualTo("0 true 3 false"), "who left hosts no more");
+            FeedHex(lua, KeptDeclined, RefusedBusy);
+            Assert.That(Host(), Is.EqualTo("0 true 3 false"), "another epoch's end, and a refusal, change nothing");
+            Assert.That(Sent(lua), Is.Empty);
+            FeedHex(lua, Handed);
+            Assert.That(Host(), Is.EqualTo("9 true nil true"));
+            Assert.That(Sent(lua), Is.EqualTo(new[] { "17000000000000" }), "the new host's context: no battle");
+            Assert.That(Said(lua), Is.EqualTo(new[] { "host 0", "pending The host left.", "host 9", "settled" }));
+        }
+
+        [Test]
+        public void AFallbackLeavesNoHostAndAnUpdateKeepsTheOffer()
+        {
+            var lua = Libraries(WithHandover);
+            Feed(lua, Joined());
+            FeedHex(lua, PendingLeft, OfferBattle, PendingLeft);
+            Assert.That(Answer(lua).Length, Is.EqualTo(1), "the same epoch again keeps an open offer");
+            FeedHex(lua, Fallback, "9b00000400000006000000000000000000000000");
+            Assert.That(Lua(lua, "room.host .. ' ' .. room.pending.reason .. ' ' .. tostring(room:is_host())"), Is.EqualTo("0 6 false"));
+            Feed(lua, FakeRelay.RoomLeft(0));
+            lua.DoString("handover:reset()");
+            FeedHex(lua, OfferEmpty, Probe, Handed);
+            Assert.That(Answer(lua), Is.Empty);
+            // a scope that is not 0 is another version's: heard, not acted on
+            Feed(lua, Joined(host: 9));
+            FeedHex(lua, "9e01002a000000");
+            Assert.That(Answer(lua), Is.Empty);
+        }
     }
 }
