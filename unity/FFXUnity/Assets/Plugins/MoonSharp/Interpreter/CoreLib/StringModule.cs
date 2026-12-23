@@ -102,7 +102,8 @@ namespace MoonSharp.Interpreter.CoreLib
 
 		private static int Unicode2Ascii(int i)
 		{
-			if (i >= 0 && i < 255)
+			// FFXU patch (lane B596): 255 is a byte too (the original's `i < 255` gave 63, '?', for it).
+			if (i >= 0 && i <= 255)
 				return i;
 
 			return (int)'?';

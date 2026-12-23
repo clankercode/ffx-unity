@@ -52,6 +52,30 @@ has to hook were called as plain Rust by their only (or main) caller, so a hook 
 `native/ffx-unity-core/src/battle_routes.rs` drives each game caller on a bare executor (no game files) with no hook,
 with a hook that counts and goes on, and with one that answers for the function.
 
+Run against the patch before this one, six of the seven tests fail; the seventh only checks that the ports exist.
+
+**Behaviour (lane B598).** `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture` prints the same 38
+battle events, byte for byte, before the patch, after it, and with a counting hook on all six (`FFXU_HOOK_CENSUS=1`).
+
+**Live census.** `--hook-census` puts a counting hook on each of the six (`battle_routes::register`); a normal run has
+none. Counts from hidden players on local-box, developer saves:
+
+| Function | Overdrive battle, save 7 | Same battle, save 82 | Blitzball tutorial, save 24 |
+| --- | --- | --- | --- |
+| `MsRegistInputCue` | 1 | 2 | 0 |
+| `MsCheckAutoInput` | 1 | 2 | 0 |
+| `MsEffectLimitStart` | 1 | 1 | 0 |
+| `MsEffectLimitSync` | 49 | 49 | 0 |
+| `Native_Random` | 0 | 0 | 73 |
+| `Native_Random16` | 13 | 21 | 0 |
+
+The battle runs are `--selftest-overdrive=tidus --devsave=N --hook-census`; both passed. The blitzball run is
+`--selftest-blitz --devsave=24 --blitz-speed=8 --blitz-warp=62,0 --blitz-seconds=60 --hook-census`; the self-test
+itself failed, because without `--blitz-drill=0` it waits at the passing drill. Only its counts are used here.
+
+Neither battle shows `Native_Random`: a scan of the shipped scripts finds it (native `0x00a6`) in 90 event script
+files, most of all blitzball's, and in no monster script. `Native_Random16` is the one that fired in both battles.
+
 ## Upstream PR text
 
 > **Hooks: route four battle calls through the host, and let a chain on a script native fire**
