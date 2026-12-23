@@ -109,7 +109,7 @@ namespace FFXU.Modding
         public int ShownLabels { get; private set; }
 
         /// <summary>One frame in the player: after the camera is placed, with what the game shows now.</summary>
-        public void Tick(in ModWorldLabelScene scene, int room, float seconds, ModWindows? windows)
+        public void Tick(in ModWorldLabelScene scene, int room, float seconds, ModWindows? windows, ModHudView? hud)
         {
             if (!Attach()) return;
             _camera = Ui.Camera;
@@ -117,17 +117,18 @@ namespace FFXU.Modding
             int keep = 0;
             if (_alpha > 0)
             {
-                keep = CollectKeepOuts(_layer!, windows);
+                keep = CollectKeepOuts(_layer!, windows, hud);
             }
             Draw(room, _alpha, _cameraPoint, _layer!.layout.size, _keepOutArray, keep);
         }
 
-        /// <summary>What a label may not lie on: the game's HUD, the mods' anchored windows. How many.</summary>
-        internal int CollectKeepOuts(VisualElement layer, ModWindows? windows)
+        /// <summary>What a label may not lie on: the game's HUD, the mods' anchored windows and their HUD groups. How many.</summary>
+        internal int CollectKeepOuts(VisualElement layer, ModWindows? windows, ModHudView? hud)
         {
             _keepOuts.Clear();
             HudAvoidance.CollectChromeKeepOuts(layer, battle: false, includeMinimap: true, _keepOuts);
             windows?.CollectAnchoredKeepOuts(layer, _keepOuts);
+            hud?.CollectDrawnKeepOuts(layer, _keepOuts);
             if (_keepOuts.Count > _keepOutArray.Length) _keepOutArray = new HudKeepOut[_keepOuts.Count * 2];
             for (int i = 0; i < _keepOuts.Count; i++) _keepOutArray[i] = _keepOuts[i];
             return _keepOuts.Count;

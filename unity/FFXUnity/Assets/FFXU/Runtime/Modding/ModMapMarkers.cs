@@ -83,7 +83,7 @@ namespace FFXU.Modding
         /// <summary>
         /// Why mod <paramref name="modId"/> may not add one more marker, or null when it may. A mod of API 62 or newer holds
         /// 64, all mods together 128; an older mod keeps what it was promised, 16 of the 64 the older mods share, so a newer
-        /// mod that holds many does not lock the older ones out of theirs.
+        /// mod that holds many does not lock the older ones out of theirs, while fewer than 128 are held in all.
         /// </summary>
         public string RefuseOneMore(string modId, bool api62)
         {
