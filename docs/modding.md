@@ -3230,6 +3230,24 @@ number a mod has read into a local or a table of its own never changes behind it
 battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
 looked at every frame, not only on a game update, so opening the Esc menu shows at once.
 
+### `ffxu.field.actors()`: everybody in the room
+
+A new read-only array on each call, the game's order, one row a character:
+
+| Field | What it is |
+| --- | --- |
+| `slot` | The character's place in the game's own character table. It stays the same while the character lives, and it is the very number the desktop multiplayer mod counts by: nothing to convert. The array's index is not it. |
+| `model` | The model's name, for example `"n023"`. A slot can be given to another character later: match on both. |
+| `x`, `y`, `z`, `yaw` | Place and facing, in the same coordinates and radians as `ffxu.state.leader`. |
+| `motion`, `frame` | The motion playing (`character * 65536 + number`) and where it is, in frames of 1/30 s. |
+| `hidden` | An event, an effect or a battle hides it, or it is faded out. A character FFXU skips only because it is far from this player's camera is not hidden. |
+| `player` | It is the player's own character (the one `ffxu.state.leader` describes). |
+
+Party models, monsters and people only: no weapons, objects or aeons. At most 64 rows; the player's own is always one
+of them. The array is empty in a battle, during a room change and with no game loaded. It is built for each call: it
+costs 16 steps and 40 more for each row, and allocates. Read it once an update at most, and keep what you need in locals;
+`ffxu.state.leader` costs nothing and is there for the player.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3274,7 +3292,9 @@ end)
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
   bits' rule case by case, the names against the bits, read-only; and a walking leader allocates no block more than
-  a standing one, nor API 59 more than API 58.
+  a standing one, nor API 59 more than API 58. `ffxu.field.actors()`: who is
+  in it, hidden or not, the player's own kept in a crowd of 80, empty outside the field, fresh and read-only, a full
+  list every update inside the budget.
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
   JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's

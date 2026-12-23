@@ -85,6 +85,58 @@ namespace FFXU.Modding
         }
     }
 
+    /// <summary>One character of the field, as <c>ffxu.field.actors()</c> gives it.</summary>
+    public struct ModActor
+    {
+        public int Slot;
+        public string Model;
+        public float X, Y, Z, Yaw, Frame;
+        public uint Motion;
+        public bool Hidden, Player;
+    }
+
+    /// <summary>What the runtime answers <c>ffxu.field.actors()</c> with.</summary>
+    public interface IModFieldActors
+    {
+        /// <summary>Fills <paramref name="into"/> (emptied first) with the field's characters now; nothing outside a field.</summary>
+        void FieldActors(System.Collections.Generic.List<ModActor> into);
+    }
+
+    /// <summary>The characters of a snapshot as mods see them.</summary>
+    public static class ModFieldActors
+    {
+        /// <summary>The most characters one call gives.</summary>
+        public const int Max = 64;
+        /// <summary>The hide byte's bits that mean hidden: by an event (1), by an effect (2), by a battle (0x10). The
+        /// rest are the distance cull's, which is this player's camera and nobody else's.</summary>
+        private const int HideBits = 0x13;
+        /// <summary>The fade under which nothing is seen.</summary>
+        private const float ShownAlpha = 0.02f;
+
+        /// <summary>The party's models, monsters and people (kinds 0 to 2; no weapons, objects or aeons), in the game's
+        /// order, the first <see cref="Max"/>, and the player's own always among them.</summary>
+        public static void Read(Snapshot? s, System.Collections.Generic.List<ModActor> into)
+        {
+            into.Clear();
+            if (s == null || s.World.Battle || s.World.MapChange || s.World.MapLoading) return;
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind > 2) continue;
+                if (into.Count >= Max)
+                {
+                    if (!a.Player) continue;
+                    into.RemoveAt(Max - 1); // a crowd must not push the player's own out
+                }
+                into.Add(new ModActor
+                {
+                    Slot = a.Slot, Model = a.Model ?? "", X = a.Position.x, Y = a.Position.y, Z = a.Position.z,
+                    Yaw = FFXU.Runtime.Cameras.CameraMath.WrapRadians(a.Yaw), Motion = a.Motion, Frame = a.MotionFrame,
+                    Hidden = (a.Hidden & HideBits) != 0 || a.Alpha < ShownAlpha, Player = a.Player,
+                });
+            }
+        }
+    }
+
     /// <summary>The player's character out of a snapshot (<c>ffxu.state.leader</c>).</summary>
     public static class ModLeader
     {

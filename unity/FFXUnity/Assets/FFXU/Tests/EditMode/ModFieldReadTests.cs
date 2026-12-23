@@ -2,6 +2,7 @@
 // facing, speed, gait, motion and model, and the scene state bits, read-only, absent for a mod at API 58 or lower, and nothing allocated per update
 // while the leader walks.
 using System;
+using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Modding;
 using NUnit.Framework;
@@ -179,6 +180,95 @@ namespace FFXU.Tests
             _state.HasLeader = false;
             host.Fire(ModEvent.Update);
             Assert.That(LastLine(_services, "pose"), Is.EqualTo("nil nil nil nil nil"));
+            host.UnloadAll();
+        }
+
+        private partial class Services : IModFieldActors
+        {
+            public Snapshot FieldSnapshot;
+            void IModFieldActors.FieldActors(List<ModActor> into) => ModFieldActors.Read(FieldSnapshot, into);
+        }
+
+        [Test]
+        public void ModFieldReadTheActorsAreTheFieldsCharacters()
+        {
+            var rows = new List<ModActor> { new ModActor { Slot = 99 } };
+            ModFieldActors.Read(null, rows);
+            Assert.That(rows, Is.Empty, "no game");
+            var s = Field(0, 10, 20);
+            s.Actors[0].Hidden = 0x28; // the distance cull: this player's camera only
+            s.Actors[0].Alpha = 1;
+            s.Actors[1].Alpha = 1;
+            s.Actors.Add(new Actor { Slot = 4, Kind = 4, Model = "w001", Alpha = 1 });
+            s.Actors.Add(new Actor { Slot = 5, Kind = 5, Model = "f001", Alpha = 1 });
+            s.Actors.Add(new Actor { Slot = 6, Kind = 2, Model = "n002", Alpha = 1, Hidden = 1 });
+            s.Actors.Add(new Actor { Slot = 7, Kind = 1, Model = "m003", Alpha = 0 });
+            ModFieldActors.Read(s, rows);
+            Assert.That(rows.ConvertAll(r => (r.Slot, r.Model, r.Hidden, r.Player)), Is.EqualTo(new[]
+            {
+                (1, "n001", false, false), (3, "c001", false, true), (6, "n002", true, false), (7, "m003", true, false),
+            }), "no weapon, no object; hidden by an event or faded out");
+            foreach (var off in new Action<World>[] { w => w.Battle = true, w => w.MapChange = true, w => w.MapLoading = true })
+            {
+                var elsewhere = Field(0, 0, 0);
+                off(elsewhere.World);
+                ModFieldActors.Read(elsewhere, rows);
+                Assert.That(rows, Is.Empty, "outside the field");
+            }
+            var crowd = Field(0, 0, 0);
+            crowd.Actors.Clear();
+            for (int i = 0; i < 80; i++) crowd.Actors.Add(new Actor { Slot = (ushort)i, Kind = 2, Model = "n001", Alpha = 1, Player = i == 75 });
+            ModFieldActors.Read(crowd, rows);
+            Assert.That(rows.Count, Is.EqualTo(ModFieldActors.Max));
+            Assert.That(rows[ModFieldActors.Max - 1].Slot, Is.EqualTo(75), "the player's own is never cut");
+        }
+
+        [Test]
+        public void ModFieldReadActorsReachLuaFreshAndReadOnly()
+        {
+            Write("who", @"
+                ffxu.on('update', function()
+                    local list = ffxu.field.actors()
+                    local out = { #list }
+                    for i, a in ipairs(list) do
+                        out[#out + 1] = string.format('%d:%s %g,%g,%g %.2f %d@%g %s %s', a.slot, a.model, a.x, a.y, a.z, a.yaw, a.motion, a.frame, tostring(a.hidden), tostring(a.player))
+                    end
+                    out[#out + 1] = tostring(list ~= ffxu.field.actors())
+                    out[#out + 1] = tostring(pcall(function() list[1] = nil end))
+                    if list[1] then out[#out + 1] = tostring(pcall(function() list[1].x = 0 end)) end
+                    ffxu.log(table.concat(out, ' | '))
+                end)
+            ", Toml("who", 59));
+            Write("old", "ffxu.log(type(ffxu.field.leader_model) .. ' ' .. type(ffxu.field.actors))", Toml("old", 58));
+            var host = Load();
+            Assert.That(LastLine(_services, "old"), Is.EqualTo("function nil"));
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("who").Running, Is.True, host.Find("who").Error);
+            Assert.That(LastLine(_services, "who"), Is.EqualTo("0 | true | false"), "an empty list outside the field");
+            var s = Field(0, 10, 20);
+            s.Actors.RemoveAt(0);
+            s.Actors[0].Alpha = 1;
+            s.Actors[0].MotionFrame = 2.5f;
+            _services.FieldSnapshot = s;
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "who"), Is.EqualTo("1 | 3:c001 10,-4,20 -2.28 65541@2.5 false true | true | false | false"));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModFieldReadAFullListEveryUpdateIsWithinTheBudget()
+        {
+            Write("greedy", "ffxu.on('update', function() ffxu.log(#ffxu.field.actors()) end)", Toml("greedy", 59));
+            var host = Load();
+            var s = Field(0, 0, 0);
+            s.Actors.Clear();
+            for (int i = 0; i < 80; i++) s.Actors.Add(new Actor { Slot = (ushort)i, Kind = 2, Model = "n001", Alpha = 1 });
+            _services.FieldSnapshot = s;
+            for (int i = 0; i < 20; i++) host.Fire(ModEvent.Update);
+            Assert.That(host.Find("greedy").Running, Is.True, host.Find("greedy").Error);
+            Assert.That(LastLine(_services, "greedy"), Is.EqualTo("64"));
+            Assert.That(ModHost.ActorsSteps + ModFieldActors.Max * ModHost.ActorSteps, Is.LessThan(ModBudget.FreeSteps),
+                "a full list alone never reaches the clock check");
             host.UnloadAll();
         }
 

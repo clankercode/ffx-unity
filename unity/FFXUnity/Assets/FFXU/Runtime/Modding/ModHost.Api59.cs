@@ -3,6 +3,7 @@
 // ungated: all of it is on the screen already. The leader's numbers change on every update while the player walks, so
 // each is one kept value rewritten in place: a walking leader allocates nothing.
 #nullable enable
+using System.Collections.Generic;
 using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
@@ -22,6 +23,49 @@ namespace FFXU.Modding
         {
             m.Scene = new Table(m.Script);
             m.State.Set("scene", ReadOnly(m, m.Scene, "ffxu.state.scene"));
+        }
+
+        /// <summary>What <c>ffxu.field.actors()</c> charges: once, and for each character it gives.</summary>
+        public const int ActorsSteps = 16, ActorSteps = 40;
+        private readonly List<ModActor> _actors = new List<ModActor>(ModFieldActors.Max);
+
+        /// <summary>Adds <c>ffxu.field.actors</c> to the table of <see cref="Api38"/>.</summary>
+        private void Api59Field(Mod m, Table field)
+        {
+            field.Set("actors", DynValue.NewCallback((c, a) => FieldActorsCall(m), "actors"));
+        }
+
+        /// <summary><c>ffxu.field.actors()</c>: a new read-only array of the field's characters, empty outside a field.</summary>
+        private DynValue FieldActorsCall(Mod m)
+        {
+            m.Budget.Charge(ActorsSteps);
+            _actors.Clear();
+            (_services as IModFieldActors)?.FieldActors(_actors);
+            int count = _actors.Count < ModFieldActors.Max ? _actors.Count : ModFieldActors.Max;
+            m.Budget.Charge((long)count * ActorSteps);
+            m.Budget.BeginHost();
+            try
+            {
+                var list = new Table(m.Script);
+                for (int i = 0; i < count; i++)
+                {
+                    var a = _actors[i];
+                    var t = new Table(m.Script);
+                    t.Set("slot", DynValue.NewNumber(a.Slot));
+                    t.Set("model", DynValue.NewString(a.Model ?? ""));
+                    t.Set("x", DynValue.NewNumber(a.X));
+                    t.Set("y", DynValue.NewNumber(a.Y));
+                    t.Set("z", DynValue.NewNumber(a.Z));
+                    t.Set("yaw", DynValue.NewNumber(a.Yaw));
+                    t.Set("motion", DynValue.NewNumber(a.Motion));
+                    t.Set("frame", DynValue.NewNumber(a.Frame));
+                    t.Set("hidden", Bool(a.Hidden));
+                    t.Set("player", Bool(a.Player));
+                    list.Set(i + 1, ReadOnly(m, t, "ffxu.field.actors()[]"));
+                }
+                return ReadOnly(m, list, "ffxu.field.actors()");
+            }
+            finally { m.Budget.EndHost(); }
         }
 
         private void StopApi59(Mod m)
