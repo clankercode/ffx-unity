@@ -445,13 +445,17 @@ fn a_borrow_and_its_restore_give_the_block_back() {
 const COMMANDED: u32 = 0x7f;
 
 impl Run {
-    /// Borrows [`host_block`] while the game is parked; the player's own block as it was.
+    /// Borrows [`host_block`] while the game is parked; the player's own block as it was. The commanded characters
+    /// follow the request at once, before the borrow has run, as a caller may do.
     fn borrowed(&self) -> Vec<u8> {
         self.park(true);
         let own = self.block();
-        assert_eq!(self.borrow(&host_block(&own)), "save borrow: the live block is the host's");
-        self.events();
+        let host = host_block(&own);
+        assert_eq!(unsafe { ffxu_request_save_borrow(self.g, host.as_ptr(), SIZE as u32, 3) }, 1, "{}", self.error());
         assert_eq!(unsafe { ffxu_save_borrow_commanded(self.g, COMMANDED) }, 1);
+        assert_eq!(self.result("save commanded"), "save commanded: 0x7f");
+        assert_eq!(unsafe { ffxu_save_borrow_state(self.g) }, 1);
+        self.events();
         self.park(false);
         own
     }
@@ -517,6 +521,8 @@ fn assert_own(e: &serde_json::Value, exit: &str) {
 #[test]
 fn a_win_restores_after_the_results_have_paid() {
     in_child("a_win_restores_after_the_results_have_paid", |run| {
+        // AP an older battle left unpaid: not this battle's.
+        run.write(0x0231_0f20, &40u32.to_le_bytes());
         let own = run.borrowed();
         run.fight();
         // What a fight earns, written where the game keeps it (the win is forced, no monster fell): 777 gil and

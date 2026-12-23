@@ -12,7 +12,7 @@ There is no Lua API here. A later lane (`mp-battle-api`) exposes it.
 | Native (`ffxu_`) | C# (`FfxGame`) | What it does |
 |---|---|---|
 | `request_save_borrow(block, len, keep)` | `RequestSaveBorrow` | Keeps the player's block natively, writes the host's over it, sets the guard |
-| `save_borrow_commanded(mask)` | `SaveBorrowCommanded` | Which characters this player commands (bit 0 Tidus to bit 6 Rikku). Calls add up |
+| `save_borrow_commanded(mask)` | `SaveBorrowCommanded` | Which characters this player commands (bit 0 Tidus to bit 6 Rikku). Calls add up. Queued behind the borrow, so it may follow it at once |
 | `request_save_abort()` | `RequestSaveAbort` | The player's block back, no spoils |
 | `request_save_restore(gil, items, count, ap)` | `RequestSaveRestore` | The player's block back, with these spoils in place of the measured ones |
 | `save_borrow_state()` | `SaveBorrowed` | 1 while the block is borrowed |
@@ -22,7 +22,8 @@ A request runs in a boundary job on the game's main thread. Its outcome is in `f
 (`save borrow: ...`, `err save borrow refused: ...`).
 
 A borrow is refused while a battle runs or is about to, a map change is queued, a menu, the results or the save
-screen is open, a save or a load is pending, or no game is loaded. It is also refused until the last shared battle's
+screen is open, a save or a load is pending, the player's own autosave still waits to be written (`gNeedAutoSave`), or
+no game is loaded. It is also refused until the last shared battle's
 block has gone back. A second borrow before the battle starts is allowed. It keeps the first one's facts: the
 player's own block, the room it was taken in and the characters commanded so far. If the player has gone to
 another room since, the place in it is kept too, because the host's new block overwrites it.
@@ -95,6 +96,9 @@ not wait, because the grid cannot run its quit handler after them. The title dro
 under an open grid leaves it on the screen without input (the frontend closes the game's menus before it asks for a
 load).
 
+A restore writes the player's own bytes first and only then lets go of the copy and the guard. A fault before that
+leaves both as they were; one after it finds the block back.
+
 The `restored` event names the exit and counts the bytes that differ from the player's own, read back before the
 spoils are paid. The tests ask for 0.
 
@@ -108,8 +112,9 @@ Measured natively after a win: the block at the borrow against the block after t
 
 - Gil: the gain, up to 999,999,999 in all.
 - Items: the gain of each item, up to 99 of one. Each is marked as obtained.
-- AP: read when the battle ends, before the results count them down. Only for characters this guest commanded who
-  have joined in the guest's own save, paid by the game's `MsSaveAddAP`.
+- AP: read when the battle ends, before the results count them down, less what the counters (`0x02310f20`) held at
+  the borrow, because a battle's start does not clear them. Only for characters this guest commanded who have joined
+  in the guest's own save, paid by the game's `MsSaveAddAP`.
 - A guest who commanded nobody gets nothing.
 
 Not taken home: dropped gear, kill and capture counts, overdrive counters, story flags, items used up.

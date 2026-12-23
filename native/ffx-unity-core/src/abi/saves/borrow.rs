@@ -50,10 +50,14 @@ pub unsafe extern "C" fn ffxu_request_save_borrow(g: *mut Game, block: *const u8
 }
 
 /// The characters this player commands in the shared battle (bit 0 Tidus .. bit 6 Rikku); calls add up. Their AP
-/// are the player's after a win; nobody commanded brings no spoils at all. 1, or 0 when nothing is borrowed.
+/// are the player's after a win; nobody commanded brings no spoils at all. Runs after the requests made before it,
+/// so it may follow `ffxu_request_save_borrow` at once. 1 queued, 0 no game; the outcome is a request result ("save
+/// commanded: ..." or "err save commanded refused: ..." when nothing is borrowed).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_save_borrow_commanded(g: *mut Game, characters: u32) -> i32 {
-    unsafe { with_game(g, |_| i32::from(save_borrow::commanded(characters & 0x7f))) }
+    unsafe {
+        with_game(g, |g| i32::from(g.enqueue_boundary_job(move |_| save_borrow::commanded(characters & 0x7f))))
+    }
 }
 
 /// Asks for the player's own block back without spoils: at the next boundary, or once a running battle is over

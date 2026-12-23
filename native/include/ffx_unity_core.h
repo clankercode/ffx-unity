@@ -191,7 +191,9 @@ int32_t ffxu_take_save_borrow_events(ffxu_game *g, char *text, uint32_t capacity
  * ffxu_request_results. */
 int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t len, uint32_t keep);
 /* The characters this player commands (bit 0 Tidus .. 6 Rikku); calls add up.
- * None: no spoils. 1, or 0 when nothing is borrowed. */
+ * None: no spoils. Runs after the requests made before it, so it may follow
+ * ffxu_request_save_borrow at once. 1 queued, 0 no game; then "save commanded:
+ * ..." or "err save commanded refused: ..." in ffxu_request_results. */
 int32_t ffxu_save_borrow_commanded(ffxu_game *g, uint32_t characters);
 /* The player's own block back without spoils: at the next boundary, or once a
  * running battle is over and every game menu is closed (the guard stays on
