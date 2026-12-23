@@ -65,9 +65,9 @@ The native side restores by itself; C# need not ask.
 | win | after the results screen has paid | yes | `a_win_restores_after_the_results_have_paid` |
 | flee | after its results screen is closed | none | `a_flee_restores` |
 | game over | before the jump to the title | none | `a_game_over_restores_before_the_title` |
-| abort (lost link, mod off or reloaded) | at once, or after the running battle and its results | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end` |
-| a save load | before the loaded save replaces the block | none | `a_save_load_restores_first` |
-| return to title | before the jump | none | `the_way_to_the_title_restores` |
+| abort (lost link, mod off or reloaded) | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
+| a save load | before the loaded save replaces the block | none | `a_save_load_restores_first`, `a_load_from_the_sphere_grid_restores_at_once` |
+| return to title | before the jump | none | `the_way_to_the_title_restores`, `the_title_from_the_sphere_grid_restores_at_once` |
 | developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow` |
 | quit (`ffxu_stop`) | when the game's thread is gone | none | `a_stopped_game_holds_nothing` (guard), unit test (bytes) |
 | no battle came | after 900 updates of free roam | none | unit test `a_borrow_nobody_uses_ends_by_itself` |
@@ -76,6 +76,14 @@ An abort during a battle waits: the battle's end writes the party into the live 
 write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
 queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
 free roam, or 600 updates at most, and the unpaid gains are cleared.
+
+The block never goes back while a game menu is open. The sphere grid works on its own copy of the nodes, and
+`AbmapStoreSave` (`0x00a5bb70`) writes that copy into the live block when the player leaves it. A restore under it
+would put the host's nodes into the guest's own save. So any bit of `g_TkMenuMainActiveMask`, a menu asked for, or
+`g_AbmapRunning` holds the restore, and the guard stays on until the menu is closed. A load, the title and a quit do
+not wait, because the grid cannot run its quit handler after them. The title drops the screen. A load that is queued
+under an open grid leaves it on the screen without input (the frontend closes the game's menus before it asks for a
+load).
 
 The `restored` event names the exit and counts the bytes that differ from the player's own, read back before the
 spoils are paid. The tests ask for 0.

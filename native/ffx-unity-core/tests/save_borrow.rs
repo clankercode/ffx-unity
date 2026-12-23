@@ -60,6 +60,14 @@ unsafe extern "C" {
     fn ffxu_set_paused(g: *mut GameHandle, on: i32) -> i32;
     fn ffxu_is_paused(g: *mut GameHandle) -> i32;
     fn ffxu_take_save_borrow_events(g: *mut GameHandle, text: *mut c_char, cap: u32) -> i32;
+    fn ffxu_grant_ap(g: *mut GameHandle, mask: u32, amount: u32) -> i64;
+    fn ffxu_grant_items(g: *mut GameHandle, ids: *const u32, amounts: *const u32, count: u32) -> i64;
+    fn ffxu_grant_items_result(g: *mut GameHandle, ticket: i64, buf: *mut c_char, cap: u32) -> i32;
+    fn ffxu_save_editor_apply(g: *mut GameHandle, request: *const c_char) -> i64;
+    fn ffxu_ability_curator_apply(g: *mut GameHandle, request: *const c_char) -> i64;
+    fn ffxu_learn_primers(g: *mut GameHandle, mask: u32) -> i64;
+    fn ffxu_unlock_airship_destinations(g: *mut GameHandle, mask: u32) -> i64;
+    fn ffxu_set_blitz_goals(g: *mut GameHandle, comp: u32, player: u32, goals: u32) -> i64;
 }
 
 const CHILD: &str = "FFXU_SAVE_BORROW_SCENE";
@@ -642,5 +650,141 @@ fn a_stopped_game_holds_nothing() {
         assert_eq!(unsafe { ffxu_stop(run.g, 10.0) }, 1);
         run.stopped.set(true);
         assert_eq!(state(), 0);
+    });
+}
+
+const GRID_RUNNING: u32 = 0x01a8_5f70;
+/// The sphere grid's part of the block: two bytes a node (kind, who activated it).
+const GRID_NODES: usize = 0x21ec;
+const NODES: std::ops::Range<usize> = GRID_NODES..GRID_NODES + 0x800;
+
+impl Run {
+    fn word(&self, addr: u32) -> u32 {
+        u32_at(&self.read(addr, 4), 0)
+    }
+
+    /// One press of `scan`, held for a few updates.
+    fn tap(&self, scan: i64) {
+        unsafe { ffxu_set_focus(self.g, 1) };
+        let from = self.updates();
+        unsafe { ffxu_scan_input(self.g, scan, 1) };
+        self.wait("key held", || self.updates() >= from + 3);
+        unsafe { ffxu_scan_input(self.g, scan, 0) };
+        self.wait("key released", || self.updates() >= from + 20);
+    }
+
+    /// Presses the keys of `round` in turn until `done`.
+    fn press_until(&self, what: &str, round: &[i64], done: impl Fn() -> bool) {
+        for &scan in round.iter().cycle().take(60) {
+            if done() {
+                return;
+            }
+            self.tap(scan);
+        }
+        panic!("{what}: {}", self.place());
+    }
+
+    /// Triangle, down to the Sphere Grid's row (menu id 3), Confirm.
+    fn open_grid(&self) {
+        self.tap(0x2f);
+        self.wait("menu", || self.word(0x0184_08ec) != 0);
+        self.press_until("the grid's row", &[0xd0], || {
+            let row = self.word(0x0187_1548).min(15);
+            self.word(0x0187_1568 + 8 * row) & 0xffff == 3
+        });
+        self.press_until("grid", &[0x1c], || self.word(GRID_RUNNING) == 1);
+    }
+
+    /// Borrows a host's block with 40 nodes activated otherwise; the player's own block.
+    fn borrowed_nodes(&self) -> Vec<u8> {
+        self.park(true);
+        let own = self.block();
+        let mut host = host_block(&own);
+        for i in 300..340 {
+            host[GRID_NODES + 2 * i + 1] ^= 0x7f;
+        }
+        assert_eq!(self.borrow(&host), "save borrow: the live block is the host's");
+        self.events();
+        self.park(false);
+        own
+    }
+
+    /// The answer of a ticket call (grants and edits share the queue).
+    fn ticket(&self, ticket: i64) -> serde_json::Value {
+        assert!(ticket > 0, "{}", self.error());
+        let mut said = String::new();
+        self.wait("ticket", || {
+            let mut bytes = vec![0; 65536];
+            let n = unsafe { ffxu_grant_items_result(self.g, ticket, bytes.as_mut_ptr(), 65536) };
+            assert_ne!(n, -1, "ticket {ticket}");
+            said = unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy().into_owned();
+            n > 0
+        });
+        serde_json::from_str(&said).unwrap()
+    }
+}
+
+/// The grid screen works on a copy of the block's nodes and writes it into the live block when it closes.
+#[test]
+fn an_abort_in_the_sphere_grid_waits() {
+    in_child("an_abort_in_the_sphere_grid_waits", |run| {
+        let own = run.borrowed_nodes();
+        run.open_grid();
+
+        assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+        assert_eq!(run.result("save abort"), "save abort: waits for the game to let go of the block");
+        let asked = run.updates();
+        run.wait("some updates", || run.updates() > asked + 60);
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1, "the guard stays on");
+        assert_eq!(unsafe { ffxu_request_save_pack(run.g) }, 0);
+
+        // Cancel, Confirm (quit), then Cancel out of the menu.
+        run.press_until("grid closed", &[0x2d, 0x1c], || run.word(GRID_RUNNING) == 0);
+        run.press_until("menu closed", &[0x2d], || run.word(0x0184_08ec) == 0);
+        let mut all = Vec::new();
+        run.wait("restored", || {
+            all.extend(run.events());
+            all.iter().any(|e| e["kind"] == "restored")
+        });
+        assert_own(all.iter().find(|e| e["kind"] == "restored").unwrap(), "abort");
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 0);
+        assert_eq!(differences(&run.block()[NODES], &own[NODES]), [""; 0]);
+    });
+}
+
+/// The title and a load do not wait for the grid: its quit handler does not run after them.
+#[test]
+fn the_title_from_the_sphere_grid_restores_at_once() {
+    in_child("the_title_from_the_sphere_grid_restores_at_once", |run| {
+        let own = run.borrowed_nodes();
+        run.open_grid();
+        assert_eq!(unsafe { ffxu_request_title(run.g) }, 1);
+        assert_own(&run.restored(), "title");
+        run.wait("title", || run.state()["map"] == 0x17);
+        let there = run.updates();
+        run.wait("the title settles", || run.updates() > there + 120);
+        assert_eq!(differences(&run.block()[NODES], &own[NODES]), [""; 0]);
+    });
+}
+
+#[test]
+fn a_load_from_the_sphere_grid_restores_at_once() {
+    in_child("a_load_from_the_sphere_grid_restores_at_once", |run| {
+        assert_eq!(unsafe { ffxu_request_save_pack(run.g) }, 1);
+        let mut pack = vec![0u8; 0x6900];
+        let mut said = vec![0; 4096];
+        run.wait("pack", || unsafe {
+            ffxu_take_save_pack(run.g, pack.as_mut_ptr(), 0x6900, said.as_mut_ptr(), 4096) == 1
+        });
+        let own = run.borrowed_nodes();
+        run.open_grid();
+        assert_eq!(unsafe { ffxu_request_load_pack(run.g, pack.as_ptr(), 0x6900, 0) }, 1, "{}", run.error());
+        assert_own(&run.restored(), "load");
+        // The game keeps the room change waiting under the open grid (the frontend closes the menus before it asks
+        // for a load), and the grid takes no input any more: its nodes never reach the block.
+        for scan in [0x2d, 0x1c, 0x2d, 0x1c, 0x2d, 0x1c] {
+            run.tap(scan);
+        }
+        assert_eq!(differences(&run.block()[NODES], &own[NODES]), [""; 0]);
     });
 }

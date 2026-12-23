@@ -42,7 +42,7 @@ namespace FFXU.Interop
             ffxu_save_borrow_commanded(_game, (uint)(characters & 0x7f)) == 1;
 
         /// <summary>Asks for the player's own block back without spoils: at the next boundary, or once a running battle
-        /// is over (saves stay refused until then). For a lost connection, or a mod switched off or reloaded.</summary>
+        /// is over and every game menu is closed (saves stay refused until then). For a lost connection, or a mod switched off or reloaded.</summary>
         public bool RequestSaveAbort() => ffxu_request_save_abort(_game) == 1;
 
         /// <summary>As <see cref="RequestSaveAbort"/>, and pays <paramref name="spoils"/> instead of what the native
