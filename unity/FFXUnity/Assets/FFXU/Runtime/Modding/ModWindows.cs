@@ -256,6 +256,7 @@ namespace FFXU.Modding
         public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
+            _texts.Now = now;
             _texts.BeginMoves(); // lane B597: a window moved in the tree keeps its typed-in field's focus
             UnderMinimapRoom(s);
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
