@@ -484,4 +484,38 @@ int32_t ffxu_battle_sync_go(ffxu_game *g);
 #define FFXU_BATTLE_EVENT_POINT 8u  /* a turn needs a command: a = the actor, b = its owner */
 int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t count);
 
+/* The commands. A COMMAND event tells each one the player chose in the menu, in every tapped battle, and each queued
+ * one given to the game: a = the actor, b = where from, c = 1 when the game took it. _command copies the bytes of the
+ * event seq (the newest 256 are kept): 1 when written, 0 when there are none.
+ *
+ * _submit queues a command for the menu point of actor in turn (the TURN event's number) of the running shared battle
+ * (its START's number). It may come early, for turns ahead. At the menu point a queued command wins over the seat's
+ * owner; one that comes while the turn waits, or while its window is open and nothing is chosen yet, is used at the
+ * next update, and the window closes. Two for one menu point are used in their order, one each time the actor comes to
+ * it in that turn (a Switch out and in again); what no menu point takes goes with its turn. block is
+ * FFXU_BATTLE_COMMAND_BLOCK bytes with the actor in block[0] and at most 3 in block[3]; the rest is the sender's word.
+ * A null block is the plain command, which leaves the choice to the game, with no gil. Returns 0 when queued, else
+ * FFXU_BATTLE_COMMAND_*. */
+#define FFXU_BATTLE_EVENT_COMMAND 9u
+#define FFXU_BATTLE_COMMAND_FROM_MENU 0u
+#define FFXU_BATTLE_COMMAND_FROM_QUEUE 1u
+#define FFXU_BATTLE_COMMAND_BLOCK 0x48u
+#define FFXU_BATTLE_COMMAND_NO_BATTLE 1 /* no shared battle runs, or another one */
+#define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn 0, a wrong size */
+#define FFXU_BATTLE_COMMAND_LATE 3      /* its turn is over */
+#define FFXU_BATTLE_COMMAND_FULL 4      /* 256 wait already */
+typedef struct ffxu_battle_command { /* 104 bytes */
+    uint64_t seq;
+    uint32_t battle;
+    uint32_t turn;
+    uint32_t actor;
+    int32_t gil;
+    uint32_t from;
+    uint32_t taken;
+    uint8_t block[FFXU_BATTLE_COMMAND_BLOCK];
+} ffxu_battle_command;
+int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, uint32_t actor, const uint8_t *block,
+                                uint32_t block_len, int32_t gil);
+int32_t ffxu_battle_sync_command(ffxu_game *g, uint64_t seq, ffxu_battle_command *out);
+
 #endif

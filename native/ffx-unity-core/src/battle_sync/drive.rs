@@ -30,6 +30,7 @@ use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
+use super::commands;
 use super::gate::{self, Gate};
 use super::{
     ARMED, BATTLE_END_CALLBACK, BATTLE_EXE, BRND, FIRST_ATTACK_SET, FNV_OFFSET, RAND_FIXED, RND, RND2,
@@ -370,6 +371,7 @@ fn write_seed(e: &Exec, s: &Start) {
 /// Registered after the tap's own hooks, so these run first.
 pub(super) fn register(table: &mut Table) {
     gate::register(table);
+    commands::register(table);
     assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
     assert!(table.chain(READ_MANAGE, Link::Rust(on_read_manage)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));

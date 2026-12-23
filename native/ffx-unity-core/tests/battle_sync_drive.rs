@@ -64,6 +64,19 @@ struct Event {
     c: u32,
     reserved: u32,
 }
+/// `ffxu_battle_command`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Told {
+    seq: u64,
+    battle: u32,
+    turn: u32,
+    actor: u32,
+    gil: i32,
+    from: u32,
+    taken: u32,
+    block: [u8; 0x48],
+}
 /// `ffxu_buf`.
 #[repr(C)]
 struct Buf {
@@ -75,6 +88,7 @@ const MENU: u32 = 3;
 const READY: u32 = 6;
 const BEGAN: u32 = 7;
 const POINT: u32 = 8;
+const COMMAND: u32 = 9;
 const LOCAL: u8 = 1;
 const REMOTE: u8 = 2;
 
@@ -104,6 +118,8 @@ unsafe extern "C" {
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
+    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
+    fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *mut Told) -> i32;
     fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
     fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
@@ -315,6 +331,8 @@ struct Recorded {
     block: Vec<u8>,
     /// (turn, actor, hash)
     turns: Vec<(u32, u32, u32)>,
+    /// What the player chose: (turn, actor, block, gil).
+    commands: Vec<(u32, u32, Vec<u8>, i32)>,
 }
 
 fn unhex(s: &serde_json::Value) -> Vec<u8> {
@@ -353,7 +371,11 @@ impl Recorded {
         };
         let hash = |l: &serde_json::Value| u32::from_str_radix(l["hash"].as_str().unwrap(), 16).unwrap();
         let turns = lines.iter().filter(|l| l["kind"] == "turn").map(|l| (n(&l["turn"]), n(&l["actor"]), hash(l)));
-        Self { start, block, turns: turns.collect() }
+        let commands = lines.iter().filter(|l| l["kind"] == "command").map(|l| {
+            assert_eq!((&l["from"], &l["taken"]), (&"menu".into(), &true.into()));
+            (n(&l["turn"]), n(&l["actor"]), unhex(&l["block"]), l["gil"].as_i64().unwrap() as i32)
+        });
+        Self { start, block, turns: turns.collect(), commands: commands.collect() }
     }
 }
 
@@ -524,6 +546,69 @@ fn play_waiting(folder: &Path) {
     p.stop();
 }
 
+impl Play {
+    fn submit(&self, battle: u32, (turn, actor, block, gil): &(u32, u32, Vec<u8>, i32)) -> i32 {
+        unsafe { ffxu_battle_sync_submit(self.g, battle, *turn, *actor, block.as_ptr(), block.len() as u32, *gil) }
+    }
+
+    /// The commands told so far.
+    fn commands(&self) -> Vec<Told> {
+        let told = self.events().into_iter().filter(|e| e.kind == COMMAND).map(|e| {
+            let mut c = std::mem::MaybeUninit::<Told>::zeroed();
+            assert_eq!(unsafe { ffxu_battle_sync_command(self.g, e.seq, c.as_mut_ptr()) }, 1);
+            let c = unsafe { c.assume_init() };
+            assert_eq!((c.battle, c.turn, c.actor, c.from, c.taken), (e.battle, e.turn, e.a, e.b, e.c));
+            c
+        });
+        told.collect()
+    }
+}
+
+/// The guest of [`play_started`] with its party played elsewhere: every command comes from the recording.
+fn play_commanded(folder: &Path) {
+    let r = recording();
+    assert!(!r.commands.is_empty(), "the recording has no commands");
+    let p = Play::boot(folder, 109);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    let mut seats = [0u8; 0x1c];
+    seats[..0x12].fill(REMOTE);
+    assert_eq!(unsafe { ffxu_battle_sync_seats(p.g, seats.as_ptr(), 0x1c) }, 1);
+    assert_eq!(p.drive(&r), 0);
+    p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+    let battle = p.status().battle;
+    // a wrong battle, a wrong size, another actor's
+    assert_eq!(p.submit(battle + 1, &r.commands[0]), 1);
+    let (turn, actor, block, gil) = r.commands[0].clone();
+    assert_eq!(p.submit(battle, &(turn, actor, block[1..].to_vec(), gil)), 2);
+    assert_eq!(p.submit(battle, &(turn, actor + 1, block, gil)), 2);
+    // half of them long before their turns, the rest when their turn waits
+    let (early, late) = r.commands.split_at(r.commands.len() / 2);
+    early.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
+    p.through_the_barrier(0);
+    let mut late = late.iter().peekable();
+    p.step_until(9000, "the battle's end", || {
+        let s = p.status();
+        if late.peek().is_some_and(|c| (c.0, c.1) == (s.turn, s.actor)) {
+            assert_eq!(p.submit(battle, late.next().unwrap()), 0);
+        }
+        s.running == 0
+    });
+    let turns = p.turns();
+    let same = turns.iter().zip(&r.turns).take_while(|(a, b)| a == b).count();
+    for (a, b) in turns.iter().zip(&r.turns) {
+        eprintln!("  turn {} actor {} hash {:08x} | {} {} {:08x}", a.0, a.1, a.2, b.0, b.1, b.2);
+    }
+    let given = p.commands();
+    eprintln!("COMMANDED: {} commands given; recorded {} turns, driven {}, the first {same} equal", given.len(), r.turns.len(), turns.len());
+    assert_eq!(p.told(MENU), None, "no menu was opened here");
+    assert!(!p.auto_battle());
+    assert!(given.iter().all(|c| (c.from, c.taken) == (1, 1)), "{given:?}");
+    let given: Vec<_> = given.iter().map(|c| (c.turn, c.actor, c.block.to_vec(), c.gil)).collect();
+    assert_eq!(given, r.commands);
+    assert_eq!(turns, r.turns);
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     let recordings = Recordings::new(record);
@@ -540,6 +625,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true),
         Some((k, folder)) if k == "started" => play_started(&folder),
         Some((k, folder)) if k == "waiting" => play_waiting(&folder),
+        Some((k, folder)) if k == "commanded" => play_commanded(&folder),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -559,4 +645,9 @@ fn a_battle_held_at_the_barrier_begins_from_the_starts_seed() {
 #[test]
 fn a_turn_of_another_player_waits_a_minute() {
     run_test("a_turn_of_another_player_waits_a_minute", "record-v1", "waiting");
+}
+
+#[test]
+fn a_battle_is_replayed_from_its_start_and_its_commands() {
+    run_test("a_battle_is_replayed_from_its_start_and_its_commands", "record-v1", "commanded");
 }

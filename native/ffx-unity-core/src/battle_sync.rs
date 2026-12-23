@@ -35,8 +35,11 @@
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
-mod drive; // lane B606 (mp-battle-drive): starting and playing a battle another game started
+mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
+mod drive; // lane B606: starting and playing a battle another game started
 mod gate; // lane B606: whose turn it is to choose
+use commands::{EVENT_COMMAND, FROM_MENU};
+pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
 use gate::EVENT_POINT;
@@ -375,6 +378,8 @@ fn recorder() -> MutexGuard<'static, Option<Recorder>> {
 struct Unsaved {
     event: Event,
     start: Option<Box<(Start, [u8; SAVE_BLOCK_LEN])>>,
+    /// A command's bytes.
+    command: Option<Command>,
 }
 
 /// Writes the events kept for the recording, in their order.
@@ -414,7 +419,7 @@ impl Recorder {
         self.file.write_all(line.as_bytes()).map_err(|e| e.to_string())
     }
 
-    fn line(Unsaved { event, start }: &Unsaved) -> String {
+    fn line(Unsaved { event, start, command }: &Unsaved) -> String {
         let Event { battle, update, turn, a, b, c, .. } = *event;
         let line = match (event.kind, start.as_deref()) {
             (EVENT_START, Some((start, block))) => {
@@ -446,6 +451,11 @@ impl Recorder {
             }),
             (EVENT_POINT, _) => serde_json::json!({
                 "kind": "point", "battle": battle, "update": update, "turn": turn, "actor": a, "owner": b,
+            }),
+            (EVENT_COMMAND, _) => serde_json::json!({
+                "kind": "command", "battle": battle, "update": update, "turn": turn, "actor": a,
+                "from": if b == FROM_MENU { "menu" } else { "queue" }, "taken": c != 0,
+                "gil": command.map_or(0, |c| c.gil), "block": command.map(|c| hex(&c.block)),
             }),
             (EVENT_BEGAN, _) => serde_json::json!({
                 "kind": "began", "battle": battle, "update": update, "turn": turn, "seed_digest": format!("{a:08x}"),
@@ -496,6 +506,8 @@ struct State {
     /// Its newest accepted turn: number, actor, hash, update.
     turn: Status,
     ring: Ring,
+    /// The bytes of the newest commands (lane B606).
+    commands: commands::Told,
     /// Events are kept in `unsaved` for [`write_recording`].
     recording: bool,
     unsaved: Vec<Unsaved>,
@@ -510,6 +522,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     generation: 0,
     abandoned: false,
     ring: Ring::new(),
+    commands: commands::Told::new(),
     recording: false,
     unsaved: Vec::new(),
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
@@ -538,7 +551,20 @@ impl State {
         let event = self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
         if self.recording {
             let start = (kind == EVENT_START).then(|| Box::new((self.start, self.block)));
-            self.unsaved.push(Unsaved { event, start });
+            self.unsaved.push(Unsaved { event, start, command: None });
+        }
+    }
+
+    /// A command of the running tapped battle (lane B606); its event names it.
+    fn command(&mut self, update: u32, c: Command) {
+        if !self.running {
+            return;
+        }
+        self.event(EVENT_COMMAND, update, [c.actor, c.from, c.taken]);
+        let c = Command { seq: self.ring.last, battle: self.start.battle, turn: self.turn.turn, ..c };
+        self.commands.keep(c);
+        if let Some(u) = self.unsaved.last_mut().filter(|u| u.event.seq == c.seq) {
+            u.command = Some(c);
         }
     }
 
@@ -793,6 +819,7 @@ mod tests {
         s.running = false;
         s.abandoned = false;
         s.ring = Ring::new();
+        s.commands = commands::Told::new();
         s.recording = false;
         s.unsaved.clear();
         drop(s);
@@ -1260,6 +1287,7 @@ mod tests {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }
         drive::tests::register_game(&mut table);
+        commands::tests::register_game(&mut table);
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();

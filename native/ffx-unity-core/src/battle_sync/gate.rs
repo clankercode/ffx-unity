@@ -9,7 +9,9 @@
 //! **Menu point.** The game calls `TOSetBtlActiveChr` (`0x0089bb10`) once when an actor's turn needs a command. For an
 //! actor this game's player does not command, the call is not passed on: no window opens and the turn waits, as it
 //! waits for a player. The game never asks again, so a waiting turn is looked at anew in the game's own input step
-//! (`MsBattleProcess_InputCue`, `0x00792a90`), where a changed seat is acted on.
+//! (`MsBattleProcess_InputCue`, `0x00792a90`), where a changed seat is acted on, and a command that came meanwhile.
+//!
+//! **Order.** A command queued for the turn and actor wins ([`super::commands`]); without one the seat decides.
 
 use std::sync::atomic::Ordering;
 
@@ -18,6 +20,7 @@ use ffx_battle::state::bridge::INPUT_CUE_COUNT;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
+use super::commands::{self, Queue};
 use super::drive::{ACTIVE, change, drive};
 use super::{ARMED, SET_BTL_ACTIVE_CHR, lock, tell};
 
@@ -50,26 +53,41 @@ pub const EVENT_POINT: u32 = 8;
 
 pub(super) struct Gate {
     seats: [Owner; SEATS],
-    /// The (turn, actor) at its menu point with no window open.
-    waiting: Option<(u32, u8)>,
+    /// The menu point the battle is at, until a command is chosen or given.
+    point: Option<Point>,
+    pub(super) queue: Queue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Point {
+    turn: u32,
+    actor: u8,
+    /// No window is open for it.
+    waits: bool,
 }
 
 impl Gate {
-    pub(super) const NEW: Self = Self { seats: [Owner::Game; SEATS], waiting: None };
+    pub(super) const NEW: Self = Self { seats: [Owner::Game; SEATS], point: None, queue: Queue::NEW };
 
     /// A battle is over: nothing waits, and the seats stay for the next one.
     pub(super) fn end(&mut self) {
-        self.waiting = None;
+        self.point = None;
+        self.queue.clear();
     }
 
-    /// The seats go, a waiting turn stays: [`look_again`] finds it the game's own.
+    /// The seats and the commands go, a waiting turn stays: [`look_again`] finds it the game's own.
     pub(super) fn disarmed(&self) -> Self {
-        Self { waiting: self.waiting, ..Self::NEW }
+        Self { point: self.point, ..Self::NEW }
     }
 
     /// A turn waits.
     pub(super) fn waits_for_window(&self) -> bool {
-        self.waiting.is_some()
+        self.point.is_some_and(|p| p.waits)
+    }
+
+    /// The player chose for `actor` in the menu.
+    pub(super) fn chosen(&mut self, actor: u8) {
+        self.point.take_if(|p| p.actor == actor);
     }
 
     fn owner(&self, actor: u8) -> Owner {
@@ -114,7 +132,7 @@ fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
     #[allow(clippy::cast_possible_truncation)] // an actor's slot
     let actor = args.arg(Conv::Cdecl, 0) as u8;
     let turn = lock().turn.turn;
-    let (told, waits) = {
+    let (told, waits, given) = {
         let mut d = drive();
         if d.battle.is_none() {
             drop(d);
@@ -122,18 +140,23 @@ fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         let waits = d.gate.waits(actor);
         // looked at anew: the point was told
-        let again = d.gate.waiting == Some((turn, actor));
-        d.gate.waiting = waits.then_some((turn, actor));
-        ((!again).then(|| d.gate.owner(actor)), waits)
+        let again = d.gate.point.is_some_and(|p| (p.turn, p.actor) == (turn, actor));
+        let given = d.gate.queue.take(turn, actor);
+        d.gate.point = given.is_none().then_some(Point { turn, actor, waits });
+        ((!again).then(|| d.gate.owner(actor)), waits, given)
     };
     if let Some(owner) = told {
         let update = e.shared().clock.frame();
         tell(|s| s.event(EVENT_POINT, update, [u32::from(actor), owner as u32, 0]));
     }
+    if let Some(command) = given {
+        commands::apply(e, &command);
+        return Ret::eax(1);
+    }
     if waits { Ret::eax(1) } else { next.call(e, args) }
 }
 
-/// The game's input step: a turn that waits is looked at anew before it.
+/// The game's input step: a turn at its menu point is looked at anew before it.
 fn on_input_step(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if ACTIVE.load(Ordering::Acquire) && e.is_main() {
         look_again(e);
@@ -141,54 +164,69 @@ fn on_input_step(e: &mut Exec, args: &Args, next: Next) -> Ret {
     next.call(e, args)
 }
 
+/// What a turn at its menu point gets after all.
+enum Then {
+    Command(commands::Given),
+    /// The seat is this player's now.
+    Window(u8),
+}
+
 fn look_again(e: &mut Exec) {
     let turn = lock().turn.turn;
     let left = INPUT_CUE_COUNT.get(&e.mem());
-    let open = change(|d| {
-        let (waiting, actor) = d.gate.waiting?;
-        if waiting != turn || left == 0 {
+    let then = change(|d| {
+        let point = d.gate.point?;
+        if point.turn != turn || left == 0 {
             // the turn is gone: the battle ended, or its actor cannot act any more
-            d.gate.waiting = None;
+            d.gate.point = None;
             return None;
         }
-        if d.gate.waits(actor) {
+        if let Some(command) = d.gate.queue.take(turn, point.actor) {
+            d.gate.point = None;
+            return Some(Then::Command(command));
+        }
+        if !point.waits || d.gate.waits(point.actor) {
             return None;
         }
         if d.battle.is_none() {
-            d.gate.waiting = None;
+            d.gate.point = None;
         }
-        Some(actor)
+        Some(Then::Window(point.actor))
     });
-    if let Some(actor) = open {
-        // the seat is this player's now: the game's call again, through the table
-        let _ = e.call_cdecl(SET_BTL_ACTIVE_CHR, &[u32::from(actor)]);
+    match then {
+        Some(Then::Command(command)) => commands::apply(e, &command),
+        // the game's call again, through the table
+        Some(Then::Window(actor)) => {
+            let _ = e.call_cdecl(SET_BTL_ACTIVE_CHR, &[u32::from(actor)]);
+        }
+        None => {}
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::drive::tests::{driven, end_battle, in_field, kinds};
     use super::super::tests::fresh;
     use super::super::{EVENT_MENU, REGIST_INPUT_CUE, WINDOW_OPEN, arm, disarm};
     use super::*;
     use ffx_bridge::Mem as _;
 
-    fn all(f: impl Fn(usize) -> Owner) -> Vec<u8> {
+    pub(in super::super) fn all(f: impl Fn(usize) -> Owner) -> Vec<u8> {
         (0..SEATS).map(|k| f(k) as u8).collect()
     }
 
     /// `actor`'s turn is accepted and comes to its menu point.
-    fn turn(e: &mut Exec, actor: u32) {
+    pub(in super::super) fn turn(e: &mut Exec, actor: u32) {
         e.call_cdecl(REGIST_INPUT_CUE, &[actor, 0, 1, 0]).unwrap();
         INPUT_CUE_COUNT.set(&mut e.mem(), 1);
         e.call_cdecl(SET_BTL_ACTIVE_CHR, &[actor]).unwrap();
     }
 
-    fn step(e: &mut Exec) {
+    pub(in super::super) fn step(e: &mut Exec) {
         e.call_cdecl(MS_BATTLE_PROCESS_INPUT_CUE, &[]).unwrap();
     }
 
-    fn window(e: &Exec) -> u32 {
+    pub(in super::super) fn window(e: &Exec) -> u32 {
         e.mem().read(WINDOW_OPEN)
     }
 
@@ -235,7 +273,7 @@ mod tests {
         turn(&mut e, 3);
         INPUT_CUE_COUNT.set(&mut e.mem(), 0);
         step(&mut e);
-        assert_eq!(drive().gate.waiting, None);
+        assert_eq!(drive().gate.point, None);
         assert!(seats(&all(|_| Owner::Local)));
         step(&mut e);
         assert_eq!(window(&e), 0, "no window for a turn that is over");
