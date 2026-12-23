@@ -208,7 +208,7 @@ talk = Chat.new(function(message)
 end, function(scope, line) if chat_ui then chat_ui:heard(scope, line) end end)
 Chat.settings(talk)
 region = Regions.tracker()
-chat_ui = ChatUi.new(talk, { room = room, region = function() return region.region end,
+chat_ui = ChatUi.new(talk, { room = room, figures = function() return avatars.figures end, region = function() return region.region end,
   missing = function() return Regions.missing(ffxu.state) end,
   region_name = function() return region.region > 0 and Regions.name(region.region) or "In no region yet." end })
 ffxu.on("key", function(name) if name == "chat" then chat_ui:write() end end)
@@ -490,6 +490,7 @@ ffxu.on("frame", function()
       region:tick(now, ffxu.state)
       talk:subscribe(region.region, ffxu.state.room.id)
     end
+    if next(chat_ui.bubbles) then chat_ui:float(now) end
   else busy = false end
   if draws or not chats and not busy and lobby:due(now) then lobby:draw(now)
   elseif chats and chat_ui:due(now, busy) then chat_ui:draw(now) end

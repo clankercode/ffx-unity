@@ -895,5 +895,60 @@ namespace FFXU.Tests
                 Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             }
         }
+
+        // ---- over the heads ------------------------------------------------------------------------------------------
+
+        private static byte[] PoseOf(uint member, ulong seq, byte state = 0, ushort model = 2) => FakeRelay.Relayed(member, 1, 1, seq, FakeRelay.Body(1, w =>
+        {
+            w.Write((uint)seq); w.Write((ushort)7);
+            for (int i = 0; i < 5; i++) w.Write(0f);
+            w.Write((byte)0); w.Write(state); w.Write(model); w.Write(-1f); w.Write((byte)0); w.Write((byte)0xFF); w.Write((ushort)0); w.Write((byte)0);
+        }));
+        private static string Tags() => string.Join(" | ", RemoteFigures.All.Select(f => f.Name));
+
+        [Test]
+        public void WhatIsSaidStandsOverTheSpeakersHeadForSixSeconds()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join("BCDF", new FakeRelay.Member(12, "Auron"));
+            p.Say(PoseOf(7, 1), PoseOf(12, 2, model: 3));
+            Assert.That(Tags(), Is.EqualTo("Yuna | Auron"));
+            p.Say(Said(Party, 1, "hello"));
+            Assert.That(Tags(), Is.EqualTo("hello | Auron"));
+            p.Frames(29, 100);
+            p.Say(Said(Party, 2, "this one is longer than a tag can be"));
+            Assert.That(Tags(), Is.EqualTo("this one is longer than… | Auron"), "the newest wins");
+            p.Frames(58, 100);
+            Assert.That(Tags(), Does.StartWith("this one"), "with six seconds of its own");
+            // a new model sets the name again: the line stays over it
+            p.Say(PoseOf(7, 3, model: 5));
+            Assert.That(Tags(), Does.StartWith("this one"));
+            p.Frames(3, 100);
+            Assert.That(Tags(), Is.EqualTo("Yuna | Auron"), "then the name is back");
+        }
+
+        [Test]
+        public void OnlyAVisibleSpeakersNewLineOfThePartyOrTheRegionStandsThere()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join();
+            p.Say(PoseOf(7, 1));
+            p.Say(Said(Party, 1, "old", flags: 1), Said(World, 2, "to the world"), Said(3, 3, "to you", to: 9), Said(Party, 4, "mine", from: 9, handle: "Tidus", cid: 1),
+                Said(Party, 5, "a stranger", from: 77, handle: "Seymour"));
+            Assert.That(Tags(), Is.EqualTo("Yuna"));
+            p.Say(Said(Party, 6, "\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600"));
+            Assert.That(Tags(), Is.EqualTo(string.Concat(Enumerable.Repeat("\U0001F600", 11)) + "…"), "no half of an emoji");
+            p.Say(PoseOf(7, 2, state: 1)); // in a battle
+            Assert.That((Tags(), RemoteFigures.All.Single().Visible), Is.EqualTo(("Yuna", false)), "it ends with the figure's hiding");
+            p.Say(Said(Party, 7, "unseen"));
+            p.Say(PoseOf(7, 3));
+            Assert.That((Tags(), RemoteFigures.All.Single().Visible), Is.EqualTo(("Yuna", true)), "and does not come late");
+            p.Say(Said(Party, 8, "bye"));
+            p.Say(FakeRelay.MemberLeft(7, 0));
+            p.Frames(5);
+            Assert.That(RemoteFigures.All, Is.Empty);
+        }
     }
 }
