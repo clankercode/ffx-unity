@@ -3358,6 +3358,11 @@ end)
 
 ## Checks
 
+- EditMode `ModBytesTests` (API 57, lane B596, mp-bytes): every number type at its limits and the refusals past them,
+  bytes written against bytes spelled out by hand, short reads and bad UTF-8 (the reader stays failed), the 1 MiB cap;
+  deflate against streams made by zlib, the inflate cap, cut, trailing and broken streams; published FNV-1a vectors;
+  JSON both ways, its limits and the texts it refuses; the clock on a set time; `string.byte`/`string.char` over 0 to
+  255; the API 57 section's example, run as it is written; all of it absent at API 55.
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
   JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
