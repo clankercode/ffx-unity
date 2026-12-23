@@ -1,4 +1,4 @@
-ready 4c8cd785d
+ready f1b31f7f7
 
 # mp-bytes (B596): mod API 57
 
@@ -18,10 +18,16 @@ Documented in `docs/modding.md`, API version 57; its example is run by a test.
 ## Tests
 
 - EditMode, lane filter `ModBytes|Modding|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`
-  on 6ae344bac: exit 0, 547 of 548 passed, 1 skipped, 0 failed. `ModBytesTests` 35 of 35.
-- 4c8cd785d changes only `docs/modding.md`: `ModBytes` again, 35 of 35, exit 0.
-- `tools/unity.sh check` exit 0; `tools/check-test-filter.py` exit 0.
-- One run (item 5) died in Unity's build backend without a C# error; the unchanged rerun passed.
+  on f1b31f7f7: exit 0, 558 of 559 passed, 1 skipped, 0 failed. `ModBytesTests` 46 of 46.
+- Wider filter over the other users of the mod host and its read-only views (same code): exit 0, 1053 of 1055, 2 skipped.
+- `tools/unity.sh check` exit 0 (511c038e4; after it only a comment and docs changed); `tools/check-test-filter.py` exit 0.
+
+## Review 1 (1 major, 7 minors): all addressed, see fix-1.txt
+
+- `inflate` refuses streams of hollow blocks (`too many blocks for its data`) and builds the fixed codes once.
+- Still true: `max` = 1 MiB doesn't fit a handler (8 ms for ordinary data, about 40 ms for a hostile stream); up to
+  64 KiB does (about 3 ms at worst). 64 KiB of tiny JSON values doesn't fit either. Both are in the docs.
+- ffxu-dev merged (c9c53b5bb), no conflicts.
 
 ## For the reviewer
 
