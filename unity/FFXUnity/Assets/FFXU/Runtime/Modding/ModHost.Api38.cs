@@ -31,6 +31,7 @@ namespace FFXU.Modding
             field.Set("leader_model", DynValue.NewCallback((c, a) => LeaderModelCall(m), "leader_model"));
             field.Set("set_leader_model", DynValue.NewCallback((c, a) => SetLeaderModelCall(m, a), "set_leader_model"));
             field.Set("members", DynValue.NewCallback((c, a) => LeaderMembersCall(m), "members"));
+            if (m.Manifest.Api >= 59) Api59Field(m, field); // lane B599: actors
             if (m.Manifest.Api >= 60) Api60Field(m, field); // lane B600 (mp-figures)
             ffxu.Set("field", ReadOnly(m, field, "ffxu.field"));
         }
