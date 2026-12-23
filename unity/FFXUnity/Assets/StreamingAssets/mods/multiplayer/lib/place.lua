@@ -18,6 +18,15 @@ local function cut(bytes)
   return bytes:sub(1, n)
 end
 
+-- A name as the window has room for on one line: LINE letters at most, never half of a UTF-16 pair.
+local LINE = 60
+local function line(name)
+  if #name <= LINE then return name end
+  local n = LINE - 1
+  if bit32.band(name:unicode(n), 0xFC00) == 0xD800 then n = n - 1 end
+  return name:sub(1, n) .. "\u{2026}"
+end
+
 -- The payload for a room's number and name.
 function place.encode(room, name)
   local w, bytes = ffxu.bytes.writer(), cut(ffxu.bytes.to_utf8(name))
@@ -28,6 +37,13 @@ function place.encode(room, name)
   return w:str()
 end
 
+-- What a control character is shown as. A table, since "%c" alone looks at a letter's low byte: it takes the Japanese comma,
+-- U+3001, for one too, and only what is in here is replaced.
+local CONTROL = {}
+for i = 0, 0x9F do
+  if i < 0x20 or i > 0x7E then CONTROL[string.char(i)] = " " end
+end
+
 -- { room, name } of a payload, the name on one line; nil for one that is cut short, too long or not UTF-8.
 function place.decode(payload)
   local r = ffxu.bytes.reader(payload)
@@ -36,7 +52,7 @@ function place.decode(payload)
   local bytes = r:bytes(size)
   local name = r:ok() and ffxu.bytes.from_utf8(bytes)
   if not name then return nil end
-  return { room = room, name = (name:gsub("%c", " ")) }
+  return { room = room, name = (name:gsub("%c", CONTROL)) }
 end
 
 -- room: a lib/room.lua room with the channel opened. send(message): true when the link took it. changed(): somebody's
@@ -62,6 +78,7 @@ function place:heard(member, body)
   r:skip(23) -- type u8, from u32, channel u8, flags u8, seq u64, server_ms u64
   local p = place.decode(r:bytes(r:u32()))
   if not p then return end
+  p.name = line(p.name)
   self.of[member.id] = p
   self.changed()
 end
@@ -78,17 +95,17 @@ function place:tick(now, at, most)
   if message and self.send(message) then self.said, self.said_room, self.next_ms = name, at.id, nil end
 end
 
--- For the window: the name of a member's place ("" when nobody said), and whether they are where we are. at: the game's
+-- For the window: the name of a member's place (or that it has none yet), and whether they are where we are. at: the game's
 -- room we are in. posed: the room their last pose names, if one came; it is never older than their place by much, and the
 -- place may be another room's by then.
 function place:where(member, at, posed)
   if member.id == self.room.me then return at.name, false end
   local p = self.of[member.id]
   local room = posed or p and p.room
-  if not room then return "", false end
+  if not room then return "Unknown", false end
   local here = room == at.id
   if p and p.room == room and p.name ~= "" then return p.name, here end
-  return here and at.name or "", here
+  return here and at.name or "Elsewhere", here
 end
 
 return place
