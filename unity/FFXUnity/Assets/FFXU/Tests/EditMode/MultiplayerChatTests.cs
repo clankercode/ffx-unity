@@ -334,5 +334,315 @@ namespace FFXU.Tests
             Assert.That(Why("{ place = 3 }"), Is.Null);
             Assert.That(Why("{}"), Is.EqualTo(lua.DoString("return ffxu.api").Number < 65 ? "Region chat needs a newer FFXU" : null));
         }
+
+        // ---- the whole mod with a relay that chats -------------------------------------------------------------------
+
+        private static readonly byte[] Token = Enumerable.Range(0xA0, 16).Select(i => (byte)i).ToArray();
+
+        private static byte[] Welcome(uint id, ulong boot, uint features, string handle = "Tidus") => FakeRelay.Body(0x81, w =>
+        {
+            w.Write((ushort)2); w.Write(id); w.Write(50000ul); FakeRelay.Str(w, "hi"); w.Write(Token); w.Write(30000u); w.Write(features);
+            FakeRelay.Str(w, handle);
+            if ((features & 2) != 0) w.Write(boot);
+        });
+
+        private static byte[] HistoryDone(byte scope, ulong seq, byte region = 0) =>
+            FakeRelay.Body(0x99, w => { w.Write(scope); w.Write(region); w.Write(seq); });
+
+        /// <summary>A ChatSub as hex, for comparing with what was sent.</summary>
+        private static string Sub(byte listen, byte region = 0, ushort room = 7, ulong world = 0, ulong haveRegion = 0) =>
+            FakeRelay.Hex(FakeRelay.Body(0x13, w => { w.Write(listen); w.Write(region); w.Write(room); w.Write(world); w.Write(haveRegion); }));
+
+        /// <summary>The bundled mod as it is, connected to a relay that is this test.</summary>
+        private sealed class Player : IDisposable
+        {
+            public readonly ModNetServices Services = new ModNetServices();
+            public readonly ModNetFakeDialer Dialer = new ModNetFakeDialer();
+            public readonly ModState State = new ModState { Map = 7, Update = 1 };
+            public readonly ModHost Host;
+            public NetLink Link;
+            public double Now = 1000;
+            public long MostSteps;
+            private long _linkMs = 1000, _heardMs;
+            private int _read;
+
+            public Player(string dir, uint features = 7, ulong boot = 99, bool connect = true)
+            {
+                RemoteFigures.ClockForTest = () => Now;
+                Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
+                { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
+                Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
+                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
+                Assert.That(Mod.Running, Is.True, Mod.Error);
+                Assert.That(Host.RunAction(Id, "window"), Is.Null);
+                Frame(250);
+                if (!connect) return;
+                Click("lobby", "Connect");
+                Frame();
+                Greet(9, boot, features);
+                Frame();
+            }
+
+            public ModHost.Mod Mod => Host.Find(Id);
+            public ModWindow Window(string id) => Mod.OpenWindows.FirstOrDefault(w => w.Id == id);
+            public string Text(string id) => Window(id) == null ? "" : string.Join("\n", Enumerable.Range(0, Window(id).Count).Select(i => Window(id).Items[i]).Select(Show));
+            private static string Show(ModItem x) => x.Kind == ModItemKind.Table
+                ? string.Join("\n", x.Columns.Select(c => "Head " + c.Label).Concat(x.Table.Select(r => "Line " + r.Cells[0].Text)))
+                : x.Kind == ModItemKind.Tabs ? "Tabs " + string.Join(" | ", x.Tabs.Select(t => t.Label)) : x.Kind + " " + x.Text;
+
+            /// <summary>The newest connection opens and the relay answers its Hello (or its Resume, refused first).</summary>
+            public void Greet(uint id, ulong boot, uint features, bool refuse = false)
+            {
+                Dialer.Last.Events.Opened(Dialer.Last);
+                Link.Pump();
+                if (refuse) Dialer.Say(Link, new byte[] { NetType.ResumeFailed, 2 });
+                Dialer.Say(Link, Welcome(id, boot, features));
+                Frame();
+                Frame();
+            }
+
+            public void Cut()
+            {
+                Dialer.Last.Events.Lost(Dialer.Last, "cut");
+                Link.Pump();
+                Frame();
+            }
+
+            /// <summary>The link is back in the same session; nothing was lost on the way.</summary>
+            public void Resume(uint id = 9)
+            {
+                Dialer.Last.Events.Opened(Dialer.Last);
+                Link.Pump();
+                Dialer.Say(Link, FakeRelay.Body(NetType.Resumed, w => { w.Write(id); w.Write(0ul); w.Write((ulong)Counted); w.Write((ulong)Heard + 1); w.Write(0u); }));
+                Dialer.Say(Link, FakeRelay.Body(NetType.ResumeDone, w => w.Write((ulong)Heard)));
+                Frame();
+                Assert.That(Link.State, Is.EqualTo(NetState.Up));
+            }
+
+            /// <summary>What each side has counted in this session.</summary>
+            private int Counted => Dialer.All.SelectMany(c => c.Written).Count(b => NetType.ClientCounted(b[0]));
+            public int Heard;
+
+            public void Say(params byte[][] bodies)
+            {
+                Dialer.Say(Link, bodies);
+                Heard += bodies.Count(b => NetType.ServerCounted(b[0]));
+                Frame();
+                Frame();
+            }
+
+            public static byte[] Room(string code = "BCDF", params FakeRelay.Member[] more) => FakeRelay.RoomJoined(code, "Besaid", 4, 8, 7, 9, "{}",
+                new[] { new FakeRelay.Member(7, "Yuna", 0xBA68C8FF), new FakeRelay.Member(9, "Tidus") }.Concat(more).ToArray());
+
+            public void Join(string code = "BCDF", params FakeRelay.Member[] more) => Say(Room(code, more), FakeRelay.ReplayDone(0));
+
+            public void Frame(double ms = 16)
+            {
+                Now += ms;
+                _linkMs = 1000 + (long)Now;
+                Link?.Pump();
+                if (Link != null && _linkMs - _heardMs >= 1000)
+                {
+                    // the relay speaks every second (an empty LinkTable), or the link takes it for lost
+                    _heardMs = _linkMs;
+                    if (Dialer.All.Count > 0 && Link.State == NetState.Up) Dialer.Say(Link, FakeRelay.Body(0x94, w => w.Write((byte)0)));
+                }
+                Host.PollNet();
+                Host.Fire(ModEvent.Frame, 0.016);
+                MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                Assert.That(Mod.Running, Is.True, Mod.Error);
+            }
+
+            public void Frames(int count, double ms = 16) { for (int i = 0; i < count; i++) Frame(ms); }
+
+            /// <summary>ffxu.state.place, which this tree's API does not have yet (65).</summary>
+            public void Place(int place) => Mod.State["place"] = place;
+
+            public void Click(string window, string button)
+            {
+                var w = Window(window);
+                for (int i = 0; i < w.Count; i++)
+                    if (w.Items[i].Kind == ModItemKind.Button && w.Items[i].Text == button) { Host.Click(w, i); return; }
+                Assert.Fail("no button " + button + " in:\n" + Text(window));
+            }
+
+            /// <summary>The mod's own chat messages since the last call, as hex.</summary>
+            public List<string> Chat()
+            {
+                Link.Pump();
+                var all = Dialer.All.SelectMany(c => c.Written).Where(b => b[0] >= 0x12 && b[0] <= 0x15).Select(FakeRelay.Hex).ToList();
+                var fresh = all.Skip(_read).ToList();
+                _read = all.Count;
+                return fresh;
+            }
+
+            /// <summary>What the mod keeps of a scope, a line each: "Yuna: hello", or "* words" for a line of nobody's.</summary>
+            public string[] Kept(int scope)
+            {
+                var list = Mod.Script.Call(Mod.Script.DoString("return function(s) local out = {} for i, l in ipairs(s) do out[i] = l.handle and l.handle .. ': ' .. l.text or '* ' .. l.text end return out end"),
+                    Talk.Get("lines").Table.Get(DynValue.NewNumber(scope))).Table;
+                return list.Values.Select(v => v.String).ToArray();
+            }
+            public Table Talk => Mod.Script.DoString("return require('lib.chat').talk").Table;
+
+            public void Dispose() { Host.UnloadAll(); Host.WaitNetEnd(ModNetTestRelay.LimitMs); }
+        }
+
+        private const byte World = 2, Region = 1, Party = 0;
+
+        [Test]
+        public void ARelayThatDoesNotChatIsNeverSentChat()
+        {
+            using var p = new Player(_dir, features: 6);
+            p.Join();
+            p.Place(3);
+            p.Frames(400);
+            Assert.That(p.Host.StepModSetting(Id, "chat_world", 1), Is.True);
+            p.Say(Said(World, 1, "who hears this"));
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That(p.Kept(World), Is.Empty);
+        }
+
+        [Test]
+        public void TheSubscriptionSaysWhatIsHeardAndWhere()
+        {
+            using var p = new Player(_dir);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(1 + 2 + 8) }), "World and Region, and DMs from the room, at once");
+            p.Frames(20);
+            Assert.That(p.Chat(), Is.Empty, "once");
+            Assert.That(p.Host.StepModSetting(Id, "chat_world", 1), Is.True);
+            p.Frame();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(2 + 8) }));
+            p.Host.StepModSetting(Id, "chat_region", 1);
+            p.Frame();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(8) }));
+            p.Host.StepModSetting(Id, "chat_dms", 1);
+            p.Frame();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(4) }), "from anyone");
+            p.Host.StepModSetting(Id, "chat_dms", 1);
+            p.Frame();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(0) }), "from nobody");
+            p.State.Map = 300;
+            p.Frame();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(0, room: 300) }), "another room of the game");
+            p.Place(3);
+            p.Frames(200);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(0, 1, 300) }), "another region");
+        }
+
+        [Test]
+        public void HistoryThenLiveComesOnceAcrossAResumeAndAReconnect()
+        {
+            using var p = new Player(_dir);
+            p.Say(Said(World, 11, "one", flags: 1, seq: 4), Said(World, 12, "two", flags: 1, seq: 5), HistoryDone(World, 5));
+            p.Say(Said(World, 12, "two", seq: 5), Said(World, 13, "three", seq: 6));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: one", "Yuna: two", "Yuna: three" }), "a line that came live too is one line");
+            p.Chat();
+
+            // a short outage: the relay catches us up by itself, and nothing fell out of its history
+            p.Cut();
+            p.Resume();
+            p.Say(Said(World, 13, "three", flags: 1, seq: 6), Said(World, 14, "four", flags: 1, seq: 7), HistoryDone(World, 7));
+            Assert.That(p.Kept(World).Skip(2), Is.EqualTo(new[] { "Yuna: three", "Yuna: four" }));
+            Assert.That(p.Chat(), Is.Empty, "a resumed session is still subscribed");
+
+            // a new session with the same relay: we say what we hold
+            p.Cut();
+            p.Greet(21, 99, 7, refuse: true);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, world: 7) }));
+            p.Say(Said(World, 15, "five", flags: 1, seq: 8), HistoryDone(World, 8));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: one", "Yuna: two", "Yuna: three", "Yuna: four", "Yuna: five" }));
+        }
+
+        private const string Missed = "* Earlier messages were missed.";
+
+        [Test]
+        public void AGapIsSaidOnce()
+        {
+            using var p = new Player(_dir);
+            p.Say(Said(World, 11, "old", flags: 1, seq: 40), HistoryDone(World, 40));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: old" }), "the first history begins where it begins");
+            p.Cut();
+            p.Resume();
+            p.Say(Said(World, 12, "later", flags: 1, seq: 43), Said(World, 13, "and", flags: 1, seq: 50), HistoryDone(World, 50));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: old", Missed, "Yuna: later", "Yuna: and" }));
+            p.Say(HistoryDone(World, 50));
+            Assert.That(p.Kept(World).Length, Is.EqualTo(4));
+            p.Say(HistoryDone(World, 60));
+            Assert.That(p.Kept(World).Last(), Is.EqualTo(Missed), "lines too old to send again");
+            // leaving World and coming back is a first subscription again
+            p.Host.StepModSetting(Id, "chat_world", 1);
+            p.Frame();
+            p.Host.StepModSetting(Id, "chat_world", 1);
+            p.Frame();
+            Assert.That(p.Chat().Last(), Is.EqualTo(Sub(11, world: 60)));
+            p.Say(Said(World, 14, "back", flags: 1, seq: 90), HistoryDone(World, 90));
+            Assert.That(p.Kept(World).Skip(4), Is.EqualTo(new[] { Missed, "Yuna: back" }));
+        }
+
+        [Test]
+        public void EachRegionHasItsOwnPlaceInItsHistory()
+        {
+            using var p = new Player(_dir);
+            p.Place(3);
+            p.Frames(200);
+            Assert.That(p.Chat().Last(), Is.EqualTo(Sub(11, 1)));
+            p.Say(Said(Region, 11, "besaid", region: 1, seq: 30), HistoryDone(Region, 30, 1));
+            p.Place(9);
+            p.Frames(200);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 2) }), "what we hold of region 1 says nothing of region 2");
+            p.Say(Said(Region, 12, "kilika", flags: 1, region: 2, seq: 5), HistoryDone(Region, 5, 2));
+            p.Place(3);
+            p.Frames(200);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 1, haveRegion: 30) }));
+            p.Say(Said(Region, 13, "again", flags: 1, region: 1, seq: 77), HistoryDone(Region, 77, 1));
+            Assert.That(p.Kept(Region), Is.EqualTo(new[] { "Yuna: besaid", "Yuna: kilika", "Yuna: again" }), "a region left and joined again has no gap");
+        }
+
+        [TestCase(100ul, 7u)]
+        [TestCase(0ul, 5u)]
+        public void AnotherRelayStartsFromNothing(ulong boot, uint features)
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Say(Said(World, 11, "old", seq: 40), HistoryDone(World, 40), Said(Party, 12, "ours", seq: 3));
+            p.Chat();
+            p.Cut();
+            p.Greet(21, boot, features, refuse: true);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11) }), "all of the history is asked for");
+            p.Say(Said(World, 11, "new", flags: 1, seq: 9), HistoryDone(World, 9));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: old", "Yuna: new" }), "the same mid is another line there, and no gap is said");
+            p.Join();
+            Assert.That(p.Kept(Party), Is.Empty, "a room of the same code is another room");
+        }
+
+        [Test]
+        public void ThePartysLinesAreTheRoomsOwn()
+        {
+            using var p = new Player(_dir);
+            p.Say(Player.Room(), Said(Party, 21, "before you", flags: 1, seq: 1), FakeRelay.ReplayDone(0));
+            p.Say(Said(Party, 22, "welcome", seq: 2));
+            p.Say(FakeRelay.RoomLeft(0));
+            Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Yuna: before you", "Yuna: welcome" }), "still to be read");
+            // the same room: its history has what we hold
+            p.Say(Player.Room(), Said(Party, 21, "before you", flags: 1, seq: 1), Said(Party, 22, "welcome", flags: 1, seq: 2), FakeRelay.ReplayDone(0));
+            Assert.That(p.Kept(Party).Length, Is.EqualTo(2));
+            p.Say(FakeRelay.RoomLeft(0));
+            p.Say(Player.Room("WXYZ"), Said(Party, 30, "other", flags: 1, seq: 1), FakeRelay.ReplayDone(0));
+            Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Yuna: other" }));
+            p.Say(FakeRelay.RoomLeft(0));
+            p.Say(Player.Room(), Said(Party, 21, "before you", flags: 1, seq: 1), FakeRelay.ReplayDone(0));
+            Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Yuna: before you" }), "and back: what we let go of is taken again");
+        }
+
+        [Test]
+        public void TwoHundredLinesOfAScopeAreKept()
+        {
+            using var p = new Player(_dir);
+            for (int i = 1; i <= 260; i += 5) p.Say(Enumerable.Range(i, 5).Select(n => Said(World, (ulong)n, "line " + n, seq: (ulong)n)).ToArray());
+            p.Frames(60);
+            Assert.That(p.Kept(World).Length, Is.EqualTo(200));
+            Assert.That((p.Kept(World).First(), p.Kept(World).Last()), Is.EqualTo(("Yuna: line 61", "Yuna: line 260")));
+        }
     }
 }

@@ -299,4 +299,153 @@ function chat.normalize(text)
   return line
 end
 
+-- ---- what was said --------------------------------------------------------------------------------------------------
+
+-- As many lines of a scope are kept, and as many ids of lines remembered, so that one that comes again is known.
+chat.KEPT, chat.SEEN = 200, 1024
+local MISSED = "Earlier messages were missed."
+local PARTY, REGION, WORLD, DM = chat.PARTY, chat.REGION, chat.WORLD, chat.DM
+
+-- A u64 in digits, against another.
+local function above(a, b) return #a > #b or #a == #b and a > b end
+
+local talk = {}
+talk.__index = talk
+
+-- Our side of the chat. send(message): true when the link took it. changed(scope): there is something new to see.
+-- lines[scope]: { text, handle, color, from, to, mine, history } in the order they came; without a handle it is nobody's.
+function chat.new(send, changed)
+  chat.talk = setmetatable({ send = send, changed = changed or function() end, granted = false, listen = 0,
+    lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
+  chat.talk:forget()
+  return chat.talk
+end
+
+-- Another server, whose ids and numbers have nothing to do with the last one's. What was said can still be read.
+function talk:forget()
+  self.seen, self.order, self.next = {}, {}, 1
+  -- the last line held of World and of each region, by scope_key(); of which of them the relay has told us all up to there
+  self.have, self.whole, self.catching = {}, {}, {}
+  self.code = nil
+  for _, line in ipairs(self.lines[PARTY]) do line.mid = nil end -- another line has that id there
+end
+
+-- World has one numbering of its lines, and so has each region.
+local function key(scope, region) return scope == WORLD and "world" or region end
+
+-- A new session: nothing is subscribed. info: the link's.
+function talk:welcome(info)
+  self.granted, self.me, self.sent = info.features % 2 == 1, info.player_id, nil
+  if info.boot == "" or info.boot ~= self.boot then self:forget() end
+  self.boot, self.catching = info.boot, {}
+  self.changed()
+end
+function talk:closed()
+  self.granted, self.sent = false, nil
+  self.changed()
+end
+
+-- We are in a room: its lines take the place of another one's. Theirs may come again when we go back.
+function talk:joined(code)
+  if code == self.code then return end
+  self.code = code
+  for _, line in ipairs(self.lines[PARTY]) do if line.mid then self.seen[line.mid] = nil end end
+  self.lines[PARTY] = {}
+  self.changed(PARTY)
+end
+
+local function add(self, scope, line)
+  local lines = self.lines[scope]
+  if #lines >= chat.KEPT then table.remove(lines, 1) end
+  lines[#lines + 1] = line
+  self.changed(scope, line)
+end
+-- A line of our own making, for this player alone.
+function talk:note(scope, text) add(self, scope, { text = text }) end
+
+-- Did we see this line before? (Now we did.)
+local function known(self, mid)
+  if self.seen[mid] then return true end
+  local at = self.next
+  local old = self.order[at]
+  if old and self.seen[old] == at then self.seen[old] = nil end
+  self.order[at], self.seen[mid], self.next = mid, at, at % chat.SEEN + 1
+  return false
+end
+
+-- A line of World or of a region is `seq` there. A scope the relay had told us all of has a gap when the first line it
+-- catches us up with is not the next one.
+local function follow(self, scope, region, seq, history)
+  local k = key(scope, region)
+  local have = self.have[k] or "0"
+  if not above(seq, have) then return end
+  if history and self.whole[k] and not self.catching[k] and tonumber(seq) > tonumber(have) + 1 then self:note(scope, MISSED) end
+  if history then self.catching[k] = true end
+  self.have[k] = seq
+end
+
+local take = {}
+
+function take.Said(self, m)
+  local history = m.flags % 2 == 1
+  if m.scope == WORLD or m.scope == REGION then follow(self, m.scope, m.region, m.seq, history) end
+  if known(self, m.mid) then return end
+  local line = { text = m.text, mid = m.mid, from = m.from, to = m.to, mine = m.from == self.me, history = history }
+  if m.from ~= 0 then line.handle, line.color = m.handle, m.color end
+  add(self, m.scope, line)
+end
+
+function take.ChatHistoryDone(self, m)
+  local k = key(m.scope, m.region)
+  local have = self.have[k] or "0"
+  if above(m.seq, have) then
+    if self.whole[k] and not self.catching[k] then self:note(m.scope, MISSED) end
+    self.have[k] = m.seq
+  end
+  self.whole[k], self.catching[k] = true, nil
+end
+
+-- One of the relay's chat messages, as it came. Answers why it does not read, or nil.
+function talk:take(body)
+  if not self.granted then return end
+  local message, why = chat.decode(body)
+  if not message then return why end
+  if take[message.type] then take[message.type](self, message) end
+end
+
+-- Tells the relay what we hear, whenever that is something else than it knows: `listen`, our region, our room of the game.
+function talk:subscribe(region, room)
+  local sent, listen = self.sent, self.listen
+  if not self.granted or sent and sent.listen == listen and sent.region == region and sent.room == room then return end
+  local hears_region = bit32.band(listen, chat.HEAR_REGION) ~= 0
+  local message = { type = "ChatSub", listen = listen, region = region, room = room, have_world = self.have.world or "0",
+    have_region = self.have[region] or "0" }
+  if not self.send(message) then return end -- the next frame asks again
+  self.sent = message
+  -- a scope that is left, and joined again later, begins anew
+  for k in pairs(self.whole) do
+    if k == "world" and bit32.band(listen, chat.HEAR_WORLD) == 0 or k ~= "world" and (k ~= region or not hears_region) then self.whole[k] = nil end
+  end
+end
+
+-- The player's choices, Settings › Mods. Whoever nobody answers for hears World and Region, and takes DMs from the room.
+function chat.settings(self)
+  local DMS = { nobody = 0, room = chat.DM_ROOM, anyone = chat.DM_ANY }
+  local function read()
+    local s = ffxu.settings
+    self.listen = (s.chat_world ~= false and chat.HEAR_WORLD or 0) + (s.chat_region ~= false and chat.HEAR_REGION or 0)
+      + (DMS[s.chat_dms] or chat.DM_ROOM)
+  end
+  ffxu.ui.settings({
+    { key = "chat_world", kind = "bool", label = "World chat", default = true, on_change = read,
+      description = "Hear what is said to everybody on the relay." },
+    { key = "chat_region", kind = "bool", label = "Region chat", default = true, on_change = read,
+      description = "Hear what is said in the region of Spira you are in." },
+    { key = "chat_dms", kind = "choice", label = "Direct messages from", choices = { "nobody", "room", "anyone" },
+      labels = { "Nobody", "My room", "Anyone" }, default = "room", on_change = read,
+      description = "Who may write to you alone." },
+  })
+  read()
+end
+
 return chat
