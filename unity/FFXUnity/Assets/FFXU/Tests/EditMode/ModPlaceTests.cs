@@ -2,6 +2,7 @@
 // so the two always agree, and absent for a mod at API 64 or lower.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using FFXU.Modding;
 using NUnit.Framework;
 
@@ -173,6 +174,36 @@ namespace FFXU.Tests
             ReadPlace(svc, 5);
             host.PollPlace();
             Assert.That(LastLine(_services, "late"), Is.EqualTo("ev 5 112"));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModPlaceTheExampleInTheDocsRuns()
+        {
+            var svc = Places();
+            // up from the project: a mirror of it (tools/unity.sh) lies deeper in the checkout than the project does
+            string docs = null;
+            for (var up = new DirectoryInfo(UnityEngine.Application.dataPath); up != null && docs == null; up = up.Parent)
+            {
+                string at = Path.Combine(up.FullName, "docs", "modding.md");
+                if (File.Exists(at)) docs = at;
+            }
+            Assert.That(docs, Is.Not.Null, "docs/modding.md above the project");
+            string text = File.ReadAllText(docs).Replace("\r\n", "\n");
+            int from = text.IndexOf("\n## API version 65\n", StringComparison.Ordinal);
+            Assert.That(from, Is.GreaterThan(0));
+            from = text.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
+            Write("say", text.Substring(from, text.IndexOf("```", from, StringComparison.Ordinal) - from), Toml("say", 65));
+            var host = Load();
+            Assert.That(host.Find("say").Running, Is.True, host.Find("say").Error);
+            Assert.That(_services.Logs("say"), Does.Contain("no place"));
+            ReadPlace(svc, 112);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "say"), Is.EqualTo("place 112: Area112 - Room112"));
+            ReadPlace(svc, 0);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "say"), Is.EqualTo("no place"));
+            Assert.That(host.Find("say").Running, Is.True, host.Find("say").Error);
             host.UnloadAll();
         }
     }
