@@ -177,6 +177,50 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        private const string SayPlace = @"
+            ffxu.log('load ' .. tostring(ffxu.state.place) .. ' [' .. ffxu.state.map_name .. ']')
+            ffxu.on('place_changed', function(now, old) ffxu.log('ev ' .. tostring(now) .. ' ' .. tostring(old)) end)";
+
+        [Test]
+        public void ModPlaceAReloadedModHasThePlaceAtOnceAndNoEventForIt()
+        {
+            var svc = Places();
+            Write("again", SayPlace, Toml("again", 65));
+            var host = Load();
+            ReadPlace(svc, 112);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "again"), Is.EqualTo("ev 112 nil"));
+            Assert.That(host.Reload("again").Running, Is.True);
+            Assert.That(LastLine(_services, "again"), Is.EqualTo("load 112 [Area112 - Room112]"));
+            ReadPlace(svc, 112);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "again"), Does.StartWith("load "), "the place it loaded in is no change");
+            ReadPlace(svc, 5);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "again"), Is.EqualTo("ev 5 112"));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModPlaceIsForgottenWhileModsAreOff()
+        {
+            var svc = Places();
+            Write("off", SayPlace, Toml("off", 65));
+            var host = Load();
+            ReadPlace(svc, 112);
+            host.PollPlace();
+            // what ModRuntime.TurnOff does, then the player walks on and mods go on again
+            host.UnloadAll();
+            ModPlace.Reset(_state, out _placeRead);
+            host.PollPlace();
+            host.LoadAll(_dir);
+            Assert.That(LastLine(_services, "off"), Is.EqualTo("load nil []"), "not the place it was in when mods went off");
+            ReadPlace(svc, 112);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "off"), Is.EqualTo("ev 112 nil"), "the same place is read again too");
+            host.UnloadAll();
+        }
+
         [Test]
         public void ModPlaceTheExampleInTheDocsRuns()
         {

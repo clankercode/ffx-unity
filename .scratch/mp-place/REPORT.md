@@ -25,6 +25,7 @@ ready 1730512e2502205c65bd3ab17c36c8af853bd178
 - The brief's `ModStateTests` does not exist: dropped. `BattleInfoTests` added (it compares CurrentApi with the one below).
 - Live on x-left, devsave 7, headless, a test mod at API 65: boot, then jumps to maps 17 and 104. Places 26, 35, 112;
   one event a change; index and name agreed at every logged point and on every update counted. No exceptions in the log.
+  The run's log was not kept, so the reviewer could not check these claims (review-1.txt, F5).
 
 ## Good to know
 - The game often sets the place before the room number changes: `place_changed` can come before `map_loaded`, and the

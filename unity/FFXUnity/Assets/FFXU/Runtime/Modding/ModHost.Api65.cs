@@ -22,6 +22,15 @@ namespace FFXU.Modding
             state.MapName = place == 0 ? "" : names.PlaceName(place) ?? "";
             state.Place = place;
         }
+
+        /// <summary>Mods go off: no place and no name, and the next reading counts, so the next mods to load do not start
+        /// in the place the player was in when they went off.</summary>
+        public static void Reset(ModState state, out int last)
+        {
+            state.Place = 0;
+            state.MapName = "";
+            last = int.MinValue;
+        }
     }
 
     public sealed partial class ModHost

@@ -989,6 +989,9 @@ namespace FFXU.Modding
             _state.PasswordEntry = false;
             _state.SceneBits = -1; // lane B599: the next mods to load start from what is read then
             _host.PollScene();
+            ModPlace.Reset(_state, out _mapNamePlace); // lane B609: likewise; the place comes as place_changed(place, nil)
+            _nextPlace = 0;
+            _host.PollPlace();
             _state.Sensor = false;
             _state.NoOverkill = false;
             _state.MixMenu = false;
