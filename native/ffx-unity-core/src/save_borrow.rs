@@ -174,6 +174,9 @@ pub(crate) fn register(table: &mut Table) {
     assert!(table.chain(AUTOSAVE_WRITER, Link::Rust(autosave_file)));
     assert!(table.chain(MENU_WRITER, Link::Rust(menu_slot)));
     assert!(table.chain(PACK_SAVE, Link::Rust(pack_save)));
+    assert!(table.chain(BATTLE_END, Link::Rust(battle_end)));
+    assert!(table.chain(JUMP_GAME_OVER, Link::Rust(jump_game_over)));
+    assert!(table.chain(JUMP_TO_LOADED, Link::Rust(jump_to_loaded)));
 }
 
 fn auto_save(exec: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -219,16 +222,579 @@ fn pack_save(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     next.call(exec, args)
 }
 
-/// Every update, on the game's thread: no autosave waits while the block is borrowed.
+// ---- borrow and restore ----------------------------------------------------------------------------------------
+
+/// `g_SaveData` and its size: the block a shared battle's Start carries.
+const SAVE: u32 = crate::cheats::SAVE_DATA_BASE;
+pub(crate) const SIZE: usize = 0x68c0;
+/// The config word (`g_SaveMenu`). Bits 14-15 are the sphere grid's kind, which belongs to the grid in the block.
+const CONFIG: usize = 0x3d0c;
+const GRID_KIND: u32 = 0xc000;
+/// `g_SaveChrNames`: 18 names of 20 bytes.
+const NAMES: std::ops::Range<usize> = 0x634c..0x64b4;
+const GIL: usize = 0x3d48;
+const GIL_MAX: u32 = 999_999_999;
+const ITEM_IDS: usize = 0x3ecc;
+const ITEM_COUNTS: usize = 0x40cc;
+const ITEM_SLOTS: usize = 0x70;
+/// A bit per item ever obtained: halfword `(id & 0xfff) >> 4`, bit `id & 0xf`.
+const ITEM_OBTAINED: u32 = 0x41cc;
+/// `ply_save`: records of 0x94 bytes; flag 0x01 can be in the party now, 0x10 has joined.
+const PLY: usize = 0x55cc;
+const PLY_SIZE: usize = 0x94;
+const PLY_FLAGS: usize = 0x2c;
+const PLY_JOINED: u8 = 0x11;
+/// Everyone with an AP counter in a battle, and those of them who earn any (Tidus to Rikku).
+const ACTORS: usize = 18;
+const MEMBERS: usize = crate::cheats::MEMBERS as usize;
+
+/// `AtelBattleEndCallback(kind, scene, map, how)`: the battle has written the live block and is freed.
+const BATTLE_END: u32 = 0x0086_1160;
+/// `AtelJumpGameOver()`: to the title, after a lost battle or by "Quit to Start Screen".
+const JUMP_GAME_OVER: u32 = 0x0086_da10;
+/// `TkMenuJumpToLoadedScene()`: copies a loaded save over the live block (the game's loads and FFXU's).
+const JUMP_TO_LOADED: u32 = 0x008b_4ec0;
+/// `MsBtlGetInit()`: clears the battle's gains, the unpaid AP among them.
+const CLEAR_GAINS: u32 = 0x0079_8b60;
+/// `MsSetItemWindow()`: the battle's item lists from the block's items.
+const SET_ITEM_WINDOW: u32 = 0x0079_06a0;
+/// `g_BtlCountsBattle`: who gets a row in the results; the AP each has earned.
+const COUNTS: u32 = 0x0231_0ea0;
+const AP: u32 = 0x0231_0f20;
+/// `g_TkMenuMainActiveMask`'s results screen.
+const RESULTS: u32 = 0x20000;
+
+/// What of the player's own a borrow leaves in place.
+pub(crate) const KEEP_CONFIG: u32 = 1;
+pub(crate) const KEEP_NAMES: u32 = 2;
+
+/// Free roam this long with unpaid gains: no results screen comes.
+const ROAM_UPDATES: u32 = 30;
+/// The longest wait for a results screen after a battle.
+const RESULTS_UPDATES: u32 = 600;
+/// Free roam this long and no battle began: whoever borrowed the block is gone.
+const NO_BATTLE_UPDATES: u32 = 900;
+
+fn u32_at(block: &[u8], at: usize) -> u32 {
+    block.get(at..at + 4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes)
+}
+
+/// The block a shared battle runs on: the host's, with what `keep` names of the player's own.
+fn merge(own: &[u8], host: &[u8], keep: u32) -> Vec<u8> {
+    let mut out = host.to_vec();
+    if keep & KEEP_CONFIG != 0 {
+        let word = (u32_at(own, CONFIG) & !GRID_KIND) | (u32_at(host, CONFIG) & GRID_KIND);
+        out[CONFIG..CONFIG + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    if keep & KEEP_NAMES != 0 {
+        out[NAMES].copy_from_slice(&own[NAMES]);
+    }
+    out
+}
+
+/// The player's own block as it goes back. The one exception to "byte for byte": when the player is in another
+/// room than at the borrow, the event record's place (map, entrance, return point) stays the live one, or the
+/// save would name a room the player is not in.
+fn own_block(own: &[u8], live: &[u8], room_changed: bool) -> Vec<u8> {
+    let mut out = own.to_vec();
+    if room_changed {
+        let mut keep = |r: std::ops::Range<usize>| out[r.clone()].copy_from_slice(&live[r]);
+        keep(0x00..0x10);
+        keep(0xc0..0xd0);
+        if live[0xba..0xbc] == live[0x00..0x02] {
+            keep(0xa8..0xac);
+            keep(0xb8..0xbc);
+        }
+    }
+    out
+}
+
+/// What a guest takes home.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Spoils {
+    pub(crate) gil: u32,
+    pub(crate) items: Vec<(u16, u8)>,
+    pub(crate) ap: [u32; ACTORS],
+}
+
+impl Spoils {
+    /// Checks spoils from outside.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        use crate::cheats::{ITEM_ID_MAX, ITEM_ID_MIN, ITEM_MAX_COUNT, MAX_AMOUNT};
+        if self.gil > GIL_MAX {
+            return Err(format!("spoils: at most {GIL_MAX} gil"));
+        }
+        if self.items.len() > ITEM_SLOTS {
+            return Err(format!("spoils: at most {ITEM_SLOTS} items"));
+        }
+        for &(id, count) in &self.items {
+            if !(ITEM_ID_MIN..=ITEM_ID_MAX).contains(&u32::from(id)) {
+                return Err(format!("spoils: no such item (id 0x{id:x})"));
+            }
+            if count == 0 || u32::from(count) > ITEM_MAX_COUNT {
+                return Err(format!("spoils: 1 to {ITEM_MAX_COUNT} of an item"));
+            }
+        }
+        if self.ap.iter().any(|&n| n > MAX_AMOUNT) {
+            return Err(format!("spoils: at most {MAX_AMOUNT} AP each"));
+        }
+        if self.ap[MEMBERS..].iter().any(|&n| n != 0) {
+            return Err("spoils: AP go to the seven party members only".into());
+        }
+        Ok(())
+    }
+}
+
+/// How many of each item a block holds.
+fn items(block: &[u8]) -> std::collections::BTreeMap<u16, u32> {
+    let mut out = std::collections::BTreeMap::new();
+    for i in 0..ITEM_SLOTS {
+        let id = u16::from_le_bytes([block[ITEM_IDS + 2 * i], block[ITEM_IDS + 2 * i + 1]]);
+        let count = block[ITEM_COUNTS + i];
+        if count != 0 && (crate::cheats::ITEM_ID_MIN..=crate::cheats::ITEM_ID_MAX).contains(&u32::from(id)) {
+            *out.entry(id).or_default() += u32::from(count);
+        }
+    }
+    out
+}
+
+/// What a won battle brought a guest who commanded the characters in `commanded` (a bit each): gil and items the
+/// block has more than at the borrow, and those characters' AP. Nothing for a guest who commanded nobody.
+fn measure(start: &[u8], live: &[u8], ap: &[u32; ACTORS], commanded: u32) -> Spoils {
+    if commanded == 0 {
+        return Spoils::default();
+    }
+    let before = items(start);
+    let mut out = Spoils {
+        gil: u32_at(live, GIL).saturating_sub(u32_at(start, GIL)).min(GIL_MAX),
+        ..Spoils::default()
+    };
+    for (id, count) in items(live) {
+        let gain = count.saturating_sub(before.get(&id).copied().unwrap_or(0)).min(99);
+        if gain != 0 {
+            out.items.push((id, gain.to_le_bytes()[0]));
+        }
+    }
+    for (chr, n) in ap.iter().enumerate().take(MEMBERS) {
+        if commanded >> chr & 1 != 0 {
+            out.ap[chr] = (*n).min(crate::cheats::MAX_AMOUNT);
+        }
+    }
+    out
+}
+
+/// What the frontend asked for; served once the battle has let go of the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    Abort,
+    Restore(Spoils),
+}
+
+/// A borrowed block.
+#[derive(Debug, Clone)]
+struct Held {
+    /// The player's own block, whole.
+    own: Vec<u8>,
+    /// What was written over it.
+    start: Vec<u8>,
+    /// `g_CurrentMapNo` at the borrow.
+    room: u32,
+    /// The characters this player commanded, a bit each.
+    commanded: u32,
+    /// How the battle ended (`AtelBattleEndCallback`'s `how`) and the AP earned, before the results pay them out.
+    ended: Option<(u32, [u32; ACTORS])>,
+    asked: Option<Asked>,
+    /// A battle ran since the borrow.
+    fought: bool,
+    /// The results screen came after it.
+    results: bool,
+    /// Updates since the battle (or the borrow), and those of free roam in a row.
+    updates: u32,
+    roam: u32,
+}
+
+/// What of the game decides when the block can go back.
+#[derive(Debug, Clone, Copy, Default)]
+struct Facts {
+    battle: bool,
+    jump: bool,
+    /// The results screen or a menu is up or asked for.
+    results: bool,
+    /// The battle's gains wait for a results screen.
+    gains: bool,
+    roam: bool,
+}
+
+impl Held {
+    fn new(own: Vec<u8>, start: Vec<u8>, room: u32) -> Self {
+        Self {
+            own,
+            start,
+            room,
+            commanded: 0,
+            ended: None,
+            asked: None,
+            fought: false,
+            results: false,
+            updates: 0,
+            roam: 0,
+        }
+    }
+
+    /// Each update: whether the block goes back now. Never while a battle runs (its end writes the block), the
+    /// results pay, or a room change is queued.
+    fn due(&mut self, f: Facts) -> bool {
+        if f.battle {
+            (self.fought, self.results, self.updates, self.roam) = (true, false, 0, 0);
+            return false;
+        }
+        self.updates = self.updates.saturating_add(1);
+        self.roam = if f.roam { self.roam.saturating_add(1) } else { 0 };
+        if f.results {
+            self.results = true;
+            return false;
+        }
+        if f.jump {
+            return false;
+        }
+        if !self.fought && self.ended.is_none() {
+            // Nothing was fought on it: gains still in memory are an older battle's.
+            return self.asked.is_some() || self.roam >= NO_BATTLE_UPDATES;
+        }
+        !f.gains || self.results || self.roam >= ROAM_UPDATES || self.updates >= RESULTS_UPDATES
+    }
+
+    /// Why the block goes back, for the log and the frontend.
+    fn exit(&self) -> &'static str {
+        match (&self.asked, self.ended) {
+            (Some(Asked::Abort), _) => "abort",
+            (Some(Asked::Restore(_)), _) => "restore",
+            (None, Some((2 | 4, _))) => "win",
+            (None, Some((3 | 5, _))) => "flee",
+            (None, Some((1, _))) => "lost",
+            (None, Some(_)) => "reset",
+            (None, None) if self.fought => "ended",
+            (None, None) => "no battle",
+        }
+    }
+
+    fn spoils(&self, live: &[u8]) -> Spoils {
+        match (&self.asked, self.ended) {
+            (Some(Asked::Restore(s)), _) => s.clone(),
+            (None, Some((2 | 4, ap))) => measure(&self.start, live, &ap, self.commanded),
+            _ => Spoils::default(),
+        }
+    }
+}
+
+static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+fn held() -> MutexGuard<'static, Option<Held>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends the borrow (its own statement: the lock is not held while the game is called).
+fn take_held() -> Option<Held> {
+    held().take()
+}
+
+fn read_block(exec: &Exec) -> Vec<u8> {
+    let mut out = vec![0; SIZE];
+    exec.mem().read_bytes(SAVE, &mut out);
+    out
+}
+
+fn battle(exec: &Exec) -> bool {
+    use crate::map_jump::{BATTLE, BATTLE_PENDING};
+    let mem = exec.mem();
+    mem.read::<u8>(BATTLE) != 0 || mem.read::<u8>(BATTLE_PENDING) != 0
+}
+
+/// Why the block cannot be borrowed now: something writes or replaces it.
+fn borrow_refusal(exec: &Exec) -> Option<&'static str> {
+    use crate::map_jump::{ATTRACT_MAP, CURRENT_MAP, JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE, OPENING_MAP, TITLE_MAP};
+    const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
+    let mem = exec.mem();
+    if [0, TITLE_MAP, OPENING_MAP, ATTRACT_MAP].contains(&mem.read::<u32>(CURRENT_MAP)) {
+        return Some("no game is loaded");
+    }
+    if battle(exec) {
+        return Some("a battle runs");
+    }
+    if held().as_ref().is_some_and(|h| h.fought || h.ended.is_some() || h.asked.is_some()) {
+        return Some("the last shared battle is not over yet");
+    }
+    if mem.read::<u32>(JUMP_REQUEST) != 0 {
+        return Some("the map is changing");
+    }
+    if let Some(why) = crate::abi::saves::transfer_pending() {
+        return Some(why);
+    }
+    if matches!(mem.read::<u32>(SAVE_MACHINE_STATE), 1..=6 | 0xb..=0x11 | 0x15..=0x1b)
+        || mem.read::<u32>(SAVE_SCREEN_STATE) != 0
+    {
+        return Some("the save screen is open");
+    }
+    if mem.read::<u32>(MENU_RESERVE) != u32::MAX || mem.read::<u32>(MENU_ACTIVE_MASK) != 0 {
+        return Some("a menu is open");
+    }
+    None
+}
+
+/// Writes `block` over the live one and has the game work the records out of it again (the sphere grid's totals).
+/// That call writes into the block, so the block is written twice.
+fn write_block(exec: &mut Exec, block: &[u8]) -> Result<(), String> {
+    exec.mem().write_bytes(SAVE, block);
+    let rebuilt = exec.call_cdecl(crate::devboot::EI_ABM_PARA_GET, &[]);
+    exec.mem().write_bytes(SAVE, block);
+    rebuilt.map_err(|e| format!("eiAbmParaGet: {e}"))?;
+    exec.call_cdecl(SET_ITEM_WINDOW, &[]).map(|_| ()).map_err(|e| format!("MsSetItemWindow: {e}"))
+}
+
+/// The boundary job: the player's own block into native memory, the host's over it, the guard on. A second borrow
+/// before the battle keeps the first copy of the player's own.
+pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, String> {
+    if host.len() != SIZE {
+        return Err(format!("save borrow refused: the block must be {SIZE} bytes"));
+    }
+    if let Some(why) = borrow_refusal(exec) {
+        return Err(format!("save borrow refused: {why}"));
+    }
+    let own = take_held().map_or_else(|| read_block(exec), |h| h.own);
+    let start = merge(&own, host, keep);
+    let room = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
+    // The copy and the guard come before the first foreign byte.
+    *held() = Some(Held::new(own.clone(), start.clone(), room));
+    guard().borrow();
+    if let Err(e) = write_block(exec, &start) {
+        exec.mem().write_bytes(SAVE, &own);
+        *held() = None;
+        guard().borrowed = false;
+        return Err(format!("save borrow failed: {e}"));
+    }
+    ffx_host::log::note("ffx save-borrow: borrowed");
+    events().push(json!({"kind": "borrowed"}));
+    Ok("save borrow: the live block is the host's".into())
+}
+
+/// The characters this player commanded in the battle that runs, a bit each; they add up.
+pub(crate) fn commanded(mask: u32) -> bool {
+    held().as_mut().map(|h| h.commanded |= mask).is_some()
+}
+
+fn ask(exec: &mut Exec, asked: Asked) -> bool {
+    let Some(()) = held().as_mut().map(|h| h.asked = Some(asked)) else {
+        return false;
+    };
+    serve(exec);
+    true
+}
+
+/// The boundary job: the player's own block back, without spoils, as soon as the battle lets go of it.
+pub(crate) fn abort(exec: &mut Exec) -> Result<String, String> {
+    Ok(if !ask(exec, Asked::Abort) {
+        "save abort: nothing is borrowed"
+    } else if borrowed() {
+        "save abort: waits for the battle to end"
+    } else {
+        "save abort: the player's own block is back"
+    }
+    .into())
+}
+
+/// The boundary job: the player's own block back and `spoils` paid into it, as soon as the battle lets go of it.
+pub(crate) fn restore(exec: &mut Exec, spoils: Spoils) -> Result<String, String> {
+    if !ask(exec, Asked::Restore(spoils)) {
+        return Err("save restore refused: nothing is borrowed".into());
+    }
+    Ok(if borrowed() {
+        "save restore: waits for the battle to end"
+    } else {
+        "save restore: the player's own block is back"
+    }
+    .into())
+}
+
+/// Each update while the block is borrowed: puts it back when it is due.
+fn serve(exec: &mut Exec) {
+    use crate::map_jump::{JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE};
+    let facts = {
+        let mem = exec.mem();
+        Facts {
+            battle: battle(exec),
+            jump: mem.read::<u32>(JUMP_REQUEST) != 0,
+            results: mem.read::<u32>(MENU_ACTIVE_MASK) & RESULTS != 0 || mem.read::<u32>(MENU_RESERVE) != u32::MAX,
+            gains: mem.read::<[u8; 8]>(COUNTS) != [0; 8],
+            roam: crate::abi::saves::roaming(),
+        }
+    };
+    let due = held().as_mut().is_some_and(|h| h.due(facts));
+    if due && let Some(h) = take_held() {
+        let exit = h.exit();
+        put_back(exec, &h, exit, true);
+    }
+}
+
+/// Puts the player's own block back and takes the guard off. `field`: the game goes on in the field, so its
+/// tables follow the block and spoils are paid; else the block is about to be left or replaced.
+fn put_back(exec: &mut Exec, h: &Held, exit: &str, field: bool) {
+    let live = read_block(exec);
+    let map = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
+    let moved = field && map != h.room && map != 0 && map != crate::map_jump::TITLE_MAP;
+    let own = own_block(&h.own, &live, moved);
+    let mut errors = Vec::new();
+    if field {
+        errors.extend(write_block(exec, &own).err());
+        let left = {
+            let mem = exec.mem();
+            mem.read::<[u8; 8]>(COUNTS) != [0; 8] || mem.read::<[u32; ACTORS]>(AP) != [0; ACTORS]
+        };
+        if left && let Err(e) = exec.call_cdecl(CLEAR_GAINS, &[]) {
+            errors.push(format!("MsBtlGetInit: {e}"));
+        }
+    } else {
+        exec.mem().write_bytes(SAVE, &own);
+    }
+    // Read back before the spoils: how far the live block is from the player's own.
+    let differs = read_block(exec).iter().zip(&h.own).filter(|(a, b)| a != b).count();
+    let paid = if field { pay(exec, &h.own, &h.spoils(&live), &mut errors) } else { json!({}) };
+    guard().borrowed = false;
+    ffx_host::log::note(&format!("ffx save-borrow: restored ({exit}), {differs} bytes differ"));
+    for e in &errors {
+        ffx_host::log::note(&format!("ffx save-borrow: {e}"));
+    }
+    events().push(json!({
+        "kind": "restored", "exit": exit, "differs": differs, "room_changed": moved, "spoils": paid, "errors": errors,
+    }));
+}
+
+/// The live block's AP, paid by the game's own routine.
+struct LiveAp<'a>(&'a mut Exec);
+
+impl LiveAp<'_> {
+    fn at(chr: u32, field: u32) -> u32 {
+        SAVE + 0x55cc + 0x94 * chr + field
+    }
+}
+
+impl crate::cheats::ApSave for LiveAp<'_> {
+    fn level(&mut self, chr: u32) -> u8 {
+        self.0.mem().read(Self::at(chr, 0x3b))
+    }
+    fn ap(&mut self, chr: u32) -> u32 {
+        self.0.mem().read(Self::at(chr, 0x18))
+    }
+    fn total(&mut self, chr: u32) -> u32 {
+        self.0.mem().read(Self::at(chr, 0x14))
+    }
+    fn next(&mut self, chr: u32) -> i32 {
+        ffx_battle::menu::bridge::ms_get_next_ap(&mut self.0.mem(), chr.cast_signed())
+    }
+    fn add(&mut self, chr: u32, n: u32) -> Result<(), String> {
+        let done = self.0.call_cdecl(crate::cheats::MS_SAVE_ADD_AP, &[chr, n]);
+        done.map(|_| ()).map_err(|e| format!("MsSaveAddAP: {e}"))
+    }
+}
+
+/// Whether character `chr` has joined in `own`.
+fn joined(own: &[u8], chr: usize) -> bool {
+    own[PLY + PLY_SIZE * chr + PLY_FLAGS] & PLY_JOINED != 0
+}
+
+/// Pays `spoils` into the player's own block, which is live again; what was really added.
+fn pay(exec: &mut Exec, own: &[u8], spoils: &Spoils, errors: &mut Vec<String>) -> serde_json::Value {
+    let gil = u32_at(own, GIL);
+    let sum = gil.saturating_add(spoils.gil).min(GIL_MAX).max(gil);
+    if sum != gil {
+        exec.mem().write(SAVE + 0x3d48, sum);
+    }
+    let mut items_paid = Vec::new();
+    for &(id, count) in &spoils.items {
+        let had = items(&read_block(exec)).get(&id).copied().unwrap_or(0);
+        match exec.call_cdecl(crate::cheats::MS_SAVE_ITEM_USE, &[u32::from(id), u32::from(count)]) {
+            Ok(0) => {
+                // The routine marks an item as obtained only where a stack grew; a new one counts too.
+                let at = SAVE + ITEM_OBTAINED + 2 * (u32::from(id & 0xfff) >> 4);
+                let bits = exec.mem().read::<u16>(at);
+                exec.mem().write(at, bits | 1 << (id & 0xf));
+                let has = items(&read_block(exec)).get(&id).copied().unwrap_or(0);
+                items_paid.push([u32::from(id), has.saturating_sub(had)]);
+            }
+            Ok(_) => errors.push(format!("no room for item 0x{id:x}")),
+            Err(e) => errors.push(format!("MsSaveItemUse: {e}")),
+        }
+    }
+    let mut ap_paid = Vec::new();
+    for (chr, &n) in (0u32..).zip(&spoils.ap).take(MEMBERS) {
+        if n != 0 && joined(own, chr as usize) {
+            match crate::cheats::grant(&mut LiveAp(exec), chr, n) {
+                Ok(g) => ap_paid.push([chr, g.added]),
+                Err(e) => errors.push(e),
+            }
+        }
+    }
+    json!({"gil": sum - gil, "items": items_paid, "ap": ap_paid})
+}
+
+fn battle_end(exec: &mut Exec, args: &Args, next: Next) -> Ret {
+    if let Some(h) = held().as_mut() {
+        h.ended = Some((args.arg(Conv::Cdecl, 3), exec.mem().read(AP)));
+    }
+    next.call(exec, args)
+}
+
+/// To the title: the player's own block is back before the jump. Not while a battle runs, whose end would write
+/// the host's party over it; the title's first updates do it then ([`serve`]).
+fn jump_game_over(exec: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ready = held().as_ref().is_some_and(|h| h.ended.is_some()) || !battle(exec);
+    if ready && let Some(h) = take_held() {
+        let exit = if matches!(h.ended, Some((1, _))) { "game over" } else { "title" };
+        put_back(exec, &h, exit, false);
+    }
+    next.call(exec, args)
+}
+
+/// A load replaces the whole block next.
+fn jump_to_loaded(exec: &mut Exec, args: &Args, next: Next) -> Ret {
+    if let Some(h) = take_held() {
+        put_back(exec, &h, "load", false);
+    }
+    next.call(exec, args)
+}
+
+/// A developer save was copied over the live block: that one is the player's own now.
+pub(crate) fn replaced() {
+    if take_held().is_some() {
+        guard().borrowed = false;
+        ffx_host::log::note("ffx save-borrow: ended by a developer save");
+        events().push(json!({
+            "kind": "restored", "exit": "devsave", "differs": 0, "room_changed": true, "spoils": {}, "errors": [],
+        }));
+    }
+}
+
+/// The game's thread is gone: the player's own block goes back into its memory, and nothing is borrowed any more.
+pub(crate) fn stopped(arena: Option<&ffx_host::arena::Arena>) {
+    if let Some(h) = take_held()
+        && let Some(arena) = arena
+    {
+        arena.write_bytes(SAVE, &h.own);
+    }
+    reset();
+}
+
+/// Every update, on the game's thread: no autosave waits while the block is borrowed, and it goes back when due.
 pub(crate) fn observe(exec: &mut Exec) {
     if borrowed() && exec.mem().read::<u32>(NEED_AUTO_SAVE) != 0 {
         refuses(Writer::NeedAutoSave);
         exec.mem().write(NEED_AUTO_SAVE, 0u32);
     }
+    serve(exec);
 }
 
-/// The game stopped: nothing is borrowed any more.
-pub(crate) fn reset() {
+/// Nothing is borrowed any more.
+fn reset() {
+    *held() = None;
     *guard() = Guard::CLEAR;
     events().clear();
 }
@@ -312,6 +878,155 @@ mod tests {
         g.packed(true);
         for w in Writer::ALL {
             assert!(!g.refuse(w).0, "{w:?}: the game packed the player's own block");
+        }
+    }
+
+    /// A block with nothing in it but what the closure writes.
+    fn block(f: impl FnOnce(&mut [u8])) -> Vec<u8> {
+        let mut b = vec![0u8; SIZE];
+        f(&mut b);
+        b
+    }
+
+    fn put_item(b: &mut [u8], slot: usize, id: u16, count: u8) {
+        b[ITEM_IDS + 2 * slot..ITEM_IDS + 2 * slot + 2].copy_from_slice(&id.to_le_bytes());
+        b[ITEM_COUNTS + slot] = count;
+    }
+
+    #[test]
+    fn a_borrow_keeps_the_players_config_and_names_and_takes_the_hosts_grid_kind() {
+        let own = vec![0x11u8; SIZE];
+        let mut host = vec![0xeeu8; SIZE];
+        host[CONFIG..CONFIG + 4].copy_from_slice(&0xeeee_4eeeu32.to_le_bytes());
+        let out = merge(&own, &host, KEEP_CONFIG | KEEP_NAMES);
+        assert_eq!(u32_at(&out, CONFIG), 0x1111_5111, "all the player's own but bits 14-15");
+        for (i, (&o, &h)) in out.iter().zip(&host).enumerate() {
+            if NAMES.contains(&i) {
+                assert_eq!(o, 0x11, "{i:#x}");
+            } else if !(CONFIG..CONFIG + 4).contains(&i) {
+                assert_eq!(o, h, "{i:#x}");
+            }
+        }
+        assert_eq!(merge(&own, &host, 0), host);
+    }
+
+    #[test]
+    fn the_own_block_goes_back_whole_unless_the_room_changed() {
+        let own = vec![1u8; SIZE];
+        let live = vec![2u8; SIZE];
+        assert_eq!(own_block(&own, &live, false), own);
+        let moved = own_block(&own, &live, true);
+        let changed: Vec<usize> = (0..SIZE).filter(|&i| moved[i] != own[i]).collect();
+        let place: Vec<usize> = (0..0x10).chain(0xa8..0xac).chain(0xb8..0xbc).chain(0xc0..0xd0).collect();
+        assert_eq!(changed, place, "the place only");
+    }
+
+    #[test]
+    fn a_win_brings_what_the_block_gained_and_only_the_commanded_ones_ap() {
+        let start = block(|b| {
+            b[GIL..GIL + 4].copy_from_slice(&1000u32.to_le_bytes());
+            put_item(b, 0, 0x2000, 10);
+            put_item(b, 1, 0x2001, 5);
+        });
+        let live = block(|b| {
+            b[GIL..GIL + 4].copy_from_slice(&1750u32.to_le_bytes());
+            put_item(b, 0, 0x2000, 8);
+            put_item(b, 1, 0x2001, 7);
+            put_item(b, 2, 0x2030, 1);
+        });
+        let mut ap = [0; ACTORS];
+        (ap[0], ap[1], ap[8]) = (40, 50, 60);
+        let s = measure(&start, &live, &ap, 0b1_0000_0001);
+        assert_eq!((s.gil, s.items.clone()), (750, vec![(0x2001, 2), (0x2030, 1)]));
+        assert_eq!((s.ap[0], s.ap[1], s.ap[8]), (40, 0, 0), "commanded, not commanded, an aeon");
+        assert_eq!(s.check(), Ok(()));
+        assert_eq!(measure(&start, &live, &ap, 0), Spoils::default(), "commanded nobody");
+        assert_eq!(measure(&live, &start, &ap, 1).gil, 0, "a loss is not taken home");
+    }
+
+    #[test]
+    fn spoils_from_outside_are_checked() {
+        let ok = Spoils { gil: GIL_MAX, items: vec![(0x2000, 99), (0x206f, 1)], ap: [0; ACTORS] };
+        assert_eq!(ok.check(), Ok(()));
+        for items in [vec![(0x1fff, 1)], vec![(0x2070, 1)], vec![(0x2000, 0)], vec![(0x2000, 100)], vec![(0x2000, 1); 113]] {
+            assert!(Spoils { items, ..Spoils::default() }.check().is_err());
+        }
+        assert!(Spoils { gil: GIL_MAX + 1, ..Spoils::default() }.check().is_err());
+        let mut ap = [0; ACTORS];
+        ap[7] = 1;
+        assert!(Spoils { ap, ..Spoils::default() }.check().is_err(), "Seymour");
+        ap = [0; ACTORS];
+        ap[6] = crate::cheats::MAX_AMOUNT + 1;
+        assert!(Spoils { ap, ..Spoils::default() }.check().is_err());
+    }
+
+    const FIGHT: Facts = Facts { battle: true, jump: false, results: false, gains: true, roam: false };
+    const PAYING: Facts = Facts { battle: false, results: true, ..FIGHT };
+    const AFTER: Facts = Facts { battle: false, ..FIGHT };
+    const FIELD: Facts = Facts { gains: false, roam: true, ..AFTER };
+
+    fn held_block() -> Held {
+        Held::new(vec![0; SIZE], vec![0; SIZE], 70)
+    }
+
+    #[test]
+    fn a_won_battle_gives_the_block_back_only_after_the_results() {
+        let mut h = held_block();
+        assert!(!h.due(FIELD), "borrowed, the battle is still to come");
+        assert!(!h.due(FIGHT));
+        h.ended = Some((2, [7; ACTORS]));
+        assert!(!h.due(AFTER), "the results are still to come");
+        assert!(!h.due(PAYING));
+        assert!(!h.due(Facts { jump: true, ..AFTER }), "a room change is queued");
+        assert!(h.due(AFTER));
+        assert_eq!(h.exit(), "win");
+    }
+
+    #[test]
+    fn results_that_never_come_do_not_hold_the_block() {
+        let mut h = held_block();
+        h.due(FIGHT);
+        h.ended = Some((3, [0; ACTORS]));
+        let roam = Facts { roam: true, ..AFTER };
+        assert_eq!((1..).find(|_| h.due(roam)), Some(ROAM_UPDATES));
+        assert_eq!(h.exit(), "flee");
+        let mut h = held_block();
+        h.due(FIGHT);
+        h.ended = Some((2, [0; ACTORS]));
+        assert_eq!((1..).find(|_| h.due(AFTER)), Some(RESULTS_UPDATES));
+    }
+
+    #[test]
+    fn an_abort_in_battle_waits_for_its_end_and_brings_nothing() {
+        let mut h = held_block();
+        h.commanded = 0x7f;
+        h.asked = Some(Asked::Abort);
+        for _ in 0..5000 {
+            assert!(!h.due(FIGHT));
+        }
+        h.ended = Some((2, [9; ACTORS]));
+        assert!(!h.due(PAYING));
+        assert!(h.due(FIELD));
+        assert_eq!((h.exit(), h.spoils(&vec![0xff; SIZE])), ("abort", Spoils::default()));
+        let mut h = held_block();
+        h.asked = Some(Asked::Abort);
+        assert!(h.due(AFTER), "no battle yet: at once, whatever an older battle left");
+    }
+
+    #[test]
+    fn a_borrow_nobody_uses_ends_by_itself() {
+        let mut h = held_block();
+        assert_eq!((1..).find(|_| h.due(FIELD)), Some(NO_BATTLE_UPDATES));
+        assert_eq!(h.exit(), "no battle");
+    }
+
+    #[test]
+    fn a_lost_battle_and_a_flee_bring_nothing() {
+        for (how, exit) in [(1, "lost"), (3, "flee"), (5, "flee"), (6, "reset")] {
+            let mut h = held_block();
+            h.commanded = 0x7f;
+            h.ended = Some((how, [9; ACTORS]));
+            assert_eq!((h.exit(), h.spoils(&vec![0xff; SIZE])), (exit, Spoils::default()));
         }
     }
 }

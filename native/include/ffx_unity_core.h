@@ -172,12 +172,34 @@ int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
 int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
 /* Lane B601 (mp-save-borrow, docs/multiplayer-save-borrow.md): whose save the
  * live block is: 0 the player's own, 1 borrowed for a shared battle (every
- * save writer, the game's and FFXU's, is refused). */
+ * save writer, the game's and FFXU's, is refused). g may be NULL (after a stop). */
 int32_t ffxu_save_borrow_state(ffxu_game *g);
 /* What the borrow did since the last call, as a UTF-8 JSON array of objects
  * with a "kind": "refused" ("writer", "text" for the player), once per writer
- * and shared battle. 0 nothing, the text's length, -2 too small (kept). */
+ * and shared battle; "borrowed"; "restored" ("exit": win, flee, lost, reset,
+ * ended, game over, title, load, devsave, abort, restore, no battle;
+ * "differs": bytes unlike the player's own before the spoils, "room_changed",
+ * "spoils" paid {"gil", "items" [[id, n]], "ap" [[character, n]]}, "errors").
+ * 0 nothing, the text's length, -2 too small (kept). */
 int32_t ffxu_take_save_borrow_events(ffxu_game *g, char *text, uint32_t capacity);
+/* Borrows the live save block at the next boundary: the player's own is kept
+ * natively, block (len exactly 0x68c0) is written over it, and every save
+ * writer is refused until the player's own is back, which the native side does
+ * by itself at every end of the battle. keep: 1 the player's config word (not
+ * its sphere grid kind, bits 14-15), 2 the player's names. 1 queued, 0 refused
+ * (ffxu_last_error); then "save borrow: ..." or "err save borrow ..." in
+ * ffxu_request_results. */
+int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t len, uint32_t keep);
+/* The characters this player commands (bit 0 Tidus .. 6 Rikku); calls add up.
+ * None: no spoils. 1, or 0 when nothing is borrowed. */
+int32_t ffxu_save_borrow_commanded(ffxu_game *g, uint32_t characters);
+/* The player's own block back without spoils: at the next boundary, or once a
+ * running battle is over (the guard stays on until then). 1 queued, 0 no game. */
+int32_t ffxu_request_save_abort(ffxu_game *g);
+/* The same, paying these spoils instead of the measured ones: count items of
+ * two words (id, amount 1..99), ap seven words (NULL: none). 1 queued, 0 refused. */
+int32_t ffxu_request_save_restore(ffxu_game *g, uint32_t gil, const uint32_t *items, uint32_t count,
+                                  const uint32_t *ap);
 /* Self-checks only. Action 1: from free control in the field, back to the
  * title the way a game over goes; the result is in ffxu_request_results.
  * Action 2: the next save the game writes stops the game between its open

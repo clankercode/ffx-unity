@@ -422,6 +422,21 @@ pub(crate) fn observe(exec: &mut Exec) {
     LOAD_AVAILABILITY.store(load, Ordering::Release);
 }
 
+/// Lane B601: free control in the field, as of the last update.
+pub(crate) fn roaming() -> bool {
+    AVAILABILITY.load(Ordering::Acquire) == 1
+}
+
+/// Lane B601: a save pack or a load waits for its boundary.
+pub(crate) fn transfer_pending() -> Option<&'static str> {
+    let lock = std::sync::PoisonError::into_inner;
+    if matches!(*PACK.lock().unwrap_or_else(lock), Pack::Pending) {
+        return Some("a save is being made");
+    }
+    let load = LOAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    matches!(*load, Some(None)).then_some("a load is pending")
+}
+
 /// The pack of a save asked for from the field. A cutscene packs the live state too (lane B546);
 /// the place is read again here, at the boundary, as the frontend's answer is a frame old.
 fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
