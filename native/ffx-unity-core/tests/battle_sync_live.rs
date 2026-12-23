@@ -89,6 +89,8 @@ unsafe extern "C" {
     fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
+    fn ffxu_request_battle_leave(g: *mut Game) -> i32;
+    fn ffxu_request_battle_force_end(g: *mut Game) -> i32;
     fn ffxu_battle_scene(g: *mut Game) -> u32;
     fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
     fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
@@ -396,6 +398,35 @@ fn play_turns(folder: &Path) {
     p.stop();
 }
 
+/// A battle left as a load leaves one (SaveController): `leave` asks it to end, `force` ends it at once.
+fn play_left(kind: &str, folder: &Path) {
+    const ABORTED: u32 = 4;
+    let (ask, end_kind): (unsafe extern "C" fn(*mut Game) -> i32, u32) = match kind {
+        "leave" => (ffxu_request_battle_leave, 3),
+        "force" => (ffxu_request_battle_force_end, 5),
+        _ => panic!("{kind}"),
+    };
+    let p = Play::boot(folder);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    p.step_until(3000, "a command window", || p.events().iter().any(|e| e.kind == MENU));
+    // the forced end wants a battle that has held still (`battle::FORCE_END_STILL_UPDATES`)
+    (0..150).for_each(|_| p.step());
+    for _ in 0..40 {
+        assert_eq!(unsafe { ask(p.g) }, 1);
+        (0..30).for_each(|_| p.step());
+        if p.status().running == 0 {
+            break;
+        }
+    }
+    let events = p.events();
+    let end = events[events.len() - 1];
+    eprintln!("left by {kind}: {end:?}");
+    assert_eq!((end.kind, end.battle, end.a, end.b, end.c), (END, 1, ABORTED, end_kind, 0), "{kind}");
+    assert_eq!(events.iter().filter(|e| e.kind == END).count(), 1, "one end");
+    p.stop();
+}
+
 /// The battle played by the auto-battle to its end, watched by nothing but the recorder.
 fn play_recorded(folder: &Path) {
     let p = Play::boot(folder);
@@ -467,6 +498,21 @@ fn two_recorded_runs_give_equal_hashes() {
     assert!(ta.len() >= 3, "too few turns to mean anything");
     assert_eq!((same, ta.len()), (ta.len(), tb.len()), "the hash lists differ after turn {same}");
     assert_eq!(a[a.len() - 1]["result"], b[b.len() - 1]["result"]);
+}
+
+#[test]
+fn a_battle_left_for_a_load_is_aborted() {
+    const TEST: &str = "a_battle_left_for_a_load_is_aborted";
+    if let Some((kind, folder)) = as_child() {
+        return play_left(&kind, &folder);
+    }
+    if !has_game(TEST) {
+        return;
+    }
+    for kind in ["leave", "force"] {
+        let folder = child(TEST, kind, kind);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }
 
 #[test]

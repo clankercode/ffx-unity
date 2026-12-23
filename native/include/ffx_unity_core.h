@@ -401,8 +401,10 @@ int32_t ffxu_battle_sync_status(ffxu_game *g, ffxu_battle_sync_state *out);
  *   MENU   a the actor whose command window opened; turn is the newest accepted turn
  *   END    a the result, b the game's own end kind (1 fell, 2 and 4 won, 3 and 5 fled, 6 soft reset, 0
  *          none), c 1 at a game over
- * A battle's end always follows its start; a battle freed without the game's end (a load, the title) is
- * ABORTED, one the tap was disarmed in is UNKNOWN. */
+ * A battle's end always follows its start. ABORTED is a battle thrown away: left for a load
+ * (ffxu_request_battle_leave, b 3, or ffxu_request_battle_force_end, b 5: a real flee has the same b but
+ * is ESCAPE), the soft reset (b 6), or freed without the game's end (b 0). UNKNOWN is one the tap was
+ * disarmed in. */
 #define FFXU_BATTLE_EVENT_START 1u
 #define FFXU_BATTLE_EVENT_TURN 2u
 #define FFXU_BATTLE_EVENT_MENU 3u
