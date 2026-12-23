@@ -315,6 +315,23 @@ pub(super) mod tests {
         assert_eq!((c.block, command(told.seq + 1)), (plain(5), None));
     }
 
+    /// An actor switched out and in again comes to its menu point twice in one turn.
+    #[test]
+    fn two_commands_for_a_turn_serve_its_two_menu_points() {
+        let _one = fresh();
+        let mut e = remote();
+        let battle = status().battle;
+        let (first, second) = (attack(3, 0x11), attack(3, 0x22));
+        assert_eq!(submit(battle, 1, 3, Some(&first), 0), Ok(()));
+        assert_eq!(submit(battle, 1, 3, Some(&second), 0), Ok(()));
+        turn(&mut e, 3);
+        (0..5).for_each(|_| step(&mut e));
+        assert_eq!(given(&e), (1, first, 0, 0), "one at a menu point");
+        e.call_cdecl(super::super::SET_BTL_ACTIVE_CHR, &[3]).unwrap();
+        assert_eq!(given(&e), (2, second, 0, 0));
+        assert_eq!((status().turn, of(EVENT_POINT).len(), window(&e)), (1, 2, 0));
+    }
+
     #[test]
     fn commands_that_cannot_be_are_refused() {
         let _one = fresh();
