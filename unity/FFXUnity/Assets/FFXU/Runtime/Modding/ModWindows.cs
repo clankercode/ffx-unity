@@ -1404,10 +1404,8 @@ namespace FFXU.Modding
                     sec.Add(head);
                     sec.Add(hint);
                     var w = v.Window;
-                    sec.RegisterCallback<PointerDownEvent>(e =>
+                    OnClick(sec, () =>
                     {
-                        if (e.button != 0) return;
-                        e.StopPropagation();
                         int idx = v.Items.IndexOf(sec);
                         if (idx >= 0) _host.ToggleSection(w, idx);
                     });
@@ -1463,6 +1461,48 @@ namespace FFXU.Modding
                 }
                 default: return TextLabel(15, TextColor);
             }
+        }
+
+        /// <summary>
+        /// Lane B610: <paramref name="act"/> runs when the left button, pressed on <paramref name="e"/>, is let go on it again, as
+        /// a button's does; sections and cards acted on the press. A press that was dragged (as far as moves a window by its
+        /// title: <see cref="WindowDrag.DefaultThreshold"/>) or let go elsewhere does nothing.
+        /// </summary>
+        private static void OnClick(VisualElement e, Action act)
+        {
+            int pointer = -1;
+            Vector2 start = default;
+            bool dragged = false;
+            e.RegisterCallback<PointerDownEvent>(d =>
+            {
+                if (d.button != 0) return;
+                d.StopPropagation();
+                if (pointer >= 0) return;
+                pointer = d.pointerId;
+                start = d.position;
+                dragged = false;
+                e.CapturePointer(pointer);
+            });
+            e.RegisterCallback<PointerMoveEvent>(m =>
+            {
+                if (m.pointerId == pointer && !dragged) dragged = WindowDrag.MovedPastThreshold(start, m.position);
+            });
+            e.RegisterCallback<PointerUpEvent>(u =>
+            {
+                if (u.pointerId != pointer || u.button != 0) return;
+                bool click = !dragged && !WindowDrag.MovedPastThreshold(start, u.position) && e.worldBound.Contains(u.position);
+                int held = pointer;
+                pointer = -1;
+                if (e.HasPointerCapture(held)) e.ReleasePointer(held);
+                if (click) act();
+            });
+            e.RegisterCallback<PointerCancelEvent>(c =>
+            {
+                if (c.pointerId != pointer) return;
+                pointer = -1;
+                if (e.HasPointerCapture(c.pointerId)) e.ReleasePointer(c.pointerId);
+            });
+            e.RegisterCallback<PointerCaptureOutEvent>(c => { if (c.pointerId == pointer) pointer = -1; });
         }
 
         private static void Round(VisualElement e, float r)
@@ -2279,10 +2319,8 @@ namespace FFXU.Modding
                 card.Add(chips);
                 card.Add(sub);
 
-                card.RegisterCallback<PointerDownEvent>(e =>
+                OnClick(card, () =>
                 {
-                    if (e.button != 0) return;
-                    e.StopPropagation();
                     int idx = v.Items.IndexOf(scroll);
                     if (idx >= 0) _host.ClickCard(w, idx, rowNum);
                 });
