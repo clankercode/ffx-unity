@@ -743,6 +743,13 @@ namespace FFXU.Runtime.UI
             Shown(_dim, true); Shown(_box, true); // the resting frame stays on screen (still invisible) until the next step
         }
 
+        /// <summary>Lane B597, EditMode tests: the open and close of the boot warm-up's dry run.</summary>
+        internal void DryOpenForTest(GameHost host)
+        {
+            Open(host, host.Game, false, false, null, true);
+            Resume(true);
+        }
+
         /// <summary>Leaves the hidden tree presenting Home as an Escape open shows it (keyboard help, cursor on Resume).</summary>
         private void PresentClosedHome()
         {
@@ -1140,7 +1147,7 @@ namespace FFXU.Runtime.UI
             Open(host, game, settings, pad, device, false);
 
         // dry: the warm-up's run of the real open and close code (so its first call is not the player's first Escape):
-        // no pause, no input capture, no audio, no backdrop.
+        // no pause, no input capture, no audio, no backdrop, and the focus stays where it is.
         private void Open(GameHost host, FfxGame game, bool settings, bool pad, Gamepad device, bool dry)
         {
             if (_open || !_warm && !dry) return;
@@ -1165,7 +1172,8 @@ namespace FFXU.Runtime.UI
             if (!dry) { SetLayerOpacity(1); _pauseGlass?.Off(); } // lane B418: the pause card's fade is not the menu's
             _dim.pickingMode = PickingMode.Position;
             Shown(_dim, true); Shown(_box, true); Shown(_pause, false);
-            if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
+            // (lane B597: not in the warm-up: a mod's text field may have the keys by then)
+            if (!dry && _dim.focusController?.focusedElement is Focusable focused) focused.Blur();
             _info.Show(ReadInfo?.Invoke() ?? PlaceText.Sample, _page == Page.Options); // lane B111
             if (Measurements != null) _openTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
         }
