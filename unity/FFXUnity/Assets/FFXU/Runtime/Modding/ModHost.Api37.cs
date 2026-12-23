@@ -19,6 +19,8 @@ namespace FFXU.Modding
         {
             /// <summary>The mod's markers as <c>ffxu.map_markers.list()</c> last gave them (null: build them again).</summary>
             internal DynValue MapMarkersValue;
+            /// <summary>Lane B602: <see cref="ModMarkerRegistry.Dropped"/> when that list was built.</summary>
+            internal int MapMarkersDropped;
             /// <summary>Working space of <c>ffxu.jecht_spheres.here()</c>, kept a call to the next.</summary>
             internal ModJechtSphere[] JechtSpheres;
         }
@@ -102,6 +104,7 @@ namespace FFXU.Modding
             string? label = labelValue.IsNil() ? null : Clip(labelValue.ToPrintString(), MarkerLabelMaxLength).Trim();
             if (label == "") label = null;
 
+            _markers.DropExpired(); // lane B602
             bool exists = _markers.Find(m.Id, id) != null;
             var marks = m.Manifest.Api >= 62 ? ReadMarkerSpec62(spec, look, fn) : MarkerSpec62.None; // lane B602
             if (!exists && _markers.RefuseOneMore(m.Id, m.Manifest.Api >= 62) is { } refused)
@@ -116,6 +119,7 @@ namespace FFXU.Modding
             var held = _markers.Set(m.Id, id, roomNumber, in marker);
             held.Field = new Vector3(x, y, z);
             held.Old = m.Manifest.Api < 62;
+            if (marks.Ttl > 0) _markers.Expire(held, marks.Ttl);
             m.MapMarkersValue = null;
             return DynValue.True;
         }
@@ -126,6 +130,7 @@ namespace FFXU.Modding
             string fn = MarkerFn + ".remove";
             if (a.Count < 1) throw new ScriptRuntimeException(fn + ": expected (id)");
             string id = ValidateBadgeId(a.AsType(0, "remove", DataType.String).String, fn);
+            _markers.DropExpired(); // lane B602
             bool removed = _markers.Remove(m.Id, id);
             if (removed) m.MapMarkersValue = null;
             return DynValue.NewBoolean(removed);
@@ -134,6 +139,7 @@ namespace FFXU.Modding
         private DynValue MarkerClearCall(Mod m, CallbackArguments a)
         {
             m.Budget.Charge(4);
+            _markers.DropExpired(); // lane B602
             int n = _markers.ClearMod(m.Id);
             m.MapMarkersValue = null;
             return DynValue.NewNumber(n);
@@ -146,7 +152,9 @@ namespace FFXU.Modding
         private DynValue MarkerListCall(Mod m)
         {
             m.Budget.Charge(4);
-            if (m.MapMarkersValue != null) return m.MapMarkersValue;
+            _markers.DropExpired(); // lane B602
+            if (m.MapMarkersValue != null && m.MapMarkersDropped == _markers.Dropped) return m.MapMarkersValue;
+            m.MapMarkersDropped = _markers.Dropped;
             var all = new Table(m.Script);
             int n = 0;
             var held = _markers.Markers;

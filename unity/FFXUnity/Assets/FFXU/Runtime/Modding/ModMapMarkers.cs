@@ -18,6 +18,10 @@ namespace FFXU.Modding
         public Vector3 Field;
         /// <summary>Lane B602: placed by a mod older than API 62; those share <see cref="ModMarkerRegistry.MaxMarkers"/> between them.</summary>
         public bool Old;
+        /// <summary>Lane B602: how long it was to stay, in seconds, as the mod gave it (0: until it is removed).</summary>
+        public double Ttl;
+        /// <summary>When it goes, on <see cref="ModMarkerRegistry.Clock"/>; infinity without a <see cref="Ttl"/>.</summary>
+        public double Until = double.PositiveInfinity;
         /// <summary>The ready marker, in Unity space. A "done" one carries its dimming in its colour's alpha.</summary>
         public MapMarker Marker;
     }
@@ -40,6 +44,14 @@ namespace FFXU.Modding
         public const int MaxMarkers62 = 128;
         /// <summary>The alpha of a "done" marker: drawn dimmed, a little over a third.</summary>
         public const byte DoneAlpha = 96;
+
+        /// <summary>Lane B602: a marker with a <c>ttl</c> fades out over this last part of it, in seconds.</summary>
+        public const double FadeSeconds = 1;
+
+        /// <summary>The clock a <c>ttl</c> runs on, in seconds (<see cref="ModHost"/>'s own, which tests inject).</summary>
+        public Func<double> Clock = () => 0;
+        /// <summary>How many markers went because their time was up (a kept <c>list()</c> is built again when it goes up).</summary>
+        public int Dropped { get; private set; }
 
         private readonly List<ModMapMarker> _markers = new(MaxMarkersPerMod);
         private readonly ModState _state;
@@ -99,7 +111,39 @@ namespace FFXU.Modding
             }
             m.Room = room;
             m.Marker = marker;
+            m.Ttl = 0;
+            m.Until = double.PositiveInfinity;
             return m;
+        }
+
+        /// <summary>Lane B602: marker <paramref name="m"/> goes in <paramref name="ttl"/> seconds from now (0: it stays).</summary>
+        public void Expire(ModMapMarker m, double ttl)
+        {
+            m.Ttl = ttl;
+            m.Until = ttl > 0 ? Clock() + ttl : double.PositiveInfinity;
+        }
+
+        /// <summary>Takes the markers whose time is up. Called once a frame and before a mod reads or counts its markers.</summary>
+        public void DropExpired()
+        {
+            if (_markers.Count == 0) return;
+            double now = Clock();
+            bool any = false;
+            for (int i = _markers.Count - 1; i >= 0; i--)
+            {
+                if (now < _markers[i].Until) continue;
+                _markers.RemoveAt(i);
+                Dropped++;
+                any = true;
+            }
+            if (any) DetachWhenEmpty();
+        }
+
+        /// <summary>How much of a marker is left to see at <paramref name="now"/>: 1, then down to 0 over its last second.</summary>
+        public static float Fade(double until, double now)
+        {
+            double left = until - now;
+            return left >= FadeSeconds ? 1 : left <= 0 ? 0 : (float)(left / FadeSeconds);
         }
 
         /// <summary>False when the mod had no marker of that id.</summary>
@@ -130,10 +174,16 @@ namespace FFXU.Modding
         public void Collect(MapMarkerList markers)
         {
             int room = _state.Map;
+            double now = Clock();
             for (int i = 0; i < _markers.Count; i++)
             {
                 var m = _markers[i];
-                if (m.Room == room) markers.Add(m.Marker);
+                if (m.Room != room) continue;
+                float fade = Fade(m.Until, now);
+                if (fade <= 0) continue;
+                var marker = m.Marker;
+                if (fade < 1) marker.Colour.a = (byte)(marker.Colour.a * fade);
+                markers.Add(marker);
             }
         }
 

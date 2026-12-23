@@ -19,6 +19,8 @@ namespace FFXU.Modding
             public bool Mark;
             /// <summary>What <c>pinned</c> was given as; null when it was not.</summary>
             public bool? Pinned;
+            /// <summary>Seconds it stays; 0 for until it is removed.</summary>
+            public double Ttl;
 
             public static readonly MarkerSpec62 None = new MarkerSpec62 { Heading = float.NaN };
 
@@ -31,6 +33,12 @@ namespace FFXU.Modding
                 marker.Pinned = Pinned ?? true;
             }
         }
+
+        /// <summary>The longest <c>ttl</c>: an hour. A mark that is to stay has none.</summary>
+        public const double MarkerTtlMax = 3600;
+
+        /// <summary>Once a frame: the markers whose time is up go (the map draws none of them from that moment on already).</summary>
+        private void MarksFrame62() => _markers.DropExpired();
 
         private static MarkerSpec62 ReadMarkerSpec62(Table spec, MarkerKind look, string fn)
         {
@@ -46,6 +54,13 @@ namespace FFXU.Modding
             read.OverFog = ReadFlag62(spec, "over_fog", fn) ?? false;
             var pinned = spec.Get("pinned");
             read.Pinned = pinned.IsNil() ? (bool?)null : pinned.CastToBool();
+            var ttl = spec.Get("ttl");
+            if (!ttl.IsNil())
+            {
+                if (ttl.Type != DataType.Number || !(ttl.Number > 0) || double.IsInfinity(ttl.Number))
+                    throw new ScriptRuntimeException($"{fn}: 'ttl' must be a number of seconds over 0");
+                read.Ttl = System.Math.Min(ttl.Number, MarkerTtlMax);
+            }
             read.Mark = look is MarkerKind.OtherPlayer or MarkerKind.Ping or MarkerKind.Waypoint;
             return read;
         }
@@ -64,6 +79,7 @@ namespace FFXU.Modding
         {
             row.Set("heading", float.IsNaN(marker.Marker.Facing) ? DynValue.Nil : DynValue.NewNumber(marker.Marker.Facing));
             row.Set("over_fog", DynValue.NewBoolean(marker.Marker.OverFog));
+            row.Set("ttl", marker.Ttl > 0 ? DynValue.NewNumber(marker.Ttl) : DynValue.Nil);
         }
     }
 }
