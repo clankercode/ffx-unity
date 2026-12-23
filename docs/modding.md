@@ -3259,6 +3259,27 @@ of them. The array is empty in a battle, during a room change and with no game l
 costs 16 steps and 40 more for each row, and allocates. Read it once an update at most, and keep what you need in locals;
 `ffxu.state.leader` costs nothing and is there for the player.
 
+### Example: a Pose, once a second
+
+```lua
+-- mod.toml: api = 59. A multiplayer Pose, once a second of the game's clock.
+local next_at = 0
+ffxu.on("update", function()
+  local st = ffxu.state
+  local wait = next_at - st.game_time
+  if wait > 0 and wait <= 1 then return end   -- more than 1: a load put the clock back
+  next_at = st.game_time + 1
+  local me = st.leader
+  if not me.x then return end                 -- nobody to walk with: st.scene.no_player
+  local pose = {
+    room = st.room.id, x = me.x, y = me.y, z = me.z, facing = me.yaw,
+    speed = me.speed, gait = me.gait, state = st.scene.bits, model = me.model_id,
+  }
+  ffxu.log(string.format("room %d at %.1f %.1f %.1f facing %.2f speed %.1f gait %.1f state %d model %s",
+    pose.room, pose.x, pose.y, pose.z, pose.facing, pose.speed, pose.gait, pose.state, tostring(pose.model)))
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3303,7 +3324,7 @@ end)
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
   bits' rule case by case, the names against the bits, read-only; `scene_changed` once a change, not for the state a mod loaded in, refused at API
-  58; and a walking leader allocates no block more than
+  58; the example above, read out of this file and run; and a walking leader allocates no block more than
   a standing one, nor API 59 more than API 58. `ffxu.field.actors()`: who is
   in it, hidden or not, the player's own kept in a crowd of 80, empty outside the field, fresh and read-only, a full
   list every update inside the budget.

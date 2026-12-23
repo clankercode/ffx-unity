@@ -321,6 +321,37 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ModFieldReadTheExampleInTheDocsRuns()
+        {
+            string docs = System.IO.Path.Combine(UnityEngine.Application.dataPath, "..", "..", "..", "docs", "modding.md");
+            string text = System.IO.File.ReadAllText(docs).Replace("\r\n", "\n");
+            int from = text.IndexOf("## API version 59", StringComparison.Ordinal);
+            from = text.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
+            Write("pose", text.Substring(from, text.IndexOf("```", from, StringComparison.Ordinal) - from), Toml("pose", 59));
+            var host = Load();
+            int Lines() => _services.Logs("pose").FindAll(l => l.StartsWith("room ", StringComparison.Ordinal)).Count;
+            _state.Map = 7;
+            _state.GameTime = 100;
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("pose").Running, Is.True, host.Find("pose").Error);
+            Assert.That(Lines(), Is.Zero, "no leader, no Pose");
+            WalkTo(10, -20, 30, 0.5f);
+            _state.SceneBits = 8;
+            for (int u = 0; u < 60; u++) // two seconds
+            {
+                _state.GameTime = 101 + u / 30.0;
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(Lines(), Is.EqualTo(2));
+            Assert.That(LastLine(_services, "pose"), Is.EqualTo("room 7 at 10.0 -20.0 30.0 facing 0.50 speed 10.0 gait 30.0 state 8 model 1"));
+            _state.GameTime = 5; // a load
+            host.Fire(ModEvent.Update);
+            Assert.That(Lines(), Is.EqualTo(3), "a clock put back does not silence it");
+            Assert.That(host.Find("pose").Running, Is.True, host.Find("pose").Error);
+            host.UnloadAll();
+        }
+
+        [Test]
         public void ModFieldReadSceneChangedSaysTheNewAndTheOldBits()
         {
             const string lua = "ffxu.on('scene_changed', function(now, old) ffxu.log('ev ' .. now .. ' ' .. old .. ' ' .. ffxu.state.scene.bits) end)";
