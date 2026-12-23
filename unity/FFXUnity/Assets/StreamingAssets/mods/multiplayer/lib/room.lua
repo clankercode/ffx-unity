@@ -70,6 +70,7 @@ function room.new(opts)
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
+  self.version = 0 -- another number whenever a member comes, goes or has another record
   return self
 end
 
@@ -80,12 +81,15 @@ function room:open(channel, kind, most)
   self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
 end
 
+-- May a message on an opened channel wait to be read?
+function room:waits(channel) return self.opened[channel].any end
+
 -- Calls read(member, body) for each member whose newest message on an opened channel was not read yet; for `most` of them
--- (nil: all), and the next call then goes on with the member after them.
+-- (nil: all), and the next call then goes on with the member after them. Answers how many it read.
 function room:newest(channel, read, most)
   local open = self.opened[channel]
-  if not open.any then return end
-  local waiting, order = self.waiting, self.order or {}
+  if not open.any then return 0 end
+  local waiting, order, n = self.waiting, self.order or {}, 0
   for i = 0, #order - 1 do
     local at = (open.at + i) % #order + 1
     local id = order[at]
@@ -94,13 +98,12 @@ function room:newest(channel, read, most)
     if body then
       of[channel] = nil
       read(self.members[id], body)
-      if most then
-        most = most - 1
-        if most == 0 then open.at = at return end
-      end
+      n = n + 1
+      if n == most then open.at = at return n end
     end
   end
   open.any = false
+  return n
 end
 
 function room:clear()
@@ -140,6 +143,7 @@ end
 
 local function add(self, m)
   local old = self.members[m.id]
+  self.version = self.version + 1
   if not old then
     self.order[#self.order + 1] = m.id
     -- what came before the sender's own arrival was read is looked at again
@@ -182,7 +186,7 @@ end
 function take.MemberLeft(self, m)
   local member = self.members[m.id]
   if not member then return end
-  self.members[m.id] = nil
+  self.members[m.id], self.version = nil, self.version + 1
   for i, id in ipairs(self.order) do if id == m.id then table.remove(self.order, i) break end end
   self.on("member_left", member, room.LEFT[m.reason] or "left")
 end

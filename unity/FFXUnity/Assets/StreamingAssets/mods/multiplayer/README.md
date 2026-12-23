@@ -34,19 +34,21 @@ What is sent, in a Wander room only and while the link is up:
 | Pose: room, position, facing, speed, step rate, avatar, and state bits (in a battle, in a menu, loading, typing...) | 1, kept by the relay for who joins later | at most 15 times a second while something changes, once a second when nothing does |
 | Place: the room's number and its name, cut to 96 bytes | 2, not kept | on joining and on each change of room (again if the name is put right just after) |
 
-- **No capability is advertised**: both capability bytes of every Pose are 0, and so is the claim of a treasure or key.
+- **No capability is advertised**: both capability bytes of every Pose are 0. Its tail about the Possess mode claims
+  nothing: slot 0xFF, key 0.
 - What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
   a character, or in another room, is hidden. Figures move by the relay's clock and are smoothed by FFXU. While our own
   link is being resumed nobody is drawn.
-- The members' cards show the name of each one's place, and "here" for those in our room. Of somebody who was in the
-  relay's room before us and stands elsewhere, the name is known only once they change rooms. Places are for show only:
-  nothing is decided by one.
+- The members' cards show the name of each one's place, cut to 60 letters, and "here" for those in our room. Of somebody
+  who was in the relay's room before us and stands elsewhere, the name is known only once they change rooms: "Elsewhere"
+  until then, and "Unknown" before their first Pose. Places are for show only: nothing is decided by one.
 - **Your avatar** (in the window): Auto, or one of Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku; it is kept across
   restarts. Auto goes by the place among the players in join order, and so does a member whose Pose names none of the
-  seven.
-- What it costs, with 8 members of whom 7 walk (EditMode on local-box, 3000 frames a run, lobby and presence together): 0.28
-  to 0.43 ms a frame on average over several runs, with the window open or shut alike (p99 1.0 to 3.1 ms). Single frames
-  took up to 38 ms there; why was not looked into.
+  seven. That is the rule all clients share, so when somebody leaves, everybody after them on Auto becomes the figure
+  before, once, and in every client the same. Who wants to keep theirs picks one.
+- What it costs with everybody walking (EditMode on local-box, 3000 frames a run, lobby and presence together): 0.27 to 0.30 ms
+  a frame on average with 8 members (p99 1.5 to 2.8 ms), 0.43 to 0.46 ms with 8 more who watch (p99 2.4 to 2.6 ms), the
+  window open or shut. Single frames took up to 39 ms there; why was not looked into.
 
 ## Chat
 
@@ -84,13 +86,14 @@ that chats; with any other there is no chat window and nothing of chat is sent.
 - A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
-- What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped after
-  (measured, in rooms of 8 and of 16: at most 17,044 in the tests' floods, a whole room at once included, and 17,682 in
-  1,191 random mixes). Of what waits to be read, only a member's newest update, link state and announce count, and only the
+- What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
+  after (at most 17,761 in the tests: floods in rooms of 8 and of 16, and a whole room walking through a door
+  together). Of what waits to be read, only a member's newest update, link state and announce count, and only the
   room's newest settings and table of pings: a game that stood still for two minutes comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
-  frames a second or more. **Several at once can**: the link then closes with "inbox full", and the player is out of the
-  room. So can one at under 10 frames a second. This version cannot remove a member, even as the host.
+  frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
+  at 15). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
+  one at under 10 frames a second. This version cannot remove a member, even as the host.
 - In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
 - The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
