@@ -1261,6 +1261,7 @@ namespace FFXU.Modding
                 }
             }
             else if (v.Grip != null && v.Grip.parent != null) v.Grip.RemoveFromHierarchy();
+            PlaceBodyBar(v);
             // After the body swap: a window that opens folded (the mod's ask, or a remembered fold on a reopen) gets its
             // scroll body here, and the fold hides it (lane B538). The title's gap over the body, the frame under the title
             // and the height are all the fold's.
@@ -1424,7 +1425,7 @@ namespace FFXU.Modding
                     scroll.mouseWheelScrollSize = 28f;
                     scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
                     scroll.style.flexShrink = 1;
-                    scroll.contentContainer.style.paddingRight = 4;
+                    scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(ListGeometry); // lane B610: as wide as the other items
                     // Lane B537: given room like a list (FitRoomItems), so its viewport may be shorter than its cards and is
                     // what clips them — it takes the space the ScrollView has, as a list's does
                     scroll.contentViewport.style.flexShrink = 1;
@@ -1596,6 +1597,28 @@ namespace FFXU.Modding
             scroll.contentContainer.style.paddingTop = 0;
             scroll.contentContainer.style.paddingBottom = 0;
             return scroll;
+        }
+
+        /// <summary>
+        /// Lane B610: the body's scrollbar stands in the frame's right padding (14 px, a blitz card's 10; the bar is 10), so the
+        /// content keeps its width when it comes and goes: it took its room from the content, which jumped sideways. A bare
+        /// window has no padding: its bar stays beside its content.
+        /// </summary>
+        private static void PlaceBodyBar(View v)
+        {
+            if (!(BodyScrollOf(v) is { } scroll)) return;
+            var w = v.Window;
+            var st = scroll.verticalScroller.style;
+            if (w.Bare)
+            {
+                st.position = new StyleEnum<Position>(StyleKeyword.Null);
+                st.top = st.bottom = st.right = new StyleLength(StyleKeyword.Null);
+                return;
+            }
+            st.position = Position.Absolute;
+            st.top = 0;
+            st.bottom = w.Resizable ? 6 : 0; // above the grip
+            st.right = w.Style == ModWindowStyle.Blitz ? -10 : -12;
         }
 
         /// <summary>Swaps the body container, keeping every element in its order (a resize is mouse-only, so a swap
@@ -2652,11 +2675,12 @@ namespace FFXU.Modding
             else if (row.layout.yMax > bottom) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMax - scroll.contentViewport.layout.height);
         }
 
-        /// <summary>B464 review: a list that scrolls keeps the last 4 px of its rows clear of its scrollbar, as cards do; one
+        /// <summary>B464 review: a list (or cards) that scrolls keeps the last 4 px of its rows clear of its scrollbar; one
         /// that fits keeps the width it always had. Runs when the list's own boxes change, not each frame.</summary>
         private static void ListGeometry(GeometryChangedEvent e)
         {
-            if (!(e.target is VisualElement target) || !(target.parent is { } viewport) || !(viewport.parent is ScrollView scroll)) return;
+            // (the scroll view is further up than the viewport's parent: a box for the viewport and the scrollbar is between)
+            if (!(e.target is VisualElement target) || !(target.GetFirstAncestorOfType<ScrollView>() is { } scroll)) return;
             float want = scroll.contentContainer.layout.height > scroll.contentViewport.layout.height + 0.5f ? 4f : 0f;
             if (Mathf.Abs(scroll.contentContainer.resolvedStyle.paddingRight - want) > 0.01f) scroll.contentContainer.style.paddingRight = want;
         }
@@ -3174,7 +3198,7 @@ namespace FFXU.Modding
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver =>
             (_draggingView != null && _draggingView.Shown && _draggingView.Drag is { IsDragging: true })
-            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable || _hover.Window.Closable));
+            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable || _hover.Window.Closable || _hover.Window.Resizable));
 
         private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
 

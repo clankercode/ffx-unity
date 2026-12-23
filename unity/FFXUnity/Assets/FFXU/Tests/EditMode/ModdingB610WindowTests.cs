@@ -449,5 +449,88 @@ namespace FFXU.Tests
             Assert.That(host.ReadModSettingList("caps2", "l").Note, Does.StartWith("2 more rows are not shown"));
             host.UnloadAll();
         }
+
+        // ---- the smaller ones ----------------------------------------------------------------------------------------------
+
+        [Test]
+        public void B610AWindowThatOnlyResizesTakesThePointer()
+        {
+            using var s = B610("overres", "ffxu.ui.window('w', { title = 'W', show = 'always', resizable = true, items = { {'text', 'one'} } })");
+            s.Hover();
+            Assert.That(s.Views.PointerOverForTest, Is.True);
+        }
+
+        [Test]
+        public void B610CardsEndWhereTheOtherItemsDo()
+        {
+            using var s = B610("cardw", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, items = { {'button', 'B'}, {'cards', { { title = 'A' } }} } })");
+            Assert.That(s.Item(1).Q("mod-card").worldBound.xMax, Is.EqualTo(s.Item(0).worldBound.xMax).Within(0.5f));
+        }
+
+        [Test]
+        public void B610TheBodysScrollbarLeavesTheContentWhereItWas([Values("max_height = 200", "height = 200, resizable = true")] string how)
+        {
+            using var s = B610("bar", "local function show(n)\n  local rows = {}\n  for i = 1, n do rows[i] = { 'button', 'line ' .. i } end\n" +
+                "  ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, " + how + ", items = rows })\nend\nshow(1)\n" +
+                "ffxu.menu.action('go', 'Go', function() show(40) end)");
+            Rect before = s.Item(0).worldBound;
+            s.Run("go");
+            var bar = s.Root().Q<ScrollView>(name: "mod-body-scroll").verticalScroller;
+            Assert.That(bar.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), "the bar is there");
+            Rect after = s.Item(0).worldBound;
+            Assert.That((after.x, after.width), Is.EqualTo((before.x, before.width)).Within(0.5f));
+            Assert.That(bar.worldBound.xMin, Is.GreaterThanOrEqualTo(after.xMax - 0.5f), "and not over the content");
+            Assert.That(bar.worldBound.xMax, Is.LessThanOrEqualTo(s.Root().worldBound.xMax), "but inside the frame");
+        }
+
+        [Test]
+        public void B610TheWheelOverAReadOnlyWindowThatScrollsIsItsOwn()
+        {
+            using var s = B610("wheelro", B610TallRows +
+                "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, max_height = 200, items = rows })\n" +
+                "ffxu.menu.action('short', 'Short', function()\n" +
+                "  ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, max_height = 200, items = { {'text', 'one'} } })\nend)");
+            try
+            {
+                s.Pad();
+                Assert.That(ModWindowInput.Wheel, Is.False, "the pointer is elsewhere");
+                s.Hover();
+                s.Pad();
+                Assert.That(s.Views.PointerOverForTest, Is.False, "nothing to click: clicks still go through it");
+                Assert.That(ModWindowInput.Wheel, Is.True, "the wheel scrolls it, and nothing else");
+                s.Run("short");
+                s.Pad();
+                Assert.That(ModWindowInput.Wheel, Is.False, "all of it fits: the wheel is the camera's");
+            }
+            finally { ModWindowInput.Clear(); }
+        }
+
+        [Test]
+        public void B610ToastsStandClearOfTheModsWindows()
+        {
+            using var s = B610("toast", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', anchor = 'bottom', width = 400, height = 300, items = { {'text', 'one'} } })
+                ffxu.menu.action('shut', 'Shut', function() ffxu.ui.close('w') end)");
+            var feed = new PickupFeed(s.Panel.Root);
+            feed.Add(1, 0, 1, "A toast of the mod's", 0);
+            feed.Render(1);
+            s.Panel.Layout();
+            var box = s.Panel.Root.Q("pickup-feed");
+            Rect own = box.worldBound, window = s.Root().worldBound;
+            Assert.That(own.Overlaps(window), Is.True, "in the way at first");
+            var windows = new List<HudKeepOut>();
+            s.Views.CollectAnchoredKeepOuts(feed.Layer, windows);
+            feed.KeepClear(windows);
+            s.Panel.Layout();
+            Assert.That(box.worldBound.Overlaps(window), Is.False, box.worldBound + " over " + window);
+            Assert.That(s.Panel.Root.worldBound.Contains(box.worldBound.min) && s.Panel.Root.worldBound.Contains(box.worldBound.max), Is.True, "on the screen");
+            s.Run("shut");
+            windows.Clear();
+            s.Views.CollectAnchoredKeepOuts(feed.Layer, windows);
+            feed.KeepClear(windows);
+            s.Panel.Layout();
+            Assert.That((box.worldBound.x, box.worldBound.y), Is.EqualTo((own.x, own.y)).Within(0.5f), "back at its own place");
+        }
     }
 }
