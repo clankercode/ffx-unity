@@ -833,12 +833,16 @@ namespace FFXU.Runtime
             return sep >= 0 ? (key.Substring(0, sep), key.Substring(sep + 1)) : (key, key);
         }
 
-        private Looks.ModelDetail.SkeletonRetargetMap? BuildModelRetarget(string gameModel, string visualModel)
+        private Looks.ModelDetail.SkeletonRetargetMap? BuildModelRetarget(string gameModel, string visualModel) =>
+            BuildModelRetarget(_library, gameModel, visualModel);
+
+        /// <summary>Lane B600: the same (cached) bone match for a figure the room's actors do not own.</summary>
+        internal static Looks.ModelDetail.SkeletonRetargetMap? BuildModelRetarget(ClassicLibrary? library, string gameModel, string visualModel)
         {
-            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) || _library == null)
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) || library == null)
                 return null;
-            var lowPath = _library.Path("chr", gameModel);
-            var highPath = _library.Path("chr", visualModel);
+            var lowPath = library.Path("chr", gameModel);
+            var highPath = library.Path("chr", visualModel);
             if (lowPath == null || highPath == null) return null;
             return Looks.ModelDetail.ModelRetarget.Build(
                 gameModel, lowPath, visualModel, highPath,
