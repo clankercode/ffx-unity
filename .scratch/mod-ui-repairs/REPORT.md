@@ -30,13 +30,13 @@ Tests named `B610...` are in `ModdingB610WindowTests.cs`. "Red" says where the t
 | Toasts over windows | the feed moves the shortest way clear | c63e76d75 | `B610ToastsStandClear...` | mutant |
 | Six doc errors | fixed; what changed for mods is written under each call | 2e2e60e1f | `B610TheResizableExample...`, `B610EveryLink...` | red2 for the example and the two links; the other three are text |
 | Completionist, all groups open | past 48 items each open group is one table | b2c394755 | `CompletionistOpensEveryGroupAtOnce` | red2 |
-| Save Editor, old press | handlers act on the character or item drawn; the item steps had the same fault | e349b060c | `PressesBeforeARedraw...`, `AnItemStepBeforeARedraw...` | mutant for the item steps; note 3 |
+| Save Editor, old press | handlers act on the character or item drawn; the item steps had the same fault | e349b060c | `PressesBeforeARedraw...`, `AnItemStepBeforeARedraw...` | `red3-old-save-editor.txt`, note 3 |
 
 1. The walk over every item kind stopped at the chart's error in red2, so it did not list tabs and cards itself. The
    false-answer test shows their fault: both answered true.
 2. In red2 this test failed for a reason of its own (the key press did not register). The mutant run is its proof.
-3. **`PressesBeforeARedraw...` has no clean red run.** Its red2 failures came from a fixture without stats. With that fixed
-   I did not run it against the old plugin code; the old handlers sent `attr.chr`, the new pick.
+3. Its red2 failures came from a fixture without stats, so they prove nothing. `red3-old-save-editor.txt` ran the final
+   tests on the old plugin file: all ten fail, with Tidus's edit sent to character 1 (or not sent at all).
 
 `ModdingFoldViewTests` dragged a `top_right` window's grip to the right and expected growth. It pinned R10, so its two
 drags now go left.
