@@ -36,8 +36,9 @@ namespace FFXU.Interop
         }
 
         /// <summary>Tells the native side which characters this player commands (bit 0 Tidus .. bit 6 Rikku; calls add
-        /// up): their AP are the player's after a win. A player who commanded nobody gets no spoils. False when nothing
-        /// is borrowed.</summary>
+        /// up): their AP are the player's after a win. A player who commanded nobody gets no spoils. Queued behind the
+        /// requests made before it, so it may follow <see cref="RequestSaveBorrow"/> at once. False when it was not
+        /// queued; that nothing is borrowed is in <see cref="RequestResults"/> ("err save commanded refused: ...").</summary>
         public bool SaveBorrowCommanded(int characters) =>
             ffxu_save_borrow_commanded(_game, (uint)(characters & 0x7f)) == 1;
 

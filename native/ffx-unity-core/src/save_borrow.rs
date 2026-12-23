@@ -363,8 +363,9 @@ fn items(block: &[u8]) -> std::collections::BTreeMap<u16, u32> {
 }
 
 /// What a won battle brought a guest who commanded the characters in `commanded` (a bit each): gil and items the
-/// block has more than at the borrow, and those characters' AP. Nothing for a guest who commanded nobody.
-fn measure(start: &[u8], live: &[u8], ap: &[u32; ACTORS], commanded: u32) -> Spoils {
+/// block has more than at the borrow, and those characters' AP, less what an older battle had left unpaid
+/// (`unpaid`). Nothing for a guest who commanded nobody.
+fn measure(start: &[u8], live: &[u8], unpaid: &[u32; ACTORS], ap: &[u32; ACTORS], commanded: u32) -> Spoils {
     if commanded == 0 {
         return Spoils::default();
     }
@@ -379,9 +380,9 @@ fn measure(start: &[u8], live: &[u8], ap: &[u32; ACTORS], commanded: u32) -> Spo
             out.items.push((id, gain.to_le_bytes()[0]));
         }
     }
-    for (chr, n) in ap.iter().enumerate().take(MEMBERS) {
+    for (chr, (n, old)) in ap.iter().zip(unpaid).enumerate().take(MEMBERS) {
         if commanded >> chr & 1 != 0 {
-            out.ap[chr] = (*n).min(crate::cheats::MAX_AMOUNT);
+            out.ap[chr] = n.saturating_sub(*old).min(crate::cheats::MAX_AMOUNT);
         }
     }
     out
@@ -406,6 +407,8 @@ struct Held {
     /// The room of a second borrow, when it is another one, and the live block before it: that borrow wrote the
     /// host's place over the player's. Until the player leaves the room.
     here: Option<(u32, Vec<u8>)>,
+    /// The game's AP counters at the (first) borrow: a battle's start does not clear them.
+    unpaid: [u32; ACTORS],
     /// The characters this player commanded, a bit each.
     commanded: u32,
     /// How the battle ended (`AtelBattleEndCallback`'s `how`) and the AP earned, before the results pay them out.
@@ -441,6 +444,7 @@ impl Held {
             start,
             room,
             here: None,
+            unpaid: [0; ACTORS],
             commanded: 0,
             ended: None,
             asked: None,
@@ -464,7 +468,7 @@ impl Held {
             _ => Some((room, live)),
         };
         let start = merge(&h.own, host, keep);
-        Self { here, commanded: h.commanded, ..Self::new(h.own, start, h.room) }
+        Self { here, unpaid: h.unpaid, commanded: h.commanded, ..Self::new(h.own, start, h.room) }
     }
 
     /// The block whose place is the player's in `map` (for [`own_block`]).
@@ -517,7 +521,7 @@ impl Held {
     fn spoils(&self, live: &[u8]) -> Spoils {
         match (&self.asked, self.ended) {
             (Some(Asked::Restore(s)), _) => s.clone(),
-            (None, Some((2 | 4, ap))) => measure(&self.start, live, &ap, self.commanded),
+            (None, Some((2 | 4, ap))) => measure(&self.start, live, &self.unpaid, &ap, self.commanded),
             _ => Spoils::default(),
         }
     }
@@ -527,11 +531,6 @@ static HELD: Mutex<Option<Held>> = Mutex::new(None);
 
 fn held() -> MutexGuard<'static, Option<Held>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Ends the borrow (its own statement: the lock is not held while the game is called).
-fn take_held() -> Option<Held> {
-    held().take()
 }
 
 fn read_block(exec: &Exec) -> Vec<u8> {
@@ -576,6 +575,10 @@ fn borrow_refusal(exec: &Exec) -> Option<&'static str> {
     if mem.read::<u32>(JUMP_REQUEST) != 0 {
         return Some("the map is changing");
     }
+    // The player's own autosave: [`observe`] would drop it.
+    if mem.read::<u32>(NEED_AUTO_SAVE) != 0 {
+        return Some("Saving, try again in a moment.");
+    }
     if let Some(why) = crate::abi::saves::transfer_pending() {
         return Some(why);
     }
@@ -610,7 +613,12 @@ pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, 
         return Err(format!("save borrow refused: {why}"));
     }
     let room = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
-    let h = Held::borrowed(take_held(), read_block(exec), room, host, keep);
+    let first = held().clone();
+    let new = first.is_none();
+    let mut h = Held::borrowed(first, read_block(exec), room, host, keep);
+    if new {
+        h.unpaid = exec.mem().read(AP);
+    }
     let (own, start) = (h.own.clone(), h.start.clone());
     // The copy and the guard come before the first foreign byte.
     *held() = Some(h);
@@ -626,9 +634,13 @@ pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, 
     Ok("save borrow: the live block is the host's".into())
 }
 
-/// The characters this player commanded in the battle that runs, a bit each; they add up.
-pub(crate) fn commanded(mask: u32) -> bool {
-    held().as_mut().map(|h| h.commanded |= mask).is_some()
+/// The boundary job: the characters this player commands, a bit each; they add up. In the borrow's own queue, so
+/// one asked for right after the borrow finds it.
+pub(crate) fn commanded(mask: u32) -> Result<String, String> {
+    let Some(()) = held().as_mut().map(|h| h.commanded |= mask) else {
+        return Err("save commanded refused: nothing is borrowed".into());
+    };
+    Ok(format!("save commanded: {mask:#x}"))
 }
 
 fn ask(exec: &mut Exec, asked: Asked) -> bool {
@@ -679,19 +691,35 @@ fn serve(exec: &mut Exec) {
         h.here.take_if(|here| here.0 != map);
         h.due(facts)
     });
-    if due && let Some(h) = take_held() {
-        let exit = h.exit();
-        put_back(exec, &h, exit, true);
+    if due {
+        put_back(exec, Held::exit, true);
     }
 }
 
-/// Puts the player's own block back and takes the guard off. `field`: the game goes on in the field, so its
-/// tables follow the block and spoils are paid; else the block is about to be left or replaced.
-fn put_back(exec: &mut Exec, h: &Held, exit: &str, field: bool) {
+/// Writes the player's own block over the live one and only then lets go of the copy: whatever fails before
+/// `release` leaves the hold and the guard as they were, and whatever fails after it finds the block back.
+fn hand_over(exec: &Exec, own: &[u8], release: impl FnOnce()) {
+    exec.mem().write_bytes(SAVE, own);
+    release();
+}
+
+/// Puts the player's own block back and takes the guard off, when one is held; `exit` names why. `field`: the game
+/// goes on in the field, so its tables follow the block and spoils are paid; else the block is about to be left or
+/// replaced.
+fn put_back(exec: &mut Exec, exit: impl FnOnce(&Held) -> &'static str, field: bool) {
+    let Some(h) = held().clone() else {
+        return;
+    };
+    let exit = exit(&h);
     let live = read_block(exec);
     let map = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
     let moved = field && map != h.room && map != 0 && map != crate::map_jump::TITLE_MAP;
     let own = own_block(&h.own, h.place(map, &live), moved);
+    let spoils = if field { h.spoils(&live) } else { Spoils::default() };
+    hand_over(exec, &own, || {
+        *held() = None;
+        guard().borrowed = false;
+    });
     let mut errors = Vec::new();
     if field {
         errors.extend(write_block(exec, &own).err());
@@ -702,13 +730,10 @@ fn put_back(exec: &mut Exec, h: &Held, exit: &str, field: bool) {
         if left && let Err(e) = exec.call_cdecl(CLEAR_GAINS, &[]) {
             errors.push(format!("MsBtlGetInit: {e}"));
         }
-    } else {
-        exec.mem().write_bytes(SAVE, &own);
     }
     // Read back before the spoils: how far the live block is from the player's own.
     let differs = read_block(exec).iter().zip(&h.own).filter(|(a, b)| a != b).count();
-    let paid = if field { pay(exec, &h.own, &h.spoils(&live), &mut errors) } else { json!({}) };
-    guard().borrowed = false;
+    let paid = if field { pay(exec, &h.own, &spoils, &mut errors) } else { json!({}) };
     ffx_host::log::note(&format!("ffx save-borrow: restored ({exit}), {differs} bytes differ"));
     for e in &errors {
         ffx_host::log::note(&format!("ffx save-borrow: {e}"));
@@ -799,24 +824,22 @@ fn battle_end(exec: &mut Exec, args: &Args, next: Next) -> Ret {
 /// after either. This jump drops the screen; a queued load leaves it open but deaf to input.
 fn jump_game_over(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     let ready = held().as_ref().is_some_and(|h| h.ended.is_some()) || !battle(exec);
-    if ready && let Some(h) = take_held() {
-        let exit = if matches!(h.ended, Some((1, _))) { "game over" } else { "title" };
-        put_back(exec, &h, exit, false);
+    if ready {
+        put_back(exec, |h| if matches!(h.ended, Some((1, _))) { "game over" } else { "title" }, false);
     }
     next.call(exec, args)
 }
 
 /// A load replaces the whole block next.
 fn jump_to_loaded(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    if let Some(h) = take_held() {
-        put_back(exec, &h, "load", false);
-    }
+    put_back(exec, |_| "load", false);
     next.call(exec, args)
 }
 
 /// A developer save was copied over the live block: that one is the player's own now.
 pub(crate) fn replaced() {
-    if take_held().is_some() {
+    let ended = held().take().is_some();
+    if ended {
         guard().borrowed = false;
         ffx_host::log::note("ffx save-borrow: ended by a developer save");
         events().push(json!({
@@ -827,8 +850,8 @@ pub(crate) fn replaced() {
 
 /// The game's thread is gone: the player's own block goes back into its memory, and nothing is borrowed any more.
 pub(crate) fn stopped(arena: Option<&ffx_host::arena::Arena>) {
-    if let Some(h) = take_held()
-        && let Some(arena) = arena
+    if let Some(arena) = arena
+        && let Some(h) = held().as_ref()
     {
         h.give_back(arena);
     }
@@ -986,14 +1009,16 @@ mod tests {
             put_item(b, 1, 0x2001, 7);
             put_item(b, 2, 0x2030, 1);
         });
-        let mut ap = [0; ACTORS];
-        (ap[0], ap[1], ap[8]) = (40, 50, 60);
-        let s = measure(&start, &live, &ap, 0b1_0000_0001);
+        let (mut ap, mut unpaid) = ([0; ACTORS], [0; ACTORS]);
+        (ap[0], ap[1], ap[2], ap[8]) = (45, 50, 9, 60);
+        (unpaid[0], unpaid[2]) = (5, 9);
+        let s = measure(&start, &live, &unpaid, &ap, 0b1_0000_0101);
         assert_eq!((s.gil, s.items.clone()), (750, vec![(0x2001, 2), (0x2030, 1)]));
-        assert_eq!((s.ap[0], s.ap[1], s.ap[8]), (40, 0, 0), "commanded, not commanded, an aeon");
+        assert_eq!((s.ap[0], s.ap[1], s.ap[8]), (40, 0, 0), "the gain, not commanded, an aeon");
+        assert_eq!(s.ap[2], 0, "only an older battle's");
         assert_eq!(s.check(), Ok(()));
-        assert_eq!(measure(&start, &live, &ap, 0), Spoils::default(), "commanded nobody");
-        assert_eq!(measure(&live, &start, &ap, 1).gil, 0, "a loss is not taken home");
+        assert_eq!(measure(&start, &live, &unpaid, &ap, 0), Spoils::default(), "commanded nobody");
+        assert_eq!(measure(&live, &start, &unpaid, &ap, 1).gil, 0, "a loss is not taken home");
     }
 
     #[test]
@@ -1023,15 +1048,39 @@ mod tests {
     }
 
     #[test]
+    fn the_own_block_is_back_before_the_copy_is_let_go() {
+        let exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write_bytes(SAVE, &[2; SIZE]);
+        let own = vec![1u8; SIZE];
+        let mut seen = Vec::new();
+        hand_over(&exec, &own, || seen = read_block(&exec));
+        assert!(seen == own);
+    }
+
+    #[test]
+    fn no_borrow_while_the_players_own_autosave_waits() {
+        use crate::map_jump::{CURRENT_MAP, MENU_RESERVE};
+        let exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write(CURRENT_MAP, 70u32);
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        assert_eq!(borrow_refusal(&exec), None);
+        exec.mem().write(NEED_AUTO_SAVE, 1u32);
+        assert_eq!(borrow_refusal(&exec), Some("Saving, try again in a moment."));
+        assert_eq!(exec.mem().read::<u32>(NEED_AUTO_SAVE), 1, "the autosave still waits");
+    }
+
+    #[test]
     fn a_second_borrow_keeps_the_first_ones_facts() {
         let block = |n: u8| vec![n; SIZE];
         let mut h = Held::borrowed(None, block(1), 70, &block(2), 0);
         assert_eq!((&h.own, &h.start, h.room, h.commanded), (&block(1), &block(2), 70, 0));
         h.commanded = 0b101;
+        h.unpaid[0] = 40;
         h.due(FIELD);
         // In room 67 now, whose place the game wrote into the host's block.
         let h = Held::borrowed(Some(h), block(3), 67, &block(4), 0);
         assert_eq!((&h.own, &h.start, h.room, h.commanded), (&block(1), &block(4), 70, 0b101));
+        assert_eq!(h.unpaid[0], 40);
         assert_eq!((h.updates, h.roam), (0, 0), "the wait for a battle starts again");
         assert_eq!(h.place(67, &block(4)), block(3), "not the place of the host's new block");
         assert_eq!(h.place(68, &block(5)), block(5), "the game wrote the next room's place itself");
