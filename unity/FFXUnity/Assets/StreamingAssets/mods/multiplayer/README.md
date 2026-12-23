@@ -43,9 +43,9 @@ What is sent, in a Wander room only and while the link is up:
 - **Your avatar** (in the window): Auto, or one of Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku; it is kept across
   restarts. Auto goes by the place among the players in join order, and so does a member whose Pose names none of the
   seven.
-- What it costs, with 8 members of whom 7 walk (EditMode on local-box, 3000 frames, lobby and presence together): 0.35 ms a
-  frame on average with the window open (p99 1.7), 0.28 ms with it shut (p99 1.1). Single frames took up to 35 ms there;
-  why was not looked into.
+- What it costs, with 8 members of whom 7 walk (EditMode on local-box, 3000 frames a run, lobby and presence together): 0.28
+  to 0.43 ms a frame on average over several runs, with the window open or shut alike (p99 1.0 to 3.1 ms). Single frames
+  took up to 38 ms there; why was not looked into.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
