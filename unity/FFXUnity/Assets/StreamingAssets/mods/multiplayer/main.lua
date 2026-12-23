@@ -10,6 +10,8 @@ local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
 local Avatars = require("lib.avatars")
 local Place = require("lib.place")
+local Chat = require("lib.chat")
+local Regions = require("lib.regions")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
 -- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
@@ -26,6 +28,8 @@ local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- takes of the work in such a frame (seven figures looked after, one pose read, ours sent) is kept free of reading, never
 -- of taking: the link's inbox must not fill.
 local BUSY_POSES, PRESENCE = 1, 2000
+-- And what the chat takes besides reading, with a relay that chats: where we are, and telling the relay so.
+local CHATTING = 800
 -- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
 local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
@@ -44,6 +48,7 @@ local put_off = 0
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
+local talk, region -- the chat, and the region we count as in
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
 
@@ -117,6 +122,7 @@ function on.joined()
   sender:reset()
   avatars:reset()
   whereabouts:reset(ffxu.state.room.id)
+  talk:joined(room.code)
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
@@ -189,6 +195,12 @@ sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
 room:open(Place.CHANNEL, Place.KIND, Place.MOST)
 whereabouts = Place.new(room, send, function() lobby:changed() end)
+talk = Chat.new(function(message)
+  local body = Chat.encode(message)
+  return body and link:send(body)
+end)
+Chat.settings(talk)
+region = Regions.tracker()
 ffxu.on("room_enter", function(id)
   whereabouts:enter(id)
   lobby:changed()
@@ -274,6 +286,7 @@ ffxu.on("net_state", function(state, why)
     why = hung_up and "Disconnected." or "The link closed: " .. why .. "."
     ffxu.log(why)
     room:lost(why)
+    talk:closed()
     app.notice = why
   elseif state == "up" and info.session ~= session then
     -- a new session, not a resumed one: ids and room of the last mean nothing now
@@ -281,6 +294,7 @@ ffxu.on("net_state", function(state, why)
     session, joining = info.session, nil
     forget_messages()
     app.handle = info.handle
+    talk:welcome(info)
     app.rooms, app.more_rooms = {}, 0
     lobby:rooms_changed({})
     ffxu.log("connected as " .. info.handle)
@@ -390,7 +404,12 @@ local function take_messages(work, most_work)
   return work
 end
 
-local function read(body)
+local function read(body, kind)
+  if kind and Chat.is(kind) then
+    local why = talk:take(body)
+    if why then ffxu.log("a chat message that does not read: " .. why) end
+    return
+  end
   local message, why = proto.decode(body)
   if not message then
     if why ~= "unknown" then ffxu.log("a message that does not read: " .. why) end
@@ -403,9 +422,9 @@ end
 local function read_messages(work, most_work)
   local n = 0
   while first <= last and n < READ do
-    local body = queue[first]
+    local body, kind = queue[first], nil
     if body then
-      local kind = body:unicode()
+      kind = body:unicode()
       local cost = (READING[kind] or READING_ANY) + #body / 8
       work = work + cost
       if work > most_work then
@@ -420,7 +439,7 @@ local function read_messages(work, most_work)
     end
     queue[first] = nil
     first = first + 1
-    if body then read(body) end
+    if body then read(body, kind) end
   end
   if first > last and next(places) then places = {} end
   return work
@@ -449,12 +468,16 @@ ffxu.on("frame", function()
       read_rooms()
     end
     if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - put_off) end
-    work = read_messages(work, WORK - spare - (room:joined() and PRESENCE or 0))
+    work = read_messages(work, WORK - spare - (room:joined() and PRESENCE or 0) - (talk.granted and CHATTING or 0))
     handover:answer()
     announce:tick()
     pay_leave()
     busy = work > BUSY
     presence(now)
+    if talk.granted and app.up() then
+      region:tick(now, ffxu.state)
+      talk:subscribe(region.region, ffxu.state.room.id)
+    end
   else busy = false end
   if draws or not busy and lobby:due(now) then lobby:draw(now) end
 end)
