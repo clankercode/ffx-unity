@@ -1,11 +1,13 @@
--- FFXU's own Lua mod (lane B604, API 58): multiplayer over an ffx-multiplayer relay. This slice is the lobby.
+-- FFXU's own Lua mod (lanes B604 and B605, API 60): multiplayer over an ffx-multiplayer relay: the lobby and presence.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
--- lib/ffxu_announce) and the window (lib/lobby). Nothing connects before the player presses Connect.
+-- lib/ffxu_announce), where the players are (lib/pose) and the window (lib/lobby). Nothing connects before the player
+-- presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
+local Pose = require("lib.pose")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for: take this many
 -- messages and bytes from the link, read this many messages and bytes of them. Every look at a string costs by its length,
@@ -21,7 +23,7 @@ local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, 
 -- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle); the place of the
 -- RoomUpdated among them; the body that did not fit into the last frame's bytes; the room list to read, and being read.
 local queue, first, last, updated, held, list_body, list = {}, 1, 0, nil, nil, nil, nil
-local room, handover, announce, lobby, mode
+local room, handover, announce, lobby, mode, sender
 
 local function send(message)
   if not link then return false, "closed" end
@@ -89,6 +91,8 @@ function on.joined()
   joining, leave_why, leaving, leave_owed = nil, nil, false, false
   handover:reset()
   announce:reset()
+  sender:reset()
+  lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice = nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
   stays()
@@ -146,6 +150,8 @@ room = Room.new{ decode = from_json, encode = to_json, on = function(event, a, b
 end }
 handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
+room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
+sender = Pose.sender(room, send)
 
 -- ---- what the window's buttons do -----------------------------------------------------------------------------------
 
@@ -309,7 +315,15 @@ local function read_messages()
   end
 end
 
+-- Where we are, to the others: in a room we mean to stay in, over a link that works. (A resuming link would only queue
+-- poses that are old when they arrive.)
+local function presence(now)
+  if not room:joined() or room.replaying or leaving or not app.up() then return end
+  sender:tick(now, ffxu.state, lobby:typing(now), 0)
+end
+
 ffxu.on("frame", function()
+  local now = ffxu.clock.ms()
   if link then
     -- a new list costs by its length to open: that frame takes nothing else from the link
     if list_body then read_rooms()
@@ -321,6 +335,7 @@ ffxu.on("frame", function()
     handover:answer()
     announce:tick()
     pay_leave()
+    presence(now)
   end
-  lobby:frame(ffxu.clock.ms())
+  lobby:frame(now)
 end)

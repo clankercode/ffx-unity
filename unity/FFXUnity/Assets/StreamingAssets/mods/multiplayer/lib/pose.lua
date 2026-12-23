@@ -10,6 +10,8 @@ pose.CHANNEL, pose.KIND = 1, 1
 pose.BASE, pose.AVATAR, pose.CAPS, pose.POSSESS, pose.SIZE = 29, 35, 36, 39, 40
 -- The state bits; ffxu.state.scene.bits has all but the last, which is a mod's own to add.
 pose.BATTLE, pose.MENU, pose.CUTSCENE, pose.DIALOG, pose.LOADING, pose.NO_PLAYER, pose.TYPING = 1, 2, 4, 8, 16, 32, 64
+-- The longest relay on the channel that is read, its 27 bytes of header and tails of later versions included.
+pose.MOST = 256
 pose.NOBODY = 0xFF -- the possess slot of a player who walks as themselves
 
 local PLACE_MOST, FACING_MOST, SPEED_MOST, GAIT_MOST = 100000, 4 * math.pi, 2000, 200
@@ -52,6 +54,58 @@ function pose.decode(payload)
   end
   if #payload >= pose.SIZE then p.caps2 = r:u8() end
   return p
+end
+
+-- ---- ours, to the others ---------------------------------------------------------------------------------------------
+
+-- At most this often while something changes, and this often when nothing does (in a battle too): the others then know we
+-- are still there. The relay keeps the last one for whoever joins later (sticky).
+pose.HZ, pose.KEEP_MS = 15, 1000
+local STEP_MS = 1000 / pose.HZ
+local STICKY = 1
+
+local sender = {}
+sender.__index = sender
+
+-- room: a lib/room.lua room with the channel opened. send(message): true when the link took it.
+function pose.sender(room, send) return setmetatable({ room = room, send = send }, sender) end
+
+-- A new room: its members have seen nothing of us.
+function sender:reset() self.sent, self.sent_ms, self.next_ms = nil, nil, nil end
+
+-- Our pose now, or nil before there was a player to speak of. s: ffxu.state.
+function sender:read(s, typing, model)
+  local me, bits = s.leader, s.scene.bits + (typing and pose.TYPING or 0)
+  local speed, gait = 0, -1
+  if me.x then
+    self.x, self.y, self.z, self.facing = me.x, me.y, me.z, me.yaw
+    -- the leader's speed is the game clock's, the Pose's the wall clock's; and while the game is held it keeps its last one
+    if not s.paused then speed, gait = math.min(me.speed * s.speed, SPEED_MOST), me.gait end
+  elseif not self.x then return nil end
+  return { room = s.room.id, x = self.x, y = self.y, z = self.z, facing = self.facing, speed = speed, anim = 0, state = bits,
+    model = model, gait = gait }
+end
+
+-- Is it another pose for those who look? Less than these steps nobody sees, and standing still is no such step.
+local function changed(a, b)
+  return a.room ~= b.room or a.state ~= b.state or a.model ~= b.model
+    or abs(a.x - b.x) > 0.02 or abs(a.y - b.y) > 0.02 or abs(a.z - b.z) > 0.02 or abs(a.facing - b.facing) > 0.01
+    or abs(a.speed - b.speed) > 1 or (a.speed == 0) ~= (b.speed == 0)
+    or abs(a.gait - b.gait) > 1 or (a.gait == 0) ~= (b.gait == 0)
+end
+
+-- Once a frame. now: ffxu.clock.ms(). A pose the link refuses counts as not sent: the next turn tries the one of then.
+function sender:tick(now, s, typing, model)
+  if self.next_ms and now < self.next_ms then return end
+  local p = self:read(s, typing, model)
+  if not p or not pose.valid(p) then return end
+  if self.sent and now - self.sent_ms < pose.KEEP_MS and not changed(p, self.sent) then return end
+  -- a frame rarely falls on the 15th of a second: a late turn does not delay the ones after it
+  local late = self.next_ms and now - self.next_ms or STEP_MS
+  self.next_ms = now + STEP_MS - (late < STEP_MS and late or 0)
+  p.tick = now % 0x100000000
+  local message = self.room:relay(pose.CHANNEL, 0, STICKY, pose.encode(p))
+  if message and self.send(message) then self.sent, self.sent_ms = p, now end
 end
 
 return pose

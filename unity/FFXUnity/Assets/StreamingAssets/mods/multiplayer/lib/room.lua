@@ -19,7 +19,7 @@ room.ANNOUNCE = 0xF0
 room.DROPPED = { [3] = true, [9] = true, [10] = true }
 -- The longest relay on that channel that is read, header and all: an announce takes some twenty bytes.
 room.ANNOUNCE_MOST = 512
--- The channels it sends on. A Pose (channel 1) comes with the presence lane, and claims nothing before it can do it.
+-- The channels it sends on, besides those main.lua opens (room:open).
 room.SENT = { [room.ANNOUNCE] = true }
 
 -- Room settings: snake_case JSON owned by the game mods. What this version reads, with the default of each (a null, as the
@@ -67,7 +67,28 @@ function room.new(opts)
   self.on = opts.on or function() end
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
   self.announced = {} -- the members whose announce of this stay has been let through, by id
+  self.opened = {} -- the channels of room:open, by number
   return self
+end
+
+-- Opens a channel whose messages each replace the last one of their sender (where they are, the name of their place): to
+-- send on, and to read with room:newest. Only bodies of this kind (the payload's first byte) and of `most` bytes at most
+-- are kept, one a member, and never decoded here: a flood costs a frame no more than one message of each.
+function room:open(channel, kind, most)
+  self.opened[channel] = { kind = kind, most = most, waiting = {} }
+end
+
+-- Calls read(member, body) for each member whose newest message on an opened channel was not read yet.
+function room:newest(channel, read)
+  local waiting = self.opened[channel].waiting
+  if not next(waiting) then return end
+  for _, id in ipairs(self.order or {}) do
+    local body = waiting[id]
+    if body then
+      waiting[id] = nil
+      read(self.members[id], body)
+    end
+  end
 end
 
 function room:clear()
@@ -183,17 +204,29 @@ function take.Relayed(self, m)
 end
 
 local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
+-- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
+local PAYLOAD = 28
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
--- what it likes. Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false and
--- its type.
+-- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last. Of FFXU's own
+-- channel one short relay a member and stay gets through, whatever is in it. Else false and its type.
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
-  if kind == JOINED or kind == LEFT_ROOM then self.announced = {}
-  elseif kind == MEMBER_LEFT and d then self.announced[a + b * 0x100 + c * 0x10000 + d * 0x1000000] = nil
+  if kind == JOINED or kind == LEFT_ROOM then
+    self.announced = {}
+    for _, open in pairs(self.opened) do open.waiting = {} end
+  elseif kind == MEMBER_LEFT and d then
+    local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
+    self.announced[from] = nil
+    for _, open in pairs(self.opened) do open.waiting[from] = nil end
   elseif kind == RELAYED then
+    local open = self.opened[channel]
+    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then
+      open.waiting[a + b * 0x100 + c * 0x10000 + d * 0x1000000] = body
+      return true, kind
+    end
     if channel ~= room.ANNOUNCE then
       if room.DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
       return true, kind
@@ -229,10 +262,10 @@ function room:lost(why)
   self.on("left", why)
 end
 
--- A relay message to send, or nil and why: this version sends on its own channel alone.
+-- A relay message to send, or nil and why: this version sends on its own channel and the opened ones alone.
 function room:relay(channel, target, flags, payload)
   if not self.code then return nil, "not in a room" end
-  if not room.SENT[channel] then return nil, "this version sends nothing on channel " .. channel end
+  if not room.SENT[channel] and not self.opened[channel] then return nil, "this version sends nothing on channel " .. channel end
   return { type = "Relay", channel = channel, target = target, flags = flags, payload = payload }
 end
 
