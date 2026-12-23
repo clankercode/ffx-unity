@@ -80,9 +80,11 @@ namespace FFXU.Tests
             internal TextField Box(string mod, string id, string window = "w") => Views.TextsForTest.BoxOf(Input(mod, id, window));
             internal string FocusedId => Views.TextsForTest.Focused?.Id;
 
-            internal void Press(VisualElement on)
+            internal void Press(VisualElement on) => PressAt(on, on.worldBound.center);
+
+            internal void PressAt(VisualElement on, Vector2 at)
             {
-                using var e = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, mousePosition = on.worldBound.center });
+                using var e = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = at });
                 e.target = on;
                 on.SendEvent(e);
             }
@@ -850,6 +852,30 @@ namespace FFXU.Tests
             s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
             s.Tick();
             Assert.That(s.Box("bad", "now")?.panel, Is.Not.Null, "and the window takes a good item after it");
+        }
+
+        // The player who left the field and then clicks its window, on no control of it, is back with the mod.
+        [Test]
+        public void ModTextInputAClickOnItsWindowEndsTheWait()
+        {
+            Write("f", "ffxu.ui.window('w', { width = 320, items = { { 'text', 'plain' }, { 'text_input', id = 'b' } } })\n" +
+                "ffxu.on('room_enter', function() ffxu.ui.focus('w', 'b') end)", Toml("f", 58));
+            using var s = new TypeStage(Load());
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("b"));
+            var window = s.Box("f", "b").parent.parent;
+
+            // leaving by that same click is leaving: the mod does not take the keys back
+            var plain = window.worldBound.min + new Vector2(2, 2);
+            s.PressAt(window, plain);
+            s.MouseAt(plain);
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null, "the click that leaves the field does not call it back");
+
+            s.PressAt(window, plain);
+            s.MouseAt(plain);
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("b"), "the next one is the player's wish");
         }
 
         [Test]
