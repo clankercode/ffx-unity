@@ -488,6 +488,30 @@ ffxu.log(string.char(256):byte(), ('\226\130\172'):byte(1, -1))", api), Is.Equal
             }));
         }
 
+        /// <summary>The worked example of docs/modding.md, as it stands there: it runs, and logs what its comments say.</summary>
+        [Test]
+        public void TheDocsExampleDoesWhatItSays()
+        {
+            string doc = null;
+            // tools/unity.sh runs the tests in a mirror under .scratch, so the repository's root is at no fixed depth
+            for (var dir = new DirectoryInfo(UnityEngine.Application.dataPath); dir != null && doc == null; dir = dir.Parent)
+            {
+                string at = Path.Combine(dir.FullName, "docs", "modding.md");
+                if (File.Exists(at)) doc = File.ReadAllText(at).Replace("\r\n", "\n");
+            }
+            Assert.That(doc, Is.Not.Null, "docs/modding.md not found above the project");
+            const string open = "<!-- ModBytesTests runs this block: keep it whole and its log lines the same. -->\n```lua\n";
+            int from = doc.IndexOf(open, StringComparison.Ordinal);
+            Assert.That(from, Is.GreaterThan(0), "the example's marker is gone");
+            from += open.Length;
+            string lua = doc.Substring(from, doc.IndexOf("```", from, StringComparison.Ordinal) - from);
+            var said = new List<string>();
+            foreach (string line in lua.Split('\n'))
+                if (line.StartsWith("ffxu.log(", StringComparison.Ordinal)) said.Add(line.Substring(line.IndexOf("-- ", StringComparison.Ordinal) + 3).Replace("  ", "\t"));
+            Assert.That(said, Has.Count.EqualTo(5));
+            Assert.That(Run(lua), Is.EqualTo(said));
+        }
+
         [Test]
         public void AnOlderModSeesNoneOfIt()
         {
