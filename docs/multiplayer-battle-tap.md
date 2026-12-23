@@ -86,9 +86,9 @@ refused. Keep recordings in the run folder and delete them afterwards.
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
-Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update and
-is not comparable between machines. Two recordings of the same battle agree when their `turn` lines have equal `turn`,
-`actor` and `hash`:
+Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
+can differ between two runs of the same battle, even on one machine, so do not compare it. Two recordings of the same
+battle agree when their `turn` lines have equal `turn`, `actor` and `hash`:
 
     jq -c 'select(.kind=="turn") | [.turn,.actor,.hash]' a.jsonl > a.turns
     jq -c 'select(.kind=="turn") | [.turn,.actor,.hash]' b.jsonl > b.turns
