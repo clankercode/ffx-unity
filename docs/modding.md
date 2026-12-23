@@ -3461,7 +3461,7 @@ ffxu.ui.window("room", {
 | `placeholder` | the grey words of an empty field, 120 characters at most. |
 | `max` | the most characters it takes, 1 to 256, 64 by default. They are counted as `#text` counts them in a mod: most characters are one, an emoji is two (and is never cut in half). |
 | `password` | `true` draws dots, and the text cannot be copied or cut to the clipboard. The mod still gets the text itself. |
-| `focus` | `true` gives the field the keys when it appears, or when `focus` turns `true`. It waits while the window is hidden or something of FFXU's has the input (the loading screen, a menu), and a field that a movie or a menu hid has the keys again when it is back. It does not take them from another mod's field, and the player's Esc or click elsewhere ends it. |
+| `focus` | `true` gives the field the keys when it appears, or when `focus` turns `true`. It waits while the window is hidden or something of FFXU's has the input (the loading screen, the Esc menu, a dialog), and a field that a movie or a menu hid has the keys again when it is back. It does not take them from another mod's field, and the player's Esc or click elsewhere ends it (see "Asking again" below). |
 | `width` | in UI pixels; the window's width without it. |
 | `on_change(text)` | the player changed the text. Called once a change, not for the mod's own `value` or `ffxu.ui.set`. |
 | `on_submit(text)` | the player pressed Enter (once a press, however long it is held). |
@@ -3470,8 +3470,8 @@ Any printable character goes in; control characters, tabs and line ends are drop
 from `value` alike. A `bare` window takes no `text_input`, as it takes no button.
 
 **The keys.** While a field has the keys, nothing else acts on them: not the game, not FFXU's shortcuts (F-keys
-included), not a key any mod has bound, not the window's own `on_key`. A key still down when the field lets go stays
-from the game until it is released.
+included), not a menu or tool of FFXU's that is open beside the window, not a key any mod has bound, not the window's
+own `on_key`. A key still down when the field lets go stays from the game until it is released.
 
 | Input | What it does |
 | --- | --- |
@@ -3506,12 +3506,27 @@ where the player types.
 that window has them. It answers `true`, or `false` and why (no such window, no `text_input` of that id). `true` means
 that the ask was taken, not that the field has the keys: it is looked at once, at the end of the frame. It does nothing
 when the window is not on screen then, when another mod's field has the keys, or when FFXU's own menus, dialogs or
-text boxes have the input. Asks on frames in a row count as one, so a mod that asks every frame does not keep a player
-who pressed Esc in the field. It counts as a `ffxu.ui.*` call for the UI budget.
+text boxes have the input. Each mod's asks are its own: one mod's ask changes nothing of another's. It counts as a
+`ffxu.ui.*` call for the UI budget.
+
+A window with `show = "pc_menu"` is over FFXU's Esc menu, which keeps its keys: neither `focus = true` nor
+`ffxu.ui.focus` gives a field there the keys. The player's click does.
+
+**Asking again.** Once the player left a mod's field (Esc, a click elsewhere, the pad's Cancel), that mod's asks,
+`ffxu.ui.focus` and `focus = true` alike, are not heard until it has asked for nothing for one second. An ask made in
+that second is dropped and starts the second again, so a mod that asks from `update` cannot keep the player in a field.
+What the player does with the mod ends the wait at once: a click on a field, a button, list, tab, card, section or flow
+node of it, a key it bound (`key`), a key over its window (`on_key`), or its action on the Mods page. So "press T to
+chat" and a "Chat" button work straight after an Esc.
 
 **Input methods.** Composed text (Japanese, Chinese, Korean) is what UI Toolkit gives a text field: the finished
 characters arrive in `on_change`. While a character is being composed, Esc, Enter and Tab are left to the input method.
-FFXU does not place the input method's candidate window, and this has not been tried with a real one.
+FFXU does not place the input method's candidate window. When the field loses the keys in the middle of a character (a
+click elsewhere, the pad's Cancel, the window hidden), FFXU neither finishes nor keeps the unfinished part: `on_change`
+has only had what was finished before. None of this has been tried with a real input method.
+
+**The game's window.** A field keeps the keys when the player switches to another program, and typing goes on in it when
+they come back.
 
 ## API version 59
 
