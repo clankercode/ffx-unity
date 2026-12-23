@@ -2672,9 +2672,9 @@ waits for that update to end: a write from outside would race the game's own cod
 `log` then holds
 `eval write: N bytes @0x... old=... new=...` (hex, the first 64 bytes of a side), or the script
 ends with the refusal. Shortcuts reuse the operations-menu/F12 code: `warp(map, entrance)`,
-`win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `menu(on)` (opens or closes the Esc menu, which
-opens on FFXU's own key and so never on a `tap`), `shot("name.png")` into the run folder.
-`win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule applies to it too.
+`win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `shot("name.png")` into the run
+folder. `win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule
+applies to it too.
 
 The game's request answers (`FfxGame.RequestResults()`: the queue empties when read, lane B456)
 have one drain since lane B545: `FFXU.Runtime.RequestAnswers` reads the queue once a frame for
