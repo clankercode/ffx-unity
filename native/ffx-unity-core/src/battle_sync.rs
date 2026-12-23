@@ -26,9 +26,14 @@
 //!
 //! What happened goes into a ring of [`EVENTS`] events ([`Event`]) that `ffxu_battle_sync_events` reads.
 //!
+//! **Recording.** `--battle-tap-record=PATH` (or `FFXU_BATTLE_TAP_RECORD=PATH`) arms the tap when the
+//! game starts and writes each event as a line of JSON ([`Recorder`]).
+//!
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -281,10 +286,12 @@ impl Ring {
         Self { rows: [NONE; EVENTS], last: 0 }
     }
 
-    fn push(&mut self, mut event: Event) {
+    /// Keeps `event` under the next `seq`, and returns it with that.
+    fn push(&mut self, event: Event) -> Event {
         self.last += 1;
-        event.seq = self.last;
+        let event = Event { seq: self.last, ..event };
         self.rows[(self.last % EVENTS as u64) as usize] = event;
+        event
     }
 
     /// The oldest events after `after`, in order, as many as `out` holds; and how many events after
@@ -319,6 +326,89 @@ fn result_of(forced: u8, kind: i8) -> u32 {
     }
 }
 
+/// Lower-case hex.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// The battles as JSON lines, one object an event (docs/multiplayer-battle-tap.md lists the fields).
+///
+/// A start holds the save block: a recording is a player's save. It goes to a new file only, and never
+/// into a git work tree.
+struct Recorder {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl Recorder {
+    fn create(path: &Path) -> Result<Self, String> {
+        let shown = path.display();
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let folder = folder.canonicalize().map_err(|e| format!("{shown}: its folder: {e}"))?;
+        if let Some(tree) = folder.ancestors().find(|p| p.join(".git").exists()) {
+            return Err(format!("{shown} is in the git work tree {}: it would hold a save", tree.display()));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path).map_err(|e| format!("{shown}: {e}"))?;
+        Ok(Self { file, path: path.to_owned() })
+    }
+
+    fn line(event: &Event, start: &Start, block: &[u8]) -> String {
+        let Event { battle, update, turn, a, b, c, .. } = *event;
+        let line = match event.kind {
+            EVENT_START => {
+                let level = flate2::Compression::default();
+                let mut packed = flate2::write::DeflateEncoder::new(Vec::new(), level);
+                // writing into a Vec does not fail
+                let packed = packed.write_all(block).and_then(|()| packed.finish()).unwrap_or_default();
+                serde_json::json!({
+                    "kind": "start", "version": 1, "battle": battle, "update": update,
+                    "scene": start.scene, "first_strike": start.first_strike,
+                    "encounter": [start.encounter_a, start.encounter_b], "rules": start.rules,
+                    "seed": hex(&start.seed_bytes()), "seed_digest": format!("{:08x}", start.seed_digest),
+                    "block": hex(&packed), "block_len": start.block_len,
+                    "block_digest": format!("{:08x}", start.block_digest),
+                })
+            }
+            EVENT_TURN => serde_json::json!({
+                "kind": "turn", "battle": battle, "update": update, "turn": turn, "actor": a,
+                "hash": format!("{b:08x}"),
+            }),
+            EVENT_MENU => serde_json::json!({
+                "kind": "menu", "battle": battle, "update": update, "turn": turn, "actor": a,
+            }),
+            _ => serde_json::json!({
+                "kind": "end", "battle": battle, "update": update, "turn": turn, "result": a,
+                "end_kind": b, "game_over": c != 0,
+            }),
+        };
+        line.to_string() + "\n"
+    }
+}
+
+/// `--battle-tap-record=PATH`, else `FFXU_BATTLE_TAP_RECORD=PATH`.
+fn record_path() -> Option<PathBuf> {
+    std::env::args_os()
+        .find_map(|a| a.to_str().and_then(|a| a.strip_prefix("--battle-tap-record=")).map(PathBuf::from))
+        .or_else(|| std::env::var_os("FFXU_BATTLE_TAP_RECORD").map(PathBuf::from))
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+/// Records every battle from now on into the new file `path`, with the tap armed under no rule.
+fn record_to(path: &Path) -> Result<(), String> {
+    let recorder = Recorder::create(path)?;
+    lock().recorder = Some(recorder);
+    arm(0);
+    Ok(())
+}
+
 /// The one gate every hook reads first.
 static ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -334,6 +424,7 @@ struct State {
     /// Its newest accepted turn: number, actor, hash, update.
     turn: Status,
     ring: Ring,
+    recorder: Option<Recorder>,
     /// Its save block, as the start found it.
     block: [u8; SAVE_BLOCK_LEN],
 }
@@ -343,6 +434,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     battles: 0,
     running: false,
     ring: Ring::new(),
+    recorder: None,
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
     start: Start {
         battle: 0,
@@ -366,7 +458,14 @@ static STATE: Mutex<State> = Mutex::new(State {
 impl State {
     fn event(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3]) {
         let (battle, turn) = (self.start.battle, self.turn.turn);
-        self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
+        let event = self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
+        if let Some(r) = &mut self.recorder {
+            let line = Recorder::line(&event, &self.start, &self.block);
+            if let Err(e) = r.file.write_all(line.as_bytes()) {
+                eprintln!("ffx battle tap: recording stopped: {}: {e}", r.path.display());
+                self.recorder = None;
+            }
+        }
     }
 
     /// The running tapped battle is over.
@@ -407,6 +506,7 @@ pub fn disarm() {
 /// The game stopped: the next one in this process starts with the tap off.
 pub fn reset() {
     disarm();
+    lock().recorder = None;
 }
 
 pub fn status() -> Status {
@@ -436,6 +536,12 @@ pub fn register(table: &mut Table) {
     assert!(table.chain(SET_BTL_ACTIVE_CHR, Link::Rust(on_set_btl_active_chr)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
     assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
+    if let Some(path) = record_path() {
+        match record_to(&path) {
+            Ok(()) => eprintln!("ffx battle tap: recording to {} (it holds a save)", path.display()),
+            Err(e) => eprintln!("ffx battle tap: not recording: {e}"),
+        }
+    }
 }
 
 fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -555,6 +661,7 @@ mod tests {
         s.turn = Status::default();
         s.running = false;
         s.ring = Ring::new();
+        s.recorder = None;
         drop(s);
         one
     }
@@ -564,7 +671,11 @@ mod tests {
         let mut ring = Box::new(Ring::new());
         let mut out = [Event::default(); 8];
         assert_eq!(ring.read(0, &mut out), (0, 0), "empty");
-        let push = |ring: &mut Ring, n: u32| (0..n).for_each(|a| ring.push(Event { a, ..Event::default() }));
+        let push = |ring: &mut Ring, n: u32| {
+            for a in 0..n {
+                ring.push(Event { a, ..Event::default() });
+            }
+        };
         push(&mut ring, 3);
         assert_eq!(ring.read(0, &mut out), (3, 0));
         assert_eq!(out[..3].iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 2, 3]);
@@ -595,6 +706,80 @@ mod tests {
         let last = 6 * EVENTS as u64 + 1;
         assert_eq!(seen, (last - EVENTS as u64 + 1..=last).collect::<Vec<_>>());
         assert_eq!(lost, last - EVENTS as u64);
+    }
+
+    /// A folder of this test's own outside any work tree, gone with it.
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ffxu-battle-tap-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_recording_holds_the_start_and_every_turn() {
+        let _one = fresh();
+        let folder = Folder::new("record");
+        let path = folder.0.join("a.jsonl");
+        let mut e = game();
+        e.mem().write_bytes(RECORDS, &records());
+        CHR_TOP.set(&mut e.mem(), RECORDS);
+        record_to(&path).unwrap();
+        assert_eq!(status().armed, 1, "recording arms the tap");
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+        let first = status();
+        e.call_cdecl(REGIST_INPUT_CUE, &[WRITES, 0, 1, 0]).unwrap();
+        e.call_cdecl(SET_BTL_ACTIVE_CHR, &[3]).unwrap();
+        END_FORCED.set(&mut e.mem(), 3);
+        e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 0]).unwrap();
+        // each line is there as soon as it happened
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let kinds: Vec<_> = lines.iter().map(|l| l["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["start", "turn", "turn", "menu", "end"]);
+        let mut block = vec![0u8; SAVE_BLOCK_LEN];
+        let start = start_into(Some(&mut block)).unwrap();
+        let l = &lines[0];
+        assert_eq!((l["scene"].as_u64(), l["first_strike"].as_i64()), (Some(0x0046_0006), Some(2)));
+        assert_eq!(l["seed"], hex(&start.seed_bytes()));
+        assert_eq!(l["block_digest"], format!("{:08x}", start.block_digest));
+        let packed = l["block"].as_str().unwrap();
+        let packed: Vec<u8> =
+            (0..packed.len() / 2).map(|k| u8::from_str_radix(&packed[2 * k..2 * k + 2], 16).unwrap()).collect();
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&packed[..]), &mut out).unwrap();
+        assert!(out == block, "the block inflates to itself");
+        assert_eq!((lines[1]["turn"].as_u64(), lines[1]["actor"].as_u64()), (Some(1), Some(3)));
+        assert_eq!(lines[1]["hash"], format!("{:08x}", first.hash));
+        assert_eq!(lines[2]["hash"], format!("{:08x}", status().hash));
+        assert_eq!((lines[4]["result"].as_u64(), lines[4]["game_over"].as_bool()), (Some(2), Some(false)));
+        // the game stopped: nothing is written any more, and the tap is off
+        reset();
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        assert_eq!((status().armed, std::fs::read_to_string(&path).unwrap() == text), (0, true));
+    }
+
+    #[test]
+    fn a_recording_never_lands_in_a_work_tree_or_over_a_file() {
+        let _one = fresh();
+        let folder = Folder::new("refuse");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(record_to(&repo.join("never.jsonl")).unwrap_err().contains("work tree"));
+        assert!(!repo.join("never.jsonl").exists());
+        assert!(record_to(&folder.0.join("no/such/a.jsonl")).is_err());
+        let there = folder.0.join("there.jsonl");
+        std::fs::write(&there, "kept").unwrap();
+        assert!(record_to(&there).is_err());
+        assert_eq!(std::fs::read_to_string(&there).unwrap(), "kept");
+        assert_eq!(status().armed, 0, "a refusal leaves the tap off");
     }
 
     #[test]
