@@ -142,6 +142,14 @@ end
 LUA
 }
 
+# Did a mod stop on an error (`frame: multiplayer/lib/x.lua:(1,2-3): ...`) or for its time? Says so, from a run folder's logs.
+mod_stopped() {
+    local line
+    line=$(grep -hsE -m 1 '^\[mod multiplayer\] ([a-z_]+: )?(multiplayer/[^ ]*[.]lua:\(|.*took too long and was stopped)' "$1"/*.mod.log | head -n 1) || true
+    [[ -n $line ]] || return 1
+    echo "the mod stopped: ${line#\[mod multiplayer\] }"
+}
+
 draws_figures() { grep -rqE 'field[.]figure' --include='*.lua' "$1"; } # does this mod show others at all?
 
 # What the logs of a run folder show: MODE bot|two, DIR, yes|no (does the mod draw figures). Prints a line per step that is
@@ -241,7 +249,7 @@ PY
 
 # ---- the boxes -------------------------------------------------------------------------------------------------------
 
-on() { local h=$1; shift; ssh -o BatchMode=yes "$h" "$@"; } # HOST COMMAND
+on() { ssh -o BatchMode=yes "$1" "bash -c $(printf '%q' "$2")"; } # HOST COMMAND: in bash, whatever the login shell there is
 
 free_slots() { # HOST: its hidden slots that nobody holds (read from /proc/locks, so no lock is taken)
     local slots=3; [[ $1 == local-box ]] && slots=2
@@ -395,8 +403,7 @@ gone() { # what of ours has ended although the run goes on
     for h in "${!tunnel[@]}"; do alive "${tunnel[$h]}" || { echo "the tunnel to $h ended"; return 0; }; done
     for who in "${!launcher[@]}"; do alive "${launcher[$who]}" || { echo "Pair$who's player ended ($dir/$who.run.log)"; return 0; }; done
     [[ -z $bot ]] || alive "$bot" || { echo "the bot ended ($dir/bot.log)"; return 0; }
-    if grep -qsF 'took too long and was stopped' "$dir"/*.mod.log; then echo "the mod was stopped for its time"; return 0; fi
-    return 1
+    mod_stopped "$dir"
 }
 
 start_bot() { # beside PairA, round the place it stands

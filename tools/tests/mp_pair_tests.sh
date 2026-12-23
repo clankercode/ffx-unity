@@ -109,6 +109,10 @@ canned "$d"; sed -i 's/"from":1/"from":2/' "$d/bot.jsonl"; judged 1 "FAIL: first
 canned "$d"; rm "$d/bot.jsonl"; judged 1 'FAIL: first missing step: PairBot joined' bot "$d" yes
 canned "$d"; sed -i 's/mode=4/mode=1/' "$d/A.mod.log"; judged 1 'FAIL: first missing step: PairA is in a Wander room' bot "$d" yes
 rm -r "$d"; mkdir "$d"; judged 1 'FAIL: first missing step: PairA is in the field' bot "$d" yes
+canned "$d"; if mod_stopped "$d"; then bad "a good log reads as a stopped mod"; fi; ok
+echo '[mod multiplayer] frame: multiplayer/lib/pose.lua:(78,2-73): attempt to index a nil value' >> "$d/A.mod.log"
+[[ $(mod_stopped "$d") == 'the mod stopped: frame: multiplayer/lib/pose.lua:(78'* ]] || bad "a Lua error is not seen"; ok
+rm -r "$d"; mkdir "$d"
 two() {
     say 'at room=133 x=1 y=2 z=3' connected 'in code=ABCD mode=4' 'with PairA,PairB' 'figure shown name=PairB model=2 poses=3' > "$d/A.mod.log"
     say 'at room=133 x=1 y=2 z=3' connected 'in code=ABCD mode=4' 'with PairA,PairB' 'figure shown name=PairA model=1 poses=3' > "$d/B.mod.log"
