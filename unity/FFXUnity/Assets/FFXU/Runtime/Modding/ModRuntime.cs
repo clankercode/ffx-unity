@@ -2480,7 +2480,7 @@ namespace FFXU.Modding
 
         /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
         public Net.NetAddress NetRelay(out string why) =>
-            Net.NetGate.Target(GameSettings.Arg("net-relay"), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
+            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)

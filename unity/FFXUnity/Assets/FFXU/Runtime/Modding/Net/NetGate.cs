@@ -10,12 +10,21 @@ namespace FFXU.Modding.Net
     public static class NetGate
     {
         public const string NoRelay = "no relay address is set (--net-relay)";
+        public const string FlagEmpty = "--net-relay has no address (write --net-relay=URL)";
         public const string AutomatedNoRelay = "an automated run connects only to a relay on this machine (--net-relay)";
 
-        /// <summary>The run's relay, or null with why there is none.</summary>
+        /// <summary>The flag as <see cref="Target"/> takes it: null when it is not on the command line, "" when it is there
+        /// without a value (<c>--net-relay URL</c>, with a space, reads as that too).</summary>
+        public static string FlagValue(string value, bool bare) => value ?? (bare ? "" : null);
+
+        /// <summary>
+        /// The run's relay, or null with why there is none. A <paramref name="flagValue"/> that names no relay is an error,
+        /// not a reason to take the saved one: the player meant another. Null: the flag was not given.
+        /// </summary>
         public static NetAddress Target(string flagValue, string saved, bool automated, out string why)
         {
-            bool given = !string.IsNullOrWhiteSpace(flagValue);
+            bool given = flagValue != null;
+            if (given && string.IsNullOrWhiteSpace(flagValue)) { why = FlagEmpty; return null; }
             if (automated && !given) { why = AutomatedNoRelay; return null; }
             string text = given ? flagValue : saved;
             if (string.IsNullOrWhiteSpace(text)) { why = NoRelay; return null; }
