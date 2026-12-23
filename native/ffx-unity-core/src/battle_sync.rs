@@ -742,6 +742,14 @@ fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
     next.call(e, args)
 }
 
+/// The tap follows the one game of its process. A test that plays a game, or that is one, holds this:
+/// a second game's frames would end the first one's battle.
+#[cfg(test)]
+pub(crate) fn one_game() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,8 +758,7 @@ mod tests {
 
     /// The tap's state is the process's: one test at a time, each from a fresh one.
     fn fresh() -> MutexGuard<'static, ()> {
-        static ONE: Mutex<()> = Mutex::new(());
-        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = one_game();
         disarm();
         let mut s = lock();
         s.rules = 0;
