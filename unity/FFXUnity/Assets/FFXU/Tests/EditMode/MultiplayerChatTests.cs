@@ -226,18 +226,113 @@ namespace FFXU.Tests
         /// <summary>Everything between the accents, spaces and joiners written out here, so that the rules hold without the vectors at hand.</summary>
         [TestCase("  a \t b  ", "a b")]
         [TestCase("hello", "hello")]
-        [TestCase("a\u0000\u0007b​c", "abc")]
-        [TestCase("é̂̃x", "é̂x")]
-        [TestCase("a‍b", "ab")]
-        [TestCase("👩‍💻!", "👩‍💻!")]
-        [TestCase("👩‍", "👩")]
-        [TestCase(" 　​ ", null)]
+        [TestCase("a\u0000\u0007b\u200bc", "abc")]
+        [TestCase("e\u0301\u0302\u0303x", "e\u0301\u0302x")]
+        [TestCase("a\u200db", "ab")]
+        [TestCase("\U0001f469\u200d\U0001f4bb!", "\U0001f469\u200d\U0001f4bb!")]
+        [TestCase("\U0001f469\u200d", "\U0001f469")]
+        [TestCase(" \u3000\u200b ", null)]
         [TestCase("", null)]
         public void ALineIsTidiedBeforeItIsSent(string text, string line)
         {
             var got = Normalize(Libraries(), text);
             if (line == null) Assert.That((got.Tuple[0].IsNil(), got.Tuple[1].String), Is.EqualTo((true, "empty")));
             else Assert.That(got.String, Is.EqualTo(line));
+        }
+
+        // ---- lib/regions.lua -----------------------------------------------------------------------------------------
+
+        /// <summary>Services that know the macro dictionary and the place names, each in two languages.</summary>
+        private sealed class Dictionary : ModNetServices, IModServices, IModPlaces
+        {
+            public string Language = "us";
+            public bool Game = true;
+            public int Asked;
+            string IModServices.ReadMessage(string document, string key, out string error)
+            {
+                Asked++;
+                error = Game ? null : "the game folder is unknown";
+                return Game && document == "macro:macrodic" ? "{c:41}Region{03}" + key + "{raw:ff} " + Language : null;
+            }
+            public string PlaceName(int index) => Game ? "place " + index + " " + Language : null;
+            public string PlaceLanguage => Language;
+        }
+
+        [Test]
+        public void EveryPlaceIsInTheRegionOfTheRelaysTable()
+        {
+            var vectors = Vectors()["regions"];
+            var services = new Dictionary();
+            var lua = Libraries(services: services);
+            var of = lua.DoString("return require('lib.regions').of");
+            var places = vectors["by_place"].Select(x => (int)x).ToList();
+            Assert.That(places.Count, Is.EqualTo(349));
+            for (int i = 0; i < places.Count; i++) Assert.That(lua.Call(of, i).Number, Is.EqualTo(places[i]), "place " + i);
+            foreach (var none in new[] { DynValue.Nil, DynValue.NewNumber(-1), DynValue.NewNumber(349), DynValue.NewNumber(1023) })
+                Assert.That(lua.Call(of, none).Number, Is.EqualTo(0), none.ToString());
+            var name = lua.DoString("return require('lib.regions').name");
+            var names = vectors["names"].Select(x => (int)x[0] + "." + (int)x[1]).ToList();
+            Assert.That(names.Count, Is.EqualTo(27));
+            for (int i = 1; i < names.Count; i++) Assert.That(lua.Call(name, i).ToScalar().String, Is.EqualTo("Region " + names[i] + " us"), "region " + i);
+        }
+
+        [Test]
+        public void ARegionsNameIsTheGamesOwnReadOnceInEachLanguage()
+        {
+            var services = new Dictionary { Game = false };
+            var lua = Libraries(services: services);
+            var name = lua.DoString("return require('lib.regions').name");
+            var none = lua.Call(name, 1);
+            Assert.That((none.Tuple[0].IsNil(), none.Tuple[1].String), Is.EqualTo((true, "the game folder is unknown")));
+            foreach (int no in new[] { 0, 27, 31 }) Assert.That(lua.Call(name, no).Tuple[0].IsNil(), Is.True, "region " + no);
+            services.Game = true;
+            services.Asked = 0;
+            foreach (string language in new[] { "us", "us", "jp", "us", "jp" })
+            {
+                services.Language = language;
+                Assert.That(lua.Call(name, 1).ToScalar().String, Is.EqualTo("Region 13.1 " + language));
+            }
+            Assert.That(services.Asked, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ARegionHoldsThroughBattlesLoadsAndPlacesOfNone()
+        {
+            // places 1 to 8 are region 1, 9 to 18 region 2, 0 none
+            var lua = Libraries();
+            lua.DoString("t = require('lib.regions').tracker() function at(now, place, bits) return t:tick(now, { place = place, scene = { bits = bits } }) end");
+            (bool, int) At(int now, int? place, int bits = 0)
+            {
+                bool changed = lua.Call(lua.Globals["at"], now, place, bits).Boolean;
+                return (changed, (int)lua.DoString("return t.region").Number);
+            }
+            Assert.That(At(0, null), Is.EqualTo((false, 0)), "no game yet");
+            Assert.That(At(1000, 3), Is.EqualTo((false, 0)));
+            Assert.That(At(3999, 4), Is.EqualTo((false, 0)), "another place of the same region does not start the wait again");
+            Assert.That(At(4000, 4), Is.EqualTo((true, 1)));
+            Assert.That(At(4016, 4), Is.EqualTo((false, 1)));
+            Assert.That(At(5000, 9, 16), Is.EqualTo((false, 1)), "a load");
+            Assert.That(At(9000, 9, 16), Is.EqualTo((false, 1)), "however long");
+            Assert.That(At(9100, 9), Is.EqualTo((false, 1)));
+            Assert.That(At(10000, 3), Is.EqualTo((false, 1)), "and back through the door");
+            Assert.That(At(20000, 3), Is.EqualTo((false, 1)));
+            Assert.That(At(20100, 0, 1), Is.EqualTo((false, 1)), "a battle");
+            Assert.That(At(40000, null, 1), Is.EqualTo((false, 1)));
+            Assert.That(At(40100, 0), Is.EqualTo((false, 1)), "a place of no region");
+            Assert.That(At(60000, 0), Is.EqualTo((false, 1)));
+            Assert.That(At(60100, null), Is.EqualTo((false, 1)));
+            Assert.That(At(60200, 9), Is.EqualTo((false, 1)));
+            Assert.That(At(63200, 9), Is.EqualTo((true, 2)));
+        }
+
+        [Test]
+        public void WithoutThePlaceRegionChatSaysWhatItNeeds()
+        {
+            var lua = Libraries();
+            var missing = lua.DoString("return require('lib.regions').missing");
+            string Why(string state) => lua.Call(missing, lua.DoString("return " + state)).String;
+            Assert.That(Why("{ place = 3 }"), Is.Null);
+            Assert.That(Why("{}"), Is.EqualTo(lua.DoString("return ffxu.api").Number < 65 ? "Region chat needs a newer FFXU" : null));
         }
     }
 }
