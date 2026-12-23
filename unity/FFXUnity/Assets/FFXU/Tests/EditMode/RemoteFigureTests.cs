@@ -141,10 +141,35 @@ public sealed class RemoteFigureTests
         Assert.That(RemoteFigures.FloorOffset(true, 9.5f, 10f), Is.EqualTo(-0.5f));
         Assert.That(RemoteFigures.FloorOffset(true, -30f, 10f), Is.Zero, "a floor of another storey");
         Assert.That(RemoteFigures.FloorOffset(false, 10.5f, 10f), Is.Zero);
-        var slope = new Plane(new Vector3(-1f, 1f, 0f).normalized, new Vector3(0f, 2f, 0f));
-        Assert.That(RemoteFigureStage.PlaneY(slope, new Vector3(3f, 50f, 7f), out float y), Is.True);
-        Assert.That(y, Is.EqualTo(5f).Within(1e-3f));
-        Assert.That(RemoteFigureStage.PlaneY(new Plane(Vector3.right, 1f), Vector3.zero, out _), Is.False, "a wall");
+    }
+
+    [Test]
+    public void FeetStandOnTheNearestFloorUpAndDown()
+    {
+        FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+        try
+        {
+            var owner = new object();
+            // a slope rising with x (y = x), and a level bridge at y = 3 over x = -10..0, z = 0..20, whose ground is at 0
+            var tris = new[]
+            {
+                new Vector3(0f, 0f, 0f), new Vector3(20f, 20f, 0f), new Vector3(0f, 0f, 20f),
+                new Vector3(-10f, 0f, 0f), new Vector3(0f, 0f, 0f), new Vector3(-10f, 0f, 20f),
+                new Vector3(-10f, 3f, 0f), new Vector3(0f, 3f, 0f), new Vector3(-10f, 3f, 20f),
+            };
+            Assert.That(RemoteFigureStage.FloorNear(new Vector3(3f, 0f, 1f), out _), Is.False, "no floor published");
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            Assert.That(RemoteFigureStage.FloorNear(new Vector3(3f, 0f, 1f), out float y), Is.True, "3 over the received height");
+            Assert.That(y, Is.EqualTo(3f).Within(1e-3f));
+            Assert.That(RemoteFigureStage.FloorNear(new Vector3(3f, 6.5f, 1f), out y), Is.True, "3.5 under it");
+            Assert.That(y, Is.EqualTo(3f).Within(1e-3f));
+            Assert.That(RemoteFigureStage.FloorNear(new Vector3(6f, 1f, 1f), out _), Is.False, "5 over it: not its floor");
+            Assert.That(RemoteFigureStage.FloorNear(new Vector3(-8f, 0.4f, 1f), out y), Is.True);
+            Assert.That(y, Is.EqualTo(0f).Within(1e-3f), "under a low bridge: the ground");
+            Assert.That(RemoteFigureStage.FloorNear(new Vector3(-8f, 2.6f, 1f), out y), Is.True);
+            Assert.That(y, Is.EqualTo(3f).Within(1e-3f), "on the bridge");
+        }
+        finally { FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest(); }
     }
 
     [Test]
