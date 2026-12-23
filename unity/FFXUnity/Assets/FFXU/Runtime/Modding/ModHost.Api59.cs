@@ -52,6 +52,7 @@ namespace FFXU.Modding
                     var a = _actors[i];
                     var t = new Table(m.Script);
                     t.Set("slot", DynValue.NewNumber(a.Slot));
+                    t.Set("id", DynValue.NewNumber(a.Id));
                     t.Set("model", DynValue.NewString(a.Model ?? ""));
                     t.Set("x", DynValue.NewNumber(a.X));
                     t.Set("y", DynValue.NewNumber(a.Y));

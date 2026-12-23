@@ -1184,7 +1184,7 @@ namespace FFXU.Modding
             }
             Battlers(s);
             Motions(s);
-            ModLeader.Read(_state, s, game.PlayerGait(), _leaderSpeed); // lane B599
+            ModLeader.Read(_state, s, ApiWanted(59) ? game.PlayerGait() : -1, _leaderSpeed); // lane B599
             Scene(s);
         }
 
@@ -1197,8 +1197,7 @@ namespace FFXU.Modding
         {
             var w = s.World;
             bool menu = _state.Menu || SceneHold.GameMenu(s) || Ui.Instance is { NameEntry: { Open: true } };
-            bool loading = w.MapChange || w.MapLoading || w.SceneLoading
-                || Runtime.Setup.LoadingScreen.Instance is { Shown: true };
+            bool loading = ModScene.IsLoading(w, Runtime.Setup.LoadingScreen.Instance is { Shown: true });
             _state.SceneBits = ModScene.Bits(w.Battle, menu, _state.Movie, SceneHold.PlayerControl(w), _state.Scripted,
                 _state.Results, loading, _state.HasLeader);
         }

@@ -17,7 +17,9 @@ namespace FFXU.Modding
         /// <summary>
         /// The rule. <paramref name="menu"/>: any menu, save screen or results page; <paramref name="messages"/>: the
         /// game's message windows are up; <paramref name="results"/>: they are the battle results page's (a menu, not a
-        /// talk). A cutscene is a movie, or the player without the control and none of the other four to say why.
+        /// talk). A cutscene is a movie, or a player character without the control and no battle, menu or talk to say why.
+        /// A room change does not say why: the desktop mod sends both bits then, and its peers learn no exit from a room
+        /// change a script made.
         /// </summary>
         public static int Bits(bool battle, bool menu, bool movie, bool control, bool messages, bool results, bool loading,
             bool hasPlayer)
@@ -30,9 +32,15 @@ namespace FFXU.Modding
             if (dialog) bits |= Dialog;
             if (loading) bits |= Loading;
             if (!hasPlayer) bits |= NoPlayer;
-            if (movie || (!control && !battle && !menu && !dialog && !loading)) bits |= Cutscene;
+            if (movie || (hasPlayer && !control && !battle && !menu && !dialog)) bits |= Cutscene;
             return bits;
         }
+
+        /// <summary>
+        /// The loading bit: a room change asked for or under way, or FFXU's loading screen. Not <c>World.SceneLoading</c>:
+        /// the game sets it for characters and assets alone too, several times a second on the battle results page.
+        /// </summary>
+        public static bool IsLoading(World w, bool screen) => w.MapChange || w.MapLoading || screen;
     }
 
     /// <summary>
@@ -88,7 +96,7 @@ namespace FFXU.Modding
     /// <summary>One character of the field, as <c>ffxu.field.actors()</c> gives it.</summary>
     public struct ModActor
     {
-        public int Slot;
+        public int Slot, Id;
         public string Model;
         public float X, Y, Z, Yaw, Frame;
         public uint Motion;
@@ -114,14 +122,16 @@ namespace FFXU.Modding
         private const float ShownAlpha = 0.02f;
 
         /// <summary>The party's models, monsters and people (kinds 0 to 2; no weapons, objects or aeons), in the game's
-        /// order, the first <see cref="Max"/>, and the player's own always among them.</summary>
+        /// order, the first <see cref="Max"/>, and the player's own always among them. Only in a field room: the battle
+        /// flag falls when the battle is decided, with the battle's own level and places still there through its results
+        /// page.</summary>
         public static void Read(Snapshot? s, System.Collections.Generic.List<ModActor> into)
         {
             into.Clear();
-            if (s == null || s.World.Battle || s.World.MapChange || s.World.MapLoading) return;
+            if (s == null || s.World.Battle || s.World.MapChange || s.World.MapLoading || !SceneHold.FieldRoom(s.World.Level)) return;
             foreach (var a in s.Actors)
             {
-                if (a.Kind > 2) continue;
+                if (a.Kind > 2 || !ModLeader.Placed(a)) continue;
                 if (into.Count >= Max)
                 {
                     if (!a.Player) continue;
@@ -129,7 +139,7 @@ namespace FFXU.Modding
                 }
                 into.Add(new ModActor
                 {
-                    Slot = a.Slot, Model = a.Model ?? "", X = a.Position.x, Y = a.Position.y, Z = a.Position.z,
+                    Slot = a.Slot, Id = a.Id, Model = a.Model ?? "", X = a.Position.x, Y = a.Position.y, Z = a.Position.z,
                     Yaw = FFXU.Runtime.Cameras.CameraMath.WrapRadians(a.Yaw), Motion = a.Motion, Frame = a.MotionFrame,
                     Hidden = (a.Hidden & HideBits) != 0 || a.Alpha < ShownAlpha, Player = a.Player,
                 });
@@ -168,6 +178,12 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>A place and a facing that are numbers. Peers refuse a Pose without them, so such a character is
+        /// nobody, as in the desktop mod.</summary>
+        internal static bool Placed(Actor a) => Finite(a.Position.x) && Finite(a.Position.y) && Finite(a.Position.z) && Finite(a.Yaw);
+
+        private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
         /// <summary>Fills the state's leader from the snapshot. <paramref name="motionSpeed"/> is the game's own
         /// (<c>FfxGame.PlayerGait</c>, -1 unknown).</summary>
         public static void Read(ModState state, Snapshot s, float motionSpeed, ModGroundSpeed speed)
@@ -175,7 +191,7 @@ namespace FFXU.Modding
             state.HasLeader = false;
             foreach (var a in s.Actors)
             {
-                if (!a.Player) continue;
+                if (!a.Player || !Placed(a)) continue;
                 if (state.LeaderSlot != a.Slot || state.LeaderRoom != s.World.Map) speed.Reset(); // another body, another place
                 state.LeaderSlot = a.Slot;
                 state.LeaderRoom = s.World.Map;
