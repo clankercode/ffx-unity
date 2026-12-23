@@ -183,29 +183,29 @@ function take.Relayed(self, m)
 end
 
 local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
+local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
--- what it likes. Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false and
--- its type.
+-- what it likes. Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false, its
+-- type, and the u32 after it: the player's id in every message about one member.
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
-  if kind == JOINED or kind == LEFT_ROOM then self.announced = {}
-  elseif kind == MEMBER_LEFT and d then self.announced[a + b * 0x100 + c * 0x10000 + d * 0x1000000] = nil
-  elseif kind == RELAYED then
-    if channel ~= room.ANNOUNCE then
-      if room.DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
-      return true, kind
-    end
-    local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
-    if #body > room.ANNOUNCE_MOST or self.announced[from] then
+  if kind == RELAYED and channel ~= ANNOUNCE then
+    if DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
+    return true, kind
+  end
+  local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
+  if kind == RELAYED then
+    if #body > room.ANNOUNCE_MOST or self.announced[id] then
       self.ignored = self.ignored + 1
       return true, kind
     end
-    self.announced[from] = true
-  end
-  return false, kind
+    self.announced[id] = true
+  elseif kind == MEMBER_LEFT and id then self.announced[id] = nil
+  elseif kind == JOINED or kind == LEFT_ROOM then self.announced = {} end
+  return false, kind, id
 end
 
 function take.RoomLeft(self, m)
