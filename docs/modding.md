@@ -3431,6 +3431,177 @@ ffxu.log(back == msg:rep(20), why)                      -- true  nil
 ffxu.log(ffxu.bytes.inflate(small, 100))                -- nil  over the cap
 ```
 
+## API version 59
+
+`api = 59` in `mod.toml` (lane B599, mp-field-read). Everything in API 1 to 55 stays; a mod at `api = 58` or lower
+sees none of the API 59 additions. All of it is read-only and needs no permission: it says what the screen already
+shows. It is what a multiplayer mod needs for its Pose message, and any other mod may use it.
+
+### `ffxu.state.leader`: the player's own character
+
+| Field | What it is |
+| --- | --- |
+| `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
+| `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
+| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
+| `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is read live, so it can be one update newer than `x`, `y`, `z`. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
+| `motion` | The motion playing, `character * 65536 + number`, as `motion` events give it. |
+| `model` | The model's name in the game's files, for example `"c001"`. It is the game's own character: a walk model picked in FFXU does not change it. |
+| `model_id` | The number the multiplayer mods know the character by: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, 8 Seymour (the detailed cutscene models too), and the game's own model id for Jecht (0x20EE), Braska (0x20FA), Yunalesca (0x20F8), Cid (0x2101), Kinoc (0x211B) and Botta (0x20AF). `nil` for any other model (a wetsuit, for one). |
+
+All are `nil` while no character is the player's (the title, most scenes without a walk, a battle with no field
+character) or when its place is no number. The host writes these numbers in
+place, so a walking leader allocates nothing however many mods run; a
+number a mod has read into a local or a table of its own never changes behind its back.
+
+### `ffxu.state.scene`: what the player is in the middle of
+
+| Field | Bit | True when |
+| --- | --- | --- |
+| `battle` | 1 | a battle runs, until it is decided: the results page after it is `menu`, with `no_player` until the field is back |
+| `menu` | 2 | the game's main menu, a save or shop screen, the sphere grid, the name entry, FFXU's own Esc menu, or a battle's results page is open |
+| `cutscene` | 4 | a movie plays; or there is a player character without the control and none of `battle`, `menu` and `dialog` says why. It can be set together with `loading`, as in the desktop mod: that mod takes a room change that began so for a script's, not for an exit walked into |
+| `dialog` | 8 | a message window is open outside a battle's results page (with or without the control: a sign, a talk, a subtitle) |
+| `loading` | 16 | a room change was asked for or is under way, or FFXU's loading screen is up. Characters or assets that load with no room change (the results page does it several times a second) do not count |
+| `no_player` | 32 | no character is the player's; also before the game was first read |
+| `free` | none set | `bits == 0`: the player can walk about |
+
+`ffxu.state.scene.bits` is the sum, the Pose's `state` byte as it stands. Bits can be set together (a talk in a
+battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
+looked at every frame, not only on a game update, so opening the Esc menu shows at once.
+
+| Event | When |
+| --- | --- |
+| `scene_changed(bits, old_bits)` | The bits are not the last frame's. `ffxu.state.scene` already holds the new ones. Once a change, and never for the state the mod loaded in. |
+
+A mod that loads with FFXU runs its file before the game was read, so `bits` is 32 there, and the first real state fires no
+event: take it from `ffxu.state.scene.bits` in the first `update`. A mod reloaded during play has it at once.
+
+The room of a Pose is `ffxu.state.room.id` (API 1): it is the game's own room number out of the save block, the same one
+the desktop multiplayer mod sends, so there is no second id. During a room change it is already the room being
+entered (`loading` is set).
+
+### `ffxu.field.actors()`: everybody in the room
+
+A new read-only array on each call, the game's order, one row a character:
+
+| Field | What it is |
+| --- | --- |
+| `slot` | The character's place in the game's own character table. It stays the same while the character lives, and it is the very number the desktop multiplayer mod counts by: nothing to convert. The array's index is not it. |
+| `model` | The model's name, for example `"n023"`. A slot can be given to another character later: match on both. |
+| `id` | The game's number for that model (`kind * 4096 + number`: 0 party, 1 monster, 2 person), for example 0x2017 for `"n023"`. The party's detailed models are 0x65 to 0x6C. It is the model key of the desktop mod's scene message as it stands. |
+| `x`, `y`, `z`, `yaw` | Place and facing, in the same coordinates and radians as `ffxu.state.leader`. |
+| `motion`, `frame` | The motion playing (`character * 65536 + number`) and where it is, in frames of 1/30 s. |
+| `hidden` | An event, an effect or a battle hides it, or it is faded out. A character FFXU skips only because it is far from this player's camera is not hidden. |
+| `player` | It is the player's own character (the one `ffxu.state.leader` describes). |
+
+Party models, monsters and people only: no weapons, objects or aeons. At most 64 rows; the player's own is always one
+of them (the desktop mod's scene message holds 48). A character whose place is no number is left out. The array is empty in
+a battle and on its results page, during a room change and with no game loaded. It is built for each call: it
+costs 16 steps and 40 more for each row, and allocates: about 110 small blocks a call and
+135 more for each row. Read it once an update at most, and keep what you need in locals;
+`ffxu.state.leader` costs nothing and is there for the player.
+
+### Example: a Pose, once a second
+
+```lua
+-- mod.toml: api = 59. A multiplayer Pose, once a second of the game's clock.
+local next_at = 0
+ffxu.on("update", function()
+  local st = ffxu.state
+  local wait = next_at - st.game_time
+  if wait > 0 and wait <= 1 then return end   -- more than 1: a load put the clock back
+  next_at = st.game_time + 1
+  local me = st.leader
+  if not me.x then return end                 -- nobody to walk with: st.scene.no_player
+  local pose = {
+    room = st.room.id, x = me.x, y = me.y, z = me.z, facing = me.yaw,
+    speed = me.speed * st.speed, gait = me.gait, state = st.scene.bits, model = me.model_id,
+  }
+  ffxu.log(string.format("room %d at %.1f %.1f %.1f facing %.2f speed %.1f gait %.1f state %d model %s",
+    pose.room, pose.x, pose.y, pose.z, pose.facing, pose.speed, pose.gait, pose.state, tostring(pose.model)))
+end)
+```
+
+## API version 60
+
+`api = 60` in `mod.toml` (lane B600, mp-figures; 56 to 59 are the other multiplayer lanes'). Everything in earlier
+versions stays; a mod at a lower `api` sees none of the additions below.
+
+### `ffxu.field.figure`: other players in the room
+
+A figure is a party member drawn beside the leader, moved by the poses the mod passes on as it receives them. It is
+drawing only: no actor of the game, no collision, nothing the game's scripts can see and nothing in a save.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
+| `f:pose{ t, room, x, y, z, facing, speed, gait }` | Passes on one received pose: `true`, or `false, why`. |
+| `f:set{ name, color, model, visible }` | Changes what is given: `true`, or `false, why` and nothing is changed. A new model is swapped in when it is loaded. |
+| `f:remove()` | Takes the figure out for good: `true`. Every later call on it answers `false, "removed"`. |
+
+A pose's fields, all numbers, in the game's own coordinates (as `ffxu.state.leader`, y down):
+
+- `t`: the sender's clock in milliseconds. Only its differences count, so it needs no agreement between machines.
+- `room`: the map id the sender is in (`ffxu.state.map`), 0 to 65535.
+- `x`, `y`, `z`: where the sender's leader stands.
+- `facing`: radians, as the game keeps it (0 looks along +x, a quarter turn along +z), within 4 pi either way; 0 when left out.
+- `speed`: units a second, 0 to 2000; 0 when left out.
+- `gait`: the game's walking pace, 0 to 200: above 18 is a run and 0 is standing; left out (or -1), the host decides from
+  `speed`.
+
+What the host does with them:
+
+- **Playout.** The figure is drawn 100 ms behind the newest pose and moves between poses on every frame, so 10 to 20
+  poses a second are enough and late, doubled or reordered ones do no harm. Of two poses with the same `t` the one passed
+  on last counts. When poses stop it goes on along its `facing` at its `speed` for 250 ms and then stands. A jump of more
+  than 60 units is a teleport, not a slide. A standing player needs only about one pose a second. A `t` that goes back
+  (the sender's clock was put back) is followed at once from 5 seconds, after four poses from one second, and after
+  the time itself below that.
+- **Silence.** The host never takes a silent figure out: it stands where its last pose left it until the mod hides or
+  removes it, so watch for players who are gone.
+- **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
+  nearest, where there are several). Where the ground rises or falls away from a received height that does not follow it,
+  they stay on that ground, and beside the walk mesh at the height of its nearest edge; where the received height leaves the ground
+  (a lift, a ladder, a jump) they take the received height.
+- **Moves.** The member's own standing, walking and running motions, faded from one to the next.
+- **Rooms.** A figure shows only while its newest pose names the room the player is in.
+- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load (with the black a Remastered room is held under
+  until its plants are ready), the game's full-screen menus, the save screens
+  and the name entry. The tag also hides under the pause menu and the map, while its figure's head is off the screen, and
+  where it would lie over the HUD.
+- **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
+  keeps its place, the others move up (or down at the top of the screen), and a tag that moved up has a thin line in its
+  colour down to its figure's head. A tag that would have to pass more than four others fades out until there is room.
+  Tags show through scenery on purpose, so a friend behind a bush or a wall is found; they stand on a dark plate, and
+  light colours read best on it.
+- **Looks.** Classic draws the standard field model. Remastered draws the HD one while high-detail field models are
+  on, else the standard one (also when the HD one cannot be made), with that look's light and shadows. Figures do not
+  blink, have no blob shadow, and their cloth and hair do not swing.
+
+A name is read for at most 256 characters, those that draw nothing included.
+
+Limits: 8 figures a mod (`"too many figures"` for the ninth) and 16 over all mods. A stopped, reloaded or switched-off
+mod's figures go at once. A model that is not in the list is `"model not supported yet"`. A field of the wrong kind
+(text for a number) is an error of the mod; a number out of range is a refusal with its reason. Each call costs a few
+steps of the mod's budget.
+
+```lua
+-- one figure walking a circle round the place the leader stood when the room was entered
+local f, why = ffxu.field.figure{ model = 7, name = "Rikku", color = 0xFFAA33FF }
+if not f then ffxu.log(why) return end
+local at, room
+ffxu.on("update", function()
+  local s = ffxu.state
+  if not s.leader.x then return end                   -- no leader in this room (yet)
+  if room ~= s.map then room, at = s.map, { x = s.leader.x, y = s.leader.y, z = s.leader.z } end
+  local t = os.clock() * 1000
+  local a = t / 1000 * 0.8                            -- radians: 20 units out, 16 units a second
+  f:pose{ t = t, room = room, x = at.x + 20 * math.cos(a), y = at.y, z = at.z + 20 * math.sin(a),
+          facing = (a + math.pi / 2) % (2 * math.pi), speed = 16 }
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3471,6 +3642,15 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
+  58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
+  speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
+  bits' rule case by case, the names against the bits, read-only; `scene_changed` once a change, not for the state a mod loaded in, refused at API
+  58; the example above, read out of this file and run; and a walking leader allocates no block more than
+  a standing one, nor API 59 more than API 58. `ffxu.field.actors()`: who is
+  in it, hidden or not, the player's own kept in a crowd of 80, empty outside the field and on a battle's results page,
+  fresh and read-only, a full list every update inside the budget. `loading` from a room change and not from other
+  loads; no way round a read-only table gives the host's own number; what a scene change and an actor row allocate.
 - EditMode `ModBytesTests` (API 57, lane B596, mp-bytes): every number type at its limits and the refusals past them,
   bytes written against bytes spelled out by hand, short reads and bad UTF-8 (the reader stays failed), the 1 MiB cap;
   deflate against streams made by zlib, the inflate cap, cut, trailing and broken streams, streams of empty blocks
