@@ -986,6 +986,7 @@ namespace FFXU.Modding
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
+                    root.RegisterCallback<PointerDownEvent>(_ => { if (v.Window != null) _texts.WindowPressed(v.Window); }, TrickleDown.TrickleDown);
                     root.RegisterCallback<PointerUpEvent>(_ => { if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick(); });
                     _views[w] = v;
                     w.LayoutDirty = true;
