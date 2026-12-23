@@ -351,4 +351,35 @@ int32_t ffxu_audio_pull(ffxu_game *g, float *dst, int32_t frames);
  * FFXU_HOOK_CENSUS=1 is active (returns number of hooked addresses, or 0 when off). */
 int32_t ffxu_hook_census_dump(void);
 
+/* Lane B603 (mp-battle-tap): the battle tap, off by default (docs/multiplayer-battle-tap.md). It observes
+ * the battles this game plays at the points the desktop multiplayer mod does, and never changes them.
+ *
+ * ffxu_battle_sync_arm: on != 0 taps every battle that starts from now on (one already running is not
+ * tapped); rules is the protocol's Start rules byte (0: no parity rule, the hash with the cue count).
+ * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x02 ParityV2, 0x20 Pvp),
+ * leaving the tap as it was. on == 0 disarms it (always 1); what was captured stays readable. */
+int32_t ffxu_battle_sync_arm(ffxu_game *g, int32_t on, uint32_t rules);
+#define FFXU_BATTLE_SYNC_BLOCK 0x68C0u
+/* A battle's start: the seed and the save block as they were before the game's MsBattleExe drew from or
+ * wrote either; the label and the first strike as it left them. */
+typedef struct ffxu_battle_start {
+    uint32_t battle;        /* the tapped battle's number in this process, from 1 */
+    uint32_t update;        /* the game update it started in */
+    uint32_t scene;         /* the label: map << 16 | formation (MsBattleGetNum) */
+    int32_t first_strike;   /* -1 none forced, 1 the party, 2 the monsters */
+    uint32_t encounter_a;   /* the encounter type's two bytes (MsBattleLabelExe's a and b) */
+    uint32_t encounter_b;
+    uint32_t rules;         /* the rules byte the tap was armed with */
+    uint32_t seed_digest;   /* FNV-1a 32 of the seed's 282 bytes: brnd, rnd, rnd2, rand_fixed (u16) */
+    uint32_t block_digest;  /* FNV-1a 32 of the save block */
+    uint32_t block_len;     /* FFXU_BATTLE_SYNC_BLOCK */
+    uint32_t brnd[68];
+    uint32_t rnd, rnd2;
+    uint32_t rand_fixed;    /* 16 bits */
+} ffxu_battle_start;
+/* The newest tapped battle's start, and its save block when block is not null (block_cap at least
+ * FFXU_BATTLE_SYNC_BLOCK), both of the same battle. Returns 1, 0 before the first tapped battle or without
+ * a game, -1 for a bad buffer. The block is a player's save: never log it. */
+int32_t ffxu_battle_sync_start(ffxu_game *g, ffxu_battle_start *out, uint8_t *block, uint32_t block_cap);
+
 #endif
