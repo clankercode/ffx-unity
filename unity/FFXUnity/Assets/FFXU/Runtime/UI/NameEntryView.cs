@@ -493,6 +493,7 @@ namespace FFXU.Runtime.UI
 
         private void PollInput(double now)
         {
+            if (ModKeys.TextInputFocused) return; // lane B597: a mod window's text field over the password screen has the keys
             var kb = Keyboard.current;
             if (kb != null)
             {
