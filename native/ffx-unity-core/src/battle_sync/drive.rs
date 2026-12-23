@@ -30,6 +30,7 @@ use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
+use super::gate::{self, Gate};
 use super::{
     ARMED, BATTLE_END_CALLBACK, BATTLE_EXE, BRND, FIRST_ATTACK_SET, FNV_OFFSET, RAND_FIXED, RND, RND2,
     RULE_HASH_NO_CUES, RULE_PARITY_V1, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock,
@@ -108,7 +109,7 @@ struct Queued {
 }
 
 /// A battle this module holds or plays, from `MsBattleExe` to its end.
-struct Battle {
+pub(super) struct Battle {
     start: Start,
     /// Another game's, not this one's own.
     driven: bool,
@@ -133,7 +134,7 @@ impl Battle {
     }
 }
 
-struct Drive {
+pub(super) struct Drive {
     /// This game's own battles are held too.
     hold: bool,
     /// A start was accepted and its boundary job has not run yet.
@@ -141,14 +142,15 @@ struct Drive {
     queued: Option<Queued>,
     /// Go came before the battle it is for.
     go: bool,
-    battle: Option<Battle>,
+    pub(super) battle: Option<Battle>,
+    pub(super) gate: Gate,
     /// The forced first strike as it was before ours, until the load has read ours.
     first_strike_was: Option<i8>,
 }
 
 impl Drive {
     const IDLE: Self =
-        Self { hold: false, asked: false, queued: None, go: false, battle: None, first_strike_was: None };
+        Self { hold: false, asked: false, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None };
 
     fn busy(&self) -> bool {
         self.hold
@@ -156,20 +158,21 @@ impl Drive {
             || self.queued.is_some()
             || self.battle.is_some()
             || self.first_strike_was.is_some()
+            || self.gate.waits_for_window()
     }
 }
 
 static DRIVE: Mutex<Drive> = Mutex::new(Drive::IDLE);
 /// [`Drive::busy`]: the one gate every hook reads first.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Never held while the game's code runs or the tap's lock is.
-fn drive() -> MutexGuard<'static, Drive> {
+pub(super) fn drive() -> MutexGuard<'static, Drive> {
     DRIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Changes the state and sets the gate to match.
-fn change<R>(f: impl FnOnce(&mut Drive) -> R) -> R {
+pub(super) fn change<R>(f: impl FnOnce(&mut Drive) -> R) -> R {
     let mut d = drive();
     let r = f(&mut d);
     ACTIVE.store(d.busy(), Ordering::Release);
@@ -200,10 +203,10 @@ pub(super) fn own_rules(mem: &impl ffx_bridge::Mem) -> u8 {
     if !driven && mem.read::<u32>(END_STATUS) & NO_GAME_OVER != 0 { RULE_NO_GAME_OVER } else { 0 }
 }
 
-/// The tap was disarmed: nothing is driven or held any more. A forced first strike is still put back, and the
-/// game's hold drains by itself.
+/// The tap was disarmed: nothing is driven or held any more. A forced first strike is still put back, the game's
+/// hold drains by itself, and a turn that waits gets the player's window.
 pub(super) fn disarmed() {
-    change(|d| *d = Drive { first_strike_was: d.first_strike_was, ..Drive::IDLE });
+    change(|d| *d = Drive { first_strike_was: d.first_strike_was, gate: d.gate.disarmed(), ..Drive::IDLE });
 }
 
 /// The game stopped: its memory is gone.
@@ -366,6 +369,7 @@ fn write_seed(e: &Exec, s: &Start) {
 
 /// Registered after the tap's own hooks, so these run first.
 pub(super) fn register(table: &mut Table) {
+    gate::register(table);
     assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
     assert!(table.chain(READ_MANAGE, Link::Rust(on_read_manage)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
@@ -535,7 +539,11 @@ fn on_read_manage(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 /// The battle is over: its no-game-over bit goes with it, if it was set here and is still the one set here.
 fn drop_battle(e: &Exec) {
-    if change(|d| d.battle.take()).is_some_and(|b| b.bit_set) {
+    let over = change(|d| {
+        d.gate.end();
+        d.battle.take()
+    });
+    if over.is_some_and(|b| b.bit_set) {
         let word: u32 = e.mem().read(END_STATUS);
         e.mem().write(END_STATUS, word & !NO_GAME_OVER);
     }
@@ -589,6 +597,7 @@ pub(super) mod tests {
     use super::super::tests::{FIELDS, fresh, game, told};
     use super::super::{EVENT_START, arm, disarm, start_into};
     use super::*;
+    use ffx_battle::process::bridge::MS_BATTLE_PROCESS_INPUT_CUE;
     use ffx_host::table::{Entry, Port};
 
     /// The game's side of a start, for [`game`]: a label the game has a formation for (map 0x46), one it does not.
@@ -652,6 +661,7 @@ pub(super) mod tests {
             (LABEL_EXE, "test_label_exe", game_label_exe as fn(&mut Exec, &Args) -> Ret),
             (EI_ABM_PARA_GET, "test_para_get", game_para_get),
             (READ_MANAGE, "test_read_manage", game_read_manage),
+            (MS_BATTLE_PROCESS_INPUT_CUE, "test_input_cue", |_, _| Ret::eax(0)),
         ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }
@@ -669,7 +679,7 @@ pub(super) mod tests {
     }
 
     /// A game standing in room 0x46.
-    fn in_field() -> Exec {
+    pub(in super::super) fn in_field() -> Exec {
         let e = game();
         e.mem().write(crate::map_jump::CURRENT_MAP, 0x46u32);
         e.mem().write(crate::map_jump::MENU_RESERVE, u32::MAX);
@@ -861,8 +871,21 @@ pub(super) mod tests {
     }
 
     /// The events after `after` but for the start: (kind, a, b, c).
-    fn kinds(after: u64) -> Vec<(u32, [u32; 3])> {
+    pub(in super::super) fn kinds(after: u64) -> Vec<(u32, [u32; 3])> {
         told(after).iter().filter(|t| t.0 != EVENT_START).map(|t| (t.0, t.3)).collect()
+    }
+
+    /// The host's battle, begun.
+    pub(in super::super) fn driven(e: &mut Exec) {
+        loading(e, 0);
+        assert!(go());
+        steps(e, 3);
+        assert_eq!(STATUS.get(&e.mem()), 1);
+    }
+
+    pub(in super::super) fn end_battle(e: &mut Exec) {
+        STATUS.set(&mut e.mem(), 0);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
     }
 
     #[test]

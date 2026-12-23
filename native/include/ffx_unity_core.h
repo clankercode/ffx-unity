@@ -468,4 +468,19 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
 int32_t ffxu_battle_sync_hold(ffxu_game *g, int32_t on);
 int32_t ffxu_battle_sync_go(ffxu_game *g);
 
+/* The menu gate: who chooses for each of the 0x1C actor slots (party and aeons 0..=0x11, monsters 0x14..=0x1b).
+ * _seats sets them all, one owner byte each; count must be FFXU_BATTLE_SEATS. They count only in a shared battle (a
+ * driven one, or one of this game's own under _hold), may change at any time, stay for the next battle, and go when
+ * disarmed. When a turn of such a battle needs a command a POINT event says so. For a REMOTE or HOST actor, and for a
+ * LOCAL monster, for which the game has no window, the turn then waits: no window opens. There is no time limit. If
+ * the seat becomes LOCAL or GAME (or the tap is disarmed) the game's window opens at the next update.
+ * Returns 1 when done, 0 (nothing changed) while disarmed, for another count or an unknown owner. */
+#define FFXU_BATTLE_SEATS 0x1Cu
+#define FFXU_BATTLE_OWNER_GAME 0u   /* as without a seat */
+#define FFXU_BATTLE_OWNER_LOCAL 1u  /* this game's player */
+#define FFXU_BATTLE_OWNER_REMOTE 2u /* another game's player */
+#define FFXU_BATTLE_OWNER_HOST 3u   /* nobody is left for it: the host decides */
+#define FFXU_BATTLE_EVENT_POINT 8u  /* a turn needs a command: a = the actor, b = its owner */
+int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t count);
+
 #endif

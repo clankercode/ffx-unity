@@ -35,8 +35,11 @@
 //! next battle's start, so a battle is either tapped whole or not at all.
 
 mod drive; // lane B606 (mp-battle-drive): starting and playing a battle another game started
+mod gate; // lane B606: whose turn it is to choose
 use drive::{EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
+use gate::EVENT_POINT;
+pub use gate::{SEATS, seats};
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -395,6 +398,9 @@ impl Recorder {
             }),
             EVENT_READY => serde_json::json!({
                 "kind": "ready", "battle": battle, "update": update, "turn": turn,
+            }),
+            EVENT_POINT => serde_json::json!({
+                "kind": "point", "battle": battle, "update": update, "turn": turn, "actor": a, "owner": b,
             }),
             EVENT_BEGAN => serde_json::json!({
                 "kind": "began", "battle": battle, "update": update, "turn": turn, "seed_digest": format!("{a:08x}"),

@@ -64,9 +64,19 @@ struct Event {
     c: u32,
     reserved: u32,
 }
+/// `ffxu_buf`.
+#[repr(C)]
+struct Buf {
+    data: *const u8,
+    len: u32,
+}
 const TURN: u32 = 2;
+const MENU: u32 = 3;
 const READY: u32 = 6;
 const BEGAN: u32 = 7;
+const POINT: u32 = 8;
+const LOCAL: u8 = 1;
+const REMOTE: u8 = 2;
 
 #[allow(unused_extern_crates)]
 extern crate ffx_unity_core;
@@ -93,6 +103,8 @@ unsafe extern "C" {
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
+    fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
+    fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
     fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
@@ -107,6 +119,8 @@ const STATUS: u32 = 0x0112_a8e0;
 /// The game's auto-battle key and its flag (u32).
 const F4: i64 = 0x3e;
 const AUTO_BATTLE: u32 = 0x0133_d6e0;
+/// The command window: the actor it is for, and the actors that have one open.
+const WINDOW_OPEN: u32 = 0x023c_c08c;
 
 /// The game under test, parked.
 struct Play {
@@ -455,6 +469,61 @@ fn play_started(folder: &Path) {
     p.stop();
 }
 
+/// The guest of [`play_started`], but its party is played elsewhere and the first turn waits for 60 s.
+fn play_waiting(folder: &Path) {
+    let r = recording();
+    let p = Play::boot(folder, 109);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    let mut seats = [0u8; 0x1c];
+    seats[..0x12].fill(REMOTE);
+    assert_eq!(unsafe { ffxu_battle_sync_seats(p.g, seats.as_ptr(), 0x1c) }, 1);
+    assert_eq!(unsafe { ffxu_battle_sync_seats(p.g, seats.as_ptr(), 0x1b) }, 0);
+    assert_eq!(p.drive(&r), 0);
+    p.through_the_barrier(0);
+    p.f4_on();
+    p.step_until(3000, "a party turn", || p.told(POINT).is_some());
+    let point = p.told(POINT).unwrap();
+    assert_eq!(point.b, u32::from(REMOTE));
+    // what the turn waits on, and what must stand still while it does
+    let state = |p: &Play| {
+        // the third word is drawn by the idle camera and motions too: what ParityV2 is for
+        let mut streams = p.memory(BRND, 68 * 4);
+        let idle = streams.splice(8..12, [0; 4]).collect::<Vec<_>>();
+        ((streams, p.status().turn, p.turns(), p.memory(WINDOW_OPEN, 4)), idle)
+    };
+    p.step();
+    let before = state(&p);
+    let mut views = std::collections::BTreeSet::new();
+    let from = p.update();
+    for _ in 0..1800 {
+        p.step();
+        let mut view = Buf { data: std::ptr::null(), len: 0 };
+        assert_eq!(unsafe { ffxu_battle_view(p.g, &mut view) }, 1);
+        let v = unsafe { std::slice::from_raw_parts(view.data, view.len as usize) };
+        // in battle, the acting actor, a list open, its actor, the battle active
+        views.insert((v[12], v[22], v[52], v[56], v[75] >> 1 & 1));
+    }
+    eprintln!("60 S HOLD: turn {} actor {} waited {} updates; view states seen {views:x?}", point.turn, point.a, p.update() - from);
+    let after = state(&p);
+    eprintln!("60 S HOLD: brnd[2] moved: {}", after.1 != before.1);
+    assert_eq!(after.0, before.0, "the battle moved while a turn waited");
+    assert_eq!(p.events().iter().filter(|e| e.kind == POINT).count(), 1);
+    assert_eq!(p.told(MENU), None);
+    // the seat comes over: this game's player (its auto-battle) plays on, to the recorded battle's end
+    seats[..0x12].fill(LOCAL);
+    assert_eq!(unsafe { ffxu_battle_sync_seats(p.g, seats.as_ptr(), 0x1c) }, 1);
+    p.step_until(5, "the window", || p.told(MENU).is_some());
+    p.step_until(9000, "the battle's end", || p.status().running == 0);
+    let turns = p.turns();
+    let same = turns.iter().zip(&r.turns).take_while(|(a, b)| a == b).count();
+    for (a, b) in turns.iter().zip(&r.turns) {
+        eprintln!("  turn {} actor {} hash {:08x} | {} {} {:08x}", a.0, a.1, a.2, b.0, b.1, b.2);
+    }
+    eprintln!("60 S HOLD: recorded {} turns, driven {}, the first {same} equal", r.turns.len(), turns.len());
+    assert_eq!(turns, r.turns);
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     let recordings = Recordings::new(record);
@@ -470,6 +539,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "record" => play_recorded(&folder, false),
         Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true),
         Some((k, folder)) if k == "started" => play_started(&folder),
+        Some((k, folder)) if k == "waiting" => play_waiting(&folder),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -484,4 +554,9 @@ fn a_recorded_start_is_driven_to_the_same_battle() {
 #[test]
 fn a_battle_held_at_the_barrier_begins_from_the_starts_seed() {
     run_test("a_battle_held_at_the_barrier_begins_from_the_starts_seed", "record-v1", "started");
+}
+
+#[test]
+fn a_turn_of_another_player_waits_a_minute() {
+    run_test("a_turn_of_another_player_waits_a_minute", "record-v1", "waiting");
 }
