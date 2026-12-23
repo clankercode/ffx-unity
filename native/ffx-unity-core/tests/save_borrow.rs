@@ -434,10 +434,29 @@ fn a_borrow_and_its_restore_give_the_block_back() {
         assert_eq!(count(&paid, 0x2050), count(&own, 0x2050) + 3, "{e}");
         let total = |b: &[u8], chr: usize| u32_at(b, 0x55cc + 0x94 * chr + 0x14);
         assert_eq!(total(&paid, 0), total(&own, 0) + 500, "{e}");
-        let rikku = u32::from(own[0x55cc + 0x94 * 6 + 0x2c] & 0x11 != 0) * 500;
+        let rikku = u32::from(own[0x55cc + 0x94 * 6 + 0x2c] & 0x10 != 0) * 500;
         assert_eq!(total(&paid, 6), total(&own, 6) + rikku, "only who has joined: {e}");
         run.park(false);
         assert!(run.call_writers().contains("auto 0 file 0"), "the writers write again");
+    });
+}
+
+/// A battle of the player's own is won and its results come later in the scene: a borrow in between that ends
+/// without a battle leaves what it earned.
+#[test]
+fn a_borrow_without_a_battle_keeps_the_players_own_gains() {
+    in_child("a_borrow_without_a_battle_keeps_the_players_own_gains", |run| {
+        let counts = [1u8, 1, 0, 0, 0, 0, 0, 0];
+        let mut ap = [0u8; 8];
+        ap[..4].copy_from_slice(&111u32.to_le_bytes());
+        ap[4..].copy_from_slice(&222u32.to_le_bytes());
+        run.write(0x0231_0ea0, &counts);
+        run.write(0x0231_0f20, &ap);
+        run.borrowed();
+        assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+        assert_own(&run.restored(), "abort");
+        assert_eq!(run.read(0x0231_0ea0, 8), counts);
+        assert_eq!(run.read(0x0231_0f20, 8), ap);
     });
 }
 

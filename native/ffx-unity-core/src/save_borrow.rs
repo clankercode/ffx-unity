@@ -243,11 +243,12 @@ const ITEM_COUNTS: usize = 0x40cc;
 const ITEM_SLOTS: usize = 0x70;
 /// A bit per item ever obtained: halfword `(id & 0xfff) >> 4`, bit `id & 0xf`.
 const ITEM_OBTAINED: u32 = 0x41cc;
-/// `ply_save`: records of 0x94 bytes; flag 0x01 can be in the party now, 0x10 has joined.
+/// `ply_save`: records of 0x94 bytes; flag 0x01 can be in the party now, 0x10 has joined. Only 0x10 is paid, as in
+/// the desktop mod's rule: a character lent to the party for a scene has no lasting place in the player's save.
 const PLY: usize = 0x55cc;
 const PLY_SIZE: usize = 0x94;
 const PLY_FLAGS: usize = 0x2c;
-const PLY_JOINED: u8 = 0x11;
+const PLY_JOINED: u8 = 0x10;
 /// Everyone with an AP counter in a battle, and those of them who earn any (Tidus to Rikku).
 const ACTORS: usize = 18;
 const MEMBERS: usize = crate::cheats::MEMBERS as usize;
@@ -492,11 +493,16 @@ impl Held {
         if f.jump || f.screen {
             return false;
         }
-        if !self.fought && self.ended.is_none() {
+        if !self.battled() {
             // Nothing was fought on it: gains still in memory are an older battle's.
             return self.asked.is_some() || self.roam >= NO_BATTLE_UPDATES;
         }
         !f.gains || self.results || self.roam >= ROAM_UPDATES || self.updates >= RESULTS_UPDATES
+    }
+
+    /// Whether a battle was fought on the borrowed block.
+    fn battled(&self) -> bool {
+        self.fought || self.ended.is_some()
     }
 
     /// The quit's restore: no game code can run any more.
@@ -624,9 +630,14 @@ pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, 
     *held() = Some(h);
     guard().borrow();
     if let Err(e) = write_block(exec, &start) {
-        exec.mem().write_bytes(SAVE, &own);
-        *held() = None;
-        guard().borrowed = false;
+        if new {
+            exec.mem().write_bytes(SAVE, &own);
+            *held() = None;
+            guard().borrowed = false;
+        } else {
+            // The frontend was told of the first borrow: this is its end, and the player may be in another room.
+            put_back(exec, |_| "failed", true);
+        }
         return Err(format!("save borrow failed: {e}"));
     }
     ffx_host::log::note("ffx save-borrow: borrowed");
@@ -723,7 +734,8 @@ fn put_back(exec: &mut Exec, exit: impl FnOnce(&Held) -> &'static str, field: bo
     let mut errors = Vec::new();
     if field {
         errors.extend(write_block(exec, &own).err());
-        let left = {
+        // Gains in memory without a shared battle are the player's own: their results are still to come.
+        let left = h.battled() && {
             let mem = exec.mem();
             mem.read::<[u8; 8]>(COUNTS) != [0; 8] || mem.read::<[u32; ACTORS]>(AP) != [0; ACTORS]
         };
@@ -1184,6 +1196,69 @@ mod tests {
         Held::new(own.clone(), vec![0xee; SIZE], 70).give_back(exec.arena());
         assert_eq!(read_block(&exec), own);
         assert_eq!(exec.mem().read::<u8>(SAVE + 0x68c0), 0, "nothing past its end");
+    }
+
+    /// The gains in memory are the shared battle's only when one was fought: else they are the player's own, whose
+    /// results are still to come.
+    #[test]
+    fn only_a_shared_battles_gains_are_cleared() {
+        let mut h = held_block();
+        h.due(FIELD);
+        assert!(!h.battled(), "nothing was fought on the borrow");
+        h.due(FIGHT);
+        assert!(h.battled());
+        let mut h = held_block();
+        h.ended = Some((3, [0; ACTORS]));
+        assert!(h.battled(), "over between two looks");
+    }
+
+    #[test]
+    fn only_who_has_joined_is_paid() {
+        for (flags, paid) in [(0x00, false), (0x01, false), (0x10, true), (0x11, true)] {
+            let own = block(|b| b[PLY + PLY_SIZE * 6 + PLY_FLAGS] = flags);
+            assert_eq!(joined(&own, 6), paid, "{flags:#x}");
+            assert!(!joined(&own, 5), "{flags:#x}: another one's flags");
+        }
+    }
+
+    /// In a process of its own: the hold and the guard are the whole library's.
+    #[test]
+    fn a_second_borrow_that_fails_says_the_block_is_back() {
+        use crate::map_jump::{CURRENT_MAP, MENU_RESERVE};
+        const CHILD: &str = "FFXU_SAVE_BORROW_FAILED";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "save_borrow::tests::a_second_borrow_that_fails_says_the_block_is_back"])
+                .args(["--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{status}");
+            return;
+        }
+        // No game code here, so the call that rebuilds the grid's totals fails.
+        let mut exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        exec.mem().write(CURRENT_MAP, 67u32);
+        exec.mem().write_bytes(SAVE, &[3; SIZE]);
+        *held() = Some(Held::new(vec![1; SIZE], vec![2; SIZE], 70));
+        guard().borrow();
+        let said = borrow(&mut exec, &[4; SIZE], 0);
+        assert!(said.as_ref().is_err_and(|e| e.starts_with("save borrow failed: ")), "{said:?}");
+        assert!(!borrowed());
+        assert!(held().is_none());
+        let told = take_events(|e| (true, e.to_owned())).unwrap_or_default();
+        let told: serde_json::Value = serde_json::from_str(&told).unwrap_or_default();
+        assert_eq!(told.as_array().map(Vec::len), Some(1), "{told}");
+        assert_eq!((&told[0]["kind"], &told[0]["exit"]), (&"restored".into(), &"failed".into()), "{told}");
+        let live = read_block(&exec);
+        assert_eq!((live[0], live[GIL]), (3, 1), "the player's own, in the room the player is in");
+        // A first borrow that fails was never told as borrowed: no event.
+        exec.mem().write(CURRENT_MAP, 70u32);
+        assert!(borrow(&mut exec, &[4; SIZE], 0).is_err());
+        assert!(!borrowed());
+        assert_eq!(take_events(|e| (true, e.to_owned())), None);
+        assert_eq!(read_block(&exec), live);
     }
 
     #[test]
