@@ -699,6 +699,7 @@ end";
             if (m.Manifest.Api >= 55) Api55(m, ffxu);
             if (m.Manifest.Api >= 56) Api56(m, ffxu); // lane B595 (mp-net)
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
+            if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

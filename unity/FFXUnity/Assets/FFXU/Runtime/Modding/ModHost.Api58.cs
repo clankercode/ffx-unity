@@ -29,6 +29,8 @@ namespace FFXU.Modding
         /// <summary>The <c>value</c> the mod last passed, or null. Passed again, it leaves the typing alone.</summary>
         internal string Asked;
         internal DynValue OnChange, OnSubmit;
+        /// <summary>The item's <c>focus = true</c> as last read: only its turning true asks for the keys.</summary>
+        internal bool WantsKeys;
         /// <summary>An item of the spec being read names it.</summary>
         internal bool Seen;
 
@@ -81,6 +83,43 @@ namespace FFXU.Modding
 
     public sealed partial class ModHost
     {
+        /// <summary>Lane B597: a mod's ask for the keys since the view last looked (the last one counts): give them to
+        /// <see cref="Input"/>, or with none, take them from the window's field.</summary>
+        internal struct FocusAsk
+        {
+            internal ModWindow Window;
+            internal ModTextInput Input;
+        }
+        private FocusAsk _focusAsk;
+
+        /// <summary>The ask waiting, which is then gone: the view answers it this frame or not at all.</summary>
+        internal FocusAsk TakeFocusAsk()
+        {
+            var ask = _focusAsk;
+            _focusAsk = default;
+            return ask;
+        }
+
+        private void Api58(Mod m, Table ui) => ui.Set("focus", DynValue.NewCallback((c, a) => FocusInput(m, a), "focus"));
+
+        /// <summary><c>ffxu.ui.focus(window [, item])</c>.</summary>
+        private DynValue FocusInput(Mod m, CallbackArguments a)
+        {
+            UiCall(m, "focus");
+            string windowId = a.AsType(0, "focus", DataType.String).String;
+            var item = a.AsType(1, "focus", DataType.String, true);
+            var w = Find(m, windowId);
+            if (w == null) return Answer($"no window '{windowId}'");
+            ModTextInput input = null;
+            if (!item.IsNil())
+            {
+                for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == item.String) input = w.Inputs[i];
+                if (input == null) return Answer($"no text_input '{item.String}' in window '{windowId}'");
+            }
+            _focusAsk = new FocusAsk { Window = w, Input = input };
+            return DynValue.True;
+        }
+
         private static void UnseeInputs(ModWindow w)
         {
             for (int i = 0; i < w.Inputs.Count; i++) w.Inputs[i].Seen = false;
@@ -91,8 +130,8 @@ namespace FFXU.Modding
             for (int i = w.Inputs.Count - 1; i >= 0; i--) if (!w.Inputs[i].Seen) w.Inputs.RemoveAt(i);
         }
 
-        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, on_change=, on_submit= }</c>.</summary>
-        private static bool ReadTextInput(Mod m, ModWindow w, ModItem item, Table t, Where where)
+        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, focus=, on_change=, on_submit= }</c>.</summary>
+        private bool ReadTextInput(Mod m, ModWindow w, ModItem item, Table t, Where where)
         {
             string id = item.Id;
             if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException($"{where.Format()}: a text_input needs an id of 1 to 64 characters");
@@ -117,6 +156,9 @@ namespace FFXU.Modding
                 input.Placeholder = placeholder; input.Max = max; input.Password = password;
                 changed = true;
             }
+            bool wants = t.Get("focus").CastToBool();
+            if (wants && !input.WantsKeys) _focusAsk = new FocusAsk { Window = w, Input = input };
+            input.WantsKeys = wants;
             int version = input.TextVersion;
             input.SetText(ModTextInput.Clean(input.Text, max));
             if (!value.IsNil())

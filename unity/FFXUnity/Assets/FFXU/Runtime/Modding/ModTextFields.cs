@@ -34,6 +34,8 @@ namespace FFXU.Modding
         private int _caret, _select;
         private Vector2 _mouse;
         private double _mouseUsed = double.NegativeInfinity;
+        private string _askedBy;
+        private int _askedFrame = -2;
 
         /// <summary>EditMode tests: the host whose input is held (they have no <see cref="GameHost.Instance"/>).</summary>
         internal GameHost HostForTest;
@@ -119,7 +121,13 @@ namespace FFXU.Modding
             string clean = ModTextInput.Clean(text, f.Input.Max);
             _host.InputChanged(f.Window, f.Input, clean);
             // what the mod put there from on_change is drawn now: the next key types into it
-            if (f.TextVersion != f.Input.TextVersion) { TakeText(f); return; }
+            if (f.TextVersion != f.Input.TextVersion)
+            {
+                // a filter (capitals, digits only) changed what was typed, not where: as far from the end as it was
+                f.TextVersion = f.Input.TextVersion;
+                Show(f, f.Input.Text.Length - (text.Length - caret));
+                return;
+            }
             if (clean == text) return;
             // a character outside the first plane may be typed as two halves: the first waits in the box for the second
             if (caret > 0 && caret <= text.Length && char.IsHighSurrogate(text[caret - 1])
@@ -225,6 +233,27 @@ namespace FFXU.Modding
             if (_held != null) _held.Capture(this, true);
         }
 
+        /// <summary>
+        /// A mod's own ask for the keys (<c>ffxu.ui.focus</c>, <c>focus = true</c>), answered once: a window that is not
+        /// on the screen gets nothing now or later, and nobody else's keys are taken (another mod's field, an FFXU text
+        /// box, dialog or key bind). Asks on frames in a row are one ask, so a mod that asks every frame cannot undo the
+        /// player's Esc for ever.
+        /// </summary>
+        private void Answer(ModWindows view)
+        {
+            var ask = _host.TakeFocusAsk();
+            if (ask.Window is not { } w) return;
+            if (ask.Input == null) { if (_focused?.Window == w) Leave(); return; }
+            bool again = _askedBy == w.ModId && ModKeys.Frame - _askedFrame <= 1;
+            _askedBy = w.ModId;
+            _askedFrame = ModKeys.Frame;
+            if (!view.Has(w) || !view.IsShown(w) || w.Collapsed || Of(ask.Input) is not { } f) return;
+            if (_focused != null) { if (_focused.Window.ModId == w.ModId) Enter(f); return; }
+            var host = HostForTest != null ? HostForTest : GameHost.Instance;
+            if (again || host != null && host.Captured || !FfxuKeys.ScreenInputFree() || FfxuKeys.BindingKey()) return;
+            Enter(f);
+        }
+
         // ---- the mouse and the pad -------------------------------------------------------------------------------------
 
         private Field At(Vector2 at)
@@ -301,6 +330,7 @@ namespace FFXU.Modding
         {
             if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
             ReadMouse();
+            Answer(view); // before the fields that are gone let go: a window may hand its keys to the next one
             for (int i = _fields.Count - 1; i >= 0; i--)
             {
                 var f = _fields[i];
