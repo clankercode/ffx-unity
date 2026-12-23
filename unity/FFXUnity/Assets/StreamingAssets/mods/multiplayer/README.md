@@ -35,8 +35,16 @@ machine. Passwords are neither stored nor logged.
 - A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
-- What others send cannot stop the mod: a frame takes and reads so many messages and bytes, one short announce a member and
-  stay is read, and of the room's settings only the newest.
+- What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped after
+  (at most 17,754 in the tests' floods, a whole room at once included). Of what waits to be read, only a member's newest
+  update, link state and announce count, and only the room's newest settings.
+- **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
+  frames a second or more. **Several at once can**: the link then closes with "inbox full", and the player is out of the
+  room. So can one at under 10 frames a second. A room's host can remove such a member.
+- In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
+- During a flood the window is drawn once a second instead of five times.
+- The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
+  announce, the announce goes out again a second later.
 
 ## Not there yet
 

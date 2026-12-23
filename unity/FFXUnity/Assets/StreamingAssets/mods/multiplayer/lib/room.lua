@@ -204,41 +204,40 @@ function take.Relayed(self, m)
 end
 
 local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
+local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
 -- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
 local PAYLOAD = 28
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last. Of FFXU's own
--- channel one short relay a member and stay gets through, whatever is in it. Else false and its type.
+-- channel one short relay a member and stay gets through, whatever is in it. Else false, its type, and the u32 after it:
+-- the player's id in every message about one member.
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
-  if kind == JOINED or kind == LEFT_ROOM then
-    self.announced = {}
-    for _, open in pairs(self.opened) do open.waiting = {} end
-  elseif kind == MEMBER_LEFT and d then
-    local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
-    self.announced[from] = nil
-    for _, open in pairs(self.opened) do open.waiting[from] = nil end
-  elseif kind == RELAYED then
+  local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
+  if kind == RELAYED and channel ~= ANNOUNCE then
     local open = self.opened[channel]
-    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then
-      open.waiting[a + b * 0x100 + c * 0x10000 + d * 0x1000000] = body
-      return true, kind
-    end
-    if channel ~= room.ANNOUNCE then
-      if room.DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
-      return true, kind
-    end
-    local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
-    if #body > room.ANNOUNCE_MOST or self.announced[from] then
+    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then open.waiting[id] = body
+    elseif DROPPED[channel] then self.dropped = self.dropped + 1
+    else self.ignored = self.ignored + 1 end
+    return true, kind
+  end
+  if kind == RELAYED then
+    if #body > room.ANNOUNCE_MOST or self.announced[id] then
       self.ignored = self.ignored + 1
       return true, kind
     end
-    self.announced[from] = true
+    self.announced[id] = true
+  elseif kind == MEMBER_LEFT and id then
+    self.announced[id] = nil
+    for _, open in pairs(self.opened) do open.waiting[id] = nil end
+  elseif kind == JOINED or kind == LEFT_ROOM then
+    self.announced = {}
+    for _, open in pairs(self.opened) do open.waiting = {} end
   end
-  return false, kind
+  return false, kind, id
 end
 
 function take.RoomLeft(self, m)
