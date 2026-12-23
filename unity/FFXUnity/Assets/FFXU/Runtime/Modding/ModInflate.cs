@@ -44,16 +44,17 @@ namespace FFXU.Modding
 
         private sealed class Inflater
         {
-            private const int MaxBits = 15, FastBits = 9;
+            private const int MaxBits = 15, FastBits = 9, FewFastBits = 7; // the second for the small codes
             private const string EndsEarly = "the stream ends early", Bad = "not a deflate stream", TooLong = "over the cap",
                 Hollow = "too many blocks for its data";
 
-            // What a block costs before its first byte: one with codes of its own builds two tables, about what 128 of the
-            // others cost. A stream may spend FreeWork, and 2 more for each byte it wrote. That covers an encoder that
-            // flushes after every byte (2 blocks a byte, fixed codes), and codes of a block's own for every 64 bytes, far
-            // more than an encoder makes unless it is flushed that often. The worst such stream is about 3 ms for 64 KiB written, 6 times
-            // an ordinary one.
-            private const long OwnCodesWork = 128, FreeWork = 8192, WorkPerByte = 2;
+            // What a block costs before its first byte: one with codes of its own reads and builds two tables, 2 to 4 us, and
+            // counts as 512 of the others. A stream may spend FreeWork, and 2 more for each byte it wrote. That covers an
+            // encoder that flushes after every byte (2 blocks a byte, fixed codes), 64 blocks with codes of their own for
+            // free, and one more for every 256 bytes: an encoder makes more only when it is flushed that often. The worst
+            // such stream of 64 KiB takes about 1.5 ms, 3 ms when the stream itself is longer than what it holds; an
+            // ordinary one 0.5 ms.
+            private const long OwnCodesWork = 512, FreeWork = 32768, WorkPerByte = 2;
 
             // lengths 3-258 (codes 257-285) and distances 1-32768 (codes 0-29): base values and extra bits, RFC 1951 3.2.5
             private static readonly ushort[] LengthBase =
@@ -74,8 +75,15 @@ namespace FFXU.Modding
             private sealed class Code
             {
                 public readonly ushort[] Count = new ushort[MaxBits + 1], Symbol = new ushort[288];
-                public readonly ushort[] Fast = new ushort[1 << FastBits]; // symbol << 4 | length; 0 is no short code
+                public readonly ushort[] Fast; // symbol << 4 | length; 0 is no short code
+                private readonly int _fastBits;
                 private readonly int[] _offset = new int[MaxBits + 2], _next = new int[MaxBits + 2]; // Build's own
+
+                public Code(int fastBits)
+                {
+                    _fastBits = fastBits;
+                    Fast = new ushort[1 << fastBits];
+                }
 
                 /// <summary>Builds the code from its symbols' lengths. How many codes of the longest length go unused: 0 is
                 /// a complete code, below 0 more symbols than codes.</summary>
@@ -91,6 +99,7 @@ namespace FFXU.Modding
                         if (left < 0) return left;
                     }
                     int[] offset = _offset, next = _next;
+                    ushort[] fast = Fast;
                     offset[1] = next[1] = 0;
                     for (int len = 1; len <= MaxBits; len++)
                     {
@@ -103,13 +112,23 @@ namespace FFXU.Modding
                         if (len == 0) continue;
                         Symbol[offset[len]++] = (ushort)s;
                         int code = next[len]++;
-                        if (len > FastBits) continue;
-                        int reversed = 0; // codes come highest bit first, the bit buffer lowest first
-                        for (int b = 0; b < len; b++) reversed |= ((code >> b) & 1) << (len - 1 - b);
-                        for (int at = reversed; at < Fast.Length; at += 1 << len) Fast[at] = (ushort)(s << 4 | len);
+                        if (len > _fastBits) continue;
+                        // codes come highest bit first, the bit buffer lowest first
+                        ushort entry = (ushort)(s << 4 | len);
+                        for (int at = Reversed[code] >> (FastBits - len); at < fast.Length; at += 1 << len) fast[at] = entry;
                     }
                     return left;
                 }
+            }
+
+            // the FastBits bits of a number in the other order (before the fixed codes, whose building reads it)
+            private static readonly ushort[] Reversed = ReversedBits();
+
+            private static ushort[] ReversedBits()
+            {
+                var all = new ushort[1 << FastBits];
+                for (int i = 1; i < all.Length; i++) all[i] = (ushort)(all[i >> 1] >> 1 | (i & 1) << (FastBits - 1));
+                return all;
             }
 
             // the codes of every fixed block (RFC 1951 3.2.6): built once, only read after that
@@ -120,7 +139,7 @@ namespace FFXU.Modding
             {
                 var lengths = new byte[n];
                 for (int s = 0; s < n; s++) lengths[s] = (byte)length(s);
-                var code = new Code();
+                var code = new Code(FastBits);
                 code.Build(lengths, 0, n);
                 return code;
             }
@@ -130,7 +149,7 @@ namespace FFXU.Modding
             private byte[] _out;
             private int _at, _length, _bitCount;
             private uint _bits;
-            private readonly Code _symbols = new Code(), _distances = new Code();
+            private readonly Code _symbols = new Code(FastBits), _distances = new Code(FewFastBits), _orders = new Code(FewFastBits);
             private readonly byte[] _lengths = new byte[320];
 
             public Inflater(byte[] packed, int max)
@@ -200,7 +219,8 @@ namespace FFXU.Modding
             private int Decode(Code c)
             {
                 if (_bitCount < MaxBits) Fill();
-                int fast = c.Fast[_bits & ((1 << FastBits) - 1)];
+                ushort[] table = c.Fast;
+                int fast = table[_bits & (uint)(table.Length - 1)];
                 int length = fast & 15;
                 if (length != 0 && length <= _bitCount)
                 {
@@ -269,10 +289,10 @@ namespace FFXU.Modding
                     if (n < 0) return EndsEarly;
                     _lengths[LengthOrder[i]] = (byte)n;
                 }
-                if (_symbols.Build(_lengths, 0, 19) != 0) return Bad;
+                if (_orders.Build(_lengths, 0, 19) != 0) return Bad;
                 for (int i = 0; i < symbols + distances;)
                 {
-                    int s = Decode(_symbols);
+                    int s = Decode(_orders);
                     if (s < 0) return s == -1 ? EndsEarly : Bad;
                     if (s < 16) { _lengths[i++] = (byte)s; continue; }
                     if (s == 16 && i == 0) return Bad; // repeats the length before, and there is none
