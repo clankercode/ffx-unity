@@ -35,6 +35,7 @@ local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
 local BOOT, HANDOVER = 2, 4
+local NOT_IN_ROOM = 6 -- an Error's code
 -- A lost link and a closed room this close together are one event: the relay went, and closed its rooms first.
 local SAME_MOMENT = 1000
 
@@ -159,6 +160,9 @@ end
 
 function on.error(code, text)
   ffxu.log("the relay refused (" .. code .. "): " .. text)
+  -- a LeaveRoom or an announce that crossed the room's end: the window has said how it ended, and a join asked for since
+  -- is still on its way (no join is refused with this)
+  if code == NOT_IN_ROOM and not room:joined() then return end
   joining = nil
   -- the relay may have dropped our LeaveRoom unread (9, its rate): then it goes out again; else the player may press again
   if leaving then
