@@ -47,6 +47,8 @@ namespace FFXU.Modding
         LoopChanged,
         // API 56 (lane B595)
         NetState,
+        // API 59 (lane B599)
+        SceneChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -154,6 +156,7 @@ namespace FFXU.Modding
             "magic_urn",
             "loop_changed",
             "net_state",
+            "scene_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -187,6 +190,8 @@ namespace FFXU.Modding
         private const int FirstApi51Event = (int)ModEvent.LoopChanged;
         /// <summary>Lane B595: the first event of API 56 (net_state).</summary>
         private const int FirstApi56Event = (int)ModEvent.NetState;
+        /// <summary>Lane B599: the first event of API 59 (scene_changed).</summary>
+        private const int FirstApi59Event = (int)ModEvent.SceneChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -652,6 +657,7 @@ end";
                 m.MagicUrn = new Table(script);
                 m.State.Set("magic_urn", ReadOnly(m, m.MagicUrn, "ffxu.state.magic_urn"));
             }
+            if (m.Manifest.Api >= 59) Api59Tables(m); // lane B599 (mp-field-read): ffxu.state.scene
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -903,6 +909,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi59Event && m.Manifest.Api < 59) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 59 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi56Event && m.Manifest.Api < 56) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 56 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi51Event && m.Manifest.Api < 51) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 51 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi46Event && m.Manifest.Api < 46) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 46 (mod.toml says api = {m.Manifest.Api})");
@@ -1181,6 +1188,7 @@ end";
             StopApi50(m); // lane B506
             StopApi51(m); // lane B524
             StopApi56(m); // lane B595
+            StopApi59(m); // lane B599
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1236,13 +1244,9 @@ end";
             Flag(m, all, ref p.Movie, s.Movie, "movie");
             Flag(m, all, ref p.Menu, s.Menu, "menu");
             Flag(m, all, ref p.Control, s.Control, "control");
-            if (all || p.HasLeader != s.HasLeader || p.LeaderX != s.LeaderX || p.LeaderY != s.LeaderY || p.LeaderZ != s.LeaderZ)
-            {
-                p.HasLeader = s.HasLeader; p.LeaderX = s.LeaderX; p.LeaderY = s.LeaderY; p.LeaderZ = s.LeaderZ;
-                m.Leader.Set("x", s.HasLeader ? DynValue.NewNumber(s.LeaderX) : DynValue.Nil);
-                m.Leader.Set("y", s.HasLeader ? DynValue.NewNumber(s.LeaderY) : DynValue.Nil);
-                m.Leader.Set("z", s.HasLeader ? DynValue.NewNumber(s.LeaderZ) : DynValue.Nil);
-            }
+            bool hadLeader = p.HasLeader;
+            PushLeader(m, s, p, all); // lane B599: kept numbers, so a walking leader allocates nothing
+            p.HasLeader = s.HasLeader;
             for (int i = 0; i < s.Party.Count; i++)
             {
                 var now = s.Party[i];
@@ -1278,6 +1282,7 @@ end";
             if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
             if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
+            if (m.Manifest.Api >= 59) PushState59(m, all, hadLeader); // lane B599
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 
