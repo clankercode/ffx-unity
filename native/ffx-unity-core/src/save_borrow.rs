@@ -40,7 +40,8 @@ const SAVE_MACHINE_CLOSE: u32 = 6;
 /// What a refused save says to the player.
 pub(crate) const REFUSED: &str = "Saving is off during a shared battle.";
 
-/// Everything that can write a save, or that leads to one.
+/// Everything that can write a save, or that leads to one; and the edits of the live block that have no answer of
+/// their own to refuse with ([`Writer::edits`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Writer {
     /// FFXU's own packs: Save anywhere, quick save, the save screen, the export, the autosave copies.
@@ -51,11 +52,15 @@ pub(crate) enum Writer {
     AutosaveFile,
     MenuSlot,
     DebugSave,
+    /// The Esc menu's Change parameters: every item, every ability, the most gil (`crate::esc`).
+    Boosters,
+    /// The battle party and the self-checks' edits (`crate::game::Job::writes_save`).
+    GameEdit,
 }
 
 impl Writer {
     #[cfg(test)]
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Pack,
         Self::NeedAutoSave,
         Self::AutoSave,
@@ -63,6 +68,8 @@ impl Writer {
         Self::AutosaveFile,
         Self::MenuSlot,
         Self::DebugSave,
+        Self::Boosters,
+        Self::GameEdit,
     ];
 
     fn name(self) -> &'static str {
@@ -74,11 +81,23 @@ impl Writer {
             Self::AutosaveFile => "autosave file",
             Self::MenuSlot => "save menu slot",
             Self::DebugSave => "debugSave",
+            Self::Boosters => "boosters (Esc menu)",
+            Self::GameEdit => "battle party or self-check edit",
         }
     }
 
-    fn bit(self) -> u8 {
-        1 << self as u8
+    /// Changes the live block and writes no file.
+    fn edits(self) -> bool {
+        matches!(self, Self::Boosters | Self::GameEdit)
+    }
+
+    /// What its refusal says to the player.
+    fn text(self) -> &'static str {
+        if self.edits() { NOT_WHILE_BORROWED } else { REFUSED }
+    }
+
+    fn bit(self) -> u16 {
+        1 << self as u16
     }
 }
 
@@ -90,7 +109,7 @@ struct Guard {
     /// The game's save buffer holds a pack of a borrowed block.
     tainted: bool,
     /// The writers refused in this shared battle ([`Writer::bit`]); each is logged once.
-    refused: u8,
+    refused: u16,
 }
 
 impl Guard {
@@ -104,8 +123,8 @@ impl Guard {
 
     /// Whether `writer` is refused now, and whether that is its first refusal in this battle.
     fn refuse(&mut self, writer: Writer) -> (bool, bool) {
-        // FFXU packs the live block itself, so an old pack in the game's buffer is nothing to it.
-        let refused = self.borrowed || (self.tainted && writer != Writer::Pack);
+        // FFXU packs the live block itself, so an old pack in the game's buffer is nothing to it, nor to an edit.
+        let refused = self.borrowed || (self.tainted && writer != Writer::Pack && !writer.edits());
         let first = refused && self.refused & writer.bit() == 0;
         if refused {
             self.refused |= writer.bit();
@@ -165,7 +184,7 @@ pub(crate) fn refuses(writer: Writer) -> bool {
     let (refused, first) = guard().refuse(writer);
     if first {
         ffx_host::log::note(&format!("ffx save-borrow: refused {}", writer.name()));
-        events().push(json!({"kind": "refused", "writer": writer.name(), "text": REFUSED}));
+        events().push(json!({"kind": "refused", "writer": writer.name(), "text": writer.text()}));
     }
     refused
 }
@@ -960,6 +979,7 @@ mod tests {
         assert!(g.refuse(Writer::AutosaveFile).0);
         assert!(g.refuse(Writer::MenuSlot).0);
         assert!(!g.refuse(Writer::Pack).0, "FFXU packs the live block, which is the player's again");
+        assert!(!g.refuse(Writer::Boosters).0 && !g.refuse(Writer::GameEdit).0, "nor does an edit read that pack");
         g.packed(false);
         assert!(g.refuse(Writer::AutoSave).0, "a pack somewhere else leaves the buffer as it is");
         g.packed(true);
@@ -1225,15 +1245,7 @@ mod tests {
     #[test]
     fn a_second_borrow_that_fails_says_the_block_is_back() {
         use crate::map_jump::{CURRENT_MAP, MENU_RESERVE};
-        const CHILD: &str = "FFXU_SAVE_BORROW_FAILED";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "save_borrow::tests::a_second_borrow_that_fails_says_the_block_is_back"])
-                .args(["--nocapture", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "{status}");
+        if !crate::test_support::alone("save_borrow::tests::a_second_borrow_that_fails_says_the_block_is_back") {
             return;
         }
         // No game code here, so the call that rebuilds the grid's totals fails.

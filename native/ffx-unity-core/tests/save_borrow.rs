@@ -77,6 +77,11 @@ unsafe extern "C" {
     ) -> i32;
     fn ffxu_soundtrack_apply(g: *mut GameHandle, original: i32) -> i64;
     fn ffxu_cloister_start(g: *mut GameHandle, take_prize: i32) -> i32;
+    fn ffxu_dev_clear_airship_destinations(g: *mut GameHandle) -> i64;
+    fn ffxu_parameters_enabled(g: *mut GameHandle) -> i32;
+    fn ffxu_parameters_request(g: *mut GameHandle, action: i32) -> i64;
+    fn ffxu_parameters_result(g: *mut GameHandle, ticket: i64) -> i64;
+    fn ffxu_set_battle_party(g: *mut GameHandle, party: *const u8, len: u32) -> i32;
 }
 
 const CHILD: &str = "FFXU_SAVE_BORROW_SCENE";
@@ -847,37 +852,117 @@ fn a_second_borrow_in_another_room_keeps_the_place() {
 /// What every edit of the live block answers while it is borrowed.
 const REFUSED: &str = "Not during a shared multiplayer battle.";
 
-#[test]
-fn the_editor_and_grants_are_refused_while_borrowed() {
-    in_child("the_editor_and_grants_are_refused_while_borrowed", |run| {
-        run.borrowed();
-        run.park(true);
-        let before = run.block();
+/// Every export that writes the live block and can be called without a player, each with a request that would change
+/// it; `Err` is what the refusal said. **A new writer of the block gets a line here** (and a gate). Those that need a
+/// self-check's command line refuse this process anyway: their gate is `game::Job::writes_save`'s.
+type Writer = (&'static str, fn(&Run) -> Result<(), String>);
+const WRITERS: [Writer; 15] = [
+    ("save editor", |run| {
         let edit = CString::new(r#"{"op":"set_ronso_rage","cmd":12403,"unlocked":true}"#).unwrap();
+        run.edit(unsafe { ffxu_save_editor_apply(run.g, edit.as_ptr()) })
+    }),
+    ("items", |run| run.edit(unsafe { ffxu_grant_items(run.g, [0x2000].as_ptr(), [7].as_ptr(), 1) })),
+    ("AP", |run| run.edit(unsafe { ffxu_grant_ap(run.g, 1, 100) })),
+    ("ability curator", |run| {
         let ability = CString::new(r#"{"op":"set_ability","chr":0,"cmd":12294,"learned":true}"#).unwrap();
-        let asks: [(&str, &dyn Fn() -> i64); 7] = [
-            ("save editor", &|| unsafe { ffxu_save_editor_apply(run.g, edit.as_ptr()) }),
-            ("items", &|| unsafe { ffxu_grant_items(run.g, [0x2000].as_ptr(), [7].as_ptr(), 1) }),
-            ("AP", &|| unsafe { ffxu_grant_ap(run.g, 1, 100) }),
-            ("ability curator", &|| unsafe { ffxu_ability_curator_apply(run.g, ability.as_ptr()) }),
-            ("primers", &|| unsafe { ffxu_learn_primers(run.g, 0x3ff_ffff) }),
-            ("airship", &|| unsafe { ffxu_unlock_airship_destinations(run.g, 0x7f5) }),
-            ("blitzball goals", &|| unsafe { ffxu_set_blitz_goals(run.g, 1, 0, 9) }),
-        ];
-        for (name, ask) in asks {
-            let said = run.ticket(ask());
-            assert_eq!(said["ok"], false, "{name}: {said}");
-            assert_eq!(said["error"], REFUSED, "{name}");
-        }
-        // Those with an answer of their own.
+        run.edit(unsafe { ffxu_ability_curator_apply(run.g, ability.as_ptr()) })
+    }),
+    ("primers", |run| run.edit(unsafe { ffxu_learn_primers(run.g, 0x3ff_ffff) })),
+    ("airship", |run| run.edit(unsafe { ffxu_unlock_airship_destinations(run.g, 0x7f5) })),
+    ("airship, cleared", |run| run.edit(unsafe { ffxu_dev_clear_airship_destinations(run.g) })),
+    ("blitzball goals", |run| run.edit(unsafe { ffxu_set_blitz_goals(run.g, 1, 0, 9) })),
+    ("rename", |run| {
         let mut said = vec![0; 512];
         let name = CString::new("Guest").unwrap();
-        assert_eq!(unsafe { ffxu_char_rename_apply(run.g, 0, name.as_ptr(), said.as_mut_ptr(), 512) }, -1);
-        assert_eq!(unsafe { CStr::from_ptr(said.as_ptr()) }.to_str(), Ok(REFUSED));
-        assert_eq!(unsafe { ffxu_soundtrack_apply(run.g, 1) }, 0);
-        assert_eq!(run.error(), REFUSED);
+        match unsafe { ffxu_char_rename_apply(run.g, 0, name.as_ptr(), said.as_mut_ptr(), 512) } {
+            -1 => Err(unsafe { CStr::from_ptr(said.as_ptr()) }.to_str().unwrap().to_owned()),
+            _ => Ok(()),
+        }
+    }),
+    ("soundtrack", |run| match unsafe { ffxu_soundtrack_apply(run.g, 1) } {
+        0 => Err(run.error()),
+        _ => Ok(()),
+    }),
+    ("cloister", |run| {
         assert_eq!(unsafe { ffxu_cloister_start(run.g, 0) }, 1);
-        assert_eq!(run.result("cloister"), format!("err cloister skip refused: {REFUSED}"));
-        assert_eq!(differences(&without_clock(&run.block()), &without_clock(&before)), [""; 0]);
+        let said = run.result("cloister");
+        said.strip_prefix("err cloister skip refused: ").map_or(Ok(()), |why| Err(why.to_owned()))
+    }),
+    ("booster, items", |run| run.booster(0)),
+    ("booster, abilities", |run| run.booster(1)),
+    ("booster, gil", |run| run.booster(2)),
+    ("battle party", |run| {
+        match unsafe { ffxu_set_battle_party(run.g, [6u8, 5, 4, 3, 2, 1, 0, 0xff].as_ptr(), 8) } {
+            0 => Err(run.error()),
+            _ => {
+                // Served at a frame's start: the next request's update has it.
+                run.park(false);
+                run.result("battle party updated");
+                run.park(true);
+                Ok(())
+            }
+        }
+    }),
+];
+
+impl Run {
+    /// The answer of a ticket call as a writer's.
+    fn edit(&self, ticket: i64) -> Result<(), String> {
+        let said = self.ticket(ticket);
+        if said["ok"] == false { Err(said["error"].as_str().unwrap().to_owned()) } else { Ok(()) }
+    }
+
+    /// The Esc menu's boosters (0 every item, 1 every ability, 2 the most gil); the game is parked, as they need.
+    fn booster(&self, action: i32) -> Result<(), String> {
+        // The last request's update may still run: until the game is parked again this one is not even looked at.
+        self.wait("parked", || unsafe { ffxu_is_paused(self.g) } == 1);
+        let ticket = unsafe { ffxu_parameters_request(self.g, action) };
+        if ticket == 0 {
+            return Err(self.error());
+        }
+        self.wait("booster", || unsafe { ffxu_parameters_result(self.g, ticket) } != 0);
+        if unsafe { ffxu_parameters_result(self.g, ticket) } > 0 { Ok(()) } else { Err("refused late".into()) }
+    }
+}
+
+#[test]
+fn every_writer_is_refused_while_borrowed() {
+    in_child("every_writer_is_refused_while_borrowed", |run| {
+        run.wait("boosters", || unsafe { ffxu_parameters_enabled(run.g) } == 1);
+        run.borrowed();
+        run.park(true);
+        assert_eq!(run.events(), Vec::<serde_json::Value>::new());
+        // One look at the whole block after each, so that a writer nobody thought of is named.
+        let mut wrong = Vec::new();
+        if unsafe { ffxu_parameters_enabled(run.g) } != 0 {
+            wrong.push("the boosters' rows are not grey".to_owned());
+        }
+        for (name, ask) in WRITERS {
+            let before = without_clock(&run.block());
+            // Another error text first: the last writer's refusal must not pass for this one's.
+            assert_eq!(unsafe { ffxu_request_save_borrow(run.g, std::ptr::null(), 0, 0) }, 0);
+            let said = ask(run);
+            if said != Err(REFUSED.to_owned()) {
+                wrong.push(format!("{name}: {said:?}"));
+            }
+            let changed = differences(&without_clock(&run.block()), &before);
+            if !changed.is_empty() {
+                wrong.push(format!("{name} changed {changed:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // Told to the player once, with the edits' text and not the saves'.
+        let told: Vec<_> = run.events().into_iter().filter(|e| e["writer"] == "boosters (Esc menu)").collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!((&told[0]["kind"], &told[0]["text"]), (&"refused".into(), &REFUSED.into()));
+
+        // The player's own block again: they work, whatever pack of the host's the game's buffer still holds.
+        assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+        run.restored();
+        run.park(false);
+        run.wait("boosters again", || unsafe { ffxu_parameters_enabled(run.g) } == 1);
+        run.park(true);
+        assert_eq!(run.booster(2), Ok(()));
+        assert_eq!(u32_at(&run.block(), GIL), 999_999_999);
     });
 }

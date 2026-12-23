@@ -69,7 +69,8 @@ int32_t ffxu_cloth_address(ffxu_game *g, ffxu_buf *out);
 
 int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t formation);
 /* Queues eight party slots (0xff for empty) on the game thread before a
- * subsequently queued battle. Completion appears in ffxu_request_results. */
+ * subsequently queued battle. Completion appears in ffxu_request_results.
+ * Refused (0) while the save block is borrowed (lane B601): it is part of it. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
 /* Self-checks only (lane B21): fills party actor `actor`'s Overdrive gauge
  * to its full mark at the battle's first turn menu, as ffx-rust's
