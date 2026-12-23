@@ -38,8 +38,9 @@ What is sent, in a Wander room only and while the link is up:
 - **No capability is advertised**: both capability bytes of every Pose are 0. Its tail about the Possess mode claims
   nothing: slot 0xFF, key 0.
 - What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
-  a character, or in another room, is hidden. Figures move by the relay's clock and are smoothed by FFXU. While our own
-  link is being resumed nobody is drawn.
+  a character, or in another room, is hidden, and so is one whose link is lost or who is away: their card says which, and
+  not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
+  resumed nobody is drawn.
 - The members' cards show the name of each one's place, cut to 60 letters, and "here" for those in our room. Of somebody
   who was in the relay's room before us and stands elsewhere, the name is known only once they change rooms: "Elsewhere"
   until then, and "Unknown" before their first Pose. Places are for show only: nothing is decided by one.
@@ -48,8 +49,10 @@ What is sent, in a Wander room only and while the link is up:
   seven. That is the rule all clients share, so when somebody leaves, everybody after them on Auto becomes the figure
   before, once, and in every client the same. Who wants to keep theirs picks one.
 - What it costs with everybody walking (EditMode on local-box, 3000 frames a run, lobby and presence together; it differs from
-  run to run): about 0.25 to 0.4 ms a frame on average with 8 members, 0.4 to 0.5 ms with 8 more who watch, p99 1 to 3 ms,
-  the window open or shut. Each run also had single frames of some tens of ms; why was not looked into.
+  run to run): about 0.25 to 0.4 ms a frame on average with 8 members, 0.4 to 0.55 ms with 8 more who watch, p99 1 to 5 ms,
+  the window open or shut. The longest single frame of each run, 34 to 46 ms, had a garbage collection of the whole editor
+  in it (two or three frames a run have one); the longest without took 5 to 10 ms. The mod itself makes garbage, more with
+  more players walking. What a collection costs in a player was not measured.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
@@ -65,9 +68,10 @@ What is sent, in a Wander room only and while the link is up:
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
-  after (at most 17,761 in the tests: floods in rooms of 8 and of 16, and a whole room walking through a door
-  together). Of what waits to be read, only a member's newest update, link state and announce count, and only the
-  room's newest settings and table of pings: a game that stood still for two minutes comes back to its room.
+  after (at most 17,854 in the tests: floods in rooms of 8 and of 16, a whole room walking through a door
+  together, and a full room left and joined again). Of what waits to be read, only a member's newest update, link state
+  and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes
+  comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
   at 15). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
