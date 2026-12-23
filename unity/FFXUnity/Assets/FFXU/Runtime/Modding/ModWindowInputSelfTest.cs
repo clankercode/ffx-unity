@@ -15,9 +15,10 @@ namespace FFXU.Modding
     /// <summary>
     /// <c>--selftest-mod-window-input --devsave=7 --mods --assume-focus</c>: a throwaway mod, written into the run's own mods
     /// folder, opens a window with more rows than it shows at the left and a resizable one at the bottom right. A virtual mouse turns the wheel
-    /// over the first and beside it, with the game's camera and with the Free camera: over it the window scrolls and neither
-    /// the game nor the view hears it; beside it they do. Then it drags the second window's grip out and back: the grip
-    /// stays under the pointer and the window keeps its right and bottom edges. Pictures go to <c>--shots=DIR</c>
+    /// over the first and beside it with the game's camera: over it the window scrolls and the game hears nothing; beside it
+    /// the game does. It drags the second window's grip out and back: the grip stays under the pointer and the window keeps
+    /// its right and bottom edges. Then the Free camera, with its cursor locked and, at a save sphere's choice, free (lane
+    /// B41): the wheel over the window scrolls it alone, beside it the view alone. Pictures go to <c>--shots=DIR</c>
     /// (default <c>mod-window-input</c> under the data folder).
     /// </summary>
     internal sealed class ModWindowInputSelfTest : MonoBehaviour
@@ -25,6 +26,7 @@ namespace FFXU.Modding
         private const string ModId = "window-input-check";
         private bool _started, _done;
         private Mouse _mouse;
+        private SelfTestInput _keys;
         private string _shots;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -71,6 +73,7 @@ ffxu.ui.window('size', { title = 'Sizes', anchor = 'bottom_right', x = -30, y = 
         private void OnDestroy()
         {
             if (_mouse != null && _mouse.added) InputSystem.RemoveDevice(_mouse);
+            _keys?.Dispose();
         }
 
         private static IEnumerator Until(Func<bool> met, double seconds)
@@ -95,11 +98,11 @@ ffxu.ui.window('size', { title = 'Sizes', anchor = 'bottom_right', x = -30, y = 
             yield return Frames(3);
         }
 
-        private IEnumerator Notches(Vector2 at, int count)
+        private IEnumerator Notches(Vector2 at, int count, int way)
         {
             for (int n = 0; n < count; n++)
             {
-                InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, scroll = new Vector2(0, -1) });
+                InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, scroll = new Vector2(0, way) });
                 yield return Frames(1);
                 InputSystem.QueueStateEvent(_mouse, new MouseState { position = at });
                 yield return Frames(2);
@@ -139,35 +142,26 @@ ffxu.ui.window('size', { title = 'Sizes', anchor = 'bottom_right', x = -30, y = 
             var over = views.ScreenOf(views.WorldBoundOf(scroll).Value.center);
             var off = new Vector2(Screen.width * 0.5f, Screen.height * 0.75f);
 
-            foreach (var mode in new[] { CameraMode.Game, CameraMode.Free })
+            string wrong = null;
+            // eight notches with the pointer at one place: what the game, the view and the window made of them
+            IEnumerator Turn(string where, Vector2 at, int way, Func<int, float, float, bool> right, string shot = null)
             {
-                yield return Move(over); // over the window before the mode may lock the cursor
-                modes.Ask(mode);
-                yield return Until(() => modes.Drawn == mode, 5);
-                if (modes.Drawn != mode) { Finish(false, $"the {mode} camera was not drawn ({modes.Suspended})"); yield break; }
-                yield return Until(() => false, 1);
-                foreach (bool window in new[] { true, false })
-                {
-                    if (!window) yield return Move(off);
-                    var at = window ? over : off;
-                    int sent = GameInput.WheelsSent;
-                    float fov = cam.fieldOfView, rows = views.BodyScrolled(scroll);
-                    bool taken = ModWindowInput.Wheel;
-                    yield return Notches(at, 8);
-                    int toGame = GameInput.WheelsSent - sent;
-                    float turned = cam.fieldOfView - fov, moved = views.BodyScrolled(scroll) - rows;
-                    string said = Say($"{mode} camera, wheel {(window ? "over" : "beside")} the window: to the game {toGame}, view {turned:F2} degrees, window {moved:F0} px (cursor {Cursor.lockState}, window has the wheel {taken})");
-                    Log(said);
-                    bool own = mode == CameraMode.Free;
-                    bool ok = window
-                        ? toGame == 0 && Mathf.Abs(turned) < 0.05f && moved > 20f
-                        : toGame > 0 && Mathf.Abs(moved) < 0.5f && (!own || turned > 1f);
-                    if (window && own) yield return Shot("free-camera-wheel-over-window");
-                    if (!ok) { Finish(false, said); yield break; }
-                }
+                yield return Move(at);
+                int sent = GameInput.WheelsSent;
+                float fov = cam.fieldOfView, rows = views.BodyScrolled(scroll);
+                yield return Notches(at, 8, way);
+                int toGame = GameInput.WheelsSent - sent;
+                float turned = Mathf.Abs(cam.fieldOfView - fov), moved = Mathf.Abs(views.BodyScrolled(scroll) - rows);
+                string said = Say($"{where}: to the game {toGame}, view {turned:F2} degrees, window {moved:F0} px (cursor {Cursor.lockState}, the window has the wheel: {ModWindowInput.Wheel})");
+                Log(said);
+                if (shot != null) yield return Shot(shot);
+                if (!right(toGame, turned, moved)) wrong = said;
             }
-            modes.Ask(CameraMode.Game);
-            yield return Until(() => modes.Drawn == CameraMode.Game && Cursor.lockState == CursorLockMode.None, 5);
+
+            yield return Turn("game camera, wheel over the window", over, -1, (game, view, window) => game == 0 && view < 0.05f && window > 20f);
+            if (wrong != null) { Finish(false, wrong); yield break; }
+            yield return Turn("game camera, wheel beside the window", off, -1, (game, view, window) => game == 8 && window < 0.5f);
+            if (wrong != null) { Finish(false, wrong); yield break; }
 
             foreach (var pull in new[] { new Vector2(-120, 80), new Vector2(60, -40) })
             {
@@ -188,7 +182,40 @@ ffxu.ui.window('size', { title = 'Sizes', anchor = 'bottom_right', x = -30, y = 
                 if (off2.magnitude > 3f || Mathf.Abs(now.xMax - edges.xMax) > 1f || Mathf.Abs(now.yMax - edges.yMax) > 1f || (pull.x < 0 ? !grew : !shrank))
                 { Finish(false, said); yield break; }
             }
-            Finish(true, "the wheel over a mod window is the window's alone, beside it the game's and the Free camera's; a bottom-right window's grip follows the pointer");
+
+            // the Free camera in the field: its cursor is locked, and the virtual mouse's place still says what it is over
+            // (a real locked mouse stays at the middle of the screen)
+            modes.Ask(CameraMode.Free);
+            yield return Until(() => modes.Drawn == CameraMode.Free && Cursor.lockState == CursorLockMode.Locked, 5);
+            modes.SetFreeFovForTest(60);
+            yield return Turn("Free camera, wheel over the window", over, 1, (game, view, window) => game == 0 && view < 0.05f && window > 20f);
+            if (wrong != null) { Finish(false, wrong); yield break; }
+            yield return Turn("Free camera, wheel beside the window", off, 1, (game, view, window) => game == 0 && view > 1f && window < 0.5f);
+            if (wrong != null) { Finish(false, wrong); yield break; }
+            modes.Ask(CameraMode.Game);
+            yield return Until(() => modes.Drawn == CameraMode.Game && Field(), 5);
+            yield return Until(() => false, 1);
+
+            // the save sphere developer save 7 starts beside: its choice frees the cursor in the Free camera
+            _keys = new SelfTestInput();
+            _keys.EnsureKeyboard();
+            bool Choice() => Ui.Instance?.Messages?.Choices != null;
+            for (double end = Time.realtimeSinceStartupAsDouble + 15; !Choice() && Time.realtimeSinceStartupAsDouble < end;)
+            {
+                yield return _keys.Tap(Key.C, SelfTestInput.GameHoldSeconds);
+                yield return Until(Choice, 0.8);
+            }
+            if (!Choice()) { Finish(false, "the save sphere gave no choice"); yield break; }
+            modes.Ask(CameraMode.Free);
+            yield return Until(() => modes.Drawn == CameraMode.Free, 5);
+            modes.SetFreeFovForTest(60);
+            yield return Until(() => false, 0.5);
+            if (!modes.CursorFreed || Cursor.lockState != CursorLockMode.None) { Finish(false, $"the choice did not free the cursor ({Cursor.lockState})"); yield break; }
+            yield return Turn("Free camera at a choice, wheel over the window", over, -1, (game, view, window) => game == 0 && view < 0.05f && window > 20f, "free-camera-wheel-over-window");
+            if (wrong != null) { Finish(false, wrong); yield break; }
+            yield return Turn("Free camera at a choice, wheel beside the window", off, -1, (game, view, window) => game == 0 && view > 1f && window < 0.5f);
+            if (wrong != null) { Finish(false, wrong); yield break; }
+            Finish(true, "one turn of the wheel does one thing, over a mod window and beside it, with the game's camera and the Free camera; a bottom-right window's grip follows the pointer");
         }
 
         private void Finish(bool ok, string detail)
