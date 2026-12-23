@@ -62,13 +62,14 @@ What is sent, in a Wander room only and while the link is up:
 - A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
-- What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped after
-  (measured, in rooms of 8 and of 16: at most 17,044 in the tests' floods, a whole room at once included, and 17,682 in
-  1,191 random mixes). Of what waits to be read, only a member's newest update, link state and announce count, and only the
+- What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
+  after (at most 17,761 in the tests: floods in rooms of 8 and of 16, and a whole room walking through a door
+  together). Of what waits to be read, only a member's newest update, link state and announce count, and only the
   room's newest settings and table of pings: a game that stood still for two minutes comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
-  frames a second or more. **Several at once can**: the link then closes with "inbox full", and the player is out of the
-  room. So can one at under 10 frames a second. This version cannot remove a member, even as the host.
+  frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
+  at 15). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
+  one at under 10 frames a second. This version cannot remove a member, even as the host.
 - In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
 - The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
