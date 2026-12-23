@@ -16,7 +16,7 @@ namespace FFXU.Modding
     /// </summary>
     internal sealed class ModTextFields
     {
-        internal const string Class = "mod-text-input";
+        internal const string Class = "mod-text-input", EmptyClass = "mod-text-input--empty";
 
         private sealed class Field
         {
@@ -40,11 +40,21 @@ namespace FFXU.Modding
         /// <summary>How long a mod must have asked for nothing before its asks are heard again, once the player left its field.</summary>
         internal const double QuietSeconds = 1;
 
+        /// <summary>The last character typed into a field, or the last frame the game ran in, whichever is later.</summary>
+        private double _typedAt;
+
+        /// <summary>How long the player must have typed nothing before a field gives the keys to the stopped game's screen.</summary>
+        internal const double StoppedSeconds = 1;
+
         /// <summary>The windows' clock (seconds), set each frame before they are laid out.</summary>
         internal double Now;
 
         /// <summary>EditMode tests: the host whose input is held (they have no <see cref="GameHost.Instance"/>).</summary>
         internal GameHost HostForTest;
+
+        /// <summary>EditMode tests: an input method is in the middle of a character.</summary>
+        internal bool ComposingForTest;
+        private bool Composing => ComposingForTest || _focused != null && Input.compositionString.Length > 0;
 
         internal ModTextFields(ModHost host) => _host = host;
 
@@ -125,14 +135,20 @@ namespace FFXU.Modding
         private static void Show(Field f, int caret)
         {
             f.Box.SetValueWithoutNotify(f.Input.Text);
+            Look(f);
             caret = Mathf.Clamp(caret, 0, f.Input.Text.Length);
             f.Box.SelectRange(caret, caret);
         }
+
+        /// <summary>The placeholder's colour goes with an empty box alone. UI Toolkit's own placeholder class stays on a
+        /// box without the keys that code filled, so it does not say this.</summary>
+        private static void Look(Field f) => f.Box.EnableInClassList(EmptyClass, string.IsNullOrEmpty(f.Box.value));
 
         // ---- the player's keys --------------------------------------------------------------------------------------
 
         private void Typed(Field f, string text)
         {
+            Look(f);
             int caret = f.Box.cursorIndex;
             string clean = ModTextInput.Clean(text, f.Input.Max);
             _host.InputChanged(f.Window, f.Input, clean);
@@ -153,7 +169,9 @@ namespace FFXU.Modding
 
         private void KeyDown(Field f, KeyDownEvent e)
         {
-            if (Input.compositionString.Length > 0) return; // an input method is composing: Enter, Tab and Esc are its own
+            if (e.character != '\0' && !char.IsControl(e.character)) _typedAt = Now;
+            if (f.Input.Password && Copies(e)) { Swallow(e); return; }
+            if (Composing) return; // an input method is composing: Enter, Tab and Esc are its own
             switch (e.keyCode)
             {
                 case KeyCode.Escape: Swallow(e); PlayerLeaves(); return;
@@ -163,7 +181,7 @@ namespace FFXU.Modding
             }
             bool control = e.character != '\0' && char.IsControl(e.character);
             bool plain = e.keyCode == KeyCode.None && control; // a key's second event, with its character alone
-            if (plain || f.Input.Password && Copies(e)) Swallow(e);
+            if (plain) Swallow(e);
         }
 
         /// <summary>Enter: the mod hears it once a press, and the field keeps the keys unless the mod does something about it.</summary>
@@ -429,6 +447,7 @@ namespace FFXU.Modding
         {
             if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
             ReadMouse();
+            LeaveStopped();
             // a movie or the Esc menu took the window away: with focus = true it has the keys again when it is back
             if (_kept is { } kept && kept.Input.WantsKeys && view.Has(kept.Window) && !view.IsShown(kept.Window)
                 && _host.Find(kept.Window.ModId) is { } mod) mod.FocusWaiting = new ModHost.FocusAsk { Window = kept.Window, Input = kept.Input, Waits = true };
@@ -447,6 +466,15 @@ namespace FFXU.Modding
                 if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
             if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
             _kept = _focused;
+        }
+
+        /// <summary>The stopped game's screen covers the windows, so a field there keeps the keys only for the rest of the
+        /// line being typed: let go at once, its next letters would press the screen's buttons.</summary>
+        private void LeaveStopped()
+        {
+            var host = HostForTest != null ? HostForTest : GameHost.Instance;
+            if (host == null || !host.GameStopped || Composing) _typedAt = Now;
+            else if (_focused != null && Now - _typedAt >= StoppedSeconds) Leave();
         }
 
         internal void Dispose()

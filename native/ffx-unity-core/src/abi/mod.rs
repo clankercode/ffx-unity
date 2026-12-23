@@ -5,6 +5,7 @@ mod arena_help; // lane B506 (arena-helper): the keeper screens' area names
 mod atel; // lane B68 (atel-view)
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
+mod battle_sync; // lane B603 (mp-battle-tap)
 mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
 mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original soundtrack switch ABI
