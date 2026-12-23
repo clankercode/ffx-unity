@@ -20,5 +20,8 @@ Follow-ups (BACKLOG):
 (d) THIRD-PARTY-NOTICES: name MetaTableModule.cs and TableIteratorsModule.cs for item 4; add the B596
     StringModule change as a fifth item.
 
+Merged lane/mp-net (c0af40b1b, landed as f186bec1c) at ffa438175: ModHost.cs and ModRuntime.cs resolved as below;
+compile ok; EditMode with relay tests (filter-merged.txt) 917 total, 916 passed, 0 failed, 1 skipped.
+
 Merge note: lands after mp-net. ModHost.cs and ModRuntime.cs conflict with it: keep this lane's ulong trace mask
 and its guard test; NetState (56) before SceneChanged (59) in the enum and EventNames.
