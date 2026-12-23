@@ -7,6 +7,7 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 - Connect to the relay with a name and a colour (both kept across restarts).
 - The open rooms: code, name, mode, players, password. Create a Wander room (name, password, 2 to 8 players), or join
   one by its code or from the list, with its password.
+  The rooms that can be joined come first, each kind by name, whatever order the relay lists them in.
 - The room's members: the host, who plays FFXU, whose link is quiet, lost or away, pings. Leave.
 - A short cut of the network does not lose the room: FFXU's link resumes it. When the relay itself goes, the window names
   the room that went with it.
@@ -20,7 +21,7 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
    every run. The Settings pages have no row for it yet.
 4. Esc › Mods › Multiplayer: "Show the multiplayer window", then Connect. Nothing connects before that press.
 
-A mod never sees or names the address, so the window only says "the relay set in FFXU". An automated run
+A mod never sees or names the address, so before connecting the window only says "the relay set in FFXU". An automated run
 reaches only a relay on this machine. Passwords are neither stored nor logged.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
