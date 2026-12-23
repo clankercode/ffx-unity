@@ -404,7 +404,8 @@ int32_t ffxu_battle_sync_status(ffxu_game *g, ffxu_battle_sync_state *out);
  * A battle's end always follows its start. ABORTED is a battle thrown away: left for a load
  * (ffxu_request_battle_leave, b 3, or ffxu_request_battle_force_end, b 5: a real flee has the same b but
  * is ESCAPE), the soft reset (b 6), or freed without the game's end (b 0). UNKNOWN is one the tap was
- * disarmed in. */
+ * disarmed in. The end comes when the field takes over: a game over's only once the player dismissed its
+ * screen. */
 #define FFXU_BATTLE_EVENT_START 1u
 #define FFXU_BATTLE_EVENT_TURN 2u
 #define FFXU_BATTLE_EVENT_MENU 3u

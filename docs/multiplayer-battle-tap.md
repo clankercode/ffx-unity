@@ -15,7 +15,7 @@ Code: `native/ffx-unity-core/src/battle_sync.rs`, exports in `src/abi/battle_syn
 | Start: label and first strike | the same | after it ran |
 | Turn: number, actor, state hash | `MsRegistInputCue` `0x007b2430` | right after it accepted the cue (it returned non-zero) |
 | Menu point: actor | `TOSetBtlActiveChr` `0x0089bb10` | after it opened a command window |
-| End: result | `AtelBattleEndCallback` `0x00861160` | before it gives the field back |
+| End: result | `AtelBattleEndCallback` `0x00861160` | before it gives the field back; after a game over, once the player dismissed its screen |
 
 - **Seed:** the 68 `brnd` words at `0x01135ee0`, `rnd`'s two words at `0x00c42200`, and `g_BtlRandFixed` (u16) at
   `0x01136410`. As bytes that is the protocol's 282-byte SeedBlock, little-endian, in that order.
@@ -34,6 +34,10 @@ result does. A leave the game refuses, or a flee already under way when the load
 A battle can also stop without the end callback, when another battle starts over it. The tap then reports it as aborted
 (end kind 0) at the first frame boundary that finds no battle, or at the next start. If the tap is disarmed in a battle,
 that battle's end is reported as unknown.
+
+**A game over is reported late.** The end comes when the field takes over, so only after the player dismissed the Game
+Over screen; until then the tap says the battle runs. A shared battle that must know the outcome at once has to read it
+when the game decides it (`g_BtlEndForced`, `g_BtlEndKind`): that is for mp-battle-drive.
 
 Arming takes effect at the next battle's start, so a battle is tapped whole or not at all. A battle that is just
 starting when the tap is armed or disarmed is not tapped.
@@ -61,8 +65,10 @@ FNV-1a 32 (offset basis 2166136261, prime 16777619) over these bytes in this ord
 4. The monsters' private random stream, 4 bytes, little-endian. Only when the rules have both ParityV1 (`0x01`) and
    ParityV2 (`0x02`).
 
-The moment matters as much as the bytes. After an accepted cue the caller raises some overdrive gauges, which are
-hashed, so a hash taken later in the same update can differ.
+The moment matters as much as the bytes: the desktop mod hashes right after the cue is accepted, and so does the tap.
+Later in the same update hashed bytes can change. In the live test they do on every monster's turn: the monster's own
+command joins the queue, so the count of queued commands is one higher by the end of the update. The caller can also
+raise an overdrive gauge.
 
 FFXU has no private stream for monsters yet, so arming refuses ParityV2. It also refuses duel rules (`0x20`), whose hash
 covers more than the battle's state. Refusing is deliberate: the tap never reports a hash that is quietly wrong.
@@ -84,6 +90,10 @@ writes every tapped battle to a new file, one JSON object a line, each line as i
 
 **A recording holds a save block.** The file must not exist yet, its folder must, and a path inside a git work tree is
 refused. Keep recordings in the run folder and delete them afterwards.
+
+It is a debug switch, not for play. The game's thread packs the save block and writes each line itself, so a slow disk
+slows the game; it does not hold up who polls the tap. A recording stops, with one line in the log, before it would pass
+64 MiB. The tap goes on without it.
 
 | `kind` | Fields |
 |---|---|
@@ -109,8 +119,9 @@ The first line that differs names the turn the two games split at.
   vectors (20 of them); without it that test is skipped.
 - `tools/native.sh test linux --test battle_sync_live -- --nocapture`: the real game, developer save 7 and battle 6 on
   the virtual clock. Needs `FFX_GAME_DIR`. It records the whole battle twice, played by the auto-battle, and compares:
-  13 turns each, all equal (2026-12-23). A battle is also left both ways a load leaves one. The recordings go to
-  `FFXU_XLEFT_DIR`, or the temporary folder without it, and are deleted at the end.
+  13 turns each, all equal (2026-12-23). Every hash is worked out again from the parked game's memory, and a battle is
+  left both ways a load leaves one. The recordings go to `FFXU_XLEFT_DIR`, or the temporary folder without it, and are
+  deleted at the end.
 - `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture`: with the tap compiled in and disarmed, a
   battle plays the same events as before it existed.
 
