@@ -12,6 +12,7 @@ local Avatars = require("lib.avatars")
 local Place = require("lib.place")
 local Chat = require("lib.chat")
 local Regions = require("lib.regions")
+local ChatUi = require("lib.chat_ui")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
 -- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
@@ -30,11 +31,13 @@ local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 local BUSY_POSES, PRESENCE = 1, 2000
 -- And what the chat takes besides reading, with a relay that chats: where we are, and telling the relay so.
 local CHATTING = 800
+-- What drawing the chat's window takes, in a frame that does not draw the other one.
+local DRAWING_CHAT = 6000
 -- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
 local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
-local BOOT, HANDOVER = 2, 4
+local CHAT, BOOT, HANDOVER = 1, 2, 4
 -- A lost link and a closed room this close together are one event: the relay went, and closed its rooms first.
 local SAME_MOMENT = 1000
 
@@ -48,7 +51,7 @@ local put_off = 0
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
-local talk, region -- the chat, and the region we count as in
+local talk, region, chat_ui -- the chat, the region we count as in, the chat's window
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
 
@@ -198,9 +201,13 @@ whereabouts = Place.new(room, send, function() lobby:changed() end)
 talk = Chat.new(function(message)
   local body = Chat.encode(message)
   return body and link:send(body)
-end)
+end, function(scope, line) if chat_ui then chat_ui:heard(scope, line) end end)
 Chat.settings(talk)
 region = Regions.tracker()
+chat_ui = ChatUi.new(talk, { room = room, region = function() return region.region end,
+  missing = function() return Regions.missing(ffxu.state) end,
+  region_name = function() return region.region > 0 and Regions.name(region.region) or "In no region yet." end })
+ffxu.on("key", function(name) if name == "chat" then chat_ui:write() end end)
 ffxu.on("room_enter", function(id)
   whereabouts:enter(id)
   lobby:changed()
@@ -230,7 +237,7 @@ end
 function app.connect(name, color)
   if link then return end
   local why
-  link, why = ffxu.net.connect{ name = name, color = color, features = BOOT + HANDOVER }
+  link, why = ffxu.net.connect{ name = name, color = color, features = BOOT + HANDOVER + (ffxu.settings.chat == true and CHAT or 0) }
   if not link then
     link = nil -- it answers false
     return say("Not connected: " .. why .. ".")
@@ -455,14 +462,15 @@ local function presence(now)
   local at = ffxu.state.room
   avatars:tick(at.id, busy and BUSY_POSES or nil)
   whereabouts:tick(now, at, busy and 0 or 1)
-  sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
+  sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), avatars:ours(lobby.avatar))
 end
 
 ffxu.on("frame", function()
   local now, work = ffxu.clock.ms(), 0
   local draws = lobby:due(now, busy)
+  local chats = talk.granted and not draws and chat_ui:due(now, busy)
   if link then
-    local spare = draws and DRAWING + DRAWING_EACH * math.max(0, room:count() - 8) or 0
+    local spare = draws and DRAWING + DRAWING_EACH * math.max(0, room:count() - 8) or chats and DRAWING_CHAT or 0
     if list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
@@ -479,5 +487,6 @@ ffxu.on("frame", function()
       talk:subscribe(region.region, ffxu.state.room.id)
     end
   else busy = false end
-  if draws or not busy and lobby:due(now) then lobby:draw(now) end
+  if draws or not chats and not busy and lobby:due(now) then lobby:draw(now)
+  elseif chats and chat_ui:due(now, busy) then chat_ui:draw(now) end
 end)
