@@ -2,8 +2,9 @@
 
 FFXU runs small Lua mods beside the game: they read the game's state, react to its events, draw a panel or a toast,
 and ask for the few things the F12 panel can already ask for (speed, pause, a quick save). A mod cannot read or write
-files, start programs, use the network or change the game's memory. A changed file reloads its mod while the game
-runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
+files, start programs or change the game's memory. It cannot use the network either, with one exception the player
+has to allow: a mod that says `net = true` may hold one link to the multiplayer relay the player chose
+([API 56](#api-version-56)). A changed file reloads its mod while the game runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
 from Lua, key binds, the battle's battlers, more events and `ffxu.store`. A mod says which version it needs; an API 1
 mod runs on as before and doesn't see the API 2 calls.
 
@@ -45,6 +46,7 @@ description = "..."      # optional: one-line description shown on the mod's car
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
+net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -90,6 +92,11 @@ Changed from plain Lua:
   (since lane B596; before it `string.byte` gave 63 for 255, a fault in MoonSharp), so a string with one character per
   byte can hold binary data. `string.byte` gives 63 (`?`) for a character above 255; `string.unicode` gives its code.
   `string.format("%c", 0)` is empty: write a zero byte with `string.char(0)`.
+
+**The network.** There is no socket, no URL and no request call. `ffxu.net` ([API 56](#api-version-56)) is the only way
+out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
+network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
+owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -3196,6 +3203,103 @@ and failed to load still counts as on, as the Mods page shows it on.
 if ffxu.mods.enabled("magic-urn-helper") then return end
 ```
 
+## API version 56
+
+`api = 56` in `mod.toml` (lane B595, mp-net). Everything in API 1 to 55 stays; a mod at `api = 55` or lower sees none
+of the API 56 additions.
+
+### `ffxu.net`: one link to a multiplayer relay
+
+A mod can hold one link to an `ffx-multiplayer` relay and exchange whole messages with it. A message is a **frame
+body**: a Lua string with one character for each byte (0 to 255), whose first byte is the message's type. The relay's
+protocol document says what is in each; FFXU does not look inside the mod's messages.
+
+**Who may.** All of these, or every call answers `false, why`:
+
+1. `mod.toml` says `net = true`.
+2. The player turned on Settings › Mods › **Allow network mods** (off by default; `--allow-network-mods` turns it on for
+   one run). Turning it off closes every link at once.
+3. The run has a relay: `--net-relay=URL`, or the player's saved address. There is no built-in one. `URL` is
+   `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or `wss://host[:port]/path`. A bad `--net-relay` is an error,
+   never a fall back to the saved one; so is one without a value (`--net-relay=`, or `--net-relay URL` with a space).
+4. An automated run (`--selftest-*`, `--devsave=`, a benchmark) ignores the saved address and takes only a `--net-relay`
+   on this machine (`127.x.x.x`, `::1`, `localhost`).
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.net.allowed()` | `true`, or `false, why`: whether `connect` would be let through now |
+| `ffxu.net.connect{ name =, color =, features = }` | starts a link and returns it at once, or `false, why`. `name`: 1 to 24 characters, no control characters. `color`: `0xRRGGBBAA`. `features`: what to ask the relay for, a sum of 1 (chat), 2 (boot id, the default) and 4 (host handover). Any other key is an error. One link a mod; one `connect` a second |
+| `link:send(body)` | `true` when queued, else `false` and one word (below) |
+| `link:poll([max])` | the received bodies, oldest first: a list of up to `max` (64 at most, the default), empty when there are none. It stops early after 1 MiB. A closed link still gives what came before its end |
+| `link:state()` | the state's name (below) and a read-only `info` |
+| `link:stats()` | `{ ping, jitter, queued, queued_bytes, waiting, resumes, sent, received }`. `ping` and `jitter` are ms, and nil before the first answer; `queued` is what the relay has not confirmed; `waiting` is what `poll` has not taken |
+| `link:now()` | the relay's clock in ms, estimated, or nil before the first session |
+| `link:close()` | sends what is queued, says goodbye (Bye) and ends the link. The others in the room see the player leave |
+| `ffxu.on("net_state", function(state, why) end)` | the mod's own link changed its state |
+
+`info` holds `player_id`, `handle`, `motd`, `features` (what the relay granted), `boot` (the relay's run, as 16 hex digits
+in a string, or `""`), `session`, `resumed` and `why`. Player ids start at 1; before the first session it is 0.
+
+| State | Meaning |
+| --- | --- |
+| `connecting` | no session yet, or the last one is lost and a new one is being made |
+| `up` | messages flow |
+| `quiet` | nothing heard for 5 s; messages are still taken |
+| `resuming` | the connection broke; FFXU is bringing the same session back. `send` still works, in order |
+| `closed` | the end: this link does nothing more. `why` says the reason; `connect` again for a new one |
+
+**A lost connection.** The relay keeps a player's place for 30 s. FFXU reconnects by itself within that time, sends
+what the relay missed and gives the mod what it missed, each message once and in order; the mod sees `resuming`, then
+`up` with `info.resumed` true and the same `info.session`. When that fails, `net_state("connecting", why)` comes and then
+`up` with a **higher `info.session`**: the mod has a new player id and is in no room, and what was queued for the old
+session is dropped. So compare `info.session` at every `up`.
+
+**What `send` refuses.** `closed`; `offline` (no session yet); `type` (a message FFXU owns: Hello, Ping, ReportPing,
+Resume, Ack, Bye, ReportLink; also Admin, and any type the protocol does not have); `size` (over 1 MiB); `rate` (over 250
+messages or 900 KiB a second, under the relay's own limit); `full` (the relay has not confirmed the last 4,096
+messages or 4 MiB); `bytes` (a character over 255).
+
+**Keep polling.** The inbox holds 4,096 messages or 4 MiB. When it is full the link closes with `inbox full`; FFXU never
+drops a single message in silence. Messages arrive while the game is paused or a room loads. `frame` runs while the
+game is paused and `update` does not, so poll from `frame`. A `HostOffer` or `HostProbe` comes through `poll` like any
+other message, and the mod has to answer it.
+
+**What FFXU does itself.** The socket, TLS (a `wss://` certificate is always checked) and framing; Hello and the
+session's token, which no mod and no log sees; a ping each second, confirmations, reconnecting and Bye. All of it runs
+off the game's thread. A mod that stops, fails, reloads or is switched off says Bye, and so does the game when it quits.
+A link closed while it is `resuming` is `closed` for the mod at once; FFXU then tries for up to 5 s to reach the relay
+once more, only to say Bye. If it cannot (or the game quits, which waits half a second, or **Allow network mods** was
+turned off, after which FFXU dials nothing), the others see a lost player until the relay's 30 s are over.
+
+**When the relay ends it.** A message the relay cannot read ends the link for good, since sending it again would end the
+next one too. So does an operator's kick or ban: the link closes with the relay's words and does not come back by itself.
+
+**Reading bytes.** This Lua's `string.byte` answers 63 for a byte of 255; `string.unicode` answers every byte rightly.
+
+```lua
+-- mod.toml: api = 56, net = true
+local link, why = ffxu.net.connect{ name = "Tidus" }
+if not link then ffxu.log("no link: " .. why) return end
+local session = 0
+ffxu.on("net_state", function(state, why)
+  local _, info = link:state()
+  if state == "up" and info.session ~= session then
+    session = info.session            -- a new session: in no room
+    link:send("\2")                    -- ListRooms
+  elseif state == "closed" then
+    ffxu.ui.toast("Multiplayer: " .. why)
+  end
+end)
+ffxu.on("frame", function()
+  for _, body in ipairs(link:poll()) do
+    if body:unicode() == 0x82 then    -- RoomList: a little-endian count comes first
+      local low, high = body:unicode(2, 3)
+      ffxu.log("rooms: " .. (low + high * 256))
+    end
+  end
+end)
+```
+
 ## API version 57
 
 `api = 57` in `mod.toml` (lane B596, mp-bytes; 56 is lane B595's, mp-net). Everything in API 1 to 55 stays; a mod at
@@ -3327,6 +3431,98 @@ ffxu.log(back == msg:rep(20), why)                      -- true  nil
 ffxu.log(ffxu.bytes.inflate(small, 100))                -- nil  over the cap
 ```
 
+## API version 59
+
+`api = 59` in `mod.toml` (lane B599, mp-field-read). Everything in API 1 to 55 stays; a mod at `api = 58` or lower
+sees none of the API 59 additions. All of it is read-only and needs no permission: it says what the screen already
+shows. It is what a multiplayer mod needs for its Pose message, and any other mod may use it.
+
+### `ffxu.state.leader`: the player's own character
+
+| Field | What it is |
+| --- | --- |
+| `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
+| `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
+| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
+| `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is read live, so it can be one update newer than `x`, `y`, `z`. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
+| `motion` | The motion playing, `character * 65536 + number`, as `motion` events give it. |
+| `model` | The model's name in the game's files, for example `"c001"`. It is the game's own character: a walk model picked in FFXU does not change it. |
+| `model_id` | The number the multiplayer mods know the character by: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, 8 Seymour (the detailed cutscene models too), and the game's own model id for Jecht (0x20EE), Braska (0x20FA), Yunalesca (0x20F8), Cid (0x2101), Kinoc (0x211B) and Botta (0x20AF). `nil` for any other model (a wetsuit, for one). |
+
+All are `nil` while no character is the player's (the title, most scenes without a walk, a battle with no field
+character) or when its place is no number. The host writes these numbers in
+place, so a walking leader allocates nothing however many mods run; a
+number a mod has read into a local or a table of its own never changes behind its back.
+
+### `ffxu.state.scene`: what the player is in the middle of
+
+| Field | Bit | True when |
+| --- | --- | --- |
+| `battle` | 1 | a battle runs, until it is decided: the results page after it is `menu`, with `no_player` until the field is back |
+| `menu` | 2 | the game's main menu, a save or shop screen, the sphere grid, the name entry, FFXU's own Esc menu, or a battle's results page is open |
+| `cutscene` | 4 | a movie plays; or there is a player character without the control and none of `battle`, `menu` and `dialog` says why. It can be set together with `loading`, as in the desktop mod: that mod takes a room change that began so for a script's, not for an exit walked into |
+| `dialog` | 8 | a message window is open outside a battle's results page (with or without the control: a sign, a talk, a subtitle) |
+| `loading` | 16 | a room change was asked for or is under way, or FFXU's loading screen is up. Characters or assets that load with no room change (the results page does it several times a second) do not count |
+| `no_player` | 32 | no character is the player's; also before the game was first read |
+| `free` | none set | `bits == 0`: the player can walk about |
+
+`ffxu.state.scene.bits` is the sum, the Pose's `state` byte as it stands. Bits can be set together (a talk in a
+battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
+looked at every frame, not only on a game update, so opening the Esc menu shows at once.
+
+| Event | When |
+| --- | --- |
+| `scene_changed(bits, old_bits)` | The bits are not the last frame's. `ffxu.state.scene` already holds the new ones. Once a change, and never for the state the mod loaded in. |
+
+A mod that loads with FFXU runs its file before the game was read, so `bits` is 32 there, and the first real state fires no
+event: take it from `ffxu.state.scene.bits` in the first `update`. A mod reloaded during play has it at once.
+
+The room of a Pose is `ffxu.state.room.id` (API 1): it is the game's own room number out of the save block, the same one
+the desktop multiplayer mod sends, so there is no second id. During a room change it is already the room being
+entered (`loading` is set).
+
+### `ffxu.field.actors()`: everybody in the room
+
+A new read-only array on each call, the game's order, one row a character:
+
+| Field | What it is |
+| --- | --- |
+| `slot` | The character's place in the game's own character table. It stays the same while the character lives, and it is the very number the desktop multiplayer mod counts by: nothing to convert. The array's index is not it. |
+| `model` | The model's name, for example `"n023"`. A slot can be given to another character later: match on both. |
+| `id` | The game's number for that model (`kind * 4096 + number`: 0 party, 1 monster, 2 person), for example 0x2017 for `"n023"`. The party's detailed models are 0x65 to 0x6C. It is the model key of the desktop mod's scene message as it stands. |
+| `x`, `y`, `z`, `yaw` | Place and facing, in the same coordinates and radians as `ffxu.state.leader`. |
+| `motion`, `frame` | The motion playing (`character * 65536 + number`) and where it is, in frames of 1/30 s. |
+| `hidden` | An event, an effect or a battle hides it, or it is faded out. A character FFXU skips only because it is far from this player's camera is not hidden. |
+| `player` | It is the player's own character (the one `ffxu.state.leader` describes). |
+
+Party models, monsters and people only: no weapons, objects or aeons. At most 64 rows; the player's own is always one
+of them (the desktop mod's scene message holds 48). A character whose place is no number is left out. The array is empty in
+a battle and on its results page, during a room change and with no game loaded. It is built for each call: it
+costs 16 steps and 40 more for each row, and allocates: about 110 small blocks a call and
+135 more for each row. Read it once an update at most, and keep what you need in locals;
+`ffxu.state.leader` costs nothing and is there for the player.
+
+### Example: a Pose, once a second
+
+```lua
+-- mod.toml: api = 59. A multiplayer Pose, once a second of the game's clock.
+local next_at = 0
+ffxu.on("update", function()
+  local st = ffxu.state
+  local wait = next_at - st.game_time
+  if wait > 0 and wait <= 1 then return end   -- more than 1: a load put the clock back
+  next_at = st.game_time + 1
+  local me = st.leader
+  if not me.x then return end                 -- nobody to walk with: st.scene.no_player
+  local pose = {
+    room = st.room.id, x = me.x, y = me.y, z = me.z, facing = me.yaw,
+    speed = me.speed * st.speed, gait = me.gait, state = st.scene.bits, model = me.model_id,
+  }
+  ffxu.log(string.format("room %d at %.1f %.1f %.1f facing %.2f speed %.1f gait %.1f state %d model %s",
+    pose.room, pose.x, pose.y, pose.z, pose.facing, pose.speed, pose.gait, pose.state, tostring(pose.model)))
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3367,6 +3563,15 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
+  58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
+  speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
+  bits' rule case by case, the names against the bits, read-only; `scene_changed` once a change, not for the state a mod loaded in, refused at API
+  58; the example above, read out of this file and run; and a walking leader allocates no block more than
+  a standing one, nor API 59 more than API 58. `ffxu.field.actors()`: who is
+  in it, hidden or not, the player's own kept in a crowd of 80, empty outside the field and on a battle's results page,
+  fresh and read-only, a full list every update inside the budget. `loading` from a room change and not from other
+  loads; no way round a read-only table gives the host's own number; what a scene change and an actor row allocate.
 - EditMode `ModBytesTests` (API 57, lane B596, mp-bytes): every number type at its limits and the refusals past them,
   bytes written against bytes spelled out by hand, short reads and bad UTF-8 (the reader stays failed), the 1 MiB cap;
   deflate against streams made by zlib, the inflate cap, cut, trailing and broken streams, streams of empty blocks
@@ -3378,6 +3583,12 @@ end)
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
   gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `ModNet*Tests` (API 56, lane B595): the gates (the key, the switch, the relay's address, an automated run
+  reaching nothing but this machine); TCP framing; the session against a scripted relay and a clock the test moves
+  (resume, resend, counts, quiet, a full inbox, Bye, the token said nowhere); the link's limits; the Lua calls, what
+  ends a link and who hears `net_state`. `tools/tests/net_relay_tests.sh` runs them with a real relay on this machine
+  (`FFXU_TEST_RELAY_BIN`): TCP and WebSocket, connections cut under load with no message lost, the relay's own protocol
+  vectors, and a self-signed certificate refused. Without it those cases skip.
 - EditMode `NoAutoLifeApi54Tests` (API 54, lane B580): `ffxu.cheats.clear_eternal_autolife` absent at API 53;
   refused without `cheats = true` and with Allow cheat mods off (nothing reaches the game, one log line
   and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
