@@ -1,0 +1,221 @@
+// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes, ffxu.json and ffxu.clock, each driven from real Lua in a mod.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using FFXU.Modding;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    public sealed class ModBytesTests
+    {
+        private string _dir;
+        private EvalServices _services;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _dir = Path.Combine(Path.GetTempPath(), "ffxu-mod-bytes-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_dir);
+            _services = new EvalServices();
+        }
+
+        [TearDown]
+        public void TearDown() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+
+        private ModHost Host(string lua, int api = 57)
+        {
+            string folder = Path.Combine(_dir, "b");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "mod.toml"), $"id = \"b\"\nname = \"B\"\nversion = \"1\"\napi = {api}\n");
+            File.WriteAllText(Path.Combine(folder, "main.lua"), lua);
+            var host = new ModHost(_services, new ModState(), null, () => 0);
+            host.LoadAll(_dir);
+            return host;
+        }
+
+        /// <summary>Runs a mod's main chunk, which must succeed, and gives what it logged.</summary>
+        private List<string> Run(string lua, int api = 57)
+        {
+            var host = Host(lua, api);
+            Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
+            var said = new List<string>();
+            foreach (var line in _services.Lines)
+                if (line.StartsWith("b: ", StringComparison.Ordinal) && !line.StartsWith("b: loaded", StringComparison.Ordinal)) said.Add(line.Substring(3));
+            return said;
+        }
+
+        // Every write's bytes as hex, by Lua's own string functions (not ffxu.bytes.hex, which is under test too).
+        private const string Hex = "local function hex(s) local t = {} for i = 1, #s do t[i] = string.format('%02x', string.unicode(s, i)) end return table.concat(t) end\n";
+
+        // ---- the writer and the reader ----------------------------------------------------------------------------------
+
+        [Test]
+        public void TheWriterIsLittleEndian()
+        {
+            var said = Run(Hex + @"
+local w = ffxu.bytes.writer()
+ffxu.log(hex(w:u8(0x12):u16(0x3456):u32(0x789abcde):str()), w:len())
+ffxu.log(hex(ffxu.bytes.writer():i8(-1):i16(-2):i32(-3):str()))
+ffxu.log(hex(ffxu.bytes.writer():f32(1):f64(1):str()))
+ffxu.log(hex(ffxu.bytes.writer():u64('72623859790382856'):str()))
+ffxu.log(hex(ffxu.bytes.writer():bytes('\0\255'):utf8('é'):str16('é'):str()))
+ffxu.log(ffxu.bytes.writer():len(), '[' .. ffxu.bytes.writer():str() .. ']')");
+            Assert.That(said, Is.EqualTo(new[]
+            {
+                "125634debc9a78\t7", "fffefffdffffff", "0000803f000000000000f03f", "0807060504030201", "00ffc3a90200c3a9", "0\t[]",
+            }));
+        }
+
+        [TestCase("u8", "0, 1, 127, 128, 255")]
+        [TestCase("u16", "0, 1, 255, 256, 65535")]
+        [TestCase("u32", "0, 255, 2147483647, 2147483648, 4294967295")]
+        [TestCase("i8", "0, -1, 127, -128")]
+        [TestCase("i16", "0, -1, 255, 32767, -32768")]
+        [TestCase("i32", "0, -1, 255, 2147483647, -2147483648")]
+        [TestCase("f32", "0, -1, 0.5, 16777216, 1/0, -1/0")]
+        [TestCase("f64", "0, -1, 0.1, 1e300, 9007199254740991, 1/0, -1/0")]
+        [TestCase("u64", "'0', '1', '255', '4294967296', '9007199254740993', '18446744073709551615'")]
+        public void EveryTypeComesBackAsItWas(string type, string values)
+        {
+            var said = Run($@"
+local n = 0
+for _, v in ipairs({{ {values} }}) do
+  local r = ffxu.bytes.reader(ffxu.bytes.writer():{type}(v):u8(77):str())
+  local back = r:{type}()
+  assert(back == v, tostring(v) .. ' came back as ' .. tostring(back))
+  assert(r:u8() == 77 and r:left() == 0 and r:ok(), 'the read took its own size')
+  n = n + 1
+end
+ffxu.log(n > 3 and 'all' or n)");
+            Assert.That(said, Is.EqualTo(new[] { "all" }));
+        }
+
+        [Test]
+        public void NaNAndNegativeZeroKeepTheirMeaning()
+        {
+            var said = Run(@"
+for _, t in ipairs({ 'f32', 'f64' }) do
+  local w = ffxu.bytes.writer()
+  w[t](w, 0/0) w[t](w, -0.0)
+  local r = ffxu.bytes.reader(w:str())
+  local a, b = r[t](r), r[t](r)
+  ffxu.log(a ~= a, 1 / b < 0)
+end");
+            Assert.That(said, Is.EqualTo(new[] { "true\ttrue", "true\ttrue" }), "1 / -0 is minus infinity");
+        }
+
+        [Test]
+        public void ANumberOutsideItsTypeIsAnError()
+        {
+            var said = Run(@"
+local bad = { {'u8', -1}, {'u8', 256}, {'u8', 1.5}, {'u8', 0/0}, {'u8', '7x'}, {'u16', 65536}, {'u32', 4294967296}, {'u32', 1/0}, {'i8', 128},
+  {'i8', -129}, {'i16', 32768}, {'i32', 2147483648}, {'u64', '18446744073709551616'}, {'u64', '-1'}, {'u64', ' 1'}, {'u64', '1e3'}, {'u64', ''},
+  {'u64', 1e16}, {'u64', -1}, {'u64', true}, {'bytes', '\u{100}'}, {'bytes', nil}, {'str16', ('x'):rep(65536)} }
+for _, b in ipairs(bad) do
+  local w = ffxu.bytes.writer()
+  assert(not pcall(w[b[1]], w, b[2]), b[1] .. ' took ' .. tostring(b[2]))
+  assert(w:len() == 0, 'a refused write leaves nothing')
+end
+ffxu.log(select(2, pcall(function() ffxu.bytes.writer():bytes('ab\u{100}') end)))
+ffxu.log(ffxu.bytes.writer():u64(9007199254740992):len())");
+            Assert.That(said[0], Does.Contain("character 3 is 256"));
+            Assert.That(said[1], Is.EqualTo("8"), "an exact Lua number is taken as a u64");
+        }
+
+        [Test]
+        public void AShortReadFailsTheReaderAndNeverThrows()
+        {
+            var said = Run(@"
+for _, t in ipairs({ 'u16', 'u32', 'i16', 'i32', 'f32', 'f64' }) do
+  local r = ffxu.bytes.reader('\1')
+  assert(r[t](r) == 0 and not r:ok(), t)
+  assert(r:u8() == 0 and r:left() == 0 and r:pos() == 0, 'a failed reader stays failed')
+end
+local r = ffxu.bytes.reader('')
+ffxu.log(r:u64(), r:ok())
+r = ffxu.bytes.reader('abc')
+ffxu.log('[' .. r:bytes(4) .. ']', r:ok(), r:left(), r:pos())
+r = ffxu.bytes.reader('abc')
+ffxu.log(r:skip(1), r:pos(), r:left(), r:bytes(), r:ok(), r:left())
+for _, n in ipairs({ -1, 0.5, 0/0, 1/0, 1e300 }) do
+  local b = ffxu.bytes.reader('abc')
+  assert(b:bytes(n) == '' and not b:ok(), 'bytes ' .. n)
+  b = ffxu.bytes.reader('abc')
+  assert(b:skip(n) == false and not b:ok(), 'skip ' .. n)
+end
+r = ffxu.bytes.reader('\5\0ab')
+ffxu.log('[' .. r:str16() .. ']', r:ok(), r:pos())");
+            Assert.That(said, Is.EqualTo(new[] { "0\tfalse", "[]\tfalse\t0\t0", "true\t1\t2\tbc\ttrue\t0", "[]\tfalse\t0" }));
+        }
+
+        [Test]
+        public void TextGoesThroughUtf8()
+        {
+            var said = Run(@"
+local name = 'Tidus ティーダ \u{1F600}'
+local r = ffxu.bytes.reader(ffxu.bytes.writer():str16(name):str16(''):utf8(name):str())
+ffxu.log(r:str16() == name, r:str16() == '', r:utf8() == name, r:ok())
+ffxu.log(#ffxu.bytes.to_utf8('é'), ffxu.bytes.from_utf8(ffxu.bytes.to_utf8(name)) == name)
+ffxu.log(ffxu.bytes.from_utf8('a\255'))
+ffxu.log(ffxu.bytes.from_utf8('\192\175'))
+local bad = ffxu.bytes.reader('\237\160\128')
+ffxu.log('[' .. bad:utf8(3) .. ']', bad:ok())
+ffxu.log(#ffxu.bytes.to_utf8(name:sub(1, -2)) == #ffxu.bytes.to_utf8(name) - 1)");
+            Assert.That(said, Is.EqualTo(new[]
+            {
+                "true\ttrue\ttrue\ttrue", "2\ttrue", "nil\tnot valid UTF-8", "nil\tnot valid UTF-8", "[]\tfalse", "true",
+            }), "the last: a name cut in the middle of a surrogate pair still encodes as valid UTF-8 (U+FFFD, 3 bytes for 4)");
+        }
+
+        [Test]
+        public void ALongStringRoundTripsAndTheWriterStopsAtOneMiB()
+        {
+            var said = Run(@"
+local all = {} for i = 0, 255 do all[i + 1] = string.char(i) end
+local k = table.concat(all):rep(4096)
+local w = ffxu.bytes.writer():bytes(k)
+ffxu.log(#k, w:len(), w:str() == k, ffxu.bytes.reader(k):bytes() == k)
+ffxu.log(select(2, pcall(function() w:u8(1) end)))
+ffxu.log(w:len(), pcall(function() w:bytes('') end))
+local n = ffxu.bytes.writer():bytes(('x'):rep(1048575))
+ffxu.log(pcall(function() n:u16(1) end) , n:len())
+ffxu.log((pcall(function() n:str16('') end)), n:len(), n:u8(1):len())");
+            Assert.That(said[0], Is.EqualTo("1048576\t1048576\ttrue\ttrue"));
+            Assert.That(said[1], Does.Contain("over 1 MiB"));
+            Assert.That(said[2], Is.EqualTo("1048576\ttrue"));
+            Assert.That(said[3], Does.StartWith("false").And.EndWith("1048575"));
+            Assert.That(said[4], Is.EqualTo("false\t1048575\t1048576"));
+        }
+
+        [Test]
+        public void TheObjectsAreSealedAndCheckTheirSelf()
+        {
+            var said = Run(@"
+local w, r = ffxu.bytes.writer(), ffxu.bytes.reader('')
+ffxu.log(pcall(function() w.u8 = 1 end))
+ffxu.log((pcall(function() ffxu.bytes.writer = 1 end)), (pcall(w.u8, r, 1)), (pcall(w.u8, 1)), (pcall(w.u8)), w.nothing, type(w), getmetatable(w))
+ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
+            Assert.That(said[0], Does.StartWith("false\t").And.Contain("read-only"));
+            Assert.That(said[1], Is.EqualTo("false\tfalse\tfalse\tfalse\tnil\tuserdata\tnil"));
+            Assert.That(said[2], Is.EqualTo("true\ttrue\tfalse"));
+        }
+
+        [Test]
+        public void AnOlderModSeesNoneOfIt()
+        {
+            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(57));
+            Assert.That(Run("ffxu.log(ffxu.bytes, ffxu.json, ffxu.clock)", 55), Is.EqualTo(new[] { "nil\tnil\tnil" }));
+        }
+
+        [Test]
+        public void TheWorkIsChargedByTheByte()
+        {
+            // counts, not clocks: one call on 1 MiB must weigh what its bytes do
+            var host = Host("local k = ('x'):rep(1048576) ffxu.on('update', function() ffxu.bytes.reader(k) end)");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("b").BudgetSteps, Is.GreaterThan(1048576 / 16));
+        }
+    }
+}
