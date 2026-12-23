@@ -1,0 +1,39 @@
+ready 4c8cd785d
+
+# mp-bytes (B596): mod API 57
+
+## Exposed (`api = 57`; absent below it)
+
+- `ffxu.bytes.writer()`: `u8 u16 u32 i8 i16 i32 u64 f32 f64 bytes utf8 str16`, chainable, little-endian; `len()`, `str()`; at
+  most 1 MiB. A number that doesn't fit is an error. `u64` takes decimal text, or a Lua number up to 2^53.
+- `ffxu.bytes.reader(s)`: the same reads, plus `skip left pos ok`. A short read or bad UTF-8 fails the reader for good
+  (0, "0" or ""); nothing raises for what the data holds. `u64` gives decimal text.
+- `ffxu.bytes.to_utf8`, `from_utf8`, `deflate`, `inflate(s, max)`, `fnv1a(s[, seed])`, `mul32`, `hex`, `unhex`.
+- `ffxu.json.encode`, `decode`, `list`: strict JSON, 64 KiB, 8 deep, `nil, why` on refusal.
+- `ffxu.clock.ms()`: monotonic, whole milliseconds.
+- For every mod, whatever its API: `string.byte` gives 255 for byte 255 (vendored MoonSharp, was 63).
+
+Documented in `docs/modding.md`, API version 57; its example is run by a test.
+
+## Tests
+
+- EditMode, lane filter `ModBytes|Modding|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`
+  on 6ae344bac: exit 0, 547 of 548 passed, 1 skipped, 0 failed. `ModBytesTests` 35 of 35.
+- 4c8cd785d changes only `docs/modding.md`: `ModBytes` again, 35 of 35, exit 0.
+- `tools/unity.sh check` exit 0; `tools/check-test-filter.py` exit 0.
+- One run (item 5) died in Unity's build backend without a C# error; the unchanged rerun passed.
+
+## For the reviewer
+
+- Compressing uses DeflateStream; expanding uses our own inflater (`ModInflate.cs`), since DeflateStream can't tell a
+  cut stream or data after the stream. This is the part most worth a second look.
+- An unmarked empty table encodes as `{}`; `ffxu.json.list()` makes it `[]`.
+- `string.format("%c", 0)` gives an empty string (MoonSharp, as Lua 5.1). Not changed, noted in the docs.
+- The only bundled `string.byte` (smart-autobattle, UTF-8 continuation bytes) treats 63 and 255 alike.
+- `CurrentApi` is 57: on a merge keep the larger. 56 is mp-net's.
+
+## Not done or not verified
+
+- All seven items are done.
+- Not run in an IL2CPP player: DeflateStream, the inflater, the writer's and reader's userdata descriptor.
+- No live player run, and no message exchanged with a real relay or the desktop mod.
