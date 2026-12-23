@@ -3544,8 +3544,9 @@ room.
 **When it is read.** With `map_name`, in the same step, so `ffxu.places.name(ffxu.state.place)` and
 `ffxu.state.map_name` always agree (`map_name` is `""` when `place` is nil, or when the game has no name for the place).
 FFXU reads the two on a game update: at once when the room changes, else at most every 0.25 s. There is no other rule
-for a load: if the game sets the place while a room loads, both change then, and if it does not, neither does. While the
-game is held nothing is read, and both keep their values.
+for a load: if the game sets the place while a room loads, both change then, and if it does not, neither does. The game
+often sets it first, so `place_changed` can come while `ffxu.state.map` is still the old room and before `map_loaded`,
+and a load may pass through another place on its way. While the game is held nothing is read, and both keep their values.
 
 **At the start.** A mod that loads with FFXU runs its file before the game was read, so `place` is nil there and the
 first place comes as `place_changed(place, nil)`. A mod reloaded during play has the place at once and gets no event
