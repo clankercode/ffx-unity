@@ -723,7 +723,20 @@ namespace FFXU.Modding
                 _hudViewForWords = false;
             }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
+            ToastsClearOfWindows();
             WorldLabels62(s, baseHidden || nameEntryOpen || _sphereOpen); // lane B602
+        }
+
+        private readonly List<FFXU.Runtime.UI.HudKeepOut> _toastKeepOuts = new List<FFXU.Runtime.UI.HudKeepOut>(16);
+
+        /// <summary>Lane B610: the pickup feed (toasts too) draws over the mods' windows, so while a row shows it stands clear
+        /// of them.</summary>
+        private void ToastsClearOfWindows()
+        {
+            if (_feed == null || _feed.Count == 0) return;
+            _toastKeepOuts.Clear();
+            _windows?.CollectAnchoredKeepOuts(_feed.Layer, _toastKeepOuts);
+            _feed.KeepClear(_toastKeepOuts);
         }
 
         /// <summary>Lane B602 (API 62): the labels mods stand in the field; the view is there only while a mod holds one.</summary>
