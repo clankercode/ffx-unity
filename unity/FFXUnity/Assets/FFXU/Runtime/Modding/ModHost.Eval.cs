@@ -683,7 +683,7 @@ namespace FFXU.Modding
         }
     }
 
-    /// <summary>The live shortcuts behind ffxu.dev (warp, win, speed, pause, step, tap, shot). Null hooks: no shortcuts.</summary>
+    /// <summary>The live shortcuts behind ffxu.dev (warp, win, speed, pause, step, tap, menu, shot). Null hooks: no shortcuts.</summary>
     public sealed class EvalDevHooks
     {
         public Func<int, int, string> Warp;        // map, entrance -> refusal or null
@@ -692,6 +692,7 @@ namespace FFXU.Modding
         public Func<bool, string> Pause;           // -> refusal or null
         public Func<uint, string> Step;            // updates -> refusal or null
         public Func<string, string> Tap;           // key name -> refusal or null
+        public Func<bool, string> Menu;            // open or close the Esc menu -> refusal or null
         public Func<string, string> Shot;          // name -> refusal or null (writes under the data folder)
 
         internal void Wire(ModHost.Mod m, Table devs, EvalSession session)
@@ -703,6 +704,7 @@ namespace FFXU.Modding
             if (Pause != null) devs.Set("pause", DynValue.NewCallback((c, a) => Answer(Pause(a[0].Type == DataType.Boolean && a[0].Boolean)), "pause"));
             if (Step != null) devs.Set("step", DynValue.NewCallback((c, a) => Answer(Step((uint)Math.Max(1, a[0].CastToNumber() ?? 1))), "step"));
             if (Tap != null) devs.Set("tap", DynValue.NewCallback((c, a) => Answer(Tap(a[0].Type == DataType.String ? a[0].String : "")), "tap"));
+            if (Menu != null) devs.Set("menu", DynValue.NewCallback((c, a) => Answer(Menu(a[0].Type != DataType.Boolean || a[0].Boolean)), "menu"));
             if (Shot != null) devs.Set("shot", DynValue.NewCallback((c, a) => Answer(Shot(a[0].Type == DataType.String ? a[0].String : "eval.png")), "shot"));
         }
 
