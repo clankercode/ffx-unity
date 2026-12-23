@@ -544,7 +544,7 @@ namespace FFXU.Modding
             m.Budget.BeginHost();
             try
             {
-                bool changed = n != item.Tabs.Count;
+                bool changed = n != item.Tabs.Count | LeftOut(ref item.Cut, tabsVal.Table.Length - n);
                 for (int i = 0; i < n; i++)
                 {
                     var entryVal = tabsVal.Table.Get(i + 1);
@@ -591,7 +591,7 @@ namespace FFXU.Modding
             m.Budget.BeginHost();
             try
             {
-                bool changed = n != item.Cards.Count;
+                bool changed = n != item.Cards.Count | LeftOut(ref item.Cut, rowsVal.Table.Length - n);
                 for (int i = 0; i < n; i++)
                 {
                     var rowVal = rowsVal.Table.Get(i + 1);
@@ -621,6 +621,7 @@ namespace FFXU.Modding
                     var chipsVal = rt.Get("chips");
                     int cn = chipsVal.Type == DataType.Table ? Math.Min(chipsVal.Table.Length, MaxCardChips) : 0;
                     if (cn != row.Chips.Count) changed = true;
+                    changed |= LeftOut(ref row.CutChips, chipsVal.Type == DataType.Table ? chipsVal.Table.Length - cn : 0);
                     for (int c = 0; c < cn; c++)
                     {
                         var cv = chipsVal.Table.Get(c + 1);

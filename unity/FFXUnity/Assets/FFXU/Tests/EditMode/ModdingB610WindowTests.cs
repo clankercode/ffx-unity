@@ -401,5 +401,53 @@ namespace FFXU.Tests
             typeof(ModRuntime).GetField("_windows", B610Any).SetValue(runtime, s.Views);
             return runtime;
         }
+
+        // ---- R13: caps ---------------------------------------------------------------------------------------------------
+
+        [Test]
+        public void B610EveryCapInAWindowSaysWhatItLeftOut()
+        {
+            using var s = B610("caps", @"
+                local function many(n, make) local t = {} for i = 1, n do t[i] = make(i) end return t end
+                local function word(i) return 'r' .. i end
+                local function show(extra)
+                  ffxu.ui.window('w', { title = 'W', show = 'always', width = 900, items = {
+                    {'list', many(64 + extra, word)},
+                    {'cards', many(128 + extra, function(i) return { title = word(i) } end)},
+                    {'cards', { { title = 'chips', chips = many(6 + extra, word) } }},
+                    {'tabs', many(12 + extra, function(i) return { id = word(i), label = word(i) } end)},
+                    {'table', { 'Head' }, many(64 + extra, function(i) return { word(i) } end)},
+                    {'table', many(8 + extra, word), { { 'a' } }},
+                  } })
+                end
+                show(3)
+                ffxu.menu.action('one', 'One', function() show(1) end)
+                ffxu.menu.action('fits', 'Fits', function() show(0) end)");
+            var said = new[] { "3 more rows are not shown", "3 more cards are not shown", "+3", "+3", "3 more rows are not shown", "3 more columns are not shown" };
+            for (int i = 0; i < said.Length; i++)
+                Assert.That(B610Look(s.Item(i)), Does.Contain(said[i]), "item " + (i + 1));
+            s.Run("one");
+            Assert.That(B610Look(s.Item(0)), Does.Contain("1 more row is not shown"));
+            s.Run("fits");
+            for (int i = 0; i < said.Length; i++)
+                Assert.That(B610Look(s.Item(i)), Does.Not.Contain(" more ").And.Not.Contain("'+"), "item " + (i + 1) + " at its cap says nothing");
+            Assert.That(((ScrollView)s.Item(0)).contentContainer.childCount, Is.EqualTo(64));
+        }
+
+        [Test]
+        public void B610TheCapsOutsideWindowsSaySoToo()
+        {
+            Write("caps2", @"
+                local rows = {}
+                for i = 1, 18 do rows[i] = { text = 'r' .. i } end
+                local defs = { { key = 'l', label = 'L', kind = 'list', rows = function() return rows end } }
+                for i = 1, 33 do defs[#defs + 1] = { key = 'b' .. i, label = 'B' } end
+                ffxu.ui.settings(defs)", Toml("caps2", ModManifest.CurrentApi));
+            var host = Load();
+            Assert.That(host.Find("caps2").Running, Is.True, host.Find("caps2").Error);
+            Assert.That(_services.Calls.Any(c => c.Contains("ffxu.ui.settings: 2 more rows are not shown")), Is.True, string.Join("\n", _services.Calls));
+            Assert.That(host.ReadModSettingList("caps2", "l").Note, Does.StartWith("2 more rows are not shown"));
+            host.UnloadAll();
+        }
     }
 }

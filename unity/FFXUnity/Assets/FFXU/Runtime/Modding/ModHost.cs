@@ -985,6 +985,11 @@ end";
         /// <paramref name="most"/> - 1 and an ellipsis. Never between the two halves of a sign outside the Basic
         /// Multilingual Plane (an emoji: B379's review): a lone half draws as a broken character. Both halves go.
         /// </summary>
+        /// <summary>Lane B610: what a cap left out, in the words every cap uses (a chart's since B464): "3 more rows are not
+        /// shown: a list keeps its first 64."</summary>
+        internal static string CutNote(int cut, string what, string keeps) =>
+            cut.ToString(System.Globalization.CultureInfo.InvariantCulture) + " more " + what + (cut == 1 ? " is" : "s are") + " not shown: " + keeps + ".";
+
         private static string Clip(string s, int most) =>
             s == null ? "" : s.Length <= most ? s : s.Substring(0, most >= 2 && char.IsLowSurrogate(s[most - 1]) ? most - 2 : most - 1) + "…";
 

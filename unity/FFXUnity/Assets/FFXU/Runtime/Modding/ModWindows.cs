@@ -1998,6 +1998,7 @@ namespace FFXU.Modding
         private void RenderTabs(View v, VisualElement host, ModItem item)
         {
             var w = v.Window;
+            DropCut(host);
             while (host.childCount > item.Tabs.Count) host.RemoveAt(host.childCount - 1);
             while (host.childCount < item.Tabs.Count)
             {
@@ -2053,6 +2054,28 @@ namespace FFXU.Modding
                     b.style.unityFontStyleAndWeight = FontStyle.Normal;
                 }
             }
+            if (item.Cut > 0) SayCut(host, "+" + item.Cut);
+        }
+
+        private const string CutName = "mod-cut";
+
+        /// <summary>Lane B610: takes the note of an earlier draw (<see cref="SayCut"/>) off the end of an item's rows, before the
+        /// rows are counted.</summary>
+        private static void DropCut(VisualElement rows)
+        {
+            int last = rows.childCount - 1;
+            if (last >= 0 && rows[last].name == CutName) rows.RemoveAt(last);
+        }
+
+        /// <summary>Lane B610: the last line of an item's rows says what its cap left out (it went without a word).</summary>
+        private static void SayCut(VisualElement rows, string text)
+        {
+            var note = TextLabel(12, Muted);
+            note.name = CutName;
+            note.text = text;
+            note.style.unityTextAlign = TextAnchor.MiddleLeft;
+            note.style.marginTop = 2;
+            rows.Add(note);
         }
 
         private static void RenderSection(VisualElement sec, ModItem item)
@@ -2115,6 +2138,7 @@ namespace FFXU.Modding
             int cols = item.Columns.Count, rows = item.Table.Count;
             int size = item.Size > 0 ? item.Size : 13;
             var content = scroll.contentContainer;
+            DropCut(content);
             bool fresh = content.childCount == 0;
             while (content.childCount < rows + 1)
             {
@@ -2233,6 +2257,13 @@ namespace FFXU.Modding
                     else track.style.display = DisplayStyle.None;
                 }
             }
+            if (item.Cut > 0 || item.CutColumns > 0)
+            {
+                string note = item.Cut > 0 ? ModHost.CutNote(item.Cut, "row", "a table keeps its first " + ModHost.MaxTableRows) : "";
+                if (item.CutColumns > 0)
+                    note += (note.Length > 0 ? " " : "") + ModHost.CutNote(item.CutColumns, "column", "a table keeps its first " + ModHost.MaxTableColumns);
+                SayCut(content, note);
+            }
             if (fresh) v.Remeasure = true;
         }
 
@@ -2289,6 +2320,7 @@ namespace FFXU.Modding
             else scroll.style.maxHeight = new StyleLength(StyleKeyword.None);
 
             var content = scroll.contentContainer;
+            DropCut(content);
             while (content.childCount > item.Cards.Count) content.RemoveAt(content.childCount - 1);
             while (content.childCount < item.Cards.Count)
             {
@@ -2404,6 +2436,7 @@ namespace FFXU.Modding
 
                 bool hasChips = data.Chips.Count > 0;
                 chips.style.display = hasChips ? DisplayStyle.Flex : DisplayStyle.None;
+                DropCut(chips);
                 while (chips.childCount > data.Chips.Count) chips.RemoveAt(chips.childCount - 1);
                 while (chips.childCount < data.Chips.Count)
                 {
@@ -2428,11 +2461,13 @@ namespace FFXU.Modding
                     cl.style.borderTopColor = bc; cl.style.borderBottomColor = bc;
                     cl.style.color = cd.Muted ? Muted : (cd.Color != 0 ? Rgba(cd.Color) : TextColor);
                 }
+                if (data.CutChips > 0) SayCut(chips, "+" + data.CutChips);
 
                 bool hasSub = data.Sub.Length > 0;
                 sub.style.display = hasSub ? DisplayStyle.Flex : DisplayStyle.None;
                 if (hasSub) sub.text = data.Sub;
             }
+            if (item.Cut > 0) SayCut(content, ModHost.CutNote(item.Cut, "card", "cards keep their first " + ModHost.MaxCards));
 
             if (itemIndex < v.CardScrollVersions.Count && v.CardScrollVersions[itemIndex] != item.ScrollVersion)
             {
@@ -2549,6 +2584,7 @@ namespace FFXU.Modding
         {
             var w = v.Window;
             var list = scroll.contentContainer;
+            DropCut(list);
             while (list.childCount > item.Rows.Count) list.RemoveAt(list.childCount - 1);
             while (list.childCount < item.Rows.Count)
             {
@@ -2589,6 +2625,7 @@ namespace FFXU.Modding
                 b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
                 b.style.color = selected ? SelectedText : TextColor;
             }
+            if (item.Cut > 0) SayCut(list, ModHost.CutNote(item.Cut, "row", "a list keeps its first " + ModHost.MaxListRows));
             // B464 review: once this is laid out, a selected row that is new to the list is brought into view (it may be under
             // the fold); one the list had before is left where the player scrolled to
             if (item.Selected != v.RevealRow || index != v.RevealRowList)
@@ -3011,7 +3048,7 @@ namespace FFXU.Modding
             for (int i = 0; i < content.childCount; i++)
             {
                 var b = content[i].worldBound;
-                if (b.width < 1f || b.height < 1f) continue;
+                if (b.width < 1f || b.height < 1f || content[i].name == CutName) continue;
                 if (b.yMin >= clip.yMin - 0.5f && b.yMax <= clip.yMax + 0.5f)
                 {
                     n++;

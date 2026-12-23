@@ -515,7 +515,7 @@ namespace FFXU.Modding
             if (rows.Type != DataType.Table) throw new ScriptRuntimeException($"{where.Format()}: a list's second value must be a table of rows");
             int n = Math.Min(rows.Table.Length, MaxListRows);
             m.Budget.Charge(n * 4L);
-            bool changed = n != item.Rows.Count;
+            bool changed = n != item.Rows.Count | LeftOut(ref item.Cut, rows.Table.Length - n);
             for (int i = 0; i < n; i++)
             {
                 string row = Clip(rows.Table.Get(i + 1).ToPrintString(), ItemTextLength);
@@ -524,6 +524,15 @@ namespace FFXU.Modding
             }
             if (item.Rows.Count > n) item.Rows.RemoveRange(n, item.Rows.Count - n);
             return changed;
+        }
+
+        /// <summary>Lane B610: notes how many entries a cap left out (<see cref="ModItem.Cut"/>); true when that changed.</summary>
+        private static bool LeftOut(ref int field, int count)
+        {
+            if (count < 0) count = 0;
+            if (field == count) return false;
+            field = count;
+            return true;
         }
 
         /// <summary>The image's full path, inside the mod's folder and a valid .png of at most 1 MiB and 1024×1024 px; else an error.</summary>
