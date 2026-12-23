@@ -689,6 +689,7 @@ end";
             if (m.Manifest.Api >= 52) Api52(m, ffxu); // lane B537 (arena-region-counts)
             // lane B575 (audit-small-fixes): 53 is B564's, inside ffxu.mix; 54 is B580's, inside ffxu.cheats
             if (m.Manifest.Api >= 55) Api55(m, ffxu);
+            if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
