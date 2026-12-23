@@ -271,6 +271,28 @@ namespace FFXU.Tests
             finally { UserSettings.Current.AllowCheatMods = saved; }
         }
 
+        /// <summary>Lane B595: the network gate's row, off by default and beside the cheat gate's.</summary>
+        [Test]
+        public void SettingsModsHasTheAllowNetworkModsRow()
+        {
+            bool saved = UserSettings.Current.AllowNetworkMods;
+            try
+            {
+                UserSettings.Current.AllowNetworkMods = false;
+                Publish(1, 1);
+                Build();
+                var options = _view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.ModsPageIndex);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.ModsPageIndex, "Allow network mods", out string off), Is.True);
+                Assert.That(off, Does.Contain("Off"), "off by default");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.ModsPageIndex, "Allow network mods", 1), Is.True);
+                Assert.That(UserSettings.Current.AllowNetworkMods, Is.True);
+            }
+            finally { UserSettings.Current.AllowNetworkMods = saved; }
+        }
+
         [Test]
         public void SettingsModsCrumbsNameTheCategoryAndTheSettingsCrumbGoesBack()
         {
