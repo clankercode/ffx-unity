@@ -44,6 +44,8 @@ namespace FFXU.Modding
             internal WindowDrag.Controller Drag;
             /// <summary>Lane B506 (API 50): the resize grip of a resizable window and its controller.</summary>
             internal VisualElement Grip;
+            /// <summary>Lane B610: the corner the grip was last put in (<see cref="PlaceGrip"/>; 0 none yet).</summary>
+            internal int GripCorner;
             internal WindowResize.Controller Resize;
             /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
             internal Button Close;
@@ -333,7 +335,8 @@ namespace FFXU.Modding
                     for (int ti = 0; ti < w.Items.Count; ti++)
                         if (w.Items[ti].Kind == ModItemKind.Table) { w.Items[ti].Dirty = true; w.Dirty = true; }
                 }
-                if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
+                if (want && w.Anchor == ModAnchor.UnderMinimap && !w.HasDragPos) UnderMinimap(v); // lane B610: a dragged one is the player's
+                if (want && w.Resizable) PlaceGrip(v);
                 if (want != v.Shown)
                 {
                     v.Shown = want;
@@ -572,7 +575,8 @@ namespace FFXU.Modding
         /// Lane B464: a newly opened window must not land on one that already holds its anchor. The first window
         /// keeps the anchor. Each later one steps toward the free side of the screen (right and down, or inward
         /// from a right or bottom edge), and the step is clamped so the window stays in the layer. A window the
-        /// player has dragged is left where they put it, and does not count as holding the anchor. Not the
+        /// player has dragged is left where they put it, and does not count as holding the anchor. Lane B610: neither does
+        /// one that <c>x</c> and <c>y</c> put beside this one: only a window whose own place this one's would lie on. Not the
         /// <c>avoid_hud</c> opt-in: every anchored window does this.
         /// Review: when that step, clamped, would cover the title bar of a window it steps from, the window walks
         /// along x instead (<see cref="ClearOfTitleBars"/>).
@@ -583,6 +587,7 @@ namespace FFXU.Modding
             var w = v.Window;
             if (w.HasDragPos) return false;
             int taken = 0, holders = 0;
+            var own = AnchoredBaseRect(w.Anchor, v.Root.layout);
             var windows = _host.Windows;
             for (int j = 0; j < index; j++)
             {
@@ -594,7 +599,7 @@ namespace FFXU.Modding
                     var held = HeldRect(o, ov);
                     if (held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
                 }
-                taken++;
+                if (HudAvoidance.Intersects(own, AnchoredBaseRect(o.Anchor, ov.Root.layout))) taken++;
             }
             if (taken == 0)
             {
@@ -1612,19 +1617,46 @@ namespace FFXU.Modding
             if (v.Window != null) v.Window.Dirty = true;
         }
 
-        /// <summary>The grip at the window's lower right corner; its drag is the title's, with sizes in place of positions.</summary>
+        /// <summary>The edges a window keeps while its size changes: its anchor's (<see cref="WindowResize.Grow(int, int)"/>'s
+        /// column and row), or its top left corner once it was dragged and under the minimap.</summary>
+        private static void Pinned(ModWindow w, out int col, out int row)
+        {
+            bool corner = w == null || w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap;
+            col = corner ? 0 : (int)w.Anchor % 3;
+            row = corner ? 0 : (int)w.Anchor / 3;
+        }
+
+        /// <summary>
+        /// Lane B610: the grip sits in the corner that moves. It was always the lower right one, which a window on a right or
+        /// bottom anchor keeps still: pulled outwards the window shrank from its other side, away from the pointer. Beside
+        /// a [×] in the same corner it stands left of it. Written when the corner changes (a layout, a drag), not each frame.
+        /// </summary>
+        private static void PlaceGrip(View v)
+        {
+            if (v.Grip == null) return;
+            var w = v.Window;
+            Pinned(w, out int col, out int row);
+            bool left = col == 2, top = row == 2, beside = top && !left && w.Closable;
+            int corner = 1 + (left ? 1 : 0) + (top ? 2 : 0) + (beside ? 4 : 0);
+            if (corner == v.GripCorner) return;
+            v.GripCorner = corner;
+            var auto = new StyleLength(StyleKeyword.Auto);
+            var st = v.Grip.style;
+            st.left = left ? 2 : auto; st.right = left ? auto : beside ? CloseSize + 8f : 2f;
+            st.top = top ? 2 : auto; st.bottom = top ? auto : 2;
+            st.borderLeftWidth = left ? 0 : 7; st.borderRightWidth = left ? 7 : 0;
+            st.borderTopWidth = top ? 0 : 7; st.borderBottomWidth = top ? 7 : 0;
+        }
+
+        /// <summary>The grip at the window's free corner (<see cref="PlaceGrip"/>); its drag is the title's, with sizes in place of positions.</summary>
         private void MakeGrip(View v)
         {
             var grip = new VisualElement { name = "mod-window-resize", pickingMode = PickingMode.Position };
             grip.style.position = Position.Absolute;
-            grip.style.right = 2;
-            grip.style.bottom = 2;
             grip.style.width = 14;
             grip.style.height = 14;
-            grip.style.borderTopWidth = 7;
-            grip.style.borderLeftWidth = 7;
-            grip.style.borderTopColor = GripEdge;
-            grip.style.borderLeftColor = GripEdge;
+            grip.style.borderTopColor = GripEdge; grip.style.borderBottomColor = GripEdge;
+            grip.style.borderLeftColor = GripEdge; grip.style.borderRightColor = GripEdge;
             v.Grip = grip;
             v.Resize = WindowResize.Attach(
                 grip,
@@ -1650,7 +1682,10 @@ namespace FFXU.Modding
                 {
                     ApplyResized(v, size);
                     if (v.Window != null) _host.WindowResized(v.Window, size.x, size.y);
-                });
+                },
+                grow: () => { Pinned(v.Window, out int col, out int row); return WindowResize.Grow(col, row); });
+            v.GripCorner = 0;
+            PlaceGrip(v);
         }
 
         /// <summary>Lane B538: the grip's drag (or a test's resize) on a collapsed window unfolds it first, as the player's
@@ -1695,9 +1730,7 @@ namespace FFXU.Modding
             var layer = LayerFor(w);
             Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
             const float m = 8f;
-            bool freeTopLeft = w == null || w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap;
-            int col = freeTopLeft ? 0 : (int)w.Anchor % 3;
-            int row = freeTopLeft ? 0 : (int)w.Anchor / 3;
+            Pinned(w, out int col, out int row);
             var wb = v.Root.worldBound;
             if (layer != null && !float.IsNaN(wb.x) && !float.IsNaN(wb.y) && !float.IsNaN(wb.xMax) && !float.IsNaN(wb.yMax) && wb.width > 1f)
             {

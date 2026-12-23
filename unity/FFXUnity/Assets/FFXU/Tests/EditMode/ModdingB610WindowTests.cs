@@ -240,5 +240,57 @@ namespace FFXU.Tests
                 Assert.That(B610Said("release", said), Is.EqualTo(1), said + ": let go inside it, it acts once");
             }
         }
+
+        // ---- R9, R10, R11: place and size ------------------------------------------------------------------------------
+
+        [Test]
+        public void B610AWindowUnderTheMinimapStaysWhereThePlayerDropsIt()
+        {
+            using var s = B610("under", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', anchor = 'under_minimap', draggable = true, items = { {'text', 'one'} } })");
+            s.Views.PlaceUnderMinimapForTest(s.Window(), 900, 200);
+            s.Tick();
+            Assert.That(s.Root().layout.x, Is.EqualTo(900f).Within(0.5f), "under the minimap first");
+            Assert.That(s.Views.DragWindowForTest(s.Window(), -300, 100), Is.True);
+            s.Tick();
+            Assert.That((s.Root().layout.x, s.Root().layout.y), Is.EqualTo((s.Window().DragX, s.Window().DragY)).Within(0.5f));
+            Assert.That(s.Window().DragX, Is.EqualTo(600f).Within(0.5f));
+        }
+
+        [Test]
+        public void B610TheGripStaysUnderThePointerOnEveryAnchor([Values("top_left", "top", "top_right", "left", "center", "right",
+            "bottom_left", "bottom", "bottom_right", "under_minimap")] string anchor)
+        {
+            using var s = B610("grip", "ffxu.ui.window('w', { title = 'W', show = 'always', anchor = '" + anchor + "', width = 300, height = 200,\n" +
+                "  resizable = true, items = { {'text', 'one'} } })");
+            var grip = s.Root().Q("mod-window-resize");
+            Vector2 at = grip.worldBound.center, middle = s.Root().worldBound.center;
+            foreach (float way in new[] { 1f, -1f })
+            {
+                at = grip.worldBound.center;
+                var out_ = new Vector2(Mathf.Sign(at.x - middle.x) * 40f, Mathf.Sign(at.y - middle.y) * 24f) * way;
+                float w0 = s.Root().layout.width, h0 = s.Root().layout.height;
+                Pointer(grip, EventType.MouseDown, at);
+                Pointer(grip, EventType.MouseDrag, at + out_);
+                Pointer(grip, EventType.MouseUp, at + out_);
+                s.Tick();
+                Vector2 now = grip.worldBound.center;
+                Assert.That((now.x, now.y), Is.EqualTo((at.x + out_.x, at.y + out_.y)).Within(1f), "the grip is where it was let go");
+                Assert.That(Math.Sign(s.Root().layout.width - w0), Is.EqualTo((int)way), "pulled outwards it grows, pushed in it shrinks");
+                Assert.That(Math.Sign(s.Root().layout.height - h0), Is.EqualTo((int)way));
+            }
+        }
+
+        [Test]
+        public void B610WindowsPlacedSideBySideStayWhereTheModPutThem()
+        {
+            using var s = B610("side", @"
+                for i, x in ipairs({ 0, 300, 0 }) do
+                  ffxu.ui.window('w' .. i, { title = 'W' .. i, show = 'always', anchor = 'top_left', x = x, width = 200, items = { {'text', 'one'} } })
+                end");
+            Assert.That(s.Root("w1").worldBound.x, Is.EqualTo(16f).Within(0.5f));
+            Assert.That((s.Root("w2").worldBound.x, s.Root("w2").worldBound.y), Is.EqualTo((316f, 16f)).Within(0.5f), "beside the first: not moved");
+            Assert.That(s.Root("w3").worldBound.y, Is.GreaterThan(40f), "on the first: still stepped clear of its title");
+        }
     }
 }
