@@ -3466,8 +3466,11 @@ ffxu.ui.window("room", {
 | `on_change(text)` | the player changed the text. Called once a change, not for the mod's own `value` or `ffxu.ui.set`. |
 | `on_submit(text)` | the player pressed Enter (once a press, however long it is held). |
 
-Any printable character goes in; control characters, tabs and line ends are dropped, from the keyboard, from a paste and
-from `value` alike. A `bare` window takes no `text_input`, as it takes no button.
+Any printable character goes in; control characters, tabs, line ends and marks that draw nothing are dropped, from the
+keyboard, from a paste and from `value` alike. Those marks are the zero-width space, the byte order mark, the soft hyphen,
+the word joiner and the ones that turn the direction of the text (U+202A to U+202E and their like), so a pasted room code
+is what it looks like. The zero-width joiner and non-joiner stay, since scripts and emoji are written with them. A `bare`
+window takes no `text_input`, as it takes no button.
 
 **The keys.** While a field has the keys, nothing else acts on them: not the game, not FFXU's shortcuts (F-keys
 included), not a menu or tool of FFXU's that is open beside the window, not a key any mod has bound, not the window's
@@ -3485,7 +3488,12 @@ own `on_key`. A key still down when the field lets go stays from the game until 
 
 The typing comes from a keyboard: this version has no on-screen keyboard, and the mods' windows have no pad cursor, so
 a player with only a pad cannot fill in a field. A field also lets go when its window closes, folds or is hidden (the
-Esc menu, a movie, a save screen), and when its mod stops.
+Esc menu, a movie, a save screen), and when its mod stops. When the game itself stops, its recovery screen covers the
+windows: a field that has the keys then keeps them until nothing was typed for one second, so the rest of a chat line
+does not press that screen's buttons.
+
+Over the airship's password screen (`show` with `"password"`) a field works the same way. When it lets go, the screen's
+own box has the keys again.
 
 **`value`.** A redraw with the same `value` as the last one leaves the typing and the caret alone, so a window may be
 rebuilt at any time with a constant `value`, or with the text `on_change` last gave. A `value` that is not the last one

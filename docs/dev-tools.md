@@ -2399,7 +2399,7 @@ and checks:
   `Runtime/Modding/TextInputSelfTest.cs`): a mod of its own draws a window with three `text_input` fields (mod API 58)
   while the game loads. PASS when `focus = true` has the keys in the field, no key typed there reaches the mod's bind,
   the look or the player, and typing, Enter, Tab, Esc, clicks and the pad's South and East do what docs/modding.md says.
-  Its picture `code-focused` has a focused filled field, a filled one without the keys and an empty one.
+  Its picture `empty-filled-focused` has a focused filled field, an empty one and one filled by `value =`.
   The characters are key events sent to the panel: the window system's own way there is not part of it.
 - `--selftest-fiend-plate-entry --devsave=N --battle=F,G,N --mods --assume-focus [--plate-entry-shots=DIR]
   [--plate-entry-seconds=S]` (lane B533, `Runtime/Modding/FiendPlateEntrySelfTest.cs`): copies the bundled
