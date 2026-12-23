@@ -23,6 +23,8 @@ local STATES = {
   quiet = { "The relay is quiet", "gold" }, resuming = { "Connection lost, trying again...", "low" },
   closed = { "Closing...", "muted" },
 }
+-- What the notice's line says while there is no notice.
+local PICK, SHARE = "Pick a room, or make one.", "Others can join you with the code."
 local NO_PING = 0xFFFF
 -- The window is drawn again when something changed, and at most this often: pings arrive all the time.
 local DRAW_MS, BUSY_DRAW_MS = 200, 1000
@@ -76,6 +78,24 @@ function lobby.room_card(r)
   }
 end
 
+-- The relay lists its rooms in any order; here those that can be joined come first, each kind by name and then code, so
+-- that a refresh moves nothing. A room's key says where it goes and ends in its place in the list read (two digits: 64 at
+-- most). The keys are plain text: the sort then runs none of the mod's own code.
+function lobby.order_key(r, place)
+  return string.format("%d%s %s%02d", plays(r) and 1 or 2, r.name, r.code, place)
+end
+
+-- `rooms` and their `cards` in the order of `keys`.
+function lobby.in_order(keys, rooms, cards)
+  table.sort(keys)
+  local sorted, sorted_cards = {}, {}
+  for i, key in ipairs(keys) do
+    local place = tonumber(key:sub(-2))
+    sorted[i], sorted_cards[i] = rooms[place], cards[place]
+  end
+  return sorted, sorted_cards
+end
+
 -- app.rooms is another list; its cards.
 function lobby:rooms_changed(cards)
   self.cards, self.selected = cards, nil
@@ -105,16 +125,15 @@ function lobby:put(id, key, text) self.form[key], self.set[id] = text, text end
 function lobby:link_items(items, state)
   local s = STATES[state]
   items[#items + 1] = { "row", "Link", s[1], color = s[2] }
-  -- a mod is not told the relay's address (a gap in API 56): only whose choice it is
-  local server = { "row", "Server", "the relay set in FFXU", color = "muted" }
   if state ~= "off" then
-    items[#items + 1] = server
     if self.app.handle ~= "" then items[#items + 1] = { "row", "You", self.app.handle } end
     items[#items + 1] = { "button", "Disconnect", on_click = function() self.app.disconnect() end }
     return
   end
   local allowed, why = ffxu.net.allowed()
-  items[#items + 1] = allowed and server or { "text", "Off: " .. why, color = "low" }
+  -- a mod is not told the relay's address (a gap in API 56): only whose choice it is, for who is about to connect
+  items[#items + 1] = allowed and { "row", "Server", "the relay set in FFXU", color = "muted" }
+    or { "text", "Off: " .. why, color = "low" }
   heading(items, "Your name and colour")
   items[#items + 1] = field(self, "name", "name", "Name", 24)
   local function pick(id)
@@ -219,17 +238,21 @@ function lobby:draw(now)
   local app, items = self.app, {}
   local state = app.state()
   self:link_items(items, state)
-  if app.room:joined() then self:room_items(items)
-  elseif app.up() then self:list_items(items) end -- nothing in it works without the relay
   local notice = app.notice or ""
   if app.lost() then
     local name = app.lost_room()
     notice = not app.room:joined() and name and LOST_ROOM:format(name ~= "" and name or "the room") or LOST
   end
-  items[#items + 1] = { "text", notice, id = "notice", color = "gold" }
+  -- Above the room or the list, where it is in sight however long they are. With no notice the line gives a hint, so that
+  -- no button moves when one comes (an empty line, or one of spaces, has no height).
+  local joined, up = app.room:joined(), app.up()
+  local hint = joined and SHARE or up and PICK or ""
+  items[#items + 1] = { "text", notice ~= "" and notice or hint, id = "notice", color = notice ~= "" and "gold" or "muted" }
+  if joined then self:room_items(items)
+  elseif up then self:list_items(items) end -- nothing in it works without the relay
   ffxu.ui.window(WINDOW, {
     -- from the top down: with its middle pinned the window would jump whenever its height changes
-    title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 660,
+    title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 800,
     show = { "field", "pc_menu" }, -- over the Esc menu too: that is where it is switched on
     draggable = true, closable = true, remember = true,
     on_close = function()
