@@ -292,6 +292,7 @@ end";
             _markers = new ModMarkerRegistry(_state);
             _choice = choice ?? (_ => null);
             _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+            _markers.Clock = () => _clock(); // lane B602: a marker's ttl
         }
 
         public Mod Find(string id)
@@ -711,6 +712,7 @@ end";
             if (m.Manifest.Api >= 56) Api56(m, ffxu); // lane B595 (mp-net)
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
+            if (m.Manifest.Api >= 62) Api62(m, ffxu); // lane B602 (mp-world-marks)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1196,6 +1198,7 @@ end";
             StopApi56(m); // lane B595
             StopApi59(m); // lane B599
             StopApi60(m); // lane B600 (mp-figures)
+            StopApi62(m); // lane B602
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

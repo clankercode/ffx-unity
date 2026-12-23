@@ -3708,6 +3708,81 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 62
+
+Marks of players and spots: map markers with a heading and a time to live, and labels that stand in the 3D field. Nothing
+here writes to the game; it is only drawn over it, so no permission is needed. Each call counts against the handler's
+budget.
+
+### Map markers: players, pings and waypoints
+
+`ffxu.map_markers.set(id, spec)` (API 37) takes more in a mod of API 62 or newer:
+
+| Field | What it does |
+| --- | --- |
+| `icon` | Also `"player"` (an arrow with a `heading`, a ring without one; cyan; drawn smaller while it is right beside the player's own arrow), `"ping"` (a coral dot; with a `ttl` a small ring spreads from it, without one it is still) and `"waypoint"` (a pin whose tip stands on the spot; green). `color` changes any of them. These three are drawn exactly where they stand: the map moves crowded chests and people apart, but not them. |
+| `heading` | The way it faces, in radians: 0 is the field's +x, and it turns towards +z, as the game's own yaw does. `"player"` turns with it; every other icon stays upright and gets a small pointer beside it. On the minimap's rim the pointer shows the way to the marker instead. |
+| `over_fog` | `true` draws it where the map's fog still hides the room (default `false`: it shows once that part is uncovered). |
+| `pinned` | As before, but `true` by default for `"player"`, `"ping"` and `"waypoint"`: beyond the minimap's edge they stay on its rim. |
+| `ttl` | Seconds until it goes by itself (over 0; an hour at most). It fades over its last second. Setting the marker again starts the time again, and setting it without a `ttl` makes it stay. The time is real time: a pause does not stop it and the game's speed does not change it, so a ping lasts as long for every player. |
+
+A mod of API 62 or newer may hold 64 markers over every room, and all mods together 128. While fewer than 128 are held in
+all, older mods keep their own limits: 16 a mod and 64 between them. A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
+its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and `ttl` (as it was given, not what is left).
+
+### `ffxu.world.label`: a label in the field
+
+`ffxu.world.label(spec)` stands a short text, an icon or both over a point of the 3D field, and returns its handle.
+
+| Field | What it does |
+| --- | --- |
+| `x`, `y`, `z` | The point, in the game's field space (y down), as `ffxu.map_markers` takes it. The label stands just over it, so take a person's height (about 18) off `y` for a name over a head. Required. |
+| `room` | The room it stands in, as `ffxu.state.map` gives it (default: the room of this moment; needed while no room is known, as when the mod's file runs at start-up). In other rooms the label is kept and not drawn. |
+| `text` | A string or a number, one line of at most 24 characters; a longer one is cut, and the last of the 24 is then an ellipsis. Drawn as it is: tags in it mean nothing. |
+| `icon` | A map marker's icon name, `"star"` to `"waypoint"`. A label needs a `text` or an `icon`. |
+| `color` | `0xRRGGBB`, `"#rrggbb"` or a HUD palette name, for the text and the icon (default near white). |
+| `size` | `0.5..2` against the usual size (default 1; clamped). |
+
+| Name | What it does |
+| --- | --- |
+| `label:set(spec)` | Changes the fields `spec` names and keeps the others; `icon = false` and `text = ""` take that part away. `true`, or `false, why` when the label was removed. |
+| `label:remove()` | Takes it away. `true`, or `false` when it was gone already. |
+
+- A mod may hold 32 labels over every room; one more gives `false, why`, and so does a label without `room` while no room is
+  known. All of a mod's labels go when it stops.
+- A label gets smaller with the distance, down to a readable size. Walls do not hide it.
+- Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
+  loads; in a cutscene or a talk they fade out. They are drawn under the game's own windows, take no clicks, and one that
+  would lie over the minimap, another part of the HUD, a mod's HUD group or its anchored window is not drawn until it is clear.
+- A wrong field raises an error and changes nothing. `set` is cheap: a moving player's label can be set every update.
+
+<!-- ModWorldMarks tests run this block: keep it whole. -->
+```lua
+local HEAD = 18                                   -- about a person's height; y points down
+local label
+
+local function moved(p)                           -- when a peer's new place arrives
+  ffxu.map_markers.set("peer", { room = p.room, x = p.x, y = p.y, z = p.z, icon = "player", heading = p.yaw,
+    label = p.name, over_fog = true })
+  if label then
+    label:set{ room = p.room, x = p.x, y = p.y - HEAD, z = p.z }
+  else
+    label = ffxu.world.label{ room = p.room, x = p.x, y = p.y - HEAD, z = p.z, text = p.name, icon = "player" } or nil
+  end
+end
+
+local function pinged(p)                          -- a spot someone points at, for five seconds
+  ffxu.map_markers.set("ping", { room = p.room, x = p.x, y = p.y, z = p.z, icon = "ping", ttl = 5, over_fog = true })
+end
+
+-- The file itself runs before the game was read (ffxu.state.map is -1 then): the first marks wait for a room.
+ffxu.on("room_enter", function(room)
+  local peer = { room = room, x = 0, y = 0, z = 40, yaw = 0, name = "Lulu" }
+  moved(peer)
+  pinged(peer)
+end)
+```
+
 ## API version 65
 
 `api = 65` in `mod.toml` (lane B609, mp-place). Everything before stays; a mod at `api = 64` or lower sees neither

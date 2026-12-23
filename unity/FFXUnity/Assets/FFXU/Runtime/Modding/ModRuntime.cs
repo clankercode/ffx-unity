@@ -590,6 +590,8 @@ namespace FFXU.Modding
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s)
             {
                 _saveLoaded = false;
+                _worldLabels?.Dispose(); // lane B602: no field to stand in
+                _worldLabels = null;
                 return;
             }
             _saveLoaded = SaveLoaded(s);
@@ -721,7 +723,29 @@ namespace FFXU.Modding
                 _hudViewForWords = false;
             }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
+            WorldLabels62(s, baseHidden || nameEntryOpen || _sphereOpen); // lane B602
         }
+
+        /// <summary>Lane B602 (API 62): the labels mods stand in the field; the view is there only while a mod holds one.</summary>
+        private void WorldLabels62(Snapshot s, bool covered)
+        {
+            if (_host.WorldLabels.Labels.Count == 0)
+            {
+                _worldLabels?.Dispose();
+                _worldLabels = null;
+                return;
+            }
+            var scene = new ModWorldLabelScene
+            {
+                Battle = _state.Battle || _state.Results,
+                Covered = covered || _state.Menu || _state.Movie,
+                Loading = ModWorldLabelRules.IsLoading(s.World, Runtime.Setup.LoadingScreen.Instance is { Shown: true }, _state.Map, StateView3D.Instance?.MapLevel),
+                Control = _state.Control,
+            };
+            (_worldLabels ??= new ModWorldLabelsView(_host)).Tick(scene, _state.Map, Time.unscaledDeltaTime, _windows, _hudView);
+        }
+        private ModWorldLabelsView _worldLabels;
+        internal ModWorldLabelsView WorldLabelsView => _worldLabels;
 
         /// <summary>
         /// Lane B375: even when Lua mods are disabled, built-in battle status badges (Doom counter and, in Remastered,
@@ -969,6 +993,8 @@ namespace FFXU.Modding
             _hudView?.Dispose();
             _hudView = null;
             _hudViewForWords = false;
+            _worldLabels?.Dispose();
+            _worldLabels = null;
             _lastMap = -1;
             _lastTurn = -1;
             _wasBattle = false;
@@ -1025,6 +1051,7 @@ namespace FFXU.Modding
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();
+            _worldLabels?.Dispose();
             if (Instance == this)
             {
                 BattleHudView.EnemyOverdriveCoveredByMod = null;

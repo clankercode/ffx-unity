@@ -33,6 +33,7 @@ namespace FFXU.Modding
         // 60 B600 mp-figures (ffxu.field.figure), 61 mp-battle-api, 62 mp-world-marks, 63 mp-encounters, 64 mp-overdrive,
         // 65 B609 mp-place (ffxu.state.place, place_changed). Tests pin CurrentApi with >=, so lanes
         // may land out of order; on a merge CurrentApi is the larger side.
+        // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
         public const int CurrentApi = 65;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
