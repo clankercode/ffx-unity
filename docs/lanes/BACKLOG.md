@@ -52,6 +52,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B598 mp-native-routes: LANDED 29ac3534b (lane 677dae1c3)
+Multiplayer stage 1, native only. A carried ffx-rust patch (`docs/upstream/ffx-rust-battle-hook-routes.patch`, 8th in
+the list) routes six battle hooks the script interpreter used to call directly, so FFXU's Table::chain hooks see them;
+`native/ffx-unity-core/src/battle_routes.rs` with 7 chain tests (6 fail on the old copy). One Opus 5.6 high review
+round: pass, 0 majors, 4 minors; native 1185/0/4, battle A/B events equal to the unpatched baseline (sha256 f955ee35).
+Batch 273 POSTLAND OK (native clippy/build/install/test, EditMode 66/66). Follow-ups (minor): (a) a native replaced
+by Table::register/wrap is still skipped by scripts, and --hook-census then turns the route on and reports a dead hook
+as firing (latent, no hook does it today): mark replaced entries as hooked or flag them; (b) the bypass doc misses brnd
+0x007988f0, MsSetBtlCommand 0x00792d60, MsSetRamChr 0x0079b4f0 (battle-tap/battle-drive need these); (c) 14 of 1514
+natives have no table entry (Table::chain false): list them in the doc; (d) put the 0.5-5 ns per call cost in the .md.
+
 ## B596 mp-bytes (mod API 57): LANDED bd65c39e3 (lane d3a0f15a5)
 Multiplayer stage 1, owner request 2026-12-23. `ffxu.bytes` (little-endian writer/reader, utf8/str16, deflate,
 `inflate(s, max)`, fnv1a, hex), `ffxu.json` (strict, 64 KiB, 8 deep), `ffxu.clock.ms()`; `string.byte` gives 255
