@@ -1,7 +1,8 @@
-// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader), for mods that build and read
-// binary messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
+// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate), for mods that build
+// and read binary messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
 // UTF-16. Pure computation: nothing here reaches the game, a file or the network, so it has no permission gate; each
-// call is charged to the mod's budget by the bytes it touches. The byte work itself is in ModBytes.cs.
+// call is charged to the mod's budget by the bytes it touches. The byte work itself is in ModBytes.cs and
+// ModInflate.cs.
 // (API 56 is lane B595's, mp-net.)
 using System;
 using System.Collections.Generic;
@@ -21,6 +22,7 @@ namespace FFXU.Modding
         {
             var bytes = new Table(m.Script);
             BytesWriterReader(m, bytes);
+            BytesDeflate(m, bytes);
             ffxu.Set("bytes", ReadOnly(m, bytes, "ffxu.bytes"));
         }
 
@@ -219,6 +221,30 @@ namespace FFXU.Modding
             r.Add("pos", (self, a) => { m.Budget.Charge(2); return DynValue.NewNumber(self.Position); });
             r.Add("ok", (self, a) => { m.Budget.Charge(2); return DynValue.NewBoolean(self.Ok); });
             return r;
+        }
+
+        // ---- ffxu.bytes.deflate, ffxu.bytes.inflate ---------------------------------------------------------------------
+
+        private static void BytesDeflate(Mod m, Table bytes)
+        {
+            bytes.Set("deflate", DynValue.NewCallback((c, a) =>
+            {
+                string s = ByteArg(m, a, 0, "ffxu.bytes.deflate");
+                var packed = ModDeflate.Deflate(ModBytes.ToArray(s));
+                // compressing is slower than looking at a byte: a step for every 4, charged once it is known to be done
+                m.Budget.Charge(s.Length >> 2);
+                // data that does not compress grows by a few bytes, so 1 MiB of it would pass the byte strings' cap
+                if (packed.Length > ModBytes.MaxBytes) throw new ScriptRuntimeException("ffxu.bytes.deflate: the result would be over 1 MiB");
+                return DynValue.NewString(ModBytes.ToText(packed, 0, packed.Length));
+            }, "deflate"));
+            bytes.Set("inflate", DynValue.NewCallback((c, a) =>
+            {
+                string s = ByteArg(m, a, 0, "ffxu.bytes.inflate");
+                int max = (int)WholeArg(a, 1, "ffxu.bytes.inflate: max", 0, ModBytes.MaxBytes);
+                var data = ModDeflate.Inflate(ModBytes.ToArray(s), max, out string why);
+                m.Budget.Charge((data?.Length ?? max) >> 2); // a refused stream may have expanded up to its cap
+                return data == null ? Refused(why) : DynValue.NewString(ModBytes.ToText(data, 0, data.Length));
+            }, "inflate"));
         }
     }
 }

@@ -202,6 +202,124 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
             Assert.That(said[2], Is.EqualTo("true\ttrue\tfalse"));
         }
 
+        // ---- raw deflate ------------------------------------------------------------------------------------------------
+
+        private static byte[] FromHex(string hex)
+        {
+            var b = new byte[hex.Length / 2];
+            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            return b;
+        }
+
+        private static byte[] Noise(int n, int seed, int range)
+        {
+            var random = new Random(seed);
+            var b = new byte[n];
+            for (int i = 0; i < n; i++) b[i] = (byte)random.Next(range);
+            return b;
+        }
+
+        [Test]
+        public void StreamsAnotherZlibMadeExpand()
+        {
+            // made with Python's zlib (wbits -15): one stored block, one with the fixed codes, one with its own codes
+            byte[] Expand(string hex)
+            {
+                var data = ModDeflate.Inflate(FromHex(hex), 600, out string why);
+                Assert.That(why, Is.Null);
+                return data;
+            }
+            Assert.That(Encoding.ASCII.GetString(Expand("010300fcff616263")), Is.EqualTo("abc"));
+            Assert.That(Encoding.ASCII.GetString(Expand("cb48cdc9c957c8402701")), Is.EqualTo("hello hello hello hello"));
+            var dynamic = new byte[600];
+            for (int i = 0; i < dynamic.Length; i++) dynamic[i] = (byte)((i * i >> 3) & 31);
+            Assert.That(Expand("edcd011643400c45d188a88f6044100cf6bfcbb6dbe8e97b0bb8445470292fb43ada129904bd6d9931f8c94d0a42dab9f31b966bbb"
+                + "e0a451d9a307569979a2f479e259561cfa58154a8ecbea6cb8bde33d8122357cfa00ce9bf510cab1d8a82d5e527241dffefe0ffa6f"), Is.EqualTo(dynamic));
+        }
+
+        [Test]
+        public void EveryKindOfDataRoundTrips()
+        {
+            foreach (int n in new[] { 0, 1, 2, 100, 5000, 70000, 300000 })
+                foreach (int range in new[] { 1, 2, 20, 256 })
+                {
+                    var data = Noise(n, n + range, range);
+                    var packed = ModDeflate.Deflate(data);
+                    var back = ModDeflate.Inflate(packed, n, out string why);
+                    Assert.That(why, Is.Null, $"{n} bytes of {range} values");
+                    Assert.That(back.AsSpan().SequenceEqual(data), Is.True, $"{n} bytes of {range} values");
+                    if (n == 0) continue;
+                    Assert.That(ModDeflate.Inflate(packed, n - 1, out why), Is.Null, "one byte over the cap");
+                    Assert.That(why, Is.EqualTo("over the cap"));
+                }
+        }
+
+        [Test]
+        public void OnlyOneWholeStreamIsTaken()
+        {
+            foreach (var data in new[] { Noise(400, 1, 256), Noise(400, 2, 12), new byte[400] })
+            {
+                var packed = ModDeflate.Deflate(data);
+                for (int n = 0; n < packed.Length; n++)
+                {
+                    Assert.That(ModDeflate.Inflate(packed.AsSpan(0, n).ToArray(), 1000, out string cut), Is.Null, $"cut at {n} of {packed.Length}");
+                    Assert.That(cut, Is.EqualTo("the stream ends early"));
+                }
+                foreach (int more in new[] { 1, 2, 9 })
+                {
+                    var longer = new byte[packed.Length + more];
+                    packed.CopyTo(longer, 0);
+                    Assert.That(ModDeflate.Inflate(longer, 1000, out string trailing), Is.Null);
+                    Assert.That(trailing, Is.EqualTo("there is data after the stream"));
+                }
+            }
+        }
+
+        [Test]
+        public void ASmallBombStopsAtTheCap()
+        {
+            var bomb = ModDeflate.Deflate(new byte[32 << 20]);
+            Assert.That(bomb.Length, Is.LessThan(64 << 10));
+            Assert.That(ModDeflate.Inflate(bomb, ModBytes.MaxBytes, out string why), Is.Null);
+            Assert.That(why, Is.EqualTo("over the cap"));
+        }
+
+        [Test]
+        public void BrokenStreamsAreRefusedNotThrown()
+        {
+            // the reserved block kind; a stored length that does not match its check; a distance before the first byte
+            foreach (var hex in new[] { "07", "010300fbff616263", "4b04a200" })
+                Assert.That(ModDeflate.Inflate(FromHex(hex), 1000, out _), Is.Null, hex);
+            var packed = ModDeflate.Deflate(Noise(600, 3, 40));
+            var random = new Random(4);
+            for (int i = 0; i < 4000; i++)
+            {
+                var broken = (byte[])packed.Clone();
+                for (int k = random.Next(1, 4); k > 0; k--) broken[random.Next(broken.Length)] ^= (byte)(1 << random.Next(8));
+                var data = ModDeflate.Inflate(broken, 1000, out string why);
+                Assert.That(data == null, Is.EqualTo(why != null));
+                if (data != null) Assert.That(data.Length, Is.LessThanOrEqualTo(1000));
+            }
+            for (int i = 0; i < 4000; i++) ModDeflate.Inflate(Noise(random.Next(60), i, 256), 1000, out _);
+        }
+
+        [Test]
+        public void LuaDeflatesAndInflates()
+        {
+            var said = Run(@"
+local s = ('spira \0\255'):rep(200)
+local z = ffxu.bytes.deflate(s)
+ffxu.log(#z < #s, ffxu.bytes.inflate(z, #s) == s, ffxu.bytes.inflate(ffxu.bytes.deflate(''), 0) == '')
+ffxu.log(ffxu.bytes.inflate(z, #s - 1))
+ffxu.log(ffxu.bytes.inflate(z .. '\0', #s))
+ffxu.log(ffxu.bytes.inflate('', 10))
+ffxu.log((pcall(ffxu.bytes.inflate, z)), (pcall(ffxu.bytes.inflate, z, 1048577)), (pcall(ffxu.bytes.inflate, z, -1)), (pcall(ffxu.bytes.deflate, '\u{100}')))");
+            Assert.That(said, Is.EqualTo(new[]
+            {
+                "true\ttrue\ttrue", "nil\tover the cap", "nil\tthere is data after the stream", "nil\tthe stream ends early", "false\tfalse\tfalse\tfalse",
+            }));
+        }
+
         [Test]
         public void AnOlderModSeesNoneOfIt()
         {
