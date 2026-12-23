@@ -205,5 +205,27 @@ namespace FFXU.Tests
             Assert.That(host.WorldLabels.Labels, Is.Empty);
             host.UnloadAll();
         }
+
+        [Test]
+        public void Api62TheDocsExampleRuns()
+        {
+            string docs = "";
+            // tools/unity.sh runs the tests in a mirror under .scratch, so the repository's root is at no fixed depth
+            for (var dir = new DirectoryInfo(Application.dataPath); dir != null && docs == ""; dir = dir.Parent)
+            {
+                string file = Path.Combine(dir.FullName, "docs", "modding.md");
+                if (File.Exists(file)) docs = File.ReadAllText(file).Replace("\r\n", "\n");
+            }
+            int at = docs.IndexOf("<!-- ModWorldMarks tests run this block", StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThan(0), "docs/modding.md lost the marks example");
+            int from = docs.IndexOf("```lua\n", at, StringComparison.Ordinal) + 7;
+            _state.Map = 69;
+            Write("docs62", docs.Substring(from, docs.IndexOf("\n```", from, StringComparison.Ordinal) - from), Toml("docs62", 62));
+            var host = Load();
+            Assert.That(host.Find("docs62").Running, Is.True, host.Find("docs62").Error);
+            Assert.That(host.Markers.CountForMod("docs62"), Is.EqualTo(2));
+            Assert.That(host.WorldLabels.CountForMod("docs62"), Is.EqualTo(1));
+            host.UnloadAll();
+        }
     }
 }
