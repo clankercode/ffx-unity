@@ -16,7 +16,9 @@ lobby.ERRORS = {
   [9] = "Too fast for the relay: wait a moment.",
 }
 local LATER = "needs a later version"
-local LOST = "Lost the relay. Trying to reconnect..."
+-- The Link row says that the connection is lost; these say what comes of it.
+local LOST = "Rooms come back when it reconnects. Disconnect to stop trying."
+local LOST_ROOM = "The room goes on when it reconnects. Disconnect to stop trying."
 local STATES = {
   off = { "Not connected", "muted" }, connecting = { "Connecting...", "gold" }, up = { "Connected", "good" },
   quiet = { "The relay is quiet", "gold" }, resuming = { "Connection lost, trying again...", "low" },
@@ -24,7 +26,7 @@ local STATES = {
 }
 local NO_PING = 0xFFFF
 -- The window is drawn again when something changed, and at most this often: pings arrive all the time.
-local DRAW_MS = 200
+local DRAW_MS, BUSY_DRAW_MS = 200, 1000
 -- Without a link it also looks again this often whether the player has allowed the network.
 local LOOK_MS = 1000
 -- The player counts as typing this long after a letter: a mod is not told which field has the keys (a gap in API 58).
@@ -108,6 +110,7 @@ function lobby:link_items(items, state)
   end
   local allowed, why = ffxu.net.allowed()
   items[#items + 1] = allowed and server or { "text", "Off: " .. why, color = "low" }
+  items[#items + 1] = { "space", 8 }
   items[#items + 1] = { "text", "Your name and colour", color = "title", bold = true }
   items[#items + 1] = field(self, "name", "name", "Name", 24)
   local function pick(id)
@@ -148,6 +151,12 @@ function lobby:list_items(items)
     items[#items + 1] = { "cards", self.cards, id = "rooms", max_height = 220, selected = self.selected or 0,
       on_select = function(i) self:select(i) end }
   end
+  for _, r in ipairs(app.rooms) do
+    if not plays(r) then -- the cards' own words for it are small
+      items[#items + 1] = { "text", "Grey rooms need a later version of this mod.", color = "muted" }
+      break
+    end
+  end
   if app.more_rooms > 0 then
     items[#items + 1] = { "text", "and " .. app.more_rooms .. " more: join them by code", color = "muted" }
   end
@@ -176,15 +185,16 @@ function lobby:list_items(items)
 end
 
 local function member_card(room, m, place)
-  local chips = {}
-  if m.ffxu then chips[#chips + 1] = { text = "FFXU", color = "accent" } end
+  local chips, me = {}, m.id == room.me
+  if me or m.ffxu then chips[#chips + 1] = { text = "FFXU", color = "accent" } end
+  if me then chips[#chips + 1] = "you" end
   if m.spectator then chips[#chips + 1] = "watching" end
   if m.link ~= 0 then chips[#chips + 1] = { text = Room.LINKS[m.link] or "?", color = "low" } end
   if m.ping_ms ~= NO_PING then chips[#chips + 1] = { text = m.ping_ms .. " ms", muted = true } end
   return {
     badge = tostring(place), badge_color = hex(m.color), badge_text_color = "black", title = m.name,
     mark = m.id == room.host and "host" or "", mark_color = "gold", chips = chips,
-    highlight = m.id == room.me, muted = m.link >= 2,
+    highlight = me, muted = m.link >= 2,
   }
 end
 
@@ -194,19 +204,20 @@ function lobby:room_items(items)
   for i, m in ipairs(room:list()) do cards[i] = member_card(room, m, i) end
   items[#items + 1] = { "text", room.name ~= "" and room.name or "(no name)", color = "title", bold = true }
   items[#items + 1] = { "row", "Code", room.code, color = "gold" }
-  items[#items + 1] = { "row", Room.MODES[room.mode] or "Unknown mode",
-    room:players() .. " of " .. room.max_players .. " players" }
+  items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
+  items[#items + 1] = { "row", "Players", room:players() .. " of " .. room.max_players }
   items[#items + 1] = { "cards", cards, id = "members", max_height = 320 }
   items[#items + 1] = { "button", "Leave the room", on_click = function() self.app.leave() end }
 end
 
-function lobby:draw()
+function lobby:draw(now)
+  self.dirty, self.drawn_ms = false, now
   local app, items = self.app, {}
   local state = app.state()
   self:link_items(items, state)
   if app.room:joined() then self:room_items(items)
   elseif app.up() then self:list_items(items) end -- nothing in it works without the relay
-  items[#items + 1] = { "text", app.lost() and LOST or app.notice or "", id = "notice", color = "gold" }
+  items[#items + 1] = { "text", app.lost() and (app.room:joined() and LOST_ROOM or LOST) or app.notice or "", id = "notice", color = "gold" }
   ffxu.ui.window(WINDOW, {
     -- from the top down: with its middle pinned the window would jump whenever its height changes
     title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 660,
@@ -222,13 +233,12 @@ function lobby:draw()
   self.set = {}
 end
 
--- Once a frame: draws when something changed.
-function lobby:frame(now)
-  if not self.open then return end
+-- Is the window to be drawn now? When something changed; less often in a busy frame.
+function lobby:due(now, busy)
+  if not self.open then return false end
   local since = now - self.drawn_ms
-  if since < DRAW_MS or not self.dirty and (since < LOOK_MS or self.app.state() ~= "off") then return end
-  self.dirty, self.drawn_ms = false, now
-  self:draw()
+  if self.dirty then return since >= (busy and BUSY_DRAW_MS or DRAW_MS) end
+  return since >= LOOK_MS and self.app.state() == "off"
 end
 
 return lobby
