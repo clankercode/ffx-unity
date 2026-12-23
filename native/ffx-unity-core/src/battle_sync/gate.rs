@@ -16,6 +16,9 @@
 //! menu point as a party member's does.
 //!
 //! **Order.** A command queued for the turn and actor wins ([`super::commands`]); without one the seat decides.
+//!
+//! **Handed back.** A turn that waited and is nobody else's any more is a party member's or a monster's: the first gets
+//! the player's window, the second the plain command, so that its own mind chooses. The window is never a monster's.
 
 use std::sync::atomic::Ordering;
 
@@ -80,7 +83,7 @@ impl Gate {
         self.queue.clear();
     }
 
-    /// The seats and the commands go, a waiting turn stays: [`look_again`] finds it the game's own.
+    /// The seats and the commands go, a waiting turn stays: [`look_again`] hands it back.
     pub(super) fn disarmed(&self) -> Self {
         Self { point: self.point, ..Self::NEW }
     }
@@ -168,7 +171,7 @@ fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
         tell(|s| s.event(EVENT_POINT, update, [u32::from(actor), owner as u32, 0]));
     }
     if let Some(command) = given {
-        commands::apply(e, &command);
+        commands::apply(e, &command, commands::FROM_QUEUE);
         return Ret::eax(1);
     }
     if waits { Ret::eax(1) } else { next.call(e, args) }
@@ -185,7 +188,9 @@ fn on_input_step(e: &mut Exec, args: &Args, next: Next) -> Ret {
 /// What a turn at its menu point gets after all.
 enum Then {
     Command(commands::Given),
-    /// The seat is this player's now.
+    /// Handed back to a monster: its own mind chooses.
+    Plain(u8),
+    /// Handed back to the player, or given to them.
     Window(u8),
 }
 
@@ -199,20 +204,27 @@ fn look_again(e: &mut Exec) {
             d.gate.point = None;
             return None;
         }
-        if let Some(command) = d.gate.queue.take(turn, point.actor) {
+        if d.battle.is_none() {
+            // not a shared battle any more: no seat counts and no command is taken, whatever was set since
+            d.gate.point = None;
+        } else if let Some(command) = d.gate.queue.take(turn, point.actor) {
             d.gate.point = None;
             return Some(Then::Command(command));
-        }
-        if !point.waits || d.gate.waits(point.actor) {
+        } else if d.gate.waits(point.actor) {
             return None;
         }
-        if d.battle.is_none() {
+        if !point.waits {
+            return None;
+        }
+        if MONSTERS.contains(&usize::from(point.actor)) {
             d.gate.point = None;
+            return Some(Then::Plain(point.actor));
         }
         Some(Then::Window(point.actor))
     });
     match then {
-        Some(Then::Command(command)) => commands::apply(e, &command),
+        Some(Then::Command(command)) => commands::apply(e, &command, commands::FROM_QUEUE),
+        Some(Then::Plain(actor)) => commands::apply(e, &commands::Given::plain(turn, actor), commands::FROM_HERE),
         // the game's call again, through the table
         Some(Then::Window(actor)) => {
             let _ = e.call_cdecl(SET_BTL_ACTIVE_CHR, &[u32::from(actor)]);
@@ -224,6 +236,7 @@ fn look_again(e: &mut Exec) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::drive::tests::{driven, end_battle, in_field, kinds};
+    use super::super::commands::tests::given;
     use super::super::tests::fresh;
     use super::super::{EVENT_MENU, REGIST_INPUT_CUE, WINDOW_OPEN, arm, disarm};
     use super::*;
@@ -303,6 +316,46 @@ pub(super) mod tests {
         step(&mut e);
         assert_eq!(window(&e), 1 << 4);
         assert!(!ACTIVE.load(Ordering::Acquire));
+    }
+
+    /// Every way a waiting turn comes back, for a party member and for a monster.
+    #[test]
+    fn a_turn_handed_back_is_the_players_or_the_monsters_own() {
+        let _one = fresh();
+        let mut e = in_field();
+        let away = all(|_| Owner::Remote);
+        let ways: [(&str, &dyn Fn()); 3] = [
+            ("seat 0", &|| assert!(seats(&all(|_| Owner::Game)))),
+            ("disarmed", &disarm),
+            ("armed again", &|| {
+                disarm();
+                assert!(arm(0) && seats(&all(|_| Owner::Remote)));
+            }),
+        ];
+        for (way, hand_back) in ways {
+            for actor in [4, 0x15] {
+                assert!(arm(0) && seats(&away));
+                e.mem().write(WINDOW_OPEN, 0u32);
+                driven(&mut e);
+                turn(&mut e, actor);
+                step(&mut e);
+                let before = given(&e).0;
+                assert_eq!(window(&e), 0);
+                hand_back();
+                (0..3).for_each(|_| step(&mut e));
+                let (n, block, gil, flag) = given(&e);
+                if actor == 4 {
+                    assert_eq!((window(&e), n), (1 << 4, before), "{way}");
+                } else {
+                    let mut plain = [0; commands::BLOCK];
+                    plain[0] = 0x15;
+                    assert_eq!((window(&e), n, block, gil, flag), (0, before + 1, plain, 0, 0), "{way}");
+                }
+                assert_eq!(drive().gate.point.is_some(), actor == 4 && way == "seat 0", "{way}");
+                end_battle(&mut e);
+                disarm();
+            }
+        }
     }
 
     #[test]

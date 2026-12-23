@@ -474,7 +474,9 @@ int32_t ffxu_battle_sync_go(ffxu_game *g);
  * driven one, or one of this game's own under _hold), may change at any time, stay for the next battle, and go when
  * disarmed. When a turn of such a battle needs a command a POINT event says so. For a REMOTE or HOST actor, and for a
  * LOCAL monster, for which the game has no window, the turn then waits: no window opens. There is no time limit. If
- * the seat becomes LOCAL or GAME (or the tap is disarmed) the game's window opens at the next update.
+ * the turn is nobody else's any more (its seat became LOCAL or GAME, the tap was disarmed, or the battle is not a
+ * shared one now) it is handed back at the next update: the game's window opens for a party member or an aeon, and a
+ * monster gets the plain command (told as a COMMAND from HERE), never the window.
  * A monster comes to its menu point only with a seat: without one (GAME) its own mind chooses, as ever. A plain command
  * (_submit) for it leaves the choice to that mind too.
  * Returns 1 when done, 0 (nothing changed) while disarmed, for another count or an unknown owner. */
@@ -501,6 +503,7 @@ int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t cou
 #define FFXU_BATTLE_EVENT_COMMAND 9u
 #define FFXU_BATTLE_COMMAND_FROM_MENU 0u
 #define FFXU_BATTLE_COMMAND_FROM_QUEUE 1u
+#define FFXU_BATTLE_COMMAND_FROM_HERE 2u /* the plain one, for a monster's turn handed back */
 #define FFXU_BATTLE_COMMAND_BLOCK 0x48u
 #define FFXU_BATTLE_COMMAND_NO_BATTLE 1 /* no shared battle runs, or another one */
 #define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn 0, a wrong size */

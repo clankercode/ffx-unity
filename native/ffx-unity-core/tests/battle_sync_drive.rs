@@ -747,6 +747,131 @@ fn play_fiends(folder: &Path, inject: bool) {
     p.stop();
 }
 
+/// The party's slots and the monsters', each with one owner.
+fn seated(party: u8, fiends: u8) -> [u8; 0x1c] {
+    let mut seats = [0; 0x1c];
+    seats[..0x12].fill(party);
+    seats[0x14..].fill(fiends);
+    seats
+}
+
+/// The bits of the monsters' slots in the window word.
+const FIENDS_WINDOW: u32 = 0x0ff0_0000;
+
+impl Play {
+    fn arm(&self) {
+        assert_eq!(unsafe { ffxu_battle_sync_arm(self.g, 1, 0) }, 1);
+    }
+
+    fn seat(&self, seats: [u8; 0x1c]) {
+        assert_eq!(unsafe { ffxu_battle_sync_seats(self.g, seats.as_ptr(), 0x1c) }, 1);
+    }
+
+    /// The menu points told so far of the party, or of the monsters.
+    fn points(&self, fiends: bool) -> Vec<Event> {
+        self.events().into_iter().filter(|e| e.kind == POINT && (e.a >= 0x14) == fiends).collect()
+    }
+
+    /// Stands in developer save 109 with `r`'s battle driven up to its beginning.
+    fn guest(folder: &Path, r: &Recorded, seats: [u8; 0x1c]) -> Self {
+        let p = Self::boot(folder, 109);
+        p.arm();
+        p.seat(seats);
+        assert_eq!(p.drive(r), 0);
+        p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+        p
+    }
+
+    /// Runs until no battle runs, by the game's own status; no monster ever gets the player's window.
+    fn to_the_battles_end(&self) {
+        self.step_until(9000, "the battle's end", || {
+            assert_eq!(self.word(WINDOW_OPEN) & FIENDS_WINDOW, 0, "the player got a monster's window");
+            self.memory(STATUS, 1) == [0]
+        });
+    }
+}
+
+/// Turns that wait for others come back to this game: a seat goes to 0, then the tap is disarmed at a later turn, or
+/// (`rearm`) disarmed and armed again with the same seats before the game's next update. The battle goes on.
+fn play_handed_back(folder: &Path, fiend: bool, rearm: bool, auto: bool) {
+    let r = recording();
+    let party = if fiend && auto { LOCAL } else { REMOTE };
+    let away = seated(party, if fiend { HOST } else { 0 });
+    let back = if fiend { seated(party, 0) } else { seated(0, 0) };
+    let p = Play::guest(folder, &r, away);
+    let battle = p.status().battle;
+    if fiend && !auto {
+        r.commands.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
+    }
+    p.through_the_barrier(0);
+    if auto {
+        p.f4_on();
+    }
+    let waits = |n: usize| {
+        p.step_until(3000, "a turn that waits", || p.points(fiend).len() > n);
+        let point = p.points(fiend)[n];
+        for _ in 0..60 {
+            p.step();
+            assert_eq!((p.status().turn, p.word(WINDOW_OPEN)), (point.turn, 0));
+        }
+        point
+    };
+    let window = |point: Event| {
+        p.step_until(5, "the player's window", || p.word(WINDOW_OPEN) == 1 << point.a);
+    };
+    let goes_on = |point: Event| {
+        p.step_until(1200, "the turn after it", || {
+            assert_eq!(p.word(WINDOW_OPEN) & FIENDS_WINDOW, 0, "the player got a monster's window");
+            p.status().turn > point.turn
+        });
+    };
+    let first = waits(0);
+    p.seat(back);
+    if fiend {
+        goes_on(first);
+        let given = p.commands().into_iter().find(|c| (c.turn, c.actor) == (first.turn, first.a)).unwrap();
+        assert_eq!((given.block[3], given.gil, given.from, given.taken), (0, 0, 2, 1), "the plain command, from here");
+    } else {
+        window(first);
+        // before the next turn: a window that is open stays the player's
+        p.seat(away);
+        if !auto {
+            let own = r.commands.iter().find(|c| (c.0, c.1) == (first.turn, first.a)).unwrap();
+            assert_eq!(p.submit(battle, own), 0);
+        }
+        goes_on(first);
+    }
+    p.seat(away);
+    let second = waits(1);
+    // nothing of the game runs between these: it is parked
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+    if rearm {
+        p.arm();
+        p.seat(away);
+    }
+    let from = p.update();
+    if !fiend {
+        window(second);
+    }
+    if !auto {
+        // the player finds a window of the party's
+        p.step_until(3000, "a party window", || {
+            let open = p.word(WINDOW_OPEN);
+            assert_eq!(open & FIENDS_WINDOW, 0, "the player got a monster's window");
+            open != 0
+        });
+        p.f4_on();
+    }
+    p.to_the_battles_end();
+    eprintln!(
+        "HANDED BACK: fiend {fiend} rearm {rearm} auto {auto}: turns {} and {}, over {} updates after",
+        first.turn,
+        second.turn,
+        p.update() - from
+    );
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     // named by both: tests run side by side, and two that record alike must not share a file
@@ -769,6 +894,9 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "commanded" => play_commanded(&folder, false),
         Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
         Some((k, folder)) if k == "fiend-move" => play_fiends(&folder, true),
+        Some((k, folder)) if k.starts_with("back") => {
+            play_handed_back(&folder, k.contains("fiend"), k.contains("rearm"), k.contains("auto"));
+        }
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -803,6 +931,42 @@ fn a_fiend_without_a_master_waits_for_the_hosts_word() {
 #[test]
 fn a_seated_fiend_takes_a_players_command() {
     run_test("a_seated_fiend_takes_a_players_command", "record-v1", "fiend-move");
+}
+
+/// Records once and plays each of `kinds` from it; every one is tried before the first failure is told.
+fn run_all(test: &str, kinds: &[&str]) {
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    let recordings = Recordings::new(&format!("{}-all", kinds[0]));
+    let path = recordings.0.join("battle.jsonl");
+    let folder = child_with(test, "record-v1", &format!("{}-record", kinds[0]), &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+    let _ = std::fs::remove_dir_all(folder);
+    let failed: Vec<_> = kinds
+        .iter()
+        .filter(|kind| {
+            let play = || child_with(test, kind, kind, &[(RECORDING, &path)]);
+            let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(play));
+            played.map(std::fs::remove_dir_all).is_err()
+        })
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+#[test]
+fn a_fiends_turn_that_comes_back_never_opens_the_players_window() {
+    run_all(
+        "a_fiends_turn_that_comes_back_never_opens_the_players_window",
+        &["back-fiend-disarm-auto", "back-fiend-rearm-auto", "back-fiend-disarm", "back-fiend-rearm"],
+    );
+}
+
+#[test]
+fn a_party_turn_that_comes_back_is_the_players() {
+    run_all(
+        "a_party_turn_that_comes_back_is_the_players",
+        &["back-party-disarm-auto", "back-party-rearm-auto", "back-party-disarm", "back-party-rearm"],
+    );
 }
 
 /// The hashed bytes of an actor in a recording's `state`, after its slot number, in their order.
