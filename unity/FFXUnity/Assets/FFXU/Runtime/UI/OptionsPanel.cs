@@ -2395,6 +2395,13 @@ namespace FFXU.Runtime.UI
                     commandLine: GameSettings.Flag("allow-cheat-mods"),
                     description: "Lets mods run game-changing actions (cheats). Off, every mod is refused them.");
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
+                // lane B595: the network gate, beside the cheat gate
+                ChoiceRow(page, "Allow network mods", OffOnLabels,
+                    () => (_prefs.AllowNetworkMods || GameSettings.Flag("allow-network-mods")) ? 1 : 0,
+                    i => { if (GameSettings.Flag("allow-network-mods")) return; _prefs.AllowNetworkMods = i != 0; },
+                    commandLine: GameSettings.Flag("allow-network-mods"),
+                    description: "Lets mods that ask for it connect to a multiplayer relay. Off, no mod can use the network.");
+                _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
 
                 _modCardsHost = new VisualElement { name = "mods-cards-host" };
                 _modCardsHost.AddToClassList("pc-mod-cards-host");

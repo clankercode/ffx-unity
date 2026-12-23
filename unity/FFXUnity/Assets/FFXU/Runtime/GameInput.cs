@@ -432,6 +432,21 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>Lane B597: whether a pad button the player has on <paramref name="action"/> (<see cref="PadConfirmAction"/>,
+        /// <see cref="PadCancelAction"/>) went down this frame, on any pad. No gate of its own. Zero allocation.</summary>
+        internal static bool PadPressedThisFrame(int action)
+        {
+            var prefs = UserSettings.Current;
+            var pads = Gamepad.all;
+            for (int p = 0; p < pads.Count; p++)
+            {
+                if (pads[p] is not { } pad) continue;
+                for (int bit = 0; bit < PadCount; bit++)
+                    if (ActionOf(prefs, 1 << bit, true) == action && PadButton(pad, 1 << bit)?.wasPressedThisFrame == true) return true;
+            }
+            return false;
+        }
+
         private static bool ScanCancel(bool withhold)
         {
             bool any = false;

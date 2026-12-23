@@ -29,10 +29,10 @@ namespace FFXU.Modding
         // 54 B580 (endgame-battle-ui: ffxu.cheats.clear_eternal_autolife),
         // 55 B575 (audit-small-fixes: ffxu.mods.enabled, whether another mod is on).
         // Reserved for the multiplayer lanes (2026-12-23, .scratch/mp-plan/PLAN.md section 2): 56 B595 mp-net (ffxu.net),
-        // 57 B596 mp-bytes (ffxu.bytes/json/clock), 58 B597 mp-text-input, 59 B599 mp-field-read, 60 B600 mp-figures,
+        // 57 B596 mp-bytes (ffxu.bytes/json/clock), 58 B597 mp-text-input (the text_input window item, landed), 59 B599 mp-field-read, 60 B600 mp-figures,
         // 61 mp-battle-api, 62 mp-world-marks, 63 mp-encounters, 64 mp-overdrive. Tests pin CurrentApi with >=, so lanes
         // may land out of order; on a merge CurrentApi is the larger side.
-        public const int CurrentApi = 57;
+        public const int CurrentApi = 58;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
@@ -49,6 +49,9 @@ namespace FFXU.Modding
         /// <summary>API 12 (lane B290): the mod asks for game-changing actions (<c>ffxu.cheats</c>). They still run only while
         /// Settings › Mods › "Allow cheat mods" is on.</summary>
         public bool Cheats;
+        /// <summary>API 56 (lane B595): the mod asks for the network (<c>ffxu.net</c>). It gets it only while
+        /// Settings › Mods › "Allow network mods" is on.</summary>
+        public bool Net;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 
         /// <summary>Whether <paramref name="id"/> is a valid mod id (lowercase letters, digits, - and _; 64 at most).</summary>
@@ -97,6 +100,11 @@ namespace FFXU.Modding
             {
                 if (cheats is not bool cheatsOn) { error = "mod.toml: 'cheats' must be true or false"; return null; }
                 m.Cheats = cheatsOn;
+            }
+            if (toml.TryGetValue("net", out var net))
+            {
+                if (net is not bool netOn) { error = "mod.toml: 'net' must be true or false"; return null; }
+                m.Net = netOn;
             }
             m.Authors = ReadAuthors(toml, strict: true, out error);
             if (error != null) return null;

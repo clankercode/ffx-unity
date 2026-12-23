@@ -1,0 +1,357 @@
+// FFXU (lane B597, mp-text-input): the text fields of the mods' windows (API 58, "text_input") as UI Toolkit fields.
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// One <see cref="TextField"/> for each <see cref="ModTextInput"/>, kept while its window has it, whichever place
+    /// it has among the items. A field takes the keys only when asked (a click, Tab from another, the pad), so UI Toolkit's own navigation never
+    /// moves into one. While one has them the player's input is held from the game (<see cref="GameHost.Capture"/>) and
+    /// from every other reader (<see cref="ModKeys.TextInputFocused"/>).
+    /// </summary>
+    internal sealed class ModTextFields
+    {
+        internal const string Class = "mod-text-input";
+
+        private sealed class Field
+        {
+            internal ModWindow Window;
+            internal ModTextInput Input;
+            internal TextField Box;
+            internal int TextVersion;
+        }
+
+        private readonly ModHost _host;
+        private readonly List<Field> _fields = new List<Field>();
+        private Field _focused;
+        private GameHost _held;
+        private bool _moving, _had, _entered;
+        private int _caret, _select;
+        private Vector2 _mouse;
+        private double _mouseUsed = double.NegativeInfinity;
+        private string _askedBy;
+        private int _askedFrame = -2;
+
+        /// <summary>EditMode tests: the host whose input is held (they have no <see cref="GameHost.Instance"/>).</summary>
+        internal GameHost HostForTest;
+
+        internal ModTextFields(ModHost host) => _host = host;
+
+        /// <summary>The field that has the keys, or null.</summary>
+        internal ModTextInput Focused => _focused?.Input;
+
+        internal TextField BoxOf(ModTextInput input) => Of(input)?.Box;
+
+        private Field Of(ModTextInput input)
+        {
+            for (int i = 0; i < _fields.Count; i++) if (ReferenceEquals(_fields[i].Input, input)) return _fields[i];
+            return null;
+        }
+
+        // ---- drawing ------------------------------------------------------------------------------------------------
+
+        /// <summary>Puts the field of <paramref name="item"/> into its place in the window and draws what changed.</summary>
+        internal void Place(ModWindow w, ModItem item, VisualElement place)
+        {
+            var f = Of(item.Input) ?? Make(w, item.Input);
+            if (f.Box.parent != place)
+            {
+                place.Clear();
+                place.Add(f.Box);
+            }
+            place.style.width = item.Width > 0 ? new StyleLength(item.Width) : new StyleLength(StyleKeyword.Auto);
+            var input = f.Input;
+            if (f.Box.maxLength != input.Max) f.Box.maxLength = input.Max;
+            if (f.Box.isPasswordField != input.Password) f.Box.isPasswordField = input.Password;
+            if (f.Box.textEdition.placeholder != input.Placeholder) f.Box.textEdition.placeholder = input.Placeholder;
+            TakeText(f);
+        }
+
+        private Field Make(ModWindow w, ModTextInput input)
+        {
+            var box = new TextField { isDelayed = false, maskChar = '•' };
+            var f = new Field { Window = w, Input = input, Box = box, TextVersion = input.TextVersion - 1 };
+            box.AddToClassList(Class);
+            box.textEdition.hidePlaceholderOnFocus = false;
+            box.selectAllOnFocus = false;
+            box.selectAllOnMouseUp = false;
+            FfxuKeys.SetInputFocusable(box, false);
+            box.RegisterCallback<PointerDownEvent>(e => { if (e.button == 0) Enter(f); }, TrickleDown.TrickleDown);
+            box.RegisterCallback<KeyDownEvent>(e => KeyDown(f, e), TrickleDown.TrickleDown);
+            box.RegisterCallback<NavigationMoveEvent>(FfxuKeys.StopNavigation, TrickleDown.TrickleDown);
+            box.RegisterCallback<NavigationSubmitEvent>(FfxuKeys.StopNavigation, TrickleDown.TrickleDown);
+            box.RegisterCallback<NavigationCancelEvent>(FfxuKeys.StopNavigation, TrickleDown.TrickleDown);
+            box.RegisterCallback<FocusOutEvent>(e =>
+            {
+                // moved within its window (the tick gives it back), or between the field and its own parts: not leaving
+                if (_moving || e.relatedTarget is VisualElement next && (next == box || box.Contains(next))) return;
+                Left(f);
+            });
+            box.RegisterValueChangedCallback(e => { e.StopPropagation(); Typed(f, e.newValue); });
+            _fields.Add(f);
+            ModKeys.TextInputPad = ReadPad;
+            return f;
+        }
+
+        /// <summary>The text code put into the field replaces what is drawn; the caret goes to its end.</summary>
+        private static void TakeText(Field f)
+        {
+            if (f.TextVersion == f.Input.TextVersion) return;
+            f.TextVersion = f.Input.TextVersion;
+            Show(f, f.Input.Text.Length);
+        }
+
+        private static void Show(Field f, int caret)
+        {
+            f.Box.SetValueWithoutNotify(f.Input.Text);
+            caret = Mathf.Clamp(caret, 0, f.Input.Text.Length);
+            f.Box.SelectRange(caret, caret);
+        }
+
+        // ---- the player's keys --------------------------------------------------------------------------------------
+
+        private void Typed(Field f, string text)
+        {
+            int caret = f.Box.cursorIndex;
+            string clean = ModTextInput.Clean(text, f.Input.Max);
+            _host.InputChanged(f.Window, f.Input, clean);
+            // what the mod put there from on_change is drawn now: the next key types into it
+            if (f.TextVersion != f.Input.TextVersion)
+            {
+                // a filter (capitals, digits only) changed what was typed, not where: as far from the end as it was
+                f.TextVersion = f.Input.TextVersion;
+                Show(f, f.Input.Text.Length - (text.Length - caret));
+                return;
+            }
+            if (clean == text) return;
+            // a character outside the first plane may be typed as two halves: the first waits in the box for the second
+            if (caret > 0 && caret <= text.Length && char.IsHighSurrogate(text[caret - 1])
+                && text.Length - clean.Length == 1 && clean.Length + 2 <= f.Input.Max) return;
+            Show(f, caret - (text.Length - clean.Length));
+        }
+
+        private void KeyDown(Field f, KeyDownEvent e)
+        {
+            if (Input.compositionString.Length > 0) return; // an input method is composing: Enter, Tab and Esc are its own
+            switch (e.keyCode)
+            {
+                case KeyCode.Escape: Swallow(e); Leave(); return;
+                case KeyCode.Tab: Swallow(e); Next(f, e.shiftKey ? -1 : 1); return;
+                case KeyCode.Return:
+                case KeyCode.KeypadEnter: Swallow(e); Submit(f); return;
+            }
+            bool control = e.character != '\0' && char.IsControl(e.character);
+            bool plain = e.keyCode == KeyCode.None && control; // a key's second event, with its character alone
+            if (plain || f.Input.Password && Copies(e)) Swallow(e);
+        }
+
+        /// <summary>Enter: the mod hears it once a press, and the field keeps the keys unless the mod does something about it.</summary>
+        private void Submit(Field f)
+        {
+            if (_entered) return; // the keyboard's repeat of a held key
+            _entered = true;
+            _host.InputSubmitted(f.Window, f.Input);
+            TakeText(f); // a chat line sent and emptied: the next key types into what the mod left
+        }
+
+        /// <summary>Tab: the window's next field, in the order of its items, round to the first after the last.</summary>
+        private void Next(Field f, int step)
+        {
+            var w = f.Window;
+            int at = w.Items.IndexOf(ItemOf(f)), count = w.Count;
+            for (int n = 1; at >= 0 && n < count; n++)
+            {
+                var item = w.Items[((at + step * n) % count + count) % count];
+                if (item.Kind != ModItemKind.TextInput || Of(item.Input) is not { } next) continue;
+                Enter(next);
+                next.Box.GetFirstAncestorOfType<ScrollView>()?.ScrollToIfChild(next.Box);
+                return;
+            }
+        }
+
+        private static ModItem ItemOf(Field f)
+        {
+            for (int i = 0; i < f.Window.Count; i++) if (f.Window.Items[i].Input == f.Input) return f.Window.Items[i];
+            return null;
+        }
+
+        /// <summary>The keys that would put a password's text on the clipboard.</summary>
+        private static bool Copies(KeyDownEvent e) =>
+            (e.ctrlKey || e.commandKey) && (e.keyCode == KeyCode.C || e.keyCode == KeyCode.X || e.keyCode == KeyCode.Insert)
+            || e.shiftKey && e.keyCode == KeyCode.Delete;
+
+        private static void Swallow(EventBase e)
+        {
+            e.StopImmediatePropagation();
+            (e.target as VisualElement)?.focusController?.IgnoreEvent(e);
+        }
+
+        // ---- focus --------------------------------------------------------------------------------------------------
+
+        private static bool HasKeys(Field f) =>
+            f.Box.panel?.focusController?.focusedElement is VisualElement at && (at == f.Box || f.Box.Contains(at));
+
+        private void Enter(Field f)
+        {
+            if (_focused == f && HasKeys(f)) return;
+            _focused = f; // before the old field hears of it: the keys go from one to the other without being let go
+            FfxuKeys.FocusField(f.Box); // inside an event the change is still to come: Settle checks that it did
+            Hold();
+        }
+
+        /// <summary>The field that has the keys lets them go.</summary>
+        internal void Leave()
+        {
+            if (_focused is not { } f) return;
+            FfxuKeys.SetInputFocusable(f.Box, false); // blurs it: Left follows from its FocusOut
+            Left(f);
+        }
+
+        private void Left(Field f)
+        {
+            if (f.Box.value != f.Input.Text) Show(f, f.Input.Text.Length); // half a character typed
+            if (_focused != f) return;
+            _focused = null;
+            Hold();
+        }
+
+        /// <summary>Holds the player's input from the game while a field has the keys. The keys down when it lets go
+        /// stay from the game, and from FFXU's shortcuts, until they are released.</summary>
+        private void Hold()
+        {
+            bool on = _focused != null;
+            ModKeys.SetTextInput(on);
+            var host = on ? HostForTest != null ? HostForTest : GameHost.Instance : null;
+            if (ReferenceEquals(_held, host)) return;
+            if (_held != null) { _held.Capture(this, false); GameInput.BlockHeldInput(); }
+            _held = host;
+            if (_held != null) _held.Capture(this, true);
+        }
+
+        /// <summary>
+        /// A mod's own ask for the keys (<c>ffxu.ui.focus</c>, <c>focus = true</c>), answered once: a window that is not
+        /// on the screen gets nothing now or later, and nobody else's keys are taken (another mod's field, an FFXU text
+        /// box, dialog or key bind). Asks on frames in a row are one ask, so a mod that asks every frame cannot undo the
+        /// player's Esc for ever.
+        /// </summary>
+        private void Answer(ModWindows view)
+        {
+            var ask = _host.TakeFocusAsk();
+            if (ask.Window is not { } w) return;
+            if (ask.Input == null) { if (_focused?.Window == w) Leave(); return; }
+            bool again = _askedBy == w.ModId && ModKeys.Frame - _askedFrame <= 1;
+            _askedBy = w.ModId;
+            _askedFrame = ModKeys.Frame;
+            if (!view.Has(w) || !view.IsShown(w) || w.Collapsed || Of(ask.Input) is not { } f) return;
+            if (_focused != null) { if (_focused.Window.ModId == w.ModId) Enter(f); return; }
+            var host = HostForTest != null ? HostForTest : GameHost.Instance;
+            if (again || host != null && host.Captured || !FfxuKeys.ScreenInputFree() || FfxuKeys.BindingKey()) return;
+            Enter(f);
+        }
+
+        // ---- the mouse and the pad -------------------------------------------------------------------------------------
+
+        private Field At(Vector2 at)
+        {
+            if (_fields.Count == 0 || _fields[0].Box.panel?.Pick(at) is not { } hit) return null;
+            for (int i = 0; i < _fields.Count; i++) if (_fields[i].Box == hit || _fields[i].Box.Contains(hit)) return _fields[i];
+            return null;
+        }
+
+        /// <summary>A mouse button went down at a point of the panel. Off every field, the one that has the keys lets go
+        /// (a press on a field is that field's own, <see cref="Make"/>). The game never has that press: it is still held
+        /// from it, and then kept from it until the button is up.</summary>
+        internal void Pressed(Vector2 at)
+        {
+            if (_focused != null && At(at) == null) Leave();
+        }
+
+        /// <summary>
+        /// The pad's Confirm gives the keys to the field under the pointer, its Cancel takes them away. The windows have no
+        /// pad cursor, so the pointer says which field; it counts only while the mouse is in use
+        /// (<paramref name="used"/>), or a mouse left lying on a chat's field would take every Confirm of a pad player.
+        /// </summary>
+        internal void ReadPad(bool confirm, bool cancel, Vector2 pointer, bool used)
+        {
+            if (_focused != null) { if (cancel) Leave(); }
+            else if (confirm && used && At(pointer) is { } f) Enter(f);
+        }
+
+        private void ReadPad(bool confirm, bool cancel)
+        {
+            bool used = Mouse.current != null && Time.realtimeSinceStartupAsDouble - _mouseUsed < CursorPolicy.HideAfter;
+            ReadPad(confirm, cancel, used ? PanelPoint(_mouse) : default, used);
+        }
+
+        private Vector2 PanelPoint(Vector2 screen) =>
+            _fields.Count > 0 && _fields[0].Box.panel is { } panel
+                ? RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screen.x, Screen.height - screen.y)) : default;
+
+        private void ReadMouse()
+        {
+            if (_fields.Count == 0 || Mouse.current is not { } mouse) return;
+            var at = mouse.position.ReadValue();
+            if (at != _mouse) { _mouse = at; _mouseUsed = Time.realtimeSinceStartupAsDouble; }
+            if (_focused != null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame
+                || mouse.middleButton.wasPressedThisFrame)) Pressed(PanelPoint(at));
+        }
+
+        // ---- each frame ---------------------------------------------------------------------------------------------
+
+        /// <summary>Before the windows are laid out: moving an element in the tree takes the focus off it, which is not
+        /// the player leaving the field.</summary>
+        internal void BeginMoves()
+        {
+            _moving = true;
+            _had = _focused != null && HasKeys(_focused);
+            if (!_had) return;
+            _caret = _focused.Box.cursorIndex;
+            _select = _focused.Box.selectIndex;
+        }
+
+        internal void EndMoves()
+        {
+            if (_had && _focused is { } f && !HasKeys(f) && f.Box.panel != null)
+            {
+                FfxuKeys.FocusField(f.Box);
+                f.Box.SelectRange(_caret, _select);
+            }
+            _moving = false;
+        }
+
+        /// <summary>After the windows are laid out: fields that are gone are dropped, and one that is out of sight, or
+        /// whose focus went elsewhere, lets the keys go.</summary>
+        internal void Settle(ModWindows view)
+        {
+            if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
+            ReadMouse();
+            Answer(view); // before the fields that are gone let go: a window may hand its keys to the next one
+            for (int i = _fields.Count - 1; i >= 0; i--)
+            {
+                var f = _fields[i];
+                if (view.Has(f.Window) && f.Window.Inputs.Contains(f.Input)) continue;
+                if (_focused == f) Leave();
+                f.Box.RemoveFromHierarchy();
+                _fields.RemoveAt(i);
+                if (_fields.Count == 0) ModKeys.TextInputPad = null;
+            }
+            // (not from its FocusOut: a blur in the middle of a change of focus would undo the change)
+            for (int i = 0; i < _fields.Count; i++)
+                if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
+            if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
+        }
+
+        internal void Dispose()
+        {
+            Leave();
+            foreach (var f in _fields) f.Box.RemoveFromHierarchy();
+            _fields.Clear();
+            ModKeys.TextInputPad = null;
+        }
+    }
+}

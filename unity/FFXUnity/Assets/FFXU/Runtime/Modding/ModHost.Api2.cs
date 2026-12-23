@@ -133,7 +133,7 @@ namespace FFXU.Modding
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
-        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table", "flow" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table", "flow", "text_input" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
         private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
@@ -385,6 +385,7 @@ namespace FFXU.Modding
             int n = items.IsNil() ? 0 : items.Table.Length;
             if (n > MaxItems) throw new ScriptRuntimeException($"ffxu.ui.window: a window has {MaxItems} items at most");
             bool interactive = false;
+            UnseeInputs(w); // lane B597 (API 58)
             for (int i = 0; i < n; i++)
             {
                 var it = items.Table.Get(i + 1);
@@ -395,8 +396,9 @@ namespace FFXU.Modding
                 ReadItem(m, w, item, it.Table, i + 1);
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List
                     || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards
-                    || item.Kind == ModItemKind.Table || item.Kind == ModItemKind.Flow;
+                    || item.Kind == ModItemKind.Table || item.Kind == ModItemKind.Flow || item.Kind == ModItemKind.TextInput;
             }
+            DropInputs(w); // lane B597 (API 58): the fields whose items are gone
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
             // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
             if (bare && (interactive || w.OnKey != null))
@@ -422,6 +424,8 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (kind == ModItemKind.Flow && m.Manifest.Api < 48)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 48 (mod.toml says api = {m.Manifest.Api})");
+            if (kind == ModItemKind.TextInput && m.Manifest.Api < 58)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 58 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
@@ -490,6 +494,7 @@ namespace FFXU.Modding
                     changed |= ReadFlowItem(m, item, t, where);
                     handler = item.Handler;
                     break;
+                case ModItemKind.TextInput: changed |= ReadTextInput(m, w, item, t, where); break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
                 || item.Width != width || item.Bold != bold || item.Highlight != highlight || item.Align != align)
@@ -630,6 +635,7 @@ namespace FFXU.Modding
                         changed = ReadFlowItem(m, item, holder, where);
                         break;
                     }
+                    case ModItemKind.TextInput: changed = SetInputText(m, item.Input, value.ToPrintString()); break;
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }

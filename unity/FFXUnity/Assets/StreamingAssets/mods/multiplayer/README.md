@@ -1,0 +1,50 @@
+# Multiplayer
+
+FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in every build**.
+
+## What works in this slice
+
+- Connect to the relay with a name and a colour (both kept across restarts).
+- The open rooms: code, name, mode, players, password. Create a Wander room (name, password, 2 to 8 players), or join
+  one by its code or from the list, with its password.
+- The room's members: the host, who plays FFXU, whose link is quiet, lost or away, pings. Leave.
+- A short cut of the network does not lose the room: FFXU's link resumes it.
+
+## Turning it on
+
+1. Settings › Mods: turn "Multiplayer" on.
+2. Settings › Mods: turn "Allow network mods" on. Without it the mod runs but opens no link.
+3. Give a relay address. There is none built in; `--net-relay=URL` names one for a single run
+   (`tcp://host:port`, `ws://host:port/ffxmp` or `wss://host/ffxmp`), `NetworkRelay` in FFXU's settings.json one for
+   every run. The Settings pages have no row for it yet.
+4. Esc › Mods › Multiplayer: "Show the multiplayer window", then Connect. Nothing connects before that press.
+
+A mod never sees or names the address, so the window only says "the relay set in FFXU". An automated run reaches only a relay on this
+machine. Passwords are neither stored nor logged.
+
+## Playing with the desktop mod's players: the rules this mod keeps
+
+- It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey, "needs a later
+  version".
+- It claims no Pose capability, in the Hello or anywhere else.
+- It drops channels 3, 9 and 10 (battles, duels, blitzball duels) unread and sends nothing on them.
+- FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
+  n feature names, u8 length and a data hash; no features and no hash yet). Other clients ignore it.
+- It answers every host offer "decline, unable" (why 3). It answers the relay's probes while it hosts, from the game's
+  own frames only, so a game that hangs looks like one.
+- A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
+  host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
+  after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
+- What others send cannot stop the mod: a frame takes and reads so many messages and bytes, one short announce a member and
+  stay is read, and of the room's settings only the newest.
+
+## Not there yet
+
+Other players in the field (presence), shared battles, chat, marks, watching a room as a spectator, and removing members
+or changing a room's settings as its host.
+
+## Files
+
+`main.lua` joins the parts and pumps the link; `lib/proto.lua` the messages, `lib/room.lua` the room, `lib/handover.lua`
+who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/lobby.lua` the window. Tests: EditMode `MultiplayerModTests`
+(`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay).

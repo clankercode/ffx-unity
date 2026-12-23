@@ -28,6 +28,42 @@ namespace FFXU.Runtime
         /// <summary>True while the pointer is over a visible interactive mod window (clicks never reach the game).</summary>
         public static bool PointerOverWindow;
 
+        // ---- a mod window's text field (lane B597, API 58) ------------------------------------------------------
+        private static bool _typing;
+        private static int _typingFrame = -1;
+        /// <summary>Test seam: the frame number, where an EditMode test has no frames (null: Unity's).</summary>
+        internal static int? FrameForTest;
+        internal static int Frame => FrameForTest ?? UnityEngine.Time.frameCount;
+
+        /// <summary>
+        /// A text field in a mod's window has the keys: nothing else acts on them (the game, FFXU's shortcuts, any
+        /// mod's bound keys, the menus). Still true for the rest of the frame the focus leaves in, so the Esc or Enter
+        /// that ended the typing does nothing else, whichever of UI Toolkit's events and the readers runs first.
+        /// </summary>
+        public static bool TextInputFocused => _typing || _typingFrame == Frame;
+
+        /// <summary>The mod windows' view says whether one of their text fields has the keys.</summary>
+        internal static void SetTextInput(bool on)
+        {
+            if (_typing && !on) _typingFrame = Frame;
+            _typing = on;
+        }
+
+        /// <summary>The mod windows' text fields hear the pad's Confirm and Cancel here; null while there is no field.</summary>
+        internal static Action<bool, bool>? TextInputPad;
+
+        /// <summary>
+        /// The pad's Confirm on the text field under the pointer gives it the keys, Cancel takes them away. Read by the
+        /// host before the Esc menu's keys and before the game's input goes out, so neither gets that press too.
+        /// </summary>
+        internal static void ReadTextInputPad(GameHost host)
+        {
+            if (TextInputPad is not { } fields || !host.Focused) return;
+            bool cancel = _typing && GameInput.PadPressedThisFrame(GameInput.PadCancelAction);
+            bool confirm = !_typing && !host.Captured && FfxuKeys.ScreenInputFree() && GameInput.PadPressedThisFrame(GameInput.PadConfirmAction);
+            if (cancel || confirm) fields(confirm, cancel);
+        }
+
         /// <summary>O(1) allocation-free check whether any mod currently holds <paramref name="key"/>.</summary>
         public static bool IsBound(Key key) => (uint)key < (uint)Held.Length && Held[(int)key];
 
@@ -101,6 +137,6 @@ namespace FFXU.Runtime
         }
 
         /// <summary>For the tests: no keys.</summary>
-        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; Version++; }
+        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; _typing = false; _typingFrame = -1; FrameForTest = null; TextInputPad = null; Version++; }
     }
 }

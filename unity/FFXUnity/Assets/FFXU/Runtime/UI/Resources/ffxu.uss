@@ -330,6 +330,10 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 }
 .save-name { margin: 4px 0 8px 0; min-width: 280px; max-width: 420px; font-size: 17px; }
 .save-name .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-color: #84c8ba; padding: 6px 8px; }
+/* Lane B597 (mod API 58): a text field in a mod's window. */
+.mod-text-input { margin: 0; min-width: 120px; font-size: 15px; }
+.mod-text-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #4c777a; border-radius: 3px; padding: 5px 8px; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
+.mod-text-input:focus .unity-base-text-field__input { border-color: #f3c787; }
 .save-status { color: #f1e9cd; font-size: 16px; min-height: 24px; margin: 2px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
 /* Lane B390: popup confirmation overlay — drawn over the page so nothing behind it resizes or shifts. */
 .save-confirm-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(4, 14, 20, 0.56); }
