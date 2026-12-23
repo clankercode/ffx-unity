@@ -46,7 +46,7 @@ end
 
 local function hex(color) return string.format("#%06x", math.floor(color / 0x100)) end
 
--- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in, missing() = why there is no region chat,
+-- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in,
 -- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member }.
 function ui.new(talk, where)
   local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
@@ -132,7 +132,6 @@ end
 
 -- Why nothing can be said in a scope now, or nil.
 function ui:closed(scope)
-  if scope == REGION and self.where.missing() then return self.where.missing() end
   if scope == PARTY and not self.where.room:joined() then return NO_SCOPE[PARTY] end
   if scope == REGION and (self.where.region() == 0 or bit32.band(self.talk.listen, Chat.HEAR_REGION) == 0) then return NO_SCOPE[REGION] end
   if scope == WORLD and bit32.band(self.talk.listen, Chat.HEAR_WORLD) == 0 then return NO_SCOPE[WORLD] end
@@ -373,14 +372,12 @@ function ui:line_items(items)
 end
 
 function ui:head()
-  local missing = self.where.missing()
-  if self.scope == REGION and not missing then return self.where.region_name() end
+  if self.scope == REGION then return self.where.region_name() end
   if self.scope == DM then
     local p = self.talk.partner
     if not p then return "Nobody to write to yet." end
     return "With " .. p.handle .. (self.talk.contacts[p.id] and ": " .. STATES[self.talk.contacts[p.id]] or "")
   end
-  return missing
 end
 
 -- Those we exchanged DMs with, to pick whom the next line goes to.
@@ -400,11 +397,11 @@ function ui:draw(now)
   self.dirty, self.drawn_ms = false, now
   if not self.shown or not self.talk.granted then return end
   self.drawn = true
-  local tabs, missing = {}, self.where.missing()
+  local tabs = {}
   for i, scope in ipairs(ORDER) do
     local new = self.unread[scope]
     tabs[i] = { id = tostring(scope), label = new and NAMES[scope] .. " (" .. new .. ")" or NAMES[scope], active = scope == self.scope,
-      disabled = scope == REGION and missing ~= nil, color = new and "gold" or nil }
+      color = new and "gold" or nil }
   end
   local items = { { "tabs", tabs, id = "scope", on_click = function(id) self:pick(tonumber(id)) end } }
   if self.looking then self:who_items(items)

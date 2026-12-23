@@ -1,4 +1,4 @@
--- FFXU's own Lua mod (lanes B604 and B605, API 60): multiplayer over an ffx-multiplayer relay: the lobby and presence.
+-- FFXU's own Lua mod (lanes B604, B605 and B608, API 65): multiplayer over an ffx-multiplayer relay: the lobby, presence and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place)
 -- and the window (lib/lobby). Nothing connects before the player presses Connect.
@@ -221,7 +221,6 @@ end, function(scope, line) if chat_ui then chat_ui:heard(scope, line) end end)
 Chat.settings(talk)
 region = Regions.tracker()
 chat_ui = ChatUi.new(talk, { room = room, figures = function() return avatars.figures end, region = function() return region.region end,
-  missing = function() return Regions.missing(ffxu.state) end,
   name_of = function(id) return (Regions.name(id)) end,
   region_name = function() return region.region > 0 and Regions.name(region.region) or "In no region yet." end })
 ffxu.on("key", function(name) if name == "chat" then chat_ui:write() end end)
