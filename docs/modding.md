@@ -130,7 +130,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (40) |
+| `ffxu.api` | 1 | the API version this FFXU runs (65) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.authors` | 40 | read-only array of the mod's author names, from `author` / `authors` in `mod.toml` (empty when none) |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
@@ -201,7 +201,7 @@ windows, its keys and its pause.
 | Name | What it does |
 | --- | --- |
 | `ffxu.ui.window(id, spec)` | opens or updates the mod's window `id` (below); the same spec again changes nothing |
-| `ffxu.ui.set(window, item, value)` | changes one element (by its `id`) without the rest of the spec; false if there's none |
+| `ffxu.ui.set(window, item, value)` | changes one element (by its `id`) without the rest of the spec; false if there's none. What each kind takes is under [Changing one element](#changing-one-element) |
 | `ffxu.ui.close(id)` | removes a window; false if it wasn't open |
 | `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name`; answers `true` and the key bound, or `false` and who holds it |
 | `ffxu.store` | a plain table kept across live reloads (and restarts with `keep_store = true`) |
@@ -238,7 +238,7 @@ ffxu.ui.window("counter", {
                              -- the free side first) to where those title bars are on show, 8 px clear of the
                              -- window. A dragged window stays. A framed window is opaque in both looks, so a
                              -- window behind one never shows through it (a bare window has no frame, and stays clear).
-  on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
+  on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Numpad1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value.
                              -- Folded, the window is its title bar alone; it expands to its height again (lane B538)
@@ -284,7 +284,14 @@ above it. And it is never taller than the room a bottom HUD panel leaves above i
 the room above the party panel, and its body and its lists scroll inside that (B464's follow-up h). A window with no
 such room under it is whole again, and so is a list that fits again after one that did not (it had stood at 80 px).
 A window with a button, a list or `on_key` takes the mouse where it is drawn: a click on it never walks the party
-(click-to-move) or reaches the game.
+(click-to-move) or reaches the game. The wheel over such a window, or over any window with more than it shows, is the
+window's: neither the game nor FFXU's cameras turn with it. The same goes for the pad's right stick and R2 while a
+window has something they scroll, and for L2 while one folds (lane B610).
+Buttons, list rows, section heads and cards act when the button is let go on them; a press that is dragged, or let go
+elsewhere, does nothing (sections and cards acted on the press before lane B610).
+FFXU's toasts stand clear of the mods' windows while there is room beside them.
+A window opened on an anchor where another one is steps aside only when the two would overlap: windows that `x` and `y`
+put side by side stay where they are.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
 chevron left of the title points down while open and right while folded, the body hides, and a left click on the title
 folds or unfolds it at once. Folded, the window is its title bar alone (lane B538): the frame closes under the title
@@ -304,6 +311,33 @@ costs the comparison and no UI work, but building the spec's tables in Lua still
 window shows changes (keep the last values and compare, as `samples/mods/widgets` and FFXU's own counter do), or
 change one element with `ffxu.ui.set`. **UI budget:** a mod makes 300 `ffxu.ui.*` calls a frame at most; past that it
 stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn't catch it.
+
+**Caps.** A list keeps 64 rows, `cards` 128 cards and 6 chips a card, `tabs` 12 tabs, a `table` 64 rows and 8 columns.
+What is past a cap is not drawn, and the element's last line says so ("3 more rows are not shown: a list keeps its first
+64."; a strip of tabs or chips ends in "+3"). Before lane B610 it went without a word. The same goes for a `list` row of
+`ffxu.ui.settings` (16) and a blitzball card section (12); settings past a mod's 32 are named in the log.
+
+### Changing one element
+
+`ffxu.ui.set(window, item, value)` takes, by the element's kind:
+
+| Kind | `value` |
+| --- | --- |
+| `text`, `button`, `section` | its text |
+| `row` | its value (the right side) |
+| `bar` | the fill, 0 to 1, or `{ fill =, value =, label = }` with the ones to change |
+| `image` | the file |
+| `space` | the height |
+| `list`, `cards` | the rows, or a number: the selected one (0 none) |
+| `tabs` | the tabs |
+| `table` | the rows |
+| `flow` | the graph; without `on_click` or `width` in it the chart keeps its own |
+| `text_input` | the text |
+
+It answers `true` when the element is there and can show the value (changed or not), and `false` when there is no such
+element or when `tabs` or `cards` are given something that is no table. Before lane B610 `tabs` and `cards` answered
+`true` to any value and showed no change, and a `flow` stopped the mod. Cards keep their `max_height` and their selected
+card when their rows are set.
 
 ### Keys
 
@@ -331,6 +365,11 @@ toggle = "J"
 Settings › Controls lists the mods' keys under "Mod keys", by mod; FFXU's own rebinds and the game's refuse a key a mod
 holds. A stopped mod's keys go. A mod binds 8 keys at most. Key names are the Input System's (`H`, `F5`, `Numpad7`,
 `Digit1` or `1`).
+
+`on_key` gets the same names: `Digit3` for the 3 above the letters, `Numpad3` for the keypad's, `Minus` and `NumpadMinus`,
+`Space`, `Enter` and `NumpadEnter`, `Backspace`. They are not Unity's older `Alpha3` and `Keypad3`. While the pointer is over
+a window with `on_key`, a key its own mod bound goes to `on_key` alone and raises no `key` event (lane B610: one press did
+both). Another mod's bound key still raises that mod's event there.
 
 ### `ffxu.store`
 
@@ -865,7 +904,7 @@ soft ring closing in, or a net drawing shut, by its setting *Captured effect*). 
 per-update work. The battle's last capture gets its word even when the death and the battle's end reach the mod in
 one read: it is said in `battle_end` and plays on over the results (lane B478). It is off by default; Settings ›
 Mods turns it on. Its field *Region window* (API 41, version 1.4.0) moved into FFXU's arena-helper, whose Arena
-window ([API version 45](#api-version-45)) covers it: a player who had *Region window* on gets arena-helper's
+window ([the bundled mod: Arena helper](#the-bundled-mod-arena-helper)) covers it: a player who had *Region window* on gets arena-helper's
 *Arena window* turned on once at the next start (the host migrates the setting; see the Arena helper below), and
 capture-helper keeps only the battle effects (version 1.5.0).
 
@@ -1383,7 +1422,7 @@ fold is kept with the mod's `collapsed` ask it was made against: the same ask ag
 ask that changed since wins. A window without `remember` opens as its `collapsed` asks, as it always did.
 
 On the bar itself the title still drags a `draggable` window, its `[×]` still closes it, and a `resizable` window's grip
-stays at its lower right corner: a drag of the grip unfolds the window first (as a click on the title would: `on_fold`
+stays in its corner: a drag of the grip unfolds the window first (as a click on the title would: `on_fold`
 runs) to the height it had, and sizes it from that height, so the size the player left is never replaced by the bar's
 (a window whose height is its content's has none to keep and is sized from the bar).
 
@@ -1526,7 +1565,7 @@ the API 28 additions.
   included: never more than its layer leaves, nor past the visible panel's edge below the window's drawn top; the body
   scrolls inside the cap with the mouse wheel or the pad's right stick). A longer window scrolls inside it.
 - Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
-  (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
+  (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`; a disabled one does not fold and calls nothing), and `"cards"` (scrollable list of
   up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
   `highlight`, `max_height`, `selected`, `on_select(row)`).
 - `ffxu.ui.scroll(window_id, item_id, delta)`: scrolls a `"cards"` item vertically by `delta` UI pixels (for keyboard
@@ -2262,7 +2301,7 @@ kernel's, in the player's text language (`m123` without them). The arena list's 
 once a save is loaded; the list itself does not change, and the counts are API 13's `arena.captures`.
 
 Nothing is read while no running mod asks for API 41, and then one read a room: no work on an update. The bundled
-arena-helper's Arena window ([API version 45](#api-version-45)) is a window on this; its Region counter names the
+arena-helper's Arena window ([the bundled mod: Arena helper](#the-bundled-mod-arena-helper)) is a window on this; its Region counter names the
 region under the minimap.
 
 ```lua
@@ -2304,7 +2343,7 @@ alone, `total` is 9, and there is no fourth answer.
 
 ### `ffxu.ui.settings`: the `list` row
 
-A fifth `kind`, `list` (after `bool`, `choice` and `int`): a read-only checklist in the mod's *Settings › Mods* card.
+A fourth `kind`, `list` (after `bool`, `choice` and `int`): a read-only checklist in the mod's *Settings › Mods* card.
 It holds no value, is not saved, and has no cursor row: nothing on it can be chosen.
 
 ```lua
@@ -2899,15 +2938,16 @@ flight; 49 is lane B400's, the completionist mod: the section above.)
 
 ### Resizable mod windows (`ffxu.ui.window`)
 
-`resizable = true` in the window's table lets the player drag the window's lower right corner to set its size. A window
-that asks for it needs a title, and to be neither a `bare` window nor a battler follower (`follow`) — the same shape the
+`resizable = true` in the window's table lets the player drag the window's free corner to set its size: the lower right
+one, or on a right or bottom anchor the one away from the edges the window keeps (`bottom_right`: the upper left). A
+window that asks for it needs a title, and to be neither a `bare` window nor a battler follower (`follow`) — the same shape the
 `[×]` needs; anything else is refused when the window is made. The resize is mouse-only: keyboard and pad sizing stays
 with the game's own menus.
 
 | Spec field | What it does |
 | --- | --- |
-| `resizable = true` | the grip at the window's lower right corner (a faint 14×14 mark) drags the size; the body becomes a scroll view, so the content lays out to the dragged size and a list that no longer fits scrolls |
-| `min_width` / `min_height` | the smallest size, in UI pixels (96×64 at least, whatever the spec says; the numbers must be numbers and `min` must not be over `max`) |
+| `resizable = true` | the grip in the window's free corner (a faint 14×14 mark) drags the size, and stays under the pointer on every anchor; the body becomes a scroll view, so the content lays out to the dragged size and a list that no longer fits scrolls |
+| `min_width` / `min_height` | the smallest size, in UI pixels (96×64 when the spec names none, 16×16 at the least; the numbers must be numbers and `min` must not be over `max`) |
 | `max_width` / `max_height` | the largest size (1600×1200 at most; `max_height = 0` stays API 28's "no cap") |
 
 The size is saved with the position (`remember = true`) and comes back when the window reopens, and a changed ask
@@ -2917,7 +2957,7 @@ resized window keeps the whole window in view (its styles re-clamp) while the re
 screen brings it back whole. The room a resize may take is counted from the window's pinned edge: a dragged (or
 under-minimap) window grows right and down from its top-left corner, a screen-anchored window grows away from its
 anchor's pinned side (a `top_right` window's right edge stays put and the window grows leftward), and a `center`
-anchor grows both ways. Re-asking the window without `resizable` drops the player's size and returns it to its
+anchor grows both ways. Once the player has dragged the window its grip is at the lower right. Re-asking the window without `resizable` drops the player's size and returns it to its
 spec's.
 
 A folded window ([`collapsible`](#api-version-24)) keeps its size (lane B538): folded, it is its title bar alone, and it
@@ -2929,7 +2969,7 @@ size it had and sizes it from there (the bar's height is never stored).
 ffxu.ui.window('fiends', {
   title = 'Fiends', anchor = 'top_left', width = 240, height = 200, draggable = true, remember = true,
   resizable = true, min_width = 200, min_height = 120, max_width = 600,
-  items = { { 'list', rows = {}, max_height = 160 } },
+  items = { { 'list', { 'Dingo', 'Condor', 'Water Flan' } } }, -- the rows are the second value; the list scrolls in the room it has
 })
 ```
 

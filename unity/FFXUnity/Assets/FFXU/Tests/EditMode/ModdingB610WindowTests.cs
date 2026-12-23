@@ -532,5 +532,46 @@ namespace FFXU.Tests
             s.Panel.Layout();
             Assert.That((box.worldBound.x, box.worldBound.y), Is.EqualTo((own.x, own.y)).Within(0.5f), "back at its own place");
         }
+
+        // ---- docs/modding.md ------------------------------------------------------------------------------------------------
+
+        private static string B610Docs()
+        {
+            for (var up = new DirectoryInfo(Application.dataPath); up != null; up = up.Parent)
+            {
+                string at = Path.Combine(up.FullName, "docs", "modding.md");
+                if (File.Exists(at)) return File.ReadAllText(at).Replace("\r\n", "\n");
+            }
+            throw new FileNotFoundException("docs/modding.md above the project");
+        }
+
+        [Test]
+        public void B610TheResizableExampleInTheDocsRuns()
+        {
+            string text = B610Docs();
+            int from = text.IndexOf("### Resizable mod windows", StringComparison.Ordinal);
+            Assert.That(from, Is.GreaterThan(0));
+            from = text.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
+            using var s = B610("docres", text.Substring(from, text.IndexOf("```", from, StringComparison.Ordinal) - from), 50);
+            Assert.That(s.Window("fiends").Resizable, Is.True);
+        }
+
+        [Test]
+        public void B610EveryLinkInsideTheDocsHasItsHeading()
+        {
+            string text = B610Docs();
+            var headings = new HashSet<string>();
+            string prose = System.Text.RegularExpressions.Regex.Replace(text, "(?ms)^```.*?^```", "");
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(prose, "(?m)^#+ (.+)$"))
+            {
+                string slug = System.Text.RegularExpressions.Regex.Replace(m.Groups[1].Value.Trim().ToLowerInvariant(), @"[^\w\- ]", "").Replace(' ', '-');
+                string name = slug;
+                for (int n = 1; !headings.Add(name); n++) name = slug + "-" + n;
+            }
+            var dead = new List<string>();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(prose, @"\]\(#([^)]+)\)"))
+                if (!headings.Contains(m.Groups[1].Value)) dead.Add(m.Groups[1].Value);
+            Assert.That(dead, Is.Empty);
+        }
     }
 }
