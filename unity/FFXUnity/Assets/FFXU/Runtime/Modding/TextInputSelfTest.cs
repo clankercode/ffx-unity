@@ -245,8 +245,12 @@ ffxu.on('key', function(n) ffxu.log('bound ' .. tostring(n)) end)
             yield return Shot("left");
 
             if (!_mods.ScreenPoint(window, CodeItem, 0, out var field)) { Finish("the field is not drawn"); yield break; }
-            yield return Click(field);
+            var typed = _mods.TextFieldsForTest.BoxOf(Input("code"));
+            var bound = typed.worldBound;
+            yield return Click(field - new Vector2(bound.width * 0.45f * Screen.width / typed.panel.visualTree.worldBound.width, 0));
             Check(FocusedId == "code", "a click on the field takes the keys (" + FocusedId + ")");
+            Check(typed.cursorIndex == typed.value.Length && typed.selectIndex == typed.cursorIndex,
+                $"a click on the first letter leaves the caret at the end (caret {typed.cursorIndex}, selection {typed.selectIndex}, '{typed.value}')");
             at = PlayerAt(host);
             var ground = new Vector2(Screen.width * 0.33f, Screen.height * 0.55f);
             yield return Click(ground);

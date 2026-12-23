@@ -15,30 +15,37 @@ local Place = require("lib.place")
 -- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
 -- them and TAKE_WORK: what the relay lets one member send in a tenth of a second (30 messages, 105 KiB) and the poses of a
 -- full room, since the link closes when its inbox is full. Then it reads one of those that wait, and more, up to READ,
--- while the count stays under WORK. A frame that draws the window does DRAWING less, and after a frame of over BUSY the
--- window is drawn once a second only. Every look at a string costs by its length, so a body over LIST_BODY is dropped
--- unread, and in a room one over ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of
--- settings). Relays nothing here reads are counted from their first bytes and never decoded.
-local TAKE, TAKE_WORK, READ, WORK, DRAWING, BUSY = 48, 14500, 8, 15500, 4500, 8000
+-- while the count stays under WORK. A frame that draws the window does DRAWING less, and DRAWING_EACH less for each member
+-- over eight (a room holds eight players and eight who watch). After a frame of over BUSY the window is drawn once a second
+-- only. Every look at a string costs by its length, so a body over LIST_BODY is dropped unread, and in a room one over
+-- ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of settings). Relays nothing
+-- here reads are counted from their first bytes and never decoded.
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 48, 14500, 8, 15000, 4500, 350, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
--- Poses read in a frame of over BUSY; in any other, the newest of everybody, and one place's name. What a room's presence takes of the work in
--- such a frame (seven figures looked after, one pose read, ours sent) is kept free of reading, never of taking: the link's
--- inbox must not fill.
+-- Poses read in a frame of over BUSY; in any other, the newest of everybody, and one place's name. What a room's presence
+-- takes of the work in such a frame (seven figures looked after, one pose read, ours sent) is kept free of reading, never
+-- of taking: the link's inbox must not fill.
 local BUSY_POSES, PRESENCE = 1, 2000
--- With this many messages waiting to be read, no more are taken.
-local WAITING = 64
+-- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
+local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
 local BOOT, HANDOVER = 2, 4
+-- A lost link and a closed room this close together are one event: the relay went, and closed its rooms first.
+local SAME_MOMENT = 1000
 
 local app = { rooms = {}, more_rooms = 0 }
 local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, nil, nil, false, false, false
 -- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle), `live` of them to read;
 -- places[player id][message type]: where one waits (enqueue). While a RoomJoined waits, nothing more is taken.
 local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
+-- What it takes to read the one that was put off for the next frame, which takes that much less from the link; else 0.
+local put_off = 0
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
+-- When the link was lost; the last room the relay closed, { name, at }.
+local lost_at, closed
 
 local function send(message)
   if not link then return false, "closed" end
@@ -65,7 +72,7 @@ end
 
 local function forget_messages()
   queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
-  polled, next_polled, list_body, list = {}, 1, nil, nil
+  polled, next_polled, list_body, list, put_off = {}, 1, nil, nil, 0
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
@@ -111,7 +118,7 @@ function on.joined()
   avatars:reset()
   whereabouts:reset(ffxu.state.room.id)
   lobby.typed_ms = nil -- the fields are gone with the room list
-  app.notice = nil
+  app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
   stays()
 end
@@ -129,9 +136,11 @@ function on.settings()
   local changed = room.mode ~= mode
   mode = room.mode
   if changed and stays() and not room.replaying then announce:expect() end
+  return changed -- the window shows nothing else of them
 end
 
-function on.left(why)
+function on.left(why, name)
+  closed = name and { name = name, at = ffxu.clock.ms() }
   handover:reset()
   announce:reset()
   avatars:reset()
@@ -171,8 +180,7 @@ function on.announce(member, payload)
 end
 
 room = Room.new{ decode = from_json, encode = to_json, on = function(event, a, b)
-  if on[event] then on[event](a, b) end
-  lobby:changed()
+  if not on[event] or on[event](a, b) ~= false then lobby:changed() end
 end }
 handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
@@ -202,6 +210,11 @@ function app.up()
 end
 function app.lost() return link ~= nil and session > 0 and not hung_up and not app.up() end
 
+-- The room that went with the relay, by name.
+function app.lost_room()
+  return closed and lost_at and math.abs(closed.at - lost_at) <= SAME_MOMENT and closed.name or nil
+end
+
 function app.connect(name, color)
   if link then return end
   local why
@@ -210,7 +223,7 @@ function app.connect(name, color)
     link = nil -- it answers false
     return say("Not connected: " .. why .. ".")
   end
-  session, joining, hung_up = 0, nil, false
+  session, joining, hung_up, lost_at, closed = 0, nil, false, nil, nil
   forget_messages()
   app.handle = ""
   say(nil)
@@ -252,6 +265,7 @@ lobby = Lobby.new(app)
 ffxu.on("net_state", function(state, why)
   if not link then return end
   local _, info = link:state()
+  if app.up() then lost_at = nil else lost_at = lost_at or ffxu.clock.ms() end
   if state == "closed" then
     link, joining = nil, nil
     forget_messages()
@@ -300,17 +314,18 @@ local function read_rooms()
   list = nil
 end
 
-local LIST, JOINED, OUT = proto.id("RoomList"), proto.id("RoomJoined"), proto.id("RoomLeft")
+local LIST, JOINED, OUT, TABLE = proto.id("RoomList"), proto.id("RoomJoined"), proto.id("RoomLeft"), proto.id("LinkTable")
 local CAME, GONE, UPDATED, LINK = proto.id("MemberJoined"), proto.id("MemberLeft"), proto.id("MemberUpdated"), proto.id("MemberLink")
 local RELAYED, SETTINGS = proto.id("Relayed"), proto.id("RoomUpdated")
 
 -- Each says all there is to say, so a newer one takes the place of the older one that waits.
-local REPLACES = { [UPDATED] = true, [LINK] = true, [SETTINGS] = true }
+-- (The relay sends a table every 2 s, and the link takes them while the game stands still.)
+local REPLACES = { [UPDATED] = true, [LINK] = true, [SETTINGS] = true, [TABLE] = true }
 
 -- Queues a body, and lets go of what it makes idle: what REPLACES says, and with a MemberLeft all that waits of its
 -- member. So however much one member sends, at most five messages of it wait: left, joined, announce, update, link.
 local function enqueue(body, kind, id)
-  if kind == SETTINGS then id = 0 end -- no player's id
+  if kind == SETTINGS or kind == TABLE then id = 0 end -- no player's id
   if kind == JOINED or kind == OUT then places = {} -- what waits is another room's: nothing takes its place
   elseif not id then kind = nil -- cut short: it will not read
   elseif REPLACES[kind] then
@@ -334,9 +349,14 @@ local function enqueue(body, kind, id)
   queue[last] = body
 end
 
--- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to read one, and a list's slice.
-local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 160, 230, 20, 1500, 5000
-local READING = { [JOINED] = 7000, [RELAYED] = 2500 }
+-- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
+-- read one, and a list's slice.
+local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 160, 230, 45, 1500, 5000
+-- (a MemberLeft lets go of what waits of its member)
+local LETTING_GO = 300
+local READING = { [JOINED] = 7000, [RELAYED] = 2500, [TABLE] = 8000 }
+-- One that takes more than this is not read on top of a full frame of taking: it waits for the next frame.
+local DEAR = 4000
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
@@ -358,7 +378,7 @@ local function take_messages(work, most_work)
       local drop, kind, id = room:skim(body)
       if drop then work = work + (id and KEEPING or DROPPING) + size / 16
       else
-        work = work + QUEUEING + size / 16
+        work = work + (kind == GONE and LETTING_GO or QUEUEING) + size / 16
         if kind == LIST then list_body = body
         else
           enqueue(body, kind, id)
@@ -386,11 +406,18 @@ local function read_messages(work, most_work)
     local body = queue[first]
     if body then
       local kind = body:unicode()
-      work = work + (READING[kind] or READING_ANY) + #body / 8
-      if work > most_work and (n > 0 or kind == JOINED) then return work end -- (nothing is taken while a join waits: it gets its room)
-      n, live = n + 1, live - 1
+      local cost = (READING[kind] or READING_ANY) + #body / 8
+      work = work + cost
+      if work > most_work then
+        if n > 0 or kind == JOINED then return work end -- (nothing is taken while a join waits: it gets its room)
+        if cost > DEAR and put_off == 0 then put_off = cost return work end
+      end
+      n, live, put_off = n + 1, live - 1, 0
       if kind == JOINED then join_waits = false end
-    else work = work + SKIPPING end
+    else
+      if work > most_work then return work end -- (a queue that grows by it stops the taking, and then there is time)
+      work = work + SKIPPING
+    end
     queue[first] = nil
     first = first + 1
     if body then read(body) end
@@ -416,12 +443,12 @@ ffxu.on("frame", function()
   local now, work = ffxu.clock.ms(), 0
   local draws = lobby:due(now, busy)
   if link then
-    local spare = draws and DRAWING or 0
+    local spare = draws and DRAWING + DRAWING_EACH * math.max(0, room:count() - 8) or 0
     if list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
     end
-    if live < WAITING then work = take_messages(work, TAKE_WORK - spare) end
+    if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - put_off) end
     work = read_messages(work, WORK - spare - (room:joined() and PRESENCE or 0))
     handover:answer()
     announce:tick()

@@ -16,10 +16,10 @@ lobby.ERRORS = {
   [3] = "No room has that code.", [4] = "Wrong password.", [5] = "The room is full.",
   [9] = "Too fast for the relay: wait a moment.",
 }
-local LATER = "needs a later version"
 -- The Link row says that the connection is lost; these say what comes of it.
-local LOST = "Rooms come back when it reconnects. Disconnect to stop trying."
-local LOST_ROOM = "The room goes on when it reconnects. Disconnect to stop trying."
+local LOST = "Reconnecting to the relay. Disconnect to stop."
+local IN_ROOM = "Reconnecting to the room. Disconnect to stop."
+local LOST_ROOM = "Lost the relay; you left %s. Reconnecting..."
 local STATES = {
   off = { "Not connected", "muted" }, connecting = { "Connecting...", "gold" }, up = { "Connected", "good" },
   quiet = { "The relay is quiet", "gold" }, resuming = { "Connection lost, trying again...", "low" },
@@ -73,7 +73,6 @@ function lobby.room_card(r)
   local later = not plays(r)
   local chips = { r.players .. "/" .. r.max_players }
   if r.locked then chips[#chips + 1] = "password" end
-  if later then chips[#chips + 1] = LATER end
   return {
     badge = r.code, title = r.name ~= "" and r.name or "(no name)", mark = Room.MODES[r.mode] or "Unknown mode",
     chips = chips, muted = later,
@@ -155,7 +154,7 @@ end
 function lobby:select(i)
   local r = self.app.rooms[i]
   if not r then return end
-  if plays(r) then -- a grey card says why itself
+  if plays(r) then -- the line under the list says why the others are grey
     self.selected = i
     self:put("code", "code", r.code)
     self.app.notice = r.locked and "This room has a password." or nil
@@ -172,7 +171,7 @@ function lobby:list_items(items)
       on_select = function(i) self:select(i) end }
   end
   for _, r in ipairs(app.rooms) do
-    if not plays(r) then -- the cards' own words for it are small
+    if not plays(r) then
       items[#items + 1] = { "text", "Grey rooms need a later version of this mod.", color = "muted" }
       break
     end
@@ -213,7 +212,7 @@ local function member_card(app, m, place)
   if here then chips[#chips + 1] = { text = "here", color = "accent" } end
   if m.spectator then chips[#chips + 1] = "watching" end
   if m.link ~= 0 then chips[#chips + 1] = { text = Room.LINKS[m.link] or "?", color = "low" } end
-  if m.ping_ms ~= NO_PING then chips[#chips + 1] = { text = m.ping_ms .. " ms", muted = true } end
+  if m.ping_ms ~= NO_PING then chips[#chips + 1] = m.ping_ms .. " ms" end
   return {
     badge = tostring(place), badge_color = hex(m.color), badge_text_color = "black", title = m.name, sub = at,
     mark = m.id == room.host and "host" or "", mark_color = "gold", chips = chips,
@@ -241,7 +240,12 @@ function lobby:draw(now)
   self:link_items(items, state)
   if app.room:joined() then self:room_items(items)
   elseif app.up() then self:list_items(items) end -- nothing in it works without the relay
-  items[#items + 1] = { "text", app.lost() and (app.room:joined() and LOST_ROOM or LOST) or app.notice or "", id = "notice", color = "gold" }
+  local notice = app.notice or ""
+  if app.lost() then
+    local name = app.lost_room()
+    notice = app.room:joined() and IN_ROOM or name and LOST_ROOM:format(name ~= "" and name or "the room") or LOST
+  end
+  items[#items + 1] = { "text", notice, id = "notice", color = "gold" }
   ffxu.ui.window(WINDOW, {
     -- from the top down: with its middle pinned the window would jump whenever its height changes
     title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 660,
