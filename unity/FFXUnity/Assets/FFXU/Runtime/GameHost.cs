@@ -376,6 +376,7 @@ namespace FFXU.Runtime
                         SendWindow(game);
                         FfxuKeys.TickBlocked();
                         if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
+                        ModKeys.ReadTextInputPad(this); // lane B597: the pad's Cancel leaves a mod's text field here too
                         UI.Ui.Instance?.TickStoppedInput(this, game);
                     }
                     catch (Exception e) { Debug.LogException(e); }
