@@ -2914,10 +2914,17 @@ namespace FFXU.Modding
 
         // ---- keys ---------------------------------------------------------------------------------------------------
 
+        /// <summary>The pointer is over a window whose <c>on_key</c> hears the keys now (over the Esc menu they stay the menu's:
+        /// lane B422).</summary>
+        private bool HoverHearsKeys => !_nameEntryOpen && !_pcOpen && _hover != null && _hover.Shown && _hover.Window.WantsKeys;
+
+        /// <summary>Lane B610: a key pressed now goes to a window of <paramref name="modId"/> (its <c>on_key</c>), so the
+        /// mod's own bound key is not raised for it as well.</summary>
+        internal bool TakesKeysOf(string modId) => HoverHearsKeys && string.Equals(_hover.Window.ModId, modId, StringComparison.Ordinal);
+
         private void Keys()
         {
-            if (_nameEntryOpen || _pcOpen) return; // over the Esc menu its keys stay the menu's (lane B422)
-            if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || FfxuKeys.ScreenKeyboard() is not { } k) return;
+            if (!HoverHearsKeys || FfxuKeys.ScreenKeyboard() is not { } k) return;
             if (!k.anyKey.wasPressedThisFrame) return;
             var w = _hover.Window;
             foreach (var control in k.allKeys)
