@@ -125,6 +125,23 @@ ffxu.log(ffxu.bytes.writer():u64(9007199254740992):len())");
         }
 
         [Test]
+        public void AU64IsDigitsOnlyAndAnF32NeverTurnsInfinite()
+        {
+            var said = Run(@"
+for _, v in ipairs({ '123\0', '\0', '12\0' .. '3', '1\n', '+1', '1.0', '\u{661}' }) do
+  local w = ffxu.bytes.writer()
+  assert(not pcall(w.u64, w, v) and w:len() == 0, 'u64 took ' .. ffxu.json.encode(v))
+end
+for _, v in ipairs({ 1e300, -1e300, 3.5e38 }) do
+  local w = ffxu.bytes.writer()
+  assert(not pcall(w.f32, w, v) and w:len() == 0, 'f32 took ' .. v)
+end
+local r = ffxu.bytes.reader(ffxu.bytes.writer():f32(3.4028234663852886e38):f32(1e-300):f32(1/0):u64('007'):str())
+ffxu.log(r:f32() == 3.4028234663852886e38, r:f32(), r:f32() == 1/0, r:u64())");
+            Assert.That(said, Is.EqualTo(new[] { "true\t0\ttrue\t7" }), "the largest float, one too small for it, and infinity itself are written");
+        }
+
+        [Test]
         public void AShortReadFailsTheReaderAndNeverThrows()
         {
             var said = Run(@"
@@ -617,6 +634,18 @@ ffxu.log(string.char(256):byte(), ('\226\130\172'):byte(1, -1))", api), Is.Equal
         {
             Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(57));
             Assert.That(Run("ffxu.log(ffxu.bytes, ffxu.json, ffxu.clock)", 55), Is.EqualTo(new[] { "nil\tnil\tnil" }));
+        }
+
+        [Test]
+        public void AShortTextInALongMessageCostsItsOwnLength()
+        {
+            var host = Host(@"
+local w = ffxu.bytes.writer() for i = 1, 5 do w:str16('Tidus') end
+local r = ffxu.bytes.reader(w:bytes(('x'):rep(65000)):str())
+ffxu.on('update', function() for i = 1, 5 do assert(r:str16() == 'Tidus') end end)");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
+            Assert.That(host.Find("b").BudgetSteps, Is.LessThan(500));
         }
 
         [Test]

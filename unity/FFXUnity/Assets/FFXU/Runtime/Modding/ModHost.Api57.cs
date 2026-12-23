@@ -164,13 +164,16 @@ namespace FFXU.Modding
                 // a count kept as a Lua number is welcome while it is exact; a number is never read through its text
                 if (a[1].Type == DataType.Number) value = (ulong)WholeArg(a, 1, "writer:u64", 0, MaxExact);
                 else if (!ModBytes.TryParseU64(a.AsType(1, "writer:u64", DataType.String).String, out value))
-                    throw new ScriptRuntimeException("writer:u64: decimal digits, 0 to 18446744073709551615");
+                    throw new ScriptRuntimeException("writer:u64: up to 20 decimal digits, 0 to 18446744073709551615");
                 return Put(a, self.Put(value, 8));
             });
             w.Add("f32", (self, a) =>
             {
                 m.Budget.Charge(2);
-                float f = (float)a.AsType(1, "writer:f32", DataType.Number).Number;
+                double d = a.AsType(1, "writer:f32", DataType.Number).Number;
+                float f = (float)d;
+                if (float.IsInfinity(f) && !double.IsInfinity(d))
+                    throw new ScriptRuntimeException(string.Format(CultureInfo.InvariantCulture, "writer:f32: {0:R} is too large for 4 bytes", d));
                 return Put(a, self.Put((uint)BitConverter.SingleToInt32Bits(f), 4));
             });
             w.Add("f64", (self, a) =>
@@ -223,7 +226,7 @@ namespace FFXU.Modding
             }
             r.Add("bytes", (self, a) => DynValue.NewString(self.Bytes(Count(self, a, "reader:bytes"))));
             r.Add("utf8", (self, a) => DynValue.NewString(self.Utf8(Count(self, a, "reader:utf8"))));
-            r.Add("str16", (self, a) => { ChargeBytes(m, Math.Min(self.Left, ushort.MaxValue)); return DynValue.NewString(self.Prefixed16()); });
+            r.Add("str16", (self, a) => { ChargeBytes(m, self.PrefixedLength); return DynValue.NewString(self.Prefixed16()); });
             r.Add("skip", (self, a) =>
             {
                 m.Budget.Charge(2);
