@@ -3502,12 +3502,12 @@ end}
 A mod may filter from `on_change`, for example `ffxu.ui.set("room", "code", string.upper(text))`: the caret stays
 where the player types.
 
-**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys, with the caret at the end of its text; without `id` it takes them from whichever field of
-that window has them. It answers `true`, or `false` and why (no such window, no `text_input` of that id). `true` means
-that the ask was taken, not that the field has the keys: it is looked at once, at the end of the frame. It does nothing
-when the window is not on screen then, when another mod's field has the keys, or when FFXU's own menus, dialogs or
-text boxes have the input. Each mod's asks are its own: one mod's ask changes nothing of another's. It counts as a
-`ffxu.ui.*` call for the UI budget.
+**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys, with the caret at the end of its text; without `id`
+it takes them from whichever field of that window has them. It answers `true`, or `false` and why (no such window, no
+`text_input` of that id). `true` means that the ask was taken, not that the field has the keys: it is looked at once,
+at the end of the frame. It does nothing when the window is not on screen then, when another mod's field has the keys,
+or when FFXU's own menus, dialogs or text boxes have the input. Each mod's asks are its own: one mod's ask changes
+nothing of another's. It counts as a `ffxu.ui.*` call for the UI budget.
 
 A window with `show = "pc_menu"` is over FFXU's Esc menu, which keeps its keys: neither `focus = true` nor
 `ffxu.ui.focus` gives a field there the keys. The player's click does.
@@ -3515,8 +3515,8 @@ A window with `show = "pc_menu"` is over FFXU's Esc menu, which keeps its keys: 
 **Asking again.** Once the player left a mod's field (Esc, a click elsewhere, the pad's Cancel), that mod's asks,
 `ffxu.ui.focus` and `focus = true` alike, are not heard until it has asked for nothing for one second. An ask made in
 that second is dropped and starts the second again, so a mod that asks from `update` cannot keep the player in a field.
-What the player does with the mod ends the wait at once: a click on its window (not the one that left the field), a button, list, tab, card, section or flow
-node of it, a key it bound (`key`), a key over its window (`on_key`), or its action on the Mods page. So "press T to
+What the player does with the mod ends the wait at once: a click anywhere on its window (not the click that left the
+field), a key it bound (`key`), a key over its window (`on_key`), or its action on the Mods page. So "press T to
 chat" and a "Chat" button work straight after an Esc.
 
 **Input methods.** Composed text (Japanese, Chinese, Korean) is what UI Toolkit gives a text field: the finished
