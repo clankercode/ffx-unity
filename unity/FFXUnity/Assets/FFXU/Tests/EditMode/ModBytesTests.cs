@@ -435,6 +435,34 @@ ffxu.log(d('{\34a\34:1,\34a\34:2}').a)");
                 Is.EqualTo(new[] { "nil\ta value is missing at character 4", "false" }));
         }
 
+        // ---- the clock --------------------------------------------------------------------------------------------------
+
+        [Test]
+        public void TheClockGivesWholeMillisecondsOfTheHostsClock()
+        {
+            var host = Host("ffxu.on('update', function() ffxu.log(ffxu.clock.ms()) end)");
+            Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
+            double now = 0;
+            host.MonotonicMs = () => now;
+            _services.Lines.Clear();
+            foreach (double at in new[] { 0, 16.7, 16.9, 5000000000.25 })
+            {
+                now = at;
+                host.Fire(ModEvent.Update);
+            }
+            Assert.That(_services.Lines, Is.EqualTo(new[] { "b: 0", "b: 16", "b: 16", "b: 5000000000" }));
+        }
+
+        [Test]
+        public void TheRealClockNeverGoesBack()
+        {
+            Assert.That(Run(@"
+local last, ok = ffxu.clock.ms(), true
+for i = 1, 2000 do local now = ffxu.clock.ms() ok = ok and now >= last and now % 1 == 0 last = now end
+ffxu.log(ok, last >= 0, ffxu.bytes.reader(ffxu.bytes.writer():u64(last):str()):u64() == string.format('%d', last))"),
+                Is.EqualTo(new[] { "true\ttrue\ttrue" }));
+        }
+
         [Test]
         public void AnOlderModSeesNoneOfIt()
         {

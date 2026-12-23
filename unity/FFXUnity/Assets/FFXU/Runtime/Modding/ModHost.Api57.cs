@@ -1,11 +1,12 @@
-// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate, hashes, hex) and ffxu.json,
-// for mods that build and read messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
+// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate, hashes, hex), ffxu.json
+// and ffxu.clock, for mods that build and read messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
 // UTF-16. Pure computation: nothing here reaches the game, a file or the network, so it has no permission gate; each
 // call is charged to the mod's budget by the bytes it touches. The byte work itself is in ModBytes.cs and
 // ModInflate.cs, the JSON in ModJson.cs.
 // (API 56 is lane B595's, mp-net.)
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using MoonSharp.Interpreter;
 using MoonSharp.Interpreter.Interop;
@@ -17,6 +18,12 @@ namespace FFXU.Modding
         /// <summary>The largest whole number a Lua number (a double) holds with all its neighbours: 2^53.</summary>
         private const double MaxExact = 9007199254740992.0;
 
+        private static readonly long ClockStart = Stopwatch.GetTimestamp();
+
+        /// <summary>What <c>ffxu.clock.ms</c> reads, in milliseconds: the Stopwatch, which neither the game's speed, a pause
+        /// nor a change of the system's time moves. A test puts its own here.</summary>
+        internal Func<double> MonotonicMs = () => (Stopwatch.GetTimestamp() - ClockStart) * 1000.0 / Stopwatch.Frequency;
+
         /// <summary>Adds API 57 to an API 57+ mod's <c>ffxu</c>.</summary>
         private void Api57(Mod m, Table ffxu)
         {
@@ -26,6 +33,9 @@ namespace FFXU.Modding
             BytesHashes(m, bytes);
             ffxu.Set("bytes", ReadOnly(m, bytes, "ffxu.bytes"));
             ffxu.Set("json", ReadOnly(m, Json(m), "ffxu.json"));
+            var clock = new Table(m.Script);
+            clock.Set("ms", DynValue.NewCallback((c, a) => { m.Budget.Charge(2); return DynValue.NewNumber(Math.Floor(MonotonicMs())); }, "ms"));
+            ffxu.Set("clock", ReadOnly(m, clock, "ffxu.clock"));
         }
 
         /// <summary>What a call costs that works through <paramref name="n"/> bytes: a few steps, and one per 16 bytes, as
