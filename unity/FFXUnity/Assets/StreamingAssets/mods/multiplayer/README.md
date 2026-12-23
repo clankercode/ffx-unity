@@ -61,8 +61,8 @@ What is sent, in a Wander room only and while the link is up:
 that chats; with any other there is no chat window and nothing of chat is sent.
 
 - **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
-  names the key) or "Write" to write. Enter sends; an empty line closes the field. Enter opens it only while the pointer
-  is over the window, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
+  names the key) or "Write" to write. Enter sends; an empty line closes the field. Enter does not open
+  it, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
   Multiplayer, "Show the chat window", hides it and brings it back.
 - **Where a line goes**: Party (your room), Region (everybody in the same region of Spira who listens), World (the whole
   relay), DM (one player).

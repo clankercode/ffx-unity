@@ -749,7 +749,7 @@ namespace FFXU.Tests
             Assert.That(p.Field, Is.Null, "an empty line closes it");
             Assert.That(p.Chat(), Is.Empty);
             p.Host.WindowKey(p.Window("chat"), "Enter");
-            Assert.That(p.Field, Is.EqualTo(""), "Enter over the window opens it");
+            Assert.That(p.Field, Is.Null, "Enter over the window does not open it: the game gets the same press as its Confirm");
         }
 
         [Test]
