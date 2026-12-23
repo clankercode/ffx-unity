@@ -528,5 +528,89 @@ takers = { handover, room }
             FeedHex(lua, "9e01002a000000");
             Assert.That(Answer(lua), Is.Empty);
         }
+
+        // ---- lib/ffxu_announce.lua: channel 0xF0, and the wait for it, with the test's own clock ------------------------
+
+        private const string WithAnnounce = FakeLink + @"
+Announce = require('lib.ffxu_announce')
+left = {}
+announce = Announce.new(room, send, function() return now end, function(why) left[#left + 1] = why end)
+function hear(id, payload) return announce:heard(room.members[id], payload) end
+";
+        private static string[] Left(Script lua) =>
+            lua.DoString("return take(left)").String.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+        private static void Tick(Script lua, long now) => lua.DoString("now = " + now + " announce:tick()");
+
+        [Test]
+        public void TheAnnounceIsOneStickyRelayToTheOthers()
+        {
+            var lua = Libraries(WithAnnounce);
+            lua.DoString("announce:say()");
+            Assert.That(Sent(lua), Is.Empty, "not in a room");
+            Feed(lua, Joined());
+            lua.DoString("announce:say()");
+            // Relay, channel 0xF0, to the others, sticky; "FFXU", version 1, no features, no data hash
+            Assert.That(Sent(lua), Is.EqualTo(new[] { "06" + "f0" + "00000000" + "01" + "07000000" + "46465855" + "01" + "00" + "00" }));
+        }
+
+        [Test]
+        public void AnAnnounceMarksItsMemberAndALaterVersionIsRead()
+        {
+            var lua = Libraries(WithAnnounce);
+            Feed(lua, Joined());
+            foreach (string bad in new[] { "''", "'FFX'", "'FFXU'", "'XFFU\\1\\0\\0'", "'FFXU\\0\\0\\0'", "'FFXU\\1\\1\\0'", "'FFXU\\1\\1\\1\\0\\255\\0'", "'FFXU\\1\\0\\4abc'", "'FFXU\\1\\255\\0\\0'" })
+                Assert.That(Lua(lua, "hear(7, " + bad + ") or room.members[7].ffxu ~= nil"), Is.EqualTo("false"), bad);
+            Assert.That(Lua(lua, "hear(7, Announce.encode({ 'coop', 'jagd-ü' }, '\\0\\255') .. 'more')"), Is.EqualTo("true"));
+            Assert.That(Lua(lua, "room.members[7].ffxu.version .. tostring(room.members[7].ffxu.features['jagd-ü']) .. #room.members[7].ffxu.data_hash"), Is.EqualTo("1true2"));
+            Assert.That(Lua(lua, "room.members[9].ffxu"), Is.EqualTo("nil"));
+            Feed(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Yuna")));
+            Assert.That(Lua(lua, "room.members[7].ffxu ~= nil"), Is.EqualTo("true"), "an update keeps the mark");
+        }
+
+        [Test]
+        public void ABattleRoomIsLeftAfterFiveSecondsWithoutAnAnnounce()
+        {
+            var lua = Libraries(WithAnnounce);
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "", 1, 4, 7, 9, "", new FakeRelay.Member(7, "Yuna"), new FakeRelay.Member(8, "Rikku"), new FakeRelay.Member(9, "Tidus")));
+            lua.DoString("now = 1000 announce:expect() hear(7, Announce.encode({}, ''))");
+            // who joins later does not hold up this wait: the host's client judges them
+            Feed(lua, FakeRelay.MemberJoined(new FakeRelay.Member(12, "Lulu")));
+            Tick(lua, 5999);
+            Assert.That(Left(lua), Is.Empty);
+            Tick(lua, 6000);
+            Assert.That(Left(lua), Is.EqualTo(new[] { "Rikku does not play FFXU: shared battles need FFXU on every side for now." }));
+            Tick(lua, 60000);
+            Assert.That(Left(lua), Is.Empty, "once");
+        }
+
+        [Test]
+        public void TheWaitEndsWhenAllHaveAnnouncedOrGone()
+        {
+            var lua = Libraries(WithAnnounce);
+            Feed(lua, Joined(mode: 2));
+            lua.DoString("announce:expect() hear(7, Announce.encode({}, ''))");
+            Tick(lua, 9000);
+            Assert.That(Left(lua), Is.Empty);
+            Feed(lua, Joined(mode: 3));
+            lua.DoString("announce:expect()");
+            Feed(lua, FakeRelay.MemberLeft(7, 0));
+            Tick(lua, 99000);
+            Assert.That(Left(lua), Is.Empty, "who left keeps nobody waiting");
+            Feed(lua, Joined(mode: 1));
+            lua.DoString("announce:expect() announce:reset()");
+            Tick(lua, 200000);
+            Assert.That(Left(lua), Is.Empty);
+        }
+
+        [Test]
+        public void AWanderRoomIsAnyonesAndNobodyIsWaitedFor()
+        {
+            var lua = Libraries(WithAnnounce);
+            Feed(lua, Joined(mode: 4));
+            lua.DoString("announce:expect()");
+            Tick(lua, 1000000);
+            Assert.That(Left(lua), Is.Empty);
+        }
     }
 }

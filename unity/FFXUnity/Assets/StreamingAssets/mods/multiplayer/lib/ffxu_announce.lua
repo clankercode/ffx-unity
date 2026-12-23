@@ -1,0 +1,81 @@
+-- How FFXU players know each other in a room. Each sends one sticky relay on FFXU's own channel, 0xF0, when it has joined;
+-- the relay keeps it for whoever joins later, and every other client drops the channel unread.
+--
+-- Payload: "FFXU", u8 version, u8 count and as many names (u16 length, UTF-8) of battle features, u8 length and the bytes
+-- of the game data's hash (none yet). A later version only adds to the end: what follows is ignored.
+local bytes = ffxu.bytes
+local announce = {}
+announce.__index = announce
+
+announce.MAGIC, announce.VERSION = "FFXU", 1
+-- The battle features this build can play: none so far, so nobody may count on one.
+announce.FEATURES = {}
+-- How long a member of an FFXU battle room may take to announce itself before a client that came by code leaves.
+announce.WAIT_MS = 5000
+
+function announce.encode(features, data_hash)
+  local w = bytes.writer()
+  w:bytes(announce.MAGIC):u8(announce.VERSION):u8(#features)
+  for _, name in ipairs(features) do w:str16(name) end
+  return w:u8(#data_hash):bytes(data_hash):str()
+end
+
+-- { version, features = { name = true }, data_hash }, or nil when it is no announce.
+function announce.decode(payload)
+  local r = bytes.reader(payload)
+  if r:bytes(4) ~= announce.MAGIC then return nil end
+  local out = { version = r:u8(), features = {} }
+  for _ = 1, r:u8() do
+    local name = r:str16()
+    if not r:ok() then return nil end
+    out.features[name] = true
+  end
+  out.data_hash = r:bytes(r:u8())
+  if not r:ok() or out.version == 0 then return nil end
+  return out
+end
+
+-- room: a lib/room.lua room. send(message). clock(): milliseconds that only go up. leave(why): leaves the room.
+function announce.new(room, send, clock, leave)
+  return setmetatable({ room = room, send = send, clock = clock, leave = leave }, announce)
+end
+
+-- Tells the room, once: when the join's replay is over.
+function announce:say()
+  local m = self.room:relay(self.room.ANNOUNCE, 0, 1, announce.encode(announce.FEATURES, ""))
+  if m then self.send(m) end
+end
+
+-- A payload from a member (the room's "announce" event). One that does not read marks nobody.
+function announce:heard(member, payload)
+  local said = announce.decode(payload)
+  if said then member.ffxu = said end
+  return said ~= nil
+end
+
+-- Starts the wait for the members who are in the room now. Only for a client that came by code to a room whose mode
+-- shares battles: the room list cannot say whether its players are FFXU's.
+function announce:expect()
+  self.waiting, self.until_ms = nil, nil
+  if not self.room:joined() or self.room.mode == self.room.WANDER then return end
+  self.waiting, self.until_ms = {}, self.clock() + announce.WAIT_MS
+  for _, m in ipairs(self.room:list()) do if m.id ~= self.room.me then self.waiting[#self.waiting + 1] = m.id end end
+end
+
+function announce:reset() self.waiting, self.until_ms = nil, nil end
+
+-- Once a frame. Leaves when the time is over and a member who was there at the join has said nothing.
+function announce:tick()
+  if not self.waiting then return end
+  for i = #self.waiting, 1, -1 do
+    local m = self.room.members and self.room.members[self.waiting[i]]
+    if not m or m.ffxu then table.remove(self.waiting, i) end
+  end
+  if #self.waiting == 0 then self:reset() return end
+  if self.clock() < self.until_ms then return end
+  local name = self.room.members[self.waiting[1]].name
+  self:reset()
+  self.leave(name .. " does not play FFXU: shared battles need FFXU on every side for now.")
+end
+
+return announce
