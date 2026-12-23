@@ -16,6 +16,12 @@ namespace FFXU.Modding
         public int Room = -1;
         /// <summary>Where it stands as the mod gave it: the game's field space (y down).</summary>
         public Vector3 Field;
+        /// <summary>Lane B602: placed by a mod older than API 62; those share <see cref="ModMarkerRegistry.MaxMarkers"/> between them.</summary>
+        public bool Old;
+        /// <summary>Lane B602: how long it was to stay, in seconds, as the mod gave it (0: until it is removed).</summary>
+        public double Ttl;
+        /// <summary>When it goes, on <see cref="ModMarkerRegistry.Clock"/>; infinity without a <see cref="Ttl"/>.</summary>
+        public double Until = double.PositiveInfinity;
         /// <summary>The ready marker, in Unity space. A "done" one carries its dimming in its colour's alpha.</summary>
         public MapMarker Marker;
     }
@@ -29,10 +35,23 @@ namespace FFXU.Modding
     {
         /// <summary>At most this many markers a mod, over every room.</summary>
         public const int MaxMarkersPerMod = 16;
-        /// <summary>At most this many markers over every mod (the map draws at most 192 things a frame, all markers together).</summary>
+        /// <summary>At most this many markers over every mod older than API 62.</summary>
         public const int MaxMarkers = 64;
+        /// <summary>API 62 (lane B602): at most this many markers a mod, over every room.</summary>
+        public const int MaxMarkersPerMod62 = 64;
+        /// <summary>API 62: at most this many markers over every mod, the older ones' among them (the map draws
+        /// <see cref="MarkerMesh.Capacity"/> a frame, all markers together).</summary>
+        public const int MaxMarkers62 = 128;
         /// <summary>The alpha of a "done" marker: drawn dimmed, a little over a third.</summary>
         public const byte DoneAlpha = 96;
+
+        /// <summary>Lane B602: a marker with a <c>ttl</c> fades out over this last part of it, in seconds.</summary>
+        public const double FadeSeconds = 1;
+
+        /// <summary>The clock a <c>ttl</c> runs on, in seconds (<see cref="ModHost"/>'s own, which tests inject).</summary>
+        public Func<double> Clock = () => 0;
+        /// <summary>How many markers went because their time was up (a kept <c>list()</c> is built again when it goes up).</summary>
+        public int Dropped { get; private set; }
 
         private readonly List<ModMapMarker> _markers = new(MaxMarkersPerMod);
         private readonly ModState _state;
@@ -61,6 +80,25 @@ namespace FFXU.Modding
             return n;
         }
 
+        /// <summary>
+        /// Why mod <paramref name="modId"/> may not add one more marker, or null when it may. A mod of API 62 or newer holds
+        /// 64, all mods together 128; an older mod keeps what it was promised, 16 of the 64 the older mods share, so a newer
+        /// mod that holds many does not lock the older ones out of theirs, while fewer than 128 are held in all.
+        /// </summary>
+        public string RefuseOneMore(string modId, bool api62)
+        {
+            int perMod = api62 ? MaxMarkersPerMod62 : MaxMarkersPerMod;
+            if (CountForMod(modId) >= perMod) return $"at most {perMod} markers a mod, over every room";
+            int held = _markers.Count, most = MaxMarkers62;
+            if (!api62 && held < MaxMarkers62)
+            {
+                held = 0;
+                most = MaxMarkers;
+                for (int i = 0; i < _markers.Count; i++) if (_markers[i].Old) held++;
+            }
+            return held >= most ? $"the mods hold {most} markers already; none can be added until one goes" : null;
+        }
+
         /// <summary>Marker <paramref name="id"/> of mod <paramref name="modId"/> in room <paramref name="room"/>, added or replaced.</summary>
         public ModMapMarker Set(string modId, string id, int room, in MapMarker marker)
         {
@@ -73,7 +111,39 @@ namespace FFXU.Modding
             }
             m.Room = room;
             m.Marker = marker;
+            m.Ttl = 0;
+            m.Until = double.PositiveInfinity;
             return m;
+        }
+
+        /// <summary>Lane B602: marker <paramref name="m"/> goes in <paramref name="ttl"/> seconds from now (0: it stays).</summary>
+        public void Expire(ModMapMarker m, double ttl)
+        {
+            m.Ttl = ttl;
+            m.Until = ttl > 0 ? Clock() + ttl : double.PositiveInfinity;
+        }
+
+        /// <summary>Takes the markers whose time is up. Called once a frame and before a mod reads or counts its markers.</summary>
+        public void DropExpired()
+        {
+            if (_markers.Count == 0) return;
+            double now = Clock();
+            bool any = false;
+            for (int i = _markers.Count - 1; i >= 0; i--)
+            {
+                if (now < _markers[i].Until) continue;
+                _markers.RemoveAt(i);
+                Dropped++;
+                any = true;
+            }
+            if (any) DetachWhenEmpty();
+        }
+
+        /// <summary>How much of a marker is left to see at <paramref name="now"/>: 1, then down to 0 over its last second.</summary>
+        public static float Fade(double until, double now)
+        {
+            double left = until - now;
+            return left >= FadeSeconds ? 1 : left <= 0 ? 0 : (float)(left / FadeSeconds);
         }
 
         /// <summary>False when the mod had no marker of that id.</summary>
@@ -104,10 +174,16 @@ namespace FFXU.Modding
         public void Collect(MapMarkerList markers)
         {
             int room = _state.Map;
+            double now = Clock();
             for (int i = 0; i < _markers.Count; i++)
             {
                 var m = _markers[i];
-                if (m.Room == room) markers.Add(m.Marker);
+                if (m.Room != room) continue;
+                float fade = Fade(m.Until, now);
+                if (fade <= 0) continue;
+                var marker = m.Marker;
+                if (fade < 1) marker.Colour.a = (byte)(marker.Colour.a * fade);
+                markers.Add(marker);
             }
         }
 

@@ -56,7 +56,7 @@ namespace FFXU.Runtime.RoomMap
             _knob = Element(_track, "map-dev-knob");
             _tip = Text(_card, "map-dev-tip", "");
             _ring = Element(_chrome!, "map-dev-ring");
-            _ghost = new Image { image = _icons, uv = new Rect(0, 0, 1f / LegendKinds.Length, 1), pickingMode = PickingMode.Ignore };
+            _ghost = new Image { image = _icons, uv = new Rect(0, 0, 1f / LegendCells, 1), pickingMode = PickingMode.Ignore };
             _ghost.AddToClassList("map-dev-ghost"); _ring.Add(_ghost);
             _readout = Text(_chrome!, "map-dev-readout", "");
         }

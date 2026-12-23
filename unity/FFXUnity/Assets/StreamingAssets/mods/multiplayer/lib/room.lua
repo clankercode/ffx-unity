@@ -59,8 +59,9 @@ function room.write_settings(settings, changes, encode)
 end
 
 -- opts.decode(text), opts.encode(table): JSON. opts.on(event, ...): what changed, once each (all optional).
--- Events: "joined", "ready" (the replay is over), "left" (why), "member_joined" (member), "member_left" (member, why),
--- "member" (member), "settings", "host" (id), "error" (code, text), "announce" (member, payload), "pings".
+-- Events: "joined", "ready" (the replay is over), "left" (why, and the name of a room that was closed), "member_joined"
+-- (member), "member_left" (member, why), "member" (member), "settings", "host" (id), "error" (code, text), "announce"
+-- (member, payload), "pings".
 function room.new(opts)
   local self = setmetatable({}, room)
   self.decode, self.encode = opts.decode, opts.encode
@@ -69,6 +70,7 @@ function room.new(opts)
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
+  self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
   return self
 end
 
@@ -79,12 +81,15 @@ function room:open(channel, kind, most)
   self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
 end
 
+-- May a message on an opened channel wait to be read?
+function room:waits(channel) return self.opened[channel].any end
+
 -- Calls read(member, body) for each member whose newest message on an opened channel was not read yet; for `most` of them
--- (nil: all), and the next call then goes on with the member after them.
+-- (nil: all), and the next call then goes on with the member after them. Answers how many it read.
 function room:newest(channel, read, most)
   local open = self.opened[channel]
-  if not open.any then return end
-  local waiting, order = self.waiting, self.order or {}
+  if not open.any then return 0 end
+  local waiting, order, n = self.waiting, self.order or {}, 0
   for i = 0, #order - 1 do
     local at = (open.at + i) % #order + 1
     local id = order[at]
@@ -93,13 +98,12 @@ function room:newest(channel, read, most)
     if body then
       of[channel] = nil
       read(self.members[id], body)
-      if most then
-        most = most - 1
-        if most == 0 then open.at = at return end
-      end
+      n = n + 1
+      if n == most then open.at = at return n end
     end
   end
   open.any = false
+  return n
 end
 
 function room:clear()
@@ -129,6 +133,8 @@ function room:list()
   return out
 end
 
+function room:count() return self.order and #self.order or 0 end
+
 function room:players()
   local n = 0
   for _, m in pairs(self.members or {}) do if not m.spectator then n = n + 1 end end
@@ -137,13 +143,14 @@ end
 
 local function add(self, m)
   local old = self.members[m.id]
+  self.version = self.version + 1
   if not old then
     self.order[#self.order + 1] = m.id
     -- what came before the sender's own arrival was read is looked at again
     if self.waiting[m.id] then for channel in pairs(self.waiting[m.id]) do self.opened[channel].any = true end end
   end
   -- a member's record outlives an update, with what other messages said of it
-  local member = old or { link = 0, grace_left_ms = 0 }
+  local member = old or { link = 0, grace_left_ms = 0, gone = false }
   member.id, member.name, member.color, member.ready, member.role = m.id, m.name, m.color, m.ready, m.role
   member.spectator, member.ping_ms = m.spectator, m.ping_ms
   self.members[m.id] = member
@@ -179,7 +186,7 @@ end
 function take.MemberLeft(self, m)
   local member = self.members[m.id]
   if not member then return end
-  self.members[m.id] = nil
+  self.members[m.id], self.version = nil, self.version + 1
   for i, id in ipairs(self.order) do if id == m.id then table.remove(self.order, i) break end end
   self.on("member_left", member, room.LEFT[m.reason] or "left")
 end
@@ -188,6 +195,9 @@ function take.MemberLink(self, m)
   local member = self.members[m.id]
   if not member then return end
   member.link, member.grace_left_ms = m.state, m.grace_left_ms
+  -- lost or away: still in the room, but nothing of them comes (a quiet link is only late)
+  local gone = m.state >= 2
+  if gone ~= member.gone then member.gone, self.version = gone, self.version + 1 end
   self.on("member", member)
 end
 
@@ -258,8 +268,9 @@ function room:skim(body)
 end
 
 function take.RoomLeft(self, m)
+  local closed = m.reason == 4 and self.name or nil
   self:clear()
-  self.on("left", room.CLOSED[m.reason] or "You are out of the room.")
+  self.on("left", room.CLOSED[m.reason] or "You are out of the room.", closed)
 end
 
 -- One message of the relay's. True when it was the room's (used, or lawfully ignored); false for another module's.

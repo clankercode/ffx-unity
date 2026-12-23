@@ -52,6 +52,70 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B602 mp-world-marks (mod API 62): LANDED 06e10eadb (lane 3b9974b97)
+Multiplayer stage 1, owner request 2026-12-23. `ffxu.map_markers.set` takes the icons `player`, `ping` and `waypoint`,
+`heading`, `over_fog` and `ttl` (64 markers a mod, 128 in all); `ffxu.world.label{...}` stands a text or icon over a point
+of the field (32 a mod). Drawing only. Two Opus 5.6 high review rounds with a visual reviewer: r1 2 majors + 5 minors (a
+label beside the HUD flickered; a label made without a room), r2 pass in code and pictures. Landed stacked on B597 and B609.
+Batch 277 (B597, B609, B602 and B603 together) POSTLAND OK: EditMode 1431/1417/0/14, native 1213/0/4.
+Follow-ups (minor): (a) `ModWorldLabels.cs` NextAlpha: labels stand at full strength over the game's fade from black after
+a load; scale by `FoliageRuntime.ScreenFadeCoverAlpha`, together with B600 (b). (b) `ModHost.Api37.cs` MarkerCoordinate:
+1e39 passes the finite check on the double and is infinity as a float; refuse it, a coordinate can come from a peer. (c)
+docs: the room map names at most 24 things (`MapView.MaxLabels`), later labels are not drawn. (d) 64 markers cost 0.16 to
+0.20 ms, cause not found: report MapView's Parts, bench moving marks, set `UsageHints.DynamicTransform` on label roots. (e)
+Room map: ping ttl rings are 3 to 4 times the dot (use the minimap's size); the Ping legend swatch lacks its dark outline.
+(f) Eight peers round the leader read as one spiky shape. (g) Classic labels on bright sand have weak contrast. (h) No
+picture yet of the cutscene fade, the ping's fade-out or over_fog in real fog. (i) Older: the dev "No encounters" panel
+covers the room map's title and room name.
+
+## B609 mp-place (mod API 65): LANDED b644e0227 (lane 73d9c9fe5)
+Multiplayer stage 1. `ffxu.state.place` (the save screens' place index, 1 to 1023, nil for none) and the event
+`place_changed(place, old_place)`; read only. One Opus 5.6 high review round: pass, 5 minors, all fixed by the lead
+(738056d2d); the reviewer did not see those fixes. A merge had dropped a code fence in `docs/modding.md` and turned the API
+60 example's test red; put back in 8117ab8e5. Batch 277 (B597, B609, B602 and B603 together) POSTLAND OK: EditMode 1431/1417/0/14, native 1213/0/4.
+Not verified live: a place forced by a script, and a change inside one room. For B608 mp-plugin-chat: a room load can pass
+through a second place (26, 25, 26 seen) and `place_changed` can come before `map_loaded`, so act on a change of region only
+and let it settle for about 1 s.
+
+## B597 mp-text-input (mod API 58): LANDED eecb232b1 (lane 22bc016a2)
+Multiplayer stage 1. Window item `text_input` and `ffxu.ui.focus(window [, id])`: while a field has the keys, no key
+reaches the game, FFXU's shortcuts, open screens or a mod's bind. Three Opus 5.6 high review rounds: r1 3 majors + 7 minors
+(open FFXU screens still acted on typed keys; a mod could hold the player in a field; a `pc_menu` window took the Esc menu's
+keys), r2 1 major + 3 minors (the airship password screen), r3 pass. Batch 277 (B597, B609, B602 and B603 together) POSTLAND OK: EditMode 1431/1417/0/14, native 1213/0/4.
+Follow-ups (minor, r3): (a) `ModTextFields.cs` LeaveStopped/KeyDown: after the game stops only printable keys count as
+typing, so a field can let go during a held Backspace and the next key presses the recovery screen; count every key-down
+but Esc, Enter and Tab. (b) A field opened from a mod's bound key has no guard for that key, so a held T may start the line
+with "ttt" (by reading): drop characters until the keys held at the focus are up. The chat plugin opens its field this way.
+(c) Owner check once a bundled mod has a field: a real keyboard, dead keys, an input method. No bundled mod uses one yet.
+
+## B603 mp-battle-tap: LANDED d401445e7 (lane ce30c85b1)
+Multiplayer stage 1, native, read-only: arm/disarm, the battle's start (seed and block) before it draws, a turn count, the
+state hash right after an accepted cue (the desktop's 20 vectors match), an event ring with one polling export and its C#
+side, a JSONL recorder. `docs/multiplayer-battle-tap.md`. Two Opus 5.6 high review rounds: r1 2 majors + 4 minors (a disarm
+during the start; a load told as an escape), r2 pass. Disarmed, the battle A/B events are byte-equal. Batch 277 (B597, B609, B602 and B603 together) POSTLAND OK: EditMode 1431/1417/0/14, native 1213/0/4.
+Follow-ups (minor, r2): (a) `battle_sync.rs` on_battle_exe: a disarm between the ARMED read and the generation read still
+leaves one battle marked as running (reproduced with gdb; a window of two short copies): read both under one lock, keep the
+lock-free check in front. (b) Say in the header and the page that turns are always counted as under ParityV1. Not verified:
+a real flee or defeat live, boss, aeon and story battles, a player run, FFXU against the desktop game.
+
+## B600 mp-figures (mod API 60): LANDED 40888fd90 (lane c45b75985)
+Multiplayer stage 1. `ffxu.field.figure{...}` with `f:pose`, `f:set` and `f:remove`: other players drawn in the field beside
+the leader, in C# only: no engine actor, no collision, nothing in a save. 8 a mod, 16 in all. Three Opus 5.6 high review
+rounds with a visual reviewer: r1 2 majors (a figure ran 660 units off when poses stopped; close tags unreadable), r2 1
+visual major (tags over the held black at a room entry), r3 pass. Batch 276 POSTLAND OK 799/796/0/3.
+Follow-ups: (a) `RemoteFigurePlayout.cs:214-233`: a late pose that ends an extrapolation jumps in one frame (4.7 units);
+ease it out over about 100 ms, not across a teleport. (b) `RemoteFigureStage.cs` CoverTags: tags stay at full brightness
+over the fade from black after a warp and the menu-blur close; opacity = 1 - cover alpha. (c) After a warp figures and tags
+show one frame after the room. (d) `RemoteFigureStage.cs:186`: reset the figures' scene gate under LoadCover (by reading).
+(e) Tags overlap for 2 to 3 frames as figures cross: order hysteresis and x easing. (f) Owner check once the multiplayer
+mod is in a build: the Esc menu over figures, and F7 live. (g) The cost after fix round 2 was not measured on x-left (round
+1: about +1.8 ms main-thread work for 7 figures on x-boss).
+
+## Multiplayer: smaller notes from the reviews, not yet a lane
+- `ModWindows.cs`: cards stop about 5 px short of buttons and fields (goes to B610 mod-ui-repairs).
+- mp-net: a read-only relay-address API (host[:port]), so the lobby's Server row can name the relay; and an Options row for
+  the relay, which today is set by a flag or by hand.
+
 ## B598 mp-native-routes: LANDED 29ac3534b (lane 677dae1c3)
 Multiplayer stage 1, native only. A carried ffx-rust patch (`docs/upstream/ffx-rust-battle-hook-routes.patch`, 8th in
 the list) routes six battle hooks the script interpreter used to call directly, so FFXU's Table::chain hooks see them;
@@ -62,6 +126,21 @@ by Table::register/wrap is still skipped by scripts, and --hook-census then turn
 as firing (latent, no hook does it today): mark replaced entries as hooked or flag them; (b) the bypass doc misses brnd
 0x007988f0, MsSetBtlCommand 0x00792d60, MsSetRamChr 0x0079b4f0 (battle-tap/battle-drive need these); (c) 14 of 1514
 natives have no table entry (Table::chain false): list them in the doc; (d) put the 0.5-5 ns per call cost in the .md.
+
+## B599 mp-field-read (mod API 59): LANDED 59f10712a (lane 661ab55bf)
+Multiplayer stage 1, owner request 2026-12-23. Read-only, no gate: `ffxu.state.leader` gains yaw, speed, gait,
+motion, model and model_id; `ffxu.state.scene` gives battle/menu/cutscene/dialog/loading/no_player/free and `bits`
+(the desktop Pose's state byte); event `scene_changed(bits, old_bits)`; `ffxu.field.actors()` (at most 64 rows, empty
+outside a field room). Two Opus 5.6 high review rounds (stepped workflow `mp-field-read-review`): r1 2 majors + 7
+minors (actors() gave battle-arena rows on the results page; loading also read SceneLoading, so the results page
+toggled scene_changed), r2 pass with 4 minors. Merged lane/mp-net at ffa438175 (NetState 56 before SceneChanged 59;
+the ulong trace mask kept). Batch 275 POSTLAND OK 952/939/0/13.
+Follow-ups (minor, r2): (a) `docs/modding.md` near "room.id": room.id stays the OLD room for about 12 updates after
+`loading` sets; fix the wording. (b) leader.speed keeps its last value while the game is held (Esc menu): document
+it, or return 0 while paused (B605 presence already sends 0 while `ffxu.state.paused`). (c) one sentence naming the
+three ways scene.bits differs from the desktop Pose's state byte (movie without player 36 vs 32; loading and menu
+are wider). (d) THIRD-PARTY-NOTICES: name MetaTableModule.cs and TableIteratorsModule.cs for item 4, and add the B596
+StringModule change as a fifth item.
 
 ## B595 mp-net (mod API 56): LANDED f186bec1c (lane c0af40b1b)
 Multiplayer stage 1, owner request 2026-12-23. `ffxu.net`: one link to a multiplayer relay per mod (`net = true` in

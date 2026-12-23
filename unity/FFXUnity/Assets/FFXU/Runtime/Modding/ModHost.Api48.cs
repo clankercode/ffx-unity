@@ -156,6 +156,7 @@ namespace FFXU.Modding
             var item = w.Items[index];
             if (item.Kind != ModItemKind.Flow || item.Handler == null || item.Flow == null) return;
             if (item.Flow.Node(nodeId) == null) return;
+            PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(nodeId);
             Invoke(m, item.Handler, m.Args1, EventBudgetMs, "flow on_click");

@@ -315,6 +315,80 @@ public sealed class RemoteFigurePlayoutTests
         Assert.That(p.Newest.X, Is.EqualTo(7f));
     }
 
+    [TestCase(1500)]
+    [TestCase(3000)]
+    [TestCase(4900)]
+    public void AClockThatStepsBackStopsTheFigureForAMomentOnly(double back)
+    {
+        // the player walks on at 45 units a second; the sender's clock is put back after two seconds
+        var p = new RemoteFigurePlayout();
+        int sent = 0;
+        for (double now = 0; now < 4000; now += 5)
+        {
+            while (sent * Step <= now)
+            {
+                double t = sent * Step;
+                Push(p, At(20_000 + t - (t >= 2000 ? back : 0), (float)(t * 0.045)), t);
+                sent++;
+            }
+            var s = Sample(p, now);
+            if (now > 2000 + 4 * Step + 110) Assert.That(s.Position.x, Is.EqualTo((float)((now - 100) * 0.045)).Within(0.1f), "time " + now);
+        }
+    }
+
+    [Test]
+    public void AClockThatStepsBackWithANewRoomIsNotTakenForALatePose()
+    {
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 15; i++) Push(p, At(20_000 + i * Step, i), i * Step);
+        for (int i = 15; i < 20; i++) Push(p, At(17_000 + i * Step, i, room: 44), i * Step);
+        Assert.That(p.Newest.Room, Is.EqualTo(44));
+    }
+
+    [Test]
+    public void OldPacketsThatComeAgainDoNotStartItOver()
+    {
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 30; i++) Push(p, At(i * Step, i), i * Step);
+        for (int n = 0; n < 8; n++) Push(p, At(3 * Step, 3f), 30 * Step); // one packet, eight times
+        for (int i = 0; i < 3; i++) Push(p, At(i * Step, i), 30 * Step); // three stragglers, then a new one, then more
+        Push(p, At(30 * Step, 30f), 30 * Step);
+        for (int i = 3; i < 6; i++) Push(p, At(i * Step, i), 30 * Step);
+        Assert.That(p.Count, Is.EqualTo(31));
+        Assert.That(p.Newest.X, Is.EqualTo(30f));
+    }
+
+    [TestCase(0)]
+    [TestCase(40)]
+    public void AfterALongStandTheTurnAndTheFirstStepAreSpreadOverFrames(double late)
+    {
+        // a standing player sends one pose a second; then it turns a quarter round and walks at 45 units a second
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 4; i++) Push(p, At(i * 1000, 0f, gait: 0f, speed: 0f), i * 1000);
+        double begin = 3900;
+        int sent = 0;
+        float facing = 0f, z = 0f, turn = 0f, step = 0f, back = 0f;
+        const double frame = 1000.0 / 60.0;
+        for (double now = 3000; now < 5000; now += frame)
+        {
+            while (begin + sent * Step + late <= now)
+            {
+                double t = begin + sent * Step;
+                Push(p, At(t, 0f, (float)((t - begin + 33) * 0.045), facing: Mathf.PI / 2f), now);
+                sent++;
+            }
+            var s = Sample(p, now);
+            turn = Mathf.Max(turn, Mathf.Abs(s.Facing - facing));
+            step = Mathf.Max(step, Mathf.Abs(s.Position.z - z));
+            back = Mathf.Min(back, s.Position.z - z);
+            facing = s.Facing; z = s.Position.z;
+        }
+        Assert.That(facing, Is.EqualTo(Mathf.PI / 2f).Within(1e-4f), "it got there");
+        Assert.That(turn * Mathf.Rad2Deg, Is.LessThan(35f), "the most it turned in one frame");
+        Assert.That(step, Is.LessThan(2f * 0.045f * (float)frame), "the longest step in one frame: at most twice an even one");
+        Assert.That(back, Is.GreaterThan(-1e-3f), "never backward");
+    }
+
     [Test]
     public void TheRingHoldsThirtyTwoAndDropsTheOldest()
     {

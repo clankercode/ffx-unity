@@ -1409,12 +1409,14 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The markers' shapes as sprites in a row (the legend's icons): our own vector art, drawn once.</summary>
         public RenderTexture DrawIcons(MarkerKind[] kinds, int cell)
         {
-            var atlas = Target("Map icons", cell * kinds.Length, cell, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
+            var atlas = Target("Map icons", cell * (kinds.Length + 1), cell, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
             if (!Ready) return atlas;
             Markers.Clear();
             float radius = cell * .5f / MapMarkers.Pad;
             for (int i = 0; i < kinds.Length; i++)
-                Markers.Add(new Vector2(-atlas.width * .5f + cell * (i + .5f), 0), Vector2.up, MapMarkers.Shape(kinds[i]), radius, MapMarkers.Colour(kinds[i]), MapMarkers.Variant(kinds[i]));
+                Markers.Add(new Vector2(-atlas.width * .5f + cell * (i + .5f), 0), Vector2.up, MapMarkers.Shape(kinds[i]), radius, MapMarkers.ModColour(kinds[i]), MapMarkers.Variant(kinds[i]));
+            // the last cell (lane B602): another player without a heading
+            Markers.Add(new Vector2(atlas.width * .5f - cell * .5f, 0), Vector2.up, MapMarkers.RingShape, radius * .85f, MapMarkers.Colour(MarkerKind.OtherPlayer));
             Markers.Upload();
             var cmd = _cmd;
             cmd.Clear();

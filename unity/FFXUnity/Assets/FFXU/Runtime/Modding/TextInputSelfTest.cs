@@ -41,7 +41,7 @@ ffxu.ui.window('room', {
     {'text_input', id = 'pass', placeholder = 'Password', password = true,
      on_change = function(t) ffxu.log('pass ' .. #t) end},
     {'text', 'Your name'},
-    {'text_input', id = 'name', placeholder = 'Your name'},
+    {'text_input', id = 'name', placeholder = 'Your name', value = 'Player'},
     {'button', 'Join', on_click = function() ffxu.log('join') end},
   },
 })
@@ -219,12 +219,28 @@ ffxu.on('key', function(n) ffxu.log('bound ' .. tostring(n)) end)
             Check(Input("code").Text == "WASD H1" && BoxText("code") == "WASD H1", $"typed and put in capitals by the mod ('{BoxText("code")}')");
             yield return Press(Key.Enter, KeyCode.Return);
             Check(Logged(log, "submit WASD H1") && FocusedId == "code", "Enter submits and the field keeps the keys");
+            Color32 Ink(string id) => _mods.TextFieldsForTest.BoxOf(Input(id)).Q<TextElement>().resolvedStyle.color;
+            Check(BoxText("name") == "Player" && Ink("name").Equals(Ink("code")), $"a field filled by value looks like the typed one ({Ink("name")}, {Ink("code")})");
+            Check(BoxText("pass") == "" && !Ink("pass").Equals(Ink("code")), $"and the empty one does not ({Ink("pass")})");
+            yield return Shot("empty-filled-focused");
             yield return Press(Key.Tab, KeyCode.Tab);
             Check(FocusedId == "pass", "Tab goes to the next field (" + FocusedId + ")");
             Type("secret");
             yield return null;
             Check(Input("pass").Text == "secret" && Logged(log, "pass 6"), "the mod gets the password");
             yield return Shot("password-focused");
+            yield return Press(Key.Tab, KeyCode.Tab);
+            Input("name").SetText("Longer than Player");
+            window.Dirty = true;
+            foreach (var item in window.Items) if (item.Input == Input("name")) item.Dirty = true;
+            yield return Wait(0.2);
+            var name = _mods.TextFieldsForTest.BoxOf(Input("name"));
+            Check(name.cursorIndex == 18 && name.selectIndex == 18, $"a longer text set by code has the caret at its end ({name.cursorIndex}, {name.selectIndex} of 18)");
+            name.SelectAll();
+            Send(Input("name"), KeyCode.Backspace, '\0', EventModifiers.FunctionKey);
+            yield return null;
+            Check(BoxText("name") == "" && Ink("name").Equals(new Color32(176, 195, 196, 255)), $"select all and Backspace empty a text set by code ('{BoxText("name")}', {Ink("name")})");
+            yield return Press(Key.Tab, KeyCode.Tab, EventModifiers.Shift);
             yield return Press(Key.Tab, KeyCode.Tab, EventModifiers.Shift);
             Check(FocusedId == "code", "Shift+Tab goes back (" + FocusedId + ")");
             yield return Shot("code-focused");
@@ -245,8 +261,12 @@ ffxu.on('key', function(n) ffxu.log('bound ' .. tostring(n)) end)
             yield return Shot("left");
 
             if (!_mods.ScreenPoint(window, CodeItem, 0, out var field)) { Finish("the field is not drawn"); yield break; }
-            yield return Click(field);
+            var typed = _mods.TextFieldsForTest.BoxOf(Input("code"));
+            var bound = typed.worldBound;
+            yield return Click(field - new Vector2(bound.width * 0.45f * Screen.width / typed.panel.visualTree.worldBound.width, 0));
             Check(FocusedId == "code", "a click on the field takes the keys (" + FocusedId + ")");
+            Check(typed.cursorIndex == typed.value.Length && typed.selectIndex == typed.cursorIndex,
+                $"a click on the first letter leaves the caret at the end (caret {typed.cursorIndex}, selection {typed.selectIndex}, '{typed.value}')");
             at = PlayerAt(host);
             var ground = new Vector2(Screen.width * 0.33f, Screen.height * 0.55f);
             yield return Click(ground);

@@ -11,6 +11,7 @@ using MoonSharp.Interpreter;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -738,6 +739,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Connect();
             Assert.That((l.Hello.Name, l.Hello.Color, l.Hello.Features), Is.EqualTo(("Yúna", 0xBA68C8FFu, 6u)), "no Pose capability among the features");
             Assert.That(l.Has("Connected") && l.Has("Tidus#2"), l.Text);
+            Assert.That(l.Has("Row Server"), Is.False, "it cannot say which one: nothing to check once connected");
             Assert.That(l.Sent(), Is.EqualTo(new[] { ListRooms }));
             Assert.That(l.Text, Does.Not.Contain("127.0.0.1"));
             l.Click("Disconnect");
@@ -794,19 +796,20 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Relay(FakeRelay.RoomList(SomeRooms));
             Assert.That(l.Item("rooms").Cards.Select(Lobby.Show), Is.EqualTo(new[]
             {
-                "BCDF|Besaid|Wander||2/8|", "GHJK|Kilika|Co-op||1/4,needs a later version|muted",
-                "LMNP|(no name)|Wander||1/2,password|", "QRST|Luca|Hunt||1/8,needs a later version|muted",
+                "LMNP|(no name)|Wander||1/2,password|", "BCDF|Besaid|Wander||2/8|",
+                "GHJK|Kilika|Co-op||1/4|muted", "QRST|Luca|Hunt||1/8|muted",
             }));
+            Assert.That(l.Has("Grey rooms need a later version of this mod."), l.Text);
             l.Sent();
-            l.Card("rooms", 2);
+            l.Card("rooms", 3);
             l.Frame();
             Assert.That(l.Field("code"), Is.Empty);
-            Assert.That(l.Item("rooms").Selected, Is.Zero, "a grey card says why itself and cannot be picked");
+            Assert.That(l.Item("rooms").Selected, Is.Zero, "a grey card cannot be picked: the line under the list says why");
             l.Type("code", "ghjk");
             l.Click("Join");
             l.Frame();
             Assert.That(l.Sent(), Is.Empty, "nor by its code");
-            l.Card("rooms", 3);
+            l.Card("rooms", 1);
             l.Frame();
             Assert.That(l.Field("code"), Is.EqualTo("LMNP"));
             l.Click("Refresh");
@@ -886,8 +889,11 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Sent(), Is.EqualTo(new[] { Announce }));
             l.Relay(FakeRelay.MemberJoined(new FakeRelay.Member(12, "Wakka", 0xFFB74DFF)), FakeRelay.FromHex("930c00000001c05d0000"));
             Assert.That(l.Item("members").Cards.Select(Lobby.Show), Is.EqualTo(new[]
-                { "1|Yuna|host||FFXU|", "2|Tidus|||FFXU,you|", "3|Wakka|||quiet|" }));
+                { "1|Yuna|host|Unknown|FFXU|", "2|Tidus|||FFXU,you|", "3|Wakka||Unknown|quiet|" }));
             Assert.That(l.Item("members").Cards[2].BadgeColor, Is.EqualTo(0xFFB74DFFu));
+            l.Relay(LinkTable(12, 1));
+            Assert.That(l.Item("members").Cards[2].Chips.Select(c => c.Text), Is.EqualTo(new[] { "quiet", "21 ms" }));
+            Assert.That(l.Item("members").Cards[2].Chips[1].Muted, Is.False, "as readable as the chips beside it");
             Assert.That(l.Has("Row Code BCDF") && l.Has("Row Players 3 of 8") && l.Has("Row Mode Wander"), l.Text);
             l.Frame(20);
             Assert.That(l.Sent(), Is.Empty, "one announce, and nothing else by itself");
@@ -896,6 +902,233 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Relay(FakeRelay.RoomLeft(0));
             Assert.That(l.Sent(), Is.EqualTo(new[] { ListRooms }));
             Assert.That(l.Has("You left the room.") && l.Has("Join by code"), l.Text);
+        }
+
+        /// <summary>A LeaveRoom that crosses the room's end is answered "not in a room" (Error 6): no news, and nothing about a join
+        /// asked for since. The window goes on saying how the room ended (review 4).</summary>
+        [TestCase((byte)2)]
+        [TestCase((byte)4)]
+        public void ALeaveThatCrossesTheRoomsEndKeepsItsReason(byte reason)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            l.Click("Leave the room");
+            l.Relay(FakeRelay.RoomLeft(reason));
+            string ended = l.Item("notice").Text;
+            Assert.That(ended, Is.Not.Empty);
+            l.Relay(FakeRelay.Error(6, "not in a room"));
+            Assert.That(l.Item("notice").Text, Is.EqualTo(ended));
+            Assert.That(l.Said, Does.Contain("not in a room"), "the log has it");
+
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            l.Click("Leave the room");
+            l.Relay(FakeRelay.RoomLeft(reason));
+            l.Type("code", "LMNP");
+            l.Click("Join");
+            l.Relay(FakeRelay.Error(6, "not in a room"));
+            Assert.That(l.Item("notice").Text, Is.EqualTo("Joining LMNP..."), "the join is still on its way");
+            l.Sent();
+            l.Click("Join");
+            Assert.That(l.Sent(), Is.Empty, "and is not asked for twice");
+        }
+
+        /// <summary>The relay lists its rooms in any order: the window shows those that can be joined first, each kind by name and
+        /// then code, so a refresh moves nothing (visual review 5).</summary>
+        [Test]
+        public void TheRoomListKeepsItsOrderWhateverTheRelaysIs()
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            var rooms = SomeRooms.Concat(Enumerable.Range(0, 20).Select(i =>
+                ("Z" + (char)('B' + i) + "BB", i % 3 == 0 ? "Besaid" : "Room " + (char)('a' + i), (byte)(i % 2 == 0 ? 4 : 1), (byte)1, (byte)4, false))).ToArray();
+            var expected = rooms.OrderBy(r => r.Item3 == 4 ? 0 : 1).ThenBy(r => r.Item2, StringComparer.Ordinal)
+                .ThenBy(r => r.Item1, StringComparer.Ordinal).Select(r => r.Item1).ToArray();
+            var random = new System.Random(5);
+            for (int round = 0; round < 6; round++)
+            {
+                l.Relay(FakeRelay.RoomList(round == 0 ? rooms : rooms.OrderBy(_ => random.Next()).ToArray()));
+                l.Frame(4);
+                Assert.That(l.Item("rooms").Cards.Select(c => c.Badge), Is.EqualTo(expected), "round " + round);
+            }
+            int last = expected.ToList().FindLastIndex(code => rooms.Single(r => r.Item1 == code).Item3 == 4);
+            l.Card("rooms", last + 1);
+            l.Frame();
+            Assert.That(l.Field("code"), Is.EqualTo(expected[last]), "a card picks its own room");
+        }
+
+        /// <summary>On a real panel of the player's size (1600 by 900 at 1280x720 and 1920x1080): the list with a notice fits
+        /// whole, no scrollbar comes, nothing moves when the notice does, and it is in sight (visual review 5).</summary>
+        [TestCase(0)]
+        [TestCase(2)]
+        [TestCase(64)]
+        public void ANoticeIsSeenAndMovesNothing(int rooms)
+        {
+            using var l = new Lobby(_dir);
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var layer = new VisualElement();
+            layer.style.width = 1600; layer.style.height = 900;
+            panel.Root.Add(layer);
+            var views = new ModWindows(l.Host);
+            using var end = new Ending(views.Dispose);
+            views.AttachForTest(layer);
+            void Draw()
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    l.Frame();
+                    views.TickAnchored(new FFXU.Api.Snapshot(), hidden: false, battle: false, gameMenu: false, now: l.Now / 1000, paused: false);
+                    panel.LayoutAt(1600, 900, 1f);
+                }
+            }
+            Label Line(string text) => views.RootOfForTest(l.Window).Query<Label>().Where(x => x.text == text).First();
+            // where every button and field is, and the window's own box
+            string Places()
+            {
+                var root = views.RootOfForTest(l.Window);
+                var at = root.Query<VisualElement>().Where(x => x is Button || x is TextField).ToList().Select(x => x.worldBound).Append(root.worldBound);
+                return string.Join("\n", at.Select(r => $"{r.x:F0} {r.y:F0} {r.width:F0} {r.height:F0}"));
+            }
+            void Fits(string what)
+            {
+                var body = views.RootOfForTest(l.Window).Q<ScrollView>("mod-body-scroll");
+                TestContext.Out.WriteLine($"{rooms} rooms, {what}: {body.contentContainer.layout.height:F0} of {body.contentViewport.layout.height:F0}, window {body.parent.layout.height:F0}");
+                Assert.That(body.contentContainer.layout.height, Is.LessThanOrEqualTo(body.contentViewport.layout.height + 0.5f), what);
+                Assert.That(body.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), what);
+            }
+            l.Open();
+            l.Connect();
+            l.Relay(FakeRelay.RoomList(Enumerable.Range(0, rooms).Select(i =>
+                ("B" + (char)('B' + i / 20) + (char)('B' + i % 20) + "B", "Room " + i, (byte)(i % 2 == 0 ? 4 : 1), (byte)1, (byte)4, i == 0)).ToArray()));
+            Draw();
+            Draw(); // the long list is read over several frames
+            if (rooms > 0) Assert.That(l.Item("rooms").Cards.Count, Is.EqualTo(rooms));
+            Fits("no notice");
+            string before = Places();
+            l.Type("code", "B1");
+            Draw();
+            l.Click("Join");
+            Draw();
+            Fits("a bad code");
+            Assert.That(Places(), Is.EqualTo(before), "nothing moves");
+            var line = Line("A room code is four letters.").worldBound;
+            var disconnect = views.RootOfForTest(l.Window).Query<Button>().Where(b => b.text == "Disconnect").First().worldBound;
+            Assert.That(line.height, Is.GreaterThan(10f));
+            Assert.That(line.yMin, Is.InRange(disconnect.yMax, disconnect.yMax + 12f), "under the link, at the top, where it is always in sight");
+            foreach (ushort code in new ushort[] { 3, 4, 5, 9 })
+            {
+                l.Relay(FakeRelay.Error(code, "words"));
+                Draw();
+                Fits("error " + code);
+                Assert.That(Places(), Is.EqualTo(before), "error " + code);
+            }
+            if (rooms == 0) return;
+            l.Type("code", "BBCB");
+            Draw();
+            l.Click("Join");
+            Draw();
+            Assert.That(l.Item("notice").Text, Does.Contain("needs a later version"));
+            Fits("a Co-op room's code");
+            Assert.That(Places(), Is.EqualTo(before), "a Co-op room's code");
+        }
+
+        /// <summary>Every heading stands off what is above it, in all of the window's states (visual review 4).</summary>
+        [Test]
+        public void EveryHeadingHasTheSameSpaceAboveIt()
+        {
+            using var l = new Lobby(_dir);
+            void Check(params string[] headings)
+            {
+                var items = l.Window.Items.Take(l.Window.Count).ToList();
+                var at = Enumerable.Range(0, items.Count).Where(i => items[i].Kind == ModItemKind.Text && items[i].Bold).ToList();
+                Assert.That(at.Select(i => items[i].Text), Is.EqualTo(headings));
+                foreach (int i in at) Assert.That((items[i - 1].Kind, items[i - 1].Number), Is.EqualTo((ModItemKind.Space, 8.0)), items[i].Text);
+            }
+            l.Open();
+            Check("Your name and colour", "Avatar");
+            l.Connect();
+            Check("Rooms", "Join by code", "Create a Wander room");
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            Check("Besaid", "Avatar");
+        }
+
+        private sealed class Ending : IDisposable
+        {
+            private readonly Action _end;
+            public Ending(Action end) => _end = end;
+            public void Dispose() => _end();
+        }
+
+        /// <summary>On a real panel: what is in a field is bright, whoever put it there, and the hint of an empty one is dim
+        /// (visual reviews 1 to 4).</summary>
+        [Test]
+        public void AFilledFieldNeverLooksLikeAHint()
+        {
+            using var l = new Lobby(_dir);
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var layer = new VisualElement();
+            layer.style.width = 1280; layer.style.height = 720;
+            panel.Root.Add(layer);
+            var views = new ModWindows(l.Host);
+            using var end = new Ending(views.Dispose);
+            views.AttachForTest(layer);
+            void Draw(int frames = 3)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    l.Frame();
+                    views.TickAnchored(new FFXU.Api.Snapshot(), hidden: false, battle: false, gameMenu: false, now: l.Now / 1000, paused: false);
+                    panel.LayoutAt(1280, 720, 1f);
+                }
+            }
+            TextField Box(string id) => views.TextsForTest.BoxOf(l.Item(id).Input);
+            // the look of a field: its text or hint as drawn, and how bright
+            (string, bool) Look(string id)
+            {
+                var text = Box(id).Q<TextElement>();
+                var hint = Box(id).textEdition.placeholder;
+                return (Box(id).value.Length > 0 ? Box(id).value : hint, text.resolvedStyle.color.r > 0.9f);
+            }
+            l.Open();
+            Draw();
+            Assert.That(Look("name"), Is.EqualTo(("Player", true)), "the default name");
+            l.Connect();
+            l.Relay(FakeRelay.RoomList(SomeRooms));
+            Draw();
+            Assert.That(Look("code"), Is.EqualTo(("Four letters", false)));
+            Assert.That(Look("password"), Is.EqualTo(("Password, if it has one", false)));
+            l.Card("rooms", 2);
+            Draw();
+            Assert.That(Look("code"), Is.EqualTo(("BCDF", true)), "filled in by choosing a room");
+            // typed by the player: the hint goes while the field has the keys, and neither they nor the caret move
+            var at = Box("password").Q<TextElement>();
+            using (var press = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = at.worldBound.center }))
+            {
+                press.target = at;
+                at.SendEvent(press);
+            }
+            Draw(1);
+            foreach (char c in "s3cret")
+            {
+                using (var key = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, character = c }))
+                {
+                    key.target = at;
+                    at.SendEvent(key);
+                }
+                Draw(2);
+                Assert.That(Box("password").cursorIndex, Is.EqualTo(Box("password").value.Length), "after " + c);
+            }
+            Assert.That(Look("password"), Is.EqualTo(("s3cret", true)));
+            Assert.That((views.TextsForTest.Focused?.Id, Box("password").cursorIndex), Is.EqualTo(("password", 6)));
+            l.Click("Join");
+            Draw();
+            Assert.That(Look("password"), Is.EqualTo(("Password, if it has one", false)), "emptied by the mod: the hint is back, dim");
+            Assert.That(Look("code"), Is.EqualTo(("BCDF", true)));
+            Box("code").value = "";
+            Draw();
+            Assert.That(Look("code"), Is.EqualTo(("Four letters", false)), "emptied by the player");
         }
 
         [Test]
@@ -1043,6 +1276,40 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Item("members").Cards[0].Title, Is.EqualTo("Lulu"));
         }
 
+        /// <summary>The pings of members 1 to `count`, as the relay sends them every 2 s.</summary>
+        private static byte[] LinkTable(int count, int n) => FakeRelay.Body(0x94, w =>
+        {
+            w.Write((byte)count);
+            for (uint id = 1; id <= count; id++) { w.Write(id); w.Write((ushort)(20 + n)); w.Write((ushort)1); w.Write((byte)0); }
+        });
+
+        /// <summary>Eight players at most, and eight who watch.</summary>
+        private static FakeRelay.Member InRoom(uint id, string name) => new FakeRelay.Member(id, name + id, 0x4FC3F7FF, (byte)(id > 8 ? 1 : 0));
+
+        /// <summary>
+        /// The relay tells the pings every 2 s, and the link takes them while the game's main thread stands still: the first
+        /// frames after a stall must not read them all (review 3). Only the newest counts.
+        /// </summary>
+        [Test]
+        public void LinkTablesThatPiledUpInAStallDoNotStopTheMod([Values(8, 16)] int count, [Values(5, 15, 60)] int tables)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect(8);
+            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, count).Select(i => InRoom((uint)i, "Player number ")).ToArray()), FakeRelay.ReplayDone(0));
+            l.Frame(8);
+            l.MostSteps = 0;
+            l.Dialer.Say(l.Link, Enumerable.Range(1, tables).Select(i => LinkTable(count, i)).ToArray());
+            l.Frame(60, 16);
+            TestContext.Out.WriteLine($"stall, room of {count}, {tables} LinkTables: most {l.MostSteps} steps");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood));
+            l.Frame(5);
+            Assert.That(l.Item("members").Cards.Select(c => c.Chips.Last().Text), Is.All.EqualTo(20 + tables + " ms"));
+        }
+
+        /// <summary>What a flood may take of the steps a call is never stopped under: a tenth stays for what no test thought of.</summary>
+        private const long MostInAFlood = ModBudget.FreeSteps * 9 / 10;
+
         private static readonly string[] SenderFloods =
         {
             "SetState", "SetState and relays of 3 KiB", "SetState and UpdateRoom", "7 SetState an UpdateRoom", "UpdateRoom",
@@ -1057,12 +1324,12 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         /// </summary>
         [Test]
         public void OneSenderAtTheRelaysLimitsNeitherStopsTheModNorClosesTheLink(
-            [ValueSource(nameof(SenderFloods))] string what, [Values(10, 30)] int fps)
+            [ValueSource(nameof(SenderFloods))] string what, [Values(10, 30)] int fps, [Values(8, 16)] int count)
         {
             using var l = new Lobby(_dir);
             l.Open();
             l.Connect(8);
-            var members = Enumerable.Range(1, 8).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            var members = Enumerable.Range(1, count).Select(i => InRoom((uint)i, "Player number ")).ToArray();
             l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", members), FakeRelay.ReplayDone(0));
             string settings = "{\"x\":\"" + new string('x', 4000) + "\"}";
             byte[] State(int i) => FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Player number 7") { Ready = (byte)(i % 2) });
@@ -1085,7 +1352,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 "relays of 14 KiB" => Of(i, 14570), // the size that fits worst into a frame's bytes
                 _ => i % 40 == 0 ? Of(i, 65000) : i % 2 == 0 ? State(i) : Of(i, 2700),
             };
-            double messages = 600, bytes = 2 << 20, poses = 0;
+            double messages = 600, bytes = 2 << 20, poses = 0, tables = 0;
             int next = 0, early = 0;
             byte[] waiting = One(0);
             l.MostSteps = 0;
@@ -1102,44 +1369,44 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 bytes = Math.Min(2 << 20, bytes + (double)(1 << 20) / fps);
                 // and the others walk about: 20 poses a second each
                 for (poses += 120.0 / fps; poses >= 1; poses--) l.Dialer.Say(l.Link, FakeRelay.Relayed(1 + (uint)poses % 6, 1, 0, 1, new byte[60]));
+                for (tables += 0.5 / fps; tables >= 1; tables--) l.Dialer.Say(l.Link, LinkTable(count, frame));
                 l.Frame(1, 1000.0 / fps);
                 Assert.That(l.Links.Count == 1 && !l.Link.Over, Is.True, "frame " + frame + ": the link closed\n" + l.Said);
                 if (frame == 5 * fps) early = l.Link.Stats().Waiting;
             }
             int late = l.Link.Stats().Waiting;
-            TestContext.Out.WriteLine($"{what}, {fps} fps: {next} messages, most {l.MostSteps} steps, waiting {early} after 5 s, {late} after 25 s");
-            Assert.That(l.MostSteps, Is.LessThan(ModBudget.FreeSteps), "a call under these is never stopped for its time");
+            TestContext.Out.WriteLine($"{what}, {fps} fps, room of {count}: {next} messages, most {l.MostSteps} steps, waiting {early} after 5 s, {late} after 25 s");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood), "a call under the free steps is never stopped for its time");
             Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 45)), "what waits grows until the link closes");
             // the flood over, the room is right
             l.Frame(40, 100);
             l.Relay(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Lulu")), FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Lulu", 0x4DB6ACFF)));
             Assert.That(l.Item("members").Cards.Select(c => c.Title), Does.Contain("Lulu").And.Not.Contain("Player number 7"));
-            Assert.That(l.Item("members").Cards.Count, Is.EqualTo(8));
+            Assert.That(l.Item("members").Cards.Count, Is.EqualTo(count));
         }
 
         /// <summary>
-        /// All eight at once, of every kind that is read and as large as it gets: the link may well close (they send more than
+        /// All of a room at once, of every kind that is read and as large as it gets: the link may well close (they send more than
         /// a slow frame rate can take), but no frame takes the steps the mod may be stopped after.
         /// </summary>
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(3)]
-        [TestCase(9)]
-        public void AWholeRoomFloodingNeverStopsTheMod(int settingsBetween)
+        [Test]
+        public void AWholeRoomFloodingNeverStopsTheMod([Values(0, 1, 3, 9)] int settingsBetween, [Values(8, 16)] int count, [Values(0, 7)] int tablesBetween)
         {
             using var l = new Lobby(_dir);
             l.Open();
             l.Connect(8);
-            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, new string('ú', 23) + id) { Ready = (byte)(i % 2) };
-            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, 8).Select(i => Of((uint)i, 0)).ToArray()), FakeRelay.ReplayDone(0));
+            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, new string('ú', 23) + id, 0x4FC3F7FF, (byte)(id > 8 ? 1 : 0)) { Ready = (byte)(i % 2) };
+            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, count).Select(i => Of((uint)i, 0)).ToArray()), FakeRelay.ReplayDone(0));
             string settings = "{\"x\":\"" + new string('x', 4080) + "\"}";
             int next = 0, n = 0;
             byte[] One()
             {
                 next++;
+                if (tablesBetween > 0 && next % (tablesBetween + 1) == 0) return LinkTable(count, next % 1000);
                 if (settingsBetween > 0 && next % (settingsBetween + 1) != 0) return FakeRelay.RoomUpdated(4, settings);
                 n++;
-                uint id = (uint)(1 + n / 5 % 7);
+                uint id = (uint)(1 + n / 5 % (count - 1));
+                if (id >= 8) id++; // not this player
                 return (n % 5) switch
                 {
                     0 => FakeRelay.MemberLeft(id, 0),
@@ -1155,8 +1422,65 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 while (l.Link.Stats().Waiting < 200) l.Dialer.Say(l.Link, One());
                 l.Frame(1, 100);
             }
-            TestContext.Out.WriteLine($"whole room, {settingsBetween} settings between, 10 fps: {next} messages, most {l.MostSteps} steps");
-            Assert.That(l.MostSteps, Is.LessThan(ModBudget.FreeSteps));
+            TestContext.Out.WriteLine($"whole room, of {count}, {settingsBetween} settings and {tablesBetween} between LinkTables, 10 fps: {next} messages, most {l.MostSteps} steps");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood));
+        }
+
+        /// <summary>
+        /// The link's inbox always full of a random mix, the worst of 1,231 tried in review 3's harness: everyone comes and
+        /// goes, with updates, announces, settings and LinkTables between. (The mix is the seed's, the steps are counted.)
+        /// </summary>
+        [TestCase(987)]
+        [TestCase(498)]
+        [TestCase(266)]
+        [TestCase(1056)]
+        [TestCase(1094)]
+        public void ARandomMixNeverStopsTheMod(int seed)
+        {
+            var random = new System.Random(seed);
+            int count = seed % 3 == 0 ? 8 : 16;
+            string name = new string('ú', random.Next(2) == 0 ? 5 : 23), settings = "{\"x\":\"" + new string('x', 4080) + "\"}";
+            int[] weights = Enumerable.Range(0, 7).Select(_ => random.Next(3) == 0 ? 0 : random.Next(1, 10)).ToArray();
+            int run = random.Next(1, 6);
+            double ms = random.Next(2) == 0 ? 100 : 250;
+            var announce = random.Next(3) == 0 ? Features(0) : Features(16, 26);
+            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, name + id, 0x4FC3F7FF, (byte)(id > 8 ? 1 : 0)) { Ready = (byte)(i % 2) };
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect(8);
+            l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 8, "{}", Enumerable.Range(1, count).Select(i => Of((uint)i, 0)).ToArray()), FakeRelay.ReplayDone(0));
+            l.Frame(6);
+            var inside = new HashSet<uint>(Enumerable.Range(1, count).Select(i => (uint)i));
+            int n = 0;
+            byte[] One()
+            {
+                n++;
+                uint id = (uint)(1 + n / run % (count - 1));
+                if (id >= 8) id++; // not this player
+                int at = random.Next(weights.Sum()), kind = 0;
+                while (at >= weights[kind]) at -= weights[kind++];
+                switch (kind)
+                {
+                    case 0:
+                        if (inside.Remove(id)) return FakeRelay.MemberLeft(id, 0);
+                        inside.Add(id);
+                        return FakeRelay.MemberJoined(Of(id, n));
+                    case 1: return FakeRelay.Relayed(id, 0xF0, 1, (ulong)n, announce);
+                    case 2: return FakeRelay.MemberUpdated(Of(id, n));
+                    case 3: return FakeRelay.Body(0x93, w => { w.Write(id); w.Write((byte)(n % 4)); w.Write(0u); });
+                    case 4: return FakeRelay.RoomUpdated(4, settings);
+                    case 5: return FakeRelay.Relayed(id, 1, 0, (ulong)n, new byte[80]);
+                    default: return LinkTable(count, n % 1000);
+                }
+            }
+            l.MostSteps = 0;
+            for (int frame = 0; frame < 150; frame++)
+            {
+                while (l.Link.Stats().Waiting < 200) l.Dialer.Say(l.Link, One());
+                l.Frame(1, ms);
+            }
+            TestContext.Out.WriteLine($"mix {seed}, room of {count}, {string.Join("/", weights)}: most {l.MostSteps} steps");
+            Assert.That(l.MostSteps, Is.LessThan(MostInAFlood));
         }
 
         [Test]
@@ -1171,21 +1495,21 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             string[] Cards() { l.Frame(5); return l.Item("members").Cards.Select(Lobby.Show).ToArray(); }
             // all in one frame: the newest update counts, and an announce outlives it
             l.Relay(Joined(), Heard, FakeRelay.ReplayDone(1), FakeRelay.MemberUpdated(Yuna("A")), FakeRelay.MemberUpdated(new FakeRelay.Member(9, "Me")), FakeRelay.MemberUpdated(Yuna("B")));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|B|host||FFXU|", "2|Me|||FFXU,you|" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|B|host|Unknown|FFXU|", "2|Me|||FFXU,you|" }));
             // out and in: the update from before it is not the new stay's, and nor is the announce
             l.Relay(FakeRelay.MemberUpdated(Yuna("C")), FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(Yuna("D")));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|D|host|||" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|D|host|Unknown||" }));
             // out, in, out: gone; in, out, in: there, once, with the last stay's announce
             l.Relay(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(Yuna("E")), Heard, FakeRelay.MemberLeft(7, 0));
             Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|" }));
             l.Relay(FakeRelay.MemberJoined(Yuna("F")), FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(Yuna("G")), Heard, FakeRelay.MemberUpdated(Yuna("H")));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|H|host||FFXU|" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|H|host|Unknown|FFXU|" }));
             // an update waits, the member is told of anew, and is updated: the last word counts
             l.Relay(FakeRelay.MemberUpdated(Yuna("old")), FakeRelay.MemberJoined(Yuna("newer")), FakeRelay.MemberUpdated(Yuna("newest")));
-            Assert.That(Cards()[1], Is.EqualTo("2|newest|host||FFXU|"));
+            Assert.That(Cards()[1], Is.EqualTo("2|newest|host|Unknown|FFXU|"));
             // another room in the same frame: the old one's updates do not reach into it, nor its into the old
             l.Relay(FakeRelay.MemberUpdated(Yuna("I")), FakeRelay.RoomUpdated(4, "{}"), FakeRelay.RoomLeft(0), Joined(), FakeRelay.ReplayDone(0), FakeRelay.MemberUpdated(Yuna("J")), FakeRelay.RoomUpdated(4, "{}"));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|J|host|||", "2|Tidus|||FFXU,you|" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|J|host|Unknown||", "2|Tidus|||FFXU,you|" }));
         }
 
         [Test]
@@ -1243,7 +1567,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             // out and in again, all in one frame: the new stay's announce counts
             l.Relay(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Yuna")), FakeRelay.Relayed(7, 0xF0, 1, 99, Features(16)));
             Assert.That(Lines(), Is.EqualTo(2));
-            Assert.That(l.Item("members").Cards.Select(Lobby.Show), Does.Contain("2|Yuna|host||FFXU|"));
+            Assert.That(l.Item("members").Cards.Select(Lobby.Show), Does.Contain("2|Yuna|host|Unknown|FFXU|"));
         }
 
         [Test]
@@ -1257,7 +1581,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame();
-            Assert.That(l.Has("Connection lost, trying again...") && l.Has("Row Code BCDF") && l.Has("The room goes on when it reconnects."), l.Text);
+            Assert.That(l.Has("Connection lost, trying again...") && l.Has("Row Code BCDF") && l.Item("notice").Text == "Disconnect to stop trying.", l.Text);
             l.Dialer.Last.Events.Opened(l.Dialer.Last);
             l.Link.Pump();
             l.Dialer.Say(l.Link, new byte[] { NetType.ResumeFailed, 2 });
@@ -1280,7 +1604,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame(3);
-            Assert.That(l.Has("Rooms come back when it reconnects.") && !l.Has("The room was closed."), l.Text);
+            Assert.That(l.Item("notice").Text, Is.EqualTo("You are out of Besaid. Disconnect to stop trying."), "what comes of it: the Link row says the rest");
             foreach (string gone in new[] { "Refresh", "Button Join", "Create", "Join by code" }) Assert.That(l.Has(gone), Is.False, gone + " cannot work now");
             Assert.That(l.Has("Button Disconnect"), l.Text);
             // back in a new session: the old list is not shown again
@@ -1289,7 +1613,30 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Say(l.Link, new byte[] { NetType.ResumeFailed, 2 });
             l.Dialer.Say(l.Link, ModNetSessionTests.Welcome(21));
             l.Frame(2);
-            Assert.That(l.Has("Button Refresh") && l.Has("No open rooms.") && !l.Has("when it reconnects"), l.Text);
+            Assert.That(l.Has("Button Refresh") && l.Has("No open rooms.") && !l.Has("econnecting") && !l.Has("Besaid"), l.Text);
+        }
+
+        /// <summary>The room is named only when it went with the relay: closed, and within a second of the link (visual review 3).</summary>
+        [TestCase((byte)4, 250, true)]
+        [TestCase((byte)4, 1500, false)]
+        [TestCase((byte)2, 250, false)]
+        [TestCase((byte)0, 250, false)]
+        public void OnlyARoomThatWentWithTheRelayIsNamed(byte reason, int msBetween, bool named)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            if (reason == 0) l.Click("Leave the room");
+            // the room's end is read a frame or more before the link's is known, as in a player's log
+            l.Dialer.Say(l.Link, FakeRelay.RoomLeft(reason));
+            l.Frame(1, 16);
+            l.Frame(1, msBetween);
+            l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
+            l.Link.Pump();
+            l.Frame(3);
+            Assert.That(l.Item("notice").Text, Is.EqualTo((named ? "You are out of Besaid. " : "") + "Disconnect to stop trying."));
+            Assert.That(l.Has("Row Link Connection lost, trying again..."), l.Text);
         }
 
         [Test]

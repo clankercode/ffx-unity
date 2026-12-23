@@ -42,8 +42,8 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// <paramref name="s"/> as a field may hold it: control characters, line ends and halves of a surrogate pair
-        /// dropped, cut at <paramref name="max"/> UTF-16 units without splitting a pair. The same string when nothing
+        /// <paramref name="s"/> as a field may hold it: control characters, line ends, unseen marks and halves of a surrogate
+        /// pair dropped, cut at <paramref name="max"/> UTF-16 units without splitting a pair. The same string when nothing
         /// had to go.
         /// </summary>
         public static string Clean(string s, int max)
@@ -77,14 +77,25 @@ namespace FFXU.Modding
             if (char.IsHighSurrogate(c)) return i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]) ? 2 : 0;
             if (char.IsLowSurrogate(c) || char.IsControl(c)) return 0;
             var category = char.GetUnicodeCategory(c);
-            return category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator ? 0 : 1;
+            return category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator || Unseen(c) ? 0 : 1;
         }
+
+        /// <summary>Characters that draw nothing and make two texts that look the same differ, or turn the text after them
+        /// round. The joiners (U+200C, U+200D) stay: scripts and emoji are written with them.</summary>
+        private static bool Unseen(char c) => c switch
+        {
+            '\u00ad' or '\u061c' or '\u180e' or '\u200b' or '\u200e' or '\u200f' or '\ufeff' => true,
+            >= '\u202a' and <= '\u202e' => true, // embeddings and overrides of the direction
+            >= '\u2060' and <= '\u206f' => true, // word joiner, invisible operators, direction isolates
+            >= '\ufff9' and <= '\ufffb' => true, // annotation marks
+            _ => false,
+        };
     }
 
     public sealed partial class ModHost
     {
-        /// <summary>Lane B597: a mod's ask for the keys since the view last looked (the last one counts): give them to
-        /// <see cref="Input"/>, or with none, take them from the window's field.</summary>
+        /// <summary>Lane B597: a mod's ask for the keys: give them to <see cref="Input"/>, or with none, take them from the
+        /// window's field.</summary>
         internal struct FocusAsk
         {
             internal ModWindow Window;
@@ -92,14 +103,31 @@ namespace FFXU.Modding
             /// <summary>From an item's <c>focus = true</c>: it waits for its window and for the input to be free.</summary>
             internal bool Waits;
         }
-        private FocusAsk _focusAsk;
 
-        /// <summary>The ask since the last look, which is then gone from here.</summary>
-        internal FocusAsk TakeFocusAsk()
+        public sealed partial class Mod
         {
-            var ask = _focusAsk;
-            _focusAsk = default;
-            return ask;
+            /// <summary>API 58: this mod's ask since the view last looked (its last one counts).</summary>
+            internal FocusAsk Focus;
+            /// <summary>API 58: a <c>focus = true</c> of this mod that has not been answered yet: its window is hidden, or
+            /// FFXU has the input.</summary>
+            internal FocusAsk FocusWaiting;
+            /// <summary>API 58: the player left this mod's field. Its asks are refused until it has made none for
+            /// <see cref="ModTextFields.QuietSeconds"/>, or the player does something with the mod.</summary>
+            internal bool FocusShut;
+            /// <summary>API 58: when the player left, or the last ask refused since (the windows' clock).</summary>
+            internal double FocusShutAt;
+            /// <summary>API 58: the frame the player left in.</summary>
+            internal int FocusShutFrame = -1;
+            /// <summary>API 58: the frame of the player's last click or key for this mod.</summary>
+            internal int FocusActedFrame = -1;
+        }
+
+        /// <summary>API 58: the player clicked something of the mod or pressed a key of it, so its asks for the keys are
+        /// the player's wish again.</summary>
+        private static void PlayerActs(Mod m)
+        {
+            m.FocusShut = false;
+            m.FocusActedFrame = FFXU.Runtime.ModKeys.Frame;
         }
 
         private void Api58(Mod m, Table ui) => ui.Set("focus", DynValue.NewCallback((c, a) => FocusInput(m, a), "focus"));
@@ -118,7 +146,7 @@ namespace FFXU.Modding
                 for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == item.String) input = w.Inputs[i];
                 if (input == null) return Answer($"no text_input '{item.String}' in window '{windowId}'");
             }
-            _focusAsk = new FocusAsk { Window = w, Input = input };
+            m.Focus = new FocusAsk { Window = w, Input = input };
             return DynValue.True;
         }
 
@@ -132,42 +160,55 @@ namespace FFXU.Modding
             for (int i = w.Inputs.Count - 1; i >= 0; i--) if (!w.Inputs[i].Seen) w.Inputs.RemoveAt(i);
         }
 
-        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, focus=, on_change=, on_submit= }</c>.</summary>
-        private bool ReadTextInput(Mod m, ModWindow w, ModItem item, Table t, Where where)
+        /// <summary>A text_input's own values, read and checked before anything of the window changes.</summary>
+        private struct InputSpec
         {
-            string id = item.Id;
-            if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException($"{where.Format()}: a text_input needs an id of 1 to 64 characters");
-            ModTextInput input = null;
-            for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == id) { input = w.Inputs[i]; break; }
-            if (input != null && input.Seen) throw new ScriptRuntimeException($"{where.Format()}: two text_inputs have the id '{id}'");
-            var onChange = Function(t, "on_change", where);
-            var onSubmit = Function(t, "on_submit", where);
-            string placeholder = InputText(m, Text(t, "placeholder", ""), ModTextInput.PlaceholderLength);
-            int max = (int)Clamp(Number(t, "max", ModTextInput.DefaultLength), 1, ModTextInput.MaxLength);
-            bool password = t.Get("password").CastToBool();
-            var value = t.Get("value");
+            internal ModTextInput Input;
+            internal DynValue OnChange, OnSubmit;
+            internal string Placeholder, Value;
+            internal int Max;
+            internal bool Password, Focus;
+        }
 
+        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, focus=, on_change=, on_submit= }</c>.
+        /// A refusal leaves the item and the window's fields as they were (a mod may catch it and go on).</summary>
+        private static InputSpec ReadTextInput(Mod m, ModWindow w, string id, Table t, Where where)
+        {
+            if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException($"{where.Format()}: a text_input needs an id of 1 to 64 characters");
+            var spec = new InputSpec();
+            for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == id) { spec.Input = w.Inputs[i]; break; }
+            if (spec.Input != null && spec.Input.Seen) throw new ScriptRuntimeException($"{where.Format()}: two text_inputs have the id '{id}'");
+            spec.OnChange = Function(t, "on_change", where);
+            spec.OnSubmit = Function(t, "on_submit", where);
+            spec.Placeholder = InputText(m, Text(t, "placeholder", ""), ModTextInput.PlaceholderLength);
+            spec.Max = (int)Clamp(Number(t, "max", ModTextInput.DefaultLength), 1, ModTextInput.MaxLength);
+            spec.Password = t.Get("password").CastToBool();
+            spec.Focus = t.Get("focus").CastToBool();
+            var value = t.Get("value");
+            if (!value.IsNil()) spec.Value = InputText(m, value.ToPrintString(), spec.Max);
+            return spec;
+        }
+
+        /// <summary>Gives the item its field; true when something drawn changed.</summary>
+        private static bool TakeTextInput(Mod m, ModWindow w, ModItem item, in InputSpec spec)
+        {
+            var input = spec.Input;
             bool changed = item.Input != input || input == null;
-            if (input == null) w.Inputs.Add(input = new ModTextInput { Id = id });
+            if (input == null) w.Inputs.Add(input = new ModTextInput { Id = item.Id });
             input.Seen = true;
             item.Input = input;
-            input.OnChange = onChange;
-            input.OnSubmit = onSubmit;
-            if (input.Placeholder != placeholder || input.Max != max || input.Password != password)
+            input.OnChange = spec.OnChange;
+            input.OnSubmit = spec.OnSubmit;
+            if (input.Placeholder != spec.Placeholder || input.Max != spec.Max || input.Password != spec.Password)
             {
-                input.Placeholder = placeholder; input.Max = max; input.Password = password;
+                input.Placeholder = spec.Placeholder; input.Max = spec.Max; input.Password = spec.Password;
                 changed = true;
             }
-            bool wants = t.Get("focus").CastToBool();
-            if (wants && !input.WantsKeys) _focusAsk = new FocusAsk { Window = w, Input = input, Waits = true };
-            input.WantsKeys = wants;
+            if (spec.Focus && !input.WantsKeys) m.Focus = new FocusAsk { Window = w, Input = input, Waits = true };
+            input.WantsKeys = spec.Focus;
             int version = input.TextVersion;
-            input.SetText(ModTextInput.Clean(input.Text, max));
-            if (!value.IsNil())
-            {
-                string asked = InputText(m, value.ToPrintString(), max);
-                if (asked != input.Asked) { input.Asked = asked; input.SetText(asked); }
-            }
+            input.SetText(ModTextInput.Clean(input.Text, spec.Max));
+            if (spec.Value != null && spec.Value != input.Asked) { input.Asked = spec.Value; input.SetText(spec.Value); }
             return changed || version != input.TextVersion;
         }
 

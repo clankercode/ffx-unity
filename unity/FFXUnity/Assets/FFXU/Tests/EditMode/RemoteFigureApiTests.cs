@@ -134,17 +134,60 @@ namespace FFXU.Tests
         }
 
         [TestCase("ffxu.field.figure(3)", "a table is expected")]
-        [TestCase("ffxu.field.figure{ }", "'model' must be a number")]
+        [TestCase("ffxu.field.figure{ }", "ffxu.field.figure: 'model' must be a number")]
         [TestCase("ffxu.field.figure{ model = 1, name = 5 }", "'name' must be a string")]
         [TestCase("ffxu.field.figure{ model = 1, visible = 1 }", "'visible' must be true or false")]
         [TestCase("ffxu.field.figure{ model = 1 }.pose{ t = 1 }", "with a colon")]
-        [TestCase("ffxu.field.figure{ model = 1 }:pose{ t = 'x', room = 1, x = 0, y = 0, z = 0 }", "'t' must be a number")]
+        [TestCase("ffxu.field.figure{ model = 1 }:pose{ t = 'x', room = 1, x = 0, y = 0, z = 0 }", "figure:pose: 't' must be a number")]
+        [TestCase("ffxu.field.figure{ model = 1 }:pose{ t = 1, room = 1, x = 'a', y = 0, z = 0 }", "figure:pose: 'x' must be a number")]
+        [TestCase("ffxu.field.figure{ model = 1 }:pose{ t = 1, x = 0, y = 0, z = 0 }", "figure:pose: 'room' must be a number")]
+        [TestCase("ffxu.field.figure{ model = 1 }:set{ color = 'red' }", "figure:set: 'color' must be a number")]
+        [TestCase("ffxu.field.figure{ model = 1 }:set{ model = {} }", "figure:set: 'model' must be a number")]
         public void Api60ArgumentsOfTheWrongTypeAreErrors(string lua, string why)
         {
             Write("wrong", lua, Toml("wrong", 60));
             var host = Load();
             Assert.That(host.Find("wrong").Running, Is.False);
             Assert.That(host.Find("wrong").Error, Does.Contain(why));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api60TheExampleInTheDocsRuns()
+        {
+            // up from the project: a mirror of it (tools/unity.sh) lies deeper in the checkout than the project does
+            string? docs = null;
+            for (var up = new System.IO.DirectoryInfo(UnityEngine.Application.dataPath); up != null && docs == null; up = up.Parent)
+            {
+                string at = System.IO.Path.Combine(up.FullName, "docs", "modding.md");
+                if (System.IO.File.Exists(at)) docs = at;
+            }
+            Assert.That(docs, Is.Not.Null, "docs/modding.md above the project");
+            string text = System.IO.File.ReadAllText(docs!).Replace("\r\n", "\n");
+            int from = text.IndexOf("## API version 60", System.StringComparison.Ordinal);
+            Assert.That(from, Is.GreaterThan(0));
+            from = text.IndexOf("```lua\n", from, System.StringComparison.Ordinal) + 7;
+            Write("circle", text.Substring(from, text.IndexOf("```", from, System.StringComparison.Ordinal) - from), Toml("circle", 60));
+            RemoteFigures.ClockForTest = () => 1000;
+            var host = Load();
+            _state.HasLeader = false;
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("circle").Running, Is.True, host.Find("circle").Error);
+            Assert.That(RemoteFigures.All.Count, Is.EqualTo(1));
+            var f = RemoteFigures.All[0];
+            Assert.That((f.Model, f.Name), Is.EqualTo((7, "Rikku")));
+            Assert.That(f.Playout.Count, Is.Zero, "no leader, no pose");
+            _state.Map = 7;
+            WalkTo(10, -20, 30, 0.5f);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("circle").Running, Is.True, host.Find("circle").Error);
+            Assert.That(f.Playout.Count, Is.EqualTo(1));
+            var pose = f.Playout.Newest;
+            Assert.That((pose.Room, pose.Y, pose.Speed), Is.EqualTo((7, -20f, 16f)));
+            float dx = pose.X - 10f, dz = pose.Z - 30f;
+            Assert.That(UnityEngine.Mathf.Sqrt(dx * dx + dz * dz), Is.EqualTo(20f).Within(0.01f), "on its circle");
+            Assert.That(UnityEngine.Mathf.Cos(pose.Facing) * dx + UnityEngine.Mathf.Sin(pose.Facing) * dz, Is.EqualTo(0f).Within(0.01f),
+                "it looks along its way");
             host.UnloadAll();
         }
 

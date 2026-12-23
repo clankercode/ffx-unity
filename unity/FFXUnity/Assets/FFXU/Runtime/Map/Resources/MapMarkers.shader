@@ -49,9 +49,10 @@ Shader "Hidden/FFXU/Map/Markers"
             float aa = px * .75;
             if (shape == 6)
             {
-                // a ring that spreads and fades
-                float ring = abs(length(p) - lerp(.7, 2.05, pulse)) - .07;
-                return float4(fill, saturate(.5 - ring / (2 * aa)) * (1 - pulse) * (1 - pulse) * i.colour.a);
+                // a ring that spreads and fades; with variant 1 (a mod's ping on the minimap, lane B602) it starts at the
+                // dot's edge, with a thicker line, and fades evenly: the small ring would not be seen otherwise
+                float ring = abs(length(p) - lerp(lerp(.7, 1.35, variant), 2.05, pulse)) - lerp(.07, .2, variant);
+                return float4(fill, saturate(.5 - ring / (2 * aa)) * lerp((1 - pulse) * (1 - pulse), 1 - pulse, variant) * i.colour.a);
             }
             float sd, detail = 0;
             if (shape == 1) sd = Dart(p);
@@ -96,6 +97,14 @@ Shader "Hidden/FFXU/Map/Markers"
                     sd = min(sd, Wedge(p, float2(0, 0), n, 1.08 * float2(cos(a + 1.2566371), sin(a + 1.2566371))));
                 }
             }
+            else if (shape == 9)
+            {
+                // a waypoint's pin (lane B602): a round head with a hole, its tip 1.15 below the middle (MapMarkers.PinTip)
+                float2 head = p - float2(0, .42);
+                sd = min(length(head) - .74, Wedge(p, float2(0, -1.15), float2(.68, .13), float2(-.68, .13)));
+                detail = -saturate(1.5 - length(head) / .24);
+            }
+            else if (shape == 10) sd = abs(length(p) - .8) - .26; // another player without a heading: a ring (lane B602)
             else sd = length(p) - 1;
             float outline = .26 + px;
             float body = saturate(.5 - sd / (2 * aa));
