@@ -350,5 +350,56 @@ namespace FFXU.Tests
             Assert.That((ModWindowInput.RightStick, ModWindowInput.LeftTrigger, ModWindowInput.RightTrigger), Is.EqualTo((false, false, false)),
                 "all of it fits and it does not fold: it takes nothing");
         });
+
+        // ---- R7: a bound key over a window with on_key -----------------------------------------------------------------
+
+        [Test]
+        public void B610AKeyOverAWindowWithOnKeyIsHeardOnce()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>("B610WindowKeyboard");
+            var focus = typeof(FfxuKeys).GetField("_assumeFocus", B610Any);
+            var cached = typeof(FfxuKeys).GetField("_assumeFocusCached", B610Any);
+            try
+            {
+                focus.SetValue(null, true); cached.SetValue(null, true);
+                Write("other", "ffxu.on('key', function(name) ffxu.log('bound ' .. name) end)", Toml("other", ModManifest.CurrentApi));
+                using var s = B610("keys", @"
+                    ffxu.ui.window('w', { title = 'W', show = 'always', items = { {'text', 'one'} }, on_key = function(k) ffxu.log('window ' .. k) end })
+                    ffxu.on('key', function(name) ffxu.log('bound ' .. name) end)");
+                Assert.That(ModKeys.Bind(UserSettings.Current, "keys", "Keys", "toggle", "Y", "Toggle"), Is.Null);
+                Assert.That(ModKeys.Bind(UserSettings.Current, "other", "Other", "theirs", "U", "Theirs"), Is.Null);
+                var runtime = FrameCall_B610Runtime(s);
+                void Press(Key key)
+                {
+                    PlayerFrame(keyboard);
+                    PlayerFrame(keyboard, key);
+                    Assert.That(keyboard[key].wasPressedThisFrame, Is.True);
+                    typeof(ModRuntime).GetMethod("BoundKeys", B610Any).Invoke(runtime, null);
+                    typeof(ModWindows).GetMethod("Keys", B610Any).Invoke(s.Views, null);
+                }
+                Press(Key.Y);
+                Assert.That((B610Said("keys", "window Y"), B610Said("keys", "bound toggle")), Is.EqualTo((0, 1)), "off the window: the bound key");
+                s.Hover();
+                Press(Key.Y);
+                Assert.That((B610Said("keys", "window Y"), B610Said("keys", "bound toggle")), Is.EqualTo((1, 1)), "over it: the window's alone");
+                Press(Key.U);
+                Assert.That((B610Said("keys", "window U"), B610Said("other", "bound theirs")), Is.EqualTo((1, 1)), "another mod's key still works there");
+            }
+            finally
+            {
+                focus.SetValue(null, false); cached.SetValue(null, false);
+                ModKeys.ClearForTest();
+                InputSystem.RemoveDevice(keyboard);
+                InputSystem.Update();
+            }
+        }
+
+        private static object FrameCall_B610Runtime(B610Stage s)
+        {
+            object runtime = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(ModRuntime));
+            typeof(ModRuntime).GetField("_host", B610Any).SetValue(runtime, s.Host);
+            typeof(ModRuntime).GetField("_windows", B610Any).SetValue(runtime, s.Views);
+            return runtime;
+        }
     }
 }
