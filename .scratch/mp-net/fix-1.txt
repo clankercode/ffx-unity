@@ -1,0 +1,53 @@
+mp-net (B595, API 56) fix round 1. Answers review-1.txt (reviewed head b2057c6d2).
+
+MERGES
+- ffxu-dev 9985f8177 -> merge commit 7a8dfb454, no conflict (docs and briefs only).
+  Lane tests after the merge, before any fix: 629 cases, 628 passed, 0 failed, 1 skipped, exit 0 (fix1-merge-test.log).
+
+FINDINGS
+1. MAJOR ws/wss dial limit and Drop: FIXED in 54ec72308.
+   ClientWebSocket is gone. Net/NetWebSocket.cs is our own RFC 6455 client side over a socket the connection owns, so the
+   dial limit and Drop close it whatever it waits for. TLS uses SslStream with no certificate callback, TLS 1.2.
+   Tests: ASilentPeerIsGivenUpWithinTheLimit (ws, wss), DropEndsAConnectionToASilentPeer (tcp, ws, wss),
+   AClosedLinkLeavesNoSocketAtASilentPeer (ws, wss: a whole link). New client: framing, sizes to 1 MiB, Ping/Pong,
+   Close codes, bad frames, bad upgrade answers.
+   Mutation: with the socket left open for ws/wss, the 6 ws/wss cases fail and the tcp one passes.
+   Not changed: Dns.GetHostAddresses has no limit of its own (the reviewer's side note). The dial limit reports Lost on
+   time, but that thread stays until the resolver gives up.
+2. MAJOR --net-relay without a value: FIXED in 4b79d8910.
+   NetGate tells "not given" (null) from "given without a value" ("") and refuses the second; the bare flag counts as "".
+   Tests: AFlagWithoutAnAddressIsAnErrorAndNotAFallback (4 forms), WithoutTheFlagTheSavedAddressStands.
+3. MINOR no Bye when closed while resuming: FIXED in 54ec72308.
+   The mod sees "closed" at once; the link then tries for up to 5 s to resume, only to say Bye. Not after the player
+   turned the switch off (nothing dials then). At quit the game waits 0.5 s, so that Bye may not get out; docs say so.
+   Tests: ACloseWhileResumingSaysByeOnTheNextConnection, ACloseDuringTheResumesAnswerSaysByeToo,
+   ALastTryThatFailsIsGivenUpInAShortTime (4), ACloseThatMayNotDialAgainDropsTheSession,
+   TakingBackTheSwitchStopsALinkThatIsStillLeaving, and on the real relay
+   TestRelayHearsByeFromALinkClosedWhileItsConnectionIsGone (tcp, ws).
+4. MINOR operator kick: FIXED in 54ec72308.
+   Error not_allowed as the last message before the relay's own close, or a WebSocket Close 1008, closes the link with
+   the relay's words. A not_allowed on a connection that goes on, or that breaks, still resumes.
+   Tests: AnOperatorsKickClosesTheLink (2), APolicyCloseClosesTheLinkWithoutAnError,
+   ANotAllowedThatEndedNothingDoesNotStopALaterResume. Scripted relay only: no real operator kick was made.
+   Known limit: over tcp there is no close code, so a harmless not_allowed directly followed by a relay shutdown (with
+   no message between) also reads as a kick.
+5. MINOR connect by a stopped mod: FIXED in 6f055b358.
+   connect and allowed refuse with "the mod has stopped"; a link whose table cannot be made is closed.
+   Test: AModThatHasStoppedOpensNoLink (the reviewer's nested condition case, which was by reading only).
+Rejected: none.
+
+TEST FIRST, honestly: the tests were written before the fixes, but they use new names (NetEnd, FlagValue, LeaveWithinMs),
+so they did not compile against the old code and were not seen red there. Only finding 1 has a red run (the mutation).
+
+COMMANDS (head 6f055b358 unless said)
+- tools/unity.sh check: exit 0, "FFXU compile ok" (fix1-check.log; same sources, before the commits).
+- tools/tests/net_relay_tests.sh with the brief's filter: 676 cases, 675 passed, 0 failed, 1 skipped, exit 0 (fix1-test.log).
+- the same + ModActionsView|ModsPageUi|SettingsChoiceGroups: 828 cases, 827 passed, 0 failed, 1 skipped, exit 0
+  (fix1-wide.log). check-test-filter.py says the brief's filter leaves out those three classes; the wide one covers all 8.
+  The skip is Api41EveryFieldResolvesByItsBattleMapWhenTheGameIsThere (needs FFX_GAME_DIR).
+- The Net tests alone on Unity's own Mono, 10 rounds with the real relay: 99 pass each. The 1 failure each round is that
+  small runner's (TestContext is null there); the test passes in Unity.
+- wss probe on loopback, own CA in a scratch trust store since deleted, TLS front before the real relay: right name = up,
+  400 frames of 3 kB in order; wrong name = refused; unknown CA = refused. By hand, not in the suite.
+- players built from 6f055b358, --selftest-net on x-boss: IL2CPP and Mono each PASS over tcp and ws, and PASS on refusing
+  a self-signed wss peer (fix1-player-il2cpp.log, fix1-player-mono.log; six logs in .scratch/xleft/, no error lines).
