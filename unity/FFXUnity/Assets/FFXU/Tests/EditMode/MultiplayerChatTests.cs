@@ -295,44 +295,70 @@ namespace FFXU.Tests
             Assert.That(services.Asked, Is.EqualTo(2));
         }
 
-        [Test]
-        public void ARegionHoldsThroughBattlesLoadsAndPlacesOfNone()
+        /// <summary>A tracker of its own: At(now, place, bits) is a frame's tick, whether the region changed and which it is.</summary>
+        private Func<int, int?, int, (bool, int)> Tracker()
         {
-            // places 1 to 8 are region 1, 9 to 18 region 2, 0 none
             var lua = Libraries();
             lua.DoString("t = require('lib.regions').tracker() function at(now, place, bits) return t:tick(now, { place = place, scene = { bits = bits } }) end");
-            (bool, int) At(int now, int? place, int bits = 0)
+            return (now, place, bits) =>
             {
                 bool changed = lua.Call(lua.Globals["at"], now, place, bits).Boolean;
                 return (changed, (int)lua.DoString("return t.region").Number);
-            }
-            Assert.That(At(0, null), Is.EqualTo((false, 0)), "no game yet");
-            Assert.That(At(1000, 3), Is.EqualTo((false, 0)));
-            Assert.That(At(3999, 4), Is.EqualTo((false, 0)), "another place of the same region does not start the wait again");
-            Assert.That(At(4000, 4), Is.EqualTo((true, 1)));
-            Assert.That(At(4016, 4), Is.EqualTo((false, 1)));
-            Assert.That(At(5000, 9, 16), Is.EqualTo((false, 1)), "a load");
-            Assert.That(At(9000, 9, 16), Is.EqualTo((false, 1)), "however long");
-            Assert.That(At(9100, 9), Is.EqualTo((false, 1)));
-            Assert.That(At(10000, 3), Is.EqualTo((false, 1)), "and back through the door");
-            Assert.That(At(20000, 3), Is.EqualTo((false, 1)));
-            Assert.That(At(20100, 0, 1), Is.EqualTo((false, 1)), "a battle");
-            Assert.That(At(40000, null, 1), Is.EqualTo((false, 1)));
-            Assert.That(At(40100, 0), Is.EqualTo((false, 1)), "a place of no region");
-            Assert.That(At(60000, 0), Is.EqualTo((false, 1)));
-            Assert.That(At(60100, null), Is.EqualTo((false, 1)));
-            Assert.That(At(60200, 9), Is.EqualTo((false, 1)));
-            Assert.That(At(63200, 9), Is.EqualTo((true, 2)));
+            };
+        }
+
+        // places 1 to 8 are region 1, 9 to 18 region 2, 19 to 24 region 3, 25 to 48 region 4, 0 none
+        private const int Fight = 1, Load = 16;
+
+        [Test]
+        public void ARegionHoldsThroughBattlesLoadsAndPlacesOfNone()
+        {
+            var at = Tracker();
+            Assert.That(at(0, null, 0), Is.EqualTo((false, 0)), "no game yet");
+            Assert.That(at(1000, 3, 0), Is.EqualTo((false, 0)));
+            Assert.That(at(1999, 4, 0), Is.EqualTo((false, 0)), "another place of the same region does not start the wait again");
+            Assert.That(at(2000, 4, 0), Is.EqualTo((true, 1)));
+            Assert.That(at(2016, 4, 0), Is.EqualTo((false, 1)), "said once");
+            Assert.That(at(5000, 9, Fight), Is.EqualTo((false, 1)), "a battle");
+            Assert.That(at(65000, 9, Fight), Is.EqualTo((false, 1)), "however long");
+            Assert.That(at(65100, 0, 0), Is.EqualTo((false, 1)), "a place of no region");
+            Assert.That(at(95000, 0, 0), Is.EqualTo((false, 1)));
+            Assert.That(at(95100, null, 0), Is.EqualTo((false, 1)), "no place at all");
+            Assert.That(at(125000, null, 0), Is.EqualTo((false, 1)));
+            Assert.That(at(125100, 9, 0), Is.EqualTo((false, 1)));
+            Assert.That(at(126100, 9, 0), Is.EqualTo((true, 2)));
         }
 
         [Test]
-        public void WithoutThePlaceRegionChatSaysWhatItNeeds()
+        public void ALoadThatPassesThroughAnotherPlaceIsOneChangeAfterItsEnd()
         {
-            var lua = Libraries();
-            var missing = lua.DoString("return require('lib.regions').missing");
-            string Why(string state) => lua.Call(missing, lua.DoString("return " + state)).String;
-            Assert.That(Why("{ place = 3 }"), Is.Null);
-            Assert.That(Why("{}"), Is.EqualTo(lua.DoString("return ffxu.api").Number < 65 ? "Region chat needs a newer FFXU" : null));
+            var at = Tracker();
+            at(0, 20, 0);
+            Assert.That(at(1000, 20, 0), Is.EqualTo((true, 3)));
+            // the game sets the place while the old room still stands, then the room loads: 26, 25, 26, and 20 for a moment
+            int now = 2000;
+            foreach (var (place, bits) in new[] { (26, 0), (26, Load), (25, Load), (20, Load), (26, Load) })
+                for (int i = 0; i < 30; i++) Assert.That(at(now += 30, place, bits), Is.EqualTo((false, 3)), "at " + now);
+            Assert.That(at(now += 30, 26, 0), Is.EqualTo((false, 3)), "the wait begins where the load ended");
+            Assert.That(at(now + 999, 25, 0), Is.EqualTo((false, 3)), "25 is of the same region");
+            Assert.That(at(now + 1000, 26, 0), Is.EqualTo((true, 4)));
+            // a load inside a region, by way of another region's place
+            now += 2000;
+            foreach (var (place, bits) in new[] { (26, Load), (20, Load), (26, Load), (26, 0) })
+                for (int i = 0; i < 40; i++) Assert.That(at(now += 30, place, bits), Is.EqualTo((false, 4)));
+        }
+
+        [Test]
+        public void ABorderWalkedBackAndForthIsNoChangeUntilOneSideHolds()
+        {
+            var at = Tracker();
+            at(0, 8, 0);
+            Assert.That(at(1000, 8, 0), Is.EqualTo((true, 1)));
+            int now = 2000;
+            for (int i = 0; i < 20; i++, now += 900) Assert.That(at(now, i % 2 == 0 ? 9 : 8, 0), Is.EqualTo((false, 1)), "crossing " + i);
+            Assert.That(at(now, 9, 0), Is.EqualTo((false, 1)));
+            Assert.That(at(now + 999, 10, 0), Is.EqualTo((false, 1)));
+            Assert.That(at(now + 1000, 10, 0), Is.EqualTo((true, 2)));
         }
 
         // ---- the whole mod with a relay that chats -------------------------------------------------------------------
@@ -458,8 +484,8 @@ namespace FFXU.Tests
 
             public void Frames(int count, double ms = 16) { for (int i = 0; i < count; i++) Frame(ms); }
 
-            /// <summary>ffxu.state.place, which this tree's API does not have yet (65).</summary>
-            public void Place(int place) => Mod.State["place"] = place;
+            /// <summary>The game's place, 0 for none; what FFXU gives a mod as ffxu.state.place.</summary>
+            public void Place(int place, bool loading = false) => (State.Place, State.SceneBits) = (place, loading ? Load : 0);
 
             public void Click(string window, string button)
             {
@@ -853,22 +879,35 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void RegionChatIsGreyWithoutThePlace()
+        public void RegionChatFollowsTheGamesPlace()
         {
             using var p = new Player(_dir);
             p.Frames(20);
-            bool old = p.Mod.Script.DoString("return ffxu.api").Number < 65;
-            Assert.That(p.Item("scope").Tabs[1].Disabled, Is.EqualTo(old));
-            Assert.That(p.Text("chat").Contains("Region chat needs a newer FFXU"), Is.EqualTo(old));
-            p.Place(3);
-            p.Frames(200);
-            p.Host.BoundKey(Id, "chat");
-            Assert.That(p.Item("scope").Tabs[1].Disabled, Is.False);
-            p.Pick("scope", "1");
             p.Chat();
-            p.Type("aloha");
+            Assert.That(p.Item("scope").Tabs.Any(t => t.Disabled), Is.False);
+            p.Pick("scope", "1");
+            Assert.That(p.Item("head").Text, Is.EqualTo("In no region yet."));
+            p.Host.BoundKey(Id, "chat");
+            Submit(p, "anybody?");
+            Assert.That(p.Chat(), Is.Empty, "with no place there is no region to talk to");
+            Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* Region chat is off, or you are in no region yet.", "anybody?")));
+            p.Place(20);
+            p.Frames(100);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 3) }));
             p.Enter();
-            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Region, 1, "aloha") }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Region, 1, "anybody?") }));
+            // the load that was seen: the relay hears of one region, once the player stands in it
+            foreach (int place in new[] { 26, 25, 26 }) { p.Place(place, loading: true); p.Frames(80); }
+            Assert.That(p.Chat(), Is.Empty);
+            p.Place(26);
+            p.Frames(50);
+            Assert.That(p.Chat(), Is.Empty, "not at once");
+            p.Frames(30);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 4) }));
+            // no place again (the title screen): the talk of the last region goes on
+            p.Place(0);
+            p.Frames(200);
+            Assert.That(p.Chat(), Is.Empty);
         }
 
         /// <summary>Sixteen in the room, the window open, and at once all the history the relay keeps.</summary>

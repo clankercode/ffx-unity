@@ -65,7 +65,10 @@ that chats; with any other there is no chat window and nothing of chat is sent.
   is over the window, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
   Multiplayer, "Show the chat window", hides it and brings it back.
 - **Where a line goes**: Party (your room), Region (everybody in the same region of Spira who listens), World (the whole
-  relay), DM (one player). Region is grey, "Region chat needs a newer FFXU", as long as FFXU gives a mod no place number.
+  relay), DM (one player).
+- **Your region** goes by the game's own place, the one its save screens name. Another region counts once you have stood in
+  it for a second outside battles and loads. A battle, a load, the world map or a place of no region changes nothing: you
+  stay in the last one. "In no region yet" means that no place with a region was seen since FFXU started.
 - A line has up to 200 characters. One that the relay refuses is explained in the window and goes back into the field.
 - **Over the heads**: what a member says in Party or Region stands in place of their name for 6 seconds, cut to 24 letters.
   Your own lines are in the window only.

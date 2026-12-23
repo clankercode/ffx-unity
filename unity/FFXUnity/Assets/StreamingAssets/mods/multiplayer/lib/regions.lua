@@ -32,13 +32,6 @@ end
 -- The region of a place (the game's place index), 0 for none.
 function regions.of(place) return place and by_place[place] or 0 end
 
--- ffxu.state.place came with this version of the API.
-local PLACE_API = 65
--- Why region chat cannot work here at all, or nil. The one place that says so.
-function regions.missing(state)
-  if state.place == nil and ffxu.api < PLACE_API then return "Region chat needs a newer FFXU" end
-end
-
 -- A name is read once in each language. No call says which language the player has, but the name of the region's first
 -- place comes in it (and FFXU keeps that one itself), so it stands for the language here.
 local known = {}
@@ -62,8 +55,10 @@ end
 
 -- ---- where we are -----------------------------------------------------------------------------------------------------
 
--- A region counts after its places have held for this long: who runs in and out of a door is not sent twice.
-regions.HOLD_MS = 3000
+-- Another region counts once its places have held for this long outside a battle and a load: the game may set the place
+-- before the room loads, passes through others while it does (26, 25, 26 was seen), and who runs in and out over a border
+-- is not sent at each step.
+regions.HOLD_MS = 1000
 local AWAY = Pose.BATTLE + Pose.LOADING
 
 local tracker = {}
@@ -71,19 +66,18 @@ tracker.__index = tracker
 
 function regions.tracker() return setmetatable({ region = 0 }, tracker) end
 
--- Once a frame; answers true when `region` is another one now. s: ffxu.state. A battle and a load change nothing, and
--- neither does a place of no region (the world map, a scene's own room): the talk of the last region goes on there.
+-- Once a frame; answers true when `region` is another one now. s: ffxu.state. A battle and a load change nothing and start
+-- the wait again. Neither does a place of no region change anything, or no place at all (the world map, a scene's own
+-- room): the talk of the last region goes on there.
 function tracker:tick(now, s)
-  if bit32.band(s.scene.bits, AWAY) ~= 0 then return false end
-  local place = s.place
-  if place ~= self.place then
-    self.place = place
-    local region = regions.of(place)
-    if region == 0 or region == self.region then self.next = nil
-    elseif region ~= self.next then self.next, self.since = region, now end
+  local region = regions.of(s.place)
+  if region == 0 or region == self.region or bit32.band(s.scene.bits, AWAY) ~= 0 then
+    self.next = nil
+    return false
   end
-  if not self.next or now - self.since < regions.HOLD_MS then return false end
-  self.region, self.next = self.next, nil
+  if region ~= self.next then self.next, self.since = region, now end
+  if now - self.since < regions.HOLD_MS then return false end
+  self.region, self.next = region, nil
   return true
 end
 
