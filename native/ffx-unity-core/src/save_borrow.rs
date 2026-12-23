@@ -278,8 +278,6 @@ const BATTLE_END: u32 = 0x0086_1160;
 const JUMP_GAME_OVER: u32 = 0x0086_da10;
 /// `TkMenuJumpToLoadedScene()`: copies a loaded save over the live block (the game's loads and FFXU's).
 const JUMP_TO_LOADED: u32 = 0x008b_4ec0;
-/// `MsBtlGetInit()`: clears the battle's gains, the unpaid AP among them.
-const CLEAR_GAINS: u32 = 0x0079_8b60;
 /// `MsSetItemWindow()`: the battle's item lists from the block's items.
 const SET_ITEM_WINDOW: u32 = 0x0079_06a0;
 /// `g_BtlCountsBattle`: who gets a row in the results; the AP each has earned.
@@ -287,6 +285,13 @@ const COUNTS: u32 = 0x0231_0ea0;
 const AP: u32 = 0x0231_0f20;
 /// `g_TkMenuMainActiveMask`'s results screen.
 const RESULTS: u32 = 0x20000;
+/// The results screen's own words: its state, the gil it has still to pay, "the gear does not fit".
+const RESULTS_STATE: u32 = 0x0186_9f08;
+const RESULTS_GIL_LEFT: u32 = 0x0186_9f14;
+const RESULTS_GEAR_LEFT: u32 = 0x0186_a184;
+/// The states of its gear list, and the one that leaves the list.
+const RESULTS_GEAR_LIST: std::ops::RangeInclusive<u32> = 0x1c..=0x29;
+const RESULTS_GEAR_LEAVE: u32 = 0x2a;
 
 /// What of the player's own a borrow leaves in place.
 pub(crate) const KEEP_CONFIG: u32 = 1;
@@ -558,6 +563,44 @@ fn held() -> MutexGuard<'static, Option<Held>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A borrow ended by a developer save, whose gains [`observe`] has to clear ([`replaced`] cannot reach the game):
+/// whether a battle was seen on it. Stays while that battle runs.
+static LEFT_GAINS: Mutex<Option<bool>> = Mutex::new(None);
+
+fn left_gains() -> MutexGuard<'static, Option<bool>> {
+    LEFT_GAINS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Nothing of a shared battle is left to be paid: the reward record (who counts, AP, gil, items, gear) is empty, and a
+/// results screen that is up already pays no more. `MsBtlGetInit` (`0x00798b60`) is one clear of the record and calls
+/// nothing, so it may run anywhere, inside a game call or with the battle still up; a battle that goes on earns again.
+/// The game's own way to the title (`AtelJumpGameOver`) calls it too.
+fn clear_gains(exec: &Exec) {
+    let mut mem = exec.mem();
+    ffx_battle::init::bridge::ms_btl_get_init(&mut mem);
+    if mem.read::<u32>(crate::map_jump::MENU_ACTIVE_MASK) & RESULTS != 0 {
+        mem.write(RESULTS_GIL_LEFT, 0u32);
+        mem.write(RESULTS_GEAR_LEFT, 0u32);
+        if RESULTS_GEAR_LIST.contains(&mem.read(RESULTS_STATE)) {
+            mem.write(RESULTS_STATE, RESULTS_GEAR_LEAVE);
+        }
+    }
+}
+
+/// Clears what a developer save left ([`LEFT_GAINS`]).
+fn serve_left_gains(exec: &Exec) {
+    let mut left = left_gains();
+    let Some(seen) = *left else {
+        return;
+    };
+    // A battle that began since the last update was the shared one too.
+    let on = battle(exec);
+    if seen || on {
+        clear_gains(exec);
+    }
+    *left = on.then_some(true);
+}
+
 fn read_block(exec: &Exec) -> Vec<u8> {
     let mut out = vec![0; SIZE];
     exec.mem().read_bytes(SAVE, &mut out);
@@ -735,7 +778,7 @@ fn hand_over(exec: &Exec, own: &[u8], release: impl FnOnce()) {
 
 /// Puts the player's own block back and takes the guard off, when one is held; `exit` names why. `field`: the game
 /// goes on in the field, so its tables follow the block and spoils are paid; else the block is about to be left or
-/// replaced.
+/// replaced. Whichever: what a shared battle earned is not paid by the game after this.
 fn put_back(exec: &mut Exec, exit: impl FnOnce(&Held) -> &'static str, field: bool) {
     let Some(h) = held().clone() else {
         return;
@@ -753,14 +796,10 @@ fn put_back(exec: &mut Exec, exit: impl FnOnce(&Held) -> &'static str, field: bo
     let mut errors = Vec::new();
     if field {
         errors.extend(write_block(exec, &own).err());
-        // Gains in memory without a shared battle are the player's own: their results are still to come.
-        let left = h.battled() && {
-            let mem = exec.mem();
-            mem.read::<[u8; 8]>(COUNTS) != [0; 8] || mem.read::<[u32; ACTORS]>(AP) != [0; ACTORS]
-        };
-        if left && let Err(e) = exec.call_cdecl(CLEAR_GAINS, &[]) {
-            errors.push(format!("MsBtlGetInit: {e}"));
-        }
+    }
+    // Gains in memory without a shared battle are the player's own: their results are still to come.
+    if h.battled() {
+        clear_gains(exec);
     }
     // Read back before the spoils: how far the live block is from the player's own.
     let differs = read_block(exec).iter().zip(&h.own).filter(|(a, b)| a != b).count();
@@ -846,6 +885,10 @@ fn battle_end(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     if let Some(h) = held().as_mut() {
         h.ended = Some((args.arg(Conv::Cdecl, 3), exec.mem().read(AP)));
     }
+    // The end of a battle that a developer save took the borrow from: before its results are asked for.
+    if left_gains().is_some() {
+        clear_gains(exec);
+    }
     next.call(exec, args)
 }
 
@@ -867,10 +910,12 @@ fn jump_to_loaded(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     next.call(exec, args)
 }
 
-/// A developer save was copied over the live block: that one is the player's own now.
+/// A developer save was copied over the live block: that one is the player's own now. This runs at the frame's boundary,
+/// before any game code of the update, and so does [`observe`], which clears the shared battle's gains.
 pub(crate) fn replaced() {
-    let ended = held().take().is_some();
-    if ended {
+    let ended = held().take();
+    if let Some(h) = ended {
+        *left_gains() = Some(h.battled());
         guard().borrowed = false;
         ffx_host::log::note("ffx save-borrow: ended by a developer save");
         events().push(json!({
@@ -895,12 +940,14 @@ pub(crate) fn observe(exec: &mut Exec) {
         refuses(Writer::NeedAutoSave);
         exec.mem().write(NEED_AUTO_SAVE, 0u32);
     }
+    serve_left_gains(exec);
     serve(exec);
 }
 
 /// Nothing is borrowed any more.
 fn reset() {
     *held() = None;
+    *left_gains() = None;
     *guard() = Guard::CLEAR;
     events().clear();
 }
@@ -1271,6 +1318,53 @@ mod tests {
         assert!(!borrowed());
         assert_eq!(take_events(|e| (true, e.to_owned())), None);
         assert_eq!(read_block(&exec), live);
+    }
+
+    /// In a process of its own, as the hold is the whole library's. A developer save has nothing of the game to call.
+    #[test]
+    fn a_developer_save_leaves_no_gains_of_a_shared_battle() {
+        use crate::map_jump::{BATTLE, MENU_ACTIVE_MASK, MENU_RESERVE};
+        if !crate::test_support::alone("save_borrow::tests::a_developer_save_leaves_no_gains_of_a_shared_battle") {
+            return;
+        }
+        const GIL_WON: u32 = 0x0231_0f6c;
+        let mut exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        let mut left = |fought: bool, battle: u8| {
+            let mut h = held_block();
+            h.fought = fought;
+            *held() = Some(h);
+            guard().borrow();
+            exec.mem().write(BATTLE, battle);
+            exec.mem().write(GIL_WON, 7u32);
+            replaced();
+            assert!(!borrowed());
+            observe(&mut exec);
+            let first = exec.mem().read::<u32>(GIL_WON);
+            // Earned after the save; then the next update.
+            exec.mem().write(GIL_WON, 9u32);
+            exec.mem().write(BATTLE, 0u8);
+            observe(&mut exec);
+            let then = exec.mem().read::<u32>(GIL_WON);
+            exec.mem().write(GIL_WON, 11u32);
+            observe(&mut exec);
+            (first, then, exec.mem().read::<u32>(GIL_WON))
+        };
+        assert_eq!(left(false, 0), (7, 9, 11), "no shared battle: the player's own gains stay");
+        assert_eq!(left(true, 0), (0, 9, 11), "cleared once, the next battle is the player's own");
+        assert_eq!(left(true, 1), (0, 0, 11), "the shared battle went on: cleared at its end too");
+        assert_eq!(left(false, 1), (0, 0, 11), "it began since the last look");
+        // A results screen that is up has counts of its own.
+        exec.mem().write(MENU_ACTIVE_MASK, RESULTS);
+        for (state, after) in [(0x18u32, 0x18u32), (0x1c, 0x2a), (0x20, 0x2a), (0x29, 0x2a), (0x2b, 0x2b), (6, 6)] {
+            exec.mem().write(RESULTS_STATE, state);
+            exec.mem().write(RESULTS_GIL_LEFT, 5u32);
+            exec.mem().write(RESULTS_GEAR_LEFT, 1u32);
+            clear_gains(&exec);
+            let mem = exec.mem();
+            assert_eq!((mem.read::<u32>(RESULTS_GIL_LEFT), mem.read::<u32>(RESULTS_GEAR_LEFT)), (0, 0));
+            assert_eq!(mem.read::<u32>(RESULTS_STATE), after, "{state:#x}");
+        }
     }
 
     #[test]

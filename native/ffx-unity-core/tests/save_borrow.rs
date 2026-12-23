@@ -30,6 +30,8 @@ unsafe extern "C" {
     fn ffxu_request_devsave(g: *mut GameHandle, n: i64) -> i32;
     fn ffxu_request_map_jump(g: *mut GameHandle, map: i32, entrance: i32) -> i32;
     fn ffxu_save_availability(g: *mut GameHandle) -> i32;
+    fn ffxu_load_availability(g: *mut GameHandle) -> i32;
+    fn ffxu_step(g: *mut GameHandle, updates: u32) -> i32;
     fn ffxu_request_save_pack(g: *mut GameHandle) -> i32;
     fn ffxu_saves_test_hook(g: *mut GameHandle, action: i32) -> i32;
     fn ffxu_take_save_pack(g: *mut GameHandle, bytes: *mut u8, cap: u32, text: *mut c_char, text_cap: u32) -> i32;
@@ -964,5 +966,157 @@ fn every_writer_is_refused_while_borrowed() {
         run.park(true);
         assert_eq!(run.booster(2), Ok(()));
         assert_eq!(u32_at(&run.block(), GIL), 999_999_999);
+    });
+}
+
+/// The battle's reward record: who counts, the AP (+0x80), the gil (+0xcc), the items (+0xd0, +0xd4, +0xe4).
+const REWARD: u32 = 0x0231_0ea0;
+
+/// When a scene leaves the shared battle's gains behind.
+#[derive(Clone, Copy, PartialEq)]
+enum Moment {
+    BeforeResults,
+    Results,
+}
+
+impl Run {
+    /// A save of the player's own, for a load.
+    fn pack(&self) -> Vec<u8> {
+        assert_eq!(unsafe { ffxu_request_save_pack(self.g) }, 1);
+        let mut pack = vec![0u8; 0x6900];
+        let mut said = vec![0; 4096];
+        self.wait("pack", || unsafe {
+            ffxu_take_save_pack(self.g, pack.as_mut_ptr(), 0x6900, said.as_mut_ptr(), 4096) == 1
+        });
+        pack
+    }
+
+    /// One update of the parked game.
+    fn step(&self) {
+        let from = self.updates();
+        assert_eq!(unsafe { ffxu_step(self.g, 1) }, 1, "{}", self.error());
+        self.wait("step", || self.updates() > from && unsafe { ffxu_is_paused(self.g) } == 1);
+    }
+
+    /// Borrows, fights, earns gil, AP and items, and stops the game at `moment`, parked. The window before the results
+    /// is an update or so, so the game is stepped there.
+    fn earned(&self, moment: Moment) {
+        self.borrowed();
+        self.fight();
+        self.write(REWARD + 0x24, &[1]);
+        self.write(REWARD + 0x80, &300u32.to_le_bytes());
+        self.write(REWARD + 0xcc, &7777u32.to_le_bytes());
+        self.write(REWARD + 0xd0, &[1]);
+        self.write(REWARD + 0xd4, &0x2000u16.to_le_bytes());
+        self.write(REWARD + 0xe4, &[5]);
+        self.park(true);
+        for n in 0..3000 {
+            let battle = self.read(0x0112_a8e0, 1)[0];
+            if battle == 1 && n % 30 == 0 {
+                assert_eq!(unsafe { ffxu_request_battle_leave(self.g) }, 1);
+            }
+            let results = self.word(0x0184_08ec) & 0x20000 != 0;
+            let there = match moment {
+                Moment::Results => results,
+                Moment::BeforeResults => battle == 0 && matches!(unsafe { ffxu_load_availability(self.g) }, 1 | 7),
+            };
+            if there {
+                assert_eq!(results, moment == Moment::Results, "{}", self.place());
+                assert_eq!(u32_at(&self.read(REWARD + 0xcc, 4), 0), 7777, "not paid yet");
+                assert_eq!(unsafe { ffxu_save_borrow_state(self.g) }, 1);
+                return;
+            }
+            self.step();
+        }
+        panic!("the moment never came: {}", self.place());
+    }
+
+    /// Lets the game run past the time of the results, with Confirm pressed: nothing of the shared battle was paid.
+    fn brought_nothing(&self, own: &[u8]) {
+        self.park(false);
+        let from = self.updates();
+        // Not free control: a Confirm too many talks to somebody.
+        self.confirm_until("the results' time", || {
+            self.updates() > from + 600
+                && self.read(0x0112_a8e0, 1)[0] == 0
+                && self.word(0x0184_08ec) & 0x20000 == 0
+                && self.word(0x012f_bc38) == u32::MAX
+        });
+        let now = self.block();
+        let tidus = 0x55cc + 0x14;
+        assert_eq!(u32_at(&now, GIL), u32_at(own, GIL), "gil");
+        assert_eq!(differences(&now[tidus..tidus + 8], &own[tidus..tidus + 8]), [""; 0], "Tidus's AP");
+        assert_eq!(differences(&now[0x3ecc..0x41cc], &own[0x3ecc..0x41cc]), [""; 0], "items");
+        self.no_reward();
+    }
+
+    /// The reward record is empty but for the numbers of its gear.
+    fn no_reward(&self) {
+        let mut left = self.read(REWARD, 0x1b0);
+        left[0xee..0xfe].fill(0);
+        assert_eq!(differences(&left, &[0; 0x1b0]), [""; 0], "the reward record");
+    }
+
+    fn load(&self, pack: &[u8]) {
+        assert_eq!(unsafe { ffxu_request_load_pack(self.g, pack.as_ptr(), 0x6900, 0) }, 1, "{}", self.error());
+    }
+}
+
+fn a_load_brings_nothing(run: &Run, moment: Moment) {
+    let pack = run.pack();
+    let own = run.block();
+    run.earned(moment);
+    run.load(&pack);
+    assert_own(&run.restored(), "load");
+    run.brought_nothing(&own);
+}
+
+#[test]
+fn a_load_before_the_results_brings_nothing() {
+    in_child("a_load_before_the_results_brings_nothing", |run| a_load_brings_nothing(run, Moment::BeforeResults));
+}
+
+/// The screen has its own count of the gil by then.
+#[test]
+fn a_load_under_the_results_brings_nothing() {
+    in_child("a_load_under_the_results_brings_nothing", |run| a_load_brings_nothing(run, Moment::Results));
+}
+
+/// Not in the battle: a developer save there hangs the game, borrowed or not.
+fn a_developer_save_brings_nothing(run: &Run, moment: Moment) {
+    let own = run.block();
+    run.earned(moment);
+    assert_eq!(unsafe { ffxu_request_devsave(run.g, 7) }, 1);
+    run.step();
+    assert_eq!(run.restored()["exit"], "devsave");
+    run.brought_nothing(&own);
+}
+
+#[test]
+fn a_developer_save_before_the_results_brings_nothing() {
+    in_child("a_developer_save_before_the_results_brings_nothing", |run| {
+        a_developer_save_brings_nothing(run, Moment::BeforeResults);
+    });
+}
+
+#[test]
+fn a_developer_save_under_the_results_brings_nothing() {
+    in_child("a_developer_save_under_the_results_brings_nothing", |run| {
+        a_developer_save_brings_nothing(run, Moment::Results);
+    });
+}
+
+#[test]
+fn the_title_before_the_results_leaves_no_reward() {
+    in_child("the_title_before_the_results_leaves_no_reward", |run| {
+        let own = run.block();
+        run.earned(Moment::BeforeResults);
+        assert_eq!(unsafe { ffxu_request_title(run.g) }, 1);
+        assert_own(&run.restored(), "title");
+        run.no_reward();
+        run.park(false);
+        run.wait("title", || run.state()["map"] == 0x17);
+        assert_eq!(u32_at(&run.block(), GIL), u32_at(&own, GIL));
+        run.no_reward();
     });
 }
