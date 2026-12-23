@@ -8,6 +8,28 @@ using System.Threading;
 
 namespace FFXU.Modding.Net
 {
+    /// <summary>A frame body as a Lua string: one character for each byte, 0 to 255.</summary>
+    internal static class NetBytes
+    {
+        /// <summary>Null when a character is over 255.</summary>
+        public static byte[] From(string text)
+        {
+            var body = new byte[text.Length];
+            for (int i = 0; i < body.Length; i++)
+            {
+                char c = text[i];
+                if (c > 255) return null;
+                body[i] = (byte)c;
+            }
+            return body;
+        }
+
+        public static string Text(byte[] body) => string.Create(body.Length, body, (to, from) =>
+        {
+            for (int i = 0; i < to.Length; i++) to[i] = (char)from[i];
+        });
+    }
+
     public struct NetStats
     {
         public int Ping, Jitter, Queued, QueuedBytes, Waiting, Resumes;
@@ -99,6 +121,10 @@ namespace FFXU.Modding.Net
         public NetState State => _state;
         public NetInfo Info => _info;
         public string Why => _why;
+        /// <summary>The mod (or the host for it) asked for the end.</summary>
+        public bool Closing => _closing;
+        /// <summary>Nothing more can be sent: closed, or about to be.</summary>
+        public bool Over => _closing || _state == NetState.Closed;
 
         /// <summary>
         /// Queues one frame body. Null when taken, else why not: <c>closed</c>, <c>offline</c> (no session yet),
@@ -107,15 +133,10 @@ namespace FFXU.Modding.Net
         /// </summary>
         public string Send(byte[] body)
         {
-            if (_closing || _state == NetState.Closed) return "closed";
-            if (body.Length == 0 || !NetType.ClientCounted(body[0])) return "type";
-            if (body.Length > MaxBody) return "size";
-            if (_state == NetState.Connecting) return "offline";
-            long now = _clock();
-            if (!_frameRate.Has(1, now) || !_byteRate.Has(body.Length, now)) return "rate";
+            string refused = Refusal(body.Length == 0 ? -1 : body[0], body.Length);
+            if (refused != null) return refused;
             lock (_gate)
             {
-                if (_held >= NetSession.RingFrames || _heldBytes + body.Length > NetSession.RingBytes) return "full";
                 _held++;
                 _heldBytes += body.Length;
                 _sent++;
@@ -124,6 +145,18 @@ namespace FFXU.Modding.Net
             _frameRate.Take(1);
             _byteRate.Take(body.Length);
             return null;
+        }
+
+        /// <summary>Why <see cref="Send"/> would refuse a body of this type (-1: an empty one) and length now, or null.</summary>
+        public string Refusal(int type, int length)
+        {
+            if (Over) return "closed";
+            if (type < 0 || type > 255 || !NetType.ClientCounted((byte)type)) return "type";
+            if (length > MaxBody) return "size";
+            if (_state == NetState.Connecting) return "offline";
+            long now = _clock();
+            if (!_frameRate.Has(1, now) || !_byteRate.Has(length, now)) return "rate";
+            lock (_gate) return _held >= NetSession.RingFrames || _heldBytes + length > NetSession.RingBytes ? "full" : null;
         }
 
         /// <summary>The oldest received body of the session the mod knows, or null. A closed link still gives what came
