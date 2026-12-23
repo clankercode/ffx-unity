@@ -739,6 +739,18 @@ ffxu.on('update', function() assert(#ffxu.json.decode(s) == 2000) end)");
             Assert.That(host.Find("b").BudgetSteps, Is.GreaterThan(6000 / 4 + 2000));
         }
 
+        [TestCase("('\\1'):rep(65536)")] // six characters each once escaped
+        [TestCase("('x'):rep(65536)")]
+        [TestCase("{ ('x'):rep(65000), print }")]
+        public void ARefusedEncodeIsChargedForTheTextItWrote(string value)
+        {
+            // review 2: at 4 steps a call a loop on it ran for 4 s before the 4 ms budget looked at the clock
+            var host = Host("local v = " + value + " ffxu.on('update', function() assert(ffxu.json.encode(v) == nil) end)");
+            host.Fire(ModEvent.Update);
+            // written up to the limit and no further
+            Assert.That(host.Find("b").BudgetSteps, Is.InRange(65000 / 4, 65536 / 4 + 200));
+        }
+
         [Test]
         public void TheWorkIsChargedByTheByte()
         {

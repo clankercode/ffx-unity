@@ -3274,7 +3274,8 @@ a whole message without a check in between, then ask `r:ok()` once **before usin
   it was marked with `ffxu.json.list` or was decoded from a list (also when it was emptied since).
 - A metatable is not looked at: a mod's own object is written with its own fields, not its class's. FFXU's read-only
   tables (`ffxu.state.party`) are written with what they show, except the lists made row by row as they are read (a save
-  scan's): those are written empty, so copy the rows you want first.
+  scan's): those are written empty, so copy the rows you want first. `motion_frame` of a party member or battler is
+  worked out as it is read, so it is left out too: copy it into your own table if you need it.
 - JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there. `encode` refuses a gap before
   a later entry (`[null,1]`), but nulls at the end leave no trace: `[1,null]` comes back as `[1]`, `[null]` as `[]`.
   A text that is only `null` gives `nil` without a `why`.

@@ -51,15 +51,16 @@ namespace FFXU.Modding
 
         /// <summary>
         /// The value as JSON, or null with <paramref name="why"/>. <paramref name="charge"/> is told of the table entries
-        /// looked at, so a wide table is the mod's own cost.
+        /// looked at, so a wide table is the mod's own cost, and of the text written, whether it was refused or not.
         /// </summary>
         public static string Encode(DynValue value, Action<int> charge, out string why)
         {
             var b = new StringBuilder();
-            try { Write(b, value, 0, charge); }
-            catch (Refusal r) { why = r.Message; return null; }
             why = null;
-            return b.ToString();
+            try { Write(b, value, 0, charge); }
+            catch (Refusal r) { why = r.Message; }
+            charge(b.Length >> 2);
+            return why == null ? b.ToString() : null;
         }
 
         private static void Write(StringBuilder b, DynValue v, int depth, Action<int> charge)
@@ -137,6 +138,7 @@ namespace FFXU.Modding
             b.Append('"');
             for (int i = 0; i < s.Length; i++)
             {
+                if (b.Length > MaxText) throw new Refusal("over 64 KiB"); // escapes grow it to six times s
                 char c = s[i];
                 if (c == '"' || c == '\\') b.Append('\\').Append(c);
                 else if (c == '\n') b.Append("\\n");
