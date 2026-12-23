@@ -11,7 +11,7 @@ namespace FFXU.Runtime.Field
     {
         private void LateUpdate()
         {
-            if (RemoteFigureStage.Instance is { } stage) stage.CoverTags(Effects.ScreenFilterView.HoldBlack);
+            if (RemoteFigureStage.Instance is { } stage) stage.CoverTags();
         }
     }
 }

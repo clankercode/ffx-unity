@@ -3562,7 +3562,7 @@ What the host does with them:
   removes it, so watch for players who are gone.
 - **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
   nearest, where there are several). Where the ground rises or falls away from a received height that does not follow it,
-  they stay on that ground, and past the walk mesh's edge at its last height; where the received height leaves the ground
+  they stay on that ground, and beside the walk mesh at the height of its nearest edge; where the received height leaves the ground
   (a lift, a ladder, a jump) they take the received height.
 - **Moves.** The member's own standing, walking and running motions, faded from one to the next.
 - **Rooms.** A figure shows only while its newest pose names the room the player is in.
