@@ -196,8 +196,10 @@ namespace FFXU.Runtime.DebugTools
             var host = GameHost.Instance;
             if (host == null || !host.Started || host.Game == null) return;
             if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
-            var keys = Keyboard.current;
-            var pad = Gamepad.current;
+            // lane B597: a mod window's text field has the keys and the pad (the mouse still works the menu)
+            bool typing = ModKeys.TextInputFocused;
+            var keys = typing ? null : Keyboard.current;
+            var pad = typing ? null : Gamepad.current;
             if (_job != null)
             {
                 // the game has the input; Escape stops the job (the cloister view reads its own Escape for a skip too)
