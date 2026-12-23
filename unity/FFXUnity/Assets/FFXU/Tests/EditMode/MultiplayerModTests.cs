@@ -280,5 +280,149 @@ namespace FFXU.Tests
             Assert.That(Decode(lua, FakeRelay.FromHex("8effff")).Tuple[1].String, Is.EqualTo("unknown"));
             Assert.That(Decode(lua, FakeRelay.FromHex("8effff")).Tuple[2].Number, Is.EqualTo(0x8E));
         }
+
+        // ---- lib/room.lua, over a fake link: FakeRelay's bytes in, the mod's own bytes out -----------------------------
+
+        /// <summary>A room (and what else is on the branch) fed with frame bodies, as main.lua feeds them.</summary>
+        private const string FakeLink = @"
+proto = require('lib.proto')
+Room = require('lib.room')
+said, sent, now = {}, {}, 0
+function say(...) local t = { ... } for i = 1, select('#', ...) do t[i] = tostring(t[i]) end said[#said + 1] = table.concat(t, ' ') end
+function send(m) sent[#sent + 1] = assert(proto.encode(m)) return true end
+function from_json(b) local text = ffxu.bytes.from_utf8(b) return text and ffxu.json.decode(text) end
+function to_json(t) local text, why = ffxu.json.encode(t) if not text then return nil, why end return ffxu.bytes.to_utf8(text) end
+room = Room.new{ decode = from_json, encode = to_json, on = function(e, a, b)
+  if type(a) == 'table' then a = a.id end
+  if e == 'announce' then b = #b end
+  say(e, a == nil and '' or a, b == nil and '' or b)
+end }
+takers = { room }
+function feed(body)
+  local m = assert(proto.decode(body))
+  for _, t in ipairs(takers) do if t:take(m) then return true end end
+  return false
+end
+function take(list, n) local s = table.concat(list, '\n', 1, #list) for i = #list, 1, -1 do list[i] = nil end return s end
+function ids() local t = {} for i, m in ipairs(room:list()) do t[i] = m.id end return table.concat(t, ',') end
+";
+
+        private static bool Feed(Script lua, params byte[][] bodies)
+        {
+            bool all = true;
+            foreach (byte[] b in bodies) all &= lua.Call(lua.Globals.Get("feed"), DynValue.NewString(FakeRelay.Text(b))).Boolean;
+            return all;
+        }
+
+        /// <summary>The room's events since the last call, one a line, trailing blanks off.</summary>
+        private static string[] Said(Script lua) =>
+            lua.DoString("return take(said)").String.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.TrimEnd()).ToArray();
+
+        /// <summary>The frame bodies sent since the last call, in hex.</summary>
+        private static string[] Sent(Script lua)
+        {
+            var list = lua.DoString("local s = sent sent = {} return s").Table;
+            return Enumerable.Range(1, list.Length).Select(i => FakeRelay.Hex(list.Get(i).String)).ToArray();
+        }
+
+        private static string Lua(Script lua, string expression) => lua.DoString("return tostring(" + expression + ")").String;
+
+        /// <summary>A Wander room of Yuna's (7, the host) that this client (9) has just joined.</summary>
+        private static byte[] Joined(byte mode = 4, uint host = 7, string settings = "{}") =>
+            FakeRelay.RoomJoined("BCDF", "Besaid", mode, 8, host, 9, settings, new FakeRelay.Member(7, "Yuna"), new FakeRelay.Member(9, "Tidus"));
+
+        [Test]
+        public void ARoomFollowsItsMembersInJoinOrder()
+        {
+            var lua = Libraries(FakeLink);
+            Assert.That(Feed(lua, FakeRelay.MemberJoined(new FakeRelay.Member(5, "early")), FakeRelay.HostChanged(5)), Is.True);
+            Assert.That(Said(lua), Is.Empty, "nothing of a room before it is joined");
+            Feed(lua, Joined(), FakeRelay.FromHex("930700000001c05d0000"), FakeRelay.ReplayDone(0));
+            Assert.That(Said(lua), Is.EqualTo(new[] { "joined", "member 7", "ready" }));
+            Assert.That(Lua(lua, "room.code .. room.name .. room.mode .. room.max_players .. ' ' .. room.host .. ' ' .. room.me"), Is.EqualTo("BCDFBesaid48 7 9"));
+            Assert.That(Lua(lua, "Room.LINKS[room.members[7].link] .. room.members[7].grace_left_ms"), Is.EqualTo("quiet24000"));
+
+            Feed(lua, FakeRelay.MemberJoined(new FakeRelay.Member(3, "Wakka", spectator: 1)), FakeRelay.MemberJoined(new FakeRelay.Member(12, "Lulu")));
+            Assert.That(Lua(lua, "ids()"), Is.EqualTo("7,9,3,12"), "the order they came in, not their ids'");
+            Assert.That(Lua(lua, "room:players()"), Is.EqualTo("3"), "a spectator is no player");
+            Feed(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Yuna R")), FakeRelay.MemberUpdated(new FakeRelay.Member(99, "nobody")));
+            Assert.That(Lua(lua, "room.members[7].name .. room.members[7].link .. ' ' .. ids()"), Is.EqualTo("Yuna R1 7,9,3,12"), "an update keeps the link state and the place");
+            Feed(lua, FakeRelay.MemberLeft(7, 1), FakeRelay.HostChanged(9), FakeRelay.MemberLeft(7, 1));
+            Assert.That(Lua(lua, "ids() .. ' ' .. tostring(room:is_host())"), Is.EqualTo("9,3,12 true"));
+            Assert.That(Said(lua), Is.EqualTo(new[] { "member_joined 3", "member_joined 12", "member 7", "member_left 7 disconnected", "host 9" }));
+
+            Feed(lua, FakeRelay.RoomLeft(2));
+            Assert.That(Said(lua), Is.EqualTo(new[] { "left The host removed you from the room." }));
+            Assert.That(Lua(lua, "room:joined() or room:is_host() or #room:list()"), Is.EqualTo("0"));
+        }
+
+        [Test]
+        public void ALostSessionEndsTheRoomOnceAndTheNextJoinStartsClean()
+        {
+            var lua = Libraries(FakeLink);
+            lua.DoString("room:lost('gone')");
+            Assert.That(Said(lua), Is.Empty);
+            Feed(lua, Joined());
+            lua.DoString("room:lost('gone') room:lost('gone')");
+            Assert.That(Said(lua), Is.EqualTo(new[] { "joined", "left gone" }));
+            Feed(lua, FakeRelay.RoomJoined("GHJK", "", 4, 2, 21, 21, "", new FakeRelay.Member(21, "Tidus")));
+            Assert.That(Lua(lua, "room.code .. ' ' .. ids() .. ' ' .. tostring(room:is_host())"), Is.EqualTo("GHJK 21 true"));
+        }
+
+        [Test]
+        public void SettingsHaveTheirDefaultsAndKeepWhatIsUnknown()
+        {
+            var lua = Libraries(FakeLink);
+            string Value(string key) => Lua(lua, "room.settings.values." + key);
+            // no JSON, a list, wrong types and values out of range all give the defaults
+            foreach (string bad in new[] { "", "not json", "[1,2]", "7", "{\"max_fiends\":\"9\",\"follow_host\":0,\"turn_timeout_s\":4}", "{\"max_fiends\":13,\"turn_timeout_s\":601}" })
+            {
+                Feed(lua, Joined(settings: bad));
+                Assert.That((Value("max_fiends"), Value("follow_host"), Value("turn_timeout_s"), Value("guest_encounters_off"), Value("take_turns"), Value("rally_call"), Value("fiend_master")),
+                    Is.EqualTo(("4", "true", "45", "true", "false", "true", "0")), bad);
+            }
+            Feed(lua, Joined(settings: "{\"max_fiends\":12,\"turn_timeout_s\":0,\"rally_call\":null,\"minimap_prey\":true,\"Zukunft\":{\"é\":[1,[]]},\"none\":[]}"));
+            Assert.That((Value("max_fiends"), Value("turn_timeout_s"), Value("rally_call"), Value("minimap_prey")), Is.EqualTo(("12", "0", "true", "true")));
+            string sent = lua.DoString("return ffxu.bytes.from_utf8(assert(Room.write_settings(room.settings, { max_fiends = 6 }, to_json)))").String;
+            var json = JObject.Parse(sent);
+            Assert.That((int)json["max_fiends"], Is.EqualTo(6));
+            Assert.That((bool)json["minimap_prey"], Is.True);
+            Assert.That(json["none"].ToString(), Is.EqualTo("[]"), "an empty list stays a list");
+            Assert.That((int)json["Zukunft"]["é"][0], Is.EqualTo(1), sent);
+            Assert.That(json["follow_host"], Is.Null, "a default nobody wrote is not written");
+            // ffxu.json reads a null in a list as a gap, which it will not write: refused, never sent as something else
+            Feed(lua, Joined(settings: "{\"Zukunft\":[1,null,2]}"));
+            Assert.That(Lua(lua, "Room.write_settings(room.settings, {}, to_json)"), Is.EqualTo("nil"));
+            Assert.That(Lua(lua, "select(2, Room.write_settings(room.settings, {}, to_json))"), Does.Contain("without a gap"));
+            Feed(lua, FakeRelay.RoomUpdated(1, "{\"max_fiends\":2}"));
+            Assert.That(Value("max_fiends") + " " + Lua(lua, "room.mode"), Is.EqualTo("2 1"));
+            Assert.That(Lua(lua, "Room.write_settings(nil, {}, to_json)"), Is.EqualTo("{}"));
+        }
+
+        [Test]
+        public void OnlyTheAnnounceChannelIsHeardAndSpokenOn()
+        {
+            var lua = Libraries(FakeLink);
+            Assert.That(Lua(lua, "select(2, room:relay(0xF0, 0, 1, 'x'))"), Is.EqualTo("not in a room"));
+            Feed(lua, Joined());
+            Said(lua);
+            foreach (byte channel in new byte[] { 3, 9, 10 }) Feed(lua, FakeRelay.Relayed(7, channel, 0, 1, new byte[] { 1 }));
+            foreach (byte channel in new byte[] { 0, 1, 2, 4, 5, 6, 7, 8, 11, 0xEF, 0xFF }) Feed(lua, FakeRelay.Relayed(7, channel, 0, 1, new byte[] { 1 }));
+            Assert.That(Said(lua), Is.Empty);
+            Assert.That(Lua(lua, "room.dropped .. ' ' .. room.ignored"), Is.EqualTo("3 11"));
+            Feed(lua, FakeRelay.Relayed(7, 0xF0, 1, 2, new byte[] { 0, 255 }), FakeRelay.Relayed(99, 0xF0, 1, 3, new byte[] { 1 }));
+            Assert.That(Said(lua), Is.EqualTo(new[] { "announce 7 2" }), "and a stranger's is no member's");
+            for (int channel = 0; channel < 256; channel++)
+                Assert.That(Lua(lua, "room:relay(" + channel + ", 0, 0, 'x') ~= nil"), Is.EqualTo(channel == 0xF0 ? "true" : "false"), "channel " + channel);
+        }
+
+        [Test]
+        public void ErrorsAreHeardInAndOutOfARoomAndOtherMessagesAreNotTheRooms()
+        {
+            var lua = Libraries(FakeLink);
+            Feed(lua, FakeRelay.Error(3, "no such room"));
+            Assert.That(Said(lua), Is.EqualTo(new[] { "error 3 no such room" }));
+            Assert.That(Feed(lua, FakeRelay.RoomList()), Is.False, "the lobby's");
+        }
     }
 }

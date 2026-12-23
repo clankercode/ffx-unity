@@ -1,0 +1,200 @@
+-- The room as this client knows it, from the relay's messages in the order they came. Plain Lua: nothing here calls
+-- ffxu, so the tests drive it with plain tables. It decides nothing about the link and draws nothing.
+--
+-- Join order on the wire: RoomJoined, the sticky relays, the room's log, ReplayDone, a MemberLink for each member whose
+-- link is not up, one HostPending or HostSettled in a handover room, then live messages. `replaying` is true up to
+-- ReplayDone.
+local room = {}
+room.__index = room
+
+room.MODES = { [1] = "Co-op", [2] = "Fiend Master", [3] = "Hunt", [4] = "Wander" }
+room.WANDER = 4
+room.LINKS = { [0] = "up", [1] = "quiet", [2] = "lost", [3] = "away" }
+room.LEFT = { [0] = "left", [1] = "disconnected", [2] = "was removed", [3] = "timed out", [5] = "lost the connection" }
+room.CLOSED = { [0] = "You left the room.", [2] = "The host removed you from the room.", [4] = "The room was closed." }
+
+-- FFXU's own channel: one sticky announce a member (lib/ffxu_announce.lua).
+room.ANNOUNCE = 0xF0
+-- The channels this version drops unread: battles, duels, blitzball duels. A desktop player's challenge then times out.
+room.DROPPED = { [3] = true, [9] = true, [10] = true }
+-- The channels it sends on. A Pose (channel 1) comes with the presence lane, and claims nothing before it can do it.
+room.SENT = { [room.ANNOUNCE] = true }
+
+-- Room settings: snake_case JSON owned by the game mods. What this version reads, with the default of each (a null, as the
+-- desktop mod writes rally_call for "on", is a missing key). A key not here (full_party_scope: its form is not in the
+-- relay's document) is kept as it came.
+room.DEFAULTS = {
+  guest_encounters_off = true, follow_host = true, overworld_fiends = false, hidden_fiends = false, chasing_fiends = true,
+  flee_and_overkill_pacing = true, max_fiends = 4, take_turns = false, rally = true, rally_call = true, pursuers = false,
+  full_party = false, full_party_no_scale = false, turn_timeout_s = 45, minimap_fiends = true,
+  minimap_prey = false, fiend_master = 0,
+}
+local RANGES = { max_fiends = { 1, 12 }, turn_timeout_s = { 5, 600, zero = true } }
+
+-- Settings from their JSON. `decode` gives a table, or nil for text that is not JSON: then every value is its default.
+-- The table read is kept whole, so a key a newer client wrote goes out again as it came.
+function room.read_settings(text, decode)
+  local raw = decode(text)
+  if type(raw) ~= "table" or #raw > 0 then raw = {} end
+  local values = {}
+  for key, default in pairs(room.DEFAULTS) do
+    local v = raw[key]
+    if type(v) ~= type(default) then v = default end
+    local range = RANGES[key]
+    if range and not (v >= range[1] and v <= range[2]) and not (range.zero and v == 0) then v = default end
+    values[key] = v
+  end
+  return { raw = raw, values = values }
+end
+
+-- The JSON of `settings` with `changes` made: everything else stays, the unknown keys included. Nil and why when the
+-- encoder refuses it (a key nobody here knows whose list holds a null: ffxu.json cannot write that one back).
+function room.write_settings(settings, changes, encode)
+  local out = {}
+  for key, v in pairs(settings and settings.raw or {}) do out[key] = v end
+  for key, v in pairs(changes or {}) do out[key] = v end
+  return encode(out)
+end
+
+-- opts.decode(text), opts.encode(table): JSON. opts.on(event, ...): what changed, once each (all optional).
+-- Events: "joined", "ready" (the replay is over), "left" (why), "member_joined" (member), "member_left" (member, why),
+-- "member" (member), "settings", "host" (id), "error" (code, text), "announce" (member, payload), "pings".
+function room.new(opts)
+  local self = setmetatable({}, room)
+  self.decode, self.encode = opts.decode, opts.encode
+  self.on = opts.on or function() end
+  self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
+  return self
+end
+
+function room:clear()
+  self.code, self.name, self.mode, self.max_players = nil, nil, nil, nil
+  self.host, self.me, self.settings, self.members, self.order = nil, nil, nil, nil, nil
+  self.replaying, self.handover, self.pending = nil, nil, nil
+end
+
+-- In a room?
+function room:joined() return self.code ~= nil end
+function room:is_host() return self.code ~= nil and self.host == self.me end
+
+-- The members in join order.
+function room:list()
+  local out = {}
+  for i, id in ipairs(self.order or {}) do out[i] = self.members[id] end
+  return out
+end
+
+function room:players()
+  local n = 0
+  for _, m in pairs(self.members or {}) do if not m.spectator then n = n + 1 end end
+  return n
+end
+
+local function add(self, m)
+  local old = self.members[m.id]
+  if not old then self.order[#self.order + 1] = m.id end
+  -- a member's record outlives an update, with what other messages said of it
+  local member = old or { link = 0, grace_left_ms = 0 }
+  member.id, member.name, member.color, member.ready, member.role = m.id, m.name, m.color, m.ready, m.role
+  member.spectator, member.ping_ms = m.spectator, m.ping_ms
+  self.members[m.id] = member
+  return member, old == nil
+end
+
+local take = {}
+
+function take.RoomJoined(self, m)
+  self:clear()
+  self.code, self.name, self.mode, self.max_players, self.host, self.me = m.code, m.name, m.mode, m.max_players, m.host, m.you
+  self.settings = room.read_settings(m.settings, self.decode)
+  self.members, self.order, self.replaying, self.handover = {}, {}, true, false
+  for _, member in ipairs(m.members) do add(self, member) end
+  self.on("joined")
+end
+
+function take.ReplayDone(self)
+  if not self.replaying then return end
+  self.replaying = false
+  self.on("ready")
+end
+
+function take.MemberJoined(self, m)
+  local member, new = add(self, m.member)
+  self.on(new and "member_joined" or "member", member)
+end
+
+function take.MemberUpdated(self, m)
+  if self.members[m.member.id] then self.on("member", (add(self, m.member))) end
+end
+
+function take.MemberLeft(self, m)
+  local member = self.members[m.id]
+  if not member then return end
+  self.members[m.id] = nil
+  for i, id in ipairs(self.order) do if id == m.id then table.remove(self.order, i) break end end
+  self.on("member_left", member, room.LEFT[m.reason] or "left")
+end
+
+function take.MemberLink(self, m)
+  local member = self.members[m.id]
+  if not member then return end
+  member.link, member.grace_left_ms = m.state, m.grace_left_ms
+  self.on("member", member)
+end
+
+-- Pings only: a table is not counted by the relay, so its link states may be older than the last MemberLink.
+function take.LinkTable(self, m)
+  for _, row in ipairs(m.members) do
+    local member = self.members[row.id]
+    if member then member.ping_ms = row.ping_ms end
+  end
+  self.on("pings")
+end
+
+-- A room without handover: the relay names the next host itself.
+function take.HostChanged(self, m)
+  self.host = m.host
+  self.on("host", m.host)
+end
+
+function take.RoomUpdated(self, m)
+  self.mode, self.settings = m.mode, room.read_settings(m.settings, self.decode)
+  self.on("settings")
+end
+
+function take.Relayed(self, m)
+  if room.DROPPED[m.channel] then self.dropped = self.dropped + 1 return end
+  local member = self.members[m.from]
+  if m.channel == room.ANNOUNCE and member then self.on("announce", member, m.payload) return end
+  self.ignored = self.ignored + 1
+end
+
+function take.RoomLeft(self, m)
+  self:clear()
+  self.on("left", room.CLOSED[m.reason] or "You are out of the room.")
+end
+
+-- One message of the relay's. True when it was the room's (used, or lawfully ignored); false for another module's.
+function room:take(m)
+  if m.type == "Error" then self.on("error", m.code, m.message) return true end
+  local f = take[m.type]
+  if not f then return false end
+  if self.code or m.type == "RoomJoined" then f(self, m) end
+  return true
+end
+
+-- The session is gone, and the room with it (the relay's ids mean nothing in the next one).
+function room:lost(why)
+  if not self.code then return end
+  self:clear()
+  self.on("left", why)
+end
+
+-- A relay message to send, or nil and why: this version sends on its own channel alone.
+function room:relay(channel, target, flags, payload)
+  if not self.code then return nil, "not in a room" end
+  if not room.SENT[channel] then return nil, "this version sends nothing on channel " .. channel end
+  return { type = "Relay", channel = channel, target = target, flags = flags, payload = payload }
+end
+
+return room
