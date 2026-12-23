@@ -52,6 +52,18 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B596 mp-bytes (mod API 57): LANDED bd65c39e3 (lane d3a0f15a5)
+Multiplayer stage 1, owner request 2026-12-23. `ffxu.bytes` (little-endian writer/reader, utf8/str16, deflate,
+`inflate(s, max)`, fnv1a, hex), `ffxu.json` (strict, 64 KiB, 8 deep), `ffxu.clock.ms()`; `string.byte` gives 255
+for byte 255 for every mod (vendored MoonSharp). Three Opus 5.6 high review rounds (stepped workflow
+`mp-bytes-review`): r1 1 major + 7 minors (inflate rebuilt its tables for every empty block: about 4 s for one
+message), r2 1 major + 2 minors (a hostile 36 KB stream took 5 ms; now refused after 0.9 ms), r3 pass. Batch 272
+POSTLAND OK 602/601/0/1. Follow-ups (minor, r3): (a) `ModInflate.cs:51` can refuse a valid stream from an
+unflushed zlib memLevel 1 encoder; the docs name only frequent flushing; (b) `ModJson.cs:128,283` about 1 in 10,000
+random doubles reads one ulp off on another client (f32 and whole numbers up to 2^53 exact); (c)
+`ModHost.Api57.cs:62` the u64 range error names 9007199254740990 as the limit, but 2^53 is accepted (text only).
+`max` = 1 MiB does not fit a handler; the docs say to refuse long streams by length first.
+
 ## B594 wedding-train-fabric: LANDED 944732ee8 (lane 154c3b0bf)
 Owner report hiku05 (build 285): the wedding train moved "like a jellyfish". Cause: its panels are separate drape
 chains sharing skin with nothing holding them together (seams stretched +309-752 % walking), and an underdamped rest
