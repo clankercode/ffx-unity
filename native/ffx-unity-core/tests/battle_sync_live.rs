@@ -207,7 +207,8 @@ impl Play {
 
     /// The state hash of the parked game, worked out here from the written definition
     /// (docs/multiplayer-battle-tap.md) and the dev memory export: nothing of the tap's.
-    fn state_hash(&self) -> u32 {
+    /// `later`: commands queued after the cue, left out of their count.
+    fn state_hash(&self, later: u8) -> u32 {
         const PARTS: [(usize, usize); 8] = [
             (0x00e, 2), (0x594, 8), (0x5bc, 2), (0x5d0, 8), (0x606, 18), (0x65c, 8), (0xdc8, 1), (0xdcc, 3),
         ];
@@ -218,7 +219,7 @@ impl Play {
             PARTS.iter().for_each(|&(at, n)| bytes.extend_from_slice(&r[at..at + n]));
         }
         bytes.extend(self.memory(RAND_FIXED, 2));
-        bytes.extend(self.memory(COMMAND_CUES, 1));
+        bytes.push(self.memory(COMMAND_CUES, 1)[0].wrapping_sub(later));
         bytes.iter().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193))
     }
 
@@ -355,7 +356,7 @@ fn play_turns(folder: &Path) {
         }
     }
     assert!(p.auto_battle(), "auto-battle never came on");
-    let (mut last, mut turns, mut settled) = (p.status(), Vec::new(), 0);
+    let (mut last, mut turns, mut queued) = (p.status(), Vec::new(), Vec::new());
     for _ in 0..9000 {
         p.step();
         let s = p.status();
@@ -366,9 +367,12 @@ fn play_turns(folder: &Path) {
             continue;
         }
         assert_eq!((s.battle, s.turn), (1, last.turn + 1), "one more turn, none missed");
-        // the update goes on after the cue: where nothing hashed changes in the rest of it, the parked
-        // game's own bytes give the same hash
-        settled += u32::from(p.state_hash() == s.hash);
+        // the update goes on after the cue, and a monster's own command joins the queue in the rest of it:
+        // the parked game's bytes give the same hash, but for that one command in the count
+        if p.state_hash(0) != s.hash {
+            assert_eq!(p.state_hash(1), s.hash, "turn {} actor {}: not the game's state", s.turn, s.actor);
+            queued.push((s.turn, s.actor));
+        }
         turns.push((s.turn, s.actor, s.hash, s.update));
         last = s;
     }
@@ -376,9 +380,8 @@ fn play_turns(folder: &Path) {
     for (turn, actor, hash, update) in &turns {
         eprintln!("  turn {turn} actor {actor} hash {hash:08x} update {update}");
     }
-    eprintln!("{settled} of {} hashes equal the parked game's at the end of their update", turns.len());
+    eprintln!("all {} hashes are the parked game's; one command queued since at (turn, actor) {queued:?}", turns.len());
     assert!(turns.len() >= 3, "the battle never took 3 turns: {}", p.state());
-    assert!(settled * 2 > turns.len() as u32, "the tap's hash is not the game's state");
     // the events tell the same battle, whole
     let events = p.events();
     let start = p.start().unwrap().0;

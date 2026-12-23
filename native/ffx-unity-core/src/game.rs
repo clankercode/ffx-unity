@@ -1468,7 +1468,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle_sync::leaving(&mut mem, |m| crate::battle::leave_battle(m)) {
+                    let line = match crate::battle_sync::leaving(&mut mem, crate::battle::leave_battle) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };

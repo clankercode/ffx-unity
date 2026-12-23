@@ -389,6 +389,7 @@ fn headless_real_clock_and_besaid_devsave() {
     else {
         return;
     };
+    let _one = crate::battle_sync::one_game(); // the battle tap's tests play games of their own
     let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     let time = SystemTime::now()
