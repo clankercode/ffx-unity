@@ -32,6 +32,19 @@ unsafe extern "C" {
     fn ffxu_save_availability(g: *mut GameHandle) -> i32;
     fn ffxu_request_save_pack(g: *mut GameHandle) -> i32;
     fn ffxu_saves_test_hook(g: *mut GameHandle, action: i32) -> i32;
+    fn ffxu_take_save_pack(g: *mut GameHandle, bytes: *mut u8, cap: u32, text: *mut c_char, text_cap: u32) -> i32;
+    fn ffxu_request_load_pack(g: *mut GameHandle, bytes: *const u8, len: u32, book: i32) -> i32;
+    fn ffxu_take_save_load(g: *mut GameHandle, text: *mut c_char, cap: u32) -> i32;
+    fn ffxu_request_title(g: *mut GameHandle) -> i32;
+    fn ffxu_enable_dev_battle_win();
+    fn ffxu_request_battle(g: *mut GameHandle, field: i64, group: i64, formation: i64) -> i32;
+    fn ffxu_request_battle_win(g: *mut GameHandle) -> i32;
+    fn ffxu_request_battle_leave(g: *mut GameHandle) -> i32;
+    fn ffxu_set_focus(g: *mut GameHandle, focused: i32);
+    fn ffxu_scan_input(g: *mut GameHandle, scan: i64, down: i32);
+    fn ffxu_eval_write(g: *mut GameHandle, addr: u32, data: *const u8, len: u32) -> i32;
+    fn ffxu_eval_write_result(g: *mut GameHandle, buf: *mut c_char, cap: u32) -> i32;
+    fn ffxu_save_borrow_commanded(g: *mut GameHandle, characters: u32) -> i32;
     fn ffxu_save_borrow_state(g: *mut GameHandle) -> i32;
     fn ffxu_request_save_borrow(g: *mut GameHandle, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_request_save_abort(g: *mut GameHandle) -> i32;
@@ -85,11 +98,15 @@ fn in_child(test: &str, scene: fn(&Run)) {
 struct Run {
     g: *mut GameHandle,
     saves: PathBuf,
+    /// The scene stopped the game itself.
+    stopped: std::cell::Cell<bool>,
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
-        unsafe { ffxu_stop(self.g, 10.0) };
+        if !self.stopped.get() {
+            unsafe { ffxu_stop(self.g, 10.0) };
+        }
     }
 }
 
@@ -106,12 +123,16 @@ impl Run {
         let dir = CString::new(std::env::var("FFX_GAME_DIR").unwrap()).unwrap();
         let docs = CString::new(documents.to_str().unwrap()).unwrap();
         let mut error = [0; 512];
-        unsafe { ffxu_enable_dev_eval() };
+        unsafe {
+            ffxu_enable_dev_eval();
+            ffxu_enable_dev_battle_win();
+        }
         let g = unsafe { ffxu_start(dir.as_ptr(), docs.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
         let run = Self {
             g,
             saves: documents.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster/FINAL FANTASY X"),
+            stopped: std::cell::Cell::new(false),
         };
         run.wait("boot", || {
             run.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && unsafe { ffxu_snapshot_update(g) } > 30
@@ -131,12 +152,37 @@ impl Run {
     }
 
     fn wait(&self, what: &str, mut ready: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + Duration::from_secs(40);
         while !ready() {
-            assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.state());
-            assert!(Instant::now() < deadline, "{what}: {}", self.state());
+            assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.place());
+            assert!(Instant::now() < deadline, "{what}: {}", self.place());
             sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Where the game stands, for a failure's text.
+    fn place(&self) -> String {
+        let s = self.state();
+        let word = |addr| {
+            let mut b = [0u8; 4];
+            let n = unsafe { ffxu_eval_read(self.g, addr, b.as_mut_ptr(), 4) };
+            if n == 4 { format!("{:#x}", u32::from_le_bytes(b)) } else { "?".into() }
+        };
+        format!(
+            "map {} update {} event frame {}; battle {} end {} {} busy {} jump {} menus {} reserve {} gains {}; {}",
+            s["map"],
+            s["updates"],
+            s["event_frame"],
+            word(0x0112_a8e0),
+            word(0x0112_c9f0),
+            word(0x0112_c9f4),
+            word(0x0112_a8e4),
+            word(0x0133_084c),
+            word(0x0184_08ec),
+            word(0x012f_bc38),
+            word(0x0231_0ea0),
+            s["outcome"]
+        )
     }
 
     /// Waits for free control in `map` in an update after `after` (a request is answered before its move).
@@ -206,10 +252,11 @@ impl Run {
         self.result("save borrow")
     }
 
-    /// The one "restored" event since the last look; the guard is off.
+    /// The one "restored" event since the last look; the guard is off. Presses Confirm now and then: the results
+    /// screen (after a flee too) and the game over's wait for it.
     fn restored(&self) -> serde_json::Value {
         let mut all = Vec::new();
-        self.wait("restored", || {
+        self.confirm_until("restored", || {
             all.extend(self.events());
             all.iter().any(|e| e["kind"] == "restored")
         });
@@ -374,5 +421,226 @@ fn a_borrow_and_its_restore_give_the_block_back() {
         assert_eq!(total(&paid, 6), total(&own, 6) + rikku, "only who has joined: {e}");
         run.park(false);
         assert!(run.call_writers().contains("auto 0 file 0"), "the writers write again");
+    });
+}
+
+/// The guest commands the whole party.
+const COMMANDED: u32 = 0x7f;
+
+impl Run {
+    /// Borrows [`host_block`] while the game is parked; the player's own block as it was.
+    fn borrowed(&self) -> Vec<u8> {
+        self.park(true);
+        let own = self.block();
+        assert_eq!(self.borrow(&host_block(&own)), "save borrow: the live block is the host's");
+        self.events();
+        assert_eq!(unsafe { ffxu_save_borrow_commanded(self.g, COMMANDED) }, 1);
+        self.park(false);
+        own
+    }
+
+    /// Starts Besaid's battle 6 and waits until it is on (its own opening done).
+    fn fight(&self) {
+        assert_eq!(unsafe { ffxu_request_battle(self.g, 6, 0, 0) }, 1);
+        self.wait("battle", || self.read(0x0112_a8e0, 1)[0] == 1);
+        assert_eq!(unsafe { ffxu_save_borrow_state(self.g) }, 1);
+    }
+
+    /// Asks with `ask` until the battle is ending (a busy battle says so and is asked again).
+    fn until_ending(&self, what: &str, ask: impl Fn()) {
+        let mut next = 0;
+        self.wait(what, || {
+            let now = self.updates();
+            if self.read(0x0112_a8e0, 1)[0] != 1 {
+                return true;
+            }
+            if now >= next {
+                ask();
+                next = now + 30;
+            }
+            false
+        });
+    }
+
+    /// Presses Confirm now and then until `done` (the results screen's pages).
+    fn confirm_until(&self, what: &str, mut done: impl FnMut() -> bool) {
+        unsafe { ffxu_set_focus(self.g, 1) };
+        let mut n = 0u32;
+        self.wait(what, || {
+            if done() {
+                return true;
+            }
+            unsafe { ffxu_scan_input(self.g, 0x1c, i32::from(n % 40 < 12)) };
+            n += 1;
+            false
+        });
+        unsafe { ffxu_scan_input(self.g, 0x1c, 0) };
+    }
+
+    fn write(&self, addr: u32, bytes: &[u8]) {
+        assert_eq!(unsafe { ffxu_eval_write(self.g, addr, bytes.as_ptr(), bytes.len() as u32) }, 1, "{}", self.error());
+        let mut said = String::new();
+        self.wait("write", || {
+            said = text(|b, n| unsafe { ffxu_eval_write_result(self.g, b, n) });
+            !said.is_empty()
+        });
+        assert!(said.starts_with("eval write: "), "{said}");
+    }
+}
+
+/// The restored block is the player's own: every byte at the moment it went back (`differs`, read natively before
+/// the game's next step), and all but the clock in the first look from outside.
+fn assert_own(e: &serde_json::Value, exit: &str) {
+    assert_eq!((&e["exit"], &e["differs"]), (&exit.into(), &0.into()), "{e}");
+    if !matches!(exit, "win" | "restore") {
+        assert!(e["spoils"] == serde_json::json!({}) || e["spoils"]["gil"] == 0, "{e}");
+    }
+}
+
+#[test]
+fn a_win_restores_after_the_results_have_paid() {
+    in_child("a_win_restores_after_the_results_have_paid", |run| {
+        let own = run.borrowed();
+        run.fight();
+        // What a fight earns, written where the game keeps it (the win is forced, no monster fell): 777 gil and
+        // two items in the live block, 300 AP for Tidus and for Seymour, who both took part.
+        let live = run.block();
+        run.write(SAVE + GIL as u32, &(u32_at(&live, GIL) + 777).to_le_bytes());
+        run.write(SAVE + 0x40cc, &[live[0x40cc] + 2]);
+        for chr in [0u32, 7] {
+            run.write(0x0231_0ec4 + chr, &[1]);
+            let had = u32_at(&run.read(0x0231_0ed8 + 4 * chr, 4), 0);
+            run.write(0x0231_0f20 + 4 * chr, &(had + 300).to_le_bytes());
+        }
+        run.until_ending("win", || assert_eq!(unsafe { ffxu_request_battle_win(run.g) }, 1));
+        let mut paying = false;
+        let mut all = Vec::new();
+        run.confirm_until("results", || {
+            let results = u32_at(&run.read(0x0184_08ec, 4), 0) & 0x20000 != 0;
+            if results {
+                paying = true;
+                assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1, "still the host's while the results pay");
+            }
+            all.extend(run.events());
+            all.iter().any(|e| e["kind"] == "restored")
+        });
+        let e = all.iter().find(|e| e["kind"] == "restored").unwrap();
+        assert!(paying, "the results screen was seen: {e}");
+        assert_own(e, "win");
+        assert_eq!(e["errors"], serde_json::json!([]), "{e}");
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 0);
+        run.field(BESAID, run.updates());
+        let now = run.block();
+        assert_eq!(e["spoils"], serde_json::json!({"gil": 777, "items": [[0x2000, 2]], "ap": [[0, 300]]}), "{e}");
+        assert_eq!(u32_at(&now, GIL), u32_at(&own, GIL) + 777);
+        assert_eq!(u32_at(&now, 0x55cc + 0x14), u32_at(&own, 0x55cc + 0x14) + 300, "Tidus's AP in all");
+        assert_eq!(now[NAMES], own[NAMES]);
+        assert_eq!(now[CONFIG..CONFIG + 4], own[CONFIG..CONFIG + 4]);
+    });
+}
+
+#[test]
+fn a_flee_restores() {
+    in_child("a_flee_restores", |run| {
+        run.borrowed();
+        run.fight();
+        run.until_ending("flee", || assert_eq!(unsafe { ffxu_request_battle_leave(run.g) }, 1));
+        assert_own(&run.restored(), "flee");
+    });
+}
+
+#[test]
+fn a_game_over_restores_before_the_title() {
+    in_child("a_game_over_restores_before_the_title", |run| {
+        run.borrowed();
+        run.fight();
+        // What `battle::lose_battle` writes (its request needs a self-test's argument): the party fell.
+        run.until_ending("game over", || {
+            run.write(0x0112_a8e4, &[0]);
+            run.write(0x0112_c9f1, &[1]);
+            run.write(0x0112_a8e0, &[2]);
+        });
+        assert_own(&run.restored(), "game over");
+        run.wait("title", || run.state()["map"] == 0x17);
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 0);
+    });
+}
+
+#[test]
+fn an_abort_in_battle_restores_at_its_end() {
+    in_child("an_abort_in_battle_restores_at_its_end", |run| {
+        run.borrowed();
+        run.fight();
+        assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+        assert_eq!(run.result("save abort"), "save abort: waits for the battle to end");
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1, "the guard stays on");
+        let before = run.slots();
+        run.call_writers();
+        assert_eq!(run.slots(), before);
+        run.until_ending("leave", || assert_eq!(unsafe { ffxu_request_battle_leave(run.g) }, 1));
+        assert_own(&run.restored(), "abort");
+    });
+}
+
+#[test]
+fn a_save_load_restores_first() {
+    in_child("a_save_load_restores_first", |run| {
+        assert_eq!(unsafe { ffxu_request_save_pack(run.g) }, 1);
+        let mut pack = vec![0u8; 0x6900];
+        let mut said = vec![0; 4096];
+        run.wait("pack", || unsafe {
+            ffxu_take_save_pack(run.g, pack.as_mut_ptr(), 0x6900, said.as_mut_ptr(), 4096) == 1
+        });
+        let load = || {
+            let asked = run.updates();
+            assert_eq!(unsafe { ffxu_request_load_pack(run.g, pack.as_ptr(), 0x6900, 0) }, 1, "{}", run.error());
+            asked
+        };
+        let loaded = |asked| {
+            run.field(BESAID, asked + 30);
+            run.wait("load answer", || unsafe { ffxu_take_save_load(run.g, said.as_ptr().cast_mut(), 4096) == 1 });
+            run.block()
+        };
+        // What this load gives without a borrow (the game sets the names itself).
+        let alone = loaded(load());
+        run.borrowed();
+        let asked = load();
+        assert_own(&run.restored(), "load");
+        let now = loaded(asked);
+        for part in [0x3d0c..0x3d10, 0x3d48..0x3d4c, 0x3ecc..0x4200, 0x55cc..0x6034, NAMES] {
+            assert_eq!(differences(&now[part.clone()], &alone[part.clone()]), [""; 0], "{part:#x?}");
+        }
+    });
+}
+
+#[test]
+fn a_developer_save_ends_the_borrow() {
+    in_child("a_developer_save_ends_the_borrow", |run| {
+        run.borrowed();
+        assert_eq!(unsafe { ffxu_request_devsave(run.g, 11) }, 1);
+        assert_eq!(run.restored()["exit"], "devsave");
+    });
+}
+
+#[test]
+fn the_way_to_the_title_restores() {
+    in_child("the_way_to_the_title_restores", |run| {
+        run.borrowed();
+        assert_eq!(unsafe { ffxu_request_title(run.g) }, 1);
+        assert_own(&run.restored(), "title");
+        run.wait("title", || run.state()["map"] == 0x17);
+    });
+}
+
+#[test]
+fn a_stopped_game_holds_nothing() {
+    in_child("a_stopped_game_holds_nothing", |run| {
+        run.borrowed();
+        run.fight();
+        let state = || unsafe { ffxu_save_borrow_state(std::ptr::null_mut()) };
+        assert_eq!(state(), 1);
+        assert_eq!(unsafe { ffxu_stop(run.g, 10.0) }, 1);
+        run.stopped.set(true);
+        assert_eq!(state(), 0);
     });
 }
