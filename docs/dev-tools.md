@@ -2719,6 +2719,54 @@ queue itself), and the client's own `python3 -I tools/tests/test_lua_eval_client
 the request and reply files, the test-box script under the local `sh`, start/stop/once with
 stand-in launchers; no player and no ssh).
 
+## Multiplayer, live (lane B607): `tools/mp-pair.sh`
+
+Runs the bundled multiplayer mod in real players against a relay on this machine, and ends with PASS or FAIL.
+
+```
+export FFXU_MP_BIN=DIR              # the folder with ffx-multiplayer-server and ffxmp-bot
+export FFXU_XLEFT_DIR=DIR           # your lane's run folder on the player's box, as for tools/test-box.sh (not published)
+tools/mp-pair.sh --bot              # one player, and the relay's test bot walking a circle beside it
+tools/mp-pair.sh --two              # two players: PairA makes a Wander room, PairB joins it by its code
+tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay needed
+```
+
+| Flag | |
+| --- | --- |
+| `--host auto\|test-box\|local-box` | Where the players run. `auto` (the default): test-box while it has the free hidden slots, else local-box. |
+| `--player DIR`, `--no-sync` | The player to sync (this checkout's `.build/player/linux64`), or the one already on the box. |
+| `--mod DIR` | The mod to copy (this checkout's bundled `mods/multiplayer`). |
+| `--devsave N` | The developer save the players start on (7). |
+| `--relay URL` | A relay that already runs, `ws://127.0.0.1:PORT/ffxmp` or `tcp://127.0.0.1:PORT`. |
+| `--timeout S` | The whole wait, boots included (900). |
+| `--shot` | A picture of each player at the end, into the run folder. |
+
+**It never contacts the public relay.** It starts its own on a free port of 127.0.0.1 and refuses any other `--relay`
+(exit 2). A player on another box reaches it through an ssh tunnel that listens on that box's own 127.0.0.1.
+
+**What runs.** Players start hidden through `tools/test-box.sh (not published)`, each with its own data folder, `--allow-network-mods` and
+`--net-relay`. The mod is off by default, so each player gets a copy, switched on, with a driver at its end that calls
+what the window's buttons call (nobody clicks). `lib/pair.lua` in the copy counts the poses each figure takes.
+
+**PASS (exit 0)** means that all of these were seen; **FAIL (exit 1)** names the first that was not, and why the run
+ended (a process that went, the mod's own error, the time):
+
+- each player is in the field, connected, and in a Wander room;
+- `--bot`: the bot joined; at least three of the player's Poses reached it, all of them whole, naming the player's room,
+  with `caps` and `caps2` 0; the player has the bot in its room and shows its figure;
+- `--two`: both are in the same room, each has the other in it, and each shows the other's figure.
+
+"Shows its figure" means that the host took three poses or more for a visible figure in the player's room. It does not
+look at the picture: use `--shot` for that. While the mod has no figures, that step is left out and the line says
+`PASS (without figures: ...)`.
+
+With `--two` both players start on the same save, so they stand on the same spot and nobody walks: a figure of the same
+character is hidden in the player's own body, and only its name tag tells in the picture. Walking is seen with `--bot`.
+
+**Logs:** `.scratch/mp-pair/runs/<stamp>/`: `steps.log` (each step with its second), `verdict.txt`, `relay.log`,
+`bot.jsonl`, `A.mod.log` and `B.mod.log` (the mod's lines), `A.player.log` and `B.player.log` (whole), `pids`. Every
+process is stopped by its own PID however the run ends; a player is asked to quit first.
+
 ## Atel scripts viewer & live debugger
 
 The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:
