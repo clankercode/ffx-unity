@@ -681,6 +681,175 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps));
         }
 
+        // ---- lib/place.lua: the name of the place each is in ----------------------------------------------------------
+
+        /// <summary>A Place as another client writes it: u8 10, u16 room, then the name behind its u16 length.</summary>
+        private static byte[] Place(ushort room, string name, byte kind = 10)
+        {
+            byte[] text = System.Text.Encoding.UTF8.GetBytes(name);
+            return new[] { kind }.Concat(BitConverter.GetBytes(room)).Concat(BitConverter.GetBytes((ushort)text.Length)).Concat(text).ToArray();
+        }
+
+        private static string Shown(Player p)
+        {
+            p.Frame(250); // the window is drawn four times a second
+            return string.Join("; ", p.Item("members").Cards.Select(c => $"{c.Title}|{c.Sub}|{(c.Chips.Any(x => x.Text == "here") ? "here" : "")}"));
+        }
+
+        private static List<string> Places(Player p)
+        {
+            var list = p.Relays().Where(r => r.Channel == 2).ToList();
+            foreach (var r in list) Assert.That((r.Target, r.Flags), Is.EqualTo((0u, (byte)0)), "to the others, not kept by the relay");
+            return list.Select(r => FakeRelay.Hex(r.Payload)).ToList();
+        }
+
+        private static void Enter(Player p, int map, string name)
+        {
+            (p.State.Map, p.State.MapName) = (map, name);
+            p.Host.Fire(ModEvent.RoomEnter, map, 0, name);
+        }
+
+        [Test]
+        public void APlaceIsItsRoomAndItsNameInUtf8()
+        {
+            var lua = Libraries();
+            var encode = lua.DoString("return require('lib.place').encode");
+            var decode = lua.DoString("return require('lib.place').decode");
+            foreach (var (room, name) in new[] { ((ushort)7, "Besaid - Village"), ((ushort)0xFFFF, "\u30D3\u30B5\u30A4\u30C9\u5CF6"), ((ushort)300, "\u00CEle \uD83C\uDFDD"), ((ushort)1, "") })
+            {
+                byte[] sent = lua.Call(encode, room, name).ToScalar().String.Select(c => (byte)c).ToArray();
+                Assert.That(FakeRelay.Hex(sent), Is.EqualTo(FakeRelay.Hex(Place(room, name))), name);
+                var back = lua.Call(decode, FakeRelay.Text(sent)).ToScalar().Table;
+                Assert.That((back.Get("room").Number, back.Get("name").String), Is.EqualTo(((double)room, name)));
+            }
+        }
+
+        [TestCase("a", 96, 1)]
+        [TestCase("\u00EE", 48, 2)]
+        [TestCase("\u5CF6", 32, 3)]
+        [TestCase("\uD83C\uDFDD", 24, 4)]
+        public void ALongNameIsCutBetweenTwoLetters(string letter, int most, int bytes)
+        {
+            var lua = Libraries();
+            var encode = lua.DoString("return require('lib.place').encode");
+            string Of(string name) => FakeRelay.Hex(lua.Call(encode, 7, name).ToScalar().String.Select(c => (byte)c).ToArray());
+            string Times(int n) => string.Concat(Enumerable.Repeat(letter, n));
+            Assert.That(Of(Times(most)), Is.EqualTo(FakeRelay.Hex(Place(7, Times(most)))), "just fits");
+            Assert.That(Of(Times(most + 1)), Is.EqualTo(FakeRelay.Hex(Place(7, Times(most)))), "one too many");
+            // one letter of a single byte first: the last one would end past the 96
+            int fit = (96 - 1) / bytes;
+            Assert.That(Of("x" + Times(200)), Is.EqualTo(FakeRelay.Hex(Place(7, "x" + Times(fit)))), "no half letter");
+        }
+
+        [Test]
+        public void APlaceThatDoesNotReadIsDropped()
+        {
+            var lua = Libraries();
+            var decode = lua.DoString("return require('lib.place').decode");
+            bool Reads(byte[] payload) => lua.Call(decode, FakeRelay.Text(payload)).ToScalar().Type == DataType.Table;
+            byte[] good = Place(7, "Besaid");
+            for (int size = 0; size < good.Length; size++) Assert.That(Reads(good.Take(size).ToArray()), Is.False, size + " bytes");
+            Assert.That(Reads(good), Is.True);
+            Assert.That(Reads(good.Concat(new byte[] { 1, 2, 3 }).ToArray()), Is.True, "a later version's tail");
+            Assert.That(Reads(Place(7, "Besaid", kind: 2)), Is.False, "another kind");
+            Assert.That(Reads(Place(7, new string('a', 96))), Is.True);
+            Assert.That(Reads(Place(7, new string('a', 97))), Is.False, "longer than a name may be");
+            Assert.That(Reads(new byte[] { 10, 7, 0, 2, 0, 0xC3, 0x28 }), Is.False, "not UTF-8");
+            var odd = lua.Call(decode, FakeRelay.Text(Place(7, "A\nB\tC"))).ToScalar().Table;
+            Assert.That(odd.Get("name").String, Is.EqualTo("A B C"), "one line, whatever is in it");
+        }
+
+        [Test]
+        public void OurPlaceGoesOutOnJoiningAndOnEachRoomChangeAndNotOtherwise()
+        {
+            using var p = new Player(_dir, join: false);
+            (p.State.Map, p.State.MapName) = (7, "Besaid - Village");
+            p.Leader(1);
+            p.Frames(60);
+            Assert.That(Places(p), Is.Empty, "not in a room of players");
+            p.Say(Player.Room(), FakeRelay.ReplayDone(0));
+            Assert.That(Places(p), Is.EqualTo(new[] { FakeRelay.Hex(Place(7, "Besaid - Village")) }));
+            p.Frames(200, before: i => p.Leader(i));
+            Assert.That(Places(p), Is.Empty, "walking about in it");
+
+            // the map's number turns before the load is over and its name is known
+            p.State.Map = 8;
+            p.Frames(100);
+            Assert.That(Places(p), Is.Empty, "still loading");
+            Enter(p, 8, "Besaid - Beach");
+            p.Frames(100);
+            Assert.That(Places(p), Is.EqualTo(new[] { FakeRelay.Hex(Place(8, "Besaid - Beach")) }));
+            // the name of the last place on the first frame of a room, put right a little later
+            Enter(p, 9, "Besaid - Beach");
+            p.Frames(10);
+            p.State.MapName = "S.S. Liki - Deck";
+            p.Frames(100);
+            Assert.That(Places(p), Is.EqualTo(new[] { FakeRelay.Hex(Place(9, "Besaid - Beach")), FakeRelay.Hex(Place(9, "S.S. Liki - Deck")) }));
+            // a room without a name says nothing, until it has one
+            Enter(p, 10, "");
+            p.Frames(100);
+            Assert.That(Places(p), Is.Empty);
+            p.State.MapName = "Kilika - Port";
+            p.Frames(100);
+            Assert.That(Places(p), Is.EqualTo(new[] { FakeRelay.Hex(Place(10, "Kilika - Port")) }));
+        }
+
+        [Test]
+        public void APlaceWaitsForTheReplayAndGoesOutAgainWhenTheLinkRefusesIt()
+        {
+            using var p = new Player(_dir, join: false);
+            p.State.MapName = "Besaid - Village";
+            p.Say(Player.Room());
+            p.Frames(30);
+            Assert.That(Places(p), Is.Empty, "the replay is not over");
+            p.Say(FakeRelay.ReplayDone(0));
+            Assert.That(Places(p).Count, Is.EqualTo(1));
+            var body = new byte[] { 0x02 };
+            while (p.Link.Send(body) == null) { }
+            Enter(p, 8, "Besaid - Beach");
+            p.Frame(0);
+            Assert.That(Places(p), Is.Empty, "the link takes no more");
+            p.Frames(20, 60);
+            Assert.That(Places(p), Is.EqualTo(new[] { FakeRelay.Hex(Place(8, "Besaid - Beach")) }), "once, when it does again");
+        }
+
+        [Test]
+        public void TheMembersCardsSayWhereEachIs()
+        {
+            using var p = new Player(_dir);
+            Assert.That(Shown(p), Is.EqualTo("Yuna||; Tidus||"), "nothing is known yet");
+            p.State.MapName = "Besaid - Village";
+            Enter(p, 7, "Besaid - Village");
+            p.Say(p.From(7, 2, Place(20, "Luca - Dock 3")));
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Luca - Dock 3|; Tidus|Besaid - Village|"));
+            p.Say(p.From(7, 2, Place(7, "Besaid - Village")));
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|here; Tidus|Besaid - Village|"));
+            foreach (byte[] bad in new[] { new byte[] { 10, 7 }, Place(20, "Luca", kind: 2), Place(20, new string('a', 97)), new byte[] { 10, 7, 0, 1, 0, 0xFF } })
+                p.Say(p.From(7, 2, bad));
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|here; Tidus|Besaid - Village|"), "what does not read changes nothing");
+            // it is we who go
+            Enter(p, 8, "Besaid - Beach");
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|; Tidus|Besaid - Beach|"));
+            // a stranger's place, and one said in our own name
+            p.Say(p.From(99, 2, Place(20, "Luca")), p.From(9, 2, Place(20, "Luca")));
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|; Tidus|Besaid - Beach|"));
+            // gone and back: a new stay, nothing known
+            p.Say(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Yuna")));
+            Assert.That(Shown(p), Is.EqualTo("Tidus|Besaid - Beach|; Yuna||"));
+        }
+
+        [Test]
+        public void WhoWasThereBeforeUsIsKnownByTheirPose()
+        {
+            // the relay keeps poses for who comes later, and no places
+            using var p = new Player(_dir);
+            Enter(p, 7, "Besaid - Village");
+            p.Say(p.From(7, 1, Pose(room: 7)));
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|here; Tidus|Besaid - Village|"), "here: so in the place we are in");
+            p.Say(p.From(7, 1, Pose(room: 20)));
+            Assert.That(Shown(p), Is.EqualTo("Yuna||; Tidus|Besaid - Village|"), "somewhere else, and nobody said where");
+        }
+
         // ---- lib/room.lua: the channels whose newest message counts ---------------------------------------------------
 
         [Test]

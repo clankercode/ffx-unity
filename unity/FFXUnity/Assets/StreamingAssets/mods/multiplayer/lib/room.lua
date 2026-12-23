@@ -68,6 +68,7 @@ function room.new(opts)
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
+  self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
   return self
 end
 
@@ -75,21 +76,22 @@ end
 -- send on, and to read with room:newest. Only bodies of this kind (the payload's first byte) and of `most` bytes at most
 -- are kept, one a member, and never decoded here: a flood costs a frame no more than one message of each.
 function room:open(channel, kind, most)
-  self.opened[channel] = { kind = kind, most = most, waiting = {}, at = 0 }
+  self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
 end
 
 -- Calls read(member, body) for each member whose newest message on an opened channel was not read yet; for `most` of them
 -- (nil: all), and the next call then goes on with the member after them.
 function room:newest(channel, read, most)
   local open = self.opened[channel]
-  local waiting, order = open.waiting, self.order or {}
-  if not next(waiting) then return end
+  if not open.any then return end
+  local waiting, order = self.waiting, self.order or {}
   for i = 0, #order - 1 do
     local at = (open.at + i) % #order + 1
     local id = order[at]
-    local body = waiting[id]
+    local of = waiting[id]
+    local body = of and of[channel]
     if body then
-      waiting[id] = nil
+      of[channel] = nil
       read(self.members[id], body)
       if most then
         most = most - 1
@@ -97,6 +99,7 @@ function room:newest(channel, read, most)
       end
     end
   end
+  open.any = false
 end
 
 function room:clear()
@@ -134,7 +137,11 @@ end
 
 local function add(self, m)
   local old = self.members[m.id]
-  if not old then self.order[#self.order + 1] = m.id end
+  if not old then
+    self.order[#self.order + 1] = m.id
+    -- what came before the sender's own arrival was read is looked at again
+    if self.waiting[m.id] then for channel in pairs(self.waiting[m.id]) do self.opened[channel].any = true end end
+  end
   -- a member's record outlives an update, with what other messages said of it
   local member = old or { link = 0, grace_left_ms = 0 }
   member.id, member.name, member.color, member.ready, member.role = m.id, m.name, m.color, m.ready, m.role
@@ -218,16 +225,20 @@ local PAYLOAD = 28
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
--- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last. Of FFXU's own
--- channel one short relay a member and stay gets through, whatever is in it. Else false, its type, and the u32 after it:
--- the player's id in every message about one member.
+-- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last (a third true
+-- says so). Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false, its type,
+-- and the u32 after it: the player's id in every message about one member.
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
   local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
   if kind == RELAYED and channel ~= ANNOUNCE then
     local open = self.opened[channel]
-    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then open.waiting[id] = body
+    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then
+      local of = self.waiting[id]
+      if not of then of = {} self.waiting[id] = of end
+      of[channel], open.any = body, true
+      return true, kind, true
     elseif DROPPED[channel] then self.dropped = self.dropped + 1
     else self.ignored = self.ignored + 1 end
     return true, kind
@@ -239,11 +250,9 @@ function room:skim(body)
     end
     self.announced[id] = true
   elseif kind == MEMBER_LEFT and id then
-    self.announced[id] = nil
-    for _, open in pairs(self.opened) do open.waiting[id] = nil end
+    self.announced[id], self.waiting[id] = nil, nil
   elseif kind == JOINED or kind == LEFT_ROOM then
-    self.announced = {}
-    for _, open in pairs(self.opened) do open.waiting = {} end
+    self.announced, self.waiting = {}, {}
   end
   return false, kind, id
 end

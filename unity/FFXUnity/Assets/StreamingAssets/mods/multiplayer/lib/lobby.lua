@@ -204,15 +204,18 @@ function lobby:list_items(items)
   end }
 end
 
-local function member_card(room, m, place)
+local function member_card(app, m, place)
+  local room = app.room
   local chips, me = {}, m.id == room.me
+  local at, here = app.where(m)
   if me or m.ffxu then chips[#chips + 1] = { text = "FFXU", color = "accent" } end
   if me then chips[#chips + 1] = "you" end
+  if here then chips[#chips + 1] = { text = "here", color = "accent" } end
   if m.spectator then chips[#chips + 1] = "watching" end
   if m.link ~= 0 then chips[#chips + 1] = { text = Room.LINKS[m.link] or "?", color = "low" } end
   if m.ping_ms ~= NO_PING then chips[#chips + 1] = { text = m.ping_ms .. " ms", muted = true } end
   return {
-    badge = tostring(place), badge_color = hex(m.color), badge_text_color = "black", title = m.name,
+    badge = tostring(place), badge_color = hex(m.color), badge_text_color = "black", title = m.name, sub = at,
     mark = m.id == room.host and "host" or "", mark_color = "gold", chips = chips,
     highlight = me, muted = m.link >= 2,
   }
@@ -221,7 +224,7 @@ end
 function lobby:room_items(items)
   local room = self.app.room
   local cards = {}
-  for i, m in ipairs(room:list()) do cards[i] = member_card(room, m, i) end
+  for i, m in ipairs(room:list()) do cards[i] = member_card(self.app, m, i) end
   items[#items + 1] = { "text", room.name ~= "" and room.name or "(no name)", color = "title", bold = true }
   items[#items + 1] = { "row", "Code", room.code, color = "gold" }
   items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
