@@ -5,7 +5,7 @@
 
 //! The battle tap.
 use super::with_game;
-use crate::battle_sync::{self, SAVE_BLOCK_LEN, Start};
+use crate::battle_sync::{self, SAVE_BLOCK_LEN, Start, Status};
 use crate::game::Game;
 
 /// Arms the tap (`on` not 0) for battles that start from now on, under the Start rules byte `rules`, or
@@ -38,6 +38,21 @@ pub unsafe extern "C" fn ffxu_battle_sync_start(
             let block = (!block.is_null()).then(|| std::slice::from_raw_parts_mut(block, SAVE_BLOCK_LEN));
             let Some(start) = battle_sync::start_into(block) else { return 0 };
             out.write(start);
+            1
+        })
+    }
+}
+
+/// Where the tap stands: armed, a tapped battle running, its newest accepted turn. 1 when written, 0
+/// without a game or for a null `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |_| {
+            out.write(battle_sync::status());
             1
         })
     }

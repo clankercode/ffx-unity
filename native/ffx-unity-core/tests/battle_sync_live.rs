@@ -39,6 +39,19 @@ struct Start {
     rand_fixed: u32,
 }
 
+/// `ffxu_battle_sync_state`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Status {
+    armed: u32,
+    running: u32,
+    battle: u32,
+    turn: u32,
+    actor: u32,
+    hash: u32,
+    update: u32,
+}
+
 #[allow(unused_extern_crates)]
 extern crate ffx_unity_core;
 unsafe extern "C" {
@@ -56,9 +69,11 @@ unsafe extern "C" {
     fn ffxu_step(g: *mut Game, updates: u32) -> i32;
     fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
+    fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
     fn ffxu_battle_scene(g: *mut Game) -> u32;
     fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
     fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
+    fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
 }
 
 /// Which child this process is: `kind=folder`.
@@ -66,6 +81,12 @@ const CHILD: &str = "FFXU_BATTLE_SYNC_CHILD";
 const SAVE_BLOCK: u32 = 0x0112_ca90;
 const BLOCK: usize = 0x68c0;
 const BRND: u32 = 0x0113_5ee0;
+const CHR_TOP: u32 = 0x0113_34d4;
+const RAND_FIXED: u32 = 0x0113_6410;
+const COMMAND_CUES: u32 = 0x0112_bde1;
+/// The game's auto-battle key and its flag (u32).
+const F4: i64 = 0x3e;
+const AUTO_BATTLE: u32 = 0x0133_d6e0;
 
 /// The game under test, parked.
 struct Play {
@@ -128,6 +149,40 @@ impl Play {
             0 => None,
             n => panic!("ffxu_battle_sync_start: {n}"),
         }
+    }
+
+    fn status(&self) -> Status {
+        let mut s = Status::default();
+        assert_eq!(unsafe { ffxu_battle_sync_status(self.g, &mut s) }, 1);
+        s
+    }
+
+    fn press(&self, scan: i64) {
+        unsafe { ffxu_scan_input(self.g, scan, 1) };
+        (0..3).for_each(|_| self.step());
+        unsafe { ffxu_scan_input(self.g, scan, 0) };
+        (0..3).for_each(|_| self.step());
+    }
+
+    fn auto_battle(&self) -> bool {
+        self.memory(AUTO_BATTLE, 4) == [1, 0, 0, 0]
+    }
+
+    /// The state hash of the parked game, worked out here from the written definition
+    /// (docs/multiplayer-battle-tap.md) and the dev memory export: nothing of the tap's.
+    fn state_hash(&self) -> u32 {
+        const PARTS: [(usize, usize); 8] = [
+            (0x00e, 2), (0x594, 8), (0x5bc, 2), (0x5d0, 8), (0x606, 18), (0x65c, 8), (0xdc8, 1), (0xdcc, 3),
+        ];
+        let top = u32::from_le_bytes(self.memory(CHR_TOP, 4).try_into().unwrap());
+        let table = self.memory(top, 0xf90 * 31);
+        let mut bytes = Vec::new();
+        for r in table.chunks(0xf90).filter(|r| r[0xdd2] != 0) {
+            PARTS.iter().for_each(|&(at, n)| bytes.extend_from_slice(&r[at..at + n]));
+        }
+        bytes.extend(self.memory(RAND_FIXED, 2));
+        bytes.extend(self.memory(COMMAND_CUES, 1));
+        bytes.iter().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193))
     }
 
     /// The game booted in `scratch`, parked in developer save 7's room.
@@ -242,6 +297,59 @@ fn play_capture(folder: &Path) {
     let (again, kept) = p.start().unwrap();
     assert_eq!((again.battle, again.seed_digest, kept == captured), (1, s.seed_digest, true));
     p.stop();
+}
+
+fn play_turns(folder: &Path) {
+    let p = Play::boot(folder);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    p.step_until(3000, "the battle's start", || p.status().running == 1);
+    // the auto-battle (F4), as a player turns it on: it takes the party's turns
+    p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
+    for _ in 0..3 {
+        if !p.auto_battle() {
+            p.press(F4);
+        }
+    }
+    assert!(p.auto_battle(), "auto-battle never came on");
+    let (mut last, mut turns, mut settled) = (p.status(), Vec::new(), 0);
+    for _ in 0..1800 {
+        p.step();
+        let s = p.status();
+        if s.turn == last.turn {
+            continue;
+        }
+        assert_eq!((s.battle, s.turn), (1, last.turn + 1), "one more turn, none missed");
+        // the update goes on after the cue: where nothing hashed changes in the rest of it, the parked
+        // game's own bytes give the same hash
+        settled += u32::from(p.state_hash() == s.hash);
+        turns.push((s.turn, s.actor, s.hash, s.update));
+        last = s;
+        if turns.len() == 12 {
+            break;
+        }
+    }
+    eprintln!("tapped turns: {}", turns.len());
+    for (turn, actor, hash, update) in &turns {
+        eprintln!("  turn {turn} actor {actor} hash {hash:08x} update {update}");
+    }
+    eprintln!("{settled} of {} hashes equal the parked game's at the end of their update", turns.len());
+    assert!(turns.len() >= 3, "the battle never took 3 turns: {}", p.state());
+    assert!(settled * 2 > turns.len() as u32, "the tap's hash is not the game's state");
+    p.stop();
+}
+
+#[test]
+fn accepted_turns_are_hashed() {
+    const TEST: &str = "accepted_turns_are_hashed";
+    if let Some((_, folder)) = as_child() {
+        return play_turns(&folder);
+    }
+    if !has_game(TEST) {
+        return;
+    }
+    let folder = child(TEST, "turns", "turns");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[test]

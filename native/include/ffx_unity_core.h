@@ -381,5 +381,18 @@ typedef struct ffxu_battle_start {
  * FFXU_BATTLE_SYNC_BLOCK), both of the same battle. Returns 1, 0 before the first tapped battle or without
  * a game, -1 for a bad buffer. The block is a player's save: never log it. */
 int32_t ffxu_battle_sync_start(ffxu_game *g, ffxu_battle_start *out, uint8_t *block, uint32_t block_cap);
+/* Where the tap stands. A turn is a command cue the game accepted (MsRegistInputCue); its hash is taken
+ * right after, as the desktop multiplayer mod does (docs/multiplayer-battle-tap.md). */
+typedef struct ffxu_battle_sync_state {
+    uint32_t armed;    /* 1 while armed */
+    uint32_t running;  /* 1 while a tapped battle runs */
+    uint32_t battle;   /* the newest tapped battle's number, 0 before the first */
+    uint32_t turn;     /* its newest accepted turn, from 1; 0 before it */
+    uint32_t actor;    /* that turn's actor slot */
+    uint32_t hash;     /* the state hash after it was accepted */
+    uint32_t update;   /* the game update it was accepted in */
+} ffxu_battle_sync_state;
+/* Returns 1, or 0 without a game or for a null out. */
+int32_t ffxu_battle_sync_status(ffxu_game *g, ffxu_battle_sync_state *out);
 
 #endif
