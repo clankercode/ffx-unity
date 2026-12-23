@@ -89,10 +89,12 @@ namespace FFXU.Modding
         {
             internal ModWindow Window;
             internal ModTextInput Input;
+            /// <summary>From an item's <c>focus = true</c>: it waits for its window and for the input to be free.</summary>
+            internal bool Waits;
         }
         private FocusAsk _focusAsk;
 
-        /// <summary>The ask waiting, which is then gone: the view answers it this frame or not at all.</summary>
+        /// <summary>The ask since the last look, which is then gone from here.</summary>
         internal FocusAsk TakeFocusAsk()
         {
             var ask = _focusAsk;
@@ -157,7 +159,7 @@ namespace FFXU.Modding
                 changed = true;
             }
             bool wants = t.Get("focus").CastToBool();
-            if (wants && !input.WantsKeys) _focusAsk = new FocusAsk { Window = w, Input = input };
+            if (wants && !input.WantsKeys) _focusAsk = new FocusAsk { Window = w, Input = input, Waits = true };
             input.WantsKeys = wants;
             int version = input.TextVersion;
             input.SetText(ModTextInput.Clean(input.Text, max));

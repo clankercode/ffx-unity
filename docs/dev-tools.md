@@ -2395,6 +2395,11 @@ and checks:
   its line ends `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the
   preparations (the font is still warmed), so that the two frames can be compared without them; the first line then
   reads `watermark label not prepared (--no-watermark-prepare)`.
+- `--selftest-text-input --devsave=7 --mods --assume-focus [--text-input-shots=DIR]` (lane B597,
+  `Runtime/Modding/TextInputSelfTest.cs`): a mod of its own draws a window with three `text_input` fields (mod API 58)
+  while the game loads. PASS when `focus = true` has the keys in the field, no key typed there reaches the mod's bind,
+  the look or the player, and typing, Enter, Tab, Esc, clicks and the pad's South and East do what docs/modding.md says.
+  The characters are key events sent to the panel: the window system's own way there is not part of it.
 - `--selftest-fiend-plate-entry --devsave=N --battle=F,G,N --mods --assume-focus [--plate-entry-shots=DIR]
   [--plate-entry-seconds=S]` (lane B533, `Runtime/Modding/FiendPlateEntrySelfTest.cs`): copies the bundled
   `boss-bars` mod into its own folder, enters the battle, and from the battle's first frames logs for every enemy
