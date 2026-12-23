@@ -1210,13 +1210,7 @@ namespace FFXU.Modding
             _nextPlace = now + .25;
             string language = MessageView.LanguageCode(w.Language);
             if (language != _mapNameLanguage) { _placeNames.Clear(); _memberNames.Clear(); _mapNameLanguage = language; _mapNamePlace = int.MinValue; }
-            int place = game.SavePlace;
-            if (place == _mapNamePlace) return;
-            _mapNamePlace = place;
-            if (place <= 0) { _state.MapName = ""; return; }
-            if (!_placeNames.TryGetValue(place, out var name))
-                _placeNames[place] = name = MessageView.Clean(game.PlaceName(place, language)).Trim();
-            _state.MapName = name;
+            ModPlace.Read(_state, ref _mapNamePlace, game.SavePlace, this); // lane B609: the index with its name
         }
 
         /// <summary>The front line: in battle the battlers' live HP and MP, else the save's.</summary>
