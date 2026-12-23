@@ -1,4 +1,4 @@
-ready 1026dc064
+ready b8bd378f2
 
 # B600 mp-figures: mod API 60, other players drawn in the field
 
@@ -12,13 +12,16 @@ ready 1026dc064
 a9b26614a walk pose state per figure; 870f45795 playout; 6b0895dd1 rendering; 9c4b27726 Lua API;
 d64fbb5b0 feet on the nearest floor + readable tags (two faults the pictures showed); 7973963bd docs.
 Fix round 1 (each finding in fix-1.txt): 7804c7c6a playout; 5cd89e544 tags, cost, HD fallback; 749f5e5ac takes out the eval
-menu helper of 0ffabbac8; 1ff72de36 tags fade past four levels. ffxu-dev merged up to 59f10712a (API 56, 57, 59).
+menu helper of 0ffabbac8; 1ff72de36 tags fade past four levels.
+Fix round 2 (each finding in fix-2.txt): dfc6c112e a clock put back, the first step after a long stand; db35cbea1 no tags over the
+held black, feet on the bank; 0c3d8f6ee errors name the call, the docs example is tested; b8bd378f2 figures come with the room,
+feet follow the walk mesh's edge. ffxu-dev merged up to 33340b875 (one later docs-only commit, 156367325, is not in).
 
-## Tests (tree of 1026dc064)
-- `tools/unity.sh check`: exit 0, "FFXU compile ok" (run before a last correction to docs/modding.md only).
+## Tests (tree of b8bd378f2)
+- `tools/unity.sh check`: exit 0, "FFXU compile ok".
 - `tools/unity.sh test EditMode "RemoteFigure|WalkModel|ModdingApi38|Modding|ModBytes|ModFieldRead|LuaEvalTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`:
-  exit 0, 747 total, 744 passed, 0 failed, 3 skipped. check-test-filter.py: ok.
-- Seen in two earlier runs: `ModdingTests.TasksGoWithTheirModOverAHundredReloads` failed (GC flake already in BACKLOG.md); it
+  exit 0, 764 total, 761 passed, 0 failed, 3 skipped. check-test-filter.py: ok.
+- Seen in earlier runs, not in this one: `ModdingTests.TasksGoWithTheirModOverAHundredReloads` failed (GC flake already in BACKLOG.md); it
   passed alone and in later full-filter runs.
 
 ## Pictures (.scratch/mp-figures/live/, not in git)
@@ -28,6 +31,9 @@ st-sheet.png (16 frames of a run, feet on a slope); room2b.png (after a room cha
 
 Fix round 1 (.scratch/mp-figures/fix/): j-crowd-crop.png (eight figures: spread, in one spot, the fade); e-close-crop.png (four
 close together); g-hd-sheet.png (HD models, final plate); d-ramp-sheet.png (foot of the ramp in room 19).
+
+Fix round 2 (.scratch/mp-figures/fix2/, player of b8bd378f2): ct-lift.png (Remastered boot: black without tags, then room, figures and
+tags together); wq*.png (the same after a warp); av-bank.png (Auron over the bank in room 70); cl-sheet.png (Classic).
 
 ## Frame cost of 7 figures before fix round 1 (x-boss, NOT x-left; room 70, 1280x720; 3 alternating rounds of 20 s; box under load 12 to 39)
 | Remastered, ms | 0 figures mean / p95 | 7 figures mean / p95 |
@@ -43,8 +49,7 @@ One 0-figure GPU mean was a broken timestamp and is left out.
 The reviewer's split of +2.83 ms (one round): LateUpdate scripts +1.35 (figures 0.90, the rest other scripts with the proof
 mod's Lua), FinishFrameRendering +0.48, UpdateAllRenderers +0.33, skinned meshes +0.18, Update +0.05, about 0.44 unnamed.
 
-GC: about 2 KB a frame without figures, about 7 KB with 7 (6.7 to 8.3). It follows the pose calls: 2.4 KB at one pose a
-second. It is the mod's Lua and its call tables; no allocation was found in the stage by reading.
+GC: see below. The KB-a-frame numbers first given here compared runs at different frame rates and with different Lua work.
 
 ## After fix round 1 (build of 5cd89e544, x-boss, room 70, Remastered, 3 alternating rounds of 20 s, load 7 to 11)
 The control now does the same Lua work without figures, so these are not like for like with the table above.
@@ -54,10 +59,16 @@ The control now does the same Lua work without figures, so these are not like fo
 | main-thread work, waits taken out | 2.60 / 4.45 | 4.39 / 6.81 |
 | render thread, mean | 0.56 | 0.65 |
 | GPU, mean | 1.29 | 1.68 (2 rounds; one broken timestamp) |
-| GC, KB a frame | 3.53 | 4.85 |
+| GC, KB a frame (not a figure cost, see below) | 3.53 | 4.85 |
 
 About +1.8 ms of main-thread work. The figures' own code is 0.45 to 0.52 ms. The fade (1ff72de36) came after this and was not
-measured.
+measured, nor was the cost after fix round 2 (the box was under load 20 to 44).
+
+## GC (x-boss, five runs without figures, nine with 7; numbers in fix-2.txt)
+KB a frame follows the frame rate: runs without figures fit 733 KB a second + 1.51 KB a frame. Against that line 7 figures add 3 to
+10 KB a second, 0.01 to 0.03 KB a frame, with or without names, visible or not. The difference in the table above is the lower frame
+rate. Runs with visible figures were slower than every run without, so the line is extrapolated there. What makes the 733 KB a second
+was not looked for; it is there without figures.
 
 ## Not done or not verified
 - No blink, no blob shadow, no cloth or hair chains on figures (documented).
@@ -65,6 +76,9 @@ measured.
   to hide once, with a dev helper that has been taken out again.
 - Hiding in battle: unit-tested; bat.png shows none, but its camera looks elsewhere. Hiding in cutscenes not seen live.
 - A tag held at the screen's edge: unit-tested, not seen live. A live F7 switch: not seen.
+- Off the walk mesh the feet follow its nearest edge. Where the drawn ground is higher than that edge, feet and lower legs are still
+  hidden in it (Auron on the bank in room 70, part of the arc).
+- Tags show through scenery (ruled: documented, no raycast).
 - Tags pass over each other for a moment when figures jump at once, and do not avoid the other figures' heads.
 - That the old body stays until an HD body can be posed is by reading.
 - No picture on a long steep slope; seen live only in rooms 70, 19 and 20.
