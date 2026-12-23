@@ -30,7 +30,8 @@ A battle can also stop without the end callback: a load, the title, or another b
 reports it as aborted at the first frame boundary that finds no battle, or at the next start. If the tap is disarmed in
 a battle, that battle's end is reported as unknown.
 
-Arming takes effect at the next battle's start, so a battle is tapped whole or not at all.
+Arming takes effect at the next battle's start, so a battle is tapped whole or not at all. A battle that is just
+starting when the tap is armed or disarmed is not tapped.
 
 ## The state hash
 

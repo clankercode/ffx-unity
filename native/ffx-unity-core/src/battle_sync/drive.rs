@@ -304,9 +304,18 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     write_seed(e, &q.start);
     // the tap hashes this battle under its own rules, and the ones after it under those it was armed with
     #[allow(clippy::cast_possible_truncation)] // `check`: RULES
-    let armed_rules = std::mem::replace(&mut lock().rules, q.start.rules as u8);
+    let (armed_rules, generation) = {
+        let mut s = lock();
+        (std::mem::replace(&mut s.rules, q.start.rules as u8), s.generation)
+    };
     let ret = next.call(e, args);
-    lock().rules = armed_rules;
+    {
+        // armed anew meanwhile: those rules stay
+        let mut s = lock();
+        if s.generation == generation {
+            s.rules = armed_rules;
+        }
+    }
     if STATUS.get(&e.mem()) == 0 {
         put_first_strike_back(e);
         refused(e, Refusal::Game);
@@ -395,7 +404,7 @@ pub(super) mod tests {
     }
 
     fn host_start() -> Start {
-        let mut s = Start { scene: 0x0046_0006, first_strike: 1, encounter_a: 7, encounter_b: 9, ..Start::default() };
+        let mut s = Start { scene: 0x0046_0005, first_strike: 1, encounter_a: 7, encounter_b: 9, ..Start::default() };
         s.brnd.iter_mut().zip(5000..).for_each(|(w, n)| *w = n);
         (s.rnd, s.rnd2, s.rand_fixed, s.rules) = (0xaaaa_0001, 0xbbbb_0002, 0x1234, 0x81);
         s
