@@ -17,6 +17,8 @@ room.CLOSED = { [0] = "You left the room.", [2] = "The host removed you from the
 room.ANNOUNCE = 0xF0
 -- The channels this version drops unread: battles, duels, blitzball duels. A desktop player's challenge then times out.
 room.DROPPED = { [3] = true, [9] = true, [10] = true }
+-- The longest relay on that channel that is read, header and all: an announce takes some twenty bytes.
+room.ANNOUNCE_MOST = 512
 -- The channels it sends on. A Pose (channel 1) comes with the presence lane, and claims nothing before it can do it.
 room.SENT = { [room.ANNOUNCE] = true }
 
@@ -64,13 +66,24 @@ function room.new(opts)
   self.decode, self.encode = opts.decode, opts.encode
   self.on = opts.on or function() end
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
+  self.announced = {} -- the members whose announce of this stay has been let through, by id
   return self
 end
 
 function room:clear()
   self.code, self.name, self.mode, self.max_players = nil, nil, nil, nil
-  self.host, self.me, self.settings, self.members, self.order = nil, nil, nil, nil, nil
+  self.host, self.me, self.members, self.order = nil, nil, nil, nil
+  self.settings_text, self.settings_read = nil, nil
   self.replaying, self.handover, self.pending = nil, nil, nil
+end
+
+-- The room's settings, read when somebody asks: a host may send 4 KiB of them hundreds of times a second, and only the
+-- last count. Nil outside a room.
+function room:settings()
+  if not self.settings_read and self.settings_text then
+    self.settings_read = room.read_settings(self.settings_text, self.decode)
+  end
+  return self.settings_read
 end
 
 -- In a room?
@@ -106,7 +119,7 @@ local take = {}
 function take.RoomJoined(self, m)
   self:clear()
   self.code, self.name, self.mode, self.max_players, self.host, self.me = m.code, m.name, m.mode, m.max_players, m.host, m.you
-  self.settings = room.read_settings(m.settings, self.decode)
+  self.settings_text = m.settings
   self.members, self.order, self.replaying, self.handover = {}, {}, true, false
   for _, member in ipairs(m.members) do add(self, member) end
   self.on("joined")
@@ -158,7 +171,7 @@ function take.HostChanged(self, m)
 end
 
 function take.RoomUpdated(self, m)
-  self.mode, self.settings = m.mode, room.read_settings(m.settings, self.decode)
+  self.mode, self.settings_text, self.settings_read = m.mode, m.settings, nil
   self.on("settings")
 end
 
@@ -169,14 +182,30 @@ function take.Relayed(self, m)
   self.ignored = self.ignored + 1
 end
 
--- True for a body that is a relay on a channel nothing here reads, counted and never decoded: a room of eight sends some
--- hundred poses a second. The channel is the sixth byte (type u8, from u32, channel u8).
+local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
+
+-- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
+-- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
+-- what it likes. Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false and
+-- its type.
 function room:skim(body)
-  if body:byte(1) ~= 0x89 then return false end
-  local channel = body:byte(6)
-  if channel == room.ANNOUNCE then return false end
-  if room.DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
-  return true
+  -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
+  local kind, a, b, c, d, channel = body:unicode(1, 6)
+  if kind == JOINED or kind == LEFT_ROOM then self.announced = {}
+  elseif kind == MEMBER_LEFT and d then self.announced[a + b * 0x100 + c * 0x10000 + d * 0x1000000] = nil
+  elseif kind == RELAYED then
+    if channel ~= room.ANNOUNCE then
+      if room.DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
+      return true, kind
+    end
+    local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
+    if #body > room.ANNOUNCE_MOST or self.announced[from] then
+      self.ignored = self.ignored + 1
+      return true, kind
+    end
+    self.announced[from] = true
+  end
+  return false, kind
 end
 
 function take.RoomLeft(self, m)

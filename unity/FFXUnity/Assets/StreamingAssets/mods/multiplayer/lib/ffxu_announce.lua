@@ -12,6 +12,8 @@ announce.MAGIC, announce.VERSION = "FFXU", 1
 announce.FEATURES = {}
 -- How long a member of an FFXU battle room may take to announce itself before a client that came by code leaves.
 announce.WAIT_MS = 5000
+-- The most features one announce may name: more is no announce.
+announce.MOST = 16
 
 function announce.encode(features, data_hash)
   local w = bytes.writer()
@@ -25,7 +27,9 @@ function announce.decode(payload)
   local r = bytes.reader(payload)
   if r:bytes(4) ~= announce.MAGIC then return nil end
   local out = { version = r:u8(), features = {} }
-  for _ = 1, r:u8() do
+  local count = r:u8()
+  if count > announce.MOST then return nil end
+  for _ = 1, count do
     local name = r:str16()
     if not r:ok() then return nil end
     out.features[name] = true
@@ -40,11 +44,21 @@ function announce.new(room, send, clock, leave)
   return setmetatable({ room = room, send = send, clock = clock, leave = leave }, announce)
 end
 
--- Tells the room, once: when the join's replay is over.
+-- Tells the room, once: when the join's replay is over. An announce the link refuses (its rate, a full queue) stays owed
+-- and goes out from tick().
 function announce:say()
-  local m = self.room:relay(self.room.ANNOUNCE, 0, 1, announce.encode(announce.FEATURES, ""))
-  if m then self.send(m) end
+  self.owed = self.room:joined()
+  self:pay()
 end
+
+function announce:pay()
+  if not self.owed then return end
+  local m = self.room:relay(self.room.ANNOUNCE, 0, 1, announce.encode(announce.FEATURES, ""))
+  if not m or self.send(m) then self.owed = false end
+end
+
+-- May this version stay in a room of this mode? In any, once it can play a shared battle.
+function announce.plays(mode, wander) return mode == wander or #announce.FEATURES > 0 end
 
 -- A payload from a member (the room's "announce" event). One that does not read marks nobody.
 function announce:heard(member, payload)
@@ -62,19 +76,20 @@ function announce:expect()
   for _, m in ipairs(self.room:list()) do if m.id ~= self.room.me then self.waiting[#self.waiting + 1] = m.id end end
 end
 
-function announce:reset() self.waiting, self.until_ms = nil, nil end
+function announce:reset() self.waiting, self.until_ms, self.owed = nil, nil, false end
 
 -- Once a frame. Leaves when the time is over and a member who was there at the join has said nothing.
 function announce:tick()
+  self:pay()
   if not self.waiting then return end
   for i = #self.waiting, 1, -1 do
     local m = self.room.members and self.room.members[self.waiting[i]]
     if not m or m.ffxu then table.remove(self.waiting, i) end
   end
-  if #self.waiting == 0 then self:reset() return end
+  if #self.waiting == 0 then self.waiting, self.until_ms = nil, nil return end
   if self.clock() < self.until_ms then return end
   local name = self.room.members[self.waiting[1]].name
-  self:reset()
+  self.waiting, self.until_ms = nil, nil
   self.leave(name .. " does not play FFXU: shared battles need FFXU on every side for now.")
 end
 

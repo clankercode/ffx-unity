@@ -7,15 +7,20 @@ local Handover = require("lib.handover")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 
--- What a frame may do, so that a busy room or a flood stays far under the handler's 2 ms: take this many frames from the
--- link, read this many messages. Relays nothing here reads are counted from their first bytes and never decoded.
-local TAKE, READ = 64, 8
+-- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for: take this many
+-- messages and bytes from the link, read this many messages and bytes of them. Every look at a string costs by its length,
+-- so a body over TAKE_BYTES is dropped unread: nothing this version reads is near it (a list of 700 long-named rooms).
+-- Relays nothing here reads are counted from their first bytes and never decoded.
+local TAKE, TAKE_BYTES, READ, READ_BYTES = 64, 96 * 1024, 8, 24 * 1024
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
 local BOOT, HANDOVER = 2, 4
 
 local app = { rooms = {}, more_rooms = 0 }
-local link, session, queue, joining, leave_why, hung_up = nil, 0, {}, nil, nil, false
+local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, nil, nil, false, false, false
+-- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle); the place of the
+-- RoomUpdated among them; the body that did not fit into the last frame's bytes; the room list to read, and being read.
+local queue, first, last, updated, held, list_body, list = {}, 1, 0, nil, nil, nil, nil
 local room, handover, announce, lobby, mode
 
 local function send(message)
@@ -41,6 +46,29 @@ local function say(text)
   lobby:changed()
 end
 
+local function forget_messages()
+  queue, first, last, updated, held, list_body, list = {}, 1, 0, nil, nil, nil, nil
+end
+
+-- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
+-- goes out from the frame handler.
+local function pay_leave()
+  if leave_owed and (not room:joined() or send({ type = "LeaveRoom" })) then leave_owed = false end
+end
+local function leave(why)
+  if leaving then return end -- asked already: the relay's RoomLeft is on its way
+  leave_why, leaving, leave_owed = why, true, true
+  pay_leave()
+end
+
+-- Only Wander rooms, while this version has no shared battle (PLAN 4.5): neither a code nor the list can be trusted to say
+-- what a room is, so the room itself is asked, on joining and whenever its host changes it.
+local function stays()
+  if Announce.plays(room.mode, Room.WANDER) then return true end
+  leave((Room.MODES[room.mode] or "That mode") .. " needs a later version: only Wander rooms for now.")
+  return false
+end
+
 local function ask(message, doing)
   local ok, why = send(message)
   if ok then
@@ -58,29 +86,33 @@ local on = {}
 
 function on.joined()
   mode = room.mode
-  joining, leave_why = nil, nil
+  joining, leave_why, leaving, leave_owed = nil, nil, false, false
   handover:reset()
   announce:reset()
   app.notice = nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
+  stays()
 end
 
 function on.ready()
+  if not Announce.plays(room.mode, Room.WANDER) then return end -- on the way out
   announce:say()
   announce:expect()
 end
 
--- A Wander room may turn into a shared-battle one while we are in it: the same wait, from that moment. Only a change of
--- mode starts it, not a player who joins later: else one desktop player could empty a room of FFXU's.
+-- A Wander room may turn into a shared-battle one while we are in it. Once this version can play those, that starts the
+-- wait for the others' announce. Only a change of mode starts it, not a player who joins later: else one desktop player
+-- could empty a room of FFXU's.
 function on.settings()
-  if room.mode ~= mode and not room.replaying then announce:expect() end
+  local changed = room.mode ~= mode
   mode = room.mode
+  if changed and stays() and not room.replaying then announce:expect() end
 end
 
 function on.left(why)
   handover:reset()
   announce:reset()
-  why, leave_why = leave_why or why, nil
+  why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
   app.refresh()
@@ -89,6 +121,11 @@ end
 function on.error(code, text)
   ffxu.log("the relay refused (" .. code .. "): " .. text)
   joining = nil
+  -- the relay may have dropped our LeaveRoom unread (9, its rate): then it goes out again; else the player may press again
+  if leaving then
+    if code == 9 then leave_owed = true return end
+    leaving = false
+  end
   app.notice = Lobby.ERRORS[code] or ("The relay says: " .. text)
 end
 
@@ -108,10 +145,7 @@ room = Room.new{ decode = from_json, encode = to_json, on = function(event, a, b
   lobby:changed()
 end }
 handover = Handover.new(room, send)
-announce = Announce.new(room, send, ffxu.clock.ms, function(why)
-  leave_why = why
-  send({ type = "LeaveRoom" })
-end)
+announce = Announce.new(room, send, ffxu.clock.ms, leave)
 
 -- ---- what the window's buttons do -----------------------------------------------------------------------------------
 
@@ -120,6 +154,12 @@ app.room = room
 -- The link's state for the window: "off", or ffxu.net's own.
 function app.state() return link and (link:state()) or "off" end
 function app.busy() return joining ~= nil end
+-- Can the relay answer now? And did it, before the connection was lost?
+function app.up()
+  local state = app.state()
+  return state == "up" or state == "quiet"
+end
+function app.lost() return link ~= nil and session > 0 and not hung_up and not app.up() end
 
 function app.connect(name, color)
   if link then return end
@@ -129,7 +169,8 @@ function app.connect(name, color)
     link = nil -- it answers false
     return say("Not connected: " .. why .. ".")
   end
-  session, queue, joining, hung_up = 0, {}, nil, false
+  session, joining, hung_up = 0, nil, false
+  forget_messages()
   app.handle = ""
   say(nil)
 end
@@ -161,7 +202,7 @@ function app.create(name, password, max_players)
     settings = assert(Room.write_settings(nil, {}, to_json)) }, "Making the room...")
 end
 
-function app.leave() if room:joined() then send({ type = "LeaveRoom" }) end end
+function app.leave() if room:joined() then leave() end end
 
 lobby = Lobby.new(app)
 
@@ -171,44 +212,82 @@ ffxu.on("net_state", function(state, why)
   if not link then return end
   local _, info = link:state()
   if state == "closed" then
-    link, queue, joining = nil, {}, nil
+    link, joining = nil, nil
+    forget_messages()
     app.rooms, app.more_rooms = {}, 0
+    lobby:rooms_changed({})
     why = hung_up and "Disconnected." or "The link closed: " .. why .. "."
     ffxu.log(why)
     room:lost(why)
     app.notice = why
   elseif state == "up" and info.session ~= session then
     -- a new session, not a resumed one: ids and room of the last mean nothing now
-    session, queue, joining = info.session, {}, nil
+    local asked = joining
+    session, joining = info.session, nil
+    forget_messages()
     app.handle = info.handle
+    app.rooms, app.more_rooms = {}, 0
+    lobby:rooms_changed({})
     ffxu.log("connected as " .. info.handle)
-    if room:joined() then room:lost("The connection was lost, and the room with it.") else app.refresh() end
+    if room:joined() then room:lost("The connection was lost, and the room with it.")
+    else
+      app.notice = asked and "The connection was lost: try again." or nil
+      app.refresh()
+    end
   end
   lobby:changed()
 end)
 
--- The room list, a slice a frame. A newer list ends the reading of an older one.
-local reading = 0
-local function read_rooms(body)
-  reading = reading + 1
-  local mine = reading
-  local started, why = ffxu.task(function()
-    local rooms, total = proto.rooms(body, ROOMS, function(n)
-      if n % ROOMS_A_SLICE == 0 then ffxu.yield() end
-    end)
-    if mine ~= reading or not link then return end
-    if not rooms then ffxu.log("a room list that does not read: " .. total) return end
-    app.rooms, app.more_rooms = rooms, total - #rooms
-    ffxu.log("room list: " .. total)
-    lobby:rooms_changed()
-  end)
-  if not started then ffxu.log("the room list waits: " .. why) end
+-- The room list, a slice a frame. A newer list ends the reading of an older one. (No ffxu.task: each one costs 2 MiB.)
+local function read_rooms()
+  local why, done
+  if list_body then
+    list, why = proto.rooms(list_body, ROOMS)
+    list_body = nil
+    if list then list.cards = {} end
+  end
+  if list then
+    done, why = list:read(ROOMS_A_SLICE)
+    if done ~= nil then for i = #list.cards + 1, #list.rooms do list.cards[i] = Lobby.room_card(list.rooms[i]) end end
+  end
+  if done == false then return end
+  if done then
+    app.rooms, app.more_rooms = list.rooms, list.total - #list.rooms
+    ffxu.log("room list: " .. list.total)
+    lobby:rooms_changed(list.cards)
+  elseif why then ffxu.log("a room list that does not read: " .. why) end
+  list = nil
 end
 
-local LIST = proto.id("RoomList")
+local LIST, UPDATED = proto.id("RoomList"), proto.id("RoomUpdated")
+
+-- Takes messages from the link, one at a time: the bytes looked at in a frame never pass TAKE_BYTES.
+local function take_messages()
+  local taken = 0
+  for _ = 1, TAKE do
+    local body = held or link:poll(1)[1]
+    held = nil
+    if not body then return end
+    if #body > TAKE_BYTES then room.ignored = room.ignored + 1
+    else
+      taken = taken + #body
+      if taken > TAKE_BYTES then held = body return end
+      local drop, kind = room:skim(body)
+      if kind == LIST then list_body = body
+      elseif not drop then
+        last = last + 1
+        queue[last] = body
+        if kind == UPDATED then
+          -- each says all of the room's mode and settings: only the newest is read
+          if updated and updated >= first then queue[updated] = false end
+          updated = last
+        end
+      end
+    end
+  end
+end
 
 local function read(body)
-  if body:byte(1) == LIST then return read_rooms(body) end
   local message, why = proto.decode(body)
   if not message then
     if why ~= "unknown" then ffxu.log("a message that does not read: " .. why) end
@@ -217,24 +296,31 @@ local function read(body)
   if not handover:take(message) then room:take(message) end
 end
 
+local function read_messages()
+  local n, bytes = 0, 0
+  while first <= last and n < READ and bytes < READ_BYTES do
+    local body = queue[first]
+    queue[first] = nil
+    first = first + 1
+    if body then
+      n, bytes = n + 1, bytes + #body
+      read(body)
+    end
+  end
+end
+
 ffxu.on("frame", function()
   if link then
-    if #queue < READ then
-      for _, body in ipairs(link:poll(TAKE)) do if not room:skim(body) then queue[#queue + 1] = body end end
+    -- a new list costs by its length to open: that frame takes nothing else from the link
+    if list_body then read_rooms()
+    else
+      if last - first + 1 < READ then take_messages() end
+      if list then read_rooms() end
     end
-    local n = math.min(#queue, READ)
-    for i = 1, n do
-      -- a message that ends the link or the room empties the queue
-      local body = queue[i]
-      if body then read(body) end
-    end
-    if n == #queue then queue = {} else
-      local rest = {}
-      for i = n + 1, #queue do rest[i - n] = queue[i] end
-      queue = rest
-    end
+    read_messages()
     handover:answer()
     announce:tick()
+    pay_leave()
   end
   lobby:frame(ffxu.clock.ms())
 end)
