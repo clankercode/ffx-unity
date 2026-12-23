@@ -320,6 +320,44 @@ ffxu.log((pcall(ffxu.bytes.inflate, z)), (pcall(ffxu.bytes.inflate, z, 1048577))
             }));
         }
 
+        // ---- hashes and hex ---------------------------------------------------------------------------------------------
+
+        [Test]
+        public void HashesMatchThePublishedValues()
+        {
+            // FNV-1a 32's published test values: "", "a", "b", "foobar"
+            var said = Run(@"
+local f, h = ffxu.bytes.fnv1a, function(n) return string.format('%08x', n) end
+ffxu.log(h(f('')), h(f('a')), h(f('b')), h(f('foobar')))
+ffxu.log(f('bar', f('foo')) == f('foobar'), f('', 0), f('\0', 0), f('\255') ~= f('?'))
+local mul, all = ffxu.bytes.mul32, true
+local x = 0x811C9DC5
+for c in ('foobar'):gmatch('.') do x = mul(bit32.bxor(x, c:byte()), 0x01000193) end
+ffxu.log(h(x), mul(0xFFFFFFFF, 0xFFFFFFFF), mul(-1, 2), mul(65536, 65536), mul(0, 5))
+ffxu.log((pcall(mul, 1.5, 1)), (pcall(mul, 4294967296, 1)), (pcall(mul, 1)), (pcall(f, 'a', -1)), (pcall(f, '\u{100}')))");
+            Assert.That(said, Is.EqualTo(new[]
+            {
+                "811c9dc5\te40c292c\te70c2de5\tbf9cf968", "true\t0\t0\ttrue", "bf9cf968\t1\t4294967294\t0\t0", "false\tfalse\tfalse\tfalse\tfalse",
+            }));
+        }
+
+        [Test]
+        public void HexGoesBothWays()
+        {
+            var said = Run(@"
+local all = {} for i = 0, 255 do all[i + 1] = string.char(i) end
+all = table.concat(all)
+local hex = ffxu.bytes.hex(all)
+ffxu.log(#hex, hex:sub(1, 6), hex:sub(-4), ffxu.bytes.unhex(hex) == all, ffxu.bytes.unhex(hex:upper()) == all, ffxu.bytes.unhex('') == '')
+ffxu.log(ffxu.bytes.unhex('abc'))
+ffxu.log(ffxu.bytes.unhex('0g'))
+ffxu.log((pcall(ffxu.bytes.hex, ('x'):rep(524289))), (pcall(ffxu.bytes.hex, '\u{100}')))");
+            Assert.That(said, Is.EqualTo(new[]
+            {
+                "512\t000102\tfeff\ttrue\ttrue\ttrue", "nil\tnot pairs of hex digits", "nil\tnot pairs of hex digits", "false\tfalse",
+            }));
+        }
+
         [Test]
         public void AnOlderModSeesNoneOfIt()
         {

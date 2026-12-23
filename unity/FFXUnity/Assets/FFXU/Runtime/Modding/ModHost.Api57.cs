@@ -1,5 +1,5 @@
-// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate), for mods that build
-// and read binary messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
+// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate, hashes, hex), for mods
+// that build and read binary messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
 // UTF-16. Pure computation: nothing here reaches the game, a file or the network, so it has no permission gate; each
 // call is charged to the mod's budget by the bytes it touches. The byte work itself is in ModBytes.cs and
 // ModInflate.cs.
@@ -23,6 +23,7 @@ namespace FFXU.Modding
             var bytes = new Table(m.Script);
             BytesWriterReader(m, bytes);
             BytesDeflate(m, bytes);
+            BytesHashes(m, bytes);
             ffxu.Set("bytes", ReadOnly(m, bytes, "ffxu.bytes"));
         }
 
@@ -245,6 +246,41 @@ namespace FFXU.Modding
                 m.Budget.Charge((data?.Length ?? max) >> 2); // a refused stream may have expanded up to its cap
                 return data == null ? Refused(why) : DynValue.NewString(ModBytes.ToText(data, 0, data.Length));
             }, "inflate"));
+        }
+
+        // ---- ffxu.bytes.fnv1a, mul32, hex, unhex ------------------------------------------------------------------------
+
+        private static void BytesHashes(Mod m, Table bytes)
+        {
+            bytes.Set("fnv1a", DynValue.NewCallback((c, a) =>
+            {
+                string s = ByteArg(m, a, 0, "ffxu.bytes.fnv1a");
+                uint seed = a[1].IsNil() ? ModBytes.FnvBasis : (uint)WholeArg(a, 1, "ffxu.bytes.fnv1a: seed", 0, uint.MaxValue);
+                return DynValue.NewNumber(ModBytes.Fnv1a(s, seed));
+            }, "fnv1a"));
+            // a double keeps 53 bits, so a 32-bit product's low bits are lost in Lua; signed values are taken as their bits
+            bytes.Set("mul32", DynValue.NewCallback((c, a) =>
+            {
+                m.Budget.Charge(2);
+                long x = (long)WholeArg(a, 0, "ffxu.bytes.mul32", int.MinValue, uint.MaxValue);
+                long y = (long)WholeArg(a, 1, "ffxu.bytes.mul32", int.MinValue, uint.MaxValue);
+                return DynValue.NewNumber(unchecked((uint)x * (uint)y));
+            }, "mul32"));
+            bytes.Set("hex", DynValue.NewCallback((c, a) =>
+            {
+                string s = ByteArg(m, a, 0, "ffxu.bytes.hex");
+                if (s.Length > ModBytes.MaxBytes / 2) throw new ScriptRuntimeException("ffxu.bytes.hex: the result would be over 1 MiB");
+                ChargeBytes(m, s.Length * 2L);
+                return DynValue.NewString(ModBytes.Hex(s));
+            }, "hex"));
+            bytes.Set("unhex", DynValue.NewCallback((c, a) =>
+            {
+                string s = a.AsType(0, "ffxu.bytes.unhex", DataType.String).String;
+                if (s.Length > ModBytes.MaxBytes) throw new ScriptRuntimeException("ffxu.bytes.unhex: the text is over 1 MiB");
+                ChargeBytes(m, s.Length);
+                string b = ModBytes.Unhex(s);
+                return b == null ? Refused("not pairs of hex digits") : DynValue.NewString(b);
+            }, "unhex"));
         }
     }
 }
