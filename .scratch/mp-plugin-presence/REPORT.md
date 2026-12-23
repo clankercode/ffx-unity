@@ -1,4 +1,4 @@
-ready 4f185e200
+ready 118f1a572
 
 # B605 mp-plugin-presence: players in one room see each other
 
@@ -10,6 +10,14 @@ ready 4f185e200
   place's name and "here". Display only.
 - lib/room.lua: `room:open` and `room:newest`, for channels of which only a member's newest message counts.
 - README.md: the presence section.
+
+## Fix round 2 (notes, with every finding: .scratch/mp-plugin-presence/fix-2.txt)
+- Joining a full room is charged at what it costs, and the frame's costs are worked out again after the messages are read. Before, a
+  random mix reached 20,398 steps in a frame; now 17,461 (116,300 frames each, outside the editor).
+- A member whose link is lost or who is away has no figure and no "here"; the card is muted and says which.
+- Line separators and direction marks no longer get into place names. Nothing is sent in a room whose mode is not Wander.
+- OPEN, upstream B600, visual review's one MAJOR: a plate's line ends in the air beside another character. Needs Runtime/.
+- Partly done: the long single frames, see Cost. Avoiding the payload copy was not tried.
 
 ## Fix round 1 (notes, with every finding: .scratch/mp-plugin-presence/fix-1.txt)
 - Poses, Places, figures and the window's drawing now count in the frame's work, and what finds no room waits. Before, 8 players
@@ -24,19 +32,23 @@ ready 4f185e200
 ## Commits
 First round: 736c38c66 codec; 43d7aacfd sender; 4051db200 figures and avatar; e79ee0a7e places; 22a76a881 and 890d9b44f README.
 Fix round: 30bc0ce56 texts; b3ef28926 the frame's work and the settings; c1f56cde6 cards and names; d05ee7f2f, 21edb19ce,
-3c0535756 and 4f185e200 README costs. Merged: ffxu-dev 40888fd90, mp-plugin 23603e4e2, mp-field-read 661ab55bf, mp-figures c45b75985.
+3c0535756 and 4f185e200 README costs.
+Fix round 2: 1bd78a415 code and tests; aadf2df74 and 118f1a572 README. Nothing new to merge. Merged: ffxu-dev 40888fd90, mp-plugin 23603e4e2, mp-field-read 661ab55bf, mp-figures c45b75985.
 
-## Tests (tree of 4f185e200)
+## Tests (at 118f1a572)
 - `tools/unity.sh check`: exit 0, "FFXU compile ok".
 - `tools/tests/net_relay_tests.sh` with the lane's filter, a loopback relay and the relay's presence vectors: exit 0,
-  1129 total, 1128 passed, 0 failed, 1 skipped. The skipped one needs the game's folder. The filter is in .scratch/mp-plugin-presence/filter-fix.txt; check-test-filter.py: ok.
+  1135 total, 1134 passed, 0 failed, 1 skipped. The skipped one needs the game's folder. The filter is in .scratch/mp-plugin-presence/filter-fix.txt; check-test-filter.py: ok.
 
 ## Cost (x-boss, EditMode, 3000 frames a run)
-Steps: at most 17,761 in one frame of any test, of the free 20,000 (the tests' limit is 18,000). Everybody walking: about 2,900 a
-frame with 8 members, 4,800 with 8 more who watch. Time: 0.25 to 0.4 ms and 0.4 to 0.5 ms on average, p99 1 to 3 ms. Single
-frames of up to 54 ms, cause not looked into (the reviewer saw at most 1.4 ms outside the editor).
+Steps: at most 17,854 in one frame of any test, of the free 20,000 (the tests' limit is 18,000). Everybody walking: about 3,000 a
+frame with 8 members, 4,900 with 8 more who watch. Time over 16 runs: 0.25 to 0.48 ms and 0.46 to 0.63 ms on average, p99 0.9 to 5.4 ms.
+The longest frame of every run, 32 to 69 ms, had a garbage collection in it. Three runs also had one of 28 to 34 ms without: cause not
+known. Not measured in a player.
 
 ## Live check (x-left, Remastered, relay and ffxmp-bot on x-boss's 127.0.0.1 through an ssh tunnel)
+- Fix round 2, same Lua as 1bd78a415: 1280x720, devsave 7, two bots, one killed. Its figure and plate go, its card is dimmed with "lost";
+  the other stays, and its place name, sent with hidden marks, reads clean. visual/runs/r2lost-20261223-191947. Not in git.
 - Player built from 606618c34 (after it only README.md changed): 1280x720, devsave 7, three bots, two of them changing avatar.
   Window, cards, figures and tags are right. visual/runs/fix1-last-20261223-181729. Not in git.
 - Player built from 76b9b903b: five more runs on tags and lines, two rooms, up to 1920x1080, listed in fix-1.txt.
@@ -46,7 +58,7 @@ frames of up to 54 ms, cause not looked into (the reviewer saw at most 1.4 ms ou
 ## Not done, not verified
 - No real desktop player: the bot stands in for one. No two FFXU players in this lane.
 - Our own character did not walk in a live run, so 15 Hz is proved by the EditMode tests only.
-- Live: no room change, no battle or scene, no link cut, no avatar click. This round's pictures are Remastered only.
+- Live: no room change, no battle or scene, no cut of our own link, no member away or coming back, no avatar click. Both fix rounds' pictures are Remastered only.
 - With 16 members at 10 fps and a host flooding settings, up to 481 messages wait for a while (151 after 55 s, where the test ends).
 - Needs Runtime/: a filled chip, a brighter place line with a tooltip, tabs of equal width.
 
