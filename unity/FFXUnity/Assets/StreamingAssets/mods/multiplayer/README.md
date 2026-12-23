@@ -47,9 +47,9 @@ What is sent, in a Wander room only and while the link is up:
   restarts. Auto goes by the place among the players in join order, and so does a member whose Pose names none of the
   seven. That is the rule all clients share, so when somebody leaves, everybody after them on Auto becomes the figure
   before, once, and in every client the same. Who wants to keep theirs picks one.
-- What it costs with everybody walking (EditMode on local-box, 3000 frames a run, several runs, lobby and presence
-  together): 0.25 to 0.37 ms a frame on average with 8 members (p99 1.0 to 3.1 ms), 0.43 to 0.47 ms with 8 more who watch
-  (p99 1.9 to 2.6 ms), the window open or shut. Single frames took up to 47 ms there; why was not looked into.
+- What it costs with everybody walking (EditMode on local-box, 3000 frames a run, lobby and presence together; it differs from
+  run to run): about 0.25 to 0.4 ms a frame on average with 8 members, 0.4 to 0.5 ms with 8 more who watch, p99 1 to 3 ms,
+  the window open or shut. Single frames took up to 47 ms there; why was not looked into.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
