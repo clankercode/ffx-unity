@@ -18,6 +18,9 @@ local IDLE_MS = 10000
 -- while the pointer is over the window.
 local KEYS, KEY_NAMES = { "Slash", "L", "N", "B" }, { Slash = "/" }
 
+-- A line stands over its speaker's head for this long, in the place of the name; a figure's tag takes no more letters.
+local BUBBLE_MS, TAG = 6000, 24
+
 local function wait(ms)
   local s = math.max(1, math.ceil(ms / 1000))
   return s < 120 and s .. " s" or math.ceil(s / 60) .. " min"
@@ -43,10 +46,10 @@ end
 local function hex(color) return string.format("#%06x", math.floor(color / 0x100)) end
 
 -- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in, missing() = why there is no region chat,
--- region_name() }.
+-- region_name(), figures() = lib/avatars.lua's figures by member }.
 function ui.new(talk, where)
   local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
-    draft = "", back = 0, unread = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
+    draft = "", back = 0, unread = {}, bubbles = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
   talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
   self:menu()
   return self
@@ -80,6 +83,7 @@ end
 -- Something was said in a scope, or (no line) what the window says of the relay changed.
 function ui:heard(scope, line)
   self.dirty = true
+  if line then self:bubble(scope, line) end
   if self.talk.granted then self:bind() elseif self.drawn then
     self.writing, self.drawn = false, false
     ffxu.ui.close(WINDOW)
@@ -89,6 +93,40 @@ function ui:heard(scope, line)
   elseif scope ~= self.scope then
     if line.handle and not line.history and not line.mine then self.unread[scope] = math.min(99, (self.unread[scope] or 0) + 1) end
   elseif self.back > 0 then self.back = math.min(self.back + 1, Chat.KEPT - 1) end -- the page that is read stays
+end
+
+-- ---- over the heads --------------------------------------------------------------------------------------------------
+
+local function tag_of(text)
+  if #text <= TAG then return text end
+  local cut = TAG - 1
+  local unit = text:unicode(cut)
+  if unit >= 0xD800 and unit < 0xDC00 then cut = cut - 1 end
+  return text:sub(1, cut) .. "\u{2026}"
+end
+
+-- A line somebody said now, in the party or the region. Only who is to be seen gets one; our own leader has no tag.
+function ui:bubble(scope, line)
+  if scope ~= PARTY and scope ~= REGION or line.history or line.mine or not line.handle then return end
+  local f = self.where.figures()[line.from]
+  if not f or not f.visible then return end
+  self.bubbles[line.from] = { figure = f, text = tag_of(line.text), ends = ffxu.clock.ms() + BUBBLE_MS }
+end
+
+-- Once a frame, after the figures were moved. The figure's own record keeps the name, which lib/avatars.lua sets again with
+-- anything else that changes: then the line is put back over it.
+function ui:float(now)
+  for id, b in pairs(self.bubbles) do
+    local f = b.figure
+    if self.where.figures()[id] ~= f then self.bubbles[id] = nil
+    elseif now >= b.ends or not f.visible then
+      f.handle:set({ name = f.name })
+      self.bubbles[id] = nil
+    elseif b.model ~= f.model or b.name ~= f.name or b.color ~= f.color then
+      b.model, b.name, b.color = f.model, f.name, f.color
+      f.handle:set({ name = b.text })
+    end
+  end
 end
 
 -- Why nothing can be said in a scope now, or nil.
