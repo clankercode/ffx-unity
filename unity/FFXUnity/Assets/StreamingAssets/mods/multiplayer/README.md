@@ -19,8 +19,8 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
    every run. The Settings pages have no row for it yet.
 4. Esc › Mods › Multiplayer: "Show the multiplayer window", then Connect. Nothing connects before that press.
 
-A mod never sees or names the address, so the window only says "the relay set in FFXU". An automated run reaches only a relay on this
-machine. Passwords are neither stored nor logged.
+A mod never sees or names the address, so the window only says "the relay set in FFXU". An automated run
+reaches only a relay on this machine. Passwords are neither stored nor logged.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
@@ -40,7 +40,7 @@ machine. Passwords are neither stored nor logged.
   update, link state and announce count, and only the room's newest settings.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more. **Several at once can**: the link then closes with "inbox full", and the player is out of the
-  room. So can one at under 10 frames a second. A room's host can remove such a member.
+  room. So can one at under 10 frames a second. This version cannot remove a member, even as the host.
 - In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
 - The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
