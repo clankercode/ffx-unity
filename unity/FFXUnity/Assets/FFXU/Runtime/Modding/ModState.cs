@@ -155,6 +155,23 @@ namespace FFXU.Modding
         public bool HasLeader;
         public float LeaderX, LeaderY, LeaderZ;
 
+        // ---- API 59 (lane B599, mp-field-read) ----
+        /// <summary>The leader's facing, radians in (-pi, pi]: the game's own angle, (cos, sin) along its (x, z).</summary>
+        public float LeaderYaw;
+        /// <summary>Units per second over the ground (<see cref="ModGroundSpeed"/>), and the game's own motion speed as a
+        /// Pose's gait (-1 unknown).</summary>
+        public float LeaderSpeed, LeaderGait = -1;
+        /// <summary>The motion playing (<c>character &lt;&lt; 16 | number</c>).</summary>
+        public uint LeaderMotion;
+        /// <summary>The model's name ("c001") and the multiplayer mods' number for it (0 none).</summary>
+        public string LeaderModel = "";
+        public int LeaderKey;
+        /// <summary>Whose speed <see cref="LeaderSpeed"/> is: the character's slot and the room.</summary>
+        public int LeaderSlot = -1, LeaderRoom = -1;
+        /// <summary>What the player is in the middle of (<see cref="ModScene"/>'s bits; 0 free to act), or -1 before the
+        /// game was read.</summary>
+        public int SceneBits = -1;
+
         // ---- API 2 (lane B91) ----
         /// <summary>The entrance the room was entered by, and the running event's name (e.g. "bs/bsil0300"; "" none).</summary>
         public int Entrance;
