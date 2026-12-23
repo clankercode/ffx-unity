@@ -174,6 +174,20 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void DevMenuOpensAndClosesTheEscMenuAndAnswersARefusal()
+        {
+            var asked = new List<bool>();
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => { throw new Exception("no memory here"); }))
+            {
+                Hooks = new EvalDevHooks { Menu = on => { asked.Add(on); return on ? null : "no"; } },
+            };
+            var r = session.Run("local a = ffxu.dev.menu(true); local b, why = ffxu.dev.menu(false); return tostring(a) .. tostring(b) .. why", 200, 1000);
+            Assert.That(r.Ok, Is.True, r.Error);
+            Assert.That(r.ValueJson, Is.EqualTo("\"truefalseno\""));
+            Assert.That(asked, Is.EqualTo(new[] { true, false }));
+        }
+
+        [Test]
         public void ScriptWithoutReturnValueAnswersNull()
         {
             var session = new EvalSession(Host(), new EvalMemory((_, __) => { throw new Exception("no memory here"); }));
