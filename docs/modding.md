@@ -3208,7 +3208,8 @@ Each call costs the mod's budget by the bytes it works through.
 A **byte string** is a Lua string with one character per byte, 0 to 255. A character above 255 is an error in every
 call that takes one, never cut to its low byte: text goes through `utf8`, `str16` or `to_utf8`. The mod's own mistakes
 (a wrong type, a number that doesn't fit, a result over 1 MiB) are Lua errors; data that came from somewhere else and is
-broken gives `nil, why` or a failed reader, so a peer's bad message can't stop the mod.
+broken gives `nil, why` or a failed reader, never an error. Time still counts: a handler has its 4 ms, so look at a
+peer's message's length (`#s`) before working through it, and refuse what is larger than your protocol needs.
 
 ### `ffxu.bytes.writer`: build a message
 
@@ -3219,8 +3220,8 @@ little-endian. A writer holds up to 1 MiB (1,048,576 bytes); a write past that i
 | --- | --- |
 | `w:u8(n)`, `w:u16(n)`, `w:u32(n)` | A whole number from 0 to 255, 65535 or 4294967295. A fraction or a number out of range is an error, not wrapped. |
 | `w:i8(n)`, `w:i16(n)`, `w:i32(n)` | A signed whole number of 1, 2 or 4 bytes. |
-| `w:u64(v)` | 8 bytes. `v` is decimal text (`"18446744073709551615"`), since a Lua number is exact only up to 2^53; a whole Lua number from 0 to 2^53 is taken too. |
-| `w:f32(x)`, `w:f64(x)` | An IEEE float of 4 or 8 bytes; infinities and NaN too. |
+| `w:u64(v)` | 8 bytes. `v` is decimal text (`"18446744073709551615"`: 1 to 20 digits and nothing else), since a Lua number is exact only up to 2^53; a whole Lua number from 0 to 2^53 is taken too. |
+| `w:f32(x)`, `w:f64(x)` | An IEEE float of 4 or 8 bytes; infinities and NaN too. `f32` rounds to the nearest float; a finite number too large for one is an error. |
 | `w:bytes(s)` | A byte string as it is, without a length. |
 | `w:utf8(text)` | Text as UTF-8, without a length. |
 | `w:str16(text)` | A `u16` count of bytes, then the text as UTF-8 (up to 65535 bytes). |
