@@ -1,0 +1,46 @@
+fix-1 of lane/mp-field-read, after review-1 at 893bb9329. Tested head 501fc1b43b05986af45a690b7473a34fcda5135e
+
+MERGES
+  a33ac0932  ffxu-dev, briefs only, no source. Baseline on it: check exit 0; EditMode 545 total, 543 passed, 1 failed,
+             1 skipped. The failure was this lane's docs example test: it looked for docs/ three folders above the project,
+             wrong when tools/unity.sh runs a mirror (I ran the baseline from the committed tree that way). Test fixed.
+  501fc1b43  ffxu-dev again: mp-bytes (API 57) had landed meanwhile. Conflicts in docs/modding.md (two), ModManifest.cs
+             and MoonSharp's README, all additive: both sides kept, 57 before 59, CurrentApi 59, README items 4 and 5.
+
+FINDINGS (tests in ModFieldReadTests.cs; "red" = seen failing with the old rule put back, for the reviewer's reason)
+  major  actors() on the results page      FIXED  needs SceneHold.FieldRoom(level). TheActorsAreTheFieldsCharacters: a
+                                                  /btlmap/ level and an empty one. Red.
+  major  loading ORs SceneLoading          FIXED  ModScene.IsLoading(world, screen) = MapChange, MapLoading or the loading
+                                                  screen. LoadingIsARoomChangeAndNoOtherLoad pins each input. Red.
+                                                  MapLoading and the screen stay on top of the desktop's jump request, as
+                                                  the docs say.
+  minor  rawget/next alias the host cell   FIXED  both give a copy of a number (MoonSharp patch, noted in README and
+                                                  notices). NoWayRoundTheViewGivesTheHostsOwnNumber: rawget, next, pack,
+                                                  insert, a table key. Red.
+  minor  cutscene differs from the desktop FIXED  needs a player, no longer suppressed by loading (20, not 16).
+                                                  TheSceneBitsAreThePoseStateByte. Red. A movie with no player still sets
+                                                  it: a movie is a cutscene, and the desktop has no such flag.
+  minor  allocation test's gaps            FIXED  ASceneChangeAndAnActorRowCostWhatTheDocsSay: 9 blocks a change, 110 a
+                                                  call, 135 a row; bounds 24, 150, 150. The row cost is in the docs. It is
+                                                  not reduced.
+  minor  non-finite places                 FIXED  no row, and no leader (ModLeader.Placed). Tests in both readers; the
+                                                  leader's seen red.
+  minor  no model key in a row             FIXED  `id`, the raw model id; the docs name the desktop frame's 48. Checked in
+                                                  ActorsReachLuaFreshAndReadOnly.
+  minor  speed at other game speeds        FIXED  docs and example: speed * ffxu.state.speed. The example test runs at
+                                                  game speed 1 only.
+  minor  PlayerGait read for every mod     FIXED  behind ApiWanted(59); docs say it can be an update newer. No test: it is
+                                                  in ModRuntime, which needs a running game.
+  note   merge with mp-net                 for whoever merges it: NetState (56) before SceneChanged (59) in the enum and in
+                                                  EventNames, and keep this lane's ulong trace mask.
+
+COMMITS  fcca9606c rawget/next; 29ca55355 the rest
+
+RUNS
+  red     unity.sh test EditMode ModFieldRead, old rules put back   18 total, 13 passed, 5 failed (as expected)
+  29ca55355  check exit 0; lane filter 548 total, 547 passed, 0 failed, 1 skipped
+             native.sh test exit 0; clippy exit 0 (native/ is the same on the tested head)
+  501fc1b43  check exit 0; lane filter + ModBytes 602 total, 601 passed, 0 failed, 1 skipped; check-test-filter ok
+
+NOT DONE  No player was run after the fixes: the results page's empty actors() and steady loading are by test, not seen
+          live. Windows plug-in and full EditMode suite not run. Nothing pushed.
