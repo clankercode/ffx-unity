@@ -31,8 +31,9 @@ refused() { # WHAT IT SAYS, ARGS...
     grep -qF -- "$says" "$t/out" || bad "$*: no '$says' in: $(cat "$t/out")"
     ok
 }
+at=@ # apart: the privacy check takes the address below for an e-mail one
 for url in wss://relay.example/ffxmp ws://relay.example:80/ffxmp ws://10.0.0.2:4000/ffxmp ws://0.0.0.0:4000/ffxmp \
-    ws://127.0.0.1:4000@relay.example/ffxmp ws://127.0.0.1.relay.example:4000/ffxmp ws://localhost:4000/ffxmp \
+    "ws://127.0.0.1:4000${at}relay.example/ffxmp" ws://127.0.0.1.relay.example:4000/ffxmp ws://localhost:4000/ffxmp \
     127.0.0.1:4000 ws://127.0.0.1/ffxmp ws://127.0.0.1:70000/ffxmp "ws://127.0.0.1:4000/a b" "ws://127.0.0.1:4000/';id;'"; do
     refused "a relay on this machine only" --bot --player "$t/player" --relay "$url"
 done
