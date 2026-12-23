@@ -114,5 +114,66 @@ namespace FFXU.Tests
             Assert.That(Allocations.Least(() => ReadPlace(svc, 112)), Is.EqualTo(0));
             Assert.That(svc.Asked, Is.EqualTo(asked));
         }
+
+        [Test]
+        public void ModPlaceChangedSaysTheNewAndTheOldPlaceOnceAChange()
+        {
+            var svc = Places();
+            Write("ev", @"
+                ffxu.on('place_changed', function(...)
+                    local now, old = ...
+                    ffxu.log('ev ' .. select('#', ...) .. ' ' .. tostring(now) .. ' ' .. tostring(old) .. ' ' .. tostring(ffxu.state.place) .. ' [' .. ffxu.state.map_name .. ']')
+                end)
+            ", Toml("ev", 65));
+            var host = Load();
+            Assert.That(host.Find("ev").Running, Is.True, host.Find("ev").Error);
+            List<string> Said() => _services.Logs("ev").FindAll(l => l.StartsWith("ev ", StringComparison.Ordinal));
+            void Frame(int savePlace) { ReadPlace(svc, savePlace); host.PollPlace(); host.PollPlace(); }
+            host.PollPlace();
+            Frame(-1);
+            Frame(0);
+            Assert.That(Said(), Is.Empty, "no place, as when the mod loaded");
+            Frame(112);
+            Frame(112);
+            Frame(113);
+            Frame(0);
+            Frame(-1);
+            Frame(5);
+            Assert.That(Said(), Is.EqualTo(new[]
+            {
+                "ev 2 112 nil 112 [Area112 - Room112]", "ev 2 113 112 113 [Area113 - Room113]",
+                "ev 2 nil 113 nil []", "ev 2 5 nil 5 [Area5 - Room5]",
+            }), "once a change, the new place first, the state already the new one");
+            svc.Language = "de";
+            _placeRead = int.MinValue;
+            Frame(5);
+            Assert.That(Said().Count, Is.EqualTo(4), "another text language is the same place");
+            Assert.That(_state.MapName, Is.EqualTo("Gebiet5 - Raum5"));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModPlaceChangedIsRefusedBelowApi65AndCountsWithoutAHandler()
+        {
+            var svc = Places();
+            const string lua = "ffxu.on('place_changed', function(now, old) ffxu.log('ev ' .. tostring(now) .. ' ' .. tostring(old)) end)";
+            Write("old", lua, Toml("old", 64));
+            Write("late", @"
+                local function say(now, old) ffxu.log('ev ' .. tostring(now) .. ' ' .. tostring(old)) end
+                ffxu.on('update', function() ffxu.on('place_changed', say) end)
+            ", Toml("late", 65));
+            var host = Load();
+            Assert.That(host.Find("old").Running, Is.False);
+            Assert.That(host.Find("old").Error, Does.Contain("place_changed").And.Contain("API 65"));
+            ReadPlace(svc, 112);
+            host.PollPlace(); // nobody listens yet
+            host.Fire(ModEvent.Update);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "late"), Does.Not.StartWith("ev "), "a change before the handler is not told later");
+            ReadPlace(svc, 5);
+            host.PollPlace();
+            Assert.That(LastLine(_services, "late"), Is.EqualTo("ev 5 112"));
+            host.UnloadAll();
+        }
     }
 }

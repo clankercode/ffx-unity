@@ -34,6 +34,23 @@ namespace FFXU.Modding
             m.State.Set("place", PlaceValue(_state.Place));
         }
 
+        /// <summary>The place at the last <see cref="PollPlace"/>; 0 none, as before the game was read.</summary>
+        private int _placeSeen;
+
+        /// <summary>
+        /// Each frame: <c>place_changed(place, old_place)</c> when the index is not the last frame's, nil for none. The
+        /// index moves only when <see cref="ModPlace.Read"/> moves it, so this follows map_name's rule. Unlike
+        /// <c>scene_changed</c>, the first place read is a change too: a mod that loaded before it saw nil, and what a mod
+        /// saw at its load plus the events is always where the player is.
+        /// </summary>
+        public void PollPlace()
+        {
+            int now = _state.Place, old = _placeSeen;
+            if (now == old) return;
+            _placeSeen = now;
+            if (Handles(ModEvent.PlaceChanged)) Fire(ModEvent.PlaceChanged, PlaceValue(now), PlaceValue(old), DynValue.Nil, 2);
+        }
+
         private static DynValue PlaceValue(int place) => place > 0 ? DynValue.NewNumber(place) : DynValue.Nil;
     }
 }
