@@ -1,4 +1,4 @@
-ready 1439f8a84c71baf7354936f03b3f0c11db6427b8
+ready 99b7304f899c6bf177043f667fa080f4f3aa4cb3
 
 # mp-plugin (B604): the bundled multiplayer mod, stage 2 (lobby)
 
@@ -17,14 +17,15 @@ Off by default in every build (`mod.toml`: `enabled = false`, `net = true`, `api
 
 ## Tests
 
-- EditMode with the real relay on loopback (`tools/tests/net_relay_tests.sh "<filter>"`), on 1439f8a84: exit 0, 1113 cases,
-  1112 passed, 0 failed, 1 skipped (`ModdingTests.Api41EveryFieldResolves...`, needs the game). 138 cases are
+- EditMode with the real relay on loopback (`tools/tests/net_relay_tests.sh "<filter>"`), on 99b7304f8: exit 0, 1117 cases,
+  1116 passed, 0 failed, 1 skipped (`ModdingTests.Api41EveryFieldResolves...`, needs the game). 142 cases are
   `MultiplayerModTests`.
-- `tools/unity.sh build linux64` on 961bea3ea: exit 0. Only `docs/modding.md` changed after it.
-- That build on x-boss (hidden, devsave 7, loopback relay over ws, two bots): connected, listed both rooms, joined the Wander
-  one, showed both members, and named the room when the relay was killed. Both looks, 1080p and 720p. Pictures (not in git):
-  `.scratch/mp-plugin/visual5/sheet-*.png`. Leaving a room live was last run on 9e673f058.
-- Findings one by one: `.scratch/mp-plugin/fix-1.txt`, `fix-2.txt` and `fix-3.txt`.
+- `tools/unity.sh build linux64` on 961bea3ea: exit 0. No runtime or native code changed after it, only this mod's Lua,
+  tests and documents.
+- That build with this head's mod files on x-boss (hidden, devsave 7, loopback relay over ws, two bots): connected, listed
+  both rooms, joined the Wander one, showed both members, and named the room when the relay was killed. Both looks, 1080p and
+  720p. Pictures (not in git): `.scratch/mp-plugin/visual7/sheet-*.png`. Leaving a room live was last run on 9e673f058.
+- Findings one by one: `.scratch/mp-plugin/fix-1.txt` to `fix-4.txt`.
 
 ## Frame cost
 
@@ -32,10 +33,10 @@ Target: under 1 ms with 8 members and a 64-room list. **Met in EditMode; the pla
 
 | Where | Mean | p99 | Worst | Over 1 ms |
 | --- | --- | --- | --- | --- |
-| EditMode, 300 rooms, 64 shown (at most 4944 steps) | 0.034 ms | 0.358 ms | 0.364 ms | 0 of 200 |
-| EditMode, room of 8 with poses (at most 4119 steps) | 0.041 ms | 0.270 ms | 0.541 ms | 0 of 1000 |
+| EditMode, 300 rooms, 64 shown (at most 4944 steps) | 0.038 ms | 0.438 ms | 0.453 ms | 0 of 200 |
+| EditMode, room of 8 with poses (at most 4119 steps) | 0.046 ms | 0.351 ms | 0.727 ms | 0 of 1000 |
 
-- The times are the run on 1439f8a84. Earlier runs had single slow room frames (31.8 ms in round 2, 2.562 ms in round 3);
+- The times are the run on 99b7304f8. Earlier runs had single slow room frames (31.8 ms in round 2, 2.562 ms in round 3);
   their causes were not looked for.
 - Floods, in rooms of 8 and of 16, the relay's tables of pings included: at most 17,044 steps a frame in the tests, one
   sender at the relay's limits or a whole room at once, and 17,682 in 1,191 random mixes run outside the suite. A call under
@@ -73,7 +74,9 @@ Target: under 1 ms with 8 members and a 64-room list. **Met in EditMode; the pla
 - mp-bytes: `ffxu.json` cannot write back a list that holds a null, so a room's settings with one cannot be sent on
   unchanged (`room.write_settings` answers nil and why). A null at the END of a list is lost without a word: `[1,null]`
   goes out as `[1]`. Nothing here sends a room's settings back yet; the host lane will. A null sentinel would close both.
-- mp-text-input: text a mod puts into a field (`value`, `ffxu.ui.set`) is drawn in the placeholder's dim colour until the
-  field has the keys, so the code filled in by choosing a room looks like a placeholder. New with its placeholder colour.
+- mp-text-input: text a mod puts into a field that has a placeholder (`value`, `ffxu.ui.set`) is drawn in the placeholder's
+  dim colour until the field has the keys. This mod goes round it: `field()` in `lib/lobby.lua` gives a filled field no
+  placeholder. Other mods still have the fault, and their test only types into the field, so it does not see it. Test here:
+  `AFilledFieldNeverLooksLikeAHint`; when the fault is mended, `field()` can always give its placeholder.
 - Mod windows (no lane): cards end 5 px before buttons and fields; card chips are 11 px.
 - `ffxu.task` costs 2 MiB each, for every mod.
