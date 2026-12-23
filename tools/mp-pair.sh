@@ -142,6 +142,12 @@ end
 LUA
 }
 
+bot_refused() { # the relay's refusal of the bot, from a run folder
+    local line
+    line=$(grep -hs -m 1 '^{"type":"Error"' "$1/bot.jsonl") || return 1
+    echo "the relay refused the bot: $(sed 's/.*"message":"\([^"]*\)".*/\1/' <<< "$line")"
+}
+
 # Did a mod stop on an error (`frame: multiplayer/lib/x.lua:(1,2-3): ...`) or for its time? Says so, from a run folder's logs.
 mod_stopped() {
     local line
@@ -403,15 +409,16 @@ gone() { # what of ours has ended although the run goes on
     for h in "${!tunnel[@]}"; do alive "${tunnel[$h]}" || { echo "the tunnel to $h ended"; return 0; }; done
     for who in "${!launcher[@]}"; do alive "${launcher[$who]}" || { echo "Pair$who's player ended ($dir/$who.run.log)"; return 0; }; done
     [[ -z $bot ]] || alive "$bot" || { echo "the bot ended ($dir/bot.log)"; return 0; }
-    mod_stopped "$dir"
+    bot_refused "$dir" || mod_stopped "$dir"
 }
 
-start_bot() { # beside PairA, round the place it stands
+start_bot() { # beside PairA, round the place it stands. A room FFXU makes lets in only who asks for handover.
     local at code
     at=$(sed -n 's/.*PAIR at room=\([0-9]*\) x=\(\S*\) y=\(\S*\) z=\(\S*\).*/\1 \2,\3,\4/p' "$dir/A.mod.log" | head -n 1)
     code=$1
     printf '{"op":"join","code":"%s"}\n' "$code" > "$dir/bot.in"
-    "$bin/ffxmp-bot" --server "127.0.0.1:$port" --name PairBot --color 0xffb74dff --presence-sim --room "${at%% *}" \
+    "$bin/ffxmp-bot" --server "127.0.0.1:$port" --name PairBot --color 0xffb74dff --presence-sim --room "${at%% *}" --features handover \
+        --handover-answer decline \
         "--center=${at#* }" --radius 25 --lap 10 --linger never --hide Pong,PingTable,LinkTable,Ack \
         < "$dir/bot.in" > "$dir/bot.jsonl" 2> "$dir/bot.log" &
     bot=$!
