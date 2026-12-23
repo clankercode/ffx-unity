@@ -257,6 +257,48 @@ namespace FFXU.Tests
             AssertBye(_links[0]);
         }
 
+        /// <summary>A mod stopped in the middle of its own code (it asked another mod's condition, which asked a failing one
+        /// of its own) goes on to connect: a link of a stopped mod would live with nobody to poll or end it.</summary>
+        [Test]
+        public void AModThatHasStoppedOpensNoLink()
+        {
+            Write(Say + "ffxu.autobattle.register_condition('b_cond', function() ffxu.autobattle.eval_condition('a_cond') return true end)", "a-mod");
+            Write(Say + "ffxu.autobattle.register_condition('a_cond', function() error('broken') end)\n"
+                + "ffxu.on('update', function()\n"
+                + "  ffxu.autobattle.eval_condition('b_cond')\n"
+                + "  say('went on') say(ffxu.net.connect{ name = 'Tidus' }) say(ffxu.net.allowed())\n"
+                + "end)");
+            _host.LoadAll(_dir);
+            AssertRuns();
+            _host.Fire(ModEvent.Update);
+            Assert.That(_host.Find("net-mod").Running, Is.False);
+            Assert.That(_services.Logs, Does.Contain("went on"), _services.Said);
+            Assert.That(_links, Is.Empty);
+            Assert.That(_services.Logs.Count(l => l == "false " + ModHost.NetStopped), Is.EqualTo(2));
+        }
+
+        /// <summary>Off means off: a link that was away and still wants to say Bye must not dial again.</summary>
+        [Test]
+        public void TakingBackTheSwitchStopsALinkThatIsStillLeaving()
+        {
+            Load(Connected + "ffxu.on('update', function() link:close() end)");
+            Up();
+            var first = _dialer.Last;
+            first.Events.Lost(first, "cut");
+            Update();
+            Link.Pump();
+            Assert.That(_dialer.All.Count, Is.EqualTo(2), "it comes back to say Bye");
+            _host.PollNet();
+            Assert.That(_services.Logs, Does.Contain("state closed closed by the mod"));
+            _services.Allowed = false;
+            _host.PollNet();
+            Link.Pump();
+            Assert.That(_dialer.Last.Dropped, Is.True);
+            _now += 10000;
+            Link.Pump();
+            Assert.That(_dialer.All.Count, Is.EqualTo(2));
+        }
+
         [Test]
         public void ARelaysTextStaysOneLogLine()
         {
