@@ -3546,19 +3546,21 @@ room.
 FFXU reads the two on a game update: at once when the room changes, else at most every 0.25 s. There is no other rule
 for a load: if the game sets the place while a room loads, both change then, and if it does not, neither does. The game
 often sets it first, so `place_changed` can come while `ffxu.state.map` is still the old room and before `map_loaded`,
-and a load may pass through another place on its way. While the game is held nothing is read, and both keep their values.
+and a load may pass through another place on its way (26, 25, 26 was seen): the game rewrites its index while the player
+is put in the room. A mod that tells others where the player is should wait until `ffxu.state.scene.loading` is false
+and the place has stood for about a second. While the game is held nothing is read, and both keep their values.
 
 **At the start.** A mod that loads with FFXU runs its file before the game was read, so `place` is nil there and the
-first place comes as `place_changed(place, nil)`. A mod reloaded during play has the place at once and gets no event
-for it. So read `ffxu.state.place` once when the file runs, then follow the event. In the frame of a change `update`
-handlers run first and already see the new place.
+first place comes as `place_changed(place, nil)`; the same goes for switching mods off and on. A mod reloaded during
+play has the place at once and gets no event for it. So read `ffxu.state.place` once when the file runs, then follow
+the event. In the frame of a change `update` handlers run first and already see the new place.
 
 ```lua
 -- mod.toml: api = 65. Says where the player is, now and at each change.
 local function say()
   local place = ffxu.state.place
   if place then
-    ffxu.log("place " .. place .. ": " .. ffxu.places.name(ffxu.state.place))
+    ffxu.log("place " .. place .. ": " .. (ffxu.places.name(place) or "?"))
   else
     ffxu.log("no place")
   end
@@ -3610,7 +3612,8 @@ end)
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
-  none, refused at API 64; the example above, read out of this file and run.
+  none, refused at API 64; a reloaded mod has the place and no event, and mods switched off forget it; the example
+  above, read out of this file and run.
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
