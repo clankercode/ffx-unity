@@ -3196,6 +3196,128 @@ and failed to load still counts as on, as the Mods page shows it on.
 if ffxu.mods.enabled("magic-urn-helper") then return end
 ```
 
+## API version 57
+
+`api = 57` in `mod.toml` (lane B596, mp-bytes; 56 is lane B595's, mp-net). Everything in API 1 to 55 stays; a mod at
+`api = 55` or lower sees none of the API 57 additions.
+
+Three tables for mods that build and read messages: `ffxu.bytes` (binary data), `ffxu.json` and `ffxu.clock`. All of it
+is pure computation: nothing reaches the game, a file or the network, so there is no setting to ask for and no gate.
+Each call costs the mod's budget by the bytes it works through.
+
+A **byte string** is a Lua string with one character per byte, 0 to 255. A character above 255 is an error in every
+call that takes one, never cut to its low byte: text goes through `utf8`, `str16` or `to_utf8`. The mod's own mistakes
+(a wrong type, a number that doesn't fit, a result over 1 MiB) are Lua errors; data that came from somewhere else and is
+broken gives `nil, why` or a failed reader, so a peer's bad message can't stop the mod.
+
+### `ffxu.bytes.writer`: build a message
+
+`ffxu.bytes.writer()` gives an empty writer. Every write gives the writer back, so calls chain. All numbers are
+little-endian. A writer holds up to 1 MiB (1,048,576 bytes); a write past that is an error.
+
+| Name | What it writes |
+| --- | --- |
+| `w:u8(n)`, `w:u16(n)`, `w:u32(n)` | A whole number from 0 to 255, 65535 or 4294967295. A fraction or a number out of range is an error, not wrapped. |
+| `w:i8(n)`, `w:i16(n)`, `w:i32(n)` | A signed whole number of 1, 2 or 4 bytes. |
+| `w:u64(v)` | 8 bytes. `v` is decimal text (`"18446744073709551615"`), since a Lua number is exact only up to 2^53; a whole Lua number from 0 to 2^53 is taken too. |
+| `w:f32(x)`, `w:f64(x)` | An IEEE float of 4 or 8 bytes; infinities and NaN too. |
+| `w:bytes(s)` | A byte string as it is, without a length. |
+| `w:utf8(text)` | Text as UTF-8, without a length. |
+| `w:str16(text)` | A `u16` count of bytes, then the text as UTF-8 (up to 65535 bytes). |
+| `w:len()` | The bytes written so far. |
+| `w:str()` | The message as a byte string. The writer goes on: more can be written after it. |
+
+### `ffxu.bytes.reader`: take a message apart
+
+`ffxu.bytes.reader(s)` reads the byte string `s` (up to 1 MiB) from the front.
+
+| Name | What it reads |
+| --- | --- |
+| `r:u8()`, `r:u16()`, `r:u32()`, `r:i8()`, `r:i16()`, `r:i32()`, `r:f32()`, `r:f64()` | The next number. |
+| `r:u64()` | 8 bytes as decimal text. Compare it as text, or use `tonumber` when it is known to be small. |
+| `r:bytes([n])` | The next `n` bytes as a byte string; without `n`, all that are left. |
+| `r:utf8([n])` | The next `n` bytes as text; without `n`, all that are left. |
+| `r:str16()` | Text behind its `u16` count. |
+| `r:skip(n)` | Passes over `n` bytes; `true` when they were there. |
+| `r:left()` | How many bytes are left; 0 once the reader has failed. |
+| `r:pos()` | How many bytes were read. |
+| `r:ok()` | `false` once a read has failed. |
+
+A read that asks for more than is left, and text that isn't valid UTF-8, **fails the reader**: that read and every later
+one give 0, `"0"` (`u64`) or `""`, and `r:ok()` stays `false`. No read raises an error for what the data holds. So read
+a whole message without a check in between, then ask `r:ok()` once **before using any of it**.
+
+### More of `ffxu.bytes`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.bytes.to_utf8(text)` | The text's UTF-8 as a byte string. Half a surrogate pair (a name cut inside an emoji) becomes U+FFFD. |
+| `ffxu.bytes.from_utf8(s)` | The text of UTF-8 bytes, or `nil, why` when they aren't valid. |
+| `ffxu.bytes.deflate(s)` | `s` compressed: a raw deflate stream (RFC 1951, no zlib or gzip header). |
+| `ffxu.bytes.inflate(s, max)` | A raw deflate stream expanded, or `nil, why`. `max` (0 to 1048576) must be given: the most bytes the result may have, so a small message can't expand into a huge one. `why` is `over the cap`, `the stream ends early`, `there is data after the stream` or `not a deflate stream`. |
+| `ffxu.bytes.fnv1a(s[, seed])` | The FNV-1a hash of `s`, 32 bits, as a number. `seed` (a hash so far) goes on from there: `fnv1a(b, fnv1a(a))` is `fnv1a(a .. b)`. For telling data apart, not for security. |
+| `ffxu.bytes.mul32(a, b)` | The low 32 bits of `a * b`, 0 to 4294967295. A Lua number loses them in a large product. Negative numbers down to -2147483648 count as their 32 bits. |
+| `ffxu.bytes.hex(s)` | `s` as lowercase hex, two digits a byte (up to 512 KiB of `s`). |
+| `ffxu.bytes.unhex(h)` | The bytes of hex digits in either case with nothing between them, or `nil, why`. |
+
+### `ffxu.json`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.json.encode(v)` | `v` (`nil`, a boolean, a number, a string or a table) as JSON text, or `nil, why`. |
+| `ffxu.json.decode(s)` | The value of JSON text, or `nil, why`; `why` ends in the place (`a value is missing at character 4`). |
+| `ffxu.json.list([t])` | Marks `t` (or a new table) as a list and gives it back, so it is written `[]` when it is empty. |
+
+- A table with the keys 1 to n and no gap is a list; a table whose keys are all text is an object; anything else (both
+  kinds, a gap, another kind of key) is refused with `why`, so nothing is left out unsaid. An empty table is `{}` unless
+  it was marked with `ffxu.json.list` or was decoded from `[]`.
+- JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there (which `encode` then refuses).
+  A text that is only `null` gives `nil` without a `why`.
+- Text is limited to 64 KiB (65,536 characters) both ways, and tables to 8 deep. NaN, infinities and functions are
+  refused. An object's names are written in no promised order.
+- Strict JSON only: no comments, single quotes or trailing commas. When a name is said twice the last one counts.
+- The JSON is Lua text, not bytes: `ffxu.bytes.to_utf8(json)` before it goes into a binary message.
+
+### `ffxu.clock`
+
+`ffxu.clock.ms()` is a whole number of milliseconds that only goes up, for timeouts and round-trip times. Neither the
+game's speed, a pause nor a change of the system's clock moves it. Its zero means nothing: use differences only, and
+never compare it with another machine's.
+
+### Example: a small message
+
+A tag byte, a room number, a position, a 64-bit id and a name, then the same message compressed:
+
+<!-- ModBytesTests runs this block: keep it whole and its log lines the same. -->
+```lua
+local POSITION = 7
+
+local function build(p)
+  return ffxu.bytes.writer():u8(POSITION):u16(p.room):f32(p.x):f32(p.z):u64(p.id):str16(p.name):str()
+end
+
+local function parse(s)
+  local r = ffxu.bytes.reader(s)
+  if r:u8() ~= POSITION then return nil, "another kind of message" end
+  local p = { room = r:u16(), x = r:f32(), z = r:f32(), id = r:u64(), name = r:str16() }
+  if not r:ok() then return nil, "cut short" end        -- one check covers every read above
+  if r:left() > 0 then return nil, "too long" end
+  return p
+end
+
+local msg = build{ room = 69, x = 1.5, z = -20.25, id = "9007199254740993", name = "Zoë" }
+ffxu.log(#msg, ffxu.bytes.hex(msg:sub(1, 3)))           -- 25  074500
+
+local p = parse(msg)
+ffxu.log(p.room, p.x, p.z, p.id, p.name)                -- 69  1.5  -20.25  9007199254740993  Zoë
+ffxu.log(parse(msg:sub(1, 10)))                         -- nil  cut short
+
+local small = ffxu.bytes.deflate(msg:rep(20))
+local back, why = ffxu.bytes.inflate(small, 4096)       -- at most 4096 bytes, whatever the sender claims
+ffxu.log(back == msg:rep(20), why)                      -- true  nil
+ffxu.log(ffxu.bytes.inflate(small, 100))                -- nil  over the cap
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

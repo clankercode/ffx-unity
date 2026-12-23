@@ -1,8 +1,8 @@
 // FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate, hashes, hex), ffxu.json
-// and ffxu.clock, for mods that build and read messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
-// UTF-16. Pure computation: nothing here reaches the game, a file or the network, so it has no permission gate; each
-// call is charged to the mod's budget by the bytes it touches. The byte work itself is in ModBytes.cs and
-// ModInflate.cs, the JSON in ModJson.cs.
+// and ffxu.clock, for mods that build and read messages. MoonSharp has no string.pack, its numbers are doubles (no u64,
+// no f32 bits) and its strings are UTF-16. Pure computation: nothing here reaches the game, a file or the network, so it
+// has no permission gate; each call is charged to the mod's budget by the bytes it touches. The byte work itself is in
+// ModBytes.cs and ModInflate.cs, the JSON in ModJson.cs.
 // (API 56 is lane B595's, mp-net.)
 using System;
 using System.Collections.Generic;
