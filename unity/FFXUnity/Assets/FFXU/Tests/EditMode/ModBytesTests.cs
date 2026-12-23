@@ -463,6 +463,31 @@ ffxu.log(ok, last >= 0, ffxu.bytes.reader(ffxu.bytes.writer():u64(last):str()):u
                 Is.EqualTo(new[] { "true\ttrue\ttrue" }));
         }
 
+        // ---- Lua's own byte functions (the vendored MoonSharp) ------------------------------------------------------------
+
+        [TestCase(1)]
+        [TestCase(57)]
+        public void StringByteAndCharRoundTripEveryByte(int api)
+        {
+            // MoonSharp's string.byte gave 63 ('?') for 255; every mod gets the fix, whatever its API
+            Assert.That(Run(@"
+local wrong, all = {}, {}
+for i = 0, 255 do
+  local c = string.char(i)
+  all[#all + 1] = c
+  if #c ~= 1 or c:byte() ~= i then wrong[#wrong + 1] = i end
+end
+local s = table.concat(all)
+ffxu.log(#s, #wrong, table.concat(wrong, ' '))
+ffxu.log(('\255\xff'):byte(1, -1))
+ffxu.log(s:byte(254, 256))
+ffxu.log(s:find('\255', 1, true), s:find('[\254-\255]'))
+ffxu.log(string.char(256):byte(), ('\226\130\172'):byte(1, -1))", api), Is.EqualTo(new[]
+            {
+                "256\t0\t", "255\t255", "253\t254\t255", "256\t255\t255", "63\t226\t130\t172",
+            }));
+        }
+
         [Test]
         public void AnOlderModSeesNoneOfIt()
         {
