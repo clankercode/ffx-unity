@@ -103,6 +103,7 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
 | `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
 | `point` | `battle`, `update`, `turn`, `actor`, `owner` (a turn needs a command, see Drive) |
+| `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu` or `queue`), `taken`, `gil`, `block` (0x48 bytes, hex; see Drive) |
 | `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
@@ -221,6 +222,30 @@ driven one, or one of this game's own that is held. They may change at any time.
   mod must not read it as "the player can choose now"; use the events.
 - Doom, berserk, provoke and confusion never come to the menu point. The game commands those turns itself, and does the
   same in every game of the battle.
+
+### Commands
+
+**Out.** The menu hands its choice to `MsSetBtlCommand(block, gil, flag)` `0x00792d60` in its own record `0x023cc040`.
+In every tapped battle such a call becomes a `COMMAND` event, and `ffxu_battle_sync_command(g, seq, &out)` copies its
+0x48 bytes and gil (the newest 256 are kept). Commands the game makes itself come in other blocks and are not told.
+
+**In.** `ffxu_battle_sync_submit(g, battle, turn, actor, block, 0x48, gil)` queues a command for the actor's menu point
+in that turn. A null block is the plain command: the actor, no entry, no gil, which leaves the choice to the game.
+
+1. At the menu point a queued command wins, whoever has the seat. No window opens.
+2. One that comes while the turn waits is given at the next input step.
+3. One that comes while the player's window is open, with nothing chosen yet (their time is up), is given too, and the
+   window closes with the calls the game's own skip command makes.
+4. Once the player has chosen, a late command for that menu point is not used. It goes with its turn.
+
+- Refused at once: no shared battle or another battle's number, a turn that is over, a block that is not the actor's or
+  has more than 3 entries, more than 256 waiting. Everything else in the block is the sender's word.
+- **Two commands for one (turn, actor) are both kept**, and used one at each menu point: a Switch can bring an actor to
+  a second menu point in the same turn. The protocol's "the first valid one wins" and who may command whom need the
+  relay's order and the seats, so the caller checks them before it submits.
+- Tested on the real game: a battle recorded under ParityV1 was started again from another save, with every party seat
+  remote. Its 9 commands came from the recording, half of them long before their turns. All 13 turn hashes and all 9
+  commands were equal, with no menu opened and the auto-battle off.
 
 ## Not done here
 
