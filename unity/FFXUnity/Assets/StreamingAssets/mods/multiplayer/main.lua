@@ -337,17 +337,23 @@ local function read_rooms()
   if list_body then
     list, why = proto.rooms(list_body, ROOMS)
     list_body = nil
-    if list then list.cards = {} end
+    if list then list.cards, list.keys = {}, {} end
   end
   if list then
     done, why = list:read(ROOMS_A_SLICE)
-    if done ~= nil then for i = #list.cards + 1, #list.rooms do list.cards[i] = Lobby.room_card(list.rooms[i]) end end
+    if done ~= nil then
+      for i = #list.cards + 1, #list.rooms do
+        list.cards[i], list.keys[i] = Lobby.room_card(list.rooms[i]), Lobby.order_key(list.rooms[i], i)
+      end
+    end
   end
   if done == false then return end
   if done then
-    app.rooms, app.more_rooms = list.rooms, list.total - #list.rooms
+    local cards
+    app.more_rooms = list.total - #list.rooms
+    app.rooms, cards = Lobby.in_order(list.keys, list.rooms, list.cards)
     ffxu.log("room list: " .. list.total)
-    lobby:rooms_changed(list.cards)
+    lobby:rooms_changed(cards)
   elseif why then ffxu.log("a room list that does not read: " .. why) end
   list = nil
 end
@@ -388,8 +394,8 @@ local function enqueue(body, kind, id)
 end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
--- read one, and a list's slice.
-local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 5000
+-- read one, and a list's slice (the last one, which sorts the list too).
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
 -- (a MemberLeft lets go of what waits of its member)
