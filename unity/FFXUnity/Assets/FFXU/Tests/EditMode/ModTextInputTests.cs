@@ -6,6 +6,7 @@ using System.Linq;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -80,9 +81,11 @@ namespace FFXU.Tests
             internal TextField Box(string mod, string id, string window = "w") => Views.TextsForTest.BoxOf(Input(mod, id, window));
             internal string FocusedId => Views.TextsForTest.Focused?.Id;
 
-            internal void Press(VisualElement on)
+            internal void Press(VisualElement on) => PressAt(on, on.worldBound.center);
+
+            internal void PressAt(VisualElement on, Vector2 at)
             {
-                using var e = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, mousePosition = on.worldBound.center });
+                using var e = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = at });
                 e.target = on;
                 on.SendEvent(e);
             }
@@ -837,19 +840,102 @@ namespace FFXU.Tests
             Assert.That(s.FocusedId, Is.EqualTo("chat"), "the other mod's asks were its own");
         }
 
-        [Test]
-        public void ModTextInputARefusedItemLeavesTheWindowsDrawing()
+        // A mod may catch the refusal: the window then goes on with what it had, never with half a field.
+        [TestCase("{ 'text_input' }")]
+        [TestCase("{ 'text_input', id = 'a', on_change = 3 }")]
+        [TestCase("{ 'text_input', id = 'a', color = 'no colour' }")]
+        [TestCase("{ 'text_input', id = 'a', align = 'up' }")]
+        [TestCase("{ 'text_input', id = 'a', width = 'wide' }")]
+        [TestCase("{ 'text_input', id = 'a', max = 'many' }")]
+        [TestCase("{ 'text_input', id = 'a' }, { 'text_input', id = 'a' }")]
+        public void ModTextInputARefusedItemLeavesTheWindowsDrawing(string items)
         {
             Write("bad", "ffxu.ui.window('w', { items = { { 'text', 'x' }, { 'text', 'y', id = 'y' } } })\n" +
-                "ffxu.on('room_enter', function() pcall(ffxu.ui.window, 'w', { items = { { 'text_input' } } }) end)\n" +
+                "ffxu.on('room_enter', function() ffxu.log('ok:' .. tostring(pcall(ffxu.ui.window, 'w', { items = { " + items + " } }))) end)\n" +
                 "ffxu.on('battle_start', function() ffxu.ui.window('w', { items = { { 'text_input', id = 'now' } } }) end)", Toml("bad", 58));
             Write("other", "ffxu.on('room_enter', function() ffxu.ui.window('w', { items = { { 'text_input', id = 'o' } } }) end)", Toml("other", 58));
             using var s = new TypeStage(Load());
             Redraw(s);
+            Assert.That(_services.Calls.Any(c => c.Contains("ok:false")), Is.True, "it is refused");
+            Assert.That(s.Window("bad").Items.Where(i => i.Kind == ModItemKind.TextInput && i.Input == null), Is.Empty, "no item is half a field");
             Assert.That(s.Box("other", "o"), Is.Not.Null, "every mod's windows are drawn");
             s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
             s.Tick();
             Assert.That(s.Box("bad", "now")?.panel, Is.Not.Null, "and the window takes a good item after it");
+        }
+
+        // An empty field must not look filled in.
+        [Test]
+        public void ModTextInputPlaceholderIsDimmerThanTyping()
+        {
+            using var s = Room();
+            var box = s.Box("room", "code");
+            var text = box.Q<TextElement>();
+            Color placeholder = text.resolvedStyle.color, ground = box.Q(className: TextField.inputUssClassName).resolvedStyle.backgroundColor;
+            s.Click(box);
+            Assert.That(text.resolvedStyle.color, Is.EqualTo(placeholder), "it is still there, and dim, while the empty field has the keys");
+            s.Type("abc");
+            s.Tick();
+            Color typed = text.resolvedStyle.color;
+            TestContext.WriteLine($"placeholder {placeholder} typed {typed} on {ground}; classes {string.Join(" ", text.GetClasses())} / {string.Join(" ", text.parent.GetClasses())}");
+            Assert.That(ground.a, Is.EqualTo(1f));
+            Assert.That(Luminance(placeholder) / Luminance(typed), Is.InRange(0.5f, 0.62f), "dimmer than typed text");
+            Assert.That((Luminance(placeholder) + 0.05f) / (Luminance(ground) + 0.05f), Is.GreaterThanOrEqualTo(3f), "and still easy to read");
+        }
+
+        /// <summary>WCAG's relative luminance.</summary>
+        private static float Luminance(Color c) => 0.2126f * Mathf.GammaToLinearSpace(c.r) + 0.7152f * Mathf.GammaToLinearSpace(c.g) + 0.0722f * Mathf.GammaToLinearSpace(c.b);
+
+        [TestCase("click")]
+        [TestCase("code")]
+        [TestCase("item")]
+        public void ModTextInputTakesTheKeysWithTheCaretAtTheEnd(string how)
+        {
+            Write("f", "on = false\nfunction draw() ffxu.ui.window('w', { width = 320, items = { { 'text_input', id = 'a', value = 'hello', focus = on } } }) end\ndraw()\n" +
+                "ffxu.on('room_enter', function() " + (how == "item" ? "on = true draw()" : "ffxu.ui.focus('w', 'a')") + " end)", Toml("f", 58));
+            using var s = new TypeStage(Load());
+            var box = s.Box("f", "a");
+            box.SelectRange(0, 0);
+            if (how == "click")
+            {
+                var at = box.Q<TextElement>().worldBound;
+                s.PressAt(box.Q<TextElement>(), new Vector2(at.xMin + 1, at.center.y));
+                s.Tick();
+            }
+            else Redraw(s);
+            Assert.That((s.FocusedId, box.cursorIndex, box.selectIndex), Is.EqualTo(("a", 5, 5)));
+            s.Type("!");
+            Assert.That(s.Input("f", "a").Text, Is.EqualTo("hello!"));
+
+            // a click in the field that has the keys is the player's own choice of a place, and no frame moves it
+            box.SelectRange(2, 2);
+            s.Tick();
+            s.Tick();
+            Assert.That(box.cursorIndex, Is.EqualTo(2));
+        }
+
+        // The player who left the field and then clicks its window, on no control of it, is back with the mod.
+        [Test]
+        public void ModTextInputAClickOnItsWindowEndsTheWait()
+        {
+            Write("f", "ffxu.ui.window('w', { width = 320, items = { { 'text', 'plain' }, { 'text_input', id = 'b' } } })\n" +
+                "ffxu.on('room_enter', function() ffxu.ui.focus('w', 'b') end)", Toml("f", 58));
+            using var s = new TypeStage(Load());
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("b"));
+            var window = s.Box("f", "b").parent.parent;
+
+            // leaving by that same click is leaving: the mod does not take the keys back
+            var plain = window.worldBound.min + new Vector2(2, 2);
+            s.PressAt(window, plain);
+            s.MouseAt(plain);
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null, "the click that leaves the field does not call it back");
+
+            s.PressAt(window, plain);
+            s.MouseAt(plain);
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("b"), "the next one is the player's wish");
         }
 
         [Test]
@@ -882,8 +968,13 @@ namespace FFXU.Tests
             {
                 s.Tick();
                 s.Tick();
-                int allocs = Allocations.Least(() => { for (int i = 0; i < 100; i++) { texts.BeginMoves(); texts.EndMoves(); texts.Settle(s.Views); } });
-                Assert.That(allocs, Is.Zero, what);
+                long bytes = Allocations.LeastBytes(() =>
+                {
+                    long at = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 100; i++) { texts.BeginMoves(); texts.EndMoves(); texts.Settle(s.Views); }
+                    return AllocCounter.Since(at);
+                });
+                Assert.That(bytes, Is.Zero, what);
             }
             Still("an idle field");
             s.Click(s.Box("room", "code"));

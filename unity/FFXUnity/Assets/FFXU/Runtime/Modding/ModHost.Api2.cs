@@ -428,16 +428,18 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 58 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
-            if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
-            bool changed = false;
+            // read what may be refused before the item changes: half a text_input must never be drawn (lane B597)
             string id = Text(t, "id", "");
-            if (id != item.Id) { item.Id = id; }
             uint color = Color(t, "color", where);
             int size = (int)Clamp(Number(t, kind == ModItemKind.Image || kind == ModItemKind.Bar ? "height" : "size", 0), 0, 512);
             int width = (int)Clamp(Number(t, "width", 0), 0, 1024);
             bool bold = t.Get("bold").CastToBool();
             bool highlight = m.Manifest.Api >= 21 && t.Get("highlight").CastToBool();
             int align = Choice(t, "align", AlignNames, 0, where);
+            var typed = kind == ModItemKind.TextInput ? ReadTextInput(m, w, id, t, where) : default;
+            if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
+            item.Id = id;
+            bool changed = false;
             string text = "", value = "", image = "";
             double number = 0;
             DynValue handler = null;
@@ -494,7 +496,7 @@ namespace FFXU.Modding
                     changed |= ReadFlowItem(m, item, t, where);
                     handler = item.Handler;
                     break;
-                case ModItemKind.TextInput: changed |= ReadTextInput(m, w, item, t, where); break;
+                case ModItemKind.TextInput: changed |= TakeTextInput(m, w, item, typed); break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
                 || item.Width != width || item.Bold != bold || item.Highlight != highlight || item.Align != align)
