@@ -6,7 +6,12 @@
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 t=$(mktemp -d)
-trap 'rm -rf -- "$t"' EXIT
+cleanup() { # a failed check may leave stand-ins: each by its PID
+    local name pid
+    [[ ! -e $t/remotes ]] || while read -r name pid; do ! alive "$pid" || kill -KILL "$pid"; done < "$t/remotes"
+    rm -rf -- "$t"
+}
+trap cleanup EXIT
 passed=0
 ok() { passed=$((passed + 1)); }
 bad() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
@@ -153,7 +158,9 @@ s = socket.create_server(("127.0.0.1", int(sys.argv[1].split(":")[1])))
 while True: s.accept()[0].close()' "$listen"
 exec bash -c "$*"
 EOF
-# tools/test-box.sh (not published): `run` writes the log the driver would, and ends when it is asked to quit.
+# tools/test-box.sh (not published): `run` is three processes, as in a real run. This launcher waits on its ssh client; the box's side is in
+# a session of its own, so it outlives both; it makes the run folder STUB_LATE seconds late, then starts the player, which
+# ends when it is asked to quit (not with STUB_DEAF). With STUB_BUSY the box never has a slot. All PIDs go to `remotes`.
 cat > "$t/testbox" <<'EOF'
 #!/usr/bin/env bash
 shift 2
@@ -161,21 +168,33 @@ case $1 in
     dir) echo "box:$STUB/box" ;;
     run)
         printf '%s\n' "$@" > "$STUB/args"
-        run=$STUB/box/.scratch/$(date +%Y%m%d-%H%M%S)-$$
-        mkdir -p "$run/data/lua-eval"
         name=A; [[ $* == */B\ * ]] && name=B
-        cat "$STUB/$name.log" > "$run/player.log"
-        until [[ -e $run/data/lua-eval/req.json ]]; do sleep 0.2; done
-        cp "$run/data/lua-eval/req.json" "$STUB/quit-$name" ;;
+        setsid "$STUB/remote" "$STUB/box" "$name" "$(date +%Y%m%d-%H%M%S)-$$" < /dev/null &
+        echo "box-$name $!" >> "$STUB/remotes"
+        tail --pid=$! -f /dev/null &
+        echo "ssh-$name $!" >> "$STUB/remotes"
+        wait $! ;;
 esac
 EOF
-chmod +x "$t"/bin/* "$t/path/ssh" "$t/testbox"
+cat > "$t/remote" <<'EOF'
+#!/usr/bin/env bash
+while [[ -n ${STUB_BUSY:-} ]]; do echo 'Waiting for a headless slot (3 players already running on the box)...' >&2; sleep 0.5; done
+sleep "${STUB_LATE:-0}"
+run=$1/.scratch/$3
+mkdir -p "$run/data/lua-eval"
+cat "$STUB/$2.log" > "$run/player.log"
+(exec -a "$1/player/FFXUnity.x86_64" bash -c 'until [[ -z ${STUB_DEAF:-} && -e $1/data/lua-eval/req.json ]]; do sleep 0.2; done
+    cp "$1/data/lua-eval/req.json" "$STUB/quit-$2"' _ "$run" "$2" "--data-dir=$run/data") &
+echo "game-$2 $!" >> "$STUB/remotes"
+wait $!
+EOF
+chmod +x "$t"/bin/* "$t/path/ssh" "$t/testbox" "$t/remote"
 export STUB=$t
 canned "$d"; cp "$d/bot.jsonl" "$t/bot.jsonl"; cp "$d/A.mod.log" "$t/A.log"
 begin() { # MODE: starts a run in the background; $run is its PID, $out its output
-    rm -f "$t"/quit-*; : > "$t/out"
+    rm -f "$t"/quit-*; : > "$t/out"; : > "$t/remotes"
     PATH=$t/path:$PATH FFXU_MP_BIN=$t/bin MP_PAIR_XLEFT=$t/testbox "$repo/tools/mp-pair.sh" "$@" \
-        --no-sync --host test-box --timeout 60 > "$t/out" 2>&1 &
+        --no-sync --host test-box --timeout "${limit:-60}" > "$t/out" 2>&1 &
     run=$!
 }
 folder() { sed -n 's/.*, logs in //p' "$t/out"; }
@@ -188,10 +207,15 @@ until_pid() { # NAME: the PID the run wrote down for it
     done
     return 1
 }
-none_left() { # every PID the run wrote down is gone; its folder goes too
+none_left() { # every PID the run wrote down is gone, and every one of the stand-in box; so are the mod's copies
     local name pid f; f=$(folder)
     [[ -s $f/pids ]] || bad "no PIDs in $f"
     while read -r name pid; do ! alive "$pid" || bad "$1: $name ($pid) still runs"; done < "$f/pids"
+    sleep 0.5
+    while read -r name pid; do
+        if alive "$pid"; then kill -KILL "$pid"; bad "$1: $name ($pid) still runs on the box: $(cat "$t/out")"; fi
+    done < "$t/remotes"
+    [[ -z $(ls -d "$t"/box/.scratch/pair-* "$f"/*.mods 2>/dev/null) ]] || bad "$1: a copy of the mod stays"
     rm -rf -- "$f"
     ok
 }
@@ -202,7 +226,6 @@ begin --bot; ended
 [[ -s $t/quit-A ]] || bad "the player was not asked to quit"; ok
 grep -qx -- --allow-network-mods "$t/args" && grep -qE '^--net-relay=ws://127\.0\.0\.1:[0-9]+/ffxmp$' "$t/args" \
     && grep -qx -- --headless "$t/args" && grep -qx -- --devsave=7 "$t/args" || bad "the player's arguments: $(cat "$t/args")"; ok
-[[ -z $(ls -d "$t"/box/.scratch/pair-* 2>/dev/null) ]] || bad "the mod's copy stays on the box"; ok
 none_left "a good run"
 
 two; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
@@ -229,5 +252,48 @@ until_pid player-A > /dev/null || bad "the run did not start: $(cat "$t/out")"
 kill -TERM "$run"; ended
 [[ $status == 143 ]] || bad "TERM gave $status: $(cat "$t/out")"; ok
 none_left "after TERM"
+
+STUB_LATE=2 begin --bot # TERM before the box has made the run folder: the player starts after it
+until_pid player-A > /dev/null || bad "the run did not start: $(cat "$t/out")"
+kill -TERM "$run"; ended
+[[ $status == 143 ]] || bad "an early TERM gave $status: $(cat "$t/out")"; ok
+[[ -s $t/quit-A ]] || bad "a player whose folder came late was not asked to quit: $(cat "$t/out")"; ok
+none_left "after an early TERM"
+
+STUB_DEAF=1 MP_PAIR_QUIT_WAIT=2 begin --bot # a player that does not listen
+until_pid player-A > /dev/null || bad "the run did not start: $(cat "$t/out")"
+kill -TERM "$run"; ended
+[[ $status == 143 ]] && grep -q 'did not quit when asked' "$t/out" || bad "a deaf player gave $status: $(cat "$t/out")"; ok
+none_left "after TERM with a deaf player"
+
+STUB_BUSY=1 MP_PAIR_QUIT_WAIT=2 limit=4 begin --bot; ended # no slot on the box: said at once, and in the reason
+[[ $status == 1 && $(grep -c 'PairA waits on test-box: Waiting for a headless slot' "$t/out") == 1 ]] \
+    && grep -q '4 s are over; PairA still waits on test-box: Waiting for a headless slot' "$t/out" || bad "a busy box gave $status: $(cat "$t/out")"; ok
+none_left "after a wait for a slot"
+
+# ---- what cannot be stopped is said ----------------------------------------------------------------------------------
+stuck() { # WHAT THE BOX ANSWERS, WHAT THE OUTPUT SAYS
+    local answer=$1
+    (
+        dir=$t/stuck; mkdir -p "$dir"
+        signal_run() { printf '%s\n' "$answer"; }
+        on() { :; }; rsync() { :; }
+        quit_wait=1 term_wait=1
+        host_of[A]=test-box remote_of[test-box]=/nowhere launcher[A]=999999999 from[A]=20260101-000000
+        stop_all > "$t/out"
+        [[ -n $leaked ]] && grep -qF -- "$2" "$t/out"
+    ) || bad "the box says '$1': $(cat "$t/out")"
+    ok
+}
+stuck 'left 4711 4712' 'STILL RUNNING on test-box: PairA, pids 4711 4712'
+stuck '' 'NOT CHECKED on test-box: PairA'
+
+# ---- the box ---------------------------------------------------------------------------------------------------------
+for row in '0 1 local-box' '1 1 test-box' '1 2 local-box' '2 2 test-box' '2 1 test-box'; do # FREE ON X-LEFT, PLAYERS, THE BOX
+    read -r free want box <<< "$row"
+    got=$(free_slots() { [[ $1 == test-box ]] && echo "$free"; }; host=auto; pick_host "$want")
+    [[ $got == "$box" ]] || bad "$free free slots for $want players gave $got"; ok
+done
+[[ $(free_slots() { echo 0; }; host=test-box; pick_host 2) == test-box ]] || bad "--host test-box is not kept"; ok
 
 echo "mp_pair_tests: $passed checks passed"

@@ -18,11 +18,12 @@
 # gets to it through an ssh tunnel that listens on that box's 127.0.0.1, and any other address is refused.
 # Players start through tools/test-box.sh (not published) only. The mod runs from a copy, switched on and with a driver at its end that
 # calls what the window's buttons call; the checkout's own files are never changed.
-# Exit: 0 PASS, 1 FAIL (the first missing step is named), 2 wrong use. Logs: .scratch/mp-pair/runs/<stamp>/.
+# Exit: 0 PASS, 1 FAIL (the first missing step is named, or a player is left on its box), 2 wrong use. Logs: .scratch/mp-pair/runs/<stamp>/.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 testbox=${MP_PAIR_XLEFT:-$root/tools/test-box.sh (not published)} # another program in the tests only
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+quit_wait=${MP_PAIR_QUIT_WAIT:-30} term_wait=15 # seconds a player gets to quit when asked, and to go after a TERM
+usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp-pair: %s\n' "$*" >&2; exit 2; }
 note() { printf '[%4ds] %s\n' "$SECONDS" "$*" | tee -a "$dir/steps.log"; }
 
@@ -255,7 +256,7 @@ PY
 
 # ---- the boxes -------------------------------------------------------------------------------------------------------
 
-on() { ssh -o BatchMode=yes "$1" "bash -c $(printf '%q' "$2")"; } # HOST COMMAND: in bash, whatever the login shell there is
+on() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$1" "bash -c $(printf '%q' "$2")"; } # HOST COMMAND: in bash, whatever the login shell there is
 
 free_slots() { # HOST: its hidden slots that nobody holds (read from /proc/locks, so no lock is taken)
     local slots=3; [[ $1 == local-box ]] && slots=2
@@ -269,8 +270,8 @@ pick_host() { # how many players it must have room for, those of this run that h
     else echo local-box; fi
 }
 
-declare -A tunnel=() port_on=() remote_of=() synced=() launcher=() host_of=() run_of=() from=()
-relay='' bot='' port='' path=/ffxmp scheme=ws
+declare -A tunnel=() port_on=() remote_of=() synced=() launcher=() host_of=() run_of=() from=() waited=()
+leaked='' relay='' bot='' port='' path=/ffxmp scheme=ws
 
 # Makes the relay reachable at 127.0.0.1 on HOST; port_on[HOST] is its port there.
 reach() {
@@ -344,50 +345,89 @@ ask_quit() { # the lua-eval channel's quit request (docs/dev-tools.md, "Lua eval
         mv -f req.json.pair req.json" 2>/dev/null || true
 }
 
-# Signals the processes of one run on its box: those with this run's own data folder (or its stamp) as a whole argument,
-# the game before its launchers. HOST RUN SIGNAL
-signal_run() {
-    on "$1" "python3 -I - '$2' '$3'" <<'PY' || true
-import os, signal, sys
-run, sig = sys.argv[1], getattr(signal, "SIG" + sys.argv[2])
-data = "--data-dir=" + run + "/data"
+# The processes of a player's run on its box: those with the run's own data folder, or its stamp, as a whole argument. The
+# stamp is known by its end, the launcher's PID, so a run is found before it has made its folder. Sends them SIGNAL (the
+# game before its launchers; CHECK sends nothing), then prints `left PID...` or `none`; nothing when the box did not answer.
+signal_run() { # A|B SIGNAL
+    local h=${host_of[$1]}
+    on "$h" "python3 -I - '${remote_of[$h]}' '${launcher[$1]}' '${from[$1]}' '$2'" 2>/dev/null <<'PY' || true
+import os, re, signal, sys
+remote, launcher, since, sig = sys.argv[1:]
+stamp = r"(\d{8}-\d{6}-" + launcher + ")"
+whole = re.compile("(?:(?:--exe-arg=)?--data-dir=" + re.escape(remote) + r"/\.scratch/" + stamp + "/data|" + stamp + ")")
 game, rest = [], []
 for pid in filter(str.isdigit, os.listdir("/proc")):
     try:
         if os.stat("/proc/" + pid).st_uid != os.getuid() or int(pid) == os.getpid(): continue
         with open("/proc/" + pid + "/cmdline", "rb") as f: argv = f.read().decode("utf-8", "replace").split("\0")
     except OSError: continue
-    if data in argv and argv[0].endswith("FFXUnity.x86_64"): game.append(int(pid))
-    elif data in argv or "--exe-arg=" + data in argv or os.path.basename(run) in argv: rest.append(int(pid))
-for pid in game or rest:
-    try: os.kill(pid, sig)
-    except OSError: pass
+    found = [m for m in map(whole.fullmatch, argv) if m and (m[1] or m[2]) >= since]
+    if found: (game if argv[0].endswith("FFXUnity.x86_64") else rest).append(int(pid))
+if sig != "CHECK":
+    for pid in game or rest:
+        try: os.kill(pid, getattr(signal, "SIG" + sig))
+        except OSError: pass
+print("left " + " ".join(map(str, game + rest)) if game or rest else "none")
 PY
 }
 
+# What a player still waits for on its box (a slot, memory, the local-box hold), from the last line of its launcher.
+waits_for() {
+    tail -n 1 "$dir/$1.run.log" 2>/dev/null | grep -E '^(Waiting|\[tmc\] waiting|ffx-multiplayer holds)|; retry [0-9]+/' \
+        | sed -E 's/; retry [0-9]+\/[0-9]+/; retry/'
+}
+
+note_waits() { # said when it changes
+    local now; now=$(waits_for "$1") || true
+    [[ $now != "${waited[$1]:-}" ]] || return 0
+    waited[$1]=$now
+    [[ -z $now ]] || note "Pair$1 waits on ${host_of[$1]}: $now"
+}
+
+# Ends a player here and on its box: asks it to quit, then TERM, then KILL. Its launcher going is not enough: the box's side
+# outlives it. The run may only start on the box meanwhile, so it is looked for at every turn.
 stop_player() {
-    local who=$1 pid=${launcher[$1]} h=${host_of[$1]} i
-    if alive "$pid"; then
-        find_run "$who" || true
-        for i in $(seq 30); do
-            [[ -z ${run_of[$who]:-} ]] || ask_quit "$h" "${run_of[$who]}"
-            alive "$pid" || break
+    local who=$1 pid=${launcher[$1]} h=${host_of[$1]} left='' until sig kid kids i
+    until=$((SECONDS + quit_wait))
+    while (( SECONDS < until )); do
+        if ! alive "$pid"; then
+            left=$(signal_run "$who" CHECK)
+            [[ $left == left* ]] || break
+        elif [[ -n $(waits_for "$who") ]]; then break # no player yet that could be asked
+        fi
+        if find_run "$who"; then ask_quit "$h" "${run_of[$who]}"; fi
+        sleep 1
+    done
+    for sig in TERM KILL; do
+        ! alive "$pid" && [[ $left != left* ]] && break
+        if [[ -n $(waits_for "$who") ]]; then note "Pair$who had not started: $sig"
+        else note "Pair$who did not quit when asked: $sig"; fi
+        until=$((SECONDS + term_wait)) i=0
+        while (( SECONDS < until )); do
+            # again every 5 s: a launcher may have started the game since; between, they get time to clean up
+            left=$(signal_run "$who" "$( (( i++ % 5 )) && echo CHECK || echo "$sig")")
+            [[ -n $left ]] || break
+            [[ $left == none ]] && ! alive "$pid" && break
             sleep 1
         done
-        if alive "$pid" && [[ -n ${run_of[$who]:-} ]]; then
-            note "Pair$who did not quit when asked: TERM"
-            signal_run "$h" "${run_of[$who]}" TERM
-            for i in $(seq 15); do alive "$pid" || break; sleep 1; done
-            if alive "$pid"; then signal_run "$h" "${run_of[$who]}" KILL; sleep 2; fi
-        fi
-    fi
+    done
+    kids=$(ps -o pid= --ppid "$pid" 2>/dev/null) || true # its ssh client, which it does not take with it
+    alive "$pid" || kids=''
     end_pid "$pid"
+    for kid in $kids; do end_pid "$kid"; done
+    for i in 1 2 3 4 5; do
+        left=$(signal_run "$who" CHECK)
+        [[ $left != none ]] || break
+        sleep 1
+    done
+    case $left in
+        none) ;;
+        left*) leaked=1; note "STILL RUNNING on $h: Pair$who, pids ${left#left }" ;;
+        *) leaked=1; note "NOT CHECKED on $h: Pair$who (the box did not answer); its stamp ends in -$pid" ;;
+    esac
     # tools/test-box.sh (not published) brings the whole log home; after a KILL it may not have
-    if [[ -n ${run_of[$who]:-} ]]; then
-        rsync -a "$h:${run_of[$who]}/player.log" "$dir/$who.player.log" 2>/dev/null || true
-        i=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")
-        on "$h" "rm -rf -- '$i/$who'; rmdir -- '$i' 2>/dev/null" || true
-    fi
+    find_run "$who" || return 0
+    rsync -a "$h:${run_of[$who]}/player.log" "$dir/$who.player.log" 2>/dev/null || true
 }
 
 stopping=0
@@ -401,7 +441,13 @@ stop_all() {
     [[ -z $bot ]] || end_pid "$bot"
     for h in "${!tunnel[@]}"; do end_pid "${tunnel[$h]}"; done
     [[ -z $relay ]] || end_pid "$relay"
-    note "stopped: players ${launcher[*]:-none}, bot ${bot:-none}, tunnels ${tunnel[*]:-none}, relay ${relay:-none}"
+    # the copies of the mod are switched on and carry the driver: none stays
+    for h in "${!remote_of[@]}"; do
+        [[ -z ${remote_of[$h]} ]] || on "$h" "rm -rf -- '${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")'" \
+            || note "the mod's copy may still be on $h: ${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")"
+    done
+    rm -rf -- "$dir/A.mods" "$dir/B.mods"
+    note "stopped$([[ -z $leaked ]] || echo ', but not all (see above)'): players ${launcher[*]:-none}, bot ${bot:-none}, tunnels ${tunnel[*]:-none}, relay ${relay:-none}"
 }
 
 gone() { # what of ours has ended although the run goes on
@@ -482,7 +528,7 @@ main() {
     start_player A "$(pick_host "$([[ $mode == two ]] && echo 2 || echo 1)")" create '' || { echo "FAIL: $why"; exit 1; }
 
     while :; do
-        for who in "${!launcher[@]}"; do pull_log "$who"; done
+        for who in "${!launcher[@]}"; do pull_log "$who"; note_waits "$who"; done
         status=0
         verdict "$mode" "$dir" "$figures" > "$dir/verdict.txt" || status=$?
         met=$(grep -c '^ok: ' "$dir/verdict.txt" || true)
@@ -500,7 +546,9 @@ main() {
             fi
         fi
         why=$(gone) && break
-        (( SECONDS < timeout )) || { why="$timeout s are over"; break; }
+        (( SECONDS < timeout )) || { why="$timeout s are over"
+            for who in "${!waited[@]}"; do [[ -z ${waited[$who]} ]] || why+="; Pair$who still waits on ${host_of[$who]}: ${waited[$who]}"; done
+            break; }
         sleep 2
     done
     if (( shot )); then
@@ -511,6 +559,10 @@ main() {
         done
     fi
     stop_all
+    if [[ -n $leaked ]]; then
+        status=1
+        sed -i 's/^PASS.*/FAIL: every step was met, but a player may be left on its box/' "$dir/verdict.txt"
+    fi
     [[ -z $why ]] || (( ! status )) || echo "$why" >> "$dir/verdict.txt"
     for who in "${!launcher[@]}"; do note "Pair$who ran on ${host_of[$who]}"; done
     sed '/^ok: /d' "$dir/verdict.txt" | while IFS= read -r first; do note "$first"; done

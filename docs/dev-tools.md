@@ -2764,8 +2764,16 @@ With `--two` both players start on the same save, so they stand on the same spot
 character is hidden in the player's own body, and only its name tag tells in the picture. Walking is seen with `--bot`.
 
 **Logs:** `.scratch/mp-pair/runs/<stamp>/`: `steps.log` (each step with its second), `verdict.txt`, `relay.log`,
-`bot.jsonl`, `A.mod.log` and `B.mod.log` (the mod's lines), `A.player.log` and `B.player.log` (whole), `pids`. Every
-process is stopped by its own PID however the run ends; a player is asked to quit first.
+`bot.jsonl`, `A.mod.log` and `B.mod.log` (the mod's lines), `A.run.log` and `B.run.log` (`tools/test-box.sh (not published)`'s output),
+`A.player.log` and `B.player.log` (whole), `pids`.
+
+**Stopping.** However the run ends (Ctrl-C and TERM too, even before the player has started), each player is asked to
+quit, then gets a TERM, then a KILL, here and on its box, and the box is asked whether anything of the run is left. If so,
+or if it does not answer, the output says `STILL RUNNING on <box>` with the PIDs, or `NOT CHECKED on <box>`, and the run
+is a FAIL. This can take a minute. The mod's copies are removed, on the box and in the run folder.
+
+**A busy box.** While a player waits for a slot, memory or the local-box hold, the output says `PairA waits on <box>: ...`;
+if the time runs out like that, the FAIL says so too.
 
 ## Atel scripts viewer & live debugger
 
