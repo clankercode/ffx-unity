@@ -88,7 +88,14 @@ namespace FFXU.Modding
             box.selectAllOnFocus = false;
             box.selectAllOnMouseUp = false;
             FfxuKeys.SetInputFocusable(box, false);
-            box.RegisterCallback<PointerDownEvent>(e => { if (e.button == 0) PlayerEnters(f); }, TrickleDown.TrickleDown);
+            box.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button != 0) return;
+                bool had = _focused == f;
+                PlayerEnters(f);
+                // the click that gives the keys puts the caret at the end; the next ones put it where they are
+                if (!had) e.StopImmediatePropagation();
+            }, TrickleDown.TrickleDown);
             box.RegisterCallback<KeyDownEvent>(e => KeyDown(f, e), TrickleDown.TrickleDown);
             box.RegisterCallback<ValidateCommandEvent>(e => Command(f, e, e.commandName), TrickleDown.TrickleDown);
             box.RegisterCallback<ExecuteCommandEvent>(e => Command(f, e, e.commandName), TrickleDown.TrickleDown);
@@ -216,6 +223,7 @@ namespace FFXU.Modding
             if (_focused == f && HasKeys(f)) return;
             _focused = f; // before the old field hears of it: the keys go from one to the other without being let go
             FfxuKeys.FocusField(f.Box); // inside an event the change is still to come: Settle checks that it did
+            f.Box.SelectRange(f.Box.value.Length, f.Box.value.Length);
             Hold();
         }
 
