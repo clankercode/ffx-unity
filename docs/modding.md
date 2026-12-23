@@ -3620,6 +3620,85 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 60
+
+`api = 60` in `mod.toml` (lane B600, mp-figures; 56 to 59 are the other multiplayer lanes'). Everything in earlier
+versions stays; a mod at a lower `api` sees none of the additions below.
+
+### `ffxu.field.figure`: other players in the room
+
+A figure is a party member drawn beside the leader, moved by the poses the mod passes on as it receives them. It is
+drawing only: no actor of the game, no collision, nothing the game's scripts can see and nothing in a save.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
+| `f:pose{ t, room, x, y, z, facing, speed, gait }` | Passes on one received pose: `true`, or `false, why`. |
+| `f:set{ name, color, model, visible }` | Changes what is given: `true`, or `false, why` and nothing is changed. A new model is swapped in when it is loaded. |
+| `f:remove()` | Takes the figure out for good: `true`. Every later call on it answers `false, "removed"`. |
+
+A pose's fields, all numbers, in the game's own coordinates (as `ffxu.state.leader`, y down):
+
+- `t`: the sender's clock in milliseconds. Only its differences count, so it needs no agreement between machines.
+- `room`: the map id the sender is in (`ffxu.state.map`), 0 to 65535.
+- `x`, `y`, `z`: where the sender's leader stands.
+- `facing`: radians, as the game keeps it (0 looks along +x, a quarter turn along +z), within 4 pi either way; 0 when left out.
+- `speed`: units a second, 0 to 2000; 0 when left out.
+- `gait`: the game's walking pace, 0 to 200: above 18 is a run and 0 is standing; left out (or -1), the host decides from
+  `speed`.
+
+What the host does with them:
+
+- **Playout.** The figure is drawn 100 ms behind the newest pose and moves between poses on every frame, so 10 to 20
+  poses a second are enough and late, doubled or reordered ones do no harm. Of two poses with the same `t` the one passed
+  on last counts. When poses stop it goes on along its `facing` at its `speed` for 250 ms and then stands. A jump of more
+  than 60 units is a teleport, not a slide. A standing player needs only about one pose a second. A `t` that goes back
+  (the sender's clock was put back) is followed at once from 5 seconds, after four poses from one second, and after
+  the time itself below that.
+- **Silence.** The host never takes a silent figure out: it stands where its last pose left it until the mod hides or
+  removes it, so watch for players who are gone.
+- **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
+  nearest, where there are several). Where the ground rises or falls away from a received height that does not follow it,
+  they stay on that ground, and beside the walk mesh at the height of its nearest edge; where the received height leaves the ground
+  (a lift, a ladder, a jump) they take the received height.
+- **Moves.** The member's own standing, walking and running motions, faded from one to the next.
+- **Rooms.** A figure shows only while its newest pose names the room the player is in.
+- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load (with the black a Remastered room is held under
+  until its plants are ready), the game's full-screen menus, the save screens
+  and the name entry. The tag also hides under the pause menu and the map, while its figure's head is off the screen, and
+  where it would lie over the HUD.
+- **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
+  keeps its place, the others move up (or down at the top of the screen), and a tag that moved up has a thin line in its
+  colour down to its figure's head. A tag that would have to pass more than four others fades out until there is room.
+  Tags show through scenery on purpose, so a friend behind a bush or a wall is found; they stand on a dark plate, and
+  light colours read best on it.
+- **Looks.** Classic draws the standard field model. Remastered draws the HD one while high-detail field models are
+  on, else the standard one (also when the HD one cannot be made), with that look's light and shadows. Figures do not
+  blink, have no blob shadow, and their cloth and hair do not swing.
+
+A name is read for at most 256 characters, those that draw nothing included.
+
+Limits: 8 figures a mod (`"too many figures"` for the ninth) and 16 over all mods. A stopped, reloaded or switched-off
+mod's figures go at once. A model that is not in the list is `"model not supported yet"`. A field of the wrong kind
+(text for a number) is an error of the mod; a number out of range is a refusal with its reason. Each call costs a few
+steps of the mod's budget.
+
+```lua
+-- one figure walking a circle round the place the leader stood when the room was entered
+local f, why = ffxu.field.figure{ model = 7, name = "Rikku", color = 0xFFAA33FF }
+if not f then ffxu.log(why) return end
+local at, room
+ffxu.on("update", function()
+  local s = ffxu.state
+  if not s.leader.x then return end                   -- no leader in this room (yet)
+  if room ~= s.map then room, at = s.map, { x = s.leader.x, y = s.leader.y, z = s.leader.z } end
+  local t = os.clock() * 1000
+  local a = t / 1000 * 0.8                            -- radians: 20 units out, 16 units a second
+  f:pose{ t = t, room = room, x = at.x + 20 * math.cos(a), y = at.y, z = at.z + 20 * math.sin(a),
+          facing = (a + math.pi / 2) % (2 * math.pi), speed = 16 }
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

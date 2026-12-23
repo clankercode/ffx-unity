@@ -1189,6 +1189,7 @@ end";
             StopApi51(m); // lane B524
             StopApi56(m); // lane B595
             StopApi59(m); // lane B599
+            StopApi60(m); // lane B600 (mp-figures)
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
