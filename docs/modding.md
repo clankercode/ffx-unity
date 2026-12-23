@@ -3198,12 +3198,17 @@ if ffxu.mods.enabled("magic-urn-helper") then return end
 sees none of the API 59 additions. All of it is read-only and needs no permission: it says what the screen already
 shows. It is what a multiplayer mod needs for its Pose message, and any other mod may use it.
 
-### `ffxu.state.leader`: where the player faces
+### `ffxu.state.leader`: the player's own character
 
 | Field | What it is |
 | --- | --- |
 | `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
 | `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
+| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
+| `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
+| `motion` | The motion playing, `character * 65536 + number`, as `motion` events give it. |
+| `model` | The model's name in the game's files, for example `"c001"`. It is the game's own character: a walk model picked in FFXU does not change it. |
+| `model_id` | The number the multiplayer mods know the character by: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, 8 Seymour (the detailed cutscene models too), and the game's own model id for Jecht (0x20EE), Braska (0x20FA), Yunalesca (0x20F8), Cid (0x2101), Kinoc (0x211B) and Botta (0x20AF). `nil` for any other model (a wetsuit, for one). |
 
 All are `nil` while no character is the player's (the title, most scenes without a walk, a battle with no field
 character). The host writes these numbers in place, so a walking leader allocates nothing however many mods run; a
@@ -3266,7 +3271,8 @@ end)
 ## Checks
 
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
-  58; the leader followed, gone and back; a number read earlier kept while the host rewrites its own; the scene
+  58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
+  speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
   bits' rule case by case, the names against the bits, read-only; and a walking leader allocates no block more than
   a standing one, nor API 59 more than API 58.
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'

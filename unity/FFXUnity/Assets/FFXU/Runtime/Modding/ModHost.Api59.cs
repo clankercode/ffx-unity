@@ -14,7 +14,7 @@ namespace FFXU.Modding
             /// <summary><c>ffxu.state.scene</c>'s data (null below API 59).</summary>
             internal Table? Scene;
             /// <summary>The kept numbers of <c>ffxu.state.leader</c>.</summary>
-            internal DynValue? LeaderX, LeaderY, LeaderZ, LeaderYaw;
+            internal DynValue? LeaderX, LeaderY, LeaderZ, LeaderYaw, LeaderSpeed, LeaderGait, LeaderMotion;
         }
 
         /// <summary>Adds <c>ffxu.state.scene</c>, before <c>ffxu.state</c> is wrapped.</summary>
@@ -27,7 +27,7 @@ namespace FFXU.Modding
         private void StopApi59(Mod m)
         {
             m.Scene = null;
-            m.LeaderX = m.LeaderY = m.LeaderZ = m.LeaderYaw = null;
+            m.LeaderX = m.LeaderY = m.LeaderZ = m.LeaderYaw = m.LeaderSpeed = m.LeaderGait = m.LeaderMotion = null;
         }
 
         /// <summary>
@@ -71,6 +71,28 @@ namespace FFXU.Modding
             {
                 p.LeaderYaw = s.LeaderYaw;
                 Cell(m.Leader, "yaw", ref m.LeaderYaw, s.HasLeader, s.LeaderYaw, place);
+            }
+            if (place || p.LeaderSpeed != s.LeaderSpeed)
+            {
+                p.LeaderSpeed = s.LeaderSpeed;
+                Cell(m.Leader, "speed", ref m.LeaderSpeed, s.HasLeader, s.LeaderSpeed, place);
+            }
+            if (place || p.LeaderGait != s.LeaderGait)
+            {
+                p.LeaderGait = s.LeaderGait;
+                Cell(m.Leader, "gait", ref m.LeaderGait, s.HasLeader, s.LeaderGait, place);
+            }
+            if (place || p.LeaderMotion != s.LeaderMotion)
+            {
+                p.LeaderMotion = s.LeaderMotion;
+                Cell(m.Leader, "motion", ref m.LeaderMotion, s.HasLeader, s.LeaderMotion, place);
+            }
+            if (place || p.LeaderKey != s.LeaderKey || !string.Equals(p.LeaderModel, s.LeaderModel, System.StringComparison.Ordinal))
+            {
+                p.LeaderModel = s.LeaderModel;
+                p.LeaderKey = s.LeaderKey;
+                m.Leader.Set("model", s.HasLeader ? DynValue.NewString(s.LeaderModel ?? "") : DynValue.Nil);
+                m.Leader.Set("model_id", s.HasLeader && s.LeaderKey != 0 ? DynValue.NewNumber(s.LeaderKey) : DynValue.Nil);
             }
             if ((all || p.SceneBits != s.SceneBits) && m.Scene is { } scene)
             {

@@ -51,6 +51,7 @@ namespace FFXU.Modding
         private double _nextPoll;
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
+        private readonly ModGroundSpeed _leaderSpeed = new ModGroundSpeed(); // lane B599 (API 59)
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
         private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
@@ -1180,15 +1181,7 @@ namespace FFXU.Modding
             }
             Battlers(s);
             Motions(s);
-            _state.HasLeader = false;
-            foreach (var a in s.Actors)
-                if (a.Player)
-                {
-                    _state.HasLeader = true;
-                    _state.LeaderX = a.Position.x; _state.LeaderY = a.Position.y; _state.LeaderZ = a.Position.z;
-                    _state.LeaderYaw = Runtime.Cameras.CameraMath.WrapRadians(a.Yaw); // API 59 (lane B599)
-                    break;
-                }
+            ModLeader.Read(_state, s, game.PlayerGait(), _leaderSpeed); // lane B599
             Scene(s);
         }
 

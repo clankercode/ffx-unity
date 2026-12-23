@@ -1,6 +1,8 @@
 // FFXU (lane B599, mp-field-read): mod API 59 tests — what a multiplayer Pose needs about the player: the leader's
-// facing and the scene state bits, read-only, absent for a mod at API 58 or lower, and nothing allocated per update
+// facing, speed, gait, motion and model, and the scene state bits, read-only, absent for a mod at API 58 or lower, and nothing allocated per update
 // while the leader walks.
+using System;
+using FFXU.Api;
 using FFXU.Modding;
 using NUnit.Framework;
 
@@ -13,6 +15,8 @@ namespace FFXU.Tests
             _state.HasLeader = true;
             _state.LeaderX = x; _state.LeaderY = y; _state.LeaderZ = z;
             _state.LeaderYaw = yaw;
+            _state.LeaderSpeed = Math.Abs(x) % 57; _state.LeaderGait = Math.Abs(z) % 38; _state.LeaderMotion = 0x10000u + (uint)(Math.Abs(x) % 5);
+            _state.LeaderModel = "c001"; _state.LeaderKey = 1;
             _state.Update++;
         }
 
@@ -64,6 +68,117 @@ namespace FFXU.Tests
             WalkTo(5, 6, 7, 1);
             host.Fire(ModEvent.Update);
             Assert.That(LastLine(_services, "lead"), Does.StartWith("5 6 7 1 |"), "a leader that comes back is read again");
+            host.UnloadAll();
+        }
+
+        /// <summary>A field snapshot: an onlooker and the player's character, <paramref name="update"/> thirtieths in.</summary>
+        private static Snapshot Field(int update, float x, float z, string model = "c001", ushort id = 1, ushort slot = 3, ushort map = 7)
+        {
+            var s = new Snapshot { Update = (uint)update, GameTime = update / 30.0 };
+            s.World.Map = map;
+            s.Actors.Add(new Actor { Slot = 1, Kind = 2, Id = 0x2001, Model = "n001", Position = new UnityEngine.Vector3(900, 0, 900) });
+            s.Actors.Add(new Actor
+            {
+                Slot = slot, Id = id, Model = model, Player = true, Position = new UnityEngine.Vector3(x, -4, z), Yaw = 4f, Motion = 0x10005,
+            });
+            return s;
+        }
+
+        [Test]
+        public void ModFieldReadTheLeaderComesOutOfTheSnapshot()
+        {
+            var state = new ModState();
+            var speed = new ModGroundSpeed();
+            // 1.9 units an update at 30 a second: 57 units a second, a full run
+            for (int u = 0; u < 12; u++) ModLeader.Read(state, Field(u, u * 1.9f, 0), 37.7f, speed);
+            Assert.That(state.HasLeader, Is.True);
+            Assert.That((state.LeaderX, state.LeaderY, state.LeaderZ), Is.EqualTo((11 * 1.9f, -4f, 0f)), "the game's own coordinates, y as it is");
+            Assert.That(state.LeaderYaw, Is.EqualTo(4 - 2 * Math.PI).Within(1e-5), "in (-pi, pi]");
+            Assert.That(state.LeaderSpeed, Is.EqualTo(57).Within(0.05));
+            Assert.That(state.LeaderGait, Is.EqualTo(37.7f));
+            Assert.That(state.LeaderMotion, Is.EqualTo(0x10005u));
+            Assert.That(state.LeaderModel, Is.EqualTo("c001"));
+            Assert.That(state.LeaderKey, Is.EqualTo(1));
+            // the next room, or another character: no speed carried over
+            ModLeader.Read(state, Field(12, 12 * 1.9f, 0, map: 8), 0, speed);
+            Assert.That(state.LeaderSpeed, Is.Zero, "a new room");
+            ModLeader.Read(state, Field(13, 13 * 1.9f, 0, map: 8), 0, speed);
+            Assert.That(state.LeaderSpeed, Is.EqualTo(57).Within(0.05));
+            ModLeader.Read(state, Field(14, 14 * 1.9f, 0, "c002", 2, 4, 8), 0, speed);
+            Assert.That(state.LeaderSpeed, Is.Zero, "another character");
+            Assert.That(state.LeaderKey, Is.EqualTo(2));
+            var empty = Field(15, 0, 0);
+            empty.Actors.RemoveAt(1);
+            ModLeader.Read(state, empty, -1, speed);
+            Assert.That(state.HasLeader, Is.False);
+        }
+
+        [Test]
+        public void ModFieldReadTheGroundSpeedKeepsTheGamesClock()
+        {
+            const double dt = 1 / 30.0;
+            var s = new ModGroundSpeed();
+            Assert.That(s.Step(5, 100, 100), Is.Zero, "one place is no way");
+            float v = 0;
+            for (int i = 1; i <= 10; i++) v = s.Step(5 + i * dt, 100 + i * 0.6f, 100 + i * 0.8f); // 1 unit a step, diagonally
+            Assert.That(v, Is.EqualTo(30).Within(0.01));
+            Assert.That(s.Step(5 + 10 * dt, 106, 108), Is.EqualTo(30).Within(0.01), "the same update drawn again");
+            // a frame that took three updates (a slow PC, or a high game speed) reads the same
+            Assert.That(s.Step(5 + 13 * dt, 107.8f, 110.4f), Is.EqualTo(30).Within(0.01));
+            for (int i = 14; i <= 16; i++) v = s.Step(5 + i * dt, 107.8f, 110.4f);
+            Assert.That(v, Is.GreaterThan(5).And.LessThan(25), "stopping: a short tail");
+            for (int i = 17; i <= 20; i++) v = s.Step(5 + i * dt, 107.8f, 110.4f);
+            Assert.That(v, Is.Zero, "0 a window after the stop");
+            Assert.That(s.Step(5 + 21 * dt, 300, 110.4f), Is.Zero, "a jump is no walk");
+            Assert.That(s.Step(5 + 22 * dt, 301, 110.4f), Is.EqualTo(30).Within(0.05), "and does not stay in the window");
+            Assert.That(s.Step(1, 302, 110.4f), Is.Zero, "a load puts the clock back");
+            Assert.That(s.Step(1 + dt, 303, 110.4f), Is.EqualTo(30).Within(0.05));
+        }
+
+        [Test]
+        public void ModFieldReadGaitAndAvatarKeysAreThePoses()
+        {
+            foreach (var (speed, gait) in new[] { (-1f, -1f), (float.NaN, -1f), (0f, 0f), (-0.5f, 0f), (12f, 12f), (37.7f, 37.7f), (200f, 200f), (5000f, 200f) })
+                Assert.That(ModLeader.Gait(speed), Is.EqualTo(gait), $"a motion speed of {speed}");
+            string[] party = { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008" };
+            for (int i = 0; i < party.Length; i++)
+            {
+                Assert.That(ModLeader.AvatarKey(party[i], i + 1), Is.EqualTo(i + 1), party[i]);
+                Assert.That(ModLeader.AvatarKey("c10" + (i + 1), 0x65 + i), Is.EqualTo(i + 1), "the detailed model of " + party[i]);
+            }
+            foreach (int guest in new[] { 0x20EE, 0x20FA, 0x20F8, 0x2101, 0x211B, 0x20AF })
+                Assert.That(ModLeader.AvatarKey("n" + (guest & 0xfff).ToString("d3"), guest), Is.EqualTo(guest));
+            Assert.That(ModLeader.AvatarKey("n001", 0x2001), Is.Zero);
+            Assert.That(ModLeader.AvatarKey("c041", 41), Is.Zero, "a costume with no number of its own");
+            Assert.That(ModLeader.AvatarKey(null, 0), Is.Zero);
+        }
+
+        [Test]
+        public void ModFieldReadTheLeadersPoseFieldsReachLua()
+        {
+            Write("pose", @"
+                local function say()
+                    local l = ffxu.state.leader
+                    ffxu.log(string.format('%s %s %s %s %s', tostring(l.speed), tostring(l.gait), tostring(l.motion), tostring(l.model), tostring(l.model_id)))
+                end
+                ffxu.on('update', say)
+                ffxu.log(tostring(pcall(function() ffxu.state.leader.speed = 1 end)))
+            ", Toml("pose", 59));
+            Write("old", "ffxu.on('update', function() local l = ffxu.state.leader ffxu.log(type(l.x) .. ' ' .. type(l.speed) .. ' ' .. type(l.gait) .. ' ' .. type(l.motion) .. ' ' .. type(l.model) .. ' ' .. type(l.model_id)) end)", Toml("old", 58));
+            var host = Load();
+            Assert.That(host.Find("pose").Running, Is.True, host.Find("pose").Error);
+            Assert.That(_services.Logs("pose"), Does.Contain("false"), "read-only");
+            WalkTo(1, 2, 3, 0);
+            _state.LeaderSpeed = 24.5f; _state.LeaderGait = -1; _state.LeaderMotion = 65541;
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "pose"), Is.EqualTo("24.5 -1 65541 c001 1"));
+            Assert.That(LastLine(_services, "old"), Is.EqualTo("number nil nil nil nil nil"), "none of it at API 58");
+            _state.LeaderModel = "c041"; _state.LeaderKey = 0;
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "pose"), Is.EqualTo("24.5 -1 65541 c041 nil"), "no number for this model");
+            _state.HasLeader = false;
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "pose"), Is.EqualTo("nil nil nil nil nil"));
             host.UnloadAll();
         }
 

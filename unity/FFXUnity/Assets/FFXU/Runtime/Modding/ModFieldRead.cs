@@ -1,5 +1,9 @@
 // FFXU (lane B599, mp-field-read): what mod API 59 reads about the field, as plain rules the tests run by hand.
 #nullable enable
+using System;
+using FFXU.Api;
+using FFXU.Runtime;
+
 namespace FFXU.Modding
 {
     /// <summary>
@@ -28,6 +32,112 @@ namespace FFXU.Modding
             if (!hasPlayer) bits |= NoPlayer;
             if (movie || (!control && !battle && !menu && !dialog && !loading)) bits |= Cutscene;
             return bits;
+        }
+    }
+
+    /// <summary>
+    /// How fast the leader moves over the ground (<c>ffxu.state.leader.speed</c>): the way covered on (x, z) over the last
+    /// <see cref="Window"/> seconds of the game's own clock, so it reads the same at any game speed and frame rate, and
+    /// is 0 a window after he stops. A jump no walk makes (a room's entrance, a script's placing) starts it again.
+    /// </summary>
+    public sealed class ModGroundSpeed
+    {
+        /// <summary>Seconds of game time (six updates at the field's 30 a second).</summary>
+        public const double Window = 0.2;
+        /// <summary>Units per second above which a step is a jump: a full run is about 57.</summary>
+        public const double Jump = 400;
+        private const int Size = 16; // steps kept: more than a window has
+        private readonly double[] _time = new double[Size], _way = new double[Size]; // the way covered up to each time
+        private int _count, _last;
+        private float _x, _z;
+
+        public void Reset() => _count = 0;
+
+        /// <summary>Takes the position at game time <paramref name="time"/> and gives the speed now. The same time again
+        /// changes nothing; a clock that went back (a load) starts over.</summary>
+        public float Step(double time, float x, float z)
+        {
+            if (_count > 0 && time == _time[_last]) return Now();
+            double way = 0;
+            if (_count > 0)
+            {
+                double dt = time - _time[_last], dx = x - _x, dz = z - _z, step = Math.Sqrt(dx * dx + dz * dz);
+                if (dt > 0 && step <= Jump * dt) way = _way[_last] + step;
+                else _count = 0;
+            }
+            _x = x; _z = z;
+            _last = (_last + 1) % Size;
+            _time[_last] = time; _way[_last] = way;
+            if (_count < Size) _count++;
+            // the oldest one kept is the last at or before the window's start
+            while (_count > 2 && _time[At(_count - 2)] <= time - Window + 1e-6) _count--;
+            return Now();
+        }
+
+        /// <summary>The index of the step <paramref name="back"/> before the last.</summary>
+        private int At(int back) => (_last - back + Size) % Size;
+
+        private float Now()
+        {
+            if (_count < 2) return 0;
+            int first = At(_count - 1);
+            return (float)((_way[_last] - _way[first]) / (_time[_last] - _time[first]));
+        }
+    }
+
+    /// <summary>The player's character out of a snapshot (<c>ffxu.state.leader</c>).</summary>
+    public static class ModLeader
+    {
+        /// <summary>The Pose's top gait; the game's full run is about 37.7.</summary>
+        public const float MaxGait = 200;
+
+        /// <summary>The Pose's gait from the game's motion speed: -1 when it is not known, else 0 to 200.</summary>
+        public static float Gait(float speed) =>
+            float.IsNaN(speed) || speed == -1 ? -1 : speed <= 0 ? 0 : speed >= MaxGait ? MaxGait : speed;
+
+        /// <summary>
+        /// The number the multiplayer mods know a character by: 1 to 8 for the party's (in either of a character's two
+        /// models), the game's own model id for the six guests that can be one, 0 for any other model.
+        /// </summary>
+        public static int AvatarKey(string? model, int id)
+        {
+            int party = WalkModel.PartyCharacter(model);
+            if (party != 0) return party;
+            switch (id)
+            {
+                case 0x20EE: // Jecht
+                case 0x20FA: // Braska
+                case 0x20F8: // Yunalesca
+                case 0x2101: // Cid
+                case 0x211B: // Kinoc
+                case 0x20AF: // Botta
+                    return id;
+                default: return 0;
+            }
+        }
+
+        /// <summary>Fills the state's leader from the snapshot. <paramref name="motionSpeed"/> is the game's own
+        /// (<c>FfxGame.PlayerGait</c>, -1 unknown).</summary>
+        public static void Read(ModState state, Snapshot s, float motionSpeed, ModGroundSpeed speed)
+        {
+            state.HasLeader = false;
+            foreach (var a in s.Actors)
+            {
+                if (!a.Player) continue;
+                if (state.LeaderSlot != a.Slot || state.LeaderRoom != s.World.Map) speed.Reset(); // another body, another place
+                state.LeaderSlot = a.Slot;
+                state.LeaderRoom = s.World.Map;
+                state.HasLeader = true;
+                state.LeaderX = a.Position.x; state.LeaderY = a.Position.y; state.LeaderZ = a.Position.z;
+                state.LeaderYaw = FFXU.Runtime.Cameras.CameraMath.WrapRadians(a.Yaw);
+                state.LeaderSpeed = speed.Step(s.GameTime, a.Position.x, a.Position.z);
+                state.LeaderGait = Gait(motionSpeed);
+                state.LeaderMotion = a.Motion;
+                state.LeaderModel = a.Model;
+                state.LeaderKey = AvatarKey(a.Model, a.Id);
+                return;
+            }
+            speed.Reset();
         }
     }
 }
