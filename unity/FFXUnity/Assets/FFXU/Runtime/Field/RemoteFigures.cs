@@ -29,6 +29,8 @@ namespace FFXU.Runtime.Field
         /// <summary>Figures one mod may have, and all mods together (each is a skinned character drawn every frame).</summary>
         public const int MaxPerOwner = 8, MaxTotal = 16;
         public const int MaxNameLetters = 24;
+        /// <summary>Characters of a given name that are read at all (a text of nothing but unseen ones is not walked through).</summary>
+        public const int MaxNameScan = 256;
         public const string TooMany = "too many figures", NoModel = "model not supported yet", Gone = "removed";
 
         private static readonly List<RemoteFigure> Figures = new List<RemoteFigure>(MaxTotal);
@@ -53,6 +55,16 @@ namespace FFXU.Runtime.Field
         {
             1 => "c101", 2 => "c102", 3 => "c103", 4 => "c104", 5 => "c105", 6 => "c106", 7 => "c107", _ => "",
         };
+
+        /// <summary>
+        /// The model to load: <see cref="DrawnModel"/>, or the standard one when the HD one could not be read
+        /// (<paramref name="unreadable"/>) or could not be made for this figure (<paramref name="broken"/> names it).
+        /// </summary>
+        public static string WantedModel(int model, bool highDetail, bool unreadable, string broken)
+        {
+            string want = DrawnModel(model, highDetail);
+            return unreadable || want == broken ? StandardModel(model) : want;
+        }
 
         /// <summary>A new figure for <paramref name="owner"/>, or null with the reason.</summary>
         public static RemoteFigure? Add(string owner, int model, out string why)
@@ -89,7 +101,7 @@ namespace FFXU.Runtime.Field
         {
             var b = new System.Text.StringBuilder(MaxNameLetters);
             int letters = 0;
-            for (int i = 0; i < name.Length && letters < MaxNameLetters; i++)
+            for (int i = 0; i < name.Length && i < MaxNameScan && letters < MaxNameLetters; i++)
             {
                 char c = name[i];
                 if (char.IsHighSurrogate(c) && i + 1 < name.Length && char.IsLowSurrogate(name[i + 1]))

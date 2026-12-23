@@ -204,4 +204,177 @@ public sealed class RemoteFigureTests
         Assert.That(RemoteFigureStage.Covered(box, hud), Is.False);
         Assert.That(RemoteFigureStage.Covered(new Rect(980f, 100f, 60f, 20f), hud), Is.True);
     }
+
+    // ---- the tags of figures standing together -------------------------------------------------------------------------
+
+    private static RemoteFigureTag Tag(float x, float y, float width, float depth) =>
+        new RemoteFigureTag { Wanted = new Rect(x - width / 2f, y - 24f, width, 24f), Depth = depth };
+
+    private static void Apart(IReadOnlyList<RemoteFigureTag> tags, string when)
+    {
+        for (int i = 0; i < tags.Count; i++)
+            for (int k = i + 1; k < tags.Count; k++)
+                Assert.That(tags[i].Box.Overlaps(tags[k].Box), Is.False, when + ": " + tags[i].Box + " " + tags[k].Box);
+    }
+
+    [Test]
+    public void TagsOfFiguresStandingTogetherNeverOverlap()
+    {
+        // the review's picture: Rikku, Yuna, Wakka and a long name, 3 to 4 units apart
+        var tags = new List<RemoteFigureTag> { Tag(860f, 254f, 46f, 30f), Tag(903f, 254f, 46f, 33f), Tag(890f, 220f, 58f, 37f), Tag(930f, 214f, 170f, 40f) };
+        var nearest = tags[0];
+        var wanted = nearest.Wanted;
+        RemoteFigureTag.Arrange(tags, new List<Rect>(), 1280f, 720f);
+        Apart(tags, "four together");
+        Assert.That(nearest.Box, Is.EqualTo(wanted), "the nearest keeps its place");
+
+        // all sixteen in one spot, at the top of the screen too
+        foreach (float y in new[] { 500f, 60f, 5f })
+        {
+            tags.Clear();
+            for (int i = 0; i < RemoteFigures.MaxTotal; i++) tags.Add(Tag(640f + i, y, 120f, 20f + i * 3f));
+            RemoteFigureTag.Arrange(tags, new List<Rect>(), 1280f, 720f);
+            Apart(tags, "sixteen at " + y);
+            foreach (var t in tags) Assert.That(t.Box.yMin >= 0f && t.Box.yMax <= 720f, Is.True, t.Box.ToString());
+        }
+    }
+
+    [Test]
+    public void ATagStaysOnTheScreenAndOffTheLeadersHead()
+    {
+        var left = Tag(3f, 300f, 60f, 10f);
+        var top = Tag(700f, 6f, 60f, 12f);
+        var behind = Tag(840f, 262f, 46f, 40f);
+        var head = new Rect(815f, 230f, 40f, 50f);
+        var taken = new List<Rect> { head };
+        RemoteFigureTag.Arrange(new List<RemoteFigureTag> { left, top, behind }, taken, 1280f, 720f);
+        Assert.That(left.Box.xMin, Is.GreaterThanOrEqualTo(RemoteFigureTag.Pad));
+        Assert.That(top.Box.yMin, Is.GreaterThanOrEqualTo(RemoteFigureTag.Pad));
+        Assert.That(behind.Box.Overlaps(head), Is.False);
+        Assert.That(behind.Box.yMax, Is.LessThanOrEqualTo(head.yMin));
+    }
+
+    [Test]
+    public void TwoTagsAtTheSameDepthDoNotTradePlacesEveryFrame()
+    {
+        var a = Tag(640f, 300f, 60f, 30f);
+        var b = Tag(645f, 300f, 60f, 30.2f);
+        var tags = new List<RemoteFigureTag> { a, b };
+        for (int i = 0; i < 10; i++)
+        {
+            a.Depth = 30f + (i % 2) * 0.4f;
+            RemoteFigureTag.Arrange(tags, new List<Rect>(), 1280f, 720f);
+            Assert.That(a.Box, Is.EqualTo(a.Wanted), "frame " + i);
+        }
+        a.Depth = 40f; // now it is really behind
+        RemoteFigureTag.Arrange(tags, new List<Rect>(), 1280f, 720f);
+        Assert.That(b.Box, Is.EqualTo(b.Wanted));
+    }
+
+    [Test]
+    public void ATagMovesToItsPlaceSmoothlyAndStartsInIt()
+    {
+        var t = Tag(640f, 300f, 60f, 30f);
+        t.Box = new Rect(t.Wanted.x, t.Wanted.y - 26f, t.Wanted.width, t.Wanted.height);
+        t.Step(0.016f, true);
+        Assert.That(t.Shift, Is.EqualTo(-26f), "a tag that appears is in its place at once");
+        t.Box = t.Wanted;
+        t.Step(0.016f, false);
+        Assert.That(t.Shift, Is.GreaterThan(-26f).And.LessThan(0f));
+        for (int i = 0; i < 60; i++) t.Step(0.016f, false);
+        Assert.That(t.Shift, Is.EqualTo(0f).Within(0.01f));
+    }
+
+    // ---- cost ------------------------------------------------------------------------------------------------------------
+
+    [Test]
+    public void AFigureFarOutsideThePictureIsNotPosed()
+    {
+        var go = new GameObject("camera");
+        try
+        {
+            var camera = go.AddComponent<Camera>();
+            camera.fieldOfView = 45f; camera.aspect = 16f / 9f; camera.nearClipPlane = 0.5f; camera.farClipPlane = 1000f;
+            var planes = new Plane[6];
+            GeometryUtility.CalculateFrustumPlanes(camera, planes);
+            Assert.That(RemoteFigureStage.InView(planes, new Vector3(0f, 0f, 100f)), Is.True, "in the picture");
+            Assert.That(RemoteFigureStage.InView(planes, new Vector3(95f, 0f, 100f)), Is.True, "just beside it: its shadow may reach in");
+            Assert.That(RemoteFigureStage.InView(planes, new Vector3(0f, 0f, -100f)), Is.False, "behind the camera");
+            Assert.That(RemoteFigureStage.InView(planes, new Vector3(400f, 0f, 100f)), Is.False, "far to the side");
+            Assert.That(RemoteFigureStage.InView(null, new Vector3(0f, 0f, -100f)), Is.True, "no camera known: drawn");
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
+    [Test]
+    public void TheKeptFloorAnswersAsTheWholeWalkMeshWithFewSearches()
+    {
+        FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+        try
+        {
+            var random = new System.Random(60);
+            float N(float lo, float hi) => lo + (float)random.NextDouble() * (hi - lo);
+            var tris = new Vector3[600 * 3];
+            for (int i = 0; i < tris.Length; i += 3)
+            {
+                var c = new Vector3(N(-100f, 100f), N(-6f, 6f), N(-100f, 100f));
+                for (int k = 0; k < 3; k++) tris[i + k] = c + new Vector3(N(-12f, 12f), N(-1f, 1f), N(-12f, 12f));
+            }
+            FFXU.Runtime.Rooms3D.WalkFloor.Set(tris, tris, tris.Length);
+            var kept = new RemoteFigureFloor();
+            var at = new Vector3(-60f, 0f, -60f);
+            for (int i = 0; i < 800; i++)
+            {
+                if (i % 4 != 0) at += new Vector3(0.2f, Mathf.Sin(i * 0.05f) * 0.2f, 0.15f); // every fourth frame it stands
+                bool has = RemoteFigureStage.FloorNear(at, out float y);
+                Assert.That(kept.Near(at, out float k), Is.EqualTo(has), "frame " + i);
+                Assert.That(k, Is.EqualTo(y), "frame " + i);
+            }
+            Assert.That(kept.Searches, Is.LessThan(40), "800 frames");
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            Assert.That(kept.Near(at, out _), Is.False, "another floor is seen at once");
+        }
+        finally { FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest(); }
+    }
+
+    [Test]
+    public void AHighDetailModelThatCannotBeMadeGivesWayToTheStandardOne()
+    {
+        Assert.That(RemoteFigures.WantedModel(2, true, false, ""), Is.EqualTo("c102"));
+        Assert.That(RemoteFigures.WantedModel(2, true, false, "c102"), Is.EqualTo("c002"), "it could not be made");
+        Assert.That(RemoteFigures.WantedModel(2, true, true, ""), Is.EqualTo("c002"), "it could not be read");
+        Assert.That(RemoteFigures.WantedModel(3, true, false, "c102"), Is.EqualTo("c103"), "another member's is not the failed one");
+        Assert.That(RemoteFigures.WantedModel(2, false, false, "c102"), Is.EqualTo("c002"));
+    }
+
+    [Test]
+    public void AFiguresHeightIsTheTopOfItsSkinAsItsBonesPoseIt()
+    {
+        var root = new GameObject("figure");
+        var mesh = new Mesh();
+        try
+        {
+            root.transform.position = new Vector3(5f, 100f, -3f);
+            var bone = new GameObject("head").transform;
+            bone.SetParent(root.transform, false);
+            bone.localPosition = new Vector3(0f, 14f, 0f);
+            var body = new GameObject("skin");
+            body.transform.SetParent(root.transform, false);
+            body.transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // the renderer's own turn does not count
+            var skin = body.AddComponent<SkinnedMeshRenderer>();
+            mesh.vertices = new[] { new Vector3(0f, 0f, 0f), new Vector3(1f, 3f, 0f), new Vector3(-1f, 1f, 0f) };
+            mesh.triangles = new[] { 0, 1, 2 };
+            var w = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            mesh.boneWeights = new[] { w, w, w };
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            skin.bones = new[] { bone };
+            skin.sharedMesh = mesh;
+            Assert.That(RemoteFigureStage.SkinTop(skin, 100f), Is.EqualTo(17f).Within(0.01f), "the hair is 3 over the head's bone");
+            bone.localPosition = new Vector3(0f, 10f, 0f);
+            Assert.That(RemoteFigureStage.SkinTop(skin, 100f), Is.EqualTo(13f).Within(0.01f), "posed lower");
+            skin.enabled = false;
+            Assert.That(RemoteFigureStage.SkinTop(skin, 100f), Is.Zero, "a part that is not drawn");
+        }
+        finally { Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
+    }
 }

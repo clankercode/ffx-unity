@@ -3222,17 +3222,25 @@ A pose's fields, all numbers, in the game's own coordinates (as `ffxu.state.lead
 What the host does with them:
 
 - **Playout.** The figure is drawn 100 ms behind the newest pose and moves between poses on every frame, so 10 to 20
-  poses a second are enough and late, doubled or reordered ones do no harm. When poses stop it goes on for 250 ms and
-  then stands. A jump of 60 units or more is a teleport, not a slide.
+  poses a second are enough and late, doubled or reordered ones do no harm. Of two poses with the same `t` the one passed
+  on last counts. When poses stop it goes on along its `facing` at its `speed` for 250 ms and then stands. A jump of more
+  than 60 units is a teleport, not a slide.
 - **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
   nearest, where there are several), else at the received height.
 - **Moves.** The member's own standing, walking and running motions, faded from one to the next.
 - **Rooms.** A figure shows only while its newest pose names the room the player is in.
 - **Hidden** in a battle, blitzball, a cutscene, a movie, a room load, the game's full-screen menus, the save screens
-  and the name entry. The tag also hides under the pause menu and the map, off the screen, and where it would lie over
-  the HUD.
+  and the name entry. The tag also hides under the pause menu and the map, while its figure's head is off the screen, and
+  where it would lie over the HUD.
+- **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
+  keeps its place, the others move up (or down at the top of the screen), and a tag that moved up has a thin line in its
+  colour down to its figure's head. Tags show through scenery on purpose, so a friend behind a bush or a wall is found;
+  they stand on a dark plate, and light colours read best on it.
 - **Looks.** Classic draws the standard field model. Remastered draws the HD one while high-detail field models are
-  on, else the standard one, with that look's light and shadows. Figures do not blink and have no blob shadow.
+  on, else the standard one (also when the HD one cannot be made), with that look's light and shadows. Figures do not
+  blink, have no blob shadow, and their cloth and hair do not swing.
+
+A name is read for at most 256 characters, those that draw nothing included.
 
 Limits: 8 figures a mod (`"too many figures"` for the ninth) and 16 over all mods. A stopped, reloaded or switched-off
 mod's figures go at once. A model that is not in the list is `"model not supported yet"`. A field of the wrong kind

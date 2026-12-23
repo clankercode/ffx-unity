@@ -157,6 +157,8 @@ namespace FFXU.Tests
             string wide = string.Concat(System.Linq.Enumerable.Repeat("\U0001F600", 30));
             Assert.That(RemoteFigures.CutName(wide).Length, Is.EqualTo(48), "a pair is one letter and is never halved");
             Assert.That(RemoteFigures.CutName("\uD83D"), Is.Empty);
+            Assert.That(RemoteFigures.CutName(new string('\u0001', RemoteFigures.MaxNameScan) + "late"), Is.Empty,
+                "a name is read no further than its limit, so a call's cost is bounded");
         }
     }
 }
