@@ -11,6 +11,7 @@ using MoonSharp.Interpreter;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -902,6 +903,133 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Has("You left the room.") && l.Has("Join by code"), l.Text);
         }
 
+        /// <summary>A LeaveRoom that crosses the room's end is answered "not in a room" (Error 6): no news, and nothing about a join
+        /// asked for since. The window goes on saying how the room ended (review 4).</summary>
+        [TestCase((byte)2)]
+        [TestCase((byte)4)]
+        public void ALeaveThatCrossesTheRoomsEndKeepsItsReason(byte reason)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            l.Click("Leave the room");
+            l.Relay(FakeRelay.RoomLeft(reason));
+            string ended = l.Item("notice").Text;
+            Assert.That(ended, Is.Not.Empty);
+            l.Relay(FakeRelay.Error(6, "not in a room"));
+            Assert.That(l.Item("notice").Text, Is.EqualTo(ended));
+            Assert.That(l.Said, Does.Contain("not in a room"), "the log has it");
+
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            l.Click("Leave the room");
+            l.Relay(FakeRelay.RoomLeft(reason));
+            l.Type("code", "LMNP");
+            l.Click("Join");
+            l.Relay(FakeRelay.Error(6, "not in a room"));
+            Assert.That(l.Item("notice").Text, Is.EqualTo("Joining LMNP..."), "the join is still on its way");
+            l.Sent();
+            l.Click("Join");
+            Assert.That(l.Sent(), Is.Empty, "and is not asked for twice");
+        }
+
+        /// <summary>Every heading stands off what is above it, in all of the window's states (visual review 4).</summary>
+        [Test]
+        public void EveryHeadingHasTheSameSpaceAboveIt()
+        {
+            using var l = new Lobby(_dir);
+            void Check(params string[] headings)
+            {
+                var items = l.Window.Items.Take(l.Window.Count).ToList();
+                var at = Enumerable.Range(0, items.Count).Where(i => items[i].Kind == ModItemKind.Text && items[i].Bold).ToList();
+                Assert.That(at.Select(i => items[i].Text), Is.EqualTo(headings));
+                foreach (int i in at) Assert.That((items[i - 1].Kind, items[i - 1].Number), Is.EqualTo((ModItemKind.Space, 8.0)), items[i].Text);
+            }
+            l.Open();
+            Check("Your name and colour");
+            l.Connect();
+            Check("Rooms", "Join by code", "Create a Wander room");
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            Check("Besaid");
+        }
+
+        private sealed class Ending : IDisposable
+        {
+            private readonly Action _end;
+            public Ending(Action end) => _end = end;
+            public void Dispose() => _end();
+        }
+
+        /// <summary>On a real panel: what is in a field is bright, whoever put it there, and the hint of an empty one is dim
+        /// (visual reviews 1 to 4).</summary>
+        [Test]
+        public void AFilledFieldNeverLooksLikeAHint()
+        {
+            using var l = new Lobby(_dir);
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var layer = new VisualElement();
+            layer.style.width = 1280; layer.style.height = 720;
+            panel.Root.Add(layer);
+            var views = new ModWindows(l.Host);
+            using var end = new Ending(views.Dispose);
+            views.AttachForTest(layer);
+            void Draw(int frames = 3)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    l.Frame();
+                    views.TickAnchored(new FFXU.Api.Snapshot(), hidden: false, battle: false, gameMenu: false, now: l.Now / 1000, paused: false);
+                    panel.LayoutAt(1280, 720, 1f);
+                }
+            }
+            TextField Box(string id) => views.TextsForTest.BoxOf(l.Item(id).Input);
+            // the look of a field: its text or hint as drawn, and how bright
+            (string, bool) Look(string id)
+            {
+                var text = Box(id).Q<TextElement>();
+                var hint = Box(id).textEdition.placeholder;
+                return (Box(id).value.Length > 0 ? Box(id).value : hint, text.resolvedStyle.color.r > 0.9f);
+            }
+            l.Open();
+            Draw();
+            Assert.That(Look("name"), Is.EqualTo(("Player", true)), "the default name");
+            l.Connect();
+            l.Relay(FakeRelay.RoomList(SomeRooms));
+            Draw();
+            Assert.That(Look("code"), Is.EqualTo(("Four letters", false)));
+            Assert.That(Look("password"), Is.EqualTo(("Password, if it has one", false)));
+            l.Card("rooms", 1);
+            Draw();
+            Assert.That(Look("code"), Is.EqualTo(("BCDF", true)), "filled in by choosing a room");
+            // typed by the player: the hint goes while the field has the keys, and neither they nor the caret move
+            var at = Box("password").Q<TextElement>();
+            using (var press = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = at.worldBound.center }))
+            {
+                press.target = at;
+                at.SendEvent(press);
+            }
+            Draw(1);
+            foreach (char c in "s3cret")
+            {
+                using (var key = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, character = c }))
+                {
+                    key.target = at;
+                    at.SendEvent(key);
+                }
+                Draw(2);
+                Assert.That(Box("password").cursorIndex, Is.EqualTo(Box("password").value.Length), "after " + c);
+            }
+            Assert.That(Look("password"), Is.EqualTo(("s3cret", true)));
+            Assert.That((views.TextsForTest.Focused?.Id, Box("password").cursorIndex), Is.EqualTo(("password", 6)));
+            l.Click("Join");
+            Draw();
+            Assert.That(Look("password"), Is.EqualTo(("Password, if it has one", false)), "emptied by the mod: the hint is back, dim");
+            Assert.That(Look("code"), Is.EqualTo(("BCDF", true)));
+            Box("code").value = "";
+            Draw();
+            Assert.That(Look("code"), Is.EqualTo(("Four letters", false)), "emptied by the player");
+        }
+
         [Test]
         public void DesktopChannelsAreDroppedAndOffersDeclined()
         {
@@ -1352,7 +1480,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame();
-            Assert.That(l.Has("Connection lost, trying again...") && l.Has("Row Code BCDF") && l.Has("Reconnecting to the room. Disconnect to stop."), l.Text);
+            Assert.That(l.Has("Connection lost, trying again...") && l.Has("Row Code BCDF") && l.Item("notice").Text == "Disconnect to stop trying.", l.Text);
             l.Dialer.Last.Events.Opened(l.Dialer.Last);
             l.Link.Pump();
             l.Dialer.Say(l.Link, new byte[] { NetType.ResumeFailed, 2 });
@@ -1375,7 +1503,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame(3);
-            Assert.That(l.Has("Lost the relay; you left Besaid. Reconnecting...") && !l.Has("The room was closed."), l.Text);
+            Assert.That(l.Item("notice").Text, Is.EqualTo("You are out of Besaid. Disconnect to stop trying."), "what comes of it: the Link row says the rest");
             foreach (string gone in new[] { "Refresh", "Button Join", "Create", "Join by code" }) Assert.That(l.Has(gone), Is.False, gone + " cannot work now");
             Assert.That(l.Has("Button Disconnect"), l.Text);
             // back in a new session: the old list is not shown again
@@ -1406,8 +1534,8 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame(3);
-            Assert.That(l.Has("Lost the relay; you left Besaid. Reconnecting..."), Is.EqualTo(named), l.Text);
-            Assert.That(l.Has("Reconnecting to the relay. Disconnect to stop."), Is.EqualTo(!named), l.Text);
+            Assert.That(l.Item("notice").Text, Is.EqualTo((named ? "You are out of Besaid. " : "") + "Disconnect to stop trying."));
+            Assert.That(l.Has("Row Link Connection lost, trying again..."), l.Text);
         }
 
         [Test]
