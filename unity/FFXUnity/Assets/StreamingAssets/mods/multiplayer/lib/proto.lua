@@ -187,4 +187,21 @@ function proto.decode(body)
   return message
 end
 
+-- The rooms of a RoomList body, `max` of them at most, and how many it says there are; or nil and why. The list is one
+-- message however long it is, so each(n) is called after room n: the caller may yield there.
+function proto.rooms(body, max, each)
+  local r = bytes.reader(body)
+  if r:u8() ~= by_name.RoomList.id then return nil, "it is no room list" end
+  local rooms, total = {}, r:u16()
+  for i = 1, math.min(total, max) do
+    local room, why = read_fields(r, ROOM, {})
+    if not r:ok() then return nil, "it is cut short or its text is not UTF-8" end
+    if not room then return nil, why end
+    rooms[i] = room
+    each(i)
+  end
+  if not r:ok() then return nil, "it is cut short" end
+  return rooms, total
+end
+
 return proto

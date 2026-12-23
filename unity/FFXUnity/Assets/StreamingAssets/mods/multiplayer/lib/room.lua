@@ -169,6 +169,16 @@ function take.Relayed(self, m)
   self.ignored = self.ignored + 1
 end
 
+-- True for a body that is a relay on a channel nothing here reads, counted and never decoded: a room of eight sends some
+-- hundred poses a second. The channel is the sixth byte (type u8, from u32, channel u8).
+function room:skim(body)
+  if body:byte(1) ~= 0x89 then return false end
+  local channel = body:byte(6)
+  if channel == room.ANNOUNCE then return false end
+  if room.DROPPED[channel] then self.dropped = self.dropped + 1 else self.ignored = self.ignored + 1 end
+  return true
+end
+
 function take.RoomLeft(self, m)
   self:clear()
   self.on("left", room.CLOSED[m.reason] or "You are out of the room.")
