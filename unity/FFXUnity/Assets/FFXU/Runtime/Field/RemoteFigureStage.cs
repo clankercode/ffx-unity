@@ -14,6 +14,7 @@ using FFXU.Api;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Camera = UnityEngine.Camera;
 
 namespace FFXU.Runtime.Field
 {
@@ -51,11 +52,21 @@ namespace FFXU.Runtime.Field
             public string ClipModel = "";
             public double Elapsed;
             public float Floor;
+            public readonly RemoteFigureFloor Ground = new RemoteFigureFloor();
+            /// <summary>The HD model that could not be made for this figure: the standard one is drawn instead.</summary>
+            public string Broken = "";
             public bool WasShown;
             public Label? Tag;
             public string TagText = "";
             public Color32 TagColor;
             public bool TagOn;
+            public readonly RemoteFigureTag Place = new RemoteFigureTag();
+            /// <summary><see cref="Place"/> is among the tags arranged on the screen.</summary>
+            public bool Arranged;
+            /// <summary>Just over the hair on the screen, where the tag hangs unmoved and the line from a moved one ends.</summary>
+            public Vector2 Over;
+            public VisualElement? Line;
+            public bool LineOn;
             public View(RemoteFigure figure, Transform parent)
             {
                 Figure = figure;
@@ -70,6 +81,9 @@ namespace FFXU.Runtime.Field
         private readonly HiddenParts _parts = new HiddenParts();
         private readonly CancellationTokenSource _quit = new CancellationTokenSource();
         private readonly List<HudKeepOut> _keepOuts = new List<HudKeepOut>(8);
+        private readonly List<RemoteFigureTag> _arranged = new List<RemoteFigureTag>(RemoteFigures.MaxTotal);
+        private readonly List<Rect> _taken = new List<Rect>(9);
+        private readonly Plane[] _planes = new Plane[6];
         private VisualElement? _tags;
         private int _room = int.MinValue;
         private bool _reported;
@@ -134,14 +148,18 @@ namespace FFXU.Runtime.Field
             bool highDetail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
             double now = RemoteFigures.NowMs;
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.25f);
+            // the camera is this frame's: every camera mode has placed it by now (see the execution order)
+            var camera = StateView3D.ClassicCamera;
+            if (camera != null) GeometryUtility.CalculateFrustumPlanes(camera, _planes);
+            var planes = camera != null ? _planes : null;
             for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
                 Advance(v, library, highDetail);
-                if (!field || !RemoteFigures.Shown(v.Figure, scene) || !Draw(v, library, now, dt)) Hide(v);
+                if (!field || !RemoteFigures.Shown(v.Figure, scene) || !Draw(v, library, planes, now, dt)) Hide(v);
                 else ShownCount++;
             }
-            PlaceTags(scene);
+            PlaceTags(scene, host, camera, dt);
         }
 
         private RemoteFigures.Scene Read(GameHost host, StateView3D world, Snapshot s)
@@ -166,7 +184,7 @@ namespace FFXU.Runtime.Field
         private void SyncViews()
         {
             for (int i = _views.Count - 1; i >= 0; i--)
-                if (_views[i].Figure.Removed) { Destroy(_views[i]); _views.RemoveAt(i); }
+                if (_views[i].Figure.Removed) { Unarrange(_views[i]); Destroy(_views[i]); _views.RemoveAt(i); }
             var all = RemoteFigures.All;
             for (int i = 0; i < all.Count; i++)
             {
@@ -182,8 +200,9 @@ namespace FFXU.Runtime.Field
         private void Advance(View v, ClassicLibrary library, bool highDetail)
         {
             int member = v.Figure.Model;
-            string want = RemoteFigures.DrawnModel(member, highDetail);
-            if (want != RemoteFigures.StandardModel(member) && library.Failed("chr", want)) want = RemoteFigures.StandardModel(member);
+            if (!highDetail) v.Broken = ""; // turned on again, it is tried again
+            string want = RemoteFigures.WantedModel(member, highDetail,
+                library.Failed("chr", RemoteFigures.DrawnModel(member, highDetail)), v.Broken);
             if (v.Drawn != null && v.Drawn.Model == want)
             {
                 if (v.Next != null) { Drop(v.Next); v.Next = null; }
@@ -201,11 +220,11 @@ namespace FFXU.Runtime.Field
                 if (!b.Make.IsCompleted) return;
                 var done = b.Make;
                 b.Make = null;
-                if (!done.IsCompletedSuccessfully || done.Result is not { } made) { b.Failed = true; return; }
-                Take(v, b, made);
+                if (!done.IsCompletedSuccessfully || done.Result is not { } made) { Fail(v, b); return; }
+                Take(v, b, made, library);
                 return;
             }
-            if (library.Failed("chr", b.Model) || library.Failed("chr", b.Clips)) { b.Failed = true; return; }
+            if (library.Failed("chr", b.Model) || library.Failed("chr", b.Clips)) { Fail(v, b); return; }
             b.Load ??= library.Load("chr", b.Model, quiet: true);
             // the clips are the standard model's: its skeleton is read from its imported file
             if (b.Clips != b.Model) b.ClipLoad ??= library.Load("chr", b.Clips, quiet: true);
@@ -216,10 +235,22 @@ namespace FFXU.Runtime.Field
             if (!clips || b.Load is not { IsCompleted: true } || (b.Clips != b.Model && b.ClipLoad is not { IsCompleted: true })) return;
             if (b.Load.IsCompletedSuccessfully && b.Load.Result is { } asset)
                 b.Make = asset.Instantiate(v.Root.transform, _quit.Token, drapeCloth: true, waitHair: false);
-            else b.Failed = true;
+            else Fail(v, b);
         }
 
-        private void Take(View v, Body b, ClassicLibrary.Instance made)
+        /// <summary>A model that cannot be drawn: an HD one gives way to the standard one, a standard one is final.</summary>
+        private static void Fail(View v, Body b)
+        {
+            b.Failed = true;
+            Debug.LogWarning("FFXU: a remote figure's model " + b.Model + " could not be made"
+                + (b.Model != b.Clips ? "; the standard one is drawn" : "; the figure is not drawn"));
+            if (b.Model == b.Clips) return;
+            v.Broken = b.Model;
+            Drop(b);
+            if (ReferenceEquals(v.Next, b)) v.Next = null;
+        }
+
+        private void Take(View v, Body b, ClassicLibrary.Instance made, ClassicLibrary library)
         {
             b.Instance = made;
             var t = made.Root.transform;
@@ -228,6 +259,13 @@ namespace FFXU.Runtime.Field
             t.localRotation = Quaternion.Euler(0f, 0f, 180f); // the exporter's FlipXY, as StateView3D
             t.localScale = Vector3.one;
             b.Bones = new StateView3D.BoneDriver(made);
+            if (b.Model != b.Clips)
+            {
+                // its pose first: the model drawn now is given up only for one that can move
+                b.Pose.Bind(made, b.Bones.BoneCount);
+                b.Pose.Build(b.Clips, b.Model, b.Bones, library);
+                if (b.Pose.Pose == null) { Fail(v, b); return; }
+            }
             b.Hidden = _parts.Apply(made, WalkModel.WalkerHiddenParts(b.Model, ownMove: true), 0UL);
             made.Root.SetActive(true);
             if (v.Drawn != null) Drop(v.Drawn);
@@ -258,8 +296,9 @@ namespace FFXU.Runtime.Field
 
         // ---- the picture -------------------------------------------------------------------------------------------
 
-        /// <summary>Places and poses the figure for this frame; false while its model or clip is not there yet.</summary>
-        private static bool Draw(View v, ClassicLibrary library, double now, float dt)
+        /// <summary>Places and poses the figure for this frame; false while its model or clip is not there yet, and outside
+        /// the picture, where only its time goes on.</summary>
+        private static bool Draw(View v, ClassicLibrary library, Plane[]? planes, double now, float dt)
         {
             if (v.Drawn is not { Instance: { } instance, Bones: { BoneCount: > 0 } bones } body) return false;
             if (!v.Figure.Playout.Sample(now, out var s)) return false;
@@ -282,8 +321,9 @@ namespace FFXU.Runtime.Field
             if (v.Clip == null) return false;
 
             var at = GameStateView.FieldPoint(s.Position);
+            if (!InView(planes, at)) return false;
             float offset = 0f;
-            if (FloorNear(at, out float y))
+            if (v.Ground.Near(at, out float y))
                 offset = RemoteFigures.FloorOffset(true, y, at.y);
             v.Floor = cut ? offset : RemoteFigures.Ease(v.Floor, offset, dt);
             v.Root.transform.SetPositionAndRotation(at + new Vector3(0f, v.Floor, 0f), RemoteFigures.Turn(s.Facing));
@@ -305,10 +345,14 @@ namespace FFXU.Runtime.Field
             StageDetailSync.Sync(instance, out _);
             body.Cull.Sync(instance, maybeBoneMirrored: bones.HasMirroredBone);
             if (!v.Root.activeSelf) v.Root.SetActive(true);
-            if (body.Height <= 0f) body.Height = HeightOf(v.Root.transform, bones);
+            if (body.Height <= 0f) body.Height = HeightOf(v.Root.transform, instance, bones);
             v.WasShown = true;
             return true;
         }
+
+        /// <summary>Whether a figure standing at <paramref name="at"/> can be seen: the box the game's own characters are
+        /// tested with, wide enough for its shadow; every place without a camera.</summary>
+        internal static bool InView(Plane[]? planes, Vector3 at) => planes == null || GameStateView.InPaddedFrustum(planes, at);
 
         private static Vector3[] _near = new Vector3[48];
 
@@ -320,23 +364,8 @@ namespace FFXU.Runtime.Field
         /// </summary>
         internal static bool FloorNear(Vector3 at, out float y)
         {
-            y = 0f;
-            const float reach = RemoteFigures.FloorReach;
-            // GatherNear looks only StepUp over the point it is given
-            var from = new Vector3(at.x, at.y + reach - Rooms3D.WalkFloor.StepUp, at.z);
-            int n = Rooms3D.WalkFloor.GatherNear(from, 0.05f, from.y - at.y + reach, ref _near);
-            float best = reach;
-            bool found = false;
-            for (int i = 0; i + 2 < n; i += 3)
-            {
-                if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(_near[i], _near[i + 1], _near[i + 2], at.x, at.z, out float h)) continue;
-                float d = Mathf.Abs(h - at.y);
-                if (!(d <= best)) continue;
-                best = d;
-                y = h;
-                found = true;
-            }
-            return found;
+            int n = RemoteFigureFloor.Gather(at, 0.05f, RemoteFigures.FloorReach, ref _near);
+            return RemoteFigureFloor.Nearest(_near, n, at, out y);
         }
 
         /// <summary>The member's own motion number for a move (<see cref="WalkModel.MoveSets"/>).</summary>
@@ -347,11 +376,38 @@ namespace FFXU.Runtime.Field
             return 0;
         }
 
-        private static float HeightOf(Transform root, StateView3D.BoneDriver bones)
+        private static Mesh? _bake;
+        private static readonly List<Vector3> _baked = new List<Vector3>();
+
+        /// <summary>The top of the drawn model over its root in its present pose, hair and all: the bones say little of
+        /// it (some models' highest is the neck's, others' a hairpin's). The bones stand in for a mesh that cannot be read.</summary>
+        private static float HeightOf(Transform root, ClassicLibrary.Instance model, StateView3D.BoneDriver bones)
         {
             float top = 0f, foot = root.position.y;
+            for (int i = 0; i < model.Parts.Count; i++)
+                if (model.Parts[i].Renderer is SkinnedMeshRenderer skin) top = Mathf.Max(top, SkinTop(skin, foot));
+            if (top > 0f) return top;
             for (int i = 0; i < bones.BoneCount; i++)
                 if (bones.BoneTransform(i) is { } t && t != null) top = Mathf.Max(top, t.position.y - foot);
+            return top;
+        }
+
+        /// <summary>How far a skin's highest vertex is over <paramref name="foot"/> as its bones pose it now; 0 for one not drawn.</summary>
+        internal static float SkinTop(SkinnedMeshRenderer skin, float foot)
+        {
+            if (skin == null || !skin.enabled || skin.sharedMesh == null) return 0f;
+            _bake ??= new Mesh { name = "FFXU figure height", hideFlags = HideFlags.HideAndDontSave };
+            _bake.Clear();
+            skin.BakeMesh(_bake, true);
+            _bake.GetVertices(_baked);
+            // BakeMesh(useScale) writes the renderer's local space with its scale applied
+            var m = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one);
+            float top = 0f;
+            for (int i = 0; i < _baked.Count; i++)
+            {
+                float y = m.MultiplyPoint3x4(_baked[i]).y - foot;
+                if (float.IsFinite(y) && y > top) top = y;
+            }
             return top;
         }
 
@@ -365,31 +421,109 @@ namespace FFXU.Runtime.Field
 
         // ---- the name tags -----------------------------------------------------------------------------------------
 
-        /// <summary>From the highest bone to the tag (world units): clear of hair, which stands over the bones.</summary>
-        private const float TagGap = 2.4f;
+        /// <summary>From the top of the hair to the tag (world units): room for the step's bob.</summary>
+        private const float TagGap = 1f;
 
-        private void PlaceTags(in RemoteFigures.Scene scene)
+        private void PlaceTags(in RemoteFigures.Scene scene, GameHost host, Camera? camera, float dt)
         {
-            var camera = StateView3D.ClassicCamera;
-            if (camera == null || !AttachTags()) { for (int i = 0; i < _views.Count; i++) ShowTag(_views[i], false); return; }
+            if (camera == null || !AttachTags())
+            {
+                for (int i = 0; i < _views.Count; i++) { Unarrange(_views[i]); ShowTag(_views[i], false); }
+                return;
+            }
             float w = _tags!.layout.width, h = _tags.layout.height;
             _keepOuts.Clear();
             if (ShownCount > 0 && !scene.Overlaid) HudAvoidance.CollectChromeKeepOuts(_tags, false, true, _keepOuts);
             for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
-                if (!v.WasShown || !(w > 0f) || !(h > 0f) || !RemoteFigures.TagShown(v.Figure, scene)) { ShowTag(v, false); continue; }
-                var at = v.Root.transform.position + Vector3.up * (v.Drawn!.Height + TagGap);
-                if (!TagPlace(camera.WorldToViewportPoint(at), w, h, out var p)) { ShowTag(v, false); continue; }
-                var tag = TagOf(v);
-                var box = TagBox(p, tag.layout.width, tag.layout.height);
-                // display None has no size: the first frame lays the label out unseen
-                bool sized = tag.layout.width > 0f;
-                tag.style.visibility = sized ? Visibility.Visible : Visibility.Hidden;
-                if (Covered(box, _keepOuts)) { ShowTag(v, false); continue; }
-                tag.style.translate = new Translate(box.x, box.y);
-                ShowTag(v, true);
+                if (!v.WasShown || !(w > 0f) || !(h > 0f) || !RemoteFigures.TagShown(v.Figure, scene) || !WantTag(v, camera, w, h))
+                {
+                    Unarrange(v);
+                    ShowTag(v, false);
+                }
             }
+            if (_arranged.Count == 0) return;
+            _taken.Clear();
+            for (int i = 0; i < _keepOuts.Count; i++) _taken.Add(_keepOuts[i].Bounds);
+            // a tag over the leader's head would read as the leader's name
+            if (LeaderHead(host, camera, w, h, out var head)) _taken.Add(head);
+            RemoteFigureTag.Arrange(_arranged, _taken, w, h);
+            for (int i = 0; i < _views.Count; i++)
+            {
+                var v = _views[i];
+                if (!v.Arranged) continue;
+                var place = v.Place;
+                place.Step(dt, !v.TagOn || v.Tag!.resolvedStyle.visibility == Visibility.Hidden);
+                if (!place.Placed) { ShowTag(v, false); continue; }
+                float y = place.Wanted.y + place.Shift;
+                v.Tag!.style.visibility = Visibility.Visible;
+                v.Tag.style.translate = new Translate(place.Box.x, y);
+                ShowTag(v, true);
+                float from = y + place.Box.height, length = v.Over.y - from;
+                bool line = place.Shift < -LineFrom && length > 1f;
+                if (line)
+                {
+                    v.Line!.style.translate = new Translate(Mathf.Clamp(v.Over.x, place.Box.xMin + 4f, place.Box.xMax - 4f), from);
+                    v.Line.style.scale = new Scale(new Vector3(1f, length, 1f));
+                }
+                ShowLine(v, line);
+            }
+        }
+
+        /// <summary>A tag moved up this far (pixels) gets a line down to its figure's head.</summary>
+        private const float LineFrom = 6f;
+
+        /// <summary>Asks for the figure's tag over its head; false when its head is off the screen or the HUD is there.</summary>
+        private bool WantTag(View v, Camera camera, float w, float h)
+        {
+            var top = v.Root.transform.position + Vector3.up * v.Drawn!.Height;
+            if (!TagPlace(camera.WorldToViewportPoint(top), w, h, out _)) return false;
+            var over = camera.WorldToViewportPoint(top + Vector3.up * TagGap);
+            v.Over = new Vector2(over.x * w, (1f - over.y) * h);
+            var tag = TagOf(v);
+            float width = tag.layout.width, height = tag.layout.height;
+            if (!(width > 0f) || !(height > 0f))
+            {
+                // display None has no size: the first frame lays the label out unseen
+                tag.style.visibility = Visibility.Hidden;
+                Unarrange(v);
+                ShowTag(v, true);
+                return true;
+            }
+            var box = RemoteFigureTag.Clamp(TagBox(v.Over, width, height), w, h);
+            if (Covered(box, _keepOuts)) return false;
+            v.Place.Wanted = box;
+            v.Place.Depth = over.z;
+            if (!v.Arranged) { v.Arranged = true; _arranged.Add(v.Place); }
+            return true;
+        }
+
+        private void Unarrange(View v)
+        {
+            if (!v.Arranged) return;
+            v.Arranged = false;
+            _arranged.Remove(v.Place);
+        }
+
+        /// <summary>Where the party's heads are over their feet (world units), the smallest and the tallest member's.</summary>
+        private const float ChinHeight = 13f, CrownHeight = 20f;
+
+        private static bool LeaderHead(GameHost host, Camera camera, float w, float h, out Rect head)
+        {
+            head = default;
+            foreach (var f in host.View.Actors())
+            {
+                if (!f.Actor.Player || !f.Shown) continue;
+                var crown = camera.WorldToViewportPoint(f.Root.Origin + Vector3.up * CrownHeight);
+                var chin = camera.WorldToViewportPoint(f.Root.Origin + Vector3.up * ChinHeight);
+                if (!TagPlace(crown, w, h, out var top) || !(chin.z > 0f)) return false;
+                float high = (1f - chin.y) * h - top.y;
+                if (!(high > 0f)) return false;
+                head = new Rect(top.x - high * 0.4f, top.y, high * 0.8f, high);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>A viewport point as the tag's lower middle in a panel of w x h; false behind the camera or off the screen.</summary>
@@ -423,7 +557,13 @@ namespace FFXU.Runtime.Field
             _tags.style.position = Position.Absolute;
             _tags.style.left = _tags.style.top = _tags.style.right = _tags.style.bottom = 0;
             root.Insert(0, _tags);
-            for (int i = 0; i < _views.Count; i++) { _views[i].Tag = null; _views[i].TagOn = false; }
+            for (int i = 0; i < _views.Count; i++)
+            {
+                var v = _views[i];
+                Unarrange(v);
+                v.Tag = null; v.TagOn = false;
+                v.Line = null; v.LineOn = false;
+            }
             return true;
         }
 
@@ -441,10 +581,20 @@ namespace FFXU.Runtime.Field
                 st.marginLeft = st.marginRight = st.marginTop = st.marginBottom = 0;
                 st.paddingLeft = st.paddingRight = 7; st.paddingTop = st.paddingBottom = 1;
                 // a dark plate: a pale name on sand or sky could not be read by its outline alone
-                st.backgroundColor = new Color(0.02f, 0.04f, 0.08f, 0.55f);
+                // the panel blends in linear light: at 0.72 red on sunlit sand had a contrast of 1.3, at 0.94 about 3.9
+                st.backgroundColor = new Color(0.02f, 0.04f, 0.08f, 0.94f);
                 st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 4;
                 st.display = DisplayStyle.None;
                 _tags!.Add(v.Tag);
+                // under every plate: it passes behind the tags between its own and the head
+                v.Line = new VisualElement { pickingMode = PickingMode.Ignore };
+                var ln = v.Line.style;
+                ln.position = Position.Absolute;
+                ln.left = 0; ln.top = 0; ln.width = 1; ln.height = 1;
+                ln.transformOrigin = new TransformOrigin(0, 0, 0);
+                ln.display = DisplayStyle.None;
+                _tags.Insert(0, v.Line);
+                v.LineOn = false;
                 v.TagText = "";
                 v.TagColor = default;
                 v.TagOn = false;
@@ -455,15 +605,24 @@ namespace FFXU.Runtime.Field
             {
                 v.TagColor = c;
                 v.Tag.style.color = (Color)c;
+                v.Line!.style.backgroundColor = (Color)c;
             }
             return v.Tag;
         }
 
         private static void ShowTag(View v, bool on)
         {
+            if (!on) ShowLine(v, false);
             if (v.Tag == null || v.TagOn == on) return;
             v.TagOn = on;
             v.Tag.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private static void ShowLine(View v, bool on)
+        {
+            if (v.Line == null || v.LineOn == on) return;
+            v.LineOn = on;
+            v.Line.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         private static void Destroy(View v)
@@ -473,6 +632,8 @@ namespace FFXU.Runtime.Field
             v.Drawn = v.Next = null;
             v.Tag?.RemoveFromHierarchy();
             v.Tag = null;
+            v.Line?.RemoveFromHierarchy();
+            v.Line = null;
             DestroyObject(v.Root);
         }
 
@@ -483,6 +644,8 @@ namespace FFXU.Runtime.Field
             _views.Clear();
             _tags?.RemoveFromHierarchy();
             _tags = null;
+            DestroyObject(_bake);
+            _bake = null;
             if (Instance == this) Instance = null;
         }
     }
