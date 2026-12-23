@@ -738,6 +738,7 @@ impl Game {
         crate::cursor_sound::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
+        crate::save_borrow::reset(); // lane B601: only once the game's thread is gone
         crate::host_cost::set_telemetry_enabled(false);
         true
     }
