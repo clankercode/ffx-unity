@@ -464,6 +464,11 @@ impl Held {
         !f.gains || self.results || self.roam >= ROAM_UPDATES || self.updates >= RESULTS_UPDATES
     }
 
+    /// The quit's restore: no game code can run any more.
+    fn give_back(&self, arena: &ffx_host::arena::Arena) {
+        arena.write_bytes(SAVE, &self.own);
+    }
+
     /// Why the block goes back, for the log and the frontend.
     fn exit(&self) -> &'static str {
         match (&self.asked, self.ended) {
@@ -778,7 +783,7 @@ pub(crate) fn stopped(arena: Option<&ffx_host::arena::Arena>) {
     if let Some(h) = take_held()
         && let Some(arena) = arena
     {
-        arena.write_bytes(SAVE, &h.own);
+        h.give_back(arena);
     }
     reset();
 }
@@ -1011,6 +1016,16 @@ mod tests {
         let mut h = held_block();
         h.asked = Some(Asked::Abort);
         assert!(h.due(AFTER), "no battle yet: at once, whatever an older battle left");
+    }
+
+    #[test]
+    fn a_quit_puts_the_own_block_back_whole() {
+        let exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write_bytes(SAVE, &vec![0xee; SIZE]);
+        let own: Vec<u8> = (0..SIZE).map(|i| (i % 251).to_le_bytes()[0]).collect();
+        Held::new(own.clone(), vec![0xee; SIZE], 70).give_back(exec.arena());
+        assert_eq!(read_block(&exec), own);
+        assert_eq!(exec.mem().read::<u8>(SAVE + 0x68c0), 0, "nothing past its end");
     }
 
     #[test]
