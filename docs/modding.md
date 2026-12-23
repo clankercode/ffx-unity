@@ -3204,14 +3204,15 @@ shows. It is what a multiplayer mod needs for its Pose message, and any other mo
 | --- | --- |
 | `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
 | `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
-| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
-| `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
+| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
+| `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is read live, so it can be one update newer than `x`, `y`, `z`. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
 | `motion` | The motion playing, `character * 65536 + number`, as `motion` events give it. |
 | `model` | The model's name in the game's files, for example `"c001"`. It is the game's own character: a walk model picked in FFXU does not change it. |
 | `model_id` | The number the multiplayer mods know the character by: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, 8 Seymour (the detailed cutscene models too), and the game's own model id for Jecht (0x20EE), Braska (0x20FA), Yunalesca (0x20F8), Cid (0x2101), Kinoc (0x211B) and Botta (0x20AF). `nil` for any other model (a wetsuit, for one). |
 
 All are `nil` while no character is the player's (the title, most scenes without a walk, a battle with no field
-character). The host writes these numbers in place, so a walking leader allocates nothing however many mods run; a
+character) or when its place is no number. The host writes these numbers in
+place, so a walking leader allocates nothing however many mods run; a
 number a mod has read into a local or a table of its own never changes behind its back.
 
 ### `ffxu.state.scene`: what the player is in the middle of
@@ -3220,9 +3221,9 @@ number a mod has read into a local or a table of its own never changes behind it
 | --- | --- | --- |
 | `battle` | 1 | a battle runs, until it is decided: the results page after it is `menu`, with `no_player` until the field is back |
 | `menu` | 2 | the game's main menu, a save or shop screen, the sphere grid, the name entry, FFXU's own Esc menu, or a battle's results page is open |
-| `cutscene` | 4 | a movie plays; or the player has no control and none of `battle`, `menu`, `dialog` and `loading` says why |
+| `cutscene` | 4 | a movie plays; or there is a player character without the control and none of `battle`, `menu` and `dialog` says why. It can be set together with `loading`, as in the desktop mod: that mod takes a room change that began so for a script's, not for an exit walked into |
 | `dialog` | 8 | a message window is open outside a battle's results page (with or without the control: a sign, a talk, a subtitle) |
-| `loading` | 16 | a room change was asked for or is under way, or FFXU's loading screen is up |
+| `loading` | 16 | a room change was asked for or is under way, or FFXU's loading screen is up. Characters or assets that load with no room change (the results page does it several times a second) do not count |
 | `no_player` | 32 | no character is the player's; also before the game was first read |
 | `free` | none set | `bits == 0`: the player can walk about |
 
@@ -3249,14 +3250,17 @@ A new read-only array on each call, the game's order, one row a character:
 | --- | --- |
 | `slot` | The character's place in the game's own character table. It stays the same while the character lives, and it is the very number the desktop multiplayer mod counts by: nothing to convert. The array's index is not it. |
 | `model` | The model's name, for example `"n023"`. A slot can be given to another character later: match on both. |
+| `id` | The game's number for that model (`kind * 4096 + number`: 0 party, 1 monster, 2 person), for example 0x2017 for `"n023"`. The party's detailed models are 0x65 to 0x6C. It is the model key of the desktop mod's scene message as it stands. |
 | `x`, `y`, `z`, `yaw` | Place and facing, in the same coordinates and radians as `ffxu.state.leader`. |
 | `motion`, `frame` | The motion playing (`character * 65536 + number`) and where it is, in frames of 1/30 s. |
 | `hidden` | An event, an effect or a battle hides it, or it is faded out. A character FFXU skips only because it is far from this player's camera is not hidden. |
 | `player` | It is the player's own character (the one `ffxu.state.leader` describes). |
 
 Party models, monsters and people only: no weapons, objects or aeons. At most 64 rows; the player's own is always one
-of them. The array is empty in a battle, during a room change and with no game loaded. It is built for each call: it
-costs 16 steps and 40 more for each row, and allocates. Read it once an update at most, and keep what you need in locals;
+of them (the desktop mod's scene message holds 48). A character whose place is no number is left out. The array is empty in
+a battle and on its results page, during a room change and with no game loaded. It is built for each call: it
+costs 16 steps and 40 more for each row, and allocates: about 110 small blocks a call and
+135 more for each row. Read it once an update at most, and keep what you need in locals;
 `ffxu.state.leader` costs nothing and is there for the player.
 
 ### Example: a Pose, once a second
@@ -3273,7 +3277,7 @@ ffxu.on("update", function()
   if not me.x then return end                 -- nobody to walk with: st.scene.no_player
   local pose = {
     room = st.room.id, x = me.x, y = me.y, z = me.z, facing = me.yaw,
-    speed = me.speed, gait = me.gait, state = st.scene.bits, model = me.model_id,
+    speed = me.speed * st.speed, gait = me.gait, state = st.scene.bits, model = me.model_id,
   }
   ffxu.log(string.format("room %d at %.1f %.1f %.1f facing %.2f speed %.1f gait %.1f state %d model %s",
     pose.room, pose.x, pose.y, pose.z, pose.facing, pose.speed, pose.gait, pose.state, tostring(pose.model)))

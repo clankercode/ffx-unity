@@ -72,11 +72,40 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        [Test]
+        public void ModFieldReadNoWayRoundTheViewGivesTheHostsOwnNumber()
+        {
+            Write("raw", @"
+                local kept
+                ffxu.on('update', function()
+                    local iter, t = pairs(ffxu.state.leader)
+                    if not kept then
+                        kept = { rawget(t, 'x'), table.pack(rawget(t, 'x'))[1], byKey = { [rawget(t, 'yaw')] = 'k' } }
+                        table.insert(kept, rawget(t, 'x'))
+                        local k, before = nil, nil
+                        repeat before = k; k = iter(t, k) until k == 'x'
+                        kept[4] = table.pack(iter(t, before))[2]
+                    end
+                    ffxu.log(string.format('%s %s %s %s %s', tostring(kept[1]), tostring(kept[2]), tostring(kept[3]), tostring(kept[4]), tostring(kept.byKey[0.5])))
+                end)
+            ", Toml("raw", 59));
+            WalkTo(10, -20, 30, 0.5f);
+            var host = Load();
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("raw").Running, Is.True, host.Find("raw").Error);
+            Assert.That(LastLine(_services, "raw"), Is.EqualTo("10 10 10 10 k"));
+            WalkTo(11, -21, 31, 1);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "raw"), Is.EqualTo("10 10 10 10 k"), "stored values and keys stay as they were");
+            host.UnloadAll();
+        }
+
         /// <summary>A field snapshot: an onlooker and the player's character, <paramref name="update"/> thirtieths in.</summary>
         private static Snapshot Field(int update, float x, float z, string model = "c001", ushort id = 1, ushort slot = 3, ushort map = 7)
         {
             var s = new Snapshot { Update = (uint)update, GameTime = update / 30.0 };
             s.World.Map = map;
+            s.World.Level = "/map/test/test00/";
             s.Actors.Add(new Actor { Slot = 1, Kind = 2, Id = 0x2001, Model = "n001", Position = new UnityEngine.Vector3(900, 0, 900) });
             s.Actors.Add(new Actor
             {
@@ -112,6 +141,10 @@ namespace FFXU.Tests
             empty.Actors.RemoveAt(1);
             ModLeader.Read(state, empty, -1, speed);
             Assert.That(state.HasLeader, Is.False);
+            ModLeader.Read(state, Field(16, 5, 0), 0, speed);
+            Assert.That(state.HasLeader, Is.True);
+            ModLeader.Read(state, Field(17, float.NaN, 0), 0, speed);
+            Assert.That(state.HasLeader, Is.False, "a place that is no number is no player");
         }
 
         [Test]
@@ -208,12 +241,22 @@ namespace FFXU.Tests
             {
                 (1, "n001", false, false), (3, "c001", false, true), (6, "n002", true, false), (7, "m003", true, false),
             }), "no weapon, no object; hidden by an event or faded out");
-            foreach (var off in new Action<World>[] { w => w.Battle = true, w => w.MapChange = true, w => w.MapLoading = true })
+            foreach (var off in new Action<World>[] { w => w.Battle = true, w => w.MapChange = true, w => w.MapLoading = true,
+                // the results page: the battle is decided and its flag down, the level still the battle's own
+                w => w.Level = "/btlmap/bika/bika01_a/", w => w.Level = "" })
             {
                 var elsewhere = Field(0, 0, 0);
                 off(elsewhere.World);
                 ModFieldActors.Read(elsewhere, rows);
                 Assert.That(rows, Is.Empty, "outside the field");
+            }
+            foreach (var broken in new Action<Actor>[] { a => a.Position = new UnityEngine.Vector3(float.NaN, 0, 0),
+                a => a.Position = new UnityEngine.Vector3(0, float.PositiveInfinity, 0), a => a.Yaw = float.NaN })
+            {
+                var odd = Field(0, 10, 20);
+                broken(odd.Actors[0]);
+                ModFieldActors.Read(odd, rows);
+                Assert.That(rows.ConvertAll(r => (int)r.Slot), Is.EqualTo(new[] { 3 }), "a place that is no number is nobody's");
             }
             var crowd = Field(0, 0, 0);
             crowd.Actors.Clear();
@@ -231,7 +274,7 @@ namespace FFXU.Tests
                     local list = ffxu.field.actors()
                     local out = { #list }
                     for i, a in ipairs(list) do
-                        out[#out + 1] = string.format('%d:%s %g,%g,%g %.2f %d@%g %s %s', a.slot, a.model, a.x, a.y, a.z, a.yaw, a.motion, a.frame, tostring(a.hidden), tostring(a.player))
+                        out[#out + 1] = string.format('%d:%s:%d %g,%g,%g %.2f %d@%g %s %s', a.slot, a.model, a.id, a.x, a.y, a.z, a.yaw, a.motion, a.frame, tostring(a.hidden), tostring(a.player))
                     end
                     out[#out + 1] = tostring(list ~= ffxu.field.actors())
                     out[#out + 1] = tostring(pcall(function() list[1] = nil end))
@@ -251,7 +294,7 @@ namespace FFXU.Tests
             s.Actors[0].MotionFrame = 2.5f;
             _services.FieldSnapshot = s;
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "who"), Is.EqualTo("1 | 3:c001 10,-4,20 -2.28 65541@2.5 false true | true | false | false"));
+            Assert.That(LastLine(_services, "who"), Is.EqualTo("1 | 3:c001:1 10,-4,20 -2.28 65541@2.5 false true | true | false | false"));
             host.UnloadAll();
         }
 
@@ -284,10 +327,24 @@ namespace FFXU.Tests
             Assert.That(ModScene.Bits(false, false, false, false, true, false, false, true), Is.EqualTo(8), "a talk");
             Assert.That(ModScene.Bits(false, false, false, true, true, false, false, true), Is.EqualTo(8), "a sign read with the control on");
             Assert.That(ModScene.Bits(true, false, false, false, true, true, false, true), Is.EqualTo(3), "the results page: a menu, not a talk");
-            Assert.That(ModScene.Bits(false, false, false, false, false, false, true, true), Is.EqualTo(16), "a room change is no cutscene");
+            Assert.That(ModScene.Bits(false, false, false, true, false, false, true, true), Is.EqualTo(16), "an exit walked into");
+            Assert.That(ModScene.Bits(false, false, false, false, false, false, true, true), Is.EqualTo(20), "a room change by a script: peers learn no exit from it");
+            Assert.That(ModScene.Bits(false, false, false, false, false, false, false, false), Is.EqualTo(32), "nobody to take the control from");
+            Assert.That(ModScene.Bits(false, false, true, false, false, false, false, false), Is.EqualTo(36), "a movie is one with nobody there too");
             Assert.That(ModScene.Bits(false, false, false, true, false, false, false, false), Is.EqualTo(32), "no player character");
             Assert.That(ModScene.Bits(false, false, false, false, false, false, true, false), Is.EqualTo(48));
             Assert.That(ModScene.Bits(true, true, true, false, true, false, true, false), Is.EqualTo(63), "all but typing (64), never set here");
+        }
+
+        [Test]
+        public void ModFieldReadLoadingIsARoomChangeAndNoOtherLoad()
+        {
+            Assert.That(ModScene.IsLoading(new World(), false), Is.False);
+            Assert.That(ModScene.IsLoading(new World { MapChange = true }, false), Is.True, "asked for");
+            Assert.That(ModScene.IsLoading(new World { MapLoading = true }, false), Is.True, "under way");
+            Assert.That(ModScene.IsLoading(new World(), true), Is.True, "FFXU's loading screen");
+            // the results page loads things several times a second with no room change: a Pose must not say so
+            Assert.That(ModScene.IsLoading(new World { SceneLoading = true }, false), Is.False, "a character or an asset alone");
         }
 
         [Test]
@@ -323,7 +380,14 @@ namespace FFXU.Tests
         [Test]
         public void ModFieldReadTheExampleInTheDocsRuns()
         {
-            string docs = System.IO.Path.Combine(UnityEngine.Application.dataPath, "..", "..", "..", "docs", "modding.md");
+            // up from the project: a mirror of it (tools/unity.sh) lies deeper in the checkout than the project does
+            string docs = null;
+            for (var up = new System.IO.DirectoryInfo(UnityEngine.Application.dataPath); up != null && docs == null; up = up.Parent)
+            {
+                string at = System.IO.Path.Combine(up.FullName, "docs", "modding.md");
+                if (System.IO.File.Exists(at)) docs = at;
+            }
+            Assert.That(docs, Is.Not.Null, "docs/modding.md above the project");
             string text = System.IO.File.ReadAllText(docs).Replace("\r\n", "\n");
             int from = text.IndexOf("## API version 59", StringComparison.Ordinal);
             from = text.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
@@ -420,6 +484,39 @@ namespace FFXU.Tests
             }
             _state.SceneBits = 0;
             Assert.That(Blocks(59), Is.EqualTo(Blocks(58)), "API 59's pushed state against API 58's");
+        }
+
+        [Test]
+        public void ModFieldReadASceneChangeAndAnActorRowCostWhatTheDocsSay()
+        {
+            Write("still", "ffxu.on('update', function() end)", Toml("still", 59));
+            Write("list", "ffxu.on('update', function() ffxu.field.actors() end)", Toml("list", 59));
+            var host = Load(m => m == "still");
+            const int Calls = 20;
+            _state.SceneBits = 0;
+            void Same() { for (int k = 0; k < Calls; k++) { _state.Update++; host.Fire(ModEvent.Update); } }
+            void Flip() { for (int k = 0; k < Calls; k++) { _state.Update++; _state.SceneBits ^= ModScene.Dialog; host.Fire(ModEvent.Update); } }
+            Same(); Flip(); // warm
+            int change = (Allocations.Least(Flip) - Allocations.Least(Same)) / Calls;
+            host.UnloadAll();
+
+            host = Load(m => m == "list");
+            int Rows(int n)
+            {
+                var s = Field(0, 0, 0);
+                s.Actors.Clear();
+                for (int i = 0; i < n; i++) s.Actors.Add(new Actor { Slot = (ushort)i, Kind = 2, Model = "n001", Alpha = 1 });
+                _services.FieldSnapshot = s;
+                Same();
+                return Allocations.Least(Same) / Calls;
+            }
+            int none = Rows(0), full = Rows(ModFieldActors.Max);
+            Assert.That(host.Find("list").Running, Is.True, host.Find("list").Error);
+            host.UnloadAll();
+            TestContext.WriteLine($"blocks: a scene change {change}, actors() with no row {none}, with {ModFieldActors.Max} {full}");
+            Assert.That(change, Is.LessThanOrEqualTo(24), "a scene change");
+            Assert.That(none, Is.LessThanOrEqualTo(150), "a call with no row");
+            Assert.That((full - none) / ModFieldActors.Max, Is.LessThanOrEqualTo(150), "each row");
         }
     }
 }
