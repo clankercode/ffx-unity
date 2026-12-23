@@ -16,10 +16,9 @@ lobby.ERRORS = {
   [3] = "No room has that code.", [4] = "Wrong password.", [5] = "The room is full.",
   [9] = "Too fast for the relay: wait a moment.",
 }
--- The Link row says that the connection is lost; these say what comes of it.
-local LOST = "Reconnecting to the relay. Disconnect to stop."
-local IN_ROOM = "Reconnecting to the room. Disconnect to stop."
-local LOST_ROOM = "Lost the relay; you left %s. Reconnecting..."
+-- The Link row says that the connection is lost and tried again; these say what comes of it and what the player can do.
+local LOST = "Disconnect to stop trying."
+local LOST_ROOM = "You are out of %s. " .. LOST
 local STATES = {
   off = { "Not connected", "muted" }, connecting = { "Connecting...", "gold" }, up = { "Connected", "good" },
   quiet = { "The relay is quiet", "gold" }, resuming = { "Connection lost, trying again...", "low" },
@@ -87,9 +86,21 @@ function lobby:rooms_changed(cards)
   self:changed()
 end
 
+-- A section's heading, off what is above it.
+local function heading(items, text)
+  items[#items + 1] = { "space", 8 }
+  items[#items + 1] = { "text", text, color = "title", bold = true }
+end
+
+-- The hint is given only while the field is empty: with one, text that the mod itself puts there is drawn as dim as the
+-- hint (a fault in mp-text-input's fields; when it is mended the hint can stay).
 local function field(self, id, key, placeholder, max, password)
-  return { "text_input", id = id, value = self.form[key], placeholder = placeholder, max = max, password = password,
-    on_change = function(text) self.form[key], self.typed_ms = text, ffxu.clock.ms() end }
+  return { "text_input", id = id, value = self.form[key], max = max, password = password,
+    placeholder = self.form[key] == "" and placeholder or nil,
+    on_change = function(text)
+      if (text == "") ~= (self.form[key] == "") then self:changed() end
+      self.form[key], self.typed_ms = text, ffxu.clock.ms()
+    end }
 end
 
 -- Is the player typing in one of the window's fields?
@@ -128,8 +139,7 @@ function lobby:link_items(items, state)
   end
   local allowed, why = ffxu.net.allowed()
   items[#items + 1] = allowed and server or { "text", "Off: " .. why, color = "low" }
-  items[#items + 1] = { "space", 8 }
-  items[#items + 1] = { "text", "Your name and colour", color = "title", bold = true }
+  heading(items, "Your name and colour")
   items[#items + 1] = field(self, "name", "name", "Name", 24)
   local function pick(id)
     self.color = tonumber(id)
@@ -164,7 +174,7 @@ end
 
 function lobby:list_items(items)
   local form, app = self.form, self.app
-  items[#items + 1] = { "text", "Rooms", color = "title", bold = true }
+  heading(items, "Rooms")
   if #self.cards == 0 then items[#items + 1] = { "text", "No open rooms.", color = "muted" }
   else
     items[#items + 1] = { "cards", self.cards, id = "rooms", max_height = 220, selected = self.selected or 0,
@@ -181,14 +191,14 @@ function lobby:list_items(items)
   end
   items[#items + 1] = { "button", "Refresh", on_click = function() app.refresh() end }
 
-  items[#items + 1] = { "text", "Join by code", color = "title", bold = true }
+  heading(items, "Join by code")
   items[#items + 1] = field(self, "code", "code", "Four letters", 8)
   items[#items + 1] = field(self, "password", "password", "Password, if it has one", 32, true)
   items[#items + 1] = { "button", "Join", on_click = function()
     if not app.busy() and app.join(form.code, form.password) then self:put("password", "password", "") end
   end }
 
-  items[#items + 1] = { "text", "Create a Wander room", color = "title", bold = true }
+  heading(items, "Create a Wander room")
   items[#items + 1] = field(self, "room_name", "room_name", "Room name", 32)
   items[#items + 1] = field(self, "room_password", "room_password", "Password, or none", 32, true)
   local sizes = {}
@@ -224,7 +234,7 @@ function lobby:room_items(items)
   local room = self.app.room
   local cards = {}
   for i, m in ipairs(room:list()) do cards[i] = member_card(self.app, m, i) end
-  items[#items + 1] = { "text", room.name ~= "" and room.name or "(no name)", color = "title", bold = true }
+  heading(items, room.name ~= "" and room.name or "(no name)")
   items[#items + 1] = { "row", "Code", room.code, color = "gold" }
   items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
   items[#items + 1] = { "row", "Players", room:players() .. " of " .. room.max_players }
@@ -243,7 +253,7 @@ function lobby:draw(now)
   local notice = app.notice or ""
   if app.lost() then
     local name = app.lost_room()
-    notice = app.room:joined() and IN_ROOM or name and LOST_ROOM:format(name ~= "" and name or "the room") or LOST
+    notice = not app.room:joined() and name and LOST_ROOM:format(name ~= "" and name or "the room") or LOST
   end
   items[#items + 1] = { "text", notice, id = "notice", color = "gold" }
   ffxu.ui.window(WINDOW, {
