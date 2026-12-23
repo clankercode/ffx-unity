@@ -293,6 +293,13 @@ namespace FFXU.Runtime
         // --allow-cheat-mods for one run.
         public bool AllowCheatMods;
 
+        // lane B595 (mp-net): Settings › Mods › "Allow network mods". False (the default): no mod may open a network
+        // link (mod API 56 `ffxu.net`), even one whose mod.toml says `net = true`. Command line: --allow-network-mods
+        // for one run. NetworkRelay: the relay those mods reach (tcp://, ws:// or wss://); "" is none, and none is built
+        // in. --net-relay=URL replaces it for one run. Only the player sets either; a mod cannot name an address.
+        public bool AllowNetworkMods;
+        public string NetworkRelay = "";
+
         /// <summary>Lane B62: whether this run loads mods: never with <c>--no-mods</c>; always with <c>--mods</c> or
         /// <c>--selftest-mods</c>; otherwise the saved switch, except in an automated run.</summary>
         internal static bool ModsForRun(bool saved, Func<string, string> arg, Func<string, bool> flag, bool automated) =>
@@ -546,6 +553,7 @@ namespace FFXU.Runtime
             run.EnabledMods = (string[])EnabledMods.Clone(); // lane B62
             run.DisabledMods = (string[])DisabledMods.Clone();
             run.AllowCheatMods = AllowCheatMods || flag("allow-cheat-mods"); // lane B290
+            run.AllowNetworkMods = AllowNetworkMods || flag("allow-network-mods"); // lane B595
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
             run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);

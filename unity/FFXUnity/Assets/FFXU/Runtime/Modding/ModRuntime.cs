@@ -30,7 +30,8 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
+        IModFieldActors
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -51,6 +52,7 @@ namespace FFXU.Modding
         private double _nextPoll;
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
+        private readonly ModGroundSpeed _leaderSpeed = new ModGroundSpeed(); // lane B599 (API 59)
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
         private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
@@ -373,19 +375,19 @@ namespace FFXU.Modding
         /// </summary>
         internal static readonly bool WordTrace = GameSettings.Flag("float-word-trace");
         private const double TraceTailSeconds = 2.5;
-        private const int TracedEvents = (1 << (int)ModEvent.BattleStart) | (1 << (int)ModEvent.BattleEnd)
-            | (1 << (int)ModEvent.EnemiesChanged) | (1 << (int)ModEvent.CapturesChanged);
-        private int _traceEvents;
+        private const ulong TracedEvents = (1UL << (int)ModEvent.BattleStart) | (1UL << (int)ModEvent.BattleEnd)
+            | (1UL << (int)ModEvent.EnemiesChanged) | (1UL << (int)ModEvent.CapturesChanged);
+        private ulong _traceEvents; // a bit an event: 64, since scene_changed (lane B599) is the 33rd
         private bool _traceOn;
         private double _traceUntil;
         private readonly StringBuilder _traceSb = new StringBuilder(1024);
 
-        private void OnEventFired(ModEvent e) => _traceEvents |= 1 << (int)e;
+        private void OnEventFired(ModEvent e) => _traceEvents |= 1UL << (int)e;
 
         private void TraceWords(Snapshot s, long deltaUpdates, bool hidden, double now)
         {
             int queued = _host.HudWords.Count, live = _hudView?.LiveFloatWordCount ?? 0;
-            int events = _traceEvents;
+            ulong events = _traceEvents;
             _traceEvents = 0;
             if (queued > 0 || live > 0 || (events & TracedEvents) != 0) { _traceOn = true; _traceUntil = now + TraceTailSeconds; }
             if (!_traceOn) return;
@@ -399,11 +401,11 @@ namespace FFXU.Modding
                 .Append(" paused=").Append(_state.Paused ? 1 : 0).Append(" ev=");
             if (events == 0) sb.Append('-');
             else
-                for (int i = 0; i < 32; i++)
+                for (int i = 0; i < TraceEventNames.Length; i++)
                 {
-                    if ((events & (1 << i)) == 0) continue;
+                    if ((events & (1UL << i)) == 0) continue;
                     if (sb[sb.Length - 1] != '=') sb.Append(',');
-                    sb.Append(i < TraceEventNames.Length && TraceEventNames[i] != null ? TraceEventNames[i] : i.ToString());
+                    sb.Append(TraceEventNames[i] ?? i.ToString());
                 }
             sb.Append(" | enemies:");
             var list = _state.Battlers;
@@ -433,7 +435,7 @@ namespace FFXU.Modding
         private static readonly string[] TraceEventNames = BuildTraceEventNames();
         private static string[] BuildTraceEventNames()
         {
-            var names = new string[32];
+            var names = new string[ModHost.EventNames.Length]; // one per event (lane B595: a fixed 32 was full)
             foreach (ModEvent e in Enum.GetValues(typeof(ModEvent))) names[(int)e] = e.ToString();
             return names;
         }
@@ -574,6 +576,7 @@ namespace FFXU.Modding
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
+            _host.PollNet(); // lane B595: the mods' links, also while the game is paused
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -618,6 +621,7 @@ namespace FFXU.Modding
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.Results = results;
             _state.PasswordEntry = passwordOpen;
+            Scene(s); // lane B599
             Screen2(s);
             HidePanels(s);
             BoundKeys();
@@ -679,6 +683,7 @@ namespace FFXU.Modding
             EquipMarks();
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
+            _host.PollScene(); // lane B599: the scene_changed event, only when the scene bits change
             _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
@@ -981,6 +986,8 @@ namespace FFXU.Modding
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
             _state.PasswordEntry = false;
+            _state.SceneBits = -1; // lane B599: the next mods to load start from what is read then
+            _host.PollScene();
             _state.Sensor = false;
             _state.NoOverkill = false;
             _state.MixMenu = false;
@@ -1008,7 +1015,7 @@ namespace FFXU.Modding
         {
             StopWatching();
             if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
-            if (_host != null) _host.UnloadAll();
+            if (_host != null) { _host.UnloadAll(); _host.WaitNetEnd(500); } // lane B595: a link's Bye goes out before the process does
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();
@@ -1178,14 +1185,22 @@ namespace FFXU.Modding
             }
             Battlers(s);
             Motions(s);
-            _state.HasLeader = false;
-            foreach (var a in s.Actors)
-                if (a.Player)
-                {
-                    _state.HasLeader = true;
-                    _state.LeaderX = a.Position.x; _state.LeaderY = a.Position.y; _state.LeaderZ = a.Position.z;
-                    break;
-                }
+            ModLeader.Read(_state, s, ApiWanted(59) ? game.PlayerGait() : -1, _leaderSpeed); // lane B599
+            Scene(s);
+        }
+
+        void IModFieldActors.FieldActors(List<ModActor> into) =>
+            ModFieldActors.Read(GameHost.Instance is { Started: true } host ? host.View.Current : null, into);
+
+        /// <summary>Lane B599 (API 59): what the player is in the middle of. Read with each update and again each frame:
+        /// FFXU's own menu, a movie and the loading screen come and go while the game stands still.</summary>
+        private void Scene(Snapshot s)
+        {
+            var w = s.World;
+            bool menu = _state.Menu || SceneHold.GameMenu(s) || Ui.Instance is { NameEntry: { Open: true } };
+            bool loading = ModScene.IsLoading(w, Runtime.Setup.LoadingScreen.Instance is { Shown: true });
+            _state.SceneBits = ModScene.Bits(w.Battle, menu, _state.Movie, SceneHold.PlayerControl(w), _state.Scripted,
+                _state.Results, loading, _state.HasLeader);
         }
 
         /// <summary>The place's name as the save screens and the map show it (asked four times a second at most).</summary>
@@ -2473,6 +2488,13 @@ namespace FFXU.Modding
 
         /// <summary>Settings › Mods › Allow cheat mods, or <c>--allow-cheat-mods</c> for this run.</summary>
         public bool CheatsAllowed => UserSettings.Current.AllowCheatMods || GameSettings.Flag("allow-cheat-mods");
+
+        /// <summary>API 56 (lane B595): Settings › Mods › Allow network mods, or <c>--allow-network-mods</c> for this run.</summary>
+        public bool NetworkModsAllowed => UserSettings.Current.AllowNetworkMods || GameSettings.Flag("allow-network-mods");
+
+        /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
+        public Net.NetAddress NetRelay(out string why) =>
+            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
