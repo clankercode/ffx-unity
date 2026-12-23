@@ -420,6 +420,8 @@ struct Facts {
     jump: bool,
     /// The results screen or a menu is up or asked for.
     results: bool,
+    /// A game screen may hold a copy of the block ([`screen`]).
+    screen: bool,
     /// The battle's gains wait for a results screen.
     gains: bool,
     roam: bool,
@@ -442,7 +444,7 @@ impl Held {
     }
 
     /// Each update: whether the block goes back now. Never while a battle runs (its end writes the block), the
-    /// results pay, or a room change is queued.
+    /// results pay, a game screen is open (it may write its copy when it closes), or a room change is queued.
     fn due(&mut self, f: Facts) -> bool {
         if f.battle {
             (self.fought, self.results, self.updates, self.roam) = (true, false, 0, 0);
@@ -454,7 +456,7 @@ impl Held {
             self.results = true;
             return false;
         }
-        if f.jump {
+        if f.jump || f.screen {
             return false;
         }
         if !self.fought && self.ended.is_none() {
@@ -515,9 +517,22 @@ fn battle(exec: &Exec) -> bool {
     mem.read::<u8>(BATTLE) != 0 || mem.read::<u8>(BATTLE_PENDING) != 0
 }
 
+/// Whether a game screen is open or asked for that may hold a copy of the block and write it back. The sphere grid
+/// does: it works on its own nodes and `AbmapStoreSave` (`0x00a5bb70`) copies them into the block when it is left.
+/// Any menu counts, whatever it keeps: a restore under one would mix two players' data on the screen. Not at the
+/// title, where no screen of the game that was left can run its quit handler any more.
+fn screen(exec: &Exec) -> bool {
+    use crate::map_jump::{CURRENT_MAP, MENU_ACTIVE_MASK, MENU_RESERVE, TITLE_MAP};
+    let mem = exec.mem();
+    mem.read::<u32>(CURRENT_MAP) != TITLE_MAP
+        && (mem.read::<u32>(MENU_ACTIVE_MASK) != 0
+            || mem.read::<u32>(MENU_RESERVE) != u32::MAX
+            || mem.read::<u32>(crate::save_editor::SPHERE_GRID_RUNNING) != 0)
+}
+
 /// Why the block cannot be borrowed now: something writes or replaces it.
 fn borrow_refusal(exec: &Exec) -> Option<&'static str> {
-    use crate::map_jump::{ATTRACT_MAP, CURRENT_MAP, JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE, OPENING_MAP, TITLE_MAP};
+    use crate::map_jump::{ATTRACT_MAP, CURRENT_MAP, JUMP_REQUEST, OPENING_MAP, TITLE_MAP};
     const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
     let mem = exec.mem();
     if [0, TITLE_MAP, OPENING_MAP, ATTRACT_MAP].contains(&mem.read::<u32>(CURRENT_MAP)) {
@@ -540,7 +555,7 @@ fn borrow_refusal(exec: &Exec) -> Option<&'static str> {
     {
         return Some("the save screen is open");
     }
-    if mem.read::<u32>(MENU_RESERVE) != u32::MAX || mem.read::<u32>(MENU_ACTIVE_MASK) != 0 {
+    if screen(exec) {
         return Some("a menu is open");
     }
     None
@@ -595,29 +610,25 @@ fn ask(exec: &mut Exec, asked: Asked) -> bool {
     true
 }
 
-/// The boundary job: the player's own block back, without spoils, as soon as the battle lets go of it.
-pub(crate) fn abort(exec: &mut Exec) -> Result<String, String> {
-    Ok(if !ask(exec, Asked::Abort) {
-        "save abort: nothing is borrowed"
-    } else if borrowed() {
-        "save abort: waits for the battle to end"
-    } else {
-        "save abort: the player's own block is back"
-    }
-    .into())
+/// What a restore that cannot be served yet waits for.
+fn waits(exec: &Exec) -> &'static str {
+    if battle(exec) { "waits for the battle to end" } else { "waits for the game to let go of the block" }
 }
 
-/// The boundary job: the player's own block back and `spoils` paid into it, as soon as the battle lets go of it.
+/// The boundary job: the player's own block back, without spoils, as soon as the game lets go of it.
+pub(crate) fn abort(exec: &mut Exec) -> Result<String, String> {
+    if !ask(exec, Asked::Abort) {
+        return Ok("save abort: nothing is borrowed".into());
+    }
+    Ok(format!("save abort: {}", if borrowed() { waits(exec) } else { "the player's own block is back" }))
+}
+
+/// The boundary job: the player's own block back and `spoils` paid into it, as soon as the game lets go of it.
 pub(crate) fn restore(exec: &mut Exec, spoils: Spoils) -> Result<String, String> {
     if !ask(exec, Asked::Restore(spoils)) {
         return Err("save restore refused: nothing is borrowed".into());
     }
-    Ok(if borrowed() {
-        "save restore: waits for the battle to end"
-    } else {
-        "save restore: the player's own block is back"
-    }
-    .into())
+    Ok(format!("save restore: {}", if borrowed() { waits(exec) } else { "the player's own block is back" }))
 }
 
 /// Each update while the block is borrowed: puts it back when it is due.
@@ -629,6 +640,7 @@ fn serve(exec: &mut Exec) {
             battle: battle(exec),
             jump: mem.read::<u32>(JUMP_REQUEST) != 0,
             results: mem.read::<u32>(MENU_ACTIVE_MASK) & RESULTS != 0 || mem.read::<u32>(MENU_RESERVE) != u32::MAX,
+            screen: screen(exec),
             gains: mem.read::<[u8; 8]>(COUNTS) != [0; 8],
             roam: crate::abi::saves::roaming(),
         }
@@ -749,7 +761,9 @@ fn battle_end(exec: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 /// To the title: the player's own block is back before the jump. Not while a battle runs, whose end would write
-/// the host's party over it; the title's first updates do it then ([`serve`]).
+/// the host's party over it; the title's first updates do it then ([`serve`]). An open sphere grid does not hold it
+/// up, here or in [`jump_to_loaded`]: its quit handler, which calls `AbmapStoreSave` (`0x00a5bb70`), cannot run
+/// after either. This jump drops the screen; a queued load leaves it open but deaf to input.
 fn jump_game_over(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     let ready = held().as_ref().is_some_and(|h| h.ended.is_some()) || !battle(exec);
     if ready && let Some(h) = take_held() {
@@ -965,7 +979,8 @@ mod tests {
         assert!(Spoils { ap, ..Spoils::default() }.check().is_err());
     }
 
-    const FIGHT: Facts = Facts { battle: true, jump: false, results: false, gains: true, roam: false };
+    const FIGHT: Facts =
+        Facts { battle: true, jump: false, results: false, screen: false, gains: true, roam: false };
     const PAYING: Facts = Facts { battle: false, results: true, ..FIGHT };
     const AFTER: Facts = Facts { battle: false, ..FIGHT };
     const FIELD: Facts = Facts { gains: false, roam: true, ..AFTER };
@@ -1016,6 +1031,47 @@ mod tests {
         let mut h = held_block();
         h.asked = Some(Asked::Abort);
         assert!(h.due(AFTER), "no battle yet: at once, whatever an older battle left");
+    }
+
+    #[test]
+    fn no_restore_under_an_open_screen() {
+        let open = Facts { screen: true, gains: false, ..AFTER };
+        let mut h = held_block();
+        h.asked = Some(Asked::Abort);
+        for _ in 0..5000 {
+            assert!(!h.due(open), "before a battle");
+        }
+        assert!(h.due(FIELD), "closed");
+        let mut h = held_block();
+        h.due(FIGHT);
+        h.ended = Some((2, [7; ACTORS]));
+        for _ in 0..5000 {
+            assert!(!h.due(open), "after a battle, whatever the longest wait");
+        }
+        assert!(h.due(FIELD));
+    }
+
+    /// Every bit of the menu mask, a menu asked for and the grid's own flag hold the block; the title does not.
+    #[test]
+    fn any_menu_bit_and_the_sphere_grid_are_a_screen() {
+        use crate::map_jump::{CURRENT_MAP, MENU_ACTIVE_MASK, MENU_RESERVE, TITLE_MAP};
+        let exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write(CURRENT_MAP, 70u32);
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        assert!(!screen(&exec));
+        for bit in 0..32 {
+            exec.mem().write(MENU_ACTIVE_MASK, 1u32 << bit);
+            assert!(screen(&exec), "menu bit {bit}");
+        }
+        exec.mem().write(MENU_ACTIVE_MASK, 0u32);
+        exec.mem().write(crate::save_editor::SPHERE_GRID_RUNNING, 1u32);
+        assert!(screen(&exec), "the sphere grid");
+        exec.mem().write(CURRENT_MAP, TITLE_MAP);
+        assert!(!screen(&exec), "the title");
+        exec.mem().write(CURRENT_MAP, 70u32);
+        exec.mem().write(crate::save_editor::SPHERE_GRID_RUNNING, 0u32);
+        exec.mem().write(MENU_RESERVE, 0u32);
+        assert!(screen(&exec), "a menu asked for");
     }
 
     #[test]
