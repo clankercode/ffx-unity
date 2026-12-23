@@ -283,8 +283,10 @@ const SET_ITEM_WINDOW: u32 = 0x0079_06a0;
 /// `g_BtlCountsBattle`: who gets a row in the results; the AP each has earned.
 const COUNTS: u32 = 0x0231_0ea0;
 const AP: u32 = 0x0231_0f20;
-/// `g_TkMenuMainActiveMask`'s results screen.
+/// `g_TkMenuMainActiveMask`'s results screen, and the high half of the menu word that asks for one (`0x40010002`, or a
+/// script's own `0x4001....`).
 const RESULTS: u32 = 0x20000;
+const RESULTS_ASKED: u32 = 0x4001;
 /// The results screen's own words: its state, the gil it has still to pay, "the gear does not fit".
 const RESULTS_STATE: u32 = 0x0186_9f08;
 const RESULTS_GIL_LEFT: u32 = 0x0186_9f14;
@@ -453,7 +455,7 @@ struct Held {
 struct Facts {
     battle: bool,
     jump: bool,
-    /// The results screen or a menu is up or asked for.
+    /// The results screen is up or asked for.
     results: bool,
     /// A game screen may hold a copy of the block ([`screen`]).
     screen: bool,
@@ -551,7 +553,11 @@ impl Held {
     fn spoils(&self, live: &[u8]) -> Spoils {
         match (&self.asked, self.ended) {
             (Some(Asked::Restore(s)), _) => s.clone(),
-            (None, Some((2 | 4, ap))) => measure(&self.start, live, &self.unpaid, &ap, self.commanded),
+            (None, Some((2 | 4, ap))) => {
+                // The game pays AP on its results screen only.
+                let ap = if self.results { ap } else { [0; ACTORS] };
+                measure(&self.start, live, &self.unpaid, &ap, self.commanded)
+            }
             _ => Spoils::default(),
         }
     }
@@ -753,7 +759,8 @@ fn serve(exec: &mut Exec) {
         Facts {
             battle: battle(exec),
             jump: mem.read::<u32>(JUMP_REQUEST) != 0,
-            results: mem.read::<u32>(MENU_ACTIVE_MASK) & RESULTS != 0 || mem.read::<u32>(MENU_RESERVE) != u32::MAX,
+            results: mem.read::<u32>(MENU_ACTIVE_MASK) & RESULTS != 0
+                || mem.read::<u32>(MENU_RESERVE) >> 16 == RESULTS_ASKED,
             screen: screen(exec),
             gains: mem.read::<[u8; 8]>(COUNTS) != [0; 8],
             roam: crate::abi::saves::roaming(),
@@ -1364,6 +1371,20 @@ mod tests {
             let mem = exec.mem();
             assert_eq!((mem.read::<u32>(RESULTS_GIL_LEFT), mem.read::<u32>(RESULTS_GEAR_LEFT)), (0, 0));
             assert_eq!(mem.read::<u32>(RESULTS_STATE), after, "{state:#x}");
+        }
+    }
+
+    #[test]
+    fn a_win_without_results_brings_no_ap() {
+        let live = block(|b| b[GIL] = 50);
+        for (facts, ap) in [(AFTER, 0), (PAYING, 9)] {
+            let mut h = held_block();
+            h.commanded = 1;
+            h.due(FIGHT);
+            h.ended = Some((2, [9; ACTORS]));
+            h.due(facts);
+            let s = h.spoils(&live);
+            assert_eq!((s.gil, s.ap[0]), (50, ap), "{facts:?}");
         }
     }
 

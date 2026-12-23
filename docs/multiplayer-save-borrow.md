@@ -101,7 +101,7 @@ The native side restores by itself; C# need not ask.
 
 | Exit | When | Spoils | Test in `tests/save_borrow.rs` |
 |---|---|---|---|
-| win | after the results screen has paid | yes | `a_win_restores_after_the_results_have_paid` |
+| win | after the results screen has paid | yes (no AP if that screen never came) | `a_win_restores_after_the_results_have_paid` |
 | flee | after its results screen is closed | none | `a_flee_restores` |
 | game over | before the jump to the title | none | `a_game_over_restores_before_the_title` |
 | abort (lost link, mod off or reloaded) | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
@@ -150,7 +150,8 @@ Measured natively after a win: the block at the borrow against the block after t
 - Gil: the gain, up to 999,999,999 in all.
 - Items: the gain of each item, up to 99 of one. Each is marked as obtained.
 - AP: read when the battle ends, before the results count them down, less what the counters (`0x02310f20`) held at
-  the borrow, because a battle's start does not clear them. Only for characters this guest commanded who have joined
+  the borrow, because a battle's start does not clear them. Only when the results screen came, as in the desktop mod:
+  the game pays no AP without it (`a_win_without_results_brings_no_ap`). Only for characters this guest commanded who have joined
   in the guest's own save (`ply_save` flag `0x10`; `0x01` alone, in the party for now, is not enough), paid by the
   game's `MsSaveAddAP`.
 - A guest who commanded nobody gets nothing.
