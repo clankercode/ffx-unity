@@ -49,6 +49,8 @@ namespace FFXU.Modding
         NetState,
         // API 59 (lane B599)
         SceneChanged,
+        // API 65 (lane B609)
+        PlaceChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -157,6 +159,7 @@ namespace FFXU.Modding
             "loop_changed",
             "net_state",
             "scene_changed",
+            "place_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -192,6 +195,8 @@ namespace FFXU.Modding
         private const int FirstApi56Event = (int)ModEvent.NetState;
         /// <summary>Lane B599: the first event of API 59 (scene_changed).</summary>
         private const int FirstApi59Event = (int)ModEvent.SceneChanged;
+        /// <summary>Lane B609: the first event of API 65 (place_changed).</summary>
+        private const int FirstApi65Event = (int)ModEvent.PlaceChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -287,6 +292,7 @@ end";
             _markers = new ModMarkerRegistry(_state);
             _choice = choice ?? (_ => null);
             _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+            _markers.Clock = () => _clock(); // lane B602: a marker's ttl
         }
 
         public Mod Find(string id)
@@ -706,6 +712,7 @@ end";
             if (m.Manifest.Api >= 56) Api56(m, ffxu); // lane B595 (mp-net)
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
+            if (m.Manifest.Api >= 62) Api62(m, ffxu); // lane B602 (mp-world-marks)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -909,6 +916,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi65Event && m.Manifest.Api < 65) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 65 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi59Event && m.Manifest.Api < 59) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 59 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi56Event && m.Manifest.Api < 56) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 56 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi51Event && m.Manifest.Api < 51) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 51 (mod.toml says api = {m.Manifest.Api})");
@@ -1190,6 +1198,7 @@ end";
             StopApi56(m); // lane B595
             StopApi59(m); // lane B599
             StopApi60(m); // lane B600 (mp-figures)
+            StopApi62(m); // lane B602
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1284,6 +1293,7 @@ end";
             if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
             if (m.Manifest.Api >= 59) PushState59(m, all, hadLeader); // lane B599
+            if (m.Manifest.Api >= 65) PushState65(m, all); // lane B609
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

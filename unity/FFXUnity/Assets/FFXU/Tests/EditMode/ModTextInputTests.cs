@@ -8,6 +8,7 @@ using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
+using FFXU.Tests.EditMode;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -90,8 +91,15 @@ namespace FFXU.Tests
                 on.SendEvent(e);
             }
 
-            /// <summary>A click on a field, and the frame after it.</summary>
-            internal void Click(TextField box) { Press(box.Q<TextElement>()); Tick(); }
+            internal void Release(VisualElement on)
+            {
+                using var e = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = on.worldBound.center });
+                e.target = on;
+                on.SendEvent(e);
+            }
+
+            /// <summary>A click on a field (the button down and up again), and the frame after it.</summary>
+            internal void Click(TextField box) { Press(box.Q<TextElement>()); Release(box.Q<TextElement>()); Tick(); }
 
             /// <summary>A key as the player's window sends it to the panel: its code, then its character.</summary>
             internal void Key(KeyCode code, char character = '\0', EventModifiers modifiers = EventModifiers.None)
@@ -225,6 +233,10 @@ namespace FFXU.Tests
         [TestCase("ab😀", 4, "ab😀")]
         [TestCase("é日本 한", 64, "é日本 한")]
         [TestCase("abcdef", 2, "ab")]
+        [TestCase("\ufeffK7\u200bQ2\u2060\u00ad", 64, "K7Q2")]
+        [TestCase("a\u202eb\u202ac\u2066d\u2069e\u200ef\u200fg\u061c", 64, "abcdefg")]
+        [TestCase("\u0645\u06cc\u200c\u062e", 64, "\u0645\u06cc\u200c\u062e")]
+        [TestCase("\u2764\u200d", 64, "\u2764\u200d")]
         [TestCase(null, 5, "")]
         public void ModTextInputCleansText(string text, int max, string expected) =>
             Assert.That(ModTextInput.Clean(text, max), Is.EqualTo(expected));
@@ -957,6 +969,120 @@ namespace FFXU.Tests
                     else if (command == "Copy") Assert.That(GUIUtility.systemCopyBuffer, Is.EqualTo("secret"), "the control: a plain field copies");
                 }
             }
+        }
+
+        // An input method in the middle of a character has Enter, Tab and Esc, but not a password's text.
+        [Test]
+        public void ModTextInputRefusesTheCopyKeysOnAPasswordWhileComposing()
+        {
+            using var s = Room();
+            foreach (string id in new[] { "code", "pass" })
+            {
+                var box = s.Box("room", id);
+                s.Click(box);
+                s.Type("secret");
+                s.Views.TextsForTest.ComposingForTest = true;
+                foreach (var key in new[] { KeyCode.C, KeyCode.X })
+                {
+                    GUIUtility.systemCopyBuffer = "before";
+                    box.SelectAll();
+                    s.Key(key, '\0', EventModifiers.Control);
+                    if (id == "pass") Assert.That((GUIUtility.systemCopyBuffer, s.Input("room", id).Text), Is.EqualTo(("before", "secret")), key.ToString());
+                    else if (key == KeyCode.C) Assert.That(GUIUtility.systemCopyBuffer, Is.EqualTo("secret"), "the control: a plain field copies");
+                }
+                s.Key(KeyCode.Escape);
+                Assert.That(s.FocusedId, Is.EqualTo(id), "Esc is the input method's");
+                s.Views.TextsForTest.ComposingForTest = false;
+            }
+        }
+
+        // A field with something in it looks filled in, whoever put it there and whoever has the keys.
+        [Test]
+        public void ModTextInputOnlyAnEmptyFieldLooksEmpty()
+        {
+            Write("v", "local step = 0\n" +
+                "local function draw(v) ffxu.ui.window('w', { width = 320, items = { { 'text_input', id = 'a', placeholder = 'Name', max = 8, value = v }, { 'text_input', id = 'b' } } }) end\n" +
+                "draw('Player')\n" +
+                "local steps = { function() draw('') end, function() draw('Rikku') end, function() ffxu.ui.set('w', 'a', '') end,\n" +
+                "  function() ffxu.ui.set('w', 'a', 'Yuna') end, function() ffxu.ui.set('w', 'a', '\\t\\n') end, function() ffxu.ui.set('w', 'a', 'abcdefghijkl') end, function() draw('') ffxu.ui.set('w', 'a', '') end }\n" +
+                "ffxu.on('room_enter', function() step = step + 1 steps[step]() end)", Toml("v", 58));
+            using var s = new TypeStage(Load());
+            var box = s.Box("v", "a");
+            void Looks(string text, string when)
+            {
+                s.Tick();
+                s.Tick();
+                Assert.That(box.value, Is.EqualTo(text), when);
+                Color32 color = box.Q<TextElement>().resolvedStyle.color;
+                Assert.That((color.r, color.g, color.b), Is.EqualTo(text.Length == 0 ? ((byte)176, (byte)195, (byte)196) : ((byte)244, (byte)245, (byte)236)), when);
+            }
+            var texts = new[] { "Player", "", "Rikku", "", "Yuna", "", "abcdefgh", "" };
+            for (int i = 0; i < texts.Length; i++)
+            {
+                if (i > 0) Redraw(s);
+                Looks(texts[i], $"step {i}, without the keys");
+                s.Click(box);
+                Looks(texts[i], $"step {i}, with the keys");
+                s.Key(KeyCode.Escape);
+                Looks(texts[i], $"step {i}, after them");
+            }
+            s.Click(box);
+            s.Type("xy");
+            Looks("xy", "typed into the empty field");
+            s.Key(KeyCode.Backspace);
+            s.Key(KeyCode.Backspace);
+            Looks("", "emptied by the player");
+            s.Type("x");
+            Looks("x", "typed");
+            s.Click(s.Box("v", "b"));
+            Looks("x", "typed, and left");
+        }
+
+        // The airship's password screen has a text box of its own, which a click on a window beside it gives the keys back to.
+        [Test]
+        public void ModTextInputAClickBesideThePasswordScreenKeepsTheKeys()
+        {
+            Write("air", "ffxu.ui.window('w', { width = 320, show = { 'field', 'password' }, items = {\n" +
+                "  { 'text_input', id = 'a', password = true }, { 'button', 'Go', on_click = function() end } } })", Toml("air", 58));
+            using var s = new TypeStage(Load());
+            var screen = new NameEntryView(s.Panel.Root);
+            screen.Layer.style.height = 200; // its layer beside the window, not over it
+            s.Layer.BringToFront();
+            s.Views.NameEntryForTest = screen;
+            screen.OpenForTest(new NameEntrySession
+            {
+                seq = 1, target = -1, max_chars = 10, max_bytes = 31, language = "us", prompt = "Please enter password.", default_name = "", current_name = "",
+                pages = new[] { new NameEntryPage { label = "ABC", chars = "ABCDEFGHIJ".Select(c => c.ToString()).ToArray() } },
+            });
+            FrameCall.Set(screen, "_openedFrame", -1); // EditMode stays in the frame it opened in, whose keys it drops
+            s.Views.SetNameEntry(true, true);
+            s.Tick();
+            screen.RestoreFocusAfterOverlayClick();
+            s.Type("A");
+            Assert.That(screen.CurrentText, Is.EqualTo("A"), "the control: the screen's own box has the keys");
+
+            for (int click = 1; click <= 2; click++)
+            {
+                s.Click(s.Box("air", "a"));
+                Assert.That(s.FocusedId, Is.EqualTo("a"), "click " + click);
+                s.Type("B");
+                Assert.That((s.Input("air", "a").Text, screen.CurrentText), Is.EqualTo((new string('B', click), "A")), "click " + click);
+            }
+
+            s.Key(KeyCode.Escape);
+            s.Tick();
+            s.Tick();
+            s.Type("C");
+            Assert.That((s.FocusedId, s.Input("air", "a").Text, screen.CurrentText), Is.EqualTo(((string)null, "BB", "AC")), "the field let go: the screen's box types again");
+
+            s.Click(s.Box("air", "a"));
+            var button = s.Views.RootOfForTest(s.Window("air")).Q<Button>();
+            s.Press(button);
+            s.Release(button);
+            s.MouseAt(button.worldBound.center);
+            s.Tick();
+            s.Type("D");
+            Assert.That((s.FocusedId, s.Input("air", "a").Text, screen.CurrentText), Is.EqualTo(((string)null, "BB", "ACD")), "and after a click on the window's button");
         }
 
         [Test]

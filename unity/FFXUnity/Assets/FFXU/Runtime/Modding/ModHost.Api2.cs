@@ -70,6 +70,7 @@ namespace FFXU.Modding
         public void BeginFrame()
         {
             _frame++;
+            MarksFrame62(); // lane B602
             if (FFXU.Runtime.TelemetryProbe.Active)
             {
                 for (int i = 0; i < _mods.Count; i++) _mods[i].FrameTicks = 0L;
