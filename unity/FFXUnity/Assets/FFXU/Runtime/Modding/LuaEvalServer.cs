@@ -421,17 +421,6 @@ namespace FFXU.Modding
                     if (!TryParseKey(keyName, out int scan)) return "unknown key name '" + keyName + "' (try enter, escape, up, down, a..z)";
                     return SelfTestInput.TapIfIdle(host, scan, 2) ? null : "that key is already being tapped";
                 },
-                // the Esc menu opens on FFXU's own key, which no game scan code (tap) presses
-                Menu = on =>
-                {
-                    var host = GameHost.Instance;
-                    if (host is not { Started: true, Game: { } game } || Runtime.UI.Ui.Instance?.Pause is not { } menu) return "the game is not running";
-                    if (menu.Blocking == on) return null;
-                    if (!on) { menu.Resume(); return menu.Blocking ? "the menu did not close" : null; }
-                    if (Runtime.UI.PcMenuRouting.Route(host.View.Current, host.Captured) != Runtime.UI.EscapeRoute.OpenMenu) return "Escape does not open the menu here";
-                    menu.Open(host, game, false);
-                    return menu.Blocking ? null : "the menu is not ready yet";
-                },
                 Shot = name =>
                 {
                     string safe = Path.GetFileName(string.IsNullOrEmpty(name) ? "eval.png" : name);

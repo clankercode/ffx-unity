@@ -160,5 +160,19 @@ namespace FFXU.Tests
             Assert.That(RemoteFigures.CutName(new string('\u0001', RemoteFigures.MaxNameScan) + "late"), Is.Empty,
                 "a name is read no further than its limit, so a call's cost is bounded");
         }
+
+        [Test]
+        public void Api60AMillionLetterNameStaysUnderTheBudget()
+        {
+            Write("long", @"
+                local long = ('\1'):rep(1000000)
+                local f = assert(ffxu.field.figure{ model = 1, name = long })
+                for i = 1, 200 do assert(f:set{ name = long }) end
+                assert(f:set{ name = ('a'):rep(1000000) })", Toml("long", 60));
+            var host = Load();
+            Assert.That(host.Find("long").Running, Is.True, host.Find("long").Error);
+            Assert.That(RemoteFigures.All[0].Name, Is.EqualTo(new string('a', RemoteFigures.MaxNameLetters)));
+            host.UnloadAll();
+        }
     }
 }
