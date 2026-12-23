@@ -108,6 +108,81 @@ namespace FFXU.Tests
             Assert.That(view.ShownLabels, Is.EqualTo(0));
         }
 
+        [TestCase("MAXWELL WOODWARD")]
+        [TestCase("MOMMA")]
+        [TestCase("iiiiiiii")]
+        public void ALabelBesideTheHudDoesNotFlicker(string text)
+        {
+            // its real width is not the guess made before its first layout; at the HUD's edge the two disagree (review 1)
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            var label = Label(text);
+            host.WorldLabels.Add(label);
+            var hud = new[] { new HudKeepOut(new Rect(1000, 0, 280, 720), HudAvoidDir.Down) };
+            var size = new Vector2(1280, 720);
+            view.Draw(1, 1, p => p, size, hud, 1);
+            panel.Root.Add(view.LayerForTest);
+            int shownAt = 0, hiddenAt = 0;
+            for (float x = 860; x <= 1000; x += 4)
+            {
+                label.World = new Vector3(x / size.x, .5f, 100);
+                view.Draw(1, 1, p => p, size, hud, 1);
+                panel.LayoutAt(1280, 720, 1);
+                view.Draw(1, 1, p => p, size, hud, 1);
+                int first = view.ShownLabels;
+                for (int frame = 0; frame < 10; frame++)
+                {
+                    panel.LayoutAt(1280, 720, 1);
+                    view.Draw(1, 1, p => p, size, hud, 1);
+                    Assert.That(view.ShownLabels, Is.EqualTo(first), $"centre {x}, frame {frame}");
+                }
+                if (first == 1) shownAt++; else hiddenAt++;
+            }
+            Assert.That(shownAt, Is.GreaterThan(0));
+            Assert.That(hiddenAt, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void AHiddenLabelComesBackOnlyFourUnitsClearOfTheHud()
+        {
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            var label = Label("Lulu");
+            host.WorldLabels.Add(label);
+            var hud = new[] { new HudKeepOut(new Rect(700, 0, 300, 500), HudAvoidDir.Down) };
+            bool ShownAt(float x) { label.World = new Vector3(x / Screen.x, .5f, 100); view.Draw(1, 1, p => p, Screen, hud, 1); return view.ShownLabels == 1; }
+            float edge = 0;
+            for (float x = 600; x < 700 && ShownAt(x); x += .25f) edge = x; // the last place it is still shown at
+            Assert.That(edge, Is.InRange(650, 699));
+            Assert.That(ShownAt(edge), Is.False, "hidden: the place it was shown at is too near");
+            Assert.That(ShownAt(edge - 3), Is.False);
+            Assert.That(ShownAt(edge - 5), Is.True);
+            Assert.That(ShownAt(edge), Is.True, "shown: it stays until it touches");
+        }
+
+        [Test]
+        public void AChangedOrRemovedNeighbourDoesNotBlinkALabel()
+        {
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            var first = Label("Lulu"); var second = Label("Wakka", x: .3f);
+            host.WorldLabels.Add(first); host.WorldLabels.Add(second);
+            var size = new Vector2(1280, 720);
+            void Frame() { panel.LayoutAt(1280, 720, 1); view.Draw(1, 1, p => p, size, Nothing, 0); }
+            view.Draw(1, 1, p => p, size, Nothing, 0);
+            panel.Root.Add(view.LayerForTest);
+            Frame(); Frame();
+            Assert.That(view.ShownLabels, Is.EqualTo(2));
+            second.Text = "Wakka 99"; second.Look++;
+            Frame();
+            Assert.That(view.ShownLabels, Is.EqualTo(2), "a new text is drawn at once");
+            host.WorldLabels.Remove(first);
+            Frame();
+            Assert.That(view.TextsForTest(), Is.EqualTo(new[] { "Wakka 99" }), "it keeps its element when one before it goes");
+        }
+
         [Test]
         public void TheViewTakesNoPointer()
         {
