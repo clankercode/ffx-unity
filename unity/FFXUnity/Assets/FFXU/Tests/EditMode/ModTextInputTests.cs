@@ -6,6 +6,7 @@ using System.Linq;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -32,8 +33,10 @@ namespace FFXU.Tests
             internal readonly FfxGame Native = new FfxGame(false);
             internal readonly GameInput Feed = new GameInput();
             internal int Frame = 1000;
+            /// <summary>Something of FFXU's or the game's hides the mods' windows (a movie, the Esc menu).</summary>
+            internal bool Hidden;
 
-            internal TypeStage(ModHost mods)
+            internal TypeStage(ModHost mods, Action<TypeStage> before = null)
             {
                 ModKeys.ClearForTest();
                 FfxuKeys.ResetForTest();
@@ -52,6 +55,7 @@ namespace FFXU.Tests
                 Views = new ModWindows(mods);
                 Views.AttachForTest(Layer);
                 Views.TextsForTest.HostForTest = Game;
+                before?.Invoke(this);
                 Tick();
             }
 
@@ -60,8 +64,8 @@ namespace FFXU.Tests
             {
                 ModKeys.FrameForTest = ++Frame;
                 var snap = new FFXU.Api.Snapshot();
-                Views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: Frame / 60.0, paused: false);
-                Views.TickFollow(snap, hidden: false, battle: false, gameMenu: false, hudView: null);
+                Views.TickAnchored(snap, hidden: Hidden, battle: false, gameMenu: false, now: Frame / 60.0, paused: false);
+                Views.TickFollow(snap, hidden: Hidden, battle: false, gameMenu: false, hudView: null);
                 Panel.LayoutAt(1280, 720, 1f);
             }
 
@@ -640,6 +644,86 @@ namespace FFXU.Tests
             Assert.That(s.FocusedId, Is.Null);
             for (int i = 0; i < 2; i++) { s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x"); s.Tick(); }
             Assert.That(s.FocusedId, Is.EqualTo("a"), "off and on again asks anew");
+        }
+
+        // A mod may draw its window under the loading screen, which holds the input.
+        [Test]
+        public void ModTextInputFocusInTheItemWaitsUntilTheInputIsFree()
+        {
+            Write("re", "ffxu.ui.window('w', { items = { { 'text_input', id = 'a', focus = true } } })", Toml("re", 58));
+            using var s = new TypeStage(Load(), stage => stage.Game.Capture(this, true));
+            for (int i = 0; i < 3; i++) s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "the loading screen has the input");
+            s.Game.Capture(this, false);
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("a"));
+            s.Key(KeyCode.Escape);
+            for (int i = 0; i < 5; i++) s.Tick();
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "answered once: Esc is not undone");
+        }
+
+        [Test]
+        public void ModTextInputFocusInTheItemWaitsForItsWindow()
+        {
+            Write("re", "ffxu.ui.window('w', { items = { { 'text_input', id = 'a', focus = true } } })", Toml("re", 58));
+            using var s = new TypeStage(Load(), stage => stage.Hidden = true); // its field is not even made yet
+            for (int i = 0; i < 3; i++) s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "a movie or the Esc menu hides it");
+            s.Hidden = false;
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("a"));
+
+            s.Hidden = true;
+            s.Tick();
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "hidden: it lets go");
+            s.Hidden = false;
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "taken from it by the hiding, not left by the player: it has the keys again");
+
+            s.Key(KeyCode.Escape);
+            s.Tick();
+            s.Hidden = true;
+            s.Tick();
+            s.Hidden = false;
+            s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "the player left it");
+        }
+
+        [Test]
+        public void ModTextInputFocusInTheItemDoesNotQueueBehindAnotherField()
+        {
+            Write("mine", "ffxu.ui.window('w', { items = { { 'text_input', id = 'm' } } })", Toml("mine", 58));
+            using var s = Redrawn("{ 'text_input', id = 'a', focus = on }", "on = false\nffxu.on('battle_start', function() on = true draw() end)");
+            s.Click(s.Box("mine", "m"));
+            s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("m"));
+            s.Key(KeyCode.Escape);
+            for (int i = 0; i < 3; i++) s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "leaving one field is not entering another mod's");
+        }
+
+        // Seen in the player: the Esc menu's practice run at boot took the keys from the field that had just got them.
+        [Test]
+        public void ModTextInputKeepsTheKeysThroughTheEscMenusWarmUp()
+        {
+            Write("re", "ffxu.ui.window('w', { items = { { 'text_input', id = 'a', focus = true } } })", Toml("re", 58));
+            using var s = new TypeStage(Load());
+            Assert.That(s.FocusedId, Is.EqualTo("a"));
+            var go = new GameObject("mod text input menu");
+            PauseView menu = null;
+            try
+            {
+                menu = new PauseView(s.Panel.Root, go.AddComponent<Ui>());
+                menu.DryOpenForTest(s.Game);
+                s.Tick();
+                Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(("a", true)), "the practice run changes nothing the player sees");
+            }
+            finally
+            {
+                menu?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
         }
 
         [Test]
