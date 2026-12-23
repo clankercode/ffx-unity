@@ -3307,7 +3307,8 @@ Each call costs the mod's budget by the bytes it works through.
 A **byte string** is a Lua string with one character per byte, 0 to 255. A character above 255 is an error in every
 call that takes one, never cut to its low byte: text goes through `utf8`, `str16` or `to_utf8`. The mod's own mistakes
 (a wrong type, a number that doesn't fit, a result over 1 MiB) are Lua errors; data that came from somewhere else and is
-broken gives `nil, why` or a failed reader, so a peer's bad message can't stop the mod.
+broken gives `nil, why` or a failed reader, never an error. Time still counts: a handler has its 4 ms, so look at a
+peer's message's length (`#s`) before working through it, and refuse what is larger than your protocol needs.
 
 ### `ffxu.bytes.writer`: build a message
 
@@ -3318,8 +3319,8 @@ little-endian. A writer holds up to 1 MiB (1,048,576 bytes); a write past that i
 | --- | --- |
 | `w:u8(n)`, `w:u16(n)`, `w:u32(n)` | A whole number from 0 to 255, 65535 or 4294967295. A fraction or a number out of range is an error, not wrapped. |
 | `w:i8(n)`, `w:i16(n)`, `w:i32(n)` | A signed whole number of 1, 2 or 4 bytes. |
-| `w:u64(v)` | 8 bytes. `v` is decimal text (`"18446744073709551615"`), since a Lua number is exact only up to 2^53; a whole Lua number from 0 to 2^53 is taken too. |
-| `w:f32(x)`, `w:f64(x)` | An IEEE float of 4 or 8 bytes; infinities and NaN too. |
+| `w:u64(v)` | 8 bytes. `v` is decimal text (`"18446744073709551615"`: 1 to 20 digits and nothing else), since a Lua number is exact only up to 2^53; a whole Lua number from 0 to 2^53 is taken too. |
+| `w:f32(x)`, `w:f64(x)` | An IEEE float of 4 or 8 bytes; infinities and NaN too. `f32` rounds to the nearest float; a finite number too large for one is an error. |
 | `w:bytes(s)` | A byte string as it is, without a length. |
 | `w:utf8(text)` | Text as UTF-8, without a length. |
 | `w:str16(text)` | A `u16` count of bytes, then the text as UTF-8 (up to 65535 bytes). |
@@ -3353,7 +3354,7 @@ a whole message without a check in between, then ask `r:ok()` once **before usin
 | `ffxu.bytes.to_utf8(text)` | The text's UTF-8 as a byte string. Half a surrogate pair (a name cut inside an emoji) becomes U+FFFD. |
 | `ffxu.bytes.from_utf8(s)` | The text of UTF-8 bytes, or `nil, why` when they aren't valid. |
 | `ffxu.bytes.deflate(s)` | `s` compressed: a raw deflate stream (RFC 1951, no zlib or gzip header). |
-| `ffxu.bytes.inflate(s, max)` | A raw deflate stream expanded, or `nil, why`. `max` (0 to 1048576) must be given: the most bytes the result may have, so a small message can't expand into a huge one. `why` is `over the cap`, `the stream ends early`, `there is data after the stream` or `not a deflate stream`. |
+| `ffxu.bytes.inflate(s, max)` | A raw deflate stream expanded, or `nil, why`. `max` (0 to 1048576) must be given: the most bytes the result may have, so a small message can't expand into a huge one. `why` is `over the cap`, `the stream ends early`, `there is data after the stream`, `not a deflate stream` or `too many blocks for its data` (thousands of blocks that hold next to nothing, or more than 64 blocks with codes of their own for under 64 bytes each: only a sender that flushes its encoder every few bytes makes those). Give the smallest `max` that will do. |
 | `ffxu.bytes.fnv1a(s[, seed])` | The FNV-1a hash of `s`, 32 bits, as a number. `seed` (a hash so far) goes on from there: `fnv1a(b, fnv1a(a))` is `fnv1a(a .. b)`. For telling data apart, not for security. |
 | `ffxu.bytes.mul32(a, b)` | The low 32 bits of `a * b`, 0 to 4294967295. A Lua number loses them in a large product. Negative numbers down to -2147483648 count as their 32 bits. |
 | `ffxu.bytes.hex(s)` | `s` as lowercase hex, two digits a byte (up to 512 KiB of `s`). |
@@ -3369,9 +3370,16 @@ a whole message without a check in between, then ask `r:ok()` once **before usin
 
 - A table with the keys 1 to n and no gap is a list; a table whose keys are all text is an object; anything else (both
   kinds, a gap, another kind of key) is refused with `why`, so nothing is left out unsaid. An empty table is `{}` unless
-  it was marked with `ffxu.json.list` or was decoded from `[]`.
-- JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there (which `encode` then refuses).
+  it was marked with `ffxu.json.list` or was decoded from a list (also when it was emptied since).
+- A metatable is not looked at: a mod's own object is written with its own fields, not its class's. FFXU's read-only
+  tables (`ffxu.state.party`) are written with what they show, except the lists made row by row as they are read (a save
+  scan's): those are written empty, so copy the rows you want first.
+- JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there. `encode` refuses a gap before
+  a later entry (`[null,1]`), but nulls at the end leave no trace: `[1,null]` comes back as `[1]`, `[null]` as `[]`.
   A text that is only `null` gives `nil` without a `why`.
+- Every number `encode` writes reads back as the same number, except that `-0` becomes `0`.
+- `decode` costs by the characters and by the values. 64 KiB of tiny values can take longer than a handler's 4 ms,
+  which stops the mod: check `#s` first, and keep a peer's JSON to a few KiB.
 - Text is limited to 64 KiB (65,536 characters) both ways, and tables to 8 deep. NaN, infinities and functions are
   refused. An object's names are written in no promised order.
 - Strict JSON only: no comments, single quotes or trailing commas. When a name is said twice the last one counts.
@@ -3459,7 +3467,8 @@ end)
 
 - EditMode `ModBytesTests` (API 57, lane B596, mp-bytes): every number type at its limits and the refusals past them,
   bytes written against bytes spelled out by hand, short reads and bad UTF-8 (the reader stays failed), the 1 MiB cap;
-  deflate against streams made by zlib, the inflate cap, cut, trailing and broken streams; published FNV-1a vectors;
+  deflate against streams made by zlib, the inflate cap, cut, trailing and broken streams, streams of empty blocks
+  (refused by a count of blocks); published FNV-1a vectors;
   JSON both ways, its limits and the texts it refuses; the clock on a set time; `string.byte`/`string.char` over 0 to
   255; the API 57 section's example, run as it is written; all of it absent at API 55.
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'

@@ -861,6 +861,11 @@ namespace FFXU.Runtime
         /// <summary>The pad for a screen's own reads, null while the bug report box or a text field has the input.</summary>
         internal static Gamepad? ScreenPad() => ScreenInputFree() ? Gamepad.current : null;
 
+        /// <summary>Lane B597: an Enter key is down now, whoever has the keys (a text field tells its first press from the
+        /// keyboard's repeats).</summary>
+        internal static bool EnterHeld() =>
+            Keyboard.current is { } k && (k.enterKey.isPressed || k.numpadEnterKey.isPressed);
+
         /// <summary>The one rule for whether non-capturing FFXU hotkeys may fire. Pure, for EditMode tests.</summary>
         internal static bool HotkeysFree(bool focused, bool captured, bool textFocused) =>
             focused && !captured && !textFocused;

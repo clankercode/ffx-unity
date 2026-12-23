@@ -408,6 +408,7 @@ namespace FFXU.Runtime
                     // The focus a key press proves is settled before anything reads the frame's keys, the PC menu's first.
                     SettleFocus();
                     FfxuKeys.TickBlocked();
+                    ModKeys.ReadTextInputPad(this); // lane B597: a mod window's text field takes its pad press before anything else
                     UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                     UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                     bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);

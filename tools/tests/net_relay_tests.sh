@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs the EditMode network tests (lane B595, mod API 56) against a relay on this machine.
 #   FFXU_TEST_RELAY_BIN=/path/to/ffx-multiplayer-server tools/tests/net_relay_tests.sh ["<EditMode filter>"]
+#   ... tools/tests/net_relay_tests.sh --player      (instead: --selftest-net in the player last synced to local-box, over
+#                                                     tcp, ws and a refused wss; this must run on local-box itself)
 # It starts the relay on a free loopback port, and a TLS peer with a self-signed certificate that the client must
 # refuse, runs the filter with their ports in the environment, and stops both by their own PIDs. Nothing leaves the
 # machine. Without the relay program the relay tests skip themselves, so this script is the only way they run.
@@ -56,6 +58,18 @@ echo "net_relay_tests: relay pid $relay on 127.0.0.1:$port, TLS peer pid $tls on
 vectors=${FFXU_TEST_RELAY_VECTORS:-$(dirname -- "$FFXU_TEST_RELAY_BIN")/../../docs/proto2-vectors.json}
 [[ -f $vectors ]] || { echo "net_relay_tests: no protocol vectors ($vectors): that test skips"; vectors=''; }
 status=0
+if [[ $filter == --player ]]; then
+    for run in "--selftest-net --net-relay=tcp://127.0.0.1:$port" "--selftest-net --net-relay=ws://127.0.0.1:$port/ffxmp" \
+        "--selftest-net=refused --net-relay=wss://127.0.0.1:$tls_port/ffxmp"; do
+        one=0
+        # shellcheck disable=SC2086  # two words on purpose
+        "$root/tools/test-box.sh (not published)" --host local-box run --headless --timeout 240 -- $run --allow-network-mods --mods --mute || one=$?
+        echo "net_relay_tests: player exit $one for $run"
+        (( one == 0 )) || status=1
+    done
+    echo "net_relay_tests: players exit $status"
+    exit "$status"
+fi
 FFXU_TEST_RELAY_BIN=$FFXU_TEST_RELAY_BIN FFXU_TEST_RELAY_PORT=$port FFXU_TEST_TLS_PORT=$tls_port \
     FFXU_TEST_RELAY_VECTORS=$vectors \
     "$root/tools/unity.sh" test EditMode "$filter" || status=$?

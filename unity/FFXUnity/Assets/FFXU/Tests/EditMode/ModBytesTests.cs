@@ -125,6 +125,23 @@ ffxu.log(ffxu.bytes.writer():u64(9007199254740992):len())");
         }
 
         [Test]
+        public void AU64IsDigitsOnlyAndAnF32NeverTurnsInfinite()
+        {
+            var said = Run(@"
+for _, v in ipairs({ '123\0', '\0', '12\0' .. '3', '1\n', '+1', '1.0', '\u{661}' }) do
+  local w = ffxu.bytes.writer()
+  assert(not pcall(w.u64, w, v) and w:len() == 0, 'u64 took ' .. ffxu.json.encode(v))
+end
+for _, v in ipairs({ 1e300, -1e300, 3.5e38 }) do
+  local w = ffxu.bytes.writer()
+  assert(not pcall(w.f32, w, v) and w:len() == 0, 'f32 took ' .. v)
+end
+local r = ffxu.bytes.reader(ffxu.bytes.writer():f32(3.4028234663852886e38):f32(1e-300):f32(1/0):u64('007'):str())
+ffxu.log(r:f32() == 3.4028234663852886e38, r:f32(), r:f32() == 1/0, r:u64())");
+            Assert.That(said, Is.EqualTo(new[] { "true\t0\ttrue\t7" }), "the largest float, one too small for it, and infinity itself are written");
+        }
+
+        [Test]
         public void AShortReadFailsTheReaderAndNeverThrows()
         {
             var said = Run(@"
@@ -284,6 +301,106 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
             Assert.That(why, Is.EqualTo("over the cap"));
         }
 
+        /// <summary>Bits lowest first, as deflate packs them.</summary>
+        private sealed class Bits
+        {
+            private readonly List<byte> _done = new List<byte>();
+            private int _bits, _count;
+
+            public int Bytes => _done.Count;
+
+            public Bits Put(int value, int n)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    _bits |= (value >> i & 1) << _count;
+                    if (++_count < 8) continue;
+                    _done.Add((byte)_bits);
+                    _bits = _count = 0;
+                }
+                return this;
+            }
+
+            /// <summary>A block with the fixed codes and nothing in it but its end: 10 bits.</summary>
+            public Bits EmptyFixed(bool last) => Put(last ? 3 : 2, 3).Put(0, 7);
+
+            /// <summary>A block with codes of its own (the end, and one distance) and nothing in it but its end.</summary>
+            public Bits EmptyDynamic(bool last)
+            {
+                Put(last ? 5 : 4, 3).Put(0, 5).Put(0, 5).Put(14, 4);
+                foreach (int symbol in new[] { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1 }) Put(symbol == 18 || symbol == 1 ? 1 : 0, 3);
+                // 256 lengths of 0 (138 and 118), then a 1 for the end and a 1 for the distance; then the end itself
+                return Put(1, 1).Put(127, 7).Put(1, 1).Put(107, 7).Put(0, 1).Put(0, 1).Put(0, 1);
+            }
+
+            public byte[] Done()
+            {
+                if (_count > 0) Put(0, 8 - _count);
+                return _done.ToArray();
+            }
+        }
+
+        [TestCase(false, 8193)]
+        [TestCase(true, 65)]
+        public void AStreamOfEmptyBlocksIsRefusedEarly(bool dynamic, int stopsAt)
+        {
+            // valid for zlib, but it writes nothing, so the cap never stops it (review 1: 245 ms for 64 KiB). A count, not a clock.
+            Bits Empty(Bits to, bool last) => dynamic ? to.EmptyDynamic(last) : to.EmptyFixed(last);
+            Assert.That(ModDeflate.Inflate(Empty(Empty(new Bits(), false), true).Done(), 0, out string why), Is.Empty, why);
+            var many = new Bits();
+            while (many.Bytes < 65500) Empty(many, false);
+            var packed = Empty(many, true).Done();
+            Assert.That(ModDeflate.Inflate(packed, 65536, out why, out int written, out int blocks), Is.Null);
+            Assert.That(why, Is.EqualTo("too many blocks for its data"));
+            Assert.That((written, blocks), Is.EqualTo((0, stopsAt)), "it stops near the start, not at the end");
+        }
+
+        [Test]
+        public void CheapBytesBuyFewBlocksWithCodesOfTheirOwn()
+        {
+            // 4 KiB of one byte costs a stored block; what it then allows is a table build for every 64 bytes, not for each
+            var bits = new Bits().Put(0, 3).Put(0, 5).Put(4096, 16).Put(~4096 & 0xFFFF, 16);
+            for (int i = 0; i < 4096; i++) bits.Put('a', 8);
+            for (int i = 0; i < 4000; i++) bits.EmptyDynamic(false);
+            Assert.That(ModDeflate.Inflate(bits.EmptyDynamic(true).Done(), 65536, out string why, out int written, out int blocks), Is.Null);
+            Assert.That(why, Is.EqualTo("too many blocks for its data"));
+            Assert.That((written, blocks), Is.EqualTo((4096, 1 + (8192 + 2 * 4096) / 128)), "the stored block, 127 that fit and the one too many");
+        }
+
+        [Test]
+        public void ManySmallBlocksWithDataStillExpand()
+        {
+            // what a sender makes that flushes after every byte: a block of one 'a', then an empty one (28 bits for the two)
+            var bits = new Bits();
+            const int n = 20000;
+            for (int i = 0; i < n; i++) bits.Put(2, 3).Put(0x89, 8).Put(0, 7).EmptyFixed(false); // 'a' is 0x30 + 97, highest bit first
+            var back = ModDeflate.Inflate(bits.EmptyFixed(true).Done(), n, out string why);
+            Assert.That(why, Is.Null);
+            Assert.That(back, Has.Length.EqualTo(n).And.All.EqualTo((byte)'a'));
+            // and zlib flushed after every few bytes, where it takes codes of a block's own as soon as they are shorter
+            foreach (int step in new[] { 100, 1000 })
+            {
+                var data = Noise(40000, 5, 2);
+                for (int i = 0; i < data.Length; i++) data[i] += 200; // 9 bits each in the fixed codes
+                using var packed = new MemoryStream();
+                using (var deflate = new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, true))
+                    for (int at = 0; at < data.Length; at += step) { deflate.Write(data, at, step); deflate.Flush(); }
+                back = ModDeflate.Inflate(packed.ToArray(), data.Length, out why);
+                Assert.That(why, Is.Null, $"flushed every {step}");
+                Assert.That(back, Is.EqualTo(data));
+            }
+        }
+
+        [Test]
+        public void ARefusedStreamCostsWhatItDidNotItsCap()
+        {
+            var host = Host("local z = ffxu.bytes.deflate('abc') .. 'x' ffxu.on('update', function() ffxu.log(ffxu.bytes.inflate(z, 1048576)) end)");
+            _services.Lines.Clear();
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Lines, Is.EqualTo(new[] { "b: nil\tthere is data after the stream" }));
+            Assert.That(host.Find("b").BudgetSteps, Is.LessThan(1000));
+        }
+
         [Test]
         public void BrokenStreamsAreRefusedNotThrown()
         {
@@ -414,6 +531,46 @@ ffxu.log(d('{\34a\34:1,\34a\34:2}').a)");
         }
 
         [Test]
+        public void JsonWritesAModsOwnObjectNotItsClass()
+        {
+            var said = Run(@"
+local e = ffxu.json.encode
+ffxu.log(e(setmetatable({ hp = 5 }, { __index = { kind = 'cls' }, __metatable = 'locked' })))
+ffxu.log(e(setmetatable({ hp = 5 }, { __index = { kind = 'cls' }, __metatable = false })))
+ffxu.log(e(setmetatable({}, { __index = { kind = 'cls' }, __metatable = 'locked' })))
+ffxu.log(e(ffxu.json) == nil, e(ffxu.settings))");
+            Assert.That(said, Is.EqualTo(new[] { "{\"hp\":5}", "{\"hp\":5}", "{}", "true\t{}" }), "FFXU's own views are still read through (ffxu.json holds functions)");
+        }
+
+        [Test]
+        public void JsonNumbersComeBackExactly()
+        {
+            var script = new MoonSharp.Interpreter.Script();
+            void Same(double x)
+            {
+                string text = ModJson.Encode(MoonSharp.Interpreter.DynValue.NewNumber(x), _ => { }, out string why);
+                Assert.That(why, Is.Null);
+                Assert.That(ModJson.Decode(text, script, out why).Number, Is.EqualTo(x), text);
+            }
+            // doubles whose shortest text ("R") Mono gets wrong, by their bits
+            foreach (long bits in new long[] { 0x3fe3bd6ff9a77ae0, 0x40f6d91c50a5e239, 0x417745687b84a1f1, 0x3f7d6cb69d07a63a, 0x047bcfb638181703 }) Same(BitConverter.Int64BitsToDouble(bits));
+            foreach (double x in new[] { 0.1, 1 / 3.0, double.Epsilon, double.MaxValue, double.MinValue, 1e23, 9007199254740993.0 }) Same(x);
+        }
+
+        [Test]
+        public void ADecodedListStaysAList()
+        {
+            var said = Run(@"
+local d, e = ffxu.json.decode, ffxu.json.encode
+local l = d('[1,2]')
+table.remove(l) table.remove(l)
+ffxu.log(e(l), e(d('[null]')), e(d('[1,null]')), e(d('{\34a\34:null}')), e(d('-0')))
+ffxu.log(e(d('[null,1]')))");
+            Assert.That(said[0], Is.EqualTo("[]\t[]\t[1]\t{}\t0"), "as the docs say: nulls at the end are dropped, -0 is 0");
+            Assert.That(said[1], Does.StartWith("nil\t"));
+        }
+
+        [Test]
         public void BadJsonSaysWhereAndNeverThrows()
         {
             foreach (var bad in new[]
@@ -517,6 +674,28 @@ ffxu.log(string.char(256):byte(), ('\226\130\172'):byte(1, -1))", api), Is.Equal
         {
             Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(57));
             Assert.That(Run("ffxu.log(ffxu.bytes, ffxu.json, ffxu.clock)", 55), Is.EqualTo(new[] { "nil\tnil\tnil" }));
+        }
+
+        [Test]
+        public void AShortTextInALongMessageCostsItsOwnLength()
+        {
+            var host = Host(@"
+local w = ffxu.bytes.writer() for i = 1, 5 do w:str16('Tidus') end
+local r = ffxu.bytes.reader(w:bytes(('x'):rep(65000)):str())
+ffxu.on('update', function() for i = 1, 5 do assert(r:str16() == 'Tidus') end end)");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
+            Assert.That(host.Find("b").BudgetSteps, Is.LessThan(500));
+        }
+
+        [Test]
+        public void JsonIsChargedByTheValueToo()
+        {
+            var host = Host(@"
+local s = '[' .. ('[],'):rep(1999) .. '[]]'
+ffxu.on('update', function() assert(#ffxu.json.decode(s) == 2000) end)");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("b").BudgetSteps, Is.GreaterThan(6000 / 4 + 2000));
         }
 
         [Test]
