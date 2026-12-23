@@ -67,6 +67,26 @@ character, the soundtrack switch and a cloister skip. A cloister skip that is ru
 the game's own and is left alone: a refusal there would leave the player stuck in it. Test:
 `the_editor_and_grants_are_refused_while_borrowed`.
 
+## The gear marks
+
+FFXU keeps the player's favourite and for-sale marks in a file per save (`equip-marks/<save>.json`,
+`EquipmentMarksStore`) and writes it at every change. The marks go by the gear table, which is the host's during a
+borrow, and no restore gives that file back. So the store takes no change while `SaveBorrowed` is set: the results,
+the shop and the Equipment page prune, move and sell no mark, the mark key and mods set none, and the remembered kinds
+stay. The hold lasts 4 game updates past the restore, because a view may still show the host's gear until then. The
+auto-sale watch forgets its table over a borrow and starts again from the player's own, so neither the borrow nor the
+restore counts as gear arriving. Reading marks and loading another save's marks work as always. Tests:
+`TheHostsGearChangesNoMarkOfThePlayers`, `TheAutoSaleWatchForgetsTheTableOverABorrow`.
+
+`ffxu.equip_marks.set` still returns the name it was given while nothing is set. The lane that exposes the borrow to
+Lua should make it say so.
+
+## Loading a save while borrowed
+
+A load from the Saves page first keeps unsaved progress as a quick save. While borrowed it does not: the guard would
+refuse that save, and the load with it, and the live block is not the player's progress. The question before the load
+then says that unsaved progress will be lost. Test: `ALoadWhileBorrowedKeepsNoProgressFirst`.
+
 ## Every exit
 
 The native side restores by itself; C# need not ask.
@@ -81,12 +101,15 @@ The native side restores by itself; C# need not ask.
 | return to title | before the jump | none | `the_way_to_the_title_restores`, `the_title_from_the_sphere_grid_restores_at_once` |
 | developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow` |
 | quit (`ffxu_stop`) | when the game's thread is gone | none | `a_stopped_game_holds_nothing` (guard), unit test (bytes) |
+| a second borrow that fails (`failed`) | at once | none | unit test `a_second_borrow_that_fails_says_the_block_is_back` |
 | no battle came | after 900 updates of free roam | none | unit test `a_borrow_nobody_uses_ends_by_itself` |
 
 An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
 write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
 queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
-free roam, or 600 updates at most, and the unpaid gains are cleared.
+free roam, or 600 updates at most, and the unpaid gains are cleared. Gains in memory when no battle was fought on the
+borrow are the player's own, whose results are still to come: they stay
+(`a_borrow_without_a_battle_keeps_the_players_own_gains`).
 
 The block never goes back while a game menu is open. The sphere grid works on its own copy of the nodes, and
 `AbmapStoreSave` (`0x00a5bb70`) writes that copy into the live block when the player leaves it. A restore under it
@@ -114,7 +137,8 @@ Measured natively after a win: the block at the borrow against the block after t
 - Items: the gain of each item, up to 99 of one. Each is marked as obtained.
 - AP: read when the battle ends, before the results count them down, less what the counters (`0x02310f20`) held at
   the borrow, because a battle's start does not clear them. Only for characters this guest commanded who have joined
-  in the guest's own save, paid by the game's `MsSaveAddAP`.
+  in the guest's own save (`ply_save` flag `0x10`; `0x01` alone, in the party for now, is not enough), paid by the
+  game's `MsSaveAddAP`.
 - A guest who commanded nobody gets nothing.
 
 Not taken home: dropped gear, kill and capture counts, overdrive counters, story flags, items used up.
@@ -128,7 +152,8 @@ tools/unity.sh test EditMode "SaveBorrowTests|QuitCodes|SelfTestRetapGuard|Float
 ```
 
 The native game tests need `FFX_GAME_DIR` and are skipped without it. The C# tests cover the argument checks and
-`SaveBorrowState` without the native library; the calls themselves are covered by the native tests only.
+`SaveBorrowState`, the gear marks and the load rule without the native library; the calls themselves are covered by
+the native tests only.
 
 In the win test the battle's end is forced and its earnings are written where the game keeps them; no monster is
 fought. In the game over test the party's fall is planted the same way.
@@ -142,5 +167,7 @@ fought. In the game over test the party's fall is planted the same way.
 - A crash or a kill of the process during a shared battle: nothing is written to disk, so the player's last save
   stays as it was and progress since then is lost.
 - A stop that times out leaves the guard on, because the game's thread may still run.
+- A shared battle that starts while the player's own last battle has not shown its results yet: that reward is cleared
+  with the shared battle's.
 - Two shared battles in a row without the field between them count as one borrow. Only the last one's AP are paid.
 - Save files written by anything outside the game's process.

@@ -79,7 +79,7 @@ namespace FFXU.Interop
     {
         /// <summary>The live block is another player's.</summary>
         public bool Borrowed { get; private set; }
-        /// <summary>What ended the last borrow ("win", "flee", "game over", "abort", ...); null while one is held and
+        /// <summary>What ended the last borrow ("win", "flee", "game over", "abort", "failed", ...); null while one is held and
         /// before the first.</summary>
         public string? LastExit { get; private set; }
         /// <summary>What the last borrow paid; empty for every end but a win or a restore with spoils.</summary>

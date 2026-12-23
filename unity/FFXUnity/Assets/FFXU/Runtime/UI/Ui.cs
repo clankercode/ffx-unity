@@ -1223,7 +1223,7 @@ namespace FFXU.Runtime.UI
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
         private bool KeepsProgress() => !_stoppedSaves && GameHost.Instance is { GameStopped: false, Game: { IsRunning: true } game }
-            && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress);
+            && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress, game.SaveBorrowed);
 
         private void LoadFromMenu(SaveEntry entry)
         {
