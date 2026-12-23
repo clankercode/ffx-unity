@@ -236,6 +236,9 @@ namespace FFXU.Runtime.RoomMap
         /// as the radius <see cref="PulseShape"/> takes (that shape's widest ring is 2.05 radii, half its line more).</summary>
         internal static float PingRing(float dot) => (dot * 1.26f + 1) * 1.5f / 2.25f;
 
+        /// <summary>Where in its spread (0..1) a mod ping's ring is: stepped at 30 a second, so the map's picture, which is drawn again
+        /// when anything in it changes, is not drawn every frame for it.</summary>
+        internal static float PingPhase(double seconds) => (float)(Math.Floor(seconds * 30) / 30 * .7 % 1);
 
         /// <summary>Whether a marker's own shape turns to its facing. Of a mod's icons only the player arrow does: a turned chest
         /// or star says nothing, so those stay upright and get a small pointer beside them.</summary>
@@ -258,7 +261,14 @@ namespace FFXU.Runtime.RoomMap
         internal static bool TryHeading(in MapProjector projector, Vector3 position, float facing, out Vector2 up)
         {
             up = Vector2.up;
-            if (float.IsNaN(facing) || !projector.Project(position, out var from) || !projector.Project(position + Facing(facing) * 12, out var ahead)
+            return !float.IsNaN(facing) && projector.Project(position, out var from) && TryHeading(projector, position, from, facing, out up);
+        }
+
+        /// <summary>The same, with the marker's own place on the picture (<paramref name="from"/>) already known.</summary>
+        internal static bool TryHeading(in MapProjector projector, Vector3 position, Vector2 from, float facing, out Vector2 up)
+        {
+            up = Vector2.up;
+            if (float.IsNaN(facing) || !projector.Project(position + Facing(facing) * 12, out var ahead)
                 || (ahead - from).sqrMagnitude <= 1e-4f) return false;
             up = (ahead - from).normalized;
             return true;

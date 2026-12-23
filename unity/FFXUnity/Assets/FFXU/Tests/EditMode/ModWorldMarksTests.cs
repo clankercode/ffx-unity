@@ -132,6 +132,15 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APingsRingMovesThirtyTimesASecond()
+        {
+            var seen = new HashSet<float>();
+            for (int frame = 0; frame < 240; frame++) seen.Add(MapMarkers.PingPhase(1000 + frame / 240.0)); // one second at 240 fps
+            Assert.That(seen.Count, Is.InRange(29, 31));
+            foreach (float phase in seen) Assert.That(phase, Is.InRange(0f, 1f));
+        }
+
+        [Test]
         public void AnotherPlayerBesideTheOwnArrowIsSmallerAndNotMoved()
         {
             Assert.That(MapMarkers.PeerScale(0, 8, 10, 1), Is.EqualTo(.7f), "on the same spot");
@@ -139,6 +148,20 @@ namespace FFXU.Tests
             Assert.That(MapMarkers.PeerScale(8 + 10 + 7, 8, 10, 1), Is.InRange(.8f, .9f), "no jump");
             Assert.That(MapMarkers.PeerScale(8 + 10 + 8, 8, 10, 1), Is.EqualTo(1));
             Assert.That(MapMarkers.PeerScale(2 * (8 + 10 + 6), 16, 20, 2), Is.EqualTo(.7f).Within(.001f), "the same at twice the size");
+        }
+
+        [Test]
+        public void AKnownPlaceGivesTheSameHeading()
+        {
+            var projector = new MapProjector(new MapPose(MapData.World(10, -5, 20), 37, 56, 300, 30), new Vector2(900, 700), 900);
+            var spot = MapData.World(40, -5, 60);
+            Assert.That(projector.Project(spot, out var from), Is.True);
+            for (float h = -3; h < 3; h += .5f)
+            {
+                Assert.That(MapMarkers.TryHeading(projector, spot, h, out var whole), Is.True);
+                Assert.That(MapMarkers.TryHeading(projector, spot, from, h, out var known), Is.True);
+                Assert.That(known, Is.EqualTo(whole));
+            }
         }
 
         // ---- the legend and the key hints ---------------------------------------------------------------------------
