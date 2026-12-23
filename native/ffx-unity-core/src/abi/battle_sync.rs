@@ -5,7 +5,7 @@
 
 //! The battle tap.
 use super::with_game;
-use crate::battle_sync::{self, SAVE_BLOCK_LEN, Start, Status};
+use crate::battle_sync::{self, EVENTS, Event, SAVE_BLOCK_LEN, Start, Status};
 use crate::game::Game;
 
 /// Arms the tap (`on` not 0) for battles that start from now on, under the Start rules byte `rules`, or
@@ -54,6 +54,33 @@ pub unsafe extern "C" fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status)
         with_game(g, |_| {
             out.write(battle_sync::status());
             1
+        })
+    }
+}
+
+/// Copies up to `max` tapped events with `seq` after `after` into `out`, oldest first, without
+/// allocating; `lost` (may be null) gets how many after `after` the ring no longer has. Returns the
+/// events copied (0: none, or no game), -1 for a null `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_events(
+    g: *mut Game,
+    after: u64,
+    out: *mut Event,
+    max: u32,
+    lost: *mut u64,
+) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |_| {
+            let room = (max as usize).min(EVENTS);
+            // SAFETY: the caller passes room for `max` events.
+            let (n, gone) = battle_sync::events_into(after, std::slice::from_raw_parts_mut(out, room));
+            if !lost.is_null() {
+                lost.write(gone);
+            }
+            n as i32
         })
     }
 }

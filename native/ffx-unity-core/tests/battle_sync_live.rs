@@ -52,6 +52,25 @@ struct Status {
     update: u32,
 }
 
+/// `ffxu_battle_event`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Event {
+    seq: u64,
+    kind: u32,
+    battle: u32,
+    update: u32,
+    turn: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    reserved: u32,
+}
+const START: u32 = 1;
+const TURN: u32 = 2;
+const MENU: u32 = 3;
+const END: u32 = 4;
+
 #[allow(unused_extern_crates)]
 extern crate ffx_unity_core;
 unsafe extern "C" {
@@ -74,6 +93,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
     fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
+    fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
 
 /// Which child this process is: `kind=folder`.
@@ -155,6 +175,21 @@ impl Play {
         let mut s = Status::default();
         assert_eq!(unsafe { ffxu_battle_sync_status(self.g, &mut s) }, 1);
         s
+    }
+
+    /// Every event so far, polled in small steps as the frontend does.
+    fn events(&self) -> Vec<Event> {
+        let (mut all, mut lost) = (Vec::new(), 0);
+        loop {
+            let after = all.last().map_or(0, |e: &Event| e.seq);
+            let mut out = [Event::default(); 5];
+            let n = unsafe { ffxu_battle_sync_events(self.g, after, out.as_mut_ptr(), 5, &mut lost) };
+            assert_eq!(lost, 0);
+            all.extend_from_slice(&out[..usize::try_from(n).unwrap()]);
+            if n < 5 {
+                return all;
+            }
+        }
     }
 
     fn press(&self, scan: i64) {
@@ -304,8 +339,8 @@ fn play_turns(folder: &Path) {
     assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
     assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
     p.step_until(3000, "the battle's start", || p.status().running == 1);
-    // the auto-battle (F4), as a player turns it on: it takes the party's turns
-    p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
+    // the first command window, then the auto-battle (F4) as a player turns it on: it takes the party's turns
+    p.step_until(3000, "a command window", || p.events().iter().any(|e| e.kind == MENU));
     for _ in 0..3 {
         if !p.auto_battle() {
             p.press(F4);
@@ -313,9 +348,12 @@ fn play_turns(folder: &Path) {
     }
     assert!(p.auto_battle(), "auto-battle never came on");
     let (mut last, mut turns, mut settled) = (p.status(), Vec::new(), 0);
-    for _ in 0..1800 {
+    for _ in 0..9000 {
         p.step();
         let s = p.status();
+        if s.running == 0 {
+            break;
+        }
         if s.turn == last.turn {
             continue;
         }
@@ -325,9 +363,6 @@ fn play_turns(folder: &Path) {
         settled += u32::from(p.state_hash() == s.hash);
         turns.push((s.turn, s.actor, s.hash, s.update));
         last = s;
-        if turns.len() == 12 {
-            break;
-        }
     }
     eprintln!("tapped turns: {}", turns.len());
     for (turn, actor, hash, update) in &turns {
@@ -336,6 +371,22 @@ fn play_turns(folder: &Path) {
     eprintln!("{settled} of {} hashes equal the parked game's at the end of their update", turns.len());
     assert!(turns.len() >= 3, "the battle never took 3 turns: {}", p.state());
     assert!(settled * 2 > turns.len() as u32, "the tap's hash is not the game's state");
+    // the events tell the same battle, whole
+    let events = p.events();
+    let start = p.start().unwrap().0;
+    let first = events[0];
+    assert_eq!((first.kind, first.a, first.b as i32, first.c), (START, start.scene, start.first_strike, start.seed_digest));
+    let told: Vec<_> = events.iter().filter(|e| e.kind == TURN).map(|e| (e.turn, e.a, e.b, e.update)).collect();
+    // (a turn accepted before the auto-battle came on is in the events alone)
+    assert_eq!(told[told.len() - turns.len()..], turns[..]);
+    assert!(told.iter().zip(1..).all(|(t, n)| t.0 == n), "turns are numbered from 1 without a gap: {told:?}");
+    assert!(events.iter().zip(1..).all(|(e, n)| e.seq == n && e.battle == 1));
+    let menus: Vec<_> = events.iter().filter(|e| e.kind == MENU).map(|e| (e.turn, e.a, e.update)).collect();
+    let end = events[events.len() - 1];
+    eprintln!("menu points: {menus:?}; end {end:?}");
+    assert_eq!(events.iter().filter(|e| e.kind == END).count(), 1, "one end");
+    assert_eq!((end.kind, end.turn, end.reserved), (END, told.len() as u32, 0));
+    assert!((1..=3).contains(&end.a), "won, fled or fell, as the game told it: {end:?}");
     p.stop();
 }
 

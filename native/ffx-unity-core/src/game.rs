@@ -738,6 +738,7 @@ impl Game {
         crate::cursor_sound::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
+        crate::battle_sync::reset();
         crate::host_cost::set_telemetry_enabled(false);
         true
     }

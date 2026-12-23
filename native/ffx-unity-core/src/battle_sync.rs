@@ -16,6 +16,16 @@
 //! (it returned non-zero) counts, the battle's first is turn 1, and the state is hashed right after the
 //! game's function: its caller then raises some overdrive gauges, which are hashed bytes.
 //!
+//! **Menu point.** `TOSetBtlActiveChr(chr)` (`0x0089bb10`) opens the command window of an actor the player
+//! commands; noted when the window opened (the game's function does nothing with one open already).
+//!
+//! **End.** `AtelBattleEndCallback(kind, scene, map, how)` (`0x00861160`) gives the field back after a
+//! battle. A battle freed on another way (a load, the title, a battle started over it) has no such call:
+//! it is closed as aborted at the first frame boundary (`FFXApplication_animate`, `0x0042f520`) that
+//! finds no battle, or by the next start.
+//!
+//! What happened goes into a ring of [`EVENTS`] events ([`Event`]) that `ffxu_battle_sync_events` reads.
+//!
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
@@ -23,6 +33,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ffx_battle::actor::bridge::CHR_TOP;
+use ffx_battle::battle_end::bridge::{END_GAME_OVER, END_KIND};
+use ffx_battle::menu::bridge::END_FORCED;
 use ffx_battle::state::bridge::STATUS;
 use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
@@ -32,6 +44,10 @@ use ffx_host::table::{Args, Conv, Link, Ret, Table};
 const BATTLE_EXE: u32 = 0x0078_1020;
 /// `MsRegistInputCue(chr, prio, turn, flag)` (cdecl): a turn is accepted (-1) or not (0: the cue is full).
 const REGIST_INPUT_CUE: u32 = 0x007b_2430;
+/// `TOSetBtlActiveChr(chr)` (cdecl): the actor's command window opens.
+const SET_BTL_ACTIVE_CHR: u32 = 0x0089_bb10;
+/// `AtelBattleEndCallback(kind, scene, map, how)` (cdecl): the field takes over again.
+const BATTLE_END_CALLBACK: u32 = 0x0086_1160;
 
 /// `brnd`'s states: 68 words.
 const BRND: u32 = 0x0113_5ee0;
@@ -50,6 +66,9 @@ const ENCOUNT_TYPE: u32 = 0x0112_a9d4;
 const FIRST_ATTACK_SET: u32 = 0x0112_a923;
 /// `g_BtlCommandCueCount` (u8).
 const COMMAND_CUES: u32 = 0x0112_bde1;
+
+/// `g_BtlWindowOpen` (u32): a bit for each actor whose command window is open.
+const WINDOW_OPEN: u32 = 0x023c_c08c;
 
 /// The actor records the hash walks: slots 0..=0x1E of [`RECORD`] bytes from `CHR_TOP`'s pointer.
 const SLOTS: u32 = 0x1f;
@@ -215,6 +234,91 @@ pub struct Status {
     pub update: u32,
 }
 
+/// An event's kind (`FFXU_BATTLE_EVENT_*`).
+pub const EVENT_START: u32 = 1;
+pub const EVENT_TURN: u32 = 2;
+pub const EVENT_MENU: u32 = 3;
+pub const EVENT_END: u32 = 4;
+
+/// A battle's result, as the protocol's End carries it.
+pub const RESULT_UNKNOWN: u32 = 0;
+pub const RESULT_VICTORY: u32 = 1;
+pub const RESULT_ESCAPE: u32 = 2;
+pub const RESULT_DEFEAT: u32 = 3;
+pub const RESULT_ABORTED: u32 = 4;
+
+/// One event (`ffxu_battle_event` in `native/include/ffx_unity_core.h`, which says what `a`, `b` and `c`
+/// hold for each kind).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Event {
+    /// From 1, never reused in this process.
+    pub seq: u64,
+    pub kind: u32,
+    pub battle: u32,
+    pub update: u32,
+    pub turn: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub reserved: u32,
+}
+
+/// The events kept: a long battle's turns and menu points several times over.
+pub const EVENTS: usize = 1024;
+
+/// The newest [`EVENTS`] events. A reader that falls further behind sees the gap in `seq`.
+struct Ring {
+    rows: [Event; EVENTS],
+    /// The newest event's `seq`; 0 before the first.
+    last: u64,
+}
+
+impl Ring {
+    const fn new() -> Self {
+        const NONE: Event =
+            Event { seq: 0, kind: 0, battle: 0, update: 0, turn: 0, a: 0, b: 0, c: 0, reserved: 0 };
+        Self { rows: [NONE; EVENTS], last: 0 }
+    }
+
+    fn push(&mut self, mut event: Event) {
+        self.last += 1;
+        event.seq = self.last;
+        self.rows[(self.last % EVENTS as u64) as usize] = event;
+    }
+
+    /// The oldest events after `after`, in order, as many as `out` holds; and how many events after
+    /// `after` are gone.
+    fn read(&self, after: u64, out: &mut [Event]) -> (usize, u64) {
+        // an `after` from the future (another process's) reads nothing
+        let oldest = self.last.saturating_sub(EVENTS as u64);
+        let lost = oldest.saturating_sub(after);
+        let from = after.max(oldest);
+        let n = out.len().min(self.last.saturating_sub(from) as usize);
+        for (k, row) in out[..n].iter_mut().enumerate() {
+            *row = self.rows[((from + 1 + k as u64) % EVENTS as u64) as usize];
+        }
+        (n, lost)
+    }
+}
+
+/// The events after `after` ([`Ring::read`]).
+pub fn events_into(after: u64, out: &mut [Event]) -> (usize, u64) {
+    lock().ring.read(after, out)
+}
+
+/// The end kind the game decided (`MsGetBattleEndStatus`) as a result: kept at `forced` first
+/// (`g_BtlEndForced`), fixed at `kind` later (`g_BtlEndKind`). 4 is a win without a kill (every monster
+/// left or was removed); 6 is the soft reset.
+fn result_of(forced: u8, kind: i8) -> u32 {
+    match if forced != 0 { i32::from(forced) } else { i32::from(kind) } {
+        1 => RESULT_DEFEAT,
+        2 | 4 => RESULT_VICTORY,
+        3 | 5 => RESULT_ESCAPE,
+        _ => RESULT_ABORTED,
+    }
+}
+
 /// The one gate every hook reads first.
 static ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -229,6 +333,7 @@ struct State {
     start: Start,
     /// Its newest accepted turn: number, actor, hash, update.
     turn: Status,
+    ring: Ring,
     /// Its save block, as the start found it.
     block: [u8; SAVE_BLOCK_LEN],
 }
@@ -237,6 +342,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     rules: 0,
     battles: 0,
     running: false,
+    ring: Ring::new(),
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
     start: Start {
         battle: 0,
@@ -257,6 +363,20 @@ static STATE: Mutex<State> = Mutex::new(State {
     block: [0; SAVE_BLOCK_LEN],
 });
 
+impl State {
+    fn event(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3]) {
+        let (battle, turn) = (self.start.battle, self.turn.turn);
+        self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
+    }
+
+    /// The running tapped battle is over.
+    fn end(&mut self, update: u32, result: u32, raw_kind: u32, game_over: u32) {
+        if std::mem::take(&mut self.running) {
+            self.event(EVENT_END, update, [result, raw_kind, game_over]);
+        }
+    }
+}
+
 /// Never held while the game's code runs.
 fn lock() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -276,10 +396,17 @@ pub fn arm(rules: u32) -> bool {
 }
 
 /// Disarms it: every hook only calls `next` again, and a tapped battle under way is not followed any
-/// more. What was captured stays readable.
+/// more (its end is told as unknown, at the last update the tap saw). What was captured stays readable.
 pub fn disarm() {
     ARMED.store(false, Ordering::Release);
-    lock().running = false;
+    let mut s = lock();
+    let update = s.turn.update.max(s.start.update);
+    s.end(update, RESULT_UNKNOWN, 0, 0);
+}
+
+/// The game stopped: the next one in this process starts with the tap off.
+pub fn reset() {
+    disarm();
 }
 
 pub fn status() -> Status {
@@ -306,6 +433,9 @@ pub fn start_into(block: Option<&mut [u8]>) -> Option<Start> {
 pub fn register(table: &mut Table) {
     assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
     assert!(table.chain(REGIST_INPUT_CUE, Link::Rust(on_regist_input_cue)));
+    assert!(table.chain(SET_BTL_ACTIVE_CHR, Link::Rust(on_set_btl_active_chr)));
+    assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
+    assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
 }
 
 fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -338,6 +468,8 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     start.seed_digest = fnv1a(FNV_OFFSET, &start.seed_bytes());
     start.block_digest = fnv1a(FNV_OFFSET, &block);
     let mut s = lock();
+    // the game freed a battle still running to start this one
+    s.end(start.update, RESULT_ABORTED, 0, 0);
     s.battles = s.battles.wrapping_add(1).max(1);
     start.battle = s.battles;
     start.rules = u32::from(s.rules);
@@ -345,6 +477,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     s.block = block;
     s.turn = Status::default();
     s.running = true;
+    s.event(EVENT_START, start.update, [start.scene, start.first_strike as u32, start.seed_digest]);
     ret
 }
 
@@ -360,8 +493,47 @@ fn on_regist_input_cue(e: &mut Exec, args: &Args, next: Next) -> Ret {
         s.turn.actor = args.arg(Conv::Cdecl, 0) & 0xff;
         s.turn.hash = live_hash(&e.mem(), s.start.rules as u8);
         s.turn.update = update;
+        let Status { actor, hash, .. } = s.turn;
+        s.event(EVENT_TURN, update, [actor, hash, 0]);
     }
     ret
+}
+
+fn on_set_btl_active_chr(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !ARMED.load(Ordering::Acquire) || !e.is_main() {
+        return next.call(e, args);
+    }
+    let was: u32 = e.mem().read(WINDOW_OPEN);
+    let ret = next.call(e, args);
+    let is: u32 = e.mem().read(WINDOW_OPEN);
+    let actor = args.arg(Conv::Cdecl, 0) & 0xff;
+    let mut s = lock();
+    if was == 0 && is != 0 && s.running {
+        let update = e.shared().clock.frame();
+        s.event(EVENT_MENU, update, [actor, 0, 0]);
+    }
+    ret
+}
+
+fn on_battle_end_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if ARMED.load(Ordering::Acquire) && e.is_main() {
+        // read before the field takes over
+        let mem = e.mem();
+        let (forced, kind) = (END_FORCED.get(&mem), END_KIND.get(&mem));
+        let how = args.arg(Conv::Cdecl, 3) as i8;
+        let raw = if forced != 0 { u32::from(forced) } else { u32::from(kind.max(how).max(0) as u8) };
+        let over = u32::from(END_GAME_OVER.get(&mem) != 0);
+        lock().end(e.shared().clock.frame(), result_of(forced, kind.max(how)), raw, over);
+    }
+    next.call(e, args)
+}
+
+/// The frame boundary: a tapped battle the game freed without its end callback.
+fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if ARMED.load(Ordering::Acquire) && e.is_main() && STATUS.get(&e.mem()) == 0 {
+        lock().end(e.shared().clock.frame(), RESULT_ABORTED, 0, 0);
+    }
+    next.call(e, args)
 }
 
 #[cfg(test)]
@@ -381,8 +553,132 @@ mod tests {
         s.start = Start::default();
         s.block = [0; SAVE_BLOCK_LEN];
         s.turn = Status::default();
+        s.running = false;
+        s.ring = Ring::new();
         drop(s);
         one
+    }
+
+    #[test]
+    fn the_ring_wraps_and_counts_what_it_lost() {
+        let mut ring = Box::new(Ring::new());
+        let mut out = [Event::default(); 8];
+        assert_eq!(ring.read(0, &mut out), (0, 0), "empty");
+        let push = |ring: &mut Ring, n: u32| (0..n).for_each(|a| ring.push(Event { a, ..Event::default() }));
+        push(&mut ring, 3);
+        assert_eq!(ring.read(0, &mut out), (3, 0));
+        assert_eq!(out[..3].iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(ring.read(2, &mut out), (1, 0));
+        assert_eq!((out[0].seq, out[0].a), (3, 2));
+        assert_eq!(ring.read(3, &mut out), (0, 0), "nothing new");
+        assert_eq!(ring.read(99, &mut out), (0, 0), "an unknown future");
+        assert_eq!(ring.read(0, &mut []), (0, 0));
+        // full to the last row, then one more
+        push(&mut ring, EVENTS as u32 - 3);
+        assert_eq!(ring.read(0, &mut out).1, 0);
+        assert_eq!(out[0].seq, 1);
+        push(&mut ring, 1);
+        assert_eq!(ring.read(0, &mut out), (8, 1), "the oldest one is gone");
+        assert_eq!(out[0].seq, 2);
+        push(&mut ring, 5 * EVENTS as u32);
+        // a reader in small steps gets every event left, once, in order
+        let (mut after, mut seen, mut lost) = (0, Vec::new(), 0);
+        loop {
+            let (n, gone) = ring.read(after, &mut out);
+            lost += gone;
+            if n == 0 {
+                break;
+            }
+            seen.extend(out[..n].iter().map(|e| e.seq));
+            after = out[n - 1].seq;
+        }
+        let last = 6 * EVENTS as u64 + 1;
+        assert_eq!(seen, (last - EVENTS as u64 + 1..=last).collect::<Vec<_>>());
+        assert_eq!(lost, last - EVENTS as u64);
+    }
+
+    #[test]
+    fn end_kinds_are_the_protocols_results() {
+        for (forced, kind, want) in [
+            (0, 2, RESULT_VICTORY),
+            (1, 2, RESULT_DEFEAT),
+            (2, 0, RESULT_VICTORY),
+            (3, 0, RESULT_ESCAPE),
+            (4, 0, RESULT_VICTORY),
+            (5, 0, RESULT_ESCAPE),
+            (0, 6, RESULT_ABORTED),
+            (0, 0, RESULT_ABORTED),
+        ] {
+            assert_eq!(result_of(forced, kind), want, "forced {forced} kind {kind}");
+        }
+    }
+
+    /// The events after `after`, as (kind, battle, turn, a, b, c).
+    fn told(after: u64) -> Vec<(u32, u32, u32, [u32; 3])> {
+        let mut out = vec![Event::default(); 64];
+        let (n, lost) = events_into(after, &mut out);
+        assert_eq!(lost, 0);
+        out[..n].iter().map(|e| (e.kind, e.battle, e.turn, [e.a, e.b, e.c])).collect()
+    }
+
+    #[test]
+    fn a_battle_is_told_from_start_to_end() {
+        let _one = fresh();
+        let mut e = game();
+        e.mem().write_bytes(RECORDS, &records());
+        CHR_TOP.set(&mut e.mem(), RECORDS);
+        let animate = |e: &mut Exec| e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        let play = |e: &mut Exec| {
+            e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+            e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+            e.call_cdecl(SET_BTL_ACTIVE_CHR, &[3]).unwrap();
+            // the window is open already: no second menu point
+            e.call_cdecl(SET_BTL_ACTIVE_CHR, &[4]).unwrap();
+            e.mem().write(WINDOW_OPEN, 0u32);
+            animate(e);
+        };
+        // disarmed: nothing is told
+        play(&mut e);
+        e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 2]).unwrap();
+        assert_eq!(told(0), []);
+        assert!(arm(0));
+        play(&mut e);
+        let (seed, hash) = (start_into(None).unwrap().seed_digest, status().hash);
+        let told_play = |battle| {
+            vec![
+                (EVENT_START, battle, 0, [0x0046_0006, 2, seed]),
+                (EVENT_TURN, battle, 1, [3, hash, 0]),
+                (EVENT_MENU, battle, 1, [3, 0, 0]),
+            ]
+        };
+        assert_eq!(told(0), told_play(1), "a running battle has no end yet");
+        // won; the free that follows ends it no second time
+        END_FORCED.set(&mut e.mem(), 2);
+        END_KIND.set(&mut e.mem(), 2);
+        e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 2]).unwrap();
+        STATUS.set(&mut e.mem(), 0);
+        animate(&mut e);
+        assert_eq!(told(3), [(EVENT_END, 1, 1, [RESULT_VICTORY, 2, 0])]);
+        assert_eq!(status().running, 0);
+        // the party fell
+        END_FORCED.set(&mut e.mem(), 1);
+        END_KIND.set(&mut e.mem(), 1);
+        END_GAME_OVER.set(&mut e.mem(), 1);
+        play(&mut e);
+        e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 1]).unwrap();
+        assert_eq!(told(7), [(EVENT_END, 2, 1, [RESULT_DEFEAT, 1, 1])]);
+        // freed with no callback; and a battle started over a running one
+        play(&mut e);
+        STATUS.set(&mut e.mem(), 0);
+        animate(&mut e);
+        assert_eq!(told(11), [(EVENT_END, 3, 1, [RESULT_ABORTED, 0, 0])]);
+        play(&mut e);
+        play(&mut e);
+        assert_eq!(told(15)[0], (EVENT_END, 4, 1, [RESULT_ABORTED, 0, 0]));
+        assert_eq!(told(15)[1].0, EVENT_START);
+        // disarmed in a battle: the tap does not know how it ends
+        disarm();
+        assert_eq!(told(19), [(EVENT_END, 5, 1, [RESULT_UNKNOWN, 0, 0])]);
     }
 
     /// 31 records: a pattern in slots 0, 1, 2 and 30, of which 1 holds no actor.
@@ -509,6 +805,15 @@ mod tests {
         assert_eq!((status().turn, status().running), (3, 0));
     }
 
+    /// The game's function: a window opens only when none is.
+    fn game_set_btl_active_chr(e: &mut Exec, args: &Args) -> Ret {
+        let mut mem = e.mem();
+        if mem.read::<u32>(WINDOW_OPEN) == 0 {
+            mem.write(WINDOW_OPEN, 1u32 << (args.arg(Conv::Cdecl, 0) & 0x1f));
+        }
+        Ret::eax(1)
+    }
+
     /// The test game's cue: full for `FULL`, and for `WRITES` it changes a hashed byte.
     const FULL: u32 = 9;
     const WRITES: u32 = 10;
@@ -564,6 +869,13 @@ mod tests {
             REGIST_INPUT_CUE,
             Entry { name: "test_regist_input_cue", conv: Conv::Cdecl, words: 4, port: Port::Exec(game_regist_input_cue) },
         );
+        for (at, name, port) in [
+            (SET_BTL_ACTIVE_CHR, "test_set_btl_active_chr", game_set_btl_active_chr as fn(&mut Exec, &Args) -> Ret),
+            (BATTLE_END_CALLBACK, "test_battle_end_callback", |_, _| Ret::eax(1)),
+            (crate::hidden::ANIMATE, "test_animate", |_, _| Ret::eax(0)),
+        ] {
+            table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
+        }
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();
