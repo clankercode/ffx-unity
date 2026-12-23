@@ -172,6 +172,17 @@ namespace FFXU.Tests
             Assert.That(src.Substring(box, 60), Does.StartWith("if (BugReports.Active || ModKeys.TextInputFocused) return"));
         }
 
+        // The room map turns with the arrows and the sticks while it is open; its own keys ask for the field already.
+        [Test]
+        public void ModTextInputTypingDoesNotTurnTheRoomMap()
+        {
+            string src = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "Map", "MapView.cs"));
+            int read = src.IndexOf("private void ReadInput(", StringComparison.Ordinal);
+            int turn = src.IndexOf("k.rightArrowKey.isPressed", read, StringComparison.Ordinal);
+            Assert.That(read > 0 && turn > read, Is.True);
+            Assert.That(src.Substring(read, turn - read), Does.Contain("!focused || consumed || ModKeys.TextInputFocused) return;"));
+        }
+
         // The game may stop while the player types a chat line: the rest of the line must not press the screen's buttons.
         [Test]
         public void ModTextInputTypingLeavesTheStoppedScreenAlone()
