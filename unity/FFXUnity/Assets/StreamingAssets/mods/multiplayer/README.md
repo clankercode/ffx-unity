@@ -39,12 +39,13 @@ What is sent, in a Wander room only and while the link is up:
 - What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
   a character, or in another room, is hidden. Figures move by the relay's clock and are smoothed by FFXU. While our own
   link is being resumed nobody is drawn.
-- The members' cards show the name of each one's place, and "here" for those in our room. Of somebody who was in the
-  relay's room before us and stands elsewhere, the name is known only once they change rooms. Places are for show only:
-  nothing is decided by one.
+- The members' cards show the name of each one's place, cut to 60 letters, and "here" for those in our room. Of somebody
+  who was in the relay's room before us and stands elsewhere, the name is known only once they change rooms: "Elsewhere"
+  until then, and "Unknown" before their first Pose. Places are for show only: nothing is decided by one.
 - **Your avatar** (in the window): Auto, or one of Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku; it is kept across
   restarts. Auto goes by the place among the players in join order, and so does a member whose Pose names none of the
-  seven.
+  seven. That is the rule all clients share, so when somebody leaves, everybody after them on Auto becomes the figure
+  before, once, and in every client the same. Who wants to keep theirs picks one.
 - What it costs, with 8 members of whom 7 walk (EditMode on local-box, 3000 frames a run, lobby and presence together): 0.28
   to 0.43 ms a frame on average over several runs, with the window open or shut alike (p99 1.0 to 3.1 ms). Single frames
   took up to 38 ms there; why was not looked into.

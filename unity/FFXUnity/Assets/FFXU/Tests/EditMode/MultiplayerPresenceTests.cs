@@ -789,7 +789,9 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             var lua = Libraries();
             var encode = lua.DoString("return require('lib.place').encode");
             var decode = lua.DoString("return require('lib.place').decode");
-            foreach (var (room, name) in new[] { ((ushort)7, "Besaid - Village"), ((ushort)0xFFFF, "\u30D3\u30B5\u30A4\u30C9\u5CF6"), ((ushort)300, "\u00CEle \uD83C\uDFDD"), ((ushort)1, "") })
+            foreach (var (room, name) in new[] { ((ushort)7, "Besaid - Village"), ((ushort)0xFFFF, "\u30D3\u30B5\u30A4\u30C9\u5CF6"), ((ushort)300, "\u00CEle \uD83C\uDFDD"), ((ushort)1, ""),
+                // letters whose low byte alone would be a control character
+                ((ushort)2, "\u300C\u4E00\u3001\u5C0A\u3002\u0410 \uD83D\uDC1F") })
             {
                 byte[] sent = lua.Call(encode, room, name).ToScalar().String.Select(c => (byte)c).ToArray();
                 Assert.That(FakeRelay.Hex(sent), Is.EqualTo(FakeRelay.Hex(Place(room, name))), name);
@@ -831,6 +833,8 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(Reads(new byte[] { 10, 7, 0, 2, 0, 0xC3, 0x28 }), Is.False, "not UTF-8");
             var odd = lua.Call(decode, FakeRelay.Text(Place(7, "A\nB\tC"))).ToScalar().Table;
             Assert.That(odd.Get("name").String, Is.EqualTo("A B C"), "one line, whatever is in it");
+            odd = lua.Call(decode, FakeRelay.Text(Place(7, "A\0B\u007FC\u0085D"))).ToScalar().Table;
+            Assert.That(odd.Get("name").String, Is.EqualTo("A B C D"));
         }
 
         [Test]
@@ -891,7 +895,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         public void TheMembersCardsSayWhereEachIs()
         {
             using var p = new Player(_dir);
-            Assert.That(Shown(p), Is.EqualTo("Yuna||; Tidus||"), "nothing is known yet");
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Unknown|; Tidus||"), "nothing is known yet");
             p.State.MapName = "Besaid - Village";
             Enter(p, 7, "Besaid - Village");
             p.Say(p.From(7, 2, Place(20, "Luca - Dock 3")));
@@ -909,7 +913,30 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|; Tidus|Besaid - Beach|"));
             // gone and back: a new stay, nothing known
             p.Say(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Yuna")));
-            Assert.That(Shown(p), Is.EqualTo("Tidus|Besaid - Beach|; Yuna||"));
+            Assert.That(Shown(p), Is.EqualTo("Tidus|Besaid - Beach|; Yuna|Unknown|"));
+        }
+
+        [Test]
+        public void ALongPlaceIsCutToOneLineOfTheCardAndHereComesFirst()
+        {
+            using var p = new Player(_dir);
+            Enter(p, 7, "Besaid - Village");
+            string Sub(string name)
+            {
+                p.Say(p.From(7, 2, Place(7, name)));
+                p.Frame(250);
+                return p.Item("members").Cards[0].Sub;
+            }
+            Assert.That(Sub(new string('a', 60)), Is.EqualTo(new string('a', 60)));
+            Assert.That(Sub(new string('a', 96)), Is.EqualTo(new string('a', 59) + "\u2026"));
+            // letters of two UTF-16 halves each: never half a letter
+            string pairs = string.Concat(Enumerable.Repeat("\U0001F41F", 12));
+            Assert.That(Sub(new string('a', 48) + pairs), Is.EqualTo(new string('a', 48) + pairs.Substring(0, 10) + "\u2026"));
+            Assert.That(Sub(new string('a', 47) + pairs), Is.EqualTo(new string('a', 47) + pairs.Substring(0, 12) + "\u2026"));
+            var chips = p.Item("members").Cards[0].Chips;
+            Assert.That(chips[0].Text, Is.EqualTo("here"));
+            Assert.That(chips[0].Color, Is.Not.EqualTo(0u));
+            Assert.That(chips.Skip(1).Select(c => c.Color), Has.None.EqualTo(chips[0].Color), "no other mark looks like it");
         }
 
         [Test]
@@ -921,7 +948,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             p.Say(p.From(7, 1, Pose(room: 7)));
             Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|here; Tidus|Besaid - Village|"), "here: so in the place we are in");
             p.Say(p.From(7, 1, Pose(room: 20)));
-            Assert.That(Shown(p), Is.EqualTo("Yuna||; Tidus|Besaid - Village|"), "somewhere else, and nobody said where");
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Elsewhere|; Tidus|Besaid - Village|"), "nobody said where");
         }
 
         // ---- lib/room.lua: the channels whose newest message counts ---------------------------------------------------

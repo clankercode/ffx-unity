@@ -110,7 +110,7 @@ function lobby:avatar_items(items)
     local row = rows[i < 4 and 1 or 2]
     row[#row + 1] = { id = tostring(i), label = MODELS[i] or "Auto", active = i == self.avatar }
   end
-  items[#items + 1] = { "text", "Avatar", color = "muted" }
+  items[#items + 1] = { "text", "Avatar", color = "title", bold = true }
   items[#items + 1] = { "tabs", rows[1], id = "avatar", on_click = pick }
   items[#items + 1] = { "tabs", rows[2], id = "avatar_2", on_click = pick }
 end
@@ -207,9 +207,9 @@ local function member_card(app, m, place)
   local room = app.room
   local chips, me = {}, m.id == room.me
   local at, here = app.where(m)
+  if here then chips[#chips + 1] = { text = "here", color = "good" } end -- first and in a colour of its own: it changes
   if me or m.ffxu then chips[#chips + 1] = { text = "FFXU", color = "accent" } end
   if me then chips[#chips + 1] = "you" end
-  if here then chips[#chips + 1] = { text = "here", color = "accent" } end
   if m.spectator then chips[#chips + 1] = "watching" end
   if m.link ~= 0 then chips[#chips + 1] = { text = Room.LINKS[m.link] or "?", color = "low" } end
   if m.ping_ms ~= NO_PING then chips[#chips + 1] = m.ping_ms .. " ms" end
