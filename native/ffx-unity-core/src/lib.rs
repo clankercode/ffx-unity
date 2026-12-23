@@ -16,6 +16,7 @@ mod autobattle; // lane B432 (smart-autobattle): battle-pad takeover & command i
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod battle_routes; // lane B598 (mp-native-routes): the six battle functions the multiplayer sync hooks
+mod battle_sync; // lane B603 (mp-battle-tap): what a shared battle needs to know, observed
 mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;

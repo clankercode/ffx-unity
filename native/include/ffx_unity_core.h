@@ -351,4 +351,79 @@ int32_t ffxu_audio_pull(ffxu_game *g, float *dst, int32_t frames);
  * FFXU_HOOK_CENSUS=1 is active (returns number of hooked addresses, or 0 when off). */
 int32_t ffxu_hook_census_dump(void);
 
+/* Lane B603 (mp-battle-tap): the battle tap, off by default (docs/multiplayer-battle-tap.md). It observes
+ * the battles this game plays at the points the desktop multiplayer mod does, and never changes them.
+ *
+ * ffxu_battle_sync_arm: on != 0 taps every battle that starts from now on (one already running is not
+ * tapped); rules is the protocol's Start rules byte (0: no parity rule, the hash with the cue count).
+ * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x02 ParityV2, 0x20 Pvp),
+ * leaving the tap as it was. on == 0 disarms it (always 1); what was captured stays readable. */
+int32_t ffxu_battle_sync_arm(ffxu_game *g, int32_t on, uint32_t rules);
+#define FFXU_BATTLE_SYNC_BLOCK 0x68C0u
+/* A battle's start: the seed and the save block as they were before the game's MsBattleExe drew from or
+ * wrote either; the label and the first strike as it left them. */
+typedef struct ffxu_battle_start {
+    uint32_t battle;        /* the tapped battle's number in this process, from 1 */
+    uint32_t update;        /* the game update it started in */
+    uint32_t scene;         /* the label: map << 16 | formation (MsBattleGetNum) */
+    int32_t first_strike;   /* -1 none forced, 1 the party, 2 the monsters */
+    uint32_t encounter_a;   /* the encounter type's two bytes (MsBattleLabelExe's a and b) */
+    uint32_t encounter_b;
+    uint32_t rules;         /* the rules byte the tap was armed with */
+    uint32_t seed_digest;   /* FNV-1a 32 of the seed's 282 bytes: brnd, rnd, rnd2, rand_fixed (u16) */
+    uint32_t block_digest;  /* FNV-1a 32 of the save block */
+    uint32_t block_len;     /* FFXU_BATTLE_SYNC_BLOCK */
+    uint32_t brnd[68];
+    uint32_t rnd, rnd2;
+    uint32_t rand_fixed;    /* 16 bits */
+} ffxu_battle_start;
+/* The newest tapped battle's start, and its save block when block is not null (block_cap at least
+ * FFXU_BATTLE_SYNC_BLOCK), both of the same battle. Returns 1, 0 before the first tapped battle or without
+ * a game, -1 for a bad buffer. The block is a player's save: never log it. */
+int32_t ffxu_battle_sync_start(ffxu_game *g, ffxu_battle_start *out, uint8_t *block, uint32_t block_cap);
+/* Where the tap stands. A turn is a command cue the game accepted (MsRegistInputCue); its hash is taken
+ * right after, as the desktop multiplayer mod does (docs/multiplayer-battle-tap.md). */
+typedef struct ffxu_battle_sync_state {
+    uint32_t armed;    /* 1 while armed */
+    uint32_t running;  /* 1 while a tapped battle runs */
+    uint32_t battle;   /* the newest tapped battle's number, 0 before the first */
+    uint32_t turn;     /* its newest accepted turn, from 1; 0 before it */
+    uint32_t actor;    /* that turn's actor slot */
+    uint32_t hash;     /* the state hash after it was accepted */
+    uint32_t update;   /* the game update it was accepted in */
+} ffxu_battle_sync_state;
+/* Returns 1, or 0 without a game or for a null out. */
+int32_t ffxu_battle_sync_status(ffxu_game *g, ffxu_battle_sync_state *out);
+/* What the tap saw, one event each. The newest 1024 are kept. a, b and c by kind:
+ *   START  a the scene (label), b the first strike (int32_t), c the seed digest; turn 0
+ *   TURN   a the actor's slot, b the state hash; turn is its number, from 1
+ *   MENU   a the actor whose command window opened; turn is the newest accepted turn
+ *   END    a the result, b the game's own end kind (1 fell, 2 and 4 won, 3 and 5 fled, 6 soft reset, 0
+ *          none), c 1 at a game over
+ * A battle's end always follows its start; a battle freed without the game's end (a load, the title) is
+ * ABORTED, one the tap was disarmed in is UNKNOWN. */
+#define FFXU_BATTLE_EVENT_START 1u
+#define FFXU_BATTLE_EVENT_TURN 2u
+#define FFXU_BATTLE_EVENT_MENU 3u
+#define FFXU_BATTLE_EVENT_END 4u
+#define FFXU_BATTLE_RESULT_UNKNOWN 0u
+#define FFXU_BATTLE_RESULT_VICTORY 1u
+#define FFXU_BATTLE_RESULT_ESCAPE 2u
+#define FFXU_BATTLE_RESULT_DEFEAT 3u
+#define FFXU_BATTLE_RESULT_ABORTED 4u
+typedef struct ffxu_battle_event {
+    uint64_t seq;       /* from 1, never reused in this process */
+    uint32_t kind;
+    uint32_t battle;    /* the tapped battle's number */
+    uint32_t update;    /* the game update */
+    uint32_t turn;
+    uint32_t a, b, c;
+    uint32_t reserved;  /* 0 */
+} ffxu_battle_event;
+/* Copies up to max events with seq > after into out, oldest first, and into *lost (may be null) how many
+ * after `after` are gone already. Returns the events copied, 0 without a game, -1 for a null out. Poll
+ * with the last seq seen; no allocation. */
+int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event *out, uint32_t max,
+                                uint64_t *lost);
+
 #endif
