@@ -311,41 +311,44 @@ namespace FFXU.Tests
         private const int Fight = 1, Load = 16;
 
         [Test]
-        public void ARegionHoldsThroughBattlesLoadsAndPlacesOfNone()
+        public void ARegionHoldsThroughABattleAndNoneCountsLikeAnother()
         {
             var at = Tracker();
             Assert.That(at(0, null, 0), Is.EqualTo((false, 0)), "no game yet");
             Assert.That(at(1000, 3, 0), Is.EqualTo((false, 0)));
-            Assert.That(at(1999, 4, 0), Is.EqualTo((false, 0)), "another place of the same region does not start the wait again");
-            Assert.That(at(2000, 4, 0), Is.EqualTo((true, 1)));
-            Assert.That(at(2016, 4, 0), Is.EqualTo((false, 1)), "said once");
-            Assert.That(at(5000, 9, Fight), Is.EqualTo((false, 1)), "a battle");
-            Assert.That(at(65000, 9, Fight), Is.EqualTo((false, 1)), "however long");
-            Assert.That(at(65100, 0, 0), Is.EqualTo((false, 1)), "a place of no region");
-            Assert.That(at(95000, 0, 0), Is.EqualTo((false, 1)));
-            Assert.That(at(95100, null, 0), Is.EqualTo((false, 1)), "no place at all");
-            Assert.That(at(125000, null, 0), Is.EqualTo((false, 1)));
-            Assert.That(at(125100, 9, 0), Is.EqualTo((false, 1)));
-            Assert.That(at(126100, 9, 0), Is.EqualTo((true, 2)));
+            Assert.That(at(3999, 4, 0), Is.EqualTo((false, 0)), "another place of the same region does not start the wait again");
+            Assert.That(at(4000, 4, 0), Is.EqualTo((true, 1)));
+            Assert.That(at(4016, 4, 0), Is.EqualTo((false, 1)), "said once");
+            foreach (int? place in new int?[] { 9, 0, null })
+            {
+                Assert.That(at(5000, place, Fight), Is.EqualTo((false, 1)), "a battle");
+                Assert.That(at(65000, place, Fight), Is.EqualTo((false, 1)), "however long");
+            }
+            Assert.That(at(70000, 0, 0), Is.EqualTo((false, 1)), "a place of no region");
+            Assert.That(at(72999, null, 0), Is.EqualTo((false, 1)), "or no place at all, which is the same");
+            Assert.That(at(73000, null, 0), Is.EqualTo((true, 0)));
+            Assert.That(at(99000, 0, 0), Is.EqualTo((false, 0)));
+            Assert.That(at(100000, 9, 0), Is.EqualTo((false, 0)));
+            Assert.That(at(103000, 9, 0), Is.EqualTo((true, 2)));
         }
 
         [Test]
-        public void ALoadThatPassesThroughAnotherPlaceIsOneChangeAfterItsEnd()
+        public void ALoadThatPassesThroughOtherPlacesIsOneChangeAfterItsEnd()
         {
             var at = Tracker();
             at(0, 20, 0);
-            Assert.That(at(1000, 20, 0), Is.EqualTo((true, 3)));
-            // the game sets the place while the old room still stands, then the room loads: 26, 25, 26, and 20 for a moment
-            int now = 2000;
-            foreach (var (place, bits) in new[] { (26, 0), (26, Load), (25, Load), (20, Load), (26, Load) })
-                for (int i = 0; i < 30; i++) Assert.That(at(now += 30, place, bits), Is.EqualTo((false, 3)), "at " + now);
+            Assert.That(at(3000, 20, 0), Is.EqualTo((true, 3)));
+            // the game sets the place while the old room still stands, then the room loads: 26, 25, 26, a place of none and no place
+            int now = 4000;
+            foreach (var (place, bits) in new (int?, int)[] { (26, 0), (26, Load), (25, Load), (0, Load), (null, Load), (26, Load) })
+                for (int i = 0; i < 90; i++) Assert.That(at(now += 30, place, bits), Is.EqualTo((false, 3)), "at " + now);
             Assert.That(at(now += 30, 26, 0), Is.EqualTo((false, 3)), "the wait begins where the load ended");
-            Assert.That(at(now + 999, 25, 0), Is.EqualTo((false, 3)), "25 is of the same region");
-            Assert.That(at(now + 1000, 26, 0), Is.EqualTo((true, 4)));
-            // a load inside a region, by way of another region's place
-            now += 2000;
-            foreach (var (place, bits) in new[] { (26, Load), (20, Load), (26, Load), (26, 0) })
-                for (int i = 0; i < 40; i++) Assert.That(at(now += 30, place, bits), Is.EqualTo((false, 4)));
+            Assert.That(at(now + 2999, 25, 0), Is.EqualTo((false, 3)), "25 is of the same region");
+            Assert.That(at(now + 3000, 26, 0), Is.EqualTo((true, 4)));
+            // without the loading bit too, a place of none on the way is not sent
+            now += 4000;
+            foreach (int? place in new int?[] { 0, 20, null, 26 })
+                for (int i = 0; i < 90; i++) Assert.That(at(now += 30, place, 0), Is.EqualTo((false, 4)), place + " at " + now);
         }
 
         [Test]
@@ -353,12 +356,12 @@ namespace FFXU.Tests
         {
             var at = Tracker();
             at(0, 8, 0);
-            Assert.That(at(1000, 8, 0), Is.EqualTo((true, 1)));
-            int now = 2000;
-            for (int i = 0; i < 20; i++, now += 900) Assert.That(at(now, i % 2 == 0 ? 9 : 8, 0), Is.EqualTo((false, 1)), "crossing " + i);
+            Assert.That(at(3000, 8, 0), Is.EqualTo((true, 1)));
+            int now = 4000;
+            for (int i = 0; i < 20; i++, now += 2900) Assert.That(at(now, i % 2 == 0 ? 9 : 8, 0), Is.EqualTo((false, 1)), "crossing " + i);
             Assert.That(at(now, 9, 0), Is.EqualTo((false, 1)));
-            Assert.That(at(now + 999, 10, 0), Is.EqualTo((false, 1)));
-            Assert.That(at(now + 1000, 10, 0), Is.EqualTo((true, 2)));
+            Assert.That(at(now + 2999, 10, 0), Is.EqualTo((false, 1)));
+            Assert.That(at(now + 3000, 10, 0), Is.EqualTo((true, 2)));
         }
 
         // ---- the whole mod with a relay that chats -------------------------------------------------------------------
@@ -881,33 +884,80 @@ namespace FFXU.Tests
         [Test]
         public void RegionChatFollowsTheGamesPlace()
         {
+            const string nowhere = "You are in no region now: nobody would hear you here.";
             using var p = new Player(_dir);
             p.Frames(20);
             p.Chat();
             Assert.That(p.Item("scope").Tabs.Any(t => t.Disabled), Is.False);
             p.Pick("scope", "1");
-            Assert.That(p.Item("head").Text, Is.EqualTo("In no region yet."));
+            Assert.That(p.Item("head").Text, Is.EqualTo(nowhere));
             p.Host.BoundKey(Id, "chat");
             Submit(p, "anybody?");
             Assert.That(p.Chat(), Is.Empty, "with no place there is no region to talk to");
-            Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* Region chat is off, or you are in no region yet.", "anybody?")));
+            Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* " + nowhere, "anybody?")));
             p.Place(20);
-            p.Frames(100);
+            p.Frames(220);
             Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 3) }));
+            Assert.That(p.Item("head").Text, Is.Not.EqualTo(nowhere), "the open window follows by itself");
             p.Enter();
             Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Region, 1, "anybody?") }));
-            // the load that was seen: the relay hears of one region, once the player stands in it
-            foreach (int place in new[] { 26, 25, 26 }) { p.Place(place, loading: true); p.Frames(80); }
+            // the load that was seen, and by way of a place of none: the relay hears of one region, once the player stands in it
+            foreach (int place in new[] { 26, 25, 0, 26 }) { p.Place(place, loading: true); p.Frames(220); }
             Assert.That(p.Chat(), Is.Empty);
             p.Place(26);
-            p.Frames(50);
+            p.Frames(180);
             Assert.That(p.Chat(), Is.Empty, "not at once");
-            p.Frames(30);
+            p.Frames(20);
             Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 4) }));
-            // no place again (the title screen): the talk of the last region goes on
+            // a place of no region: the relay is told, and the tab says why nothing goes out
             p.Place(0);
-            p.Frames(200);
+            p.Frames(180);
             Assert.That(p.Chat(), Is.Empty);
+            p.Frames(40);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11) }));
+            Assert.That(p.Item("head").Text, Is.EqualTo(nowhere));
+            Submit(p, "still there?");
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* " + nowhere, "still there?")));
+            // and switched off, that is what it says
+            p.Host.StepModSetting(Id, "chat_region", 1);
+            p.Frames(30);
+            Assert.That(p.Item("head").Text, Is.EqualTo("Region chat is off in Settings, Mods."));
+        }
+
+        [Test]
+        public void TheModsPageSaysThatChatIsOffUntilTurnedOn()
+        {
+            var manifest = ModManifest.Parse(File.ReadAllText(Path.Combine(Bundled, Id, ModManifest.FileName)), Id, out string error);
+            Assert.That(manifest, Is.Not.Null, error);
+            Assert.That(manifest.Description, Does.Contain("chat (off until you turn it on)"));
+            Assert.That(manifest.Description, Does.EndWith("a relay address."), "whole: FFXU cuts a description at 200 letters");
+        }
+
+        /// <summary>The buttons came with the pick, moved the list up and lay where the row had been: a click for one could hit the other.</summary>
+        [Test]
+        public void PickingAPlayerMovesNothingInTheWindow()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Host.BoundKey(Id, "chat");
+            Submit(p, "/who");
+            p.Say(WhoList(2, (9, "Tidus", 0, 2), (7, "Yuna", 0, 3)));
+            p.Frames(30);
+            string[] Kinds() => Enumerable.Range(0, p.Window("chat").Count).Select(i => p.Window("chat").Items[i].Kind + " " + p.Window("chat").Items[i].Id).ToArray();
+            string[] before = Kinds();
+            p.Chat();
+            Assert.That(p.Item("player").Tabs.Select(t => (t.Label, t.Disabled)), Is.EqualTo(new[] { ("Write to them", true), ("Block", true) }));
+            p.Pick("player", "block");
+            Assert.That(p.Chat(), Is.Empty, "nobody is picked");
+            p.Card(1);
+            Assert.That(p.Item("player").Tabs.All(t => t.Disabled), Is.True, "nobody blocks themselves");
+            p.Card(2);
+            Assert.That(p.Item("player").Tabs.Any(t => t.Disabled), Is.False);
+            Assert.That(Kinds(), Is.EqualTo(before));
+            p.Pick("player", "block");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Block(7, 1) }));
+            Assert.That((p.Item("player").Tabs[1].Label, string.Join("|", Kinds())), Is.EqualTo(("Unblock", string.Join("|", before))));
         }
 
         /// <summary>Sixteen in the room, the window open, and at once all the history the relay keeps.</summary>
@@ -1061,7 +1111,7 @@ namespace FFXU.Tests
             var rows = p.Item("players").Cards;
             Assert.That(rows.Select(r => r.Title + ":" + r.Mark), Is.EqualTo(new[] { "Yuna:", "Yunalesca:no DMs", "Yu:you" }));
             Assert.That(rows[0].Sub, Is.Not.Empty, "the region has its line");
-            Assert.That(p.Item("player"), Is.Null);
+            Assert.That(p.Item("player").Tabs.All(t => t.Disabled), Is.True);
             p.Card(1);
             p.Pick("player", "dm");
             Submit(p, "hello you");

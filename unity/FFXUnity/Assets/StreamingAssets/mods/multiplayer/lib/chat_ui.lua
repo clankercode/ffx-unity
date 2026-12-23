@@ -26,7 +26,7 @@ local function wait(ms)
   return s < 120 and s .. " s" or math.ceil(s / 60) .. " min"
 end
 local STATES = { [0] = "offline", [1] = "online", [2] = "reconnecting" }
-local NO_SCOPE = { [PARTY] = "Join a room to talk to your party.", [REGION] = "Region chat is off, or you are in no region yet.",
+local NO_SCOPE = { [PARTY] = "Join a room to talk to your party.", [REGION] = "Region chat is off, or you are in no region now.",
   [WORLD] = "World chat is off in Settings, Mods." }
 local REFUSED = {
   [0] = "The connection was lost: that line may not have arrived.",
@@ -133,7 +133,8 @@ end
 -- Why nothing can be said in a scope now, or nil.
 function ui:closed(scope)
   if scope == PARTY and not self.where.room:joined() then return NO_SCOPE[PARTY] end
-  if scope == REGION and (self.where.region() == 0 or bit32.band(self.talk.listen, Chat.HEAR_REGION) == 0) then return NO_SCOPE[REGION] end
+  if scope == REGION and bit32.band(self.talk.listen, Chat.HEAR_REGION) == 0 then return "Region chat is off in Settings, Mods." end
+  if scope == REGION and self.where.region() == 0 then return "You are in no region now: nobody would hear you here." end
   if scope == WORLD and bit32.band(self.talk.listen, Chat.HEAR_WORLD) == 0 then return NO_SCOPE[WORLD] end
   if scope == DM and not self.talk.partner then return "Pick somebody with Who first, or write /dm, a name and the line." end
 end
@@ -280,12 +281,14 @@ function ui:who_items(items)
         self:draw(ffxu.clock.ms())
       end }
   end
+  if n == 0 then return end
+  -- There from the start, grey until somebody is picked: the window stands on its lower edge, so buttons that came with the
+  -- pick would move the list up and lie where the row was, under the pointer.
   local row = self.picked and found.entries[self.picked]
-  if row and row.id ~= self.talk.me then
-    items[#items + 1] = { "tabs", { { id = "dm", label = "Write to them" },
-      { id = "block", label = self.talk:is_blocked(row.handle) and "Unblock" or "Block" } }, id = "player",
-      on_click = function(id) self:player(id, row) end }
-  end
+  if row and row.id == self.talk.me then row = nil end
+  items[#items + 1] = { "tabs", { { id = "dm", label = "Write to them", disabled = not row },
+    { id = "block", label = row and self.talk:is_blocked(row.handle) and "Unblock" or "Block", disabled = not row } }, id = "player",
+    on_click = function(id) if row then self:player(id, row) end end }
 end
 
 function ui:player(id, row)
@@ -372,7 +375,7 @@ function ui:line_items(items)
 end
 
 function ui:head()
-  if self.scope == REGION then return self.where.region_name() end
+  if self.scope == REGION then return self:closed(REGION) or self.where.region_name() end
   if self.scope == DM then
     local p = self.talk.partner
     if not p then return "Nobody to write to yet." end

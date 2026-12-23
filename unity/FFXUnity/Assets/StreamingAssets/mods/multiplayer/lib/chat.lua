@@ -592,6 +592,7 @@ function talk:subscribe(region, room)
     have_region = self.have[region] or "0" }
   if not self.send(message) then return end -- the next frame asks again
   self.sent = message
+  self.changed() -- the window names the region, or says why nothing can be said there
   -- a scope that is left, and joined again later, begins anew
   for k in pairs(self.whole) do
     if k == "world" and bit32.band(listen, chat.HEAR_WORLD) == 0 or k ~= "world" and (k ~= region or not hears_region) then self.whole[k] = nil end

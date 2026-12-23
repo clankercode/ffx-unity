@@ -55,10 +55,10 @@ end
 
 -- ---- where we are -----------------------------------------------------------------------------------------------------
 
--- Another region counts once its places have held for this long outside a battle and a load: the game may set the place
--- before the room loads, passes through others while it does (26, 25, 26 was seen), and who runs in and out over a border
--- is not sent at each step.
-regions.HOLD_MS = 1000
+-- Another region, or none, counts once it has held for this long (the relay's document, 6.10) outside a battle and a load:
+-- the game may set the place before the room loads, passes through others while it does (26, 25, 26 was seen), and who runs
+-- in and out over a border is not sent at each step.
+regions.HOLD_MS = 3000
 local AWAY = Pose.BATTLE + Pose.LOADING
 
 local tracker = {}
@@ -66,12 +66,11 @@ tracker.__index = tracker
 
 function regions.tracker() return setmetatable({ region = 0 }, tracker) end
 
--- Once a frame; answers true when `region` is another one now. s: ffxu.state. A battle and a load change nothing and start
--- the wait again. Neither does a place of no region change anything, or no place at all (the world map, a scene's own
--- room): the talk of the last region goes on there.
+-- Once a frame; answers true when `region` is another one now, 0 for a place of no region or no place at all. s: ffxu.state.
+-- A battle and a load change nothing and start the wait again.
 function tracker:tick(now, s)
   local region = regions.of(s.place)
-  if region == 0 or region == self.region or bit32.band(s.scene.bits, AWAY) ~= 0 then
+  if region == self.region or bit32.band(s.scene.bits, AWAY) ~= 0 then
     self.next = nil
     return false
   end
