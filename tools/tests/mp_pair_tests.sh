@@ -112,6 +112,9 @@ rm -r "$d"; mkdir "$d"; judged 1 'FAIL: first missing step: PairA is in the fiel
 canned "$d"; if mod_stopped "$d"; then bad "a good log reads as a stopped mod"; fi; ok
 echo '[mod multiplayer] frame: multiplayer/lib/pose.lua:(78,2-73): attempt to index a nil value' >> "$d/A.mod.log"
 [[ $(mod_stopped "$d") == 'the mod stopped: frame: multiplayer/lib/pose.lua:(78'* ]] || bad "a Lua error is not seen"; ok
+if bot_refused "$d"; then bad "a good bot reads as refused"; fi; ok
+echo '{"type":"Error","code":12,"code_name":"not_allowed","message":"room ABCD needs more"}' > "$d/bot.jsonl"
+[[ $(bot_refused "$d") == 'the relay refused the bot: room ABCD needs more' ]] || bad "a refused bot is not seen: $(bot_refused "$d")"; ok
 rm -r "$d"; mkdir "$d"
 two() {
     say 'at room=133 x=1 y=2 z=3' connected 'in code=ABCD mode=4' 'with PairA,PairB' 'figure shown name=PairB model=2 poses=3' > "$d/A.mod.log"
