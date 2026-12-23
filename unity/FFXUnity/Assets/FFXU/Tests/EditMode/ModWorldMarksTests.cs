@@ -224,5 +224,110 @@ namespace FFXU.Tests
             Assert.That(old, Is.EqualTo(new[] { "16", "16", "16", "16", "0" }), "the newer mod's markers do not count against them");
             host.UnloadAll();
         }
+
+        // ---- ttl (item 2) -----------------------------------------------------------------------------------------
+
+        [Test]
+        public void Api62PingsFadeOverTheirLastSecondAndGo()
+        {
+            double now = 100;
+            Write("pings", @"
+                ffxu.map_markers.set('stays', { room = 1, x = 0, y = 0, z = 0, icon = 'waypoint' })
+                ffxu.map_markers.set('ping', { room = 1, x = 1, y = 0, z = 0, icon = 'ping', ttl = 5 })
+                ffxu.on('update', function()
+                    local names = {}
+                    for i, r in ipairs(ffxu.map_markers.list()) do names[i] = r.id .. ':' .. tostring(r.ttl) end
+                    ffxu.log(table.concat(names, ' '))
+                end)
+            ", Toml("pings", 62));
+            var host = new ModHost(_services, _state, null, () => now);
+            host.LoadAll(_dir);
+            Assert.That(host.Find("pings").Running, Is.True, host.Find("pings").Error);
+            _state.Map = 1;
+
+            Assert.That(PingAlpha(host), Is.EqualTo(255));
+            now = 104;
+            Assert.That(PingAlpha(host), Is.EqualTo(255), "whole until its last second");
+            now = 104.5;
+            Assert.That(PingAlpha(host), Is.EqualTo(127));
+            now = 104.9;
+            Assert.That(PingAlpha(host), Is.InRange(24, 26));
+            host.BeginFrame();
+            Assert.That(host.Markers.Markers.Count, Is.EqualTo(2));
+            now = 105;
+            Assert.That(PingAlpha(host), Is.EqualTo(-1), "gone from the map at once");
+            host.BeginFrame();
+            Assert.That(host.Markers.Markers.Count, Is.EqualTo(1), "and from the mod's markers on the next frame");
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "pings"), Is.EqualTo("stays:nil"));
+            now = 1e9;
+            host.BeginFrame();
+            Assert.That(host.Markers.Markers.Count, Is.EqualTo(1), "a marker without a ttl stays");
+            host.UnloadAll();
+        }
+
+        private static int PingAlpha(ModHost host)
+        {
+            var list = new MapMarkerList(8);
+            host.Markers.Collect(list);
+            for (int i = 0; i < list.Count; i++) if (list[i].Look == MarkerKind.Ping) return list[i].Colour.a;
+            return -1;
+        }
+
+        [Test]
+        public void Api62SettingAMarkerAgainStartsItsTimeAgainAndAnExpiredOneFreesItsPlace()
+        {
+            double now = 0;
+            Write("again", @"
+                local function ping(id, ttl) return pcall(ffxu.map_markers.set, id, { room = 1, x = 0, y = 0, z = 0, icon = 'ping', ttl = ttl }) end
+                ping('a', 2)
+                for i = 1, 63 do ping('m' .. i, 2) end
+                local full = ping('over', 2)
+                ffxu.log(tostring(full))
+                local step = 0
+                ffxu.on('update', function()
+                    step = step + 1
+                    if step == 1 then ping('a', 2) end
+                    if step == 2 then ffxu.log(#ffxu.map_markers.list(), ping('over', 2), ffxu.map_markers.remove('m1')) end
+                    if step == 3 then ping('a', nil) end
+                end)
+            ", Toml("again", 62));
+            var host = new ModHost(_services, _state, null, () => now);
+            host.LoadAll(_dir);
+            Assert.That(LastLine(_services, "again"), Is.EqualTo("false"), "64 held, the 65th refused");
+            now = 1;
+            host.Fire(ModEvent.Update); // a, again: until 3
+            now = 2.5;
+            host.Fire(ModEvent.Update); // no frame between: the calls themselves see that the others went
+            Assert.That(LastLine(_services, "again"), Does.StartWith("1").And.Contain("true").And.EndsWith("false"));
+            host.Fire(ModEvent.Update); // a without a ttl now stays
+            now = 1000;
+            host.BeginFrame();
+            Assert.That(host.Markers.Markers.Count, Is.EqualTo(1));
+            Assert.That(host.Markers.Markers[0].Id, Is.EqualTo("a"));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api62RefusesATtlThatIsNoTime()
+        {
+            Write("bad-ttl", @"
+                local said = {}
+                for _, ttl in ipairs({ 0, -1, 0/0, 1/0, '5', true }) do
+                    local ok, why = pcall(ffxu.map_markers.set, 'm', { room = 1, x = 0, y = 0, z = 0, ttl = ttl })
+                    said[#said + 1] = tostring(ok) .. (string.find(why, ""'ttl'"", 1, true) and '' or '?')
+                end
+                ffxu.log(table.concat(said, ' '))
+            ", Toml("bad-ttl", 62));
+            Write("old-ttl", "ffxu.map_markers.set('m', { room = 1, x = 0, y = 0, z = 0, ttl = 1 })", Toml("old-ttl", 37));
+            double now = 0;
+            var host = new ModHost(_services, _state, null, () => now);
+            host.LoadAll(_dir);
+            Assert.That(LastLine(_services, "bad-ttl"), Is.EqualTo("false false false false false false"));
+            now = 50;
+            host.BeginFrame();
+            Assert.That(host.Markers.CountForMod("old-ttl"), Is.EqualTo(1), "an older mod's stray ttl means nothing, as before");
+            host.UnloadAll();
+        }
     }
 }
