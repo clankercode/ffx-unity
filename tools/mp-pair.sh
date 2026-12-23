@@ -1,0 +1,505 @@
+#!/usr/bin/env bash
+# Runs the bundled multiplayer mod live, against a relay on this machine, and ends with PASS or FAIL (lane B607).
+#
+#   FFXU_MP_BIN=DIR tools/mp-pair.sh --bot [options]    one player and ffxmp-bot, which walks a circle beside it
+#   FFXU_MP_BIN=DIR tools/mp-pair.sh --two [options]    two players: the first makes a Wander room, the second joins it
+#
+#   --host auto|test-box|local-box   where the players run (auto: test-box while it has a free hidden slot, else local-box)
+#   --player DIR                the player to sync (default: this checkout's .build/player/linux64)
+#   --no-sync                   use the player that is on the box already
+#   --mod DIR                   the mod to copy (default: this checkout's bundled mods/multiplayer)
+#   --devsave N                 the developer save both start on (default 7)
+#   --relay URL                 a relay that runs already: ws://127.0.0.1:PORT/ffxmp or tcp://127.0.0.1:PORT only
+#   --timeout S                 the whole wait, boots included (default 900)
+#   --shot                      a picture of each player's window at the end, into the run folder
+#
+# FFXU_MP_BIN is the folder with ffx-multiplayer-server and ffxmp-bot (or FFXU_TEST_RELAY_BIN names the server, and the
+# bot is beside it). Nothing here ever reaches the public relay: the relay listens on 127.0.0.1, a player on another box
+# gets to it through an ssh tunnel that listens on that box's 127.0.0.1, and any other address is refused.
+# Players start through tools/test-box.sh (not published) only. The mod runs from a copy, switched on and with a driver at its end that
+# calls what the window's buttons call; the checkout's own files are never changed.
+# Exit: 0 PASS, 1 FAIL (the first missing step is named), 2 wrong use. Logs: .scratch/mp-pair/runs/<stamp>/.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+testbox=${MP_PAIR_XLEFT:-$root/tools/test-box.sh (not published)} # another program in the tests only
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+die() { printf 'mp-pair: %s\n' "$*" >&2; exit 2; }
+note() { printf '[%4ds] %s\n' "$SECONDS" "$*" | tee -a "$dir/steps.log"; }
+
+# ---- parts without a player ------------------------------------------------------------------------------------------
+
+free_port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+# The port of a relay address on this machine, or a refusal. Only the literal 127.0.0.1: a name could lead anywhere.
+relay_port() {
+    [[ $1 =~ ^(ws|tcp)://127\.0\.0\.1:([1-9][0-9]{0,4})(/[A-Za-z0-9._/-]*)?$ ]] && (( BASH_REMATCH[2] < 65536 )) || return 1
+    printf '%s\n' "${BASH_REMATCH[2]}"
+}
+
+alive() { [[ -n ${1:-} && -r /proc/$1/stat ]] && [[ $(sed 's/.*) //; s/ .*//' "/proc/$1/stat" 2>/dev/null) != [ZX] ]]; }
+
+wait_port() { # PORT PID: until something listens there, while PID lives
+    local i
+    for i in $(seq 100); do
+        alive "$2" || return 1
+        python3 -I -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()' "$1" 2>/dev/null && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
+end_pid() { # PID of a child of this script: TERM, then KILL after 5 s
+    local i
+    alive "$1" && kill -TERM "$1" 2>/dev/null || true
+    for i in $(seq 50); do alive "$1" || break; sleep 0.1; done
+    alive "$1" && kill -KILL "$1" 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+}
+
+# Copies the mod to DST, switched on, with the watch on figures and the driver: SRC DST NAME create|join CODE
+prepare_mod() {
+    local src=$1 dst=$2 name=$3 role=$4 code=$5 f
+    [[ -f $src/mod.toml && -f $src/main.lua ]] || { echo "no mod at $src" >&2; return 1; }
+    rm -rf -- "$dst"; mkdir -p "$(dirname -- "$dst")"; cp -r -- "$src" "$dst"
+    find "$dst" -name '*.meta' -delete
+    sed -i 's/^enabled = false/enabled = true/' "$dst/mod.toml"
+    grep -q '^enabled = true' "$dst/mod.toml" || { echo "mod.toml has no 'enabled = false' to switch" >&2; return 1; }
+    mkdir -p "$dst/lib"
+    for f in "$dst"/main.lua "$dst"/lib/*.lua; do
+        [[ -f $f ]] && sed -i '1s/^/local ffxu = require("lib.pair") /' "$f" # on line 1: line numbers stay right
+    done
+    cat > "$dst/lib/pair.lua" <<'LUA'
+-- tools/mp-pair.sh: ffxu as the mod sees it, with a count of the poses each figure took for the room we are in.
+local real, figures = ffxu, {}
+local seen = { pair_figures = figures }
+if real.field and real.field.figure then
+  local function figure(spec)
+    local handle, why = real.field.figure(spec)
+    if not handle then
+      real.log("PAIR figure refused: " .. tostring(why))
+      return handle, why
+    end
+    local f = { name = spec.name, model = spec.model, visible = spec.visible ~= false, poses = 0 }
+    figures[#figures + 1] = f
+    return {
+      pose = function(_, p)
+        local ok, no = handle:pose(p)
+        if ok and f.visible and p.room == real.state.room.id then f.poses = f.poses + 1 end
+        return ok, no
+      end,
+      set = function(_, s)
+        local ok, no = handle:set(s)
+        if ok then
+          if s.visible ~= nil then f.visible = s.visible end
+          f.name, f.model = s.name or f.name, s.model or f.model
+        end
+        return ok, no
+      end,
+      remove = function() f.visible = false return handle:remove() end,
+    }
+  end
+  seen.field = setmetatable({ figure = figure }, { __index = real.field })
+end
+return setmetatable(seen, { __index = real })
+LUA
+    { printf '\ndo local NAME, ROLE, CODE = "%s", "%s", "%s"\n' "$name" "$role" "$code"; cat <<'LUA'; } >> "$dst/main.lua"
+-- tools/mp-pair.sh's driver: calls what the window's buttons call, one step at a time, and says so in the log.
+local step, since, notice, told = 0, 0, nil, {}
+local function say(text) ffxu.log("PAIR " .. text) end
+local function on_to(text) step, since = step + 1, 0 say(text) end
+ffxu.on("frame", function()
+  since = since + 1
+  if app.notice ~= notice then
+    notice = app.notice
+    if notice then say("notice: " .. notice) end
+  end
+  if step == 0 then
+    local me, place = ffxu.state.leader, ffxu.state.room
+    if since > 120 and me and me.x and place then
+      on_to(string.format("at room=%d x=%.2f y=%.2f z=%.2f", place.id, me.x, me.y, me.z))
+      app.connect(NAME, ROLE == "create" and 0x4FC3F7FF or 0xFFB74DFF)
+    end
+  elseif step == 1 then
+    if app.state() == "up" and since > 30 then on_to("connected") end
+  elseif step == 2 then
+    if room:joined() then on_to("in code=" .. room.code .. " mode=" .. room.mode)
+    elseif since % 120 == 1 and not app.busy() then
+      if ROLE == "create" then app.create("mp-pair", "", 4) else app.join(CODE, "") end
+    end
+  elseif step == 3 and #room:list() > 1 then
+    local names = {}
+    for _, m in ipairs(room:list()) do names[#names + 1] = m.name end
+    on_to("with " .. table.concat(names, ","))
+  end
+  for _, f in ipairs(ffxu.pair_figures) do
+    if f.name and f.poses >= 3 and not told[f.name] then
+      told[f.name] = true
+      say("figure shown name=" .. f.name .. " model=" .. tostring(f.model) .. " poses=" .. f.poses)
+    end
+  end
+end)
+end
+LUA
+}
+
+draws_figures() { grep -rqE 'field[.]figure' --include='*.lua' "$1"; } # does this mod show others at all?
+
+# What the logs of a run folder show: MODE bot|two, DIR, yes|no (does the mod draw figures). Prints a line per step that is
+# met, then PASS or FAIL and the first step that is not; exits 0 or 1.
+verdict() {
+    python3 -I - "$@" <<'PY'
+import json, os, re, struct, sys
+mode, folder, figures = sys.argv[1:4]
+A, B, BOT = "PairA", "PairB", "PairBot"
+
+def text(name):
+    try:
+        with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+def said(log, pattern):
+    return re.search(r"\[mod multiplayer\] PAIR " + pattern, log, re.M)
+
+def finish(steps):
+    for name, ok, detail in steps:
+        if not ok:
+            print("FAIL: first missing step: " + name + (" (" + detail + ")" if detail else ""))
+            return 1
+        print("ok: " + name + (" (" + detail + ")" if detail else ""))
+    if figures != "yes":
+        print("PASS (without figures: this mod does not draw the others yet)")
+    else:
+        print("PASS")
+    return 0
+
+def entered(log, who):
+    at, code = said(log, r"at room=(\d+)"), said(log, r"in code=([A-Z]{4}) mode=(\d+)")
+    return [
+        (who + " is in the field", bool(at), "room " + at.group(1) if at else ""),
+        (who + " is connected to the relay", bool(said(log, "connected")), ""),
+        (who + " is in a Wander room", bool(code) and code.group(2) == "4",
+         "code %s, mode %s" % code.groups() if code else ""),
+    ]
+
+def shows(log, who, other):
+    shown = said(log, "figure shown name=" + other + r" (.*)")
+    refused = said(log, "(figure refused: .*)")
+    return (who + " shows " + other + "'s figure", bool(shown), (shown or refused).group(1) if shown or refused else "")
+
+a = text("A.mod.log")
+steps = entered(a, A)
+if mode == "two":
+    b = text("B.mod.log")
+    steps += entered(b, B)
+    mine, theirs = (said(log, "in code=([A-Z]{4})") for log in (a, b))
+    steps.append(("both are in one room", bool(mine and theirs) and mine.group(1) == theirs.group(1), ""))
+    for log, who, other in ((a, A, B), (b, B, A)):
+        steps.append((who + " has " + other + " in its room", bool(said(log, "with .*" + other + r"\b")), ""))
+    if figures == "yes":
+        steps += [shows(a, A, B), shows(b, B, A)]
+    sys.exit(finish(steps))
+
+joined, ids, poses, short, capped = None, set(), [], 0, []
+for line in text("bot.jsonl").splitlines():
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue # the line being written
+    if not isinstance(m, dict):
+        continue
+    kind = m.get("type")
+    if kind == "RoomJoined":
+        joined = m.get("code")
+        ids |= {p.get("id") for p in m.get("members", []) if p.get("name") == A}
+    elif kind == "MemberJoined" and m.get("name") == A:
+        ids.add(m.get("id"))
+    elif kind == "Relayed" and m.get("channel") == 1 and m.get("from") in ids:
+        p = bytes.fromhex(m.get("payload_hex", ""))
+        if len(p) < 40 or p[0] != 1:
+            short += 1
+            continue
+        poses.append(struct.unpack_from("<H5f", p, 5))
+        if p[35] or p[39]:
+            capped.append((p[35], p[39]))
+room = said(a, r"at room=(\d+)")
+right = [p for p in poses if room and p[0] == int(room.group(1))]
+steps += [
+    (BOT + " joined the room", bool(joined), "code %s" % joined if joined else ""),
+    (A + "'s Poses reach " + BOT, len(poses) >= 3, "%d whole, %d not" % (len(poses), short)),
+    ("every Pose is whole", not short, "%d not" % short if short else ""),
+    ("caps and caps2 are 0 in every Pose", not capped, "caps %d, caps2 %d" % capped[0] if capped else ""),
+    ("the Poses name the room " + A + " is in", len(right) >= 3, "%d of %d" % (len(right), len(poses))),
+    (A + " has " + BOT + " in its room", bool(said(a, "with .*" + BOT + r"\b")), ""),
+]
+if figures == "yes":
+    steps.append(shows(a, A, BOT))
+sys.exit(finish(steps))
+PY
+}
+
+# ---- the boxes -------------------------------------------------------------------------------------------------------
+
+on() { local h=$1; shift; ssh -o BatchMode=yes "$h" "$@"; } # HOST COMMAND
+
+free_slots() { # HOST: its hidden slots that nobody holds (read from /proc/locks, so no lock is taken)
+    local slots=3; [[ $1 == local-box ]] && slots=2
+    on "$1" "n=0; for i in \$(seq $slots); do f=\$HOME/.ffxu-headless-\$i.lock; [ -e \"\$f\" ] || { n=\$((n+1)); continue; }
+        i=\$(stat -L -c %i \"\$f\"); grep -q \":\$i \" /proc/locks || n=\$((n+1)); done; echo \$n" 2>/dev/null || echo 0
+}
+
+pick_host() { # how many players it must have room for, those of this run that hold a slot already left out
+    if [[ $host != auto ]]; then echo "$host"
+    elif (( $(free_slots test-box) >= $1 )); then echo test-box
+    else echo local-box; fi
+}
+
+declare -A tunnel=() port_on=() remote_of=() synced=() launcher=() host_of=() run_of=() from=()
+relay='' bot='' port='' path=/ffxmp scheme=ws
+
+# Makes the relay reachable at 127.0.0.1 on HOST; port_on[HOST] is its port there.
+reach() {
+    local h=$1 try p
+    [[ -z ${port_on[$h]:-} ]] || return 0
+    if [[ $h == "$(hostname -s)" ]]; then port_on[$h]=$port; return 0; fi
+    for try in 1 2 3; do
+        p=$(on "$h" "python3 -I -c 'import socket; s = socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1])'") || continue
+        ssh -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+            -N -R "127.0.0.1:$p:127.0.0.1:$port" "$h" < /dev/null > "$dir/tunnel-$h.log" 2>&1 &
+        tunnel[$h]=$!
+        echo "tunnel-$h $!" >> "$dir/pids"
+        for _ in $(seq 50); do
+            alive "${tunnel[$h]}" || break
+            if on "$h" "python3 -I -c 'import socket; socket.create_connection((\"127.0.0.1\", $p), 1).close()'" 2>/dev/null; then
+                port_on[$h]=$p
+                note "tunnel: $h 127.0.0.1:$p leads to the relay here (pid ${tunnel[$h]})"
+                return 0
+            fi
+            sleep 0.2
+        done
+        end_pid "${tunnel[$h]}"; unset "tunnel[$h]"
+    done
+    return 1
+}
+
+start_player() { # A|B HOST create|join CODE
+    local who=$1 h=$2 role=$3 code=$4 mods
+    host_of[$who]=$h
+    if [[ -z ${remote_of[$h]:-} ]]; then remote_of[$h]=$("$testbox" --host "$h" dir); remote_of[$h]=${remote_of[$h]#*:}; fi
+    if (( sync )) && [[ -z ${synced[$h]:-} ]]; then
+        "$testbox" --host "$h" sync "$player" > "$dir/sync-$h.log" 2>&1 || { why="the player did not sync to $h ($dir/sync-$h.log)"; return 1; }
+        synced[$h]=1
+        note "player synced to $h"
+    fi
+    reach "$h" || { why="no tunnel to $h ($dir/tunnel-$h.log)"; return 1; }
+    prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" || { why="the mod did not copy"; return 1; }
+    mods=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who
+    on "$h" "mkdir -p '$mods'"
+    rsync -a "$dir/$who.mods/" "$h:$mods/" || { why="the mod did not reach $h"; return 1; }
+    from[$who]=$(date +%Y%m%d-%H%M%S)
+    # --lua-eval: only for its quit request and the player's own PID; its idle limit ends a player nobody stops
+    "$testbox" --host "$h" run --headless --timeout "$timeout" -- "--devsave=$devsave" --language=en --assume-focus \
+        --mods "--mods-dir=$mods" --allow-network-mods "--net-relay=$scheme://127.0.0.1:${port_on[$h]}$path" \
+        --lua-eval "--lua-eval-idle=$timeout" < /dev/null > "$dir/$who.run.log" 2>&1 &
+    launcher[$who]=$!
+    echo "player-$who $!" >> "$dir/pids"
+    note "Pair$who starts on $h (launcher pid $!)"
+}
+
+# The run folder of a player on its box: tools/test-box.sh (not published) ends its stamp with its own PID.
+find_run() {
+    local who=$1 found
+    [[ -z ${run_of[$who]:-} ]] || return 0
+    found=$(on "${host_of[$who]}" "ls -1d '${remote_of[${host_of[$who]}]}'/.scratch/*-${launcher[$who]} 2>/dev/null | sort | tail -n 1") || true
+    [[ -n $found && ! $(basename -- "$found") < ${from[$who]} ]] || return 1
+    run_of[$who]=$found
+    note "Pair$who's run on ${host_of[$who]}: $found"
+}
+
+pull_log() { # the mod's lines of a player's log, whole at every look
+    find_run "$1" || return 0
+    if on "${host_of[$1]}" "grep -aF '[mod multiplayer]' '${run_of[$1]}/player.log'" > "$dir/$1.new" 2>/dev/null; then
+        mv -f "$dir/$1.new" "$dir/$1.mod.log"
+    fi
+}
+
+ask_quit() { # the lua-eval channel's quit request (docs/dev-tools.md, "Lua eval"), once its folder is there
+    on "$1" "cd '$2/data/lua-eval' 2>/dev/null && [ ! -e req.json ] && umask 077 &&
+        printf '%s' '{\"id\":\"quit-pair\",\"cmd\":\"quit\",\"code\":\"\",\"session\":\"\",\"budget\":0,\"timeout\":0}' > req.json.pair &&
+        mv -f req.json.pair req.json" 2>/dev/null || true
+}
+
+# Signals the processes of one run on its box: those with this run's own data folder (or its stamp) as a whole argument,
+# the game before its launchers. HOST RUN SIGNAL
+signal_run() {
+    on "$1" "python3 -I - '$2' '$3'" <<'PY' || true
+import os, signal, sys
+run, sig = sys.argv[1], getattr(signal, "SIG" + sys.argv[2])
+data = "--data-dir=" + run + "/data"
+game, rest = [], []
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        if os.stat("/proc/" + pid).st_uid != os.getuid() or int(pid) == os.getpid(): continue
+        with open("/proc/" + pid + "/cmdline", "rb") as f: argv = f.read().decode("utf-8", "replace").split("\0")
+    except OSError: continue
+    if data in argv and argv[0].endswith("FFXUnity.x86_64"): game.append(int(pid))
+    elif data in argv or "--exe-arg=" + data in argv or os.path.basename(run) in argv: rest.append(int(pid))
+for pid in game or rest:
+    try: os.kill(pid, sig)
+    except OSError: pass
+PY
+}
+
+stop_player() {
+    local who=$1 pid=${launcher[$1]} h=${host_of[$1]} i
+    if alive "$pid"; then
+        find_run "$who" || true
+        for i in $(seq 30); do
+            [[ -z ${run_of[$who]:-} ]] || ask_quit "$h" "${run_of[$who]}"
+            alive "$pid" || break
+            sleep 1
+        done
+        if alive "$pid" && [[ -n ${run_of[$who]:-} ]]; then
+            note "Pair$who did not quit when asked: TERM"
+            signal_run "$h" "${run_of[$who]}" TERM
+            for i in $(seq 15); do alive "$pid" || break; sleep 1; done
+            if alive "$pid"; then signal_run "$h" "${run_of[$who]}" KILL; sleep 2; fi
+        fi
+    fi
+    end_pid "$pid"
+    # tools/test-box.sh (not published) brings the whole log home; after a KILL it may not have
+    if [[ -n ${run_of[$who]:-} ]]; then
+        rsync -a "$h:${run_of[$who]}/player.log" "$dir/$who.player.log" 2>/dev/null || true
+        on "$h" "rm -rf -- '${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who'" || true
+    fi
+}
+
+stopping=0
+stop_all() {
+    local who h
+    (( ! stopping )) || return 0
+    stopping=1
+    trap '' INT TERM HUP
+    set +e
+    for who in "${!launcher[@]}"; do stop_player "$who"; done
+    [[ -z $bot ]] || end_pid "$bot"
+    for h in "${!tunnel[@]}"; do end_pid "${tunnel[$h]}"; done
+    [[ -z $relay ]] || end_pid "$relay"
+    note "stopped: players ${launcher[*]:-none}, bot ${bot:-none}, tunnels ${tunnel[*]:-none}, relay ${relay:-none}"
+}
+
+gone() { # what of ours has ended although the run goes on
+    local who h
+    [[ -z $relay ]] || alive "$relay" || { echo "the relay ended"; return 0; }
+    for h in "${!tunnel[@]}"; do alive "${tunnel[$h]}" || { echo "the tunnel to $h ended"; return 0; }; done
+    for who in "${!launcher[@]}"; do alive "${launcher[$who]}" || { echo "Pair$who's player ended ($dir/$who.run.log)"; return 0; }; done
+    [[ -z $bot ]] || alive "$bot" || { echo "the bot ended ($dir/bot.log)"; return 0; }
+    if grep -qsF 'took too long and was stopped' "$dir"/*.mod.log; then echo "the mod was stopped for its time"; return 0; fi
+    return 1
+}
+
+start_bot() { # beside PairA, round the place it stands
+    local at code
+    at=$(sed -n 's/.*PAIR at room=\([0-9]*\) x=\(\S*\) y=\(\S*\) z=\(\S*\).*/\1 \2,\3,\4/p' "$dir/A.mod.log" | head -n 1)
+    code=$1
+    printf '{"op":"join","code":"%s"}\n' "$code" > "$dir/bot.in"
+    "$bin/ffxmp-bot" --server "127.0.0.1:$port" --name PairBot --color 0xffb74dff --presence-sim --room "${at%% *}" \
+        "--center=${at#* }" --radius 25 --lap 10 --linger never --hide Pong,PingTable,LinkTable,Ack \
+        < "$dir/bot.in" > "$dir/bot.jsonl" 2> "$dir/bot.log" &
+    bot=$!
+    echo "bot $!" >> "$dir/pids"
+    note "PairBot joins $code and walks round ${at#* } in room ${at%% *} (pid $bot)"
+}
+
+main() {
+    # not local: the EXIT trap (stop_all) reads them once main is gone
+    mode='' host=auto player=$root/.build/player/linux64 sync=1 mod='' devsave=7 url='' timeout=900 shot=0 bin=''
+    dir='' why='' figures=no second=0 code='' lines=0 met=0 status=1
+    local first who
+    mod=$root/unity/FFXUnity/Assets/StreamingAssets/mods/multiplayer
+    while (( $# )); do
+        case $1 in
+            --bot|--two) [[ -z $mode ]] || die "one of --bot and --two"; mode=${1#--}; shift; continue ;;
+            --no-sync) sync=0; shift; continue ;;
+            --shot) shot=1; shift; continue ;;
+            --host|--player|--mod|--devsave|--relay|--timeout) (( $# > 1 )) || die "$1 needs a value" ;;
+            *) usage ;;
+        esac
+        case $1 in
+            --host) host=$2 ;; --player) player=$2 ;; --mod) mod=$2 ;; --devsave) devsave=$2 ;;
+            --relay) url=$2 ;; --timeout) timeout=$2 ;;
+        esac
+        shift 2
+    done
+    [[ -n $mode ]] || usage
+    [[ $host =~ ^(auto|test-box|local-box)$ ]] || die "--host is auto, test-box or local-box"
+    [[ $devsave =~ ^[1-9][0-9]*$ ]] || die "--devsave is a developer save's number, 1 or more"
+    [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout is in seconds"
+    if [[ -n $url ]]; then
+        port=$(relay_port "$url") || die "--relay takes a relay on this machine only (ws://127.0.0.1:PORT/ffxmp or tcp://127.0.0.1:PORT), not $url"
+        scheme=${url%%:*} path=${url#*://127.0.0.1:"$port"}
+    fi
+    bin=${FFXU_MP_BIN:-}
+    [[ -n $bin || -z ${FFXU_TEST_RELAY_BIN:-} ]] || bin=$(dirname -- "$FFXU_TEST_RELAY_BIN")
+    [[ -n $bin ]] || die "set FFXU_MP_BIN to the folder with ffx-multiplayer-server and ffxmp-bot"
+    [[ -n $url || -x $bin/ffx-multiplayer-server ]] || die "no relay at $bin/ffx-multiplayer-server"
+    [[ $mode == two || -x $bin/ffxmp-bot ]] || die "no bot at $bin/ffxmp-bot"
+    (( ! sync )) || [[ -x $player/FFXUnity.x86_64 ]] || die "no player at $player: tools/unity.sh build linux64, or --no-sync"
+    [[ -f $mod/mod.toml ]] || die "no mod at $mod"
+
+    dir=$root/.scratch/mp-pair/runs/$(date +%Y%m%d-%H%M%S)-$$
+    mkdir -p "$dir"
+    : > "$dir/pids"
+    draws_figures "$mod" && figures=yes
+    trap stop_all EXIT
+    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+    SECONDS=0
+    note "mp-pair --$mode, logs in $dir"
+    if [[ -z $url ]]; then
+        port=$(free_port)
+        "$bin/ffx-multiplayer-server" --bind "127.0.0.1:$port" --handover > "$dir/relay.log" 2>&1 &
+        relay=$!
+        echo "relay $relay" >> "$dir/pids"
+        wait_port "$port" "$relay" || { echo "FAIL: the relay did not start ($dir/relay.log)"; exit 1; }
+        note "relay on 127.0.0.1:$port (pid $relay)"
+    fi
+    start_player A "$(pick_host "$([[ $mode == two ]] && echo 2 || echo 1)")" create '' || { echo "FAIL: $why"; exit 1; }
+
+    while :; do
+        for who in "${!launcher[@]}"; do pull_log "$who"; done
+        status=0
+        verdict "$mode" "$dir" "$figures" > "$dir/verdict.txt" || status=$?
+        met=$(grep -c '^ok: ' "$dir/verdict.txt" || true)
+        if (( met > lines )); then
+            while IFS= read -r first; do note "$first"; done < <(sed -n "$((lines + 1)),${met}p" "$dir/verdict.txt")
+            lines=$met
+        fi
+        (( status )) || break
+        if (( ! second )); then
+            code=$(sed -n 's/.*PAIR in code=\([A-Z]*\) .*/\1/p' "$dir/A.mod.log" 2>/dev/null | head -n 1) || true # no log yet
+            if [[ -n $code ]]; then
+                second=1
+                if [[ $mode == bot ]]; then start_bot "$code"
+                else start_player B "$(pick_host 1)" join "$code" || break; fi
+            fi
+        fi
+        why=$(gone) && break
+        (( SECONDS < timeout )) || { why="$timeout s are over"; break; }
+        sleep 2
+    done
+    if (( shot )); then
+        for who in "${!launcher[@]}"; do
+            [[ -n ${run_of[$who]:-} ]] || continue
+            "$testbox" --host "${host_of[$who]}" shot "$(basename -- "${run_of[$who]}")" "$dir/$who.png" > "$dir/$who.shot.log" 2>&1 \
+                || note "no picture of Pair$who ($dir/$who.shot.log)"
+        done
+    fi
+    stop_all
+    [[ -z $why ]] || (( ! status )) || echo "$why" >> "$dir/verdict.txt"
+    for who in "${!launcher[@]}"; do note "Pair$who ran on ${host_of[$who]}"; done
+    sed '/^ok: /d' "$dir/verdict.txt" | while IFS= read -r first; do note "$first"; done
+    exit "$status"
+}
+
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Tests of tools/mp-pair.sh without a player, a box or a relay (lane B607): the port, the refusals, the mod's copy, the
+# verdict from written logs, and whole runs over stand-ins (relay, bot, ssh, tools/test-box.sh (not published)) that check that nothing
+# this script started outlives it. Each stand-in is a real process with its own PID.
+#   tools/tests/mp_pair_tests.sh
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+t=$(mktemp -d)
+trap 'rm -rf -- "$t"' EXIT
+passed=0
+ok() { passed=$((passed + 1)); }
+bad() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+# shellcheck source=../mp-pair.sh
+source "$repo/tools/mp-pair.sh"
+
+# ---- the port -------------------------------------------------------------------------------------------------------
+p=$(free_port)
+[[ $p =~ ^[0-9]+$ ]] && (( p > 1023 && p < 65536 )) || bad "free_port gave '$p'"; ok
+python3 -I -c 'import socket, sys; s = socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1])))' "$p" || bad "port $p is not free"; ok
+
+# ---- refusals: exit 2, before anything starts ------------------------------------------------------------------------
+[[ $(relay_port ws://127.0.0.1:4000/ffxmp) == 4000 && $(relay_port tcp://127.0.0.1:33333) == 33333 ]] || bad "a loopback relay is refused"; ok
+mkdir -p "$t/bin" "$t/player"
+printf '#!/bin/sh\necho started >> "%s/started"\nexec sleep 300\n' "$t" > "$t/bin/ffx-multiplayer-server"
+cp "$t/bin/ffx-multiplayer-server" "$t/bin/ffxmp-bot"; cp "$t/bin/ffxmp-bot" "$t/player/FFXUnity.x86_64"
+chmod +x "$t"/bin/* "$t/player/FFXUnity.x86_64"
+refused() { # WHAT IT SAYS, ARGS...
+    local says=$1 status=0; shift
+    FFXU_MP_BIN=$t/bin MP_PAIR_XLEFT=/bin/false "$repo/tools/mp-pair.sh" "$@" > "$t/out" 2>&1 || status=$?
+    [[ $status == 2 ]] || bad "$* gave $status, not 2: $(cat "$t/out")"
+    grep -qF -- "$says" "$t/out" || bad "$*: no '$says' in: $(cat "$t/out")"
+    ok
+}
+for url in wss://relay.example/ffxmp ws://relay.example:80/ffxmp ws://10.0.0.2:4000/ffxmp ws://0.0.0.0:4000/ffxmp \
+    ws://127.0.0.1:4000@relay.example/ffxmp ws://127.0.0.1.relay.example:4000/ffxmp ws://localhost:4000/ffxmp \
+    127.0.0.1:4000 ws://127.0.0.1/ffxmp ws://127.0.0.1:70000/ffxmp "ws://127.0.0.1:4000/a b" "ws://127.0.0.1:4000/';id;'"; do
+    refused "a relay on this machine only" --bot --player "$t/player" --relay "$url"
+done
+refused "Runs the bundled multiplayer mod"
+refused "Runs the bundled multiplayer mod" --bot --what
+refused "one of --bot and --two" --bot --two
+refused "needs a value" --bot --relay
+refused "developer save" --bot --devsave 0
+refused "--host is" --bot --host relay.example
+refused "no player at" --bot --player "$t/none"
+refused "no mod at" --bot --player "$t/player" --mod "$t/none"
+status=0; env -u FFXU_MP_BIN -u FFXU_TEST_RELAY_BIN "$repo/tools/mp-pair.sh" --bot > "$t/out" 2>&1 || status=$?
+[[ $status == 2 ]] && grep -q FFXU_MP_BIN "$t/out" || bad "no FFXU_MP_BIN: $status"; ok
+[[ ! -e $t/started ]] || bad "a refused run started something"; ok
+
+# ---- the mod's copy --------------------------------------------------------------------------------------------------
+src=$repo/unity/FFXUnity/Assets/StreamingAssets/mods/multiplayer
+before=$(find "$src" -type f -exec sha256sum {} + | sort)
+prepare_mod "$src" "$t/mods/multiplayer" PairB join QWER
+[[ $before == "$(find "$src" -type f -exec sha256sum {} + | sort)" ]] || bad "the checkout's mod changed"; ok
+grep -q '^enabled = false' "$src/mod.toml" && grep -q '^enabled = true' "$t/mods/multiplayer/mod.toml" || bad "the copy is not on"; ok
+grep -qF 'NAME, ROLE, CODE = "PairB", "join", "QWER"' "$t/mods/multiplayer/main.lua" || bad "no driver in the copy"; ok
+for f in "$t"/mods/multiplayer/main.lua "$t"/mods/multiplayer/lib/*.lua; do
+    n=$(head -n 1 "$f" | grep -cF 'local ffxu = require("lib.pair")' || true)
+    if [[ $f == */pair.lua ]]; then [[ $n == 0 ]] || bad "pair.lua requires itself"
+    else [[ $n == 1 ]] || bad "$f does not go through lib.pair"; fi
+done; ok
+for lua in luajit luac; do # whichever is here reads the copy
+    command -v "$lua" > /dev/null || continue
+    for f in "$t"/mods/multiplayer/main.lua "$t"/mods/multiplayer/lib/*.lua; do
+        if [[ $lua == luajit ]]; then luajit -bl "$f" > /dev/null; else luac -p "$f"; fi || bad "$f does not read"
+    done; ok; break
+done
+mkdir -p "$t/plain"; echo 'x = 1' > "$t/plain/a.lua"
+if draws_figures "$t/plain"; then bad "figures where there are none"; fi; ok
+echo 'avatars.new(room, ffxu.field.figure)' > "$t/plain/a.lua"
+draws_figures "$t/plain" || bad "figures not seen"; ok
+
+# ---- the verdict -----------------------------------------------------------------------------------------------------
+pose() { # ROOM CAPS CAPS2: a whole Pose in hex
+    python3 -I -c 'import struct, sys
+r, a, b = map(int, sys.argv[1:])
+print(struct.pack("<BIH5fBBHfBBHB", 1, 7, r, 1, 2, 3, 0, 0, 0, 0, 0, -1, a, 255, 0, b).hex())' "$@"
+}
+say() { printf '[mod multiplayer] PAIR %s\n' "$@"; }
+canned() { # DIR: a good --bot run
+    rm -rf -- "$1"; mkdir -p "$1"
+    say 'at room=133 x=1.00 y=2.00 z=3.00' connected 'in code=ABCD mode=4' 'with PairA,PairBot' \
+        'figure shown name=PairBot model=2 poses=3' > "$1/A.mod.log"
+    {
+        echo '{"type":"RoomJoined","code":"ABCD","members":[{"id":1,"name":"PairA"},{"id":2,"name":"PairBot"}],"mode":4}'
+        for _ in 1 2 3; do echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 0 0)"'"}'; done
+        printf '{"type":"Rel' # the line being written
+    } > "$1/bot.jsonl"
+}
+judged() { # EXIT, THE LAST LINE'S START, MODE DIR FIGURES
+    local want=$1 says=$2 status=0; shift 2
+    verdict "$@" > "$t/out" || status=$?
+    [[ $status == "$want" && $(tail -n 1 "$t/out") == "$says"* ]] || bad "wanted $want '$says', got $status: $(cat "$t/out")"
+    ok
+}
+d=$t/logs
+canned "$d"; judged 0 'PASS' bot "$d" yes
+[[ $(tail -n 1 "$t/out") == PASS ]] || bad "a whole PASS says more: $(cat "$t/out")"; ok
+sed -i /figure/d "$d/A.mod.log"; judged 1 "FAIL: first missing step: PairA shows PairBot's figure" bot "$d" yes
+judged 0 'PASS (without figures' bot "$d" no
+canned "$d"; echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 2 0)"'"}' >> "$d/bot.jsonl"
+sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: caps and caps2 are 0 in every Pose (caps 2, caps2 0)' bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 64)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: caps and caps2' bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 9 0 0)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses name the room' bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 0 0)/0102/" "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach PairBot (0 whole, 3 not)" bot "$d" yes
+canned "$d"; sed -i 's/"from":1/"from":2/' "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach" bot "$d" yes
+canned "$d"; rm "$d/bot.jsonl"; judged 1 'FAIL: first missing step: PairBot joined' bot "$d" yes
+canned "$d"; sed -i 's/mode=4/mode=1/' "$d/A.mod.log"; judged 1 'FAIL: first missing step: PairA is in a Wander room' bot "$d" yes
+rm -r "$d"; mkdir "$d"; judged 1 'FAIL: first missing step: PairA is in the field' bot "$d" yes
+two() {
+    say 'at room=133 x=1 y=2 z=3' connected 'in code=ABCD mode=4' 'with PairA,PairB' 'figure shown name=PairB model=2 poses=3' > "$d/A.mod.log"
+    say 'at room=133 x=1 y=2 z=3' connected 'in code=ABCD mode=4' 'with PairA,PairB' 'figure shown name=PairA model=1 poses=3' > "$d/B.mod.log"
+}
+two; judged 0 PASS two "$d" yes
+sed -i /figure/d "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB shows PairA's figure" two "$d" yes
+two; sed -i 's/ABCD/WXYZ/' "$d/B.mod.log"; judged 1 'FAIL: first missing step: both are in one room' two "$d" yes
+two; rm "$d/B.mod.log"; judged 1 'FAIL: first missing step: PairB is in the field' two "$d" yes
+
+# ---- whole runs over stand-ins ---------------------------------------------------------------------------------------
+mkdir -p "$t/path" "$t/box"
+cat > "$t/bin/ffx-multiplayer-server" <<'EOF'
+#!/usr/bin/env python3
+import socket, sys
+host, port = sys.argv[sys.argv.index("--bind") + 1].split(":")
+s = socket.create_server((host, int(port)))
+while True: s.accept()[0].close()
+EOF
+cat > "$t/bin/ffxmp-bot" <<'EOF'
+#!/usr/bin/env bash
+cat "$STUB/bot.jsonl"
+exec sleep 300
+EOF
+# ssh HOST COMMAND: here. A tunnel (-N -R) is a listener on the port it was asked for.
+cat > "$t/path/ssh" <<'EOF'
+#!/usr/bin/env bash
+listen=''
+while [[ $1 == -* ]]; do
+    case $1 in -o) shift ;; -R) shift; listen=$1 ;; esac
+    shift
+done
+shift
+[[ -z $listen ]] || exec python3 -I -c 'import socket, sys
+s = socket.create_server(("127.0.0.1", int(sys.argv[1].split(":")[1])))
+while True: s.accept()[0].close()' "$listen"
+exec bash -c "$*"
+EOF
+# tools/test-box.sh (not published): `run` writes the log the driver would, and ends when it is asked to quit.
+cat > "$t/testbox" <<'EOF'
+#!/usr/bin/env bash
+shift 2
+case $1 in
+    dir) echo "box:$STUB/box" ;;
+    run)
+        printf '%s\n' "$@" > "$STUB/args"
+        run=$STUB/box/.scratch/$(date +%Y%m%d-%H%M%S)-$$
+        mkdir -p "$run/data/lua-eval"
+        name=A; [[ $* == */B\ * ]] && name=B
+        cat "$STUB/$name.log" > "$run/player.log"
+        until [[ -e $run/data/lua-eval/req.json ]]; do sleep 0.2; done
+        cp "$run/data/lua-eval/req.json" "$STUB/quit-$name" ;;
+esac
+EOF
+chmod +x "$t"/bin/* "$t/path/ssh" "$t/testbox"
+export STUB=$t
+canned "$d"; cp "$d/bot.jsonl" "$t/bot.jsonl"; cp "$d/A.mod.log" "$t/A.log"
+begin() { # MODE: starts a run in the background; $run is its PID, $out its output
+    rm -f "$t"/quit-*; : > "$t/out"
+    PATH=$t/path:$PATH FFXU_MP_BIN=$t/bin MP_PAIR_XLEFT=$t/testbox "$repo/tools/mp-pair.sh" "$@" \
+        --no-sync --host test-box --timeout 60 > "$t/out" 2>&1 &
+    run=$!
+}
+folder() { sed -n 's/.*, logs in //p' "$t/out"; }
+until_pid() { # NAME: the PID the run wrote down for it
+    local i p
+    for i in $(seq 150); do
+        p=$(sed -n "s/^$1 //p" "$(folder)/pids" 2>/dev/null || true)
+        [[ -z $p ]] || { echo "$p"; return 0; }
+        sleep 0.1
+    done
+    return 1
+}
+none_left() { # every PID the run wrote down is gone; its folder goes too
+    local name pid f; f=$(folder)
+    [[ -s $f/pids ]] || bad "no PIDs in $f"
+    while read -r name pid; do ! alive "$pid" || bad "$1: $name ($pid) still runs"; done < "$f/pids"
+    rm -rf -- "$f"
+    ok
+}
+ended() { status=0; wait "$run" || status=$?; }
+
+begin --bot; ended
+[[ $status == 0 ]] && grep -qE '\] PASS' "$t/out" || bad "a good --bot run gave $status: $(cat "$t/out")"; ok
+[[ -s $t/quit-A ]] || bad "the player was not asked to quit"; ok
+grep -qx -- --allow-network-mods "$t/args" && grep -qE '^--net-relay=ws://127\.0\.0\.1:[0-9]+/ffxmp$' "$t/args" \
+    && grep -qx -- --headless "$t/args" && grep -qx -- --devsave=7 "$t/args" || bad "the player's arguments: $(cat "$t/args")"; ok
+[[ -z $(ls -A "$t"/box/.scratch/pair-*/ 2>/dev/null) ]] || bad "the mod's copy stays on the box"; ok
+none_left "a good run"
+
+two; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
+begin --two; ended
+[[ $status == 0 && -s $t/quit-A && -s $t/quit-B ]] || bad "a good --two run gave $status: $(cat "$t/out")"; ok
+none_left "a good --two run"
+
+: > "$t/A.log" # a player that never gets anywhere
+begin --bot
+victim=$(until_pid relay) && until_pid player-A > /dev/null || bad "the run did not start: $(cat "$t/out")"
+kill -KILL "$victim"; ended
+[[ $status == 1 ]] && grep -q 'the relay ended' "$t/out" && grep -q 'first missing step: PairA is in the field' "$t/out" \
+    || bad "a killed relay gave $status: $(cat "$t/out")"; ok
+none_left "after the relay was killed"
+
+begin --bot
+victim=$(until_pid player-A) || bad "the run did not start: $(cat "$t/out")"
+kill -KILL "$victim"; ended
+[[ $status == 1 ]] && grep -q "PairA's player ended" "$t/out" || bad "a killed player gave $status: $(cat "$t/out")"; ok
+none_left "after the player was killed"
+
+begin --bot
+until_pid player-A > /dev/null || bad "the run did not start: $(cat "$t/out")"
+kill -TERM "$run"; ended
+[[ $status == 143 ]] || bad "TERM gave $status: $(cat "$t/out")"; ok
+none_left "after TERM"
+
+echo "mp_pair_tests: $passed checks passed"
