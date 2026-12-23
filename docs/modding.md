@@ -2,8 +2,9 @@
 
 FFXU runs small Lua mods beside the game: they read the game's state, react to its events, draw a panel or a toast,
 and ask for the few things the F12 panel can already ask for (speed, pause, a quick save). A mod cannot read or write
-files, start programs, use the network or change the game's memory. A changed file reloads its mod while the game
-runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
+files, start programs or change the game's memory. It cannot use the network either, with one exception the player
+has to allow: a mod that says `net = true` may hold one link to the multiplayer relay the player chose
+([API 56](#api-version-56)). A changed file reloads its mod while the game runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
 from Lua, key binds, the battle's battlers, more events and `ffxu.store`. A mod says which version it needs; an API 1
 mod runs on as before and doesn't see the API 2 calls.
 
@@ -45,6 +46,7 @@ description = "..."      # optional: one-line description shown on the mod's car
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
+net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -86,6 +88,15 @@ Changed from plain Lua:
   over 8,192 items; pattern matching checks the time budget; re-entrant native callbacks (`table.sort`, `string.gsub`,
   metamethods, `xpcall`, `coroutine.resume`) are depth-capped; `rawset` and `table.insert`/`remove`/`sort` refuse the
   read-only `ffxu` tables.
+- A string holds UTF-16 characters, not bytes. `string.byte` and `string.char` round-trip 0 to 255 for every mod
+  (since lane B596; before it `string.byte` gave 63 for 255, a fault in MoonSharp), so a string with one character per
+  byte can hold binary data. `string.byte` gives 63 (`?`) for a character above 255; `string.unicode` gives its code.
+  `string.format("%c", 0)` is empty: write a zero byte with `string.char(0)`.
+
+**The network.** There is no socket, no URL and no request call. `ffxu.net` ([API 56](#api-version-56)) is the only way
+out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
+network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
+owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -3192,6 +3203,234 @@ and failed to load still counts as on, as the Mods page shows it on.
 if ffxu.mods.enabled("magic-urn-helper") then return end
 ```
 
+## API version 56
+
+`api = 56` in `mod.toml` (lane B595, mp-net). Everything in API 1 to 55 stays; a mod at `api = 55` or lower sees none
+of the API 56 additions.
+
+### `ffxu.net`: one link to a multiplayer relay
+
+A mod can hold one link to an `ffx-multiplayer` relay and exchange whole messages with it. A message is a **frame
+body**: a Lua string with one character for each byte (0 to 255), whose first byte is the message's type. The relay's
+protocol document says what is in each; FFXU does not look inside the mod's messages.
+
+**Who may.** All of these, or every call answers `false, why`:
+
+1. `mod.toml` says `net = true`.
+2. The player turned on Settings › Mods › **Allow network mods** (off by default; `--allow-network-mods` turns it on for
+   one run). Turning it off closes every link at once.
+3. The run has a relay: `--net-relay=URL`, or the player's saved address. There is no built-in one. `URL` is
+   `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or `wss://host[:port]/path`. A bad `--net-relay` is an error,
+   never a fall back to the saved one; so is one without a value (`--net-relay=`, or `--net-relay URL` with a space).
+4. An automated run (`--selftest-*`, `--devsave=`, a benchmark) ignores the saved address and takes only a `--net-relay`
+   on this machine (`127.x.x.x`, `::1`, `localhost`).
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.net.allowed()` | `true`, or `false, why`: whether `connect` would be let through now |
+| `ffxu.net.connect{ name =, color =, features = }` | starts a link and returns it at once, or `false, why`. `name`: 1 to 24 characters, no control characters. `color`: `0xRRGGBBAA`. `features`: what to ask the relay for, a sum of 1 (chat), 2 (boot id, the default) and 4 (host handover). Any other key is an error. One link a mod; one `connect` a second |
+| `link:send(body)` | `true` when queued, else `false` and one word (below) |
+| `link:poll([max])` | the received bodies, oldest first: a list of up to `max` (64 at most, the default), empty when there are none. It stops early after 1 MiB. A closed link still gives what came before its end |
+| `link:state()` | the state's name (below) and a read-only `info` |
+| `link:stats()` | `{ ping, jitter, queued, queued_bytes, waiting, resumes, sent, received }`. `ping` and `jitter` are ms, and nil before the first answer; `queued` is what the relay has not confirmed; `waiting` is what `poll` has not taken |
+| `link:now()` | the relay's clock in ms, estimated, or nil before the first session |
+| `link:close()` | sends what is queued, says goodbye (Bye) and ends the link. The others in the room see the player leave |
+| `ffxu.on("net_state", function(state, why) end)` | the mod's own link changed its state |
+
+`info` holds `player_id`, `handle`, `motd`, `features` (what the relay granted), `boot` (the relay's run, as 16 hex digits
+in a string, or `""`), `session`, `resumed` and `why`. Player ids start at 1; before the first session it is 0.
+
+| State | Meaning |
+| --- | --- |
+| `connecting` | no session yet, or the last one is lost and a new one is being made |
+| `up` | messages flow |
+| `quiet` | nothing heard for 5 s; messages are still taken |
+| `resuming` | the connection broke; FFXU is bringing the same session back. `send` still works, in order |
+| `closed` | the end: this link does nothing more. `why` says the reason; `connect` again for a new one |
+
+**A lost connection.** The relay keeps a player's place for 30 s. FFXU reconnects by itself within that time, sends
+what the relay missed and gives the mod what it missed, each message once and in order; the mod sees `resuming`, then
+`up` with `info.resumed` true and the same `info.session`. When that fails, `net_state("connecting", why)` comes and then
+`up` with a **higher `info.session`**: the mod has a new player id and is in no room, and what was queued for the old
+session is dropped. So compare `info.session` at every `up`.
+
+**What `send` refuses.** `closed`; `offline` (no session yet); `type` (a message FFXU owns: Hello, Ping, ReportPing,
+Resume, Ack, Bye, ReportLink; also Admin, and any type the protocol does not have); `size` (over 1 MiB); `rate` (over 250
+messages or 900 KiB a second, under the relay's own limit); `full` (the relay has not confirmed the last 4,096
+messages or 4 MiB); `bytes` (a character over 255).
+
+**Keep polling.** The inbox holds 4,096 messages or 4 MiB. When it is full the link closes with `inbox full`; FFXU never
+drops a single message in silence. Messages arrive while the game is paused or a room loads. `frame` runs while the
+game is paused and `update` does not, so poll from `frame`. A `HostOffer` or `HostProbe` comes through `poll` like any
+other message, and the mod has to answer it.
+
+**What FFXU does itself.** The socket, TLS (a `wss://` certificate is always checked) and framing; Hello and the
+session's token, which no mod and no log sees; a ping each second, confirmations, reconnecting and Bye. All of it runs
+off the game's thread. A mod that stops, fails, reloads or is switched off says Bye, and so does the game when it quits.
+A link closed while it is `resuming` is `closed` for the mod at once; FFXU then tries for up to 5 s to reach the relay
+once more, only to say Bye. If it cannot (or the game quits, which waits half a second, or **Allow network mods** was
+turned off, after which FFXU dials nothing), the others see a lost player until the relay's 30 s are over.
+
+**When the relay ends it.** A message the relay cannot read ends the link for good, since sending it again would end the
+next one too. So does an operator's kick or ban: the link closes with the relay's words and does not come back by itself.
+
+**Reading bytes.** This Lua's `string.byte` answers 63 for a byte of 255; `string.unicode` answers every byte rightly.
+
+```lua
+-- mod.toml: api = 56, net = true
+local link, why = ffxu.net.connect{ name = "Tidus" }
+if not link then ffxu.log("no link: " .. why) return end
+local session = 0
+ffxu.on("net_state", function(state, why)
+  local _, info = link:state()
+  if state == "up" and info.session ~= session then
+    session = info.session            -- a new session: in no room
+    link:send("\2")                    -- ListRooms
+  elseif state == "closed" then
+    ffxu.ui.toast("Multiplayer: " .. why)
+  end
+end)
+ffxu.on("frame", function()
+  for _, body in ipairs(link:poll()) do
+    if body:unicode() == 0x82 then    -- RoomList: a little-endian count comes first
+      local low, high = body:unicode(2, 3)
+      ffxu.log("rooms: " .. (low + high * 256))
+    end
+  end
+end)
+```
+
+## API version 57
+
+`api = 57` in `mod.toml` (lane B596, mp-bytes; 56 is lane B595's, mp-net). Everything in API 1 to 55 stays; a mod at
+`api = 55` or lower sees none of the API 57 additions.
+
+Three tables for mods that build and read messages: `ffxu.bytes` (binary data), `ffxu.json` and `ffxu.clock`. All of it
+is pure computation: nothing reaches the game, a file or the network, so there is no setting to ask for and no gate.
+Each call costs the mod's budget by the bytes it works through.
+
+A **byte string** is a Lua string with one character per byte, 0 to 255. A character above 255 is an error in every
+call that takes one, never cut to its low byte: text goes through `utf8`, `str16` or `to_utf8`. The mod's own mistakes
+(a wrong type, a number that doesn't fit, a result over 1 MiB) are Lua errors; data that came from somewhere else and is
+broken gives `nil, why` or a failed reader, never an error. Time still counts: a handler has its 4 ms, so look at a
+peer's message's length (`#s`) before working through it, and refuse what is larger than your protocol needs.
+
+### `ffxu.bytes.writer`: build a message
+
+`ffxu.bytes.writer()` gives an empty writer. Every write gives the writer back, so calls chain. All numbers are
+little-endian. A writer holds up to 1 MiB (1,048,576 bytes); a write past that is an error.
+
+| Name | What it writes |
+| --- | --- |
+| `w:u8(n)`, `w:u16(n)`, `w:u32(n)` | A whole number from 0 to 255, 65535 or 4294967295. A fraction or a number out of range is an error, not wrapped. |
+| `w:i8(n)`, `w:i16(n)`, `w:i32(n)` | A signed whole number of 1, 2 or 4 bytes. |
+| `w:u64(v)` | 8 bytes. `v` is decimal text (`"18446744073709551615"`: 1 to 20 digits and nothing else), since a Lua number is exact only up to 2^53; a whole Lua number from 0 to 2^53 is taken too. |
+| `w:f32(x)`, `w:f64(x)` | An IEEE float of 4 or 8 bytes; infinities and NaN too. `f32` rounds to the nearest float; a finite number too large for one is an error. |
+| `w:bytes(s)` | A byte string as it is, without a length. |
+| `w:utf8(text)` | Text as UTF-8, without a length. |
+| `w:str16(text)` | A `u16` count of bytes, then the text as UTF-8 (up to 65535 bytes). |
+| `w:len()` | The bytes written so far. |
+| `w:str()` | The message as a byte string. The writer goes on: more can be written after it. |
+
+### `ffxu.bytes.reader`: take a message apart
+
+`ffxu.bytes.reader(s)` reads the byte string `s` (up to 1 MiB) from the front.
+
+| Name | What it reads |
+| --- | --- |
+| `r:u8()`, `r:u16()`, `r:u32()`, `r:i8()`, `r:i16()`, `r:i32()`, `r:f32()`, `r:f64()` | The next number. |
+| `r:u64()` | 8 bytes as decimal text. Compare it as text, or use `tonumber` when it is known to be small. |
+| `r:bytes([n])` | The next `n` bytes as a byte string; without `n`, all that are left. |
+| `r:utf8([n])` | The next `n` bytes as text; without `n`, all that are left. |
+| `r:str16()` | Text behind its `u16` count. |
+| `r:skip(n)` | Passes over `n` bytes; `true` when they were there. |
+| `r:left()` | How many bytes are left; 0 once the reader has failed. |
+| `r:pos()` | How many bytes were read. |
+| `r:ok()` | `false` once a read has failed. |
+
+A read that asks for more than is left, and text that isn't valid UTF-8, **fails the reader**: that read and every later
+one give 0, `"0"` (`u64`) or `""`, and `r:ok()` stays `false`. No read raises an error for what the data holds. So read
+a whole message without a check in between, then ask `r:ok()` once **before using any of it**.
+
+### More of `ffxu.bytes`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.bytes.to_utf8(text)` | The text's UTF-8 as a byte string. Half a surrogate pair (a name cut inside an emoji) becomes U+FFFD. |
+| `ffxu.bytes.from_utf8(s)` | The text of UTF-8 bytes, or `nil, why` when they aren't valid. |
+| `ffxu.bytes.deflate(s)` | `s` compressed: a raw deflate stream (RFC 1951, no zlib or gzip header). |
+| `ffxu.bytes.inflate(s, max)` | A raw deflate stream expanded, or `nil, why`. `max` (0 to 1048576) must be given: the most bytes the result may have, so a small message can't expand into a huge one. `why` is `over the cap`, `the stream ends early`, `there is data after the stream`, `not a deflate stream` or `too many blocks for its data` (tens of thousands of blocks that hold next to nothing, or more than 64 blocks with codes of their own for under 256 bytes each: only a sender that flushes its encoder that often makes those). Give the smallest `max` that will do, and refuse an `s` longer than `max` first: up to 64 KiB each then fits a handler even for a hostile stream (about 1.5 ms; 3 ms when `s` is longer), 1 MiB does not (9 ms for an ordinary one, up to 45 ms for a hostile one), and a call past its time stops the mod. |
+| `ffxu.bytes.fnv1a(s[, seed])` | The FNV-1a hash of `s`, 32 bits, as a number. `seed` (a hash so far) goes on from there: `fnv1a(b, fnv1a(a))` is `fnv1a(a .. b)`. For telling data apart, not for security. |
+| `ffxu.bytes.mul32(a, b)` | The low 32 bits of `a * b`, 0 to 4294967295. A Lua number loses them in a large product. Negative numbers down to -2147483648 count as their 32 bits. |
+| `ffxu.bytes.hex(s)` | `s` as lowercase hex, two digits a byte (up to 512 KiB of `s`). |
+| `ffxu.bytes.unhex(h)` | The bytes of hex digits in either case with nothing between them, or `nil, why`. |
+
+### `ffxu.json`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.json.encode(v)` | `v` (`nil`, a boolean, a number, a string or a table) as JSON text, or `nil, why`. |
+| `ffxu.json.decode(s)` | The value of JSON text, or `nil, why`; `why` ends in the place (`a value is missing at character 4`). |
+| `ffxu.json.list([t])` | Marks `t` (or a new table) as a list and gives it back, so it is written `[]` when it is empty. |
+
+- A table with the keys 1 to n and no gap is a list; a table whose keys are all text is an object; anything else (both
+  kinds, a gap, another kind of key) is refused with `why`, so nothing is left out unsaid. An empty table is `{}` unless
+  it was marked with `ffxu.json.list` or was decoded from a list (also when it was emptied since).
+- A metatable is not looked at: a mod's own object is written with its own fields, not its class's. FFXU's read-only
+  tables (`ffxu.state.party`) are written with what they show, except the lists made row by row as they are read (a save
+  scan's): those are written empty, so copy the rows you want first. `motion_frame` of a party member or battler is
+  worked out as it is read, so it is left out too: copy it into your own table if you need it.
+- JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there. `encode` refuses a gap before
+  a later entry (`[null,1]`), but nulls at the end leave no trace: `[1,null]` comes back as `[1]`, `[null]` as `[]`.
+  A text that is only `null` gives `nil` without a `why`.
+- Every number `encode` writes reads back as the same number, except that `-0` becomes `0`.
+- `decode` costs by the characters and by the values. 64 KiB of tiny values can take longer than a handler's 4 ms,
+  which stops the mod: check `#s` first, and keep a peer's JSON to a few KiB.
+- Text is limited to 64 KiB (65,536 characters) both ways, and tables to 8 deep. NaN, infinities and functions are
+  refused. An object's names are written in no promised order.
+- Strict JSON only: no comments, single quotes or trailing commas. When a name is said twice the last one counts.
+- The JSON is Lua text, not bytes: `ffxu.bytes.to_utf8(json)` before it goes into a binary message.
+
+### `ffxu.clock`
+
+`ffxu.clock.ms()` is a whole number of milliseconds that only goes up, for timeouts and round-trip times. Neither the
+game's speed, a pause nor a change of the system's clock moves it. Its zero means nothing: use differences only, and
+never compare it with another machine's.
+
+### Example: a small message
+
+A tag byte, a room number, a position, a 64-bit id and a name, then the same message compressed:
+
+<!-- ModBytesTests runs this block: keep it whole and its log lines the same. -->
+```lua
+local POSITION = 7
+
+local function build(p)
+  return ffxu.bytes.writer():u8(POSITION):u16(p.room):f32(p.x):f32(p.z):u64(p.id):str16(p.name):str()
+end
+
+local function parse(s)
+  local r = ffxu.bytes.reader(s)
+  if r:u8() ~= POSITION then return nil, "another kind of message" end
+  local p = { room = r:u16(), x = r:f32(), z = r:f32(), id = r:u64(), name = r:str16() }
+  if not r:ok() then return nil, "cut short" end        -- one check covers every read above
+  if r:left() > 0 then return nil, "too long" end
+  return p
+end
+
+local msg = build{ room = 69, x = 1.5, z = -20.25, id = "9007199254740993", name = "Zoë" }
+ffxu.log(#msg, ffxu.bytes.hex(msg:sub(1, 3)))           -- 25  074500
+
+local p = parse(msg)
+ffxu.log(p.room, p.x, p.z, p.id, p.name)                -- 69  1.5  -20.25  9007199254740993  Zoë
+ffxu.log(parse(msg:sub(1, 10)))                         -- nil  cut short
+
+local small = ffxu.bytes.deflate(msg:rep(20))
+local back, why = ffxu.bytes.inflate(small, 4096)       -- at most 4096 bytes, whatever the sender claims
+ffxu.log(back == msg:rep(20), why)                      -- true  nil
+ffxu.log(ffxu.bytes.inflate(small, 100))                -- nil  over the cap
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3232,11 +3471,23 @@ end)
 
 ## Checks
 
+- EditMode `ModBytesTests` (API 57, lane B596, mp-bytes): every number type at its limits and the refusals past them,
+  bytes written against bytes spelled out by hand, short reads and bad UTF-8 (the reader stays failed), the 1 MiB cap;
+  deflate against streams made by zlib, the inflate cap, cut, trailing and broken streams, streams of empty blocks
+  (refused by a count of blocks); published FNV-1a vectors;
+  JSON both ways, its limits and the texts it refuses; the clock on a set time; `string.byte`/`string.char` over 0 to
+  255; the API 57 section's example, run as it is written; all of it absent at API 55.
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
   JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
   gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `ModNet*Tests` (API 56, lane B595): the gates (the key, the switch, the relay's address, an automated run
+  reaching nothing but this machine); TCP framing; the session against a scripted relay and a clock the test moves
+  (resume, resend, counts, quiet, a full inbox, Bye, the token said nowhere); the link's limits; the Lua calls, what
+  ends a link and who hears `net_state`. `tools/tests/net_relay_tests.sh` runs them with a real relay on this machine
+  (`FFXU_TEST_RELAY_BIN`): TCP and WebSocket, connections cut under load with no message lost, the relay's own protocol
+  vectors, and a self-signed certificate refused. Without it those cases skip.
 - EditMode `NoAutoLifeApi54Tests` (API 54, lane B580): `ffxu.cheats.clear_eternal_autolife` absent at API 53;
   refused without `cheats = true` and with Allow cheat mods off (nothing reaches the game, one log line
   and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
