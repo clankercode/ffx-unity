@@ -14,7 +14,8 @@
 //! **Turns.** `MsRegistInputCue(chr, prio, turn, flag)` (`0x007b2430`; its Rust caller goes through the
 //! hook table since `docs/upstream/ffx-rust-battle-hook-routes.patch`) accepts a turn. An accepted cue
 //! (it returned non-zero) counts, the battle's first is turn 1, and the state is hashed right after the
-//! game's function: its caller then raises some overdrive gauges, which are hashed bytes.
+//! game's function, as the desktop mod does. Later in the same update hashed bytes can change: the caller
+//! can raise an overdrive gauge, and a monster's own command joins the queue whose count is hashed.
 //!
 //! **Menu point.** `TOSetBtlActiveChr(chr)` (`0x0089bb10`) opens the command window of an actor the player
 //! commands; noted when the window opened (the game's function does nothing with one open already).
@@ -271,6 +272,9 @@ pub struct Event {
     pub reserved: u32,
 }
 
+/// The C ABI's sizes, which `FfxGame.BattleSync.cs` declares again (`BattleSyncInteropTests`).
+const _: () = assert!(size_of::<Start>() == 324 && size_of::<Status>() == 28 && size_of::<Event>() == 40);
+
 /// The events kept: a long battle's turns and menu points several times over.
 pub const EVENTS: usize = 1024;
 
@@ -344,10 +348,45 @@ fn hex(bytes: &[u8]) -> String {
 struct Recorder {
     file: std::fs::File,
     path: PathBuf,
+    /// The bytes it may still write.
+    room: usize,
+}
+
+/// A recording's largest size: over a thousand battles' save blocks. It stops before the line that would
+/// pass it.
+const RECORDING_CAP: usize = 64 << 20;
+
+/// The open recording. Its lock is held while the disk is written, and never waited for under [`lock`]:
+/// a slow disk holds up the thread that writes, not the ones that poll the tap.
+static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
+
+fn recorder() -> MutexGuard<'static, Option<Recorder>> {
+    RECORDER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An event still to be written; a start with its save block.
+struct Unsaved {
+    event: Event,
+    start: Option<Box<(Start, [u8; SAVE_BLOCK_LEN])>>,
+}
+
+/// Writes the events kept for the recording, in their order.
+fn write_recording() {
+    let mut open = recorder();
+    // taken under the recorder's lock, so that two threads cannot swap two events
+    let unsaved = std::mem::take(&mut lock().unsaved);
+    let Some(r) = open.as_mut() else { return };
+    if let Err(why) = unsaved.iter().try_for_each(|u| r.write(u)) {
+        eprintln!("ffx battle tap: recording stopped: {}: {why}", r.path.display());
+        *open = None;
+        let mut s = lock();
+        s.recording = false;
+        s.unsaved.clear();
+    }
 }
 
 impl Recorder {
-    fn create(path: &Path) -> Result<Self, String> {
+    fn create(path: &Path, room: usize) -> Result<Self, String> {
         let shown = path.display();
         let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let folder = folder.canonicalize().map_err(|e| format!("{shown}: its folder: {e}"))?;
@@ -359,13 +398,19 @@ impl Recorder {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(path).map_err(|e| format!("{shown}: {e}"))?;
-        Ok(Self { file, path: path.to_owned() })
+        Ok(Self { file, path: path.to_owned(), room })
     }
 
-    fn line(event: &Event, start: &Start, block: &[u8]) -> String {
+    fn write(&mut self, unsaved: &Unsaved) -> Result<(), String> {
+        let line = Self::line(unsaved);
+        self.room = self.room.checked_sub(line.len()).ok_or("it reached its largest size")?;
+        self.file.write_all(line.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    fn line(Unsaved { event, start }: &Unsaved) -> String {
         let Event { battle, update, turn, a, b, c, .. } = *event;
-        let line = match event.kind {
-            EVENT_START => {
+        let line = match (event.kind, start.as_deref()) {
+            (EVENT_START, Some((start, block))) => {
                 let level = flate2::Compression::default();
                 let mut packed = flate2::write::DeflateEncoder::new(Vec::new(), level);
                 // writing into a Vec does not fail
@@ -379,11 +424,11 @@ impl Recorder {
                     "block_digest": format!("{:08x}", start.block_digest),
                 })
             }
-            EVENT_TURN => serde_json::json!({
+            (EVENT_TURN, _) => serde_json::json!({
                 "kind": "turn", "battle": battle, "update": update, "turn": turn, "actor": a,
                 "hash": format!("{b:08x}"),
             }),
-            EVENT_MENU => serde_json::json!({
+            (EVENT_MENU, _) => serde_json::json!({
                 "kind": "menu", "battle": battle, "update": update, "turn": turn, "actor": a,
             }),
             _ => serde_json::json!({
@@ -404,9 +449,10 @@ fn record_path() -> Option<PathBuf> {
 }
 
 /// Records every battle from now on into the new file `path`, with the tap armed under no rule.
-fn record_to(path: &Path) -> Result<(), String> {
-    let recorder = Recorder::create(path)?;
-    lock().recorder = Some(recorder);
+fn record_to(path: &Path, cap: usize) -> Result<(), String> {
+    let new = Recorder::create(path, cap)?;
+    *recorder() = Some(new);
+    lock().recording = true;
     arm(0);
     Ok(())
 }
@@ -430,7 +476,9 @@ struct State {
     /// Its newest accepted turn: number, actor, hash, update.
     turn: Status,
     ring: Ring,
-    recorder: Option<Recorder>,
+    /// Events are kept in `unsaved` for [`write_recording`].
+    recording: bool,
+    unsaved: Vec<Unsaved>,
     /// Its save block, as the start found it.
     block: [u8; SAVE_BLOCK_LEN],
 }
@@ -442,7 +490,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     generation: 0,
     abandoned: false,
     ring: Ring::new(),
-    recorder: None,
+    recording: false,
+    unsaved: Vec::new(),
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
     start: Start {
         battle: 0,
@@ -467,12 +516,9 @@ impl State {
     fn event(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3]) {
         let (battle, turn) = (self.start.battle, self.turn.turn);
         let event = self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
-        if let Some(r) = &mut self.recorder {
-            let line = Recorder::line(&event, &self.start, &self.block);
-            if let Err(e) = r.file.write_all(line.as_bytes()) {
-                eprintln!("ffx battle tap: recording stopped: {}: {e}", r.path.display());
-                self.recorder = None;
-            }
+        if self.recording {
+            let start = (kind == EVENT_START).then(|| Box::new((self.start, self.block)));
+            self.unsaved.push(Unsaved { event, start });
         }
     }
 
@@ -487,6 +533,17 @@ impl State {
 /// Never held while the game's code runs.
 fn lock() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Changes the state, then writes what that recorded, with the state's lock free again.
+fn tell(change: impl FnOnce(&mut State)) {
+    let mut s = lock();
+    change(&mut s);
+    let unsaved = !s.unsaved.is_empty();
+    drop(s);
+    if unsaved {
+        write_recording();
+    }
 }
 
 /// Arms the tap for battles that start from now on, hashing under `rules` (the protocol's Start rules
@@ -508,11 +565,12 @@ pub fn arm(rules: u32) -> bool {
 /// more (its end is told as unknown, at the last update the tap saw). One that is just starting is not
 /// tapped at all. What was captured stays readable.
 pub fn disarm() {
-    let mut s = lock();
-    ARMED.store(false, Ordering::Release);
-    s.generation += 1;
-    let update = s.turn.update.max(s.start.update);
-    s.end(update, RESULT_UNKNOWN, 0, 0);
+    tell(|s| {
+        ARMED.store(false, Ordering::Release);
+        s.generation += 1;
+        let update = s.turn.update.max(s.start.update);
+        s.end(update, RESULT_UNKNOWN, 0, 0);
+    });
 }
 
 /// Runs `f`, a load's way out of a battle (`battle::leave_battle`, `battle::force_end_battle`), and notes
@@ -533,7 +591,8 @@ pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, f: impl FnOnce(&mut M) -> R) 
 /// The game stopped: the next one in this process starts with the tap off.
 pub fn reset() {
     disarm();
-    lock().recorder = None;
+    lock().recording = false;
+    *recorder() = None;
 }
 
 pub fn status() -> Status {
@@ -564,7 +623,7 @@ pub fn register(table: &mut Table) {
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
     assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
     if let Some(path) = record_path() {
-        match record_to(&path) {
+        match record_to(&path, RECORDING_CAP) {
             Ok(()) => eprintln!("ffx battle tap: recording to {} (it holds a save)", path.display()),
             Err(e) => eprintln!("ffx battle tap: not recording: {e}"),
         }
@@ -601,22 +660,23 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     start.first_strike = i32::from(mem.read::<i8>(FIRST_ATTACK_SET));
     start.seed_digest = fnv1a(FNV_OFFSET, &start.seed_bytes());
     start.block_digest = fnv1a(FNV_OFFSET, &block);
-    let mut s = lock();
-    // the game freed a battle still running to start this one
-    s.end(start.update, RESULT_ABORTED, 0, 0);
-    // armed or disarmed by another thread while the game's function ran: this battle had begun already
-    if s.generation != generation {
-        return ret;
-    }
-    s.battles = s.battles.wrapping_add(1).max(1);
-    start.battle = s.battles;
-    start.rules = u32::from(s.rules);
-    s.start = start;
-    s.block = block;
-    s.turn = Status::default();
-    s.running = true;
-    s.abandoned = false;
-    s.event(EVENT_START, start.update, [start.scene, start.first_strike as u32, start.seed_digest]);
+    tell(|s| {
+        // the game freed a battle still running to start this one
+        s.end(start.update, RESULT_ABORTED, 0, 0);
+        // armed or disarmed by another thread while the game's function ran: this battle had begun already
+        if s.generation != generation {
+            return;
+        }
+        s.battles = s.battles.wrapping_add(1).max(1);
+        start.battle = s.battles;
+        start.rules = u32::from(s.rules);
+        s.start = start;
+        s.block = block;
+        s.turn = Status::default();
+        s.running = true;
+        s.abandoned = false;
+        s.event(EVENT_START, start.update, [start.scene, start.first_strike as u32, start.seed_digest]);
+    });
     ret
 }
 
@@ -626,15 +686,16 @@ fn on_regist_input_cue(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return ret;
     }
     let update = e.shared().clock.frame();
-    let mut s = lock();
-    if s.running {
-        s.turn.turn += 1;
-        s.turn.actor = args.arg(Conv::Cdecl, 0) & 0xff;
-        s.turn.hash = live_hash(&e.mem(), s.start.rules as u8);
-        s.turn.update = update;
-        let Status { actor, hash, .. } = s.turn;
-        s.event(EVENT_TURN, update, [actor, hash, 0]);
-    }
+    tell(|s| {
+        if s.running {
+            s.turn.turn += 1;
+            s.turn.actor = args.arg(Conv::Cdecl, 0) & 0xff;
+            s.turn.hash = live_hash(&e.mem(), s.start.rules as u8);
+            s.turn.update = update;
+            let Status { actor, hash, .. } = s.turn;
+            s.event(EVENT_TURN, update, [actor, hash, 0]);
+        }
+    });
     ret
 }
 
@@ -646,11 +707,12 @@ fn on_set_btl_active_chr(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     let is: u32 = e.mem().read(WINDOW_OPEN);
     let actor = args.arg(Conv::Cdecl, 0) & 0xff;
-    let mut s = lock();
-    if was == 0 && is != 0 && s.running {
-        let update = e.shared().clock.frame();
-        s.event(EVENT_MENU, update, [actor, 0, 0]);
-    }
+    let update = e.shared().clock.frame();
+    tell(|s| {
+        if was == 0 && is != 0 && s.running {
+            s.event(EVENT_MENU, update, [actor, 0, 0]);
+        }
+    });
     ret
 }
 
@@ -662,9 +724,11 @@ fn on_battle_end_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
         let how = args.arg(Conv::Cdecl, 3) as i8;
         let raw = if forced != 0 { u32::from(forced) } else { u32::from(kind.max(how).max(0) as u8) };
         let over = u32::from(END_GAME_OVER.get(&mem) != 0);
-        let mut s = lock();
-        let result = if s.abandoned { RESULT_ABORTED } else { result_of(forced, kind.max(how)) };
-        s.end(e.shared().clock.frame(), result, raw, over);
+        let update = e.shared().clock.frame();
+        tell(|s| {
+            let result = if s.abandoned { RESULT_ABORTED } else { result_of(forced, kind.max(how)) };
+            s.end(update, result, raw, over);
+        });
     }
     next.call(e, args)
 }
@@ -672,7 +736,8 @@ fn on_battle_end_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
 /// The frame boundary: a tapped battle the game freed without its end callback.
 fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if ARMED.load(Ordering::Acquire) && e.is_main() && STATUS.get(&e.mem()) == 0 {
-        lock().end(e.shared().clock.frame(), RESULT_ABORTED, 0, 0);
+        let update = e.shared().clock.frame();
+        tell(|s| s.end(update, RESULT_ABORTED, 0, 0));
     }
     next.call(e, args)
 }
@@ -697,8 +762,10 @@ mod tests {
         s.running = false;
         s.abandoned = false;
         s.ring = Ring::new();
-        s.recorder = None;
+        s.recording = false;
+        s.unsaved.clear();
         drop(s);
+        *recorder() = None;
         one
     }
 
@@ -767,7 +834,7 @@ mod tests {
         let mut e = game();
         e.mem().write_bytes(RECORDS, &records());
         CHR_TOP.set(&mut e.mem(), RECORDS);
-        record_to(&path).unwrap();
+        record_to(&path, RECORDING_CAP).unwrap();
         assert_eq!(status().armed, 1, "recording arms the tap");
         e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
         e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
@@ -804,16 +871,72 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_stops_before_it_passes_its_cap() {
+        let _one = fresh();
+        let folder = Folder::new("cap");
+        let mut e = game();
+        e.mem().write_bytes(RECORDS, &records());
+        CHR_TOP.set(&mut e.mem(), RECORDS);
+        let mut play = |name: &str, cap: usize| {
+            let path = folder.0.join(name);
+            record_to(&path, cap).unwrap();
+            e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+            for _ in 0..3 {
+                e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+            }
+            assert_eq!((status().armed, status().turn), (1, 3), "the tap goes on without its recording");
+            let open = recorder().is_some();
+            let s = lock();
+            let recording = (s.recording, s.unsaved.len(), open);
+            drop(s);
+            reset();
+            (std::fs::read_to_string(path).unwrap(), recording)
+        };
+        let (whole, recording) = play("whole.jsonl", RECORDING_CAP);
+        assert_eq!((whole.lines().count(), recording), (5, (true, 0, true)), "a start, three turns, the end");
+        // room for the start and two turns, and one byte too few for the third
+        let two: usize = whole.split_inclusive('\n').take(4).map(str::len).sum();
+        let (cut, recording) = play("cut.jsonl", two - 1);
+        assert_eq!(recording, (false, 0, false));
+        let kinds: Vec<_> = cut
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["kind"].clone())
+            .collect();
+        assert_eq!(kinds, ["start", "turn", "turn"], "whole lines only");
+    }
+
+    #[test]
+    fn a_slow_disk_does_not_hold_up_who_polls() {
+        let _one = fresh();
+        let folder = Folder::new("slow");
+        let path = folder.0.join("a.jsonl");
+        let mut e = game();
+        record_to(&path, RECORDING_CAP).unwrap();
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        // the disk is busy: whoever writes waits here
+        let disk = recorder();
+        let writer = std::thread::spawn(disarm);
+        while status().running == 1 {
+            std::thread::yield_now();
+        }
+        assert_eq!(told(1), [(EVENT_END, 1, 0, [RESULT_UNKNOWN, 0, 0])], "told while the disk is busy");
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        drop(disk);
+        writer.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2);
+    }
+
+    #[test]
     fn a_recording_never_lands_in_a_work_tree_or_over_a_file() {
         let _one = fresh();
         let folder = Folder::new("refuse");
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-        assert!(record_to(&repo.join("never.jsonl")).unwrap_err().contains("work tree"));
+        assert!(record_to(&repo.join("never.jsonl"), RECORDING_CAP).unwrap_err().contains("work tree"));
         assert!(!repo.join("never.jsonl").exists());
-        assert!(record_to(&folder.0.join("no/such/a.jsonl")).is_err());
+        assert!(record_to(&folder.0.join("no/such/a.jsonl"), RECORDING_CAP).is_err());
         let there = folder.0.join("there.jsonl");
         std::fs::write(&there, "kept").unwrap();
-        assert!(record_to(&there).is_err());
+        assert!(record_to(&there, RECORDING_CAP).is_err());
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "kept");
         assert_eq!(status().armed, 0, "a refusal leaves the tap off");
     }
@@ -1204,7 +1327,7 @@ mod tests {
             e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
             STATUS.set(&mut e.mem(), 1);
         };
-        let leave = |e: &mut Exec| leaving(&mut e.mem(), |m| leave_battle(m)).unwrap();
+        let leave = |e: &mut Exec| leaving(&mut e.mem(), leave_battle).unwrap();
         let end = |e: &mut Exec| {
             e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 0]).unwrap();
             let last = *told(0).last().unwrap();
