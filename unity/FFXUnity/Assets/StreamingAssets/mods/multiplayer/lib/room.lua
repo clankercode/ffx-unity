@@ -59,8 +59,9 @@ function room.write_settings(settings, changes, encode)
 end
 
 -- opts.decode(text), opts.encode(table): JSON. opts.on(event, ...): what changed, once each (all optional).
--- Events: "joined", "ready" (the replay is over), "left" (why), "member_joined" (member), "member_left" (member, why),
--- "member" (member), "settings", "host" (id), "error" (code, text), "announce" (member, payload), "pings".
+-- Events: "joined", "ready" (the replay is over), "left" (why), "member_joined"
+-- (member), "member_left" (member, why), "member" (member), "settings", "host" (id), "error" (code, text), "announce"
+-- (member, payload), "pings".
 function room.new(opts)
   local self = setmetatable({}, room)
   self.decode, self.encode = opts.decode, opts.encode
@@ -96,6 +97,8 @@ function room:list()
   for i, id in ipairs(self.order or {}) do out[i] = self.members[id] end
   return out
 end
+
+function room:count() return self.order and #self.order or 0 end
 
 function room:players()
   local n = 0
