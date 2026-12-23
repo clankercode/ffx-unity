@@ -52,6 +52,29 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B598 mp-native-routes: LANDED 29ac3534b (lane 677dae1c3)
+Multiplayer stage 1, native only. A carried ffx-rust patch (`docs/upstream/ffx-rust-battle-hook-routes.patch`, 8th in
+the list) routes six battle hooks the script interpreter used to call directly, so FFXU's Table::chain hooks see them;
+`native/ffx-unity-core/src/battle_routes.rs` with 7 chain tests (6 fail on the old copy). One Opus 5.6 high review
+round: pass, 0 majors, 4 minors; native 1185/0/4, battle A/B events equal to the unpatched baseline (sha256 f955ee35).
+Batch 273 POSTLAND OK (native clippy/build/install/test, EditMode 66/66). Follow-ups (minor): (a) a native replaced
+by Table::register/wrap is still skipped by scripts, and --hook-census then turns the route on and reports a dead hook
+as firing (latent, no hook does it today): mark replaced entries as hooked or flag them; (b) the bypass doc misses brnd
+0x007988f0, MsSetBtlCommand 0x00792d60, MsSetRamChr 0x0079b4f0 (battle-tap/battle-drive need these); (c) 14 of 1514
+natives have no table entry (Table::chain false): list them in the doc; (d) put the 0.5-5 ns per call cost in the .md.
+
+## B596 mp-bytes (mod API 57): LANDED bd65c39e3 (lane d3a0f15a5)
+Multiplayer stage 1, owner request 2026-12-23. `ffxu.bytes` (little-endian writer/reader, utf8/str16, deflate,
+`inflate(s, max)`, fnv1a, hex), `ffxu.json` (strict, 64 KiB, 8 deep), `ffxu.clock.ms()`; `string.byte` gives 255
+for byte 255 for every mod (vendored MoonSharp). Three Opus 5.6 high review rounds (stepped workflow
+`mp-bytes-review`): r1 1 major + 7 minors (inflate rebuilt its tables for every empty block: about 4 s for one
+message), r2 1 major + 2 minors (a hostile 36 KB stream took 5 ms; now refused after 0.9 ms), r3 pass. Batch 272
+POSTLAND OK 602/601/0/1. Follow-ups (minor, r3): (a) `ModInflate.cs:51` can refuse a valid stream from an
+unflushed zlib memLevel 1 encoder; the docs name only frequent flushing; (b) `ModJson.cs:128,283` about 1 in 10,000
+random doubles reads one ulp off on another client (f32 and whole numbers up to 2^53 exact); (c)
+`ModHost.Api57.cs:62` the u64 range error names 9007199254740990 as the limit, but 2^53 is accepted (text only).
+`max` = 1 MiB does not fit a handler; the docs say to refuse long streams by length first.
+
 ## B594 wedding-train-fabric: LANDED 944732ee8 (lane 154c3b0bf)
 Owner report hiku05 (build 285): the wedding train moved "like a jellyfish". Cause: its panels are separate drape
 chains sharing skin with nothing holding them together (seams stretched +309-752 % walking), and an underdamped rest
