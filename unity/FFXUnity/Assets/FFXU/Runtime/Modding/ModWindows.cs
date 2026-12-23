@@ -140,7 +140,12 @@ namespace FFXU.Modding
         /// <summary>The windows shown now (for the self-test).</summary>
         internal int Shown { get; private set; }
 
-        public ModWindows(ModHost host) => _host = host;
+        public ModWindows(ModHost host) { _host = host; _texts = new ModTextFields(host); }
+
+        /// <summary>API 58 (lane B597): the windows' text fields.</summary>
+        private readonly ModTextFields _texts;
+        internal ModTextFields TextsForTest => _texts;
+        internal bool Has(ModWindow w) => _views.ContainsKey(w);
 
         /// <summary>EditMode tests: attaches directly to a test layer without a live UIDocument.</summary>
         public void AttachForTest(VisualElement layer, VisualElement pcLayer = null)
@@ -251,6 +256,7 @@ namespace FFXU.Modding
         public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
+            _texts.BeginMoves(); // lane B597: a window moved in the tree keeps its typed-in field's focus
             UnderMinimapRoom(s);
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
@@ -350,6 +356,7 @@ namespace FFXU.Modding
                 }
             }
             _anchoredShown = shown;
+            _texts.EndMoves();
         }
 
         /// <summary>
@@ -360,6 +367,7 @@ namespace FFXU.Modding
         internal void TickFollow(Snapshot s, bool hidden, bool battle, bool gameMenu, ModHudView hudView)
         {
             if (!Attach()) return;
+            _texts.BeginMoves();
             int shown = _anchoredShown;
             _placedFollow.Clear();
             var windows = _host.Windows;
@@ -396,6 +404,8 @@ namespace FFXU.Modding
                 if (want) shown++;
             }
             Shown = shown;
+            _texts.EndMoves();
+            _texts.Settle(this);
             Keys();
             GamepadScroll();
         }
@@ -419,7 +429,7 @@ namespace FFXU.Modding
         private static bool PlayerWorksIn(ModWindow w)
         {
             if (w.Follow >= 0 || w.Bare || !w.Interactive || w.AvoidHud) return false;
-            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null) return true;
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null || w.Items[i].Kind == ModItemKind.TextInput) return true;
             return false;
         }
 
@@ -1414,6 +1424,15 @@ namespace FFXU.Modding
                     else { while (v.FlowViews.Count <= idx) v.FlowViews.Add(null); v.FlowViews[idx] = flow; }
                     return scroll;
                 }
+                case ModItemKind.TextInput:
+                {
+                    // the place alone: the field in it goes with its id (ModTextFields)
+                    var place = new VisualElement { name = "mod-text-input", pickingMode = PickingMode.Ignore };
+                    place.style.marginTop = 3; place.style.marginBottom = 3;
+                    place.style.maxWidth = Length.Percent(100);
+                    place.style.flexShrink = 0;
+                    return place;
+                }
                 default: return TextLabel(15, TextColor);
             }
         }
@@ -1857,6 +1876,7 @@ namespace FFXU.Modding
                     case ModItemKind.Section: RenderSection(e, item); break;
                     case ModItemKind.Cards: RenderCards(v, i, (ScrollView)e, item); break;
                     case ModItemKind.Table: RenderTable(v, (ScrollView)e, item); break;
+                    case ModItemKind.TextInput: _texts.Place(w, item, e); break;
                     case ModItemKind.Flow:
                     {
                         var scroll = (ScrollView)e;
@@ -3001,6 +3021,7 @@ namespace FFXU.Modding
 
         internal void Dispose()
         {
+            _texts.Dispose();
             foreach (var v in _views.Values) { v.Drag?.Dispose(); v.Root.RemoveFromHierarchy(); }
             _views.Clear();
             _full?.RemoveFromHierarchy();
