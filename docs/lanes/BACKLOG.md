@@ -48,6 +48,13 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   `LuaEvalTests.cs` is wrong.
 - (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
   283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
+- (g) `ModdingTests.SmartAutobattle2ReviewDefaultProfileNoResumePassesTheFreeStepFloor` and
+  `AutoRunUntilTests.EndReasonReachesTheModWindowAndToast`: release 291 (2026-12-23) failed both once in the full run, with
+  the machine at a load of 40 to 58 from other projects; both passed in the rerun of the two. The first stopped at
+  `SabHostOn`: smart-autobattle was stopped for "loading: over its 500 ms budget". The second found no `autorun` window
+  after the same mod's load; its message does not say why, so the same cause is likely but not shown. No change since
+  build 290 touches the mod, the test or `ModBudget`. Fix at the cause (RULES, B543): a test that is not about the load
+  budget should not be able to fail on it. Reproduce under load first; let `CreateHost` assert `Running` with the mod's error.
 
 
 
