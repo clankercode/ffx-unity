@@ -409,7 +409,7 @@ fn record_to(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The one gate every hook reads first.
+/// The one gate every hook reads first. Changed only under [`lock`], with [`State::generation`].
 static ARMED: AtomicBool = AtomicBool::new(false);
 
 struct State {
@@ -419,6 +419,8 @@ struct State {
     battles: u32,
     /// A tapped battle runs.
     running: bool,
+    /// Bumped by every [`arm`] and [`disarm`]: a battle start that spans one is not tapped.
+    generation: u64,
     /// The newest battle's start; `battle` 0 before the first.
     start: Start,
     /// Its newest accepted turn: number, actor, hash, update.
@@ -433,6 +435,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     rules: 0,
     battles: 0,
     running: false,
+    generation: 0,
     ring: Ring::new(),
     recorder: None,
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
@@ -489,16 +492,20 @@ pub fn arm(rules: u32) -> bool {
     if rules & (RULE_PARITY_V2 | RULE_PVP) != 0 {
         return false;
     }
-    lock().rules = rules;
+    let mut s = lock();
+    s.rules = rules;
+    s.generation += 1;
     ARMED.store(true, Ordering::Release);
     true
 }
 
 /// Disarms it: every hook only calls `next` again, and a tapped battle under way is not followed any
-/// more (its end is told as unknown, at the last update the tap saw). What was captured stays readable.
+/// more (its end is told as unknown, at the last update the tap saw). One that is just starting is not
+/// tapped at all. What was captured stays readable.
 pub fn disarm() {
-    ARMED.store(false, Ordering::Release);
     let mut s = lock();
+    ARMED.store(false, Ordering::Release);
+    s.generation += 1;
     let update = s.turn.update.max(s.start.update);
     s.end(update, RESULT_UNKNOWN, 0, 0);
 }
@@ -562,6 +569,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         start.encounter_b = u32::from(mem.read::<u8>(ENCOUNT_TYPE + 1));
         mem.read_bytes(SAVE_BLOCK, &mut block);
     }
+    let generation = lock().generation;
     let ret = next.call(e, args);
     let mem = e.mem();
     // no file for the formation: nothing started
@@ -576,6 +584,10 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let mut s = lock();
     // the game freed a battle still running to start this one
     s.end(start.update, RESULT_ABORTED, 0, 0);
+    // armed or disarmed by another thread while the game's function ran: this battle had begun already
+    if s.generation != generation {
+        return ret;
+    }
     s.battles = s.battles.wrapping_add(1).max(1);
     start.battle = s.battles;
     start.rules = u32::from(s.rules);
@@ -1031,8 +1043,16 @@ mod tests {
         mem.write(RND, 0xdead_beefu32);
         mem.write(RAND_FIXED, 0xdeadu16);
         mem.write(SAVE_BLOCK + 0x3d48, 0xffff_ffffu32);
-        if args.arg(Conv::Cdecl, 3) == 9 {
-            return Ret::eax(0);
+        match args.arg(Conv::Cdecl, 3) {
+            9 => return Ret::eax(0),
+            // the C# thread, while the game's function runs
+            8 => disarm(),
+            7 => {
+                disarm();
+                assert!(arm(0));
+            }
+            6 => assert!(arm(0)),
+            _ => {}
         }
         mem.write(FIELDS, 0x46i16);
         mem.write(GROUP, 6u8);
@@ -1116,6 +1136,35 @@ mod tests {
         STATUS.set(&mut e.mem(), 0);
         assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 9]).unwrap(), 0);
         assert_eq!(start_into(None), None);
+    }
+
+    #[test]
+    fn a_battle_the_tap_was_disarmed_in_while_it_started_is_not_tapped() {
+        let _one = fresh();
+        let mut e = game();
+        e.mem().write_bytes(RECORDS, &records());
+        CHR_TOP.set(&mut e.mem(), RECORDS);
+        // inside MsBattleExe: 8 disarmed, 7 disarmed and armed again, 6 armed again
+        for slot in [8, 7, 6] {
+            assert!(arm(0));
+            assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, 0, 0, slot]).unwrap(), 0x1234);
+            assert_eq!(status().running, 0, "slot {slot}");
+            assert!(arm(0));
+            e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+            assert_eq!((told(0), status().turn), (vec![], 0), "slot {slot}: not taken up in the middle");
+        }
+        // the next battle is tapped whole
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        assert_eq!((status().running, told(0).len()), (1, 1));
+        // a battle tapped before it is closed once, by the disarm
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 8]).unwrap();
+        assert_eq!(told(1), [(EVENT_END, 1, 0, [RESULT_UNKNOWN, 0, 0])]);
+        // or as aborted, where only an arm fell into the start of the battle over it
+        assert!(arm(0));
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 6]).unwrap();
+        assert_eq!(told(3), [(EVENT_END, 2, 0, [RESULT_ABORTED, 0, 0])]);
+        assert_eq!(status().running, 0);
     }
 
     #[test]
