@@ -35,6 +35,8 @@ namespace FFXU.Tests
             internal int Frame = 1000;
             /// <summary>Something of FFXU's or the game's hides the mods' windows (a movie, the Esc menu).</summary>
             internal bool Hidden;
+            /// <summary>FFXU's Esc menu is open: "pc_menu" windows are over it.</summary>
+            internal bool PcMenu;
 
             internal TypeStage(ModHost mods, Action<TypeStage> before = null)
             {
@@ -64,10 +66,14 @@ namespace FFXU.Tests
             {
                 ModKeys.FrameForTest = ++Frame;
                 var snap = new FFXU.Api.Snapshot();
+                Views.SetPcMenu(PcMenu, otherHidden: false);
                 Views.TickAnchored(snap, hidden: Hidden, battle: false, gameMenu: false, now: Frame / 60.0, paused: false);
                 Views.TickFollow(snap, hidden: Hidden, battle: false, gameMenu: false, hudView: null);
                 Panel.LayoutAt(1280, 720, 1f);
             }
+
+            /// <summary>Long enough without an ask for a mod to be heard again after the player left its field.</summary>
+            internal void Quiet() { Frame += 61; Tick(); }
 
             internal ModWindow Window(string mod, string id = "w") => Mods.Find(mod).OpenWindows.First(w => w.Id == id);
             internal ModTextInput Input(string mod, string id, string window = "w") => Window(mod, window).Inputs.First(i => i.Id == id);
@@ -642,6 +648,7 @@ namespace FFXU.Tests
             s.Tick();
             Redraw(s);
             Assert.That(s.FocusedId, Is.Null);
+            s.Quiet();
             for (int i = 0; i < 2; i++) { s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x"); s.Tick(); }
             Assert.That(s.FocusedId, Is.EqualTo("a"), "off and on again asks anew");
         }
@@ -726,20 +733,161 @@ namespace FFXU.Tests
             }
         }
 
-        [Test]
-        public void ModTextInputFocusEveryFrameCannotHoldThePlayer()
+        // The mods' "update" is about 30 a second: at 60 fps and more its asks are frames apart.
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(10)]
+        public void ModTextInputFocusAskedAgainAndAgainCannotHoldThePlayer(int framesApart)
         {
             Write("f", FocusMod, Toml("f", 58));
             using var s = new TypeStage(Load());
+            void Asks(int count)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    for (int n = 1; n < framesApart; n++) s.Tick();
+                    Redraw(s);
+                    Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "ask " + i);
+                }
+            }
             Redraw(s);
             Assert.That(s.FocusedId, Is.EqualTo("b"));
             s.Key(KeyCode.Escape);
-            for (int i = 0; i < 5; i++) Redraw(s);
-            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "asks on frames in a row are one ask");
-            s.Tick();
-            s.Tick();
+            Asks(130 / framesApart); // over two seconds: each ask starts the wait again
+            s.Quiet();
             Redraw(s);
-            Assert.That(s.FocusedId, Is.EqualTo("b"), "a later one is a new ask");
+            Assert.That(s.FocusedId, Is.EqualTo("b"), "after a quiet second an ask is heard again");
+
+            s.MouseAt(new Vector2(1200, 700));
+            Asks(4);
+            s.Quiet();
+            Redraw(s);
+            s.PadPress(default, cancel: true);
+            Asks(4);
+        }
+
+        [Test]
+        public void ModTextInputFocusTurnedOnAndOffCannotHoldThePlayer()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', focus = on }", "on = true\nffxu.on('battle_start', function() on = not on draw() end)");
+            Assert.That(s.FocusedId, Is.EqualTo("a"));
+            s.Key(KeyCode.Escape);
+            for (int i = 0; i < 130; i++)
+            {
+                s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+                s.Tick();
+                Assert.That(s.FocusedId, Is.Null, "frame " + i);
+            }
+        }
+
+        // What the player does with the mod is an ask of the player's own: its button or its key opens the field at once.
+        [Test]
+        public void ModTextInputFocusFromThePlayersOwnActionIsHeardAtOnce()
+        {
+            Write("f", "ffxu.ui.window('w', { items = { { 'text_input', id = 'a' }, { 'button', 'Chat', on_click = function() ffxu.ui.focus('w', 'a') end } } })\n" +
+                "ffxu.on('key', function() ffxu.ui.focus('w', 'a') end)\n" +
+                "ffxu.on('room_enter', function() ffxu.ui.focus('w', 'a') end)\n", Toml("f", 58));
+            using var s = new TypeStage(Load());
+            Redraw(s);
+            s.Key(KeyCode.Escape);
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null);
+            s.Mods.Click(s.Window("f"), 1);
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "its button");
+            s.Key(KeyCode.Escape);
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null);
+            s.Mods.BoundKey("f", "chat");
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "its key");
+        }
+
+        // FFXU's Esc menu holds the input in its own way (PcCaptured), and "pc_menu" windows are on the screen over it.
+        [Test]
+        public void ModTextInputFocusByCodeLeavesTheEscMenuItsKeys()
+        {
+            Write("f", "function draw(on) ffxu.ui.window('w', { show = 'pc_menu', items = { { 'text_input', id = 'a', focus = on } } }) end\ndraw(false)\n" +
+                "ffxu.on('room_enter', function() ffxu.ui.focus('w', 'a') end)\n" +
+                "ffxu.on('battle_start', function() draw(true) end)", Toml("f", 58));
+            using var s = new TypeStage(Load(), stage => { stage.PcMenu = stage.Hidden = true; stage.Game.CapturePcMenu(true); });
+            Assert.That(s.Views.IsShown(s.Window("f")), Is.True, "over the menu");
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null, "ffxu.ui.focus");
+            s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+            for (int i = 0; i < 3; i++) s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "focus = true");
+            s.Click(s.Box("f", "a"));
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "the player's click");
+        }
+
+        [Test]
+        public void ModTextInputFocusOfOneModKeepsAnothersWaiting()
+        {
+            Write("a", "ffxu.ui.window('w', { items = { { 'text_input', id = 'chat', focus = true } } })", Toml("a", 58));
+            Write("f", FocusMod, Toml("f", 58));
+            using var s = new TypeStage(Load(), stage => stage.Game.Capture(this, true));
+            Redraw(s);
+            s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+            s.Tick();
+            Assert.That(s.FocusedId, Is.Null);
+            s.Game.Capture(this, false);
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("chat"), "the other mod's asks were its own");
+        }
+
+        [Test]
+        public void ModTextInputARefusedItemLeavesTheWindowsDrawing()
+        {
+            Write("bad", "ffxu.ui.window('w', { items = { { 'text', 'x' }, { 'text', 'y', id = 'y' } } })\n" +
+                "ffxu.on('room_enter', function() pcall(ffxu.ui.window, 'w', { items = { { 'text_input' } } }) end)\n" +
+                "ffxu.on('battle_start', function() ffxu.ui.window('w', { items = { { 'text_input', id = 'now' } } }) end)", Toml("bad", 58));
+            Write("other", "ffxu.on('room_enter', function() ffxu.ui.window('w', { items = { { 'text_input', id = 'o' } } }) end)", Toml("other", 58));
+            using var s = new TypeStage(Load());
+            Redraw(s);
+            Assert.That(s.Box("other", "o"), Is.Not.Null, "every mod's windows are drawn");
+            s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+            s.Tick();
+            Assert.That(s.Box("bad", "now")?.panel, Is.Not.Null, "and the window takes a good item after it");
+        }
+
+        [Test]
+        public void ModTextInputRefusesTheCopyCommandsOnAPassword()
+        {
+            using var s = Room();
+            foreach (string id in new[] { "code", "pass" })
+            {
+                var box = s.Box("room", id);
+                s.Click(box);
+                s.Type("secret");
+                foreach (string command in new[] { "Copy", "Cut" })
+                {
+                    GUIUtility.systemCopyBuffer = "before";
+                    box.SelectAll();
+                    using (var e = ValidateCommandEvent.GetPooled(command)) { e.target = box.Q<TextElement>(); box.SendEvent(e); }
+                    using (var e = ExecuteCommandEvent.GetPooled(command)) { e.target = box.Q<TextElement>(); box.SendEvent(e); }
+                    if (id == "pass") Assert.That((GUIUtility.systemCopyBuffer, s.Input("room", id).Text), Is.EqualTo(("before", "secret")), command);
+                    else if (command == "Copy") Assert.That(GUIUtility.systemCopyBuffer, Is.EqualTo("secret"), "the control: a plain field copies");
+                }
+            }
+        }
+
+        [Test]
+        public void ModTextInputCostsNoAllocationsWhileNothingIsTyped()
+        {
+            using var s = Room();
+            var texts = s.Views.TextsForTest;
+            void Still(string what)
+            {
+                s.Tick();
+                s.Tick();
+                int allocs = Allocations.Least(() => { for (int i = 0; i < 100; i++) { texts.BeginMoves(); texts.EndMoves(); texts.Settle(s.Views); } });
+                Assert.That(allocs, Is.Zero, what);
+            }
+            Still("an idle field");
+            s.Click(s.Box("room", "code"));
+            Still("a field with the keys");
         }
 
         [Test]

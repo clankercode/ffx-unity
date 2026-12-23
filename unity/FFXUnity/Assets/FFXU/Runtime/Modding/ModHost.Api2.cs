@@ -635,7 +635,7 @@ namespace FFXU.Modding
                         changed = ReadFlowItem(m, item, holder, where);
                         break;
                     }
-                    case ModItemKind.TextInput: changed = SetInputText(m, item.Input, value.ToPrintString()); break;
+                    case ModItemKind.TextInput: changed = item.Input != null && SetInputText(m, item.Input, value.ToPrintString()); break;
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }
@@ -667,6 +667,7 @@ namespace FFXU.Modding
                 if (item.Selected != row) { item.Selected = row; item.Dirty = true; w.Dirty = true; }
             }
             if (item.Handler == null) return;
+            PlayerActs(m);
             PushState(m);
             if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select"); }
             else Invoke(m, item.Handler, m.Args0, EventBudgetMs, "on_click");
@@ -677,6 +678,7 @@ namespace FFXU.Modding
         {
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnKey == null) return;
+            PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(key ?? "");
             Invoke(m, w.OnKey, m.Args1, EventBudgetMs, "on_key");
@@ -687,6 +689,7 @@ namespace FFXU.Modding
         {
             var m = Find(modId);
             if (m == null || !m.Running) return;
+            PlayerActs(m);
             FireTo(m, (int)ModEvent.Key, DynValue.NewString(name ?? ""), DynValue.Nil, DynValue.Nil, 1);
         }
 

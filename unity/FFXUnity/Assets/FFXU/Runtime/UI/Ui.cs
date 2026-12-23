@@ -913,7 +913,7 @@ namespace FFXU.Runtime.UI
                 _closingSave = false;
                 return true;
             }
-            if (BugReports.Active) return true; // lane B183: the bug report box owns all input while open
+            if (BugReports.Active || ModKeys.TextInputFocused) return true; // lanes B183, B597: the bug report box, a mod's text field
             if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                 Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true
                 || PcMenuRouting.MouseBack))
@@ -1357,7 +1357,7 @@ namespace FFXU.Runtime.UI
         internal void TickStoppedInput(GameHost host, FfxGame game)
         {
             if (!host.GameStopped) return;
-            if (BugReports.Active) return;
+            if (BugReports.Active || ModKeys.TextInputFocused) return; // lane B597: the line the player was typing goes on
             if (!host.Focused) return;
             if (_stoppedSaves)
             {
