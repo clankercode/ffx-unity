@@ -59,7 +59,7 @@ function room.write_settings(settings, changes, encode)
 end
 
 -- opts.decode(text), opts.encode(table): JSON. opts.on(event, ...): what changed, once each (all optional).
--- Events: "joined", "ready" (the replay is over), "left" (why), "member_joined"
+-- Events: "joined", "ready" (the replay is over), "left" (why, and the name of a room that was closed), "member_joined"
 -- (member), "member_left" (member, why), "member" (member), "settings", "host" (id), "error" (code, text), "announce"
 -- (member, payload), "pings".
 function room.new(opts)
@@ -212,8 +212,9 @@ function room:skim(body)
 end
 
 function take.RoomLeft(self, m)
+  local closed = m.reason == 4 and self.name or nil
   self:clear()
-  self.on("left", room.CLOSED[m.reason] or "You are out of the room.")
+  self.on("left", room.CLOSED[m.reason] or "You are out of the room.", closed)
 end
 
 -- One message of the relay's. True when it was the room's (used, or lawfully ignored); false for another module's.

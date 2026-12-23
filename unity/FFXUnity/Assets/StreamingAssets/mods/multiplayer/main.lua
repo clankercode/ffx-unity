@@ -23,6 +23,8 @@ local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
 local BOOT, HANDOVER = 2, 4
+-- A lost link and a closed room this close together are one event: the relay went, and closed its rooms first.
+local SAME_MOMENT = 1000
 
 local app = { rooms = {}, more_rooms = 0 }
 local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, nil, nil, false, false, false
@@ -34,6 +36,8 @@ local put_off = 0
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode
+-- When the link was lost; the last room the relay closed, { name, at }.
+local lost_at, closed
 
 local function send(message)
   if not link then return false, "closed" end
@@ -102,7 +106,7 @@ function on.joined()
   joining, leave_why, leaving, leave_owed = nil, nil, false, false
   handover:reset()
   announce:reset()
-  app.notice = nil
+  app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
   stays()
 end
@@ -123,7 +127,8 @@ function on.settings()
   return changed -- the window shows nothing else of them
 end
 
-function on.left(why)
+function on.left(why, name)
+  closed = name and { name = name, at = ffxu.clock.ms() }
   handover:reset()
   announce:reset()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
@@ -176,6 +181,11 @@ function app.up()
 end
 function app.lost() return link ~= nil and session > 0 and not hung_up and not app.up() end
 
+-- The room that went with the relay, by name.
+function app.lost_room()
+  return closed and lost_at and math.abs(closed.at - lost_at) <= SAME_MOMENT and closed.name or nil
+end
+
 function app.connect(name, color)
   if link then return end
   local why
@@ -184,7 +194,7 @@ function app.connect(name, color)
     link = nil -- it answers false
     return say("Not connected: " .. why .. ".")
   end
-  session, joining, hung_up = 0, nil, false
+  session, joining, hung_up, lost_at, closed = 0, nil, false, nil, nil
   forget_messages()
   app.handle = ""
   say(nil)
@@ -226,6 +236,7 @@ lobby = Lobby.new(app)
 ffxu.on("net_state", function(state, why)
   if not link then return end
   local _, info = link:state()
+  if app.up() then lost_at = nil else lost_at = lost_at or ffxu.clock.ms() end
   if state == "closed" then
     link, joining = nil, nil
     forget_messages()

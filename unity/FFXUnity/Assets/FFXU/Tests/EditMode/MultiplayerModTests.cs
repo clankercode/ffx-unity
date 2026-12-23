@@ -794,14 +794,15 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Relay(FakeRelay.RoomList(SomeRooms));
             Assert.That(l.Item("rooms").Cards.Select(Lobby.Show), Is.EqualTo(new[]
             {
-                "BCDF|Besaid|Wander||2/8|", "GHJK|Kilika|Co-op||1/4,needs a later version|muted",
-                "LMNP|(no name)|Wander||1/2,password|", "QRST|Luca|Hunt||1/8,needs a later version|muted",
+                "BCDF|Besaid|Wander||2/8|", "GHJK|Kilika|Co-op||1/4|muted",
+                "LMNP|(no name)|Wander||1/2,password|", "QRST|Luca|Hunt||1/8|muted",
             }));
+            Assert.That(l.Has("Grey rooms need a later version of this mod."), l.Text);
             l.Sent();
             l.Card("rooms", 2);
             l.Frame();
             Assert.That(l.Field("code"), Is.Empty);
-            Assert.That(l.Item("rooms").Selected, Is.Zero, "a grey card says why itself and cannot be picked");
+            Assert.That(l.Item("rooms").Selected, Is.Zero, "a grey card cannot be picked: the line under the list says why");
             l.Type("code", "ghjk");
             l.Click("Join");
             l.Frame();
@@ -888,6 +889,9 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Item("members").Cards.Select(Lobby.Show), Is.EqualTo(new[]
                 { "1|Yuna|host||FFXU|", "2|Tidus|||FFXU,you|", "3|Wakka|||quiet|" }));
             Assert.That(l.Item("members").Cards[2].BadgeColor, Is.EqualTo(0xFFB74DFFu));
+            l.Relay(LinkTable(12, 1));
+            Assert.That(l.Item("members").Cards[2].Chips.Select(c => c.Text), Is.EqualTo(new[] { "quiet", "21 ms" }));
+            Assert.That(l.Item("members").Cards[2].Chips[1].Muted, Is.False, "as readable as the chips beside it");
             Assert.That(l.Has("Row Code BCDF") && l.Has("Row Players 3 of 8") && l.Has("Row Mode Wander"), l.Text);
             l.Frame(20);
             Assert.That(l.Sent(), Is.Empty, "one announce, and nothing else by itself");
@@ -1348,7 +1352,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame();
-            Assert.That(l.Has("Connection lost, trying again...") && l.Has("Row Code BCDF") && l.Has("The room goes on when it reconnects."), l.Text);
+            Assert.That(l.Has("Connection lost, trying again...") && l.Has("Row Code BCDF") && l.Has("Reconnecting to the room. Disconnect to stop."), l.Text);
             l.Dialer.Last.Events.Opened(l.Dialer.Last);
             l.Link.Pump();
             l.Dialer.Say(l.Link, new byte[] { NetType.ResumeFailed, 2 });
@@ -1371,7 +1375,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
             l.Link.Pump();
             l.Frame(3);
-            Assert.That(l.Has("Rooms come back when it reconnects.") && !l.Has("The room was closed."), l.Text);
+            Assert.That(l.Has("Lost the relay; you left Besaid. Reconnecting...") && !l.Has("The room was closed."), l.Text);
             foreach (string gone in new[] { "Refresh", "Button Join", "Create", "Join by code" }) Assert.That(l.Has(gone), Is.False, gone + " cannot work now");
             Assert.That(l.Has("Button Disconnect"), l.Text);
             // back in a new session: the old list is not shown again
@@ -1380,7 +1384,30 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Dialer.Say(l.Link, new byte[] { NetType.ResumeFailed, 2 });
             l.Dialer.Say(l.Link, ModNetSessionTests.Welcome(21));
             l.Frame(2);
-            Assert.That(l.Has("Button Refresh") && l.Has("No open rooms.") && !l.Has("when it reconnects"), l.Text);
+            Assert.That(l.Has("Button Refresh") && l.Has("No open rooms.") && !l.Has("econnecting") && !l.Has("Besaid"), l.Text);
+        }
+
+        /// <summary>The room is named only when it went with the relay: closed, and within a second of the link (visual review 3).</summary>
+        [TestCase((byte)4, 250, true)]
+        [TestCase((byte)4, 1500, false)]
+        [TestCase((byte)2, 250, false)]
+        [TestCase((byte)0, 250, false)]
+        public void OnlyARoomThatWentWithTheRelayIsNamed(byte reason, int msBetween, bool named)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            l.Relay(Joined(), FakeRelay.ReplayDone(0));
+            if (reason == 0) l.Click("Leave the room");
+            // the room's end is read a frame or more before the link's is known, as in a player's log
+            l.Dialer.Say(l.Link, FakeRelay.RoomLeft(reason));
+            l.Frame(1, 16);
+            l.Frame(1, msBetween);
+            l.Dialer.Last.Events.Lost(l.Dialer.Last, "cut");
+            l.Link.Pump();
+            l.Frame(3);
+            Assert.That(l.Has("Lost the relay; you left Besaid. Reconnecting..."), Is.EqualTo(named), l.Text);
+            Assert.That(l.Has("Reconnecting to the relay. Disconnect to stop."), Is.EqualTo(!named), l.Text);
         }
 
         [Test]

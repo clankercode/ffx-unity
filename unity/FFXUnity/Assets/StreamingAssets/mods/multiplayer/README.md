@@ -8,7 +8,8 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 - The open rooms: code, name, mode, players, password. Create a Wander room (name, password, 2 to 8 players), or join
   one by its code or from the list, with its password.
 - The room's members: the host, who plays FFXU, whose link is quiet, lost or away, pings. Leave.
-- A short cut of the network does not lose the room: FFXU's link resumes it.
+- A short cut of the network does not lose the room: FFXU's link resumes it. When the relay itself goes, the window names
+  the room that went with it.
 
 ## Turning it on
 
@@ -24,8 +25,8 @@ reaches only a relay on this machine. Passwords are neither stored nor logged.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
-- It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey, "needs a later
-  version".
+- It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey; a line under the list
+  says that they need a later version of the mod.
 - It claims no Pose capability, in the Hello or anywhere else.
 - It drops channels 3, 9 and 10 (battles, duels, blitzball duels) unread and sends nothing on them.
 - FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
