@@ -23,4 +23,5 @@ FFXU's changes, each marked `FFXU patch (lane B62)`, `FFXU patch (lane B91)` or 
    `Uncatchable` propagation past `pcall`/`xpcall`/`coroutine.resume` so native operations and re-entrant callbacks
    respect the sandbox limits.
 4. `DataTypes/DynValue.cs`: `SetNumber`, so the host can rewrite a number it keeps in a table (the leader's position,
-   every update) without allocating a new value.
+   every update) without allocating a new value. `CoreLib/MetaTableModule.cs`, `CoreLib/TableIteratorsModule.cs`:
+   `rawget` and `next` give a read-only copy of a number, as indexing does, so no script holds the one that changes.
