@@ -8,6 +8,8 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 - The open rooms: code, name, mode, players, password. Create a Wander room (name, password, 2 to 8 players), or join
   one by its code or from the list, with its password.
 - The room's members: the host, who plays FFXU, whose link is quiet, lost or away, pings. Leave.
+- The others who are in the same room of the game walk there as figures with their names, and the window says where each
+  member is.
 - A short cut of the network does not lose the room: FFXU's link resumes it.
 
 ## Turning it on
@@ -21,6 +23,29 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 
 A mod never sees or names the address, so the window only says "the relay set in FFXU". An automated run
 reaches only a relay on this machine. Passwords are neither stored nor logged.
+
+## Seeing each other (presence)
+
+What is sent, in a Wander room only and while the link is up:
+
+| What | Channel | How often |
+|---|---|---|
+| Pose: room, position, facing, speed, step rate, avatar, and state bits (in a battle, in a menu, loading, typing...) | 1, kept by the relay for who joins later | at most 15 times a second while something changes, once a second when nothing does |
+| Place: the room's number and its name, cut to 96 bytes | 2, not kept | on joining and on each change of room (again if the name is put right just after) |
+
+- **No capability is advertised**: both capability bytes of every Pose are 0, and so is the claim of a treasure or key.
+- What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
+  a character, or in another room, is hidden. Figures move by the relay's clock and are smoothed by FFXU. While our own
+  link is being resumed nobody is drawn.
+- The members' cards show the name of each one's place, and "here" for those in our room. Of somebody who was in the
+  relay's room before us and stands elsewhere, the name is known only once they change rooms. Places are for show only:
+  nothing is decided by one.
+- **Your avatar** (in the window): Auto, or one of Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku; it is kept across
+  restarts. Auto goes by the place among the players in join order, and so does a member whose Pose names none of the
+  seven.
+- What it costs, with 8 members of whom 7 walk (EditMode on local-box, 3000 frames, lobby and presence together): 0.35 ms a
+  frame on average with the window open (p99 1.7), 0.28 ms with it shut (p99 1.1). Single frames took up to 35 ms there;
+  why was not looked into.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
@@ -36,7 +61,7 @@ reaches only a relay on this machine. Passwords are neither stored nor logged.
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped after
-  (at most 17,754 in the tests' floods, a whole room at once included). Of what waits to be read, only a member's newest
+  (at most 18,476 in the tests' floods, a whole room at once included). Of what waits to be read, only a member's newest
   update, link state and announce count, and only the room's newest settings.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more. **Several at once can**: the link then closes with "inbox full", and the player is out of the
@@ -48,11 +73,13 @@ reaches only a relay on this machine. Passwords are neither stored nor logged.
 
 ## Not there yet
 
-Other players in the field (presence), shared battles, chat, marks, watching a room as a spectator, and removing members
+Shared battles, chat, marks, watching a room as a spectator, and removing members
 or changing a room's settings as its host.
 
 ## Files
 
 `main.lua` joins the parts and pumps the link; `lib/proto.lua` the messages, `lib/room.lua` the room, `lib/handover.lua`
-who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/lobby.lua` the window. Tests: EditMode `MultiplayerModTests`
-(`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay).
+who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/pose.lua` where a player is, `lib/avatars.lua` the figures,
+`lib/place.lua` the places' names, `lib/lobby.lua` the window. Tests: EditMode `MultiplayerModTests` and
+`MultiplayerPresenceTests` (`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
+`FFXU_TEST_PRESENCE_VECTORS` names the relay's `docs/presence-vectors.json`).
