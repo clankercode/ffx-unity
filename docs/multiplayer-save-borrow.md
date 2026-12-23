@@ -23,8 +23,9 @@ A request runs in a boundary job on the game's main thread. Its outcome is in `f
 
 A borrow is refused while a battle runs or is about to, a map change is queued, a menu, the results or the save
 screen is open, a save or a load is pending, or no game is loaded. It is also refused until the last shared battle's
-block has gone back. A second borrow before the battle starts is allowed and keeps the first copy of the player's
-own block.
+block has gone back. A second borrow before the battle starts is allowed. It keeps the first one's facts: the
+player's own block, the room it was taken in and the characters commanded so far. If the player has gone to
+another room since, the place in it is kept too, because the host's new block overwrites it.
 
 ## What is kept from whom
 
