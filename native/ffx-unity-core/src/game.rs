@@ -1551,6 +1551,7 @@ fn run_game(
     census.track("fxglow", &mut table, crate::fxglow::register);
     census.track("dream", &mut table, crate::dream::register); // lane B23: the flashback filter's quads
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
+    census.track("battle_sync", &mut table, crate::battle_sync::register); // lane B603: the battle tap (before entry: its forced kind first)
     census.track("entry", &mut table, crate::entry::register); // lane B512: the story battles' entry effect (the swirl)
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
     crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot

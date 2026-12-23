@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B603, mp-battle-tap).
+
+//! The battle tap (`src/battle_sync.rs`) on the real game: developer save 7 (Besaid's beach), battle 6, on
+//! ffx-host's virtual clock, parked and stepped one update at a time (as `fast_paths_battle_ab.rs`). One game
+//! per process, so each test runs its own binary again as the child that plays. Skipped without `FFX_GAME_DIR`.
+//!
+//! What the tap says it captured is compared with the game's own memory, read through the dev memory export
+//! (`ffxu_eval_read`) while the game is parked: a second way to the same bytes.
+
+use std::ffi::{CStr, CString, c_char};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct Game {
+    _private: [u8; 0],
+}
+
+/// `ffxu_battle_start` (native/include/ffx_unity_core.h).
+#[repr(C)]
+#[derive(Clone, Debug)]
+struct Start {
+    battle: u32,
+    update: u32,
+    scene: u32,
+    first_strike: i32,
+    encounter_a: u32,
+    encounter_b: u32,
+    rules: u32,
+    seed_digest: u32,
+    block_digest: u32,
+    block_len: u32,
+    brnd: [u32; 68],
+    rnd: u32,
+    rnd2: u32,
+    rand_fixed: u32,
+}
+
+#[allow(unused_extern_crates)]
+extern crate ffx_unity_core;
+unsafe extern "C" {
+    fn ffxu_enable_dev_eval();
+    fn ffxu_eval_read(g: *mut Game, addr: u32, buf: *mut u8, cap: u32) -> i32;
+    fn ffxu_start(dir: *const c_char, documents: *const c_char, error: *mut c_char, cap: u32) -> *mut Game;
+    fn ffxu_stop(g: *mut Game, timeout: f64) -> i32;
+    fn ffxu_is_running(g: *mut Game) -> i32;
+    fn ffxu_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
+    fn ffxu_snapshot_update(g: *mut Game) -> i64;
+    fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32;
+    fn ffxu_request_battle(g: *mut Game, field: i64, group: i64, formation: i64) -> i32;
+    fn ffxu_set_paused(g: *mut Game, on: i32) -> i32;
+    fn ffxu_is_paused(g: *mut Game) -> i32;
+    fn ffxu_step(g: *mut Game, updates: u32) -> i32;
+    fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
+    fn ffxu_set_focus(g: *mut Game, focused: i32);
+    fn ffxu_battle_scene(g: *mut Game) -> u32;
+    fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
+    fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
+}
+
+/// Which child this process is: `kind=folder`.
+const CHILD: &str = "FFXU_BATTLE_SYNC_CHILD";
+const SAVE_BLOCK: u32 = 0x0112_ca90;
+const BLOCK: usize = 0x68c0;
+const BRND: u32 = 0x0113_5ee0;
+
+/// The game under test, parked.
+struct Play {
+    g: *mut Game,
+}
+
+impl Play {
+    fn state(&self) -> serde_json::Value {
+        let mut bytes = vec![0; 16384];
+        let len = unsafe { ffxu_state(self.g, bytes.as_mut_ptr(), 16384) };
+        assert!((0..16384).contains(&len));
+        serde_json::from_str(&unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy()).unwrap()
+    }
+
+    fn update(&self) -> i64 {
+        unsafe { ffxu_snapshot_update(self.g) }
+    }
+
+    fn wait(&self, seconds: u64, what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        while !ready() {
+            assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.state());
+            assert!(Instant::now() < deadline, "{what}: {}", self.state());
+            sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// One update, parked before and after.
+    fn step(&self) {
+        let from = self.update();
+        assert_eq!(unsafe { ffxu_step(self.g, 1) }, 1);
+        self.wait(20, "step", || unsafe { ffxu_is_paused(self.g) } == 1 && self.update() > from);
+    }
+
+    fn step_until(&self, limit: u32, what: &str, mut ready: impl FnMut() -> bool) {
+        for _ in 0..limit {
+            if ready() {
+                return;
+            }
+            self.step();
+        }
+        assert!(ready(), "{what} not after {limit} updates: {}", self.state());
+    }
+
+    /// The game's memory at `addr`, read by the dev export and not by the tap.
+    fn memory(&self, addr: u32, len: usize) -> Vec<u8> {
+        let mut out = vec![0u8; len];
+        for (k, part) in out.chunks_mut(4096).enumerate() {
+            let n = unsafe { ffxu_eval_read(self.g, addr + 4096 * k as u32, part.as_mut_ptr(), part.len() as u32) };
+            assert_eq!(n as usize, part.len(), "read {addr:#x}");
+        }
+        out
+    }
+
+    fn start(&self) -> Option<(Start, Vec<u8>)> {
+        let mut start = std::mem::MaybeUninit::<Start>::zeroed();
+        let mut block = vec![0u8; BLOCK];
+        match unsafe { ffxu_battle_sync_start(self.g, start.as_mut_ptr(), block.as_mut_ptr(), BLOCK as u32) } {
+            1 => Some((unsafe { start.assume_init() }, block)),
+            0 => None,
+            n => panic!("ffxu_battle_sync_start: {n}"),
+        }
+    }
+
+    /// The game booted in `scratch`, parked in developer save 7's room.
+    fn boot(scratch: &Path) -> Self {
+        let dir = std::env::var("FFX_GAME_DIR").unwrap();
+        let docs = scratch.join("documents");
+        let ini = docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster");
+        std::fs::create_dir_all(&ini).unwrap();
+        std::fs::write(docs.join(".ffxu-sandbox"), "FFX Unity private documents v1\n").unwrap();
+        std::fs::write(ini.join("GameSetting.ini"), "Language=en\r\n").unwrap();
+        let dir_c = CString::new(dir).unwrap();
+        let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
+        let mut error = [0; 512];
+        unsafe { ffxu_enable_dev_eval() };
+        let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
+        assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
+        let p = Self { g };
+        unsafe { ffxu_set_focus(g, 1) };
+        p.wait(120, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
+        assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
+        p.wait(20, "park", || unsafe { ffxu_is_paused(g) } == 1);
+        assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
+        // lane B468: the answer comes before the move
+        let asked = p.state()["updates"].as_u64().unwrap();
+        assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+        p.step_until(4000, "devsave 7", || {
+            let s = p.state();
+            s["map"] == 0x46
+                && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+                && s["event_frame"].as_u64().is_some_and(|n| n > 45)
+        });
+        (0..30).for_each(|_| p.step());
+        p
+    }
+
+    fn stop(self) {
+        assert_eq!(unsafe { ffxu_set_paused(self.g, 0) }, 1);
+        assert_eq!(unsafe { ffxu_stop(self.g, 10.0) }, 1);
+    }
+}
+
+/// Runs `test` again as the child `kind` with its own folder; the folder it left its files in.
+fn child(test: &str, kind: &str, name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+    let folder = root.join(".scratch/native").join(format!("battle-sync-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(CHILD, format!("{kind}={}", folder.display()))
+        .env("FFXU_VIRTUAL_CLOCK", "1")
+        .env_remove("FFXU_FAST_VERIFY")
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name}: {status}");
+    folder
+}
+
+/// The child this process is, if it is one.
+fn as_child() -> Option<(String, PathBuf)> {
+    let v = std::env::var(CHILD).ok()?;
+    let (kind, folder) = v.split_once('=').expect("kind=folder");
+    Some((kind.to_owned(), folder.into()))
+}
+
+fn has_game(test: &str) -> bool {
+    let there = ffx_import::test_support::game_dir(&format!("battle_sync_live::{test}")).is_some();
+    if there {
+        assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
+    }
+    there
+}
+
+fn play_capture(folder: &Path) {
+    let p = Play::boot(folder);
+    assert!(p.start().is_none(), "nothing tapped before a battle");
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x02) }, 0, "ParityV2 is refused");
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    // the game's own memory as it stood before the update the battle started in
+    let (mut block, mut brnd) = (Vec::new(), Vec::new());
+    p.step_until(3000, "the battle's start", || {
+        if p.start().is_some() {
+            return true;
+        }
+        block = p.memory(SAVE_BLOCK, BLOCK);
+        brnd = p.memory(BRND, 68 * 4);
+        false
+    });
+    let (s, captured) = p.start().unwrap();
+    let live = p.memory(SAVE_BLOCK, BLOCK);
+    let differs = |a: &[u8], b: &[u8]| (0..BLOCK).filter(|&k| a[k] != b[k]).collect::<Vec<_>>();
+    let before = differs(&captured, &block);
+    let words: Vec<usize> =
+        (0..68).filter(|&k| s.brnd[k] != u32::from_le_bytes(brnd[4 * k..4 * k + 4].try_into().unwrap())).collect();
+    eprintln!(
+        "tapped battle {} at update {}: scene {:#x} first strike {} encounter {} {} seed {:08x} block {:08x}; \
+         captured differs from the update before at {before:x?} (after the start: {} bytes), brnd words {words:?}",
+        s.battle, s.update, s.scene, s.first_strike, s.encounter_a, s.encounter_b, s.seed_digest, s.block_digest,
+        differs(&captured, &live).len(),
+    );
+    assert_eq!((s.battle, s.rules, s.block_len as usize), (1, 0, BLOCK));
+    assert!(s.brnd.iter().filter(|w| **w != 0).count() >= 60, "a real seed: {:x?}", s.brnd);
+    assert!(captured.iter().any(|b| *b != 0));
+    // the block is the live one: only the play clock (+0xbc..+0xc0) moves within the update
+    assert!(before.iter().all(|k| (0xbc..0xc0).contains(k)), "not the live block: {before:x?}");
+    // the label is the battle the game says it plays
+    p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
+    assert_eq!(s.scene, unsafe { ffxu_battle_scene(p.g) });
+    // a battle under way is the same battle still, and disarming keeps it readable
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+    (0..30).for_each(|_| p.step());
+    let (again, kept) = p.start().unwrap();
+    assert_eq!((again.battle, again.seed_digest, kept == captured), (1, s.seed_digest, true));
+    p.stop();
+}
+
+#[test]
+fn a_battles_start_is_the_live_seed_and_block() {
+    const TEST: &str = "a_battles_start_is_the_live_seed_and_block";
+    if let Some((_, folder)) = as_child() {
+        return play_capture(&folder);
+    }
+    if !has_game(TEST) {
+        return;
+    }
+    let folder = child(TEST, "capture", "capture");
+    let _ = std::fs::remove_dir_all(folder);
+}
