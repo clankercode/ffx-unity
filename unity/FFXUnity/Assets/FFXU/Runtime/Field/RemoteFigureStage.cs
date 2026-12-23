@@ -283,7 +283,7 @@ namespace FFXU.Runtime.Field
 
             var at = GameStateView.FieldPoint(s.Position);
             float offset = 0f;
-            if (FloorUnder(at, out float y))
+            if (FloorNear(at, out float y))
                 offset = RemoteFigures.FloorOffset(true, y, at.y);
             v.Floor = cut ? offset : RemoteFigures.Ease(v.Floor, offset, dt);
             v.Root.transform.SetPositionAndRotation(at + new Vector3(0f, v.Floor, 0f), RemoteFigures.Turn(s.Facing));
@@ -313,25 +313,30 @@ namespace FFXU.Runtime.Field
         private static Vector3[] _near = new Vector3[48];
 
         /// <summary>
-        /// The walk mesh's height under a point: the floor the game stands its characters on. The drawn floor beside it
-        /// (plating over the walk mesh, for cloth) is left out: the leader's feet are not on that either.
+        /// The walk mesh's height at a point's x and z, the floor the game stands its characters on: of several within
+        /// <see cref="RemoteFigures.FloorReach"/> up or down, the one nearest the point (under a low bridge the ground,
+        /// on it the bridge). The drawn floor beside it (plating over the walk mesh, for cloth) is left out: the leader's
+        /// feet are not on that either.
         /// </summary>
-        private static bool FloorUnder(Vector3 at, out float y)
+        internal static bool FloorNear(Vector3 at, out float y)
         {
             y = 0f;
-            int n = Rooms3D.WalkFloor.GatherNear(at, 0.05f, RemoteFigures.FloorReach, ref _near);
-            return n > 0 && Rooms3D.WalkFloor.TryPlaneUnderIn(_near, n, at, at.y + Rooms3D.WalkFloor.StepUp, -1, out var plane, out _)
-                && PlaneY(plane, at, out y);
-        }
-
-        /// <summary>The plane's height at a point's x and z; false for a wall.</summary>
-        internal static bool PlaneY(Plane plane, Vector3 at, out float y)
-        {
-            var n = plane.normal;
-            y = 0f;
-            if (!(Mathf.Abs(n.y) > 1e-3f)) return false;
-            y = -(plane.distance + n.x * at.x + n.z * at.z) / n.y;
-            return float.IsFinite(y);
+            const float reach = RemoteFigures.FloorReach;
+            // GatherNear looks only StepUp over the point it is given
+            var from = new Vector3(at.x, at.y + reach - Rooms3D.WalkFloor.StepUp, at.z);
+            int n = Rooms3D.WalkFloor.GatherNear(from, 0.05f, from.y - at.y + reach, ref _near);
+            float best = reach;
+            bool found = false;
+            for (int i = 0; i + 2 < n; i += 3)
+            {
+                if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(_near[i], _near[i + 1], _near[i + 2], at.x, at.z, out float h)) continue;
+                float d = Mathf.Abs(h - at.y);
+                if (!(d <= best)) continue;
+                best = d;
+                y = h;
+                found = true;
+            }
+            return found;
         }
 
         /// <summary>The member's own motion number for a move (<see cref="WalkModel.MoveSets"/>).</summary>
@@ -360,7 +365,8 @@ namespace FFXU.Runtime.Field
 
         // ---- the name tags -----------------------------------------------------------------------------------------
 
-        private const float TagGap = 1.2f;
+        /// <summary>From the highest bone to the tag (world units): clear of hair, which stands over the bones.</summary>
+        private const float TagGap = 2.4f;
 
         private void PlaceTags(in RemoteFigures.Scene scene)
         {
@@ -430,12 +436,13 @@ namespace FFXU.Runtime.Field
                 var st = v.Tag.style;
                 st.position = Position.Absolute;
                 st.left = 0; st.top = 0;
-                st.fontSize = 15;
+                st.fontSize = 18;
                 st.whiteSpace = WhiteSpace.NoWrap;
                 st.marginLeft = st.marginRight = st.marginTop = st.marginBottom = 0;
-                st.paddingLeft = st.paddingRight = 3; st.paddingTop = st.paddingBottom = 0;
-                st.unityTextOutlineWidth = 0.6f;
-                st.unityTextOutlineColor = new Color(0f, 0f, 0f, 0.85f);
+                st.paddingLeft = st.paddingRight = 7; st.paddingTop = st.paddingBottom = 1;
+                // a dark plate: a pale name on sand or sky could not be read by its outline alone
+                st.backgroundColor = new Color(0.02f, 0.04f, 0.08f, 0.55f);
+                st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 4;
                 st.display = DisplayStyle.None;
                 _tags!.Add(v.Tag);
                 v.TagText = "";
