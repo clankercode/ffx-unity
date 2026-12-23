@@ -25,16 +25,19 @@ namespace FFXU.Modding
         /// Reads a flow item's second value (<c>{ width, height, nodes, edges, path, on_click }</c>) into the item.
         /// Reading the same nodes and edges again keeps the graph the item holds (no layout, no new boxes for the
         /// view); a changed graph is laid out, and only a changed graph or path marks the item dirty.
+        /// <paramref name="set"/>: the graph comes from <c>ffxu.ui.set</c>, so what it does not name of the item's own (its
+        /// <c>on_click</c>, its <c>width</c>) stays as it was (lane B610).
         /// </summary>
-        private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where)
+        private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where, bool set = false)
         {
             var specValue = t.Get(2);
             if (specValue.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: a flow's second value must be its graph, a table");
             var spec = specValue.Table;
-            int width = (int)Clamp(Number(spec, "width", 300), 120, 900);
+            int width = (int)Clamp(Number(spec, "width", set && item.FlowWidth > 0 ? item.FlowWidth : 300), 120, 900);
             int height = (int)Clamp(Number(spec, "height", 0), 0, 1200);
             var handler = Function(spec, "on_click", where);
+            if (set && handler == null) handler = item.Handler;
 
             var nodesValue = spec.Get("nodes");
             if (nodesValue.Type != DataType.Table)

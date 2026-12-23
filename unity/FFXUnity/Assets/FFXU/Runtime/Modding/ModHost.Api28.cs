@@ -535,9 +535,11 @@ namespace FFXU.Modding
 
         // ---- API 28 rich item parsers (called from ModHost.Api2.ReadItem) ----
 
-        private bool ReadTabsItem(Mod m, ModItem item, Table t, Where where)
+        private bool ReadTabsItem(Mod m, ModItem item, Table t, Where where) => ReadTabs(m, item, t.Get(2), where);
+
+        /// <summary>A tabs item's tabs: its second value, or what <c>ffxu.ui.set</c> gives it (lane B610).</summary>
+        private bool ReadTabs(Mod m, ModItem item, DynValue tabsVal, Where where)
         {
-            var tabsVal = t.Get(2);
             if (tabsVal.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: tabs requires a table of tab definitions");
             int n = Math.Min(tabsVal.Table.Length, MaxTabs);
@@ -574,7 +576,17 @@ namespace FFXU.Modding
 
         private bool ReadCardsItem(Mod m, ModItem item, Table t, Where where)
         {
-            var rowsVal = t.Get(2);
+            bool changed = ReadCards(m, item, t.Get(2), where);
+            int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
+            if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
+            int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
+            if (sel != item.Selected) { item.Selected = sel; changed = true; }
+            return changed;
+        }
+
+        /// <summary>A cards item's rows: its second value, or what <c>ffxu.ui.set</c> gives it (lane B610).</summary>
+        private bool ReadCards(Mod m, ModItem item, DynValue rowsVal, Where where)
+        {
             if (rowsVal.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: cards requires a table of card rows");
             int n = Math.Min(rowsVal.Table.Length, MaxCards);
@@ -638,10 +650,6 @@ namespace FFXU.Modding
                     if (row.Chips.Count > cn) { row.Chips.RemoveRange(cn, row.Chips.Count - cn); changed = true; }
                 }
                 if (item.Cards.Count > n) { item.Cards.RemoveRange(n, item.Cards.Count - n); changed = true; }
-                int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
-                if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
-                int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
-                if (sel != item.Selected) { item.Selected = sel; changed = true; }
                 return changed;
             }
             finally { m.Budget.EndHost(); }

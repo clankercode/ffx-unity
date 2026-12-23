@@ -588,7 +588,9 @@ namespace FFXU.Modding
             return SetItemValue(m, windowId, itemId, a[2]) ? DynValue.True : DynValue.False;
         }
 
-        /// <summary>Updates one element by id without allocating on unchanged values (also called directly by allocation tests).</summary>
+        /// <summary>Updates one element by id without allocating on unchanged values (also called directly by allocation tests).
+        /// False when there is no such element, or when the value is none the element can show (lane B610: tabs and cards
+        /// answered true to anything and changed nothing).</summary>
         public bool SetItemValue(Mod m, string windowId, string itemId, DynValue value)
         {
             var w = Find(m, windowId);
@@ -633,11 +635,25 @@ namespace FFXU.Modding
                     case ModItemKind.Flow:
                     {
                         // API 48 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
-                        var holder = new Table(null);
+                        // (the holder is the script's own: a table of no script refuses a script's table, so every call threw)
+                        var holder = new Table(m.Script);
                         holder.Set(2, value);
-                        changed = ReadFlowItem(m, item, holder, where);
+                        changed = ReadFlowItem(m, item, holder, where, set: true);
                         break;
                     }
+                    case ModItemKind.Tabs:
+                        if (value.Type != DataType.Table) return false;
+                        changed = ReadTabs(m, item, value, where);
+                        break;
+                    case ModItemKind.Cards:
+                        if (value.Type == DataType.Number)
+                        {
+                            int card = (int)Clamp(value.Number, 0, MaxCards);
+                            changed = card != item.Selected; item.Selected = card;
+                        }
+                        else if (value.Type != DataType.Table) return false;
+                        else changed = ReadCards(m, item, value, where); // its max_height and its selected card stay
+                        break;
                     case ModItemKind.TextInput: changed = item.Input != null && SetInputText(m, item.Input, value.ToPrintString()); break;
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
