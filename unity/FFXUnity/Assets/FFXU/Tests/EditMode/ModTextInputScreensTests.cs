@@ -183,6 +183,26 @@ namespace FFXU.Tests
             Assert.That(src.Substring(read, turn - read), Does.Contain("!focused || consumed || ModKeys.TextInputFocused) return;"));
         }
 
+        // The stopped game's screen covers the window: a field the player cannot see does not keep the keys from it.
+        [Test]
+        public void ModTextInputLetsGoWhenTheGameStops()
+        {
+            using var s = Room();
+            s.Click(s.Box("room", "code"));
+            s.Quiet();
+            s.Quiet();
+            Assert.That(s.FocusedId, Is.EqualTo("code"), "the control: no key for two seconds is no leaving");
+
+            s.Type("ab");
+            FrameCall.Set(s.Game, "<GameStopped>k__BackingField", true);
+            s.Tick();
+            s.Type("c");
+            Assert.That((s.FocusedId, s.Input("room", "code").Text), Is.EqualTo(("code", "abc")), "the rest of a line being typed is still the field's");
+            s.Quiet();
+            s.Tick();
+            Assert.That((s.FocusedId, s.Game.Captured, ModKeys.TextInputFocused), Is.EqualTo(((string)null, false, false)), "then the screen has the keys");
+        }
+
         // The game may stop while the player types a chat line: the rest of the line must not press the screen's buttons.
         [Test]
         public void ModTextInputTypingLeavesTheStoppedScreenAlone()
