@@ -102,6 +102,8 @@ namespace FFXU.Modding
         public const float SmallestScale = .6f;
         /// <summary>How far over its point a label's lower edge is, in panel units at full size.</summary>
         public const float Lift = 6;
+        /// <summary>How much further from the HUD a hidden label must be to come back than a shown one to stay.</summary>
+        public const float HudHysteresis = 4;
         /// <summary>A cutscene fades the labels out, and control given back fades them in, over this many seconds.</summary>
         public const float FadeSeconds = .2f;
 
@@ -124,16 +126,17 @@ namespace FFXU.Modding
         /// Where a label of <paramref name="size"/> goes over the point <paramref name="viewport"/> (0..1 from the bottom left, z the
         /// depth, as the camera gives it), on a layer of <paramref name="layer"/>. False when it is not drawn: the point is
         /// behind the camera or off the picture, or the label would lie on a part of the HUD. It is never moved aside: a
-        /// label beside its point would name something else.
+        /// label beside its point would name something else. <paramref name="clear"/>: how far from the HUD it must be.
         /// </summary>
-        public static bool TryPlace(Vector3 viewport, Vector2 size, float scale, Vector2 layer, HudKeepOut[] keepOuts, int count, out Rect at)
+        public static bool TryPlace(Vector3 viewport, Vector2 size, float scale, Vector2 layer, HudKeepOut[] keepOuts, int count, out Rect at, float clear = 0)
         {
             at = default;
             if (!(viewport.z > 0) || !(viewport.x >= 0 && viewport.x <= 1 && viewport.y >= 0 && viewport.y <= 1)) return false;
             float w = size.x * scale, h = size.y * scale;
             at = new Rect(viewport.x * layer.x - w * .5f, (1 - viewport.y) * layer.y - Lift * scale - h, w, h);
+            var kept = new Rect(at.x - clear, at.y - clear, at.width + clear * 2, at.height + clear * 2);
             for (int i = 0; i < count; i++)
-                if (keepOuts[i].IsValid && keepOuts[i].Bounds.Overlaps(at)) return false;
+                if (keepOuts[i].IsValid && keepOuts[i].Bounds.Overlaps(kept)) return false;
             return true;
         }
     }

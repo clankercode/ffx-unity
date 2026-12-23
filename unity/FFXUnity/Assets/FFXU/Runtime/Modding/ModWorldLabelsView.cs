@@ -22,6 +22,11 @@ namespace FFXU.Modding
             public ModWorldLabel? Of;
             public int Look = -1;
             public bool Shown;
+            /// <summary>In the layout: also while it is hidden beside the HUD, so its size stays the real one.</summary>
+            public bool Laid;
+            /// <summary>The size it was last laid out with (zero before the first time): the one size both the shown and the
+            /// hidden label are placed with, so a label at the HUD's edge does not turn on and off.</summary>
+            public Vector2 Size;
             public Vector2 At = new Vector2(float.NaN, float.NaN);
             public float Scale = float.NaN;
 
@@ -37,6 +42,7 @@ namespace FFXU.Modding
                 st.borderTopLeftRadius = 9; st.borderTopRightRadius = 9; st.borderBottomLeftRadius = 9; st.borderBottomRightRadius = 9;
                 st.transformOrigin = new TransformOrigin(0, 0);
                 st.display = DisplayStyle.None;
+                st.visibility = Visibility.Hidden;
                 Icon.style.width = IconSize; Icon.style.height = IconSize;
                 Root.Add(Icon);
                 var tx = Text.style;
@@ -52,14 +58,31 @@ namespace FFXU.Modding
             {
                 if (Shown == on) return;
                 Shown = on;
+                Root.style.visibility = on ? Visibility.Visible : Visibility.Hidden;
+            }
+
+            public void Lay(bool on)
+            {
+                if (!on) Show(false);
+                if (Laid == on) return;
+                Laid = on;
                 Root.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            /// <summary>Free for another label.</summary>
+            public void Free()
+            {
+                Of = null;
+                Look = -1;
+                Size = Vector2.zero;
+                Lay(false);
             }
         }
 
         private readonly ModHost _host;
         private readonly List<Slot> _slots = new List<Slot>();
         private readonly List<HudKeepOut> _keepOuts = new List<HudKeepOut>(16);
-        private readonly HudKeepOut[] _keepOutArray = new HudKeepOut[48];
+        private HudKeepOut[] _keepOutArray = new HudKeepOut[48];
         private readonly Func<Vector3, Vector3> _cameraPoint;
         private Camera? _camera;
         private VisualElement? _layer;
@@ -73,6 +96,8 @@ namespace FFXU.Modding
         }
 
         internal VisualElement? LayerForTest => _layer;
+        /// <summary>The layer's alpha now (0: no label is drawn), for the self-test.</summary>
+        internal float Alpha => _alpha;
         internal string[] TextsForTest()
         {
             var texts = new List<string>();
@@ -92,14 +117,22 @@ namespace FFXU.Modding
             int keep = 0;
             if (_alpha > 0)
             {
-                _keepOuts.Clear();
-                HudAvoidance.CollectChromeKeepOuts(_layer, battle: false, includeMinimap: true, _keepOuts);
-                windows?.CollectAnchoredKeepOuts(_layer, _keepOuts);
-                keep = Math.Min(_keepOuts.Count, _keepOutArray.Length);
-                for (int i = 0; i < keep; i++) _keepOutArray[i] = _keepOuts[i];
+                keep = CollectKeepOuts(_layer!, windows);
             }
             Draw(room, _alpha, _cameraPoint, _layer!.layout.size, _keepOutArray, keep);
         }
+
+        /// <summary>What a label may not lie on: the game's HUD, the mods' anchored windows. How many.</summary>
+        internal int CollectKeepOuts(VisualElement layer, ModWindows? windows)
+        {
+            _keepOuts.Clear();
+            HudAvoidance.CollectChromeKeepOuts(layer, battle: false, includeMinimap: true, _keepOuts);
+            windows?.CollectAnchoredKeepOuts(layer, _keepOuts);
+            if (_keepOuts.Count > _keepOutArray.Length) _keepOutArray = new HudKeepOut[_keepOuts.Count * 2];
+            for (int i = 0; i < _keepOuts.Count; i++) _keepOutArray[i] = _keepOuts[i];
+            return _keepOuts.Count;
+        }
+        internal HudKeepOut[] KeepOutsForTest => _keepOutArray;
 
         /// <summary>Puts every label of <paramref name="room"/> over its point (<paramref name="project"/>: the camera's viewport point).</summary>
         internal void Draw(int room, float alpha, Func<Vector3, Vector3> project, Vector2 layer, HudKeepOut[] keepOuts, int keep)
@@ -112,12 +145,16 @@ namespace FFXU.Modding
             for (int i = 0; i < _slots.Count; i++)
             {
                 var slot = _slots[i];
-                if (slot.Of is not { } label) { slot.Show(false); continue; }
-                if (!any || label.Room != room) { slot.Show(false); continue; }
+                if (slot.Of is not { } label || !any || label.Room != room) { slot.Lay(false); continue; }
+                Measure(slot);
                 if (slot.Look != label.Look) Restyle(slot, label);
+                slot.Lay(true);
                 var point = project(label.World);
                 float scale = ModWorldLabelRules.ScaleAt(point.z) * label.Size;
-                if (!ModWorldLabelRules.TryPlace(point, SizeOf(slot, label), scale, layer, keepOuts, keep, out var at)) { slot.Show(false); continue; }
+                // in a live panel its first frame only lays it out (hidden), so it is never placed by a guess
+                bool measured = slot.Size.x > 1 || slot.Root.panel == null;
+                if (!ModWorldLabelRules.TryPlace(point, SizeOf(slot, label), scale, layer, keepOuts, keep, out var at,
+                        slot.Shown ? 0 : ModWorldLabelRules.HudHysteresis) || !measured) { slot.Show(false); continue; }
                 slot.Show(true);
                 shown++;
                 if (!Near(slot.At, at.position)) { slot.At = at.position; slot.Root.style.translate = new Translate(at.x, at.y); }
@@ -128,11 +165,19 @@ namespace FFXU.Modding
 
         private static bool Near(Vector2 a, Vector2 b) => Mathf.Abs(a.x - b.x) < .1f && Mathf.Abs(a.y - b.y) < .1f;
 
-        /// <summary>Its laid-out size, or an estimate before its first layout (a hidden element has none).</summary>
+        /// <summary>Takes the size the last layout gave it. A frame without one (not in the layout then) keeps the size it had.</summary>
+        private static void Measure(Slot slot)
+        {
+            if (!slot.Laid || slot.Look < 0) return;
+            float w = slot.Root.layout.width, h = slot.Root.layout.height;
+            if (w > 1 && h > 1) slot.Size = new Vector2(w, h);
+        }
+
+        /// <summary>Its laid-out size; an estimate where nothing is laid out (a layer without a panel). A label whose text just changed keeps the size of
+        /// the text before for that one frame.</summary>
         private static Vector2 SizeOf(Slot slot, ModWorldLabel label)
         {
-            float w = slot.Root.layout.width, h = slot.Root.layout.height;
-            return slot.Shown && w > 1 && h > 1 ? new Vector2(w, h)
+            return slot.Size.x > 1 ? slot.Size
                 : new Vector2(16 + (label.Icon != MarkerKind.None ? IconSize + 6 : 0) + label.Text.Length * FontSize * .55f, FontSize * 1.2f + 4);
         }
 
@@ -142,12 +187,21 @@ namespace FFXU.Modding
             _version = _host.WorldLabels.Version;
             var labels = _host.WorldLabels.Labels;
             while (_slots.Count < labels.Count) { var made = new Slot(); _slots.Add(made); _layer!.Add(made.Root); }
+            // a removed label's element goes to the end, so the labels after it keep theirs (and their sizes)
+            for (int i = 0, left = _slots.Count; left > 0; left--)
+            {
+                var slot = _slots[i];
+                if (slot.Of is { Removed: false }) { i++; continue; }
+                slot.Free();
+                _slots.RemoveAt(i);
+                _slots.Add(slot);
+            }
             for (int i = 0; i < _slots.Count; i++)
             {
                 var of = i < labels.Count ? labels[i] : null;
                 if (ReferenceEquals(_slots[i].Of, of)) continue;
+                _slots[i].Free();
                 _slots[i].Of = of;
-                _slots[i].Look = -1;
             }
         }
 
