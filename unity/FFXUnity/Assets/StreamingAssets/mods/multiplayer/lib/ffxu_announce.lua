@@ -53,8 +53,8 @@ function announce:heard(member, payload)
   return said ~= nil
 end
 
--- Starts the wait for the members who are in the room now. Only for a client that came by code to a room whose mode
--- shares battles: the room list cannot say whether its players are FFXU's.
+-- Starts the wait for the members who are in the room now, if its mode shares battles. Such a room can only be joined by
+-- its code, and neither the code nor the room list can say whether its players are FFXU's.
 function announce:expect()
   self.waiting, self.until_ms = nil, nil
   if not self.room:joined() or self.room.mode == self.room.WANDER then return end

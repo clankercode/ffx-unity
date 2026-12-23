@@ -1,11 +1,12 @@
-# FFXU's own Lua mod (docs/modding.md, API 56): multiplayer over an ffx-multiplayer relay. This slice is the lobby: list,
+# FFXU's own Lua mod (docs/modding.md, API 58): multiplayer over an ffx-multiplayer relay. This slice is the lobby: list,
 # create, join and leave rooms. Off by default in every build: Settings › Mods turns it on, and it reaches the network
 # only while "Allow network mods" is on too and the player has set a relay address (Settings, or --net-relay=URL).
 id = "multiplayer"
 name = "Multiplayer"
 version = "0.1.0"
 author = "FFXU"
-api = 57
+api = 58
 enabled = false
 net = true
+keep_store = true         # the player's name and colour; never a password
 description = "Play with others over an ffx-multiplayer relay. So far the lobby only: list, create and join Wander rooms. Needs Allow network mods and a relay address."
