@@ -686,6 +686,7 @@ namespace FFXU.Modding
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
             _host.PollScene(); // lane B599: the scene_changed event, only when the scene bits change
+            _host.PollPlace(); // lane B609: the place_changed event, only when the place index changed
             _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
@@ -990,6 +991,9 @@ namespace FFXU.Modding
             _state.PasswordEntry = false;
             _state.SceneBits = -1; // lane B599: the next mods to load start from what is read then
             _host.PollScene();
+            ModPlace.Reset(_state, out _mapNamePlace); // lane B609: likewise; the place comes as place_changed(place, nil)
+            _nextPlace = 0;
+            _host.PollPlace();
             _state.Sensor = false;
             _state.NoOverkill = false;
             _state.MixMenu = false;
@@ -1212,13 +1216,7 @@ namespace FFXU.Modding
             _nextPlace = now + .25;
             string language = MessageView.LanguageCode(w.Language);
             if (language != _mapNameLanguage) { _placeNames.Clear(); _memberNames.Clear(); _mapNameLanguage = language; _mapNamePlace = int.MinValue; }
-            int place = game.SavePlace;
-            if (place == _mapNamePlace) return;
-            _mapNamePlace = place;
-            if (place <= 0) { _state.MapName = ""; return; }
-            if (!_placeNames.TryGetValue(place, out var name))
-                _placeNames[place] = name = MessageView.Clean(game.PlaceName(place, language)).Trim();
-            _state.MapName = name;
+            ModPlace.Read(_state, ref _mapNamePlace, game.SavePlace, this); // lane B609: the index with its name
         }
 
         /// <summary>The front line: in battle the battlers' live HP and MP, else the save's.</summary>
