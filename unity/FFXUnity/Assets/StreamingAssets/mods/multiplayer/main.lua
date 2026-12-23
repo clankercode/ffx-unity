@@ -1,7 +1,7 @@
 -- FFXU's own Lua mod (lanes B604 and B605, API 60): multiplayer over an ffx-multiplayer relay: the lobby and presence.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
--- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars) and the window (lib/lobby). Nothing
--- connects before the player presses Connect.
+-- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place)
+-- and the window (lib/lobby). Nothing connects before the player presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
@@ -9,6 +9,7 @@ local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
 local Avatars = require("lib.avatars")
+local Place = require("lib.place")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
 -- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
@@ -18,9 +19,9 @@ local Avatars = require("lib.avatars")
 -- window is drawn once a second only. Every look at a string costs by its length, so a body over LIST_BODY is dropped
 -- unread, and in a room one over ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of
 -- settings). Relays nothing here reads are counted from their first bytes and never decoded.
-local TAKE, TAKE_WORK, READ, WORK, DRAWING, BUSY = 48, 14500, 8, 15500, 3000, 8000
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, BUSY = 48, 14500, 8, 15500, 4500, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
--- Poses read in a frame of over BUSY; in any other, the newest of everybody. What a room's presence takes of the work in
+-- Poses read in a frame of over BUSY; in any other, the newest of everybody, and one place's name. What a room's presence takes of the work in
 -- such a frame (seven figures looked after, one pose read, ours sent) is kept free of reading, never of taking: the link's
 -- inbox must not fill.
 local BUSY_POSES, PRESENCE = 1, 2000
@@ -37,7 +38,7 @@ local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, 
 local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
-local room, handover, announce, lobby, mode, sender, avatars
+local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 
 local function send(message)
   if not link then return false, "closed" end
@@ -108,6 +109,7 @@ function on.joined()
   announce:reset()
   sender:reset()
   avatars:reset()
+  whereabouts:reset(ffxu.state.room.id)
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice = nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
@@ -133,6 +135,7 @@ function on.left(why)
   handover:reset()
   announce:reset()
   avatars:reset()
+  whereabouts:reset()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
@@ -157,6 +160,7 @@ function on.member_joined(member)
 end
 function on.member_left(member, why)
   avatars:drop(member.id)
+  whereabouts:drop(member.id)
   ffxu.log(member.name .. " " .. why)
 end
 function on.pending(why) app.notice = why end
@@ -174,11 +178,19 @@ handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
-avatars = Avatars.new(room, ffxu.field.figure)
+avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
+room:open(Place.CHANNEL, Place.KIND, Place.MOST)
+whereabouts = Place.new(room, send, function() lobby:changed() end)
+ffxu.on("room_enter", function(id)
+  whereabouts:enter(id)
+  lobby:changed()
+end)
 
 -- ---- what the window's buttons do -----------------------------------------------------------------------------------
 
 app.room = room
+-- The name of a member's place, and whether they are where we are.
+function app.where(member) return whereabouts:where(member, ffxu.state.room, avatars:room_of(member.id)) end
 
 -- The link's state for the window: "off", or ffxu.net's own.
 function app.state() return link and (link:state()) or "off" end
@@ -322,8 +334,8 @@ local function enqueue(body, kind, id)
   queue[last] = body
 end
 
--- Steps, measured in EditMode: to take a message that is dropped and one that is queued, to read one, and a list's slice.
-local DROPPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 230, 20, 1500, 5000
+-- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to read one, and a list's slice.
+local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 160, 230, 20, 1500, 5000
 local READING = { [JOINED] = 7000, [RELAYED] = 2500 }
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
@@ -344,7 +356,7 @@ local function take_messages(work, most_work)
       work = work + DROPPING
     else
       local drop, kind, id = room:skim(body)
-      if drop then work = work + DROPPING + size / 16
+      if drop then work = work + (id and KEEPING or DROPPING) + size / 16
       else
         work = work + QUEUEING + size / 16
         if kind == LIST then list_body = body
@@ -394,7 +406,9 @@ local busy = false
 local function presence(now)
   if not room:joined() or room.replaying then return end
   if leaving or not app.up() then avatars:reset() return end
-  avatars:tick(ffxu.state.room.id, busy and BUSY_POSES or nil)
+  local at = ffxu.state.room
+  avatars:tick(at.id, busy and BUSY_POSES or nil)
+  whereabouts:tick(now, at, busy and 0 or 1)
   sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
 end
 
