@@ -155,6 +155,13 @@ namespace FFXU.Modding
         public bool HasLeader;
         public float LeaderX, LeaderY, LeaderZ;
 
+        // ---- API 59 (lane B599, mp-field-read) ----
+        /// <summary>The leader's facing, radians in (-pi, pi]: the game's own angle, (cos, sin) along its (x, z).</summary>
+        public float LeaderYaw;
+        /// <summary>What the player is in the middle of (<see cref="ModScene"/>'s bits; 0 free to act), or -1 before the
+        /// game was read.</summary>
+        public int SceneBits = -1;
+
         // ---- API 2 (lane B91) ----
         /// <summary>The entrance the room was entered by, and the running event's name (e.g. "bs/bsil0300"; "" none).</summary>
         public int Entrance;

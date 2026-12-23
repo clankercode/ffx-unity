@@ -644,6 +644,7 @@ end";
                 m.MagicUrn = new Table(script);
                 m.State.Set("magic_urn", ReadOnly(m, m.MagicUrn, "ffxu.state.magic_urn"));
             }
+            if (m.Manifest.Api >= 59) Api59Tables(m); // lane B599 (mp-field-read): ffxu.state.scene
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -1168,6 +1169,7 @@ end";
             StopApi41(m); // lane B473
             StopApi50(m); // lane B506
             StopApi51(m); // lane B524
+            StopApi59(m); // lane B599
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1223,13 +1225,9 @@ end";
             Flag(m, all, ref p.Movie, s.Movie, "movie");
             Flag(m, all, ref p.Menu, s.Menu, "menu");
             Flag(m, all, ref p.Control, s.Control, "control");
-            if (all || p.HasLeader != s.HasLeader || p.LeaderX != s.LeaderX || p.LeaderY != s.LeaderY || p.LeaderZ != s.LeaderZ)
-            {
-                p.HasLeader = s.HasLeader; p.LeaderX = s.LeaderX; p.LeaderY = s.LeaderY; p.LeaderZ = s.LeaderZ;
-                m.Leader.Set("x", s.HasLeader ? DynValue.NewNumber(s.LeaderX) : DynValue.Nil);
-                m.Leader.Set("y", s.HasLeader ? DynValue.NewNumber(s.LeaderY) : DynValue.Nil);
-                m.Leader.Set("z", s.HasLeader ? DynValue.NewNumber(s.LeaderZ) : DynValue.Nil);
-            }
+            bool hadLeader = p.HasLeader;
+            PushLeader(m, s, p, all); // lane B599: kept numbers, so a walking leader allocates nothing
+            p.HasLeader = s.HasLeader;
             for (int i = 0; i < s.Party.Count; i++)
             {
                 var now = s.Party[i];
@@ -1265,6 +1263,7 @@ end";
             if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
             if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
+            if (m.Manifest.Api >= 59) PushState59(m, all, hadLeader); // lane B599
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 
