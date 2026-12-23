@@ -3156,6 +3156,16 @@ namespace FFXU.Modding
 
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
+        /// <summary>For the self-tests (lane B610): a shown resizable window's grip, in panel coordinates.</summary>
+        internal Rect? GripBound(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown && v.Grip?.parent != null ? v.Grip.worldBound : (Rect?)null;
+        /// <summary>For the self-tests: how far a window's body is scrolled, in panel pixels (0 for one that does not).</summary>
+        internal float BodyScrolled(ModWindow w) => _views.TryGetValue(w, out var v) && BodyScrollOf(v) is { } body ? body.scrollOffset.y : 0f;
+        /// <summary>For the self-tests: a point of the windows' panel in the Input System's screen pixels (from the bottom left).</summary>
+        internal Vector2 ScreenOf(Vector2 panel)
+        {
+            var root = _safe.panel.visualTree.worldBound;
+            return new Vector2(panel.x * Screen.width / root.width, Screen.height - panel.y * Screen.height / root.height);
+        }
         /// <summary>The visible area a shown window's UI panel draws into, in the same panel coordinates as
         /// WorldBoundOf (NOT screen pixels — the panel maps onto the screen with a scale factor; the self-test's
         /// off-screen checks compare a drawn bound against this, never against Screen.width/height).</summary>
