@@ -495,5 +495,190 @@ namespace FFXU.Tests
             Assert.That(read, Is.GreaterThan(host.IndexOf("FfxuKeys.TickBlocked();\n                    ", StringComparison.Ordinal)));
             Assert.That(read, Is.LessThan(host.IndexOf("Pause?.ReadOpenInput(this, game)", StringComparison.Ordinal)));
         }
+
+        // ---- the mod's side: value, focus, charset (item 3) -----------------------------------------------------------
+
+        /// <summary>A window drawn again by its mod on every room_enter, with the Lua <paramref name="item"/>.</summary>
+        private TypeStage Redrawn(string item, string setup = "")
+        {
+            Write("re", setup + "\nfunction draw() ffxu.ui.window('w', { items = { " + item + " } }) end\ndraw()\n" +
+                "ffxu.on('room_enter', draw)", Toml("re", 58));
+            return new TypeStage(Load());
+        }
+
+        private static void Redraw(TypeStage s)
+        {
+            s.Mods.Fire(ModEvent.RoomEnter, 1, 0, "x");
+            Assert.That(s.Mods.Mods.Where(m => m.Error.Length != 0).Select(m => m.Id + ": " + m.Error), Is.Empty);
+            s.Tick();
+        }
+
+        [Test]
+        public void ModTextInputARepeatedValueLeavesTheTypingAlone()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', value = 'start' }");
+            var box = s.Box("re", "a");
+            Assert.That(box.value, Is.EqualTo("start"));
+            s.Click(box);
+            box.SelectRange(0, 0);
+            s.Type("X");
+            Redraw(s);
+            Assert.That((box.value, box.cursorIndex), Is.EqualTo(("Xstart", 1)), "the same value again: text and caret stay");
+            s.Type("Y");
+            Assert.That(box.value, Is.EqualTo("XYstart"));
+            Assert.That(s.FocusedId, Is.EqualTo("a"));
+        }
+
+        // The usual shape: on_change keeps the text, every redraw passes it back.
+        [Test]
+        public void ModTextInputAMirroredValueNeverMovesTheCaret()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', value = text, on_change = function(t) text = t draw() end }", "text = 'abc'");
+            var box = s.Box("re", "a");
+            s.Click(box);
+            box.SelectRange(1, 1);
+            foreach (char c in "XYZ") { s.Type(c.ToString()); Redraw(s); }
+            Assert.That((box.value, box.cursorIndex), Is.EqualTo(("aXYZbc", 4)));
+        }
+
+        // A filter of the same length (a code in capitals) keeps the caret where the player types.
+        [Test]
+        public void ModTextInputAFilteredValueKeepsTheCaret()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', value = text, on_change = function(t) text = string.upper(t) draw() end }", "text = 'AC'");
+            var box = s.Box("re", "a");
+            s.Click(box);
+            box.SelectRange(1, 1);
+            s.Type("b");
+            s.Tick();
+            Assert.That((box.value, box.cursorIndex), Is.EqualTo(("ABC", 2)));
+        }
+
+        [Test]
+        public void ModTextInputANewValueReplacesTheTyping()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', value = 'n' .. n }", "n = 0\nffxu.on('room_enter', function() n = n + 1 end)");
+            s.Click(s.Box("re", "a"));
+            s.Type("zz");
+            Redraw(s);
+            Assert.That(s.Box("re", "a").value, Is.EqualTo("n1"));
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "it keeps the keys");
+        }
+
+        // A chat adds its line above the field: the field is another item then, with the same keys, text and caret.
+        [Test]
+        public void ModTextInputKeepsTheKeysWhenItsPlaceChanges()
+        {
+            Write("grow", "lines = {}\nfunction draw()\n  local items = {}\n  for _, l in ipairs(lines) do items[#items + 1] = l end\n" +
+                "  items[#items + 1] = { 'text_input', id = 'line' }\n  ffxu.ui.window('w', { items = items })\nend\ndraw()\n" +
+                "ffxu.on('room_enter', function() lines[#lines + 1] = { 'text', 'someone: hi' } draw() end)", Toml("grow", 58));
+            using var s = new TypeStage(Load());
+            s.Click(s.Box("grow", "line"));
+            s.Type("abc");
+            s.Box("grow", "line").SelectRange(1, 1);
+            for (int i = 0; i < 3; i++) Redraw(s);
+            Assert.That(s.Window("grow").Count, Is.EqualTo(4));
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(("line", true)));
+            s.Type("X");
+            Assert.That(s.Input("grow", "line").Text, Is.EqualTo("aXbc"));
+        }
+
+        [Test]
+        public void ModTextInputTakesUnicodeAndKeepsToItsMax()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', max = 6 }");
+            s.Click(s.Box("re", "a"));
+            s.Type("é日한\u0007ß");
+            Assert.That(s.Input("re", "a").Text, Is.EqualTo("é日한ß"));
+            s.Type("abcdef");
+            s.Tick();
+            Assert.That((s.Input("re", "a").Text, s.Box("re", "a").value), Is.EqualTo(("é日한ßab", "é日한ßab")));
+        }
+
+        private const string FocusMod =
+            "ffxu.ui.window('w', { items = { { 'text_input', id = 'a' }, { 'text_input', id = 'b' }, { 'text', 'plain' } } })\n" +
+            "ffxu.on('room_enter', function() ffxu.ui.focus('w', 'b') end)\n" +
+            "ffxu.on('battle_start', function() ffxu.ui.focus('w') end)\n";
+
+        [Test]
+        public void ModTextInputFocusByCode()
+        {
+            Write("f", FocusMod, Toml("f", 58));
+            using var s = new TypeStage(Load());
+            Assert.That(s.FocusedId, Is.Null);
+            Redraw(s);
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(("b", true)));
+            s.Type("x");
+            Assert.That(s.Input("f", "b").Text, Is.EqualTo("x"));
+            s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+            s.Tick();
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "focus(window) lets go");
+        }
+
+        [Test]
+        public void ModTextInputFocusAnswers()
+        {
+            Write("ans", "ffxu.ui.window('w', { items = { { 'text_input', id = 'a' }, { 'button', 'B', id = 'b', on_click = function() end } } })\n" +
+                "local function say(ok, why) ffxu.log('ans:' .. tostring(ok) .. ':' .. tostring(why)) end\n" +
+                "say(ffxu.ui.focus('w', 'a')) say(ffxu.ui.focus('w')) say(ffxu.ui.focus('none', 'a')) say(ffxu.ui.focus('w', 'b'))", Toml("ans", 58));
+            Write("old", "ffxu.log('ans:' .. tostring(ffxu.ui.focus))", Toml("old", 55));
+            foreach (var m in Load().Mods) Assert.That(m.Error, Is.Empty);
+            Assert.That(_services.Calls.Where(c => c.StartsWith("log ans: ans:", StringComparison.Ordinal)).Select(c => c.Substring(9)), Is.EqualTo(new[]
+                { "ans:true:nil", "ans:true:nil", "ans:false:no window 'none'", "ans:false:no text_input 'b' in window 'w'" }));
+            Assert.That(_services.Calls.Any(c => c.Contains("log old: ans:nil")), Is.True, "not there before API 58");
+        }
+
+        // focus = true in the item: when it appears or turns true, not on every redraw (Esc must be able to leave).
+        [Test]
+        public void ModTextInputFocusInTheItemAsksOnce()
+        {
+            using var s = Redrawn("{ 'text_input', id = 'a', focus = on }", "on = true\nffxu.on('battle_start', function() on = not on draw() end)");
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "with its window");
+            s.Key(KeyCode.Escape);
+            s.Tick();
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null);
+            for (int i = 0; i < 2; i++) { s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x"); s.Tick(); }
+            Assert.That(s.FocusedId, Is.EqualTo("a"), "off and on again asks anew");
+        }
+
+        [Test]
+        public void ModTextInputFocusEveryFrameCannotHoldThePlayer()
+        {
+            Write("f", FocusMod, Toml("f", 58));
+            using var s = new TypeStage(Load());
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("b"));
+            s.Key(KeyCode.Escape);
+            for (int i = 0; i < 5; i++) Redraw(s);
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "asks on frames in a row are one ask");
+            s.Tick();
+            s.Tick();
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("b"), "a later one is a new ask");
+        }
+
+        [Test]
+        public void ModTextInputFocusByCodeTakesNobodysKeys()
+        {
+            Write("f", FocusMod, Toml("f", 58));
+            Write("mine", "ffxu.ui.window('w', { items = { { 'text_input', id = 'm' } } })", Toml("mine", 58));
+            using var s = new TypeStage(Load());
+            s.Click(s.Box("mine", "m"));
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.EqualTo("m"), "another mod's field keeps the keys");
+            s.Mods.Fire(ModEvent.BattleStart, 1, 0, "x");
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("m"), "and focus(window) lets go of its own window's only");
+            s.Views.TextsForTest.Leave();
+            s.Tick();
+
+            s.Game.Capture(this, true); // FFXU's own dialog or launcher has the input
+            Redraw(s);
+            Assert.That(s.FocusedId, Is.Null);
+            s.Game.Capture(this, false);
+            for (int i = 0; i < 4; i++) s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "and the ask is not kept for later");
+        }
     }
 }
