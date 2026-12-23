@@ -738,7 +738,7 @@ impl Game {
         crate::cursor_sound::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
-        crate::save_borrow::reset(); // lane B601: only once the game's thread is gone
+        crate::save_borrow::stopped(shared_before_stop.as_ref().map(|s| &**s.arena())); // lane B601: only once the game's thread is gone
         crate::host_cost::set_telemetry_enabled(false);
         true
     }
@@ -1493,6 +1493,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                         Box::new(move |r| {
                             if r.is_ok() && let Some(n) = devsave {
                                 crate::devboot::loaded(n);
+                                crate::save_borrow::replaced(); // lane B601
                             }
                             if let Ok(mut v) = results.lock() {
                                 v.push(r.unwrap_or_else(|e| format!("err {e}")));
