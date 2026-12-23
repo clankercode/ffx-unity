@@ -63,9 +63,17 @@ refused after the restore too, until the game packs the player's own block again
 FFXU's own edits of the live block would change the host's game in this battle and be gone with the restore. While
 the block is borrowed they answer "Not during a shared multiplayer battle." and write nothing: the save editor, the
 grants (AP, items, primers, airship places, blitzball goals), the ability curator (its repeat too), renaming a
-character, the soundtrack switch and a cloister skip. A cloister skip that is running stops. The name entry screen is
-the game's own and is left alone: a refusal there would leave the player stuck in it. Test:
-`the_editor_and_grants_are_refused_while_borrowed`.
+character, the soundtrack switch, a cloister skip, the Esc menu's Change parameters (every item, every ability, the
+most gil), the battle party (`ffxu_set_battle_party`) and the self-checks' own edits. A cloister skip that is running
+stops. The rows of Change parameters are grey (`ffxu_parameters_enabled` is 0). A request made before the borrow is
+refused when it is served. The boosters and the battle party also send a `refused` event, once per battle.
+
+The name entry screen is the game's own and is left alone: a refusal there would leave the player stuck in it. The
+developer console's memory write (`ffxu_eval_write`) is not refused either.
+
+**A new export or job that writes the live block** needs a gate, and a line in `WRITERS` in `tests/save_borrow.rs`.
+`every_writer_is_refused_while_borrowed` calls each of them during a borrow and compares the whole block after each. A
+new `game::Job` has to say in `Job::writes_save` whether it writes the block, or it does not compile.
 
 ## The gear marks
 
