@@ -51,6 +51,41 @@ namespace FFXU.Modding
             catch (ArgumentException) { text = ""; return false; } // DecoderFallbackException is one
         }
 
+        /// <summary>FNV-1a, 32 bits: each byte is xored in, then the hash is multiplied by the prime.</summary>
+        public const uint FnvBasis = 0x811C9DC5, FnvPrime = 0x01000193;
+
+        /// <summary>FNV-1a 32 of a checked byte string, going on from <paramref name="hash"/>.</summary>
+        public static uint Fnv1a(string bytes, uint hash = FnvBasis)
+        {
+            unchecked { foreach (char c in bytes) hash = (hash ^ (byte)c) * FnvPrime; }
+            return hash;
+        }
+
+        /// <summary>A checked byte string as lowercase hex.</summary>
+        public static string Hex(string bytes) => string.Create(bytes.Length * 2, bytes, (span, from) =>
+        {
+            const string digits = "0123456789abcdef";
+            for (int i = 0; i < from.Length; i++)
+            {
+                span[i * 2] = digits[(byte)from[i] >> 4];
+                span[i * 2 + 1] = digits[from[i] & 15];
+            }
+        });
+
+        public static int HexDigit(char c) =>
+            c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+
+        /// <summary>The byte string of pairs of hex digits (either case, nothing between them), or null.</summary>
+        public static string Unhex(string hex)
+        {
+            if (hex.Length % 2 != 0) return null;
+            foreach (char c in hex) if (HexDigit(c) < 0) return null;
+            return string.Create(hex.Length / 2, hex, (span, from) =>
+            {
+                for (int i = 0; i < span.Length; i++) span[i] = (char)(HexDigit(from[i * 2]) << 4 | HexDigit(from[i * 2 + 1]));
+            });
+        }
+
         /// <summary>A u64 from decimal digits and nothing else (no sign, space or exponent).</summary>
         public static bool TryParseU64(string text, out ulong value) =>
             ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
