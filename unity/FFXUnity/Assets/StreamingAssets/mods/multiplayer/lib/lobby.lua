@@ -27,6 +27,8 @@ local NO_PING = 0xFFFF
 local DRAW_MS = 200
 -- Without a link it also looks again this often whether the player has allowed the network.
 local LOOK_MS = 1000
+-- The player counts as typing this long after a letter: a mod is not told which field has the keys (a gap in API 58).
+local TYPING_MS = 3000
 
 -- "#rrggbb" of an RRGGBBAA number.
 local function hex(color)
@@ -84,8 +86,11 @@ end
 
 local function field(self, id, key, placeholder, max, password)
   return { "text_input", id = id, value = self.form[key], placeholder = placeholder, max = max, password = password,
-    on_change = function(text) self.form[key] = text end }
+    on_change = function(text) self.form[key], self.typed_ms = text, ffxu.clock.ms() end }
 end
+
+-- Is the player typing in one of the window's fields?
+function lobby:typing(now) return self.typed_ms ~= nil and now - self.typed_ms < TYPING_MS end
 
 -- Text the mod puts into a field itself: the window's own `value` would leave the player's typing alone.
 function lobby:put(id, key, text) self.form[key], self.set[id] = text, text end
