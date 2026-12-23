@@ -1,0 +1,123 @@
+# The guest's save during a shared battle
+
+Lane B601 (`mp-save-borrow`). In a shared battle a guest plays on the host's save block: 0x68C0 bytes at
+`g_SaveData` (`0x0112ca90`). Any save written meanwhile would put the host's progress over the guest's own game.
+`native/ffx-unity-core/src/save_borrow.rs` makes that impossible in native code. A Lua error, a mod reload or a
+fault in C# cannot lift the guard, and the guest's block comes back even when nobody asks for it.
+
+There is no Lua API here. A later lane (`mp-battle-api`) exposes it.
+
+## The calls
+
+| Native (`ffxu_`) | C# (`FfxGame`) | What it does |
+|---|---|---|
+| `request_save_borrow(block, len, keep)` | `RequestSaveBorrow` | Keeps the player's block natively, writes the host's over it, sets the guard |
+| `save_borrow_commanded(mask)` | `SaveBorrowCommanded` | Which characters this player commands (bit 0 Tidus to bit 6 Rikku). Calls add up |
+| `request_save_abort()` | `RequestSaveAbort` | The player's block back, no spoils |
+| `request_save_restore(gil, items, count, ap)` | `RequestSaveRestore` | The player's block back, with these spoils in place of the measured ones |
+| `save_borrow_state()` | `SaveBorrowed` | 1 while the block is borrowed |
+| `take_save_borrow_events(text, cap)` | `TakeSaveBorrowEvents` | What happened, as JSON; `SaveBorrowState` reads it |
+
+A request runs in a boundary job on the game's main thread. Its outcome is in `ffxu_request_results`
+(`save borrow: ...`, `err save borrow refused: ...`).
+
+A borrow is refused while a battle runs or is about to, a map change is queued, a menu, the results or the save
+screen is open, a save or a load is pending, or no game is loaded. It is also refused until the last shared battle's
+block has gone back. A second borrow before the battle starts is allowed and keeps the first copy of the player's
+own block.
+
+## What is kept from whom
+
+| Bytes in the block | From |
+|---|---|
+| `0x3D0C..0x3D10` config word, all but bits 14-15 | the guest (`keep` 1) |
+| the same word's bits 14-15, the sphere grid's kind | the host: they belong to the grid in the block |
+| `0x634C..0x64B4` names, 18 of 20 bytes | the guest (`keep` 2) |
+| everything else | the host |
+
+`eiAbmParaGet` (`0x00a54860`) then rebuilds the sphere grid's totals. It writes into the block, so the block is
+written again after it. A restore does the same.
+
+## The guard
+
+While the block is borrowed these are refused. Each is logged once per battle
+(`ffx save-borrow: refused <writer>`) and reported once as a `refused` event with the text for the player.
+
+| Writer | What a refusal does |
+|---|---|
+| FFXU's pack: Save anywhere, quick save, save screen, export, autosave copies | `ffxu_request_save_pack` answers 0, `ffxu_last_error` says why |
+| `gNeedAutoSave` `0x023cbebc` | cleared every update |
+| `AutoSave_DebugSave` `0x00647e10` | returns -1 (not written) |
+| `SaveDataPreDebugSave` `0x006484d0` | copies nothing |
+| the autosave's file, `0x006f0510` | returns 1 (its caller reads 0 as written) |
+| the save menu's slot, `0x006f0860` | the menu closes, as Cancel does |
+| `debugSave` `0x00646df0` | returns -1 |
+
+The game packs a save and writes its file at different moments. A pack taken while the block was borrowed stays
+refused after the restore too, until the game packs the player's own block again.
+
+## Every exit
+
+The native side restores by itself; C# need not ask.
+
+| Exit | When | Spoils | Test in `tests/save_borrow.rs` |
+|---|---|---|---|
+| win | after the results screen has paid | yes | `a_win_restores_after_the_results_have_paid` |
+| flee | after its results screen is closed | none | `a_flee_restores` |
+| game over | before the jump to the title | none | `a_game_over_restores_before_the_title` |
+| abort (lost link, mod off or reloaded) | at once, or after the running battle and its results | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end` |
+| a save load | before the loaded save replaces the block | none | `a_save_load_restores_first` |
+| return to title | before the jump | none | `the_way_to_the_title_restores` |
+| developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow` |
+| quit (`ffxu_stop`) | when the game's thread is gone | none | `a_stopped_game_holds_nothing` (guard), unit test (bytes) |
+| no battle came | after 900 updates of free roam | none | unit test `a_borrow_nobody_uses_ends_by_itself` |
+
+An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
+write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
+queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
+free roam, or 600 updates at most, and the unpaid gains are cleared.
+
+The `restored` event names the exit and counts the bytes that differ from the player's own, read back before the
+spoils are paid. The tests ask for 0.
+
+One exception to "byte for byte": if the player stands in another room than at the borrow, the event record's place
+stays the live one (`0x00..0x10`, `0xC0..0xD0`, and `0xA8..0xAC` and `0xB8..0xBC` when the return point is in this
+room). Otherwise the save would name a room the player is not in. The event then says `room_changed`.
+
+## Spoils
+
+Measured natively after a win: the block at the borrow against the block after the results.
+
+- Gil: the gain, up to 999,999,999 in all.
+- Items: the gain of each item, up to 99 of one. Each is marked as obtained.
+- AP: read when the battle ends, before the results count them down. Only for characters this guest commanded who
+  have joined in the guest's own save, paid by the game's `MsSaveAddAP`.
+- A guest who commanded nobody gets nothing.
+
+Not taken home: dropped gear, kill and capture counts, overdrive counters, story flags, items used up.
+
+## How to verify
+
+```
+tools/native.sh test linux --lib -- save_borrow
+tools/native.sh test linux --test save_borrow -- --nocapture
+tools/unity.sh test EditMode "SaveBorrowTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"
+```
+
+The native game tests need `FFX_GAME_DIR` and are skipped without it. The C# tests cover the argument checks and
+`SaveBorrowState` without the native library; the calls themselves are covered by the native tests only.
+
+In the win test the battle's end is forced and its earnings are written where the game keeps them; no monster is
+fought. In the game over test the party's fall is planted the same way.
+
+## Not covered
+
+- A real battle against another player: no lane has joined two games yet. The host's block in the tests is made
+  from the guest's own.
+- A win fought to the end with real drops, and the "mod disabled or reloaded" caller: nothing in C# calls the abort
+  yet.
+- A crash or a kill of the process during a shared battle: nothing is written to disk, so the player's last save
+  stays as it was and progress since then is lost.
+- A stop that times out leaves the guard on, because the game's thread may still run.
+- Two shared battles in a row without the field between them count as one borrow. Only the last one's AP are paid.
+- Save files written by anything outside the game's process.
