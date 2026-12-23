@@ -5,9 +5,10 @@ local lobby = {}
 lobby.__index = lobby
 
 local WINDOW = "lobby"
--- The relay's palette (its document, 7.4), RRGGBBAA, with a name for the button.
+-- The relay's palette (its document, 7.4), RRGGBBAA, with a name for the button, and a lighter shade for the name where the
+-- colour itself is hard to read on a button.
 lobby.PALETTE = {
-  { "Blue", 0x4FC3F7FF }, { "Orange", 0xFFB74DFF }, { "Purple", 0xBA68C8FF }, { "Green", 0x81C784FF },
+  { "Blue", 0x4FC3F7FF }, { "Orange", 0xFFB74DFF }, { "Purple", 0xBA68C8FF, 0xCE93D8FF }, { "Green", 0x81C784FF },
   { "Pink", 0xF06292FF }, { "Yellow", 0xFFF176FF }, { "Teal", 0x4DB6ACFF }, { "Red", 0xE57373FF },
 }
 lobby.ERRORS = {
@@ -15,6 +16,7 @@ lobby.ERRORS = {
   [9] = "Too fast for the relay: wait a moment.",
 }
 local LATER = "needs a later version"
+local LOST = "Lost the relay. Trying to reconnect..."
 local STATES = {
   off = { "Not connected", "muted" }, connecting = { "Connecting...", "gold" }, up = { "Connected", "good" },
   quiet = { "The relay is quiet", "gold" }, resuming = { "Connection lost, trying again...", "low" },
@@ -60,18 +62,23 @@ function lobby:changed() self.dirty = true end
 
 local function plays(room) return room.mode == Room.WANDER end
 
--- The room list's cards, made once for each list.
-function lobby:rooms_changed()
-  self.cards = {}
-  for i, r in ipairs(self.app.rooms) do
-    local later = not plays(r)
-    self.cards[i] = {
-      badge = r.code, title = r.name ~= "" and r.name or "(no name)", mark = Room.MODES[r.mode] or "Unknown mode",
-      chips = r.locked and { r.players .. "/" .. r.max_players, "password" } or { r.players .. "/" .. r.max_players },
-      sub = later and LATER or "", muted = later,
-    }
-  end
-  self.selected = nil
+-- One room's card: main.lua makes them a slice at a time, as it reads the list, and each once.
+function lobby.room_card(r)
+  local later = not plays(r)
+  local chips = { r.players .. "/" .. r.max_players }
+  if r.locked then chips[#chips + 1] = "password" end
+  if later then chips[#chips + 1] = LATER end
+  return {
+    badge = r.code, title = r.name ~= "" and r.name or "(no name)", mark = Room.MODES[r.mode] or "Unknown mode",
+    chips = chips, muted = later,
+    -- a muted card is drawn faint: light on dark stays readable there, the usual dark on gold does not
+    badge_color = later and "#1c2a30" or nil, badge_text_color = later and "white" or nil,
+  }
+end
+
+-- app.rooms is another list; its cards.
+function lobby:rooms_changed(cards)
+  self.cards, self.selected = cards, nil
   self:changed()
 end
 
@@ -86,25 +93,31 @@ function lobby:put(id, key, text) self.form[key], self.set[id] = text, text end
 function lobby:link_items(items, state)
   local s = STATES[state]
   items[#items + 1] = { "row", "Link", s[1], color = s[2] }
-  items[#items + 1] = { "row", "Server", "the address you gave FFXU (--net-relay)", color = "muted" }
+  -- a mod is not told the relay's address (a gap in API 56): only whose choice it is
+  local server = { "row", "Server", "the relay set in FFXU", color = "muted" }
   if state ~= "off" then
+    items[#items + 1] = server
     if self.app.handle ~= "" then items[#items + 1] = { "row", "You", self.app.handle } end
     items[#items + 1] = { "button", "Disconnect", on_click = function() self.app.disconnect() end }
     return
   end
   local allowed, why = ffxu.net.allowed()
-  if not allowed then items[#items + 1] = { "text", "Off: " .. why, color = "low" } end
+  items[#items + 1] = allowed and server or { "text", "Off: " .. why, color = "low" }
   items[#items + 1] = { "text", "Your name and colour", color = "title", bold = true }
   items[#items + 1] = field(self, "name", "name", "Name", 24)
-  local tabs = {}
-  for i, c in ipairs(lobby.PALETTE) do
-    tabs[i] = { id = tostring(i), label = c[1], active = i == self.color, color = hex(c[2]) }
-  end
-  items[#items + 1] = { "tabs", tabs, id = "color", on_click = function(id)
+  local function pick(id)
     self.color = tonumber(id)
     ffxu.store.color = self.color
     self:changed()
-  end }
+  end
+  -- two rows of four: all eight do not fit into one
+  local rows = { {}, {} }
+  for i, c in ipairs(lobby.PALETTE) do
+    local row = rows[i <= 4 and 1 or 2]
+    row[#row + 1] = { id = tostring(i), label = c[1], active = i == self.color, color = hex(c[3] or c[2]) }
+  end
+  items[#items + 1] = { "tabs", rows[1], id = "color", on_click = pick }
+  items[#items + 1] = { "tabs", rows[2], id = "color_2", on_click = pick }
   items[#items + 1] = { "button", "Connect", on_click = function()
     ffxu.store.name = self.form.name
     self.app.connect(self.form.name, lobby.PALETTE[self.color][2])
@@ -114,8 +127,7 @@ end
 function lobby:select(i)
   local r = self.app.rooms[i]
   if not r then return end
-  if not plays(r) then self.app.notice = (Room.MODES[r.mode] or "That mode") .. " " .. LATER .. "."
-  else
+  if plays(r) then -- a grey card says why itself
     self.selected = i
     self:put("code", "code", r.code)
     self.app.notice = r.locked and "This room has a password." or nil
@@ -148,7 +160,7 @@ function lobby:list_items(items)
   items[#items + 1] = field(self, "room_password", "room_password", "Password, or none", 32, true)
   local sizes = {}
   for n = 2, 8 do sizes[n - 1] = { id = tostring(n), label = tostring(n), active = n == form.max } end
-  items[#items + 1] = { "row", "Players at most", tostring(form.max) }
+  items[#items + 1] = { "text", "Players at most", color = "muted" }
   items[#items + 1] = { "tabs", sizes, id = "max", on_click = function(id) form.max = tonumber(id) self:changed() end }
   items[#items + 1] = { "button", "Create", on_click = function()
     local name = form.room_name ~= "" and form.room_name or form.name .. "'s room"
@@ -188,10 +200,11 @@ function lobby:draw()
   local state = app.state()
   self:link_items(items, state)
   if app.room:joined() then self:room_items(items)
-  elseif state ~= "off" and state ~= "connecting" and state ~= "closed" then self:list_items(items) end
-  items[#items + 1] = { "text", app.notice or "", id = "notice", color = "gold" }
+  elseif app.up() then self:list_items(items) end -- nothing in it works without the relay
+  items[#items + 1] = { "text", app.lost() and LOST or app.notice or "", id = "notice", color = "gold" }
   ffxu.ui.window(WINDOW, {
-    title = "Multiplayer", anchor = "left", x = 24, width = 440, max_height = 660,
+    -- from the top down: with its middle pinned the window would jump whenever its height changes
+    title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 660,
     show = { "field", "pc_menu" }, -- over the Esc menu too: that is where it is switched on
     draggable = true, closable = true, remember = true,
     on_close = function()

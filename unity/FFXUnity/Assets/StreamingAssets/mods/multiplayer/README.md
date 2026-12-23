@@ -19,7 +19,7 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
    every run. The Settings pages have no row for it yet.
 4. Esc › Mods › Multiplayer: "Show the multiplayer window", then Connect. Nothing connects before that press.
 
-A mod never sees or names the address, so the window cannot show it. An automated run reaches only a relay on this
+A mod never sees or names the address, so the window only says "the relay set in FFXU". An automated run reaches only a relay on this
 machine. Passwords are neither stored nor logged.
 
 ## Playing with the desktop mod's players: the rules this mod keeps
@@ -32,8 +32,11 @@ machine. Passwords are neither stored nor logged.
   n feature names, u8 length and a data hash; no features and no hash yet). Other clients ignore it.
 - It answers every host offer "decline, unable" (why 3). It answers the relay's probes while it hosts, from the game's
   own frames only, so a game that hangs looks like one.
-- A room that shares battles is left after 5 seconds if a member who was there has not announced FFXU: such a room can be
-  joined by its code, and a Wander room's host may turn it into one.
+- A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
+  host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
+  after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
+- What others send cannot stop the mod: a frame takes and reads so many messages and bytes, one short announce a member and
+  stay is read, and of the room's settings only the newest.
 
 ## Not there yet
 
