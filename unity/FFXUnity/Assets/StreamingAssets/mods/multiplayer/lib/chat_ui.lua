@@ -14,8 +14,8 @@ local ITEM = 200
 local DRAW_MS, BUSY_DRAW_MS = 200, 1000
 -- A mod is not told that its field lost the keys (Esc, a click elsewhere): after this long without a letter nobody types.
 local IDLE_MS = 10000
--- Enter is the game's own Confirm, which no mod can bind: the first of these that is free opens the field, and Enter does
--- while the pointer is over the window.
+-- The first of these that is free opens the field. Enter does not: it is the game's own Confirm, which no mod can bind or keep
+-- from the game, so the same press would talk to whoever stands there, or open a save sphere.
 local KEYS, KEY_NAMES = { "Slash", "L", "N", "B" }, { Slash = "/" }
 
 -- A line stands over its speaker's head for this long, in the place of the name; a figure's tag takes no more letters.
@@ -427,7 +427,6 @@ function ui:draw(now)
       self:show(false)
       self:menu()
     end,
-    on_key = function(key) if (key == "Enter" or key == "NumpadEnter") and not self.writing then self:write() end end,
     items = items,
   })
 end
