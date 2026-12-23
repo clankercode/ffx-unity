@@ -234,9 +234,32 @@ public sealed class RemoteFigureTests
             tags.Clear();
             for (int i = 0; i < RemoteFigures.MaxTotal; i++) tags.Add(Tag(640f + i, y, 120f, 20f + i * 3f));
             RemoteFigureTag.Arrange(tags, new List<Rect>(), 1280f, 720f);
-            Apart(tags, "sixteen at " + y);
-            foreach (var t in tags) Assert.That(t.Box.yMin >= 0f && t.Box.yMax <= 720f, Is.True, t.Box.ToString());
+            var placed = tags.FindAll(t => t.Placed);
+            Apart(placed, "sixteen at " + y);
+            foreach (var t in placed)
+            {
+                Assert.That(t.Box.yMin >= 0f && t.Box.yMax <= 720f, Is.True, t.Box.ToString());
+                Assert.That(Mathf.Abs(t.Box.y - t.Wanted.y), Is.LessThanOrEqualTo(4 * 26f), "no tag is more than four levels from its head");
+            }
+            for (int i = 0; i < 5; i++) Assert.That(tags[i].Placed, Is.True, "the nearest five have a place at " + y);
+            if (y == 500f) Assert.That(placed.Count, Is.EqualTo(5), "its own place and four levels over it");
         }
+    }
+
+    [Test]
+    public void ArrangingTagsAllocatesNothing()
+    {
+        var tags = new List<RemoteFigureTag>();
+        for (int i = 0; i < RemoteFigures.MaxTotal; i++) tags.Add(Tag(640f + i, 300f, 120f, 60f - i * 3f));
+        var taken = new List<Rect> { new Rect(600f, 250f, 40f, 50f) };
+        RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+        long before = System.GC.GetAllocatedBytesForCurrentThread();
+        for (int k = 0; k < 200; k++)
+        {
+            for (int i = 0; i < tags.Count; i++) { tags[i].Depth = 20f + (i * 7 + k) % 16 * 3f; tags[i].Step(0.016f, false); }
+            RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+        }
+        Assert.That(System.GC.GetAllocatedBytesForCurrentThread() - before, Is.EqualTo(0));
     }
 
     [Test]
@@ -275,14 +298,44 @@ public sealed class RemoteFigureTests
     public void ATagMovesToItsPlaceSmoothlyAndStartsInIt()
     {
         var t = Tag(640f, 300f, 60f, 30f);
-        t.Box = new Rect(t.Wanted.x, t.Wanted.y - 26f, t.Wanted.width, t.Wanted.height);
+        var alone = new List<RemoteFigureTag> { t };
+        var none = new List<Rect>();
+        RemoteFigureTag.Arrange(alone, new List<Rect> { t.Wanted }, 1280f, 720f);
         t.Step(0.016f, true);
-        Assert.That(t.Shift, Is.EqualTo(-26f), "a tag that appears is in its place at once");
-        t.Box = t.Wanted;
+        Assert.That(t.Shift, Is.EqualTo(-26f).Within(0.01f), "a tag that appears is in its place at once");
+        RemoteFigureTag.Arrange(alone, none, 1280f, 720f);
         t.Step(0.016f, false);
         Assert.That(t.Shift, Is.GreaterThan(-26f).And.LessThan(0f));
         for (int i = 0; i < 60; i++) t.Step(0.016f, false);
         Assert.That(t.Shift, Is.EqualTo(0f).Within(0.01f));
+    }
+
+    [Test]
+    public void ATagWithoutAPlaceFadesWhereItIsAndComesBack()
+    {
+        var far = Tag(640f, 500f, 60f, 60f);
+        var tags = new List<RemoteFigureTag> { far };
+        var none = new List<Rect>();
+        for (int i = 0; i < 60; i++) { RemoteFigureTag.Arrange(tags, none, 1280f, 720f); far.Step(0.016f, false); }
+        Assert.That(far.Alpha, Is.GreaterThan(0.99f));
+
+        for (int i = 0; i < 5; i++) tags.Add(Tag(640f, 500f, 60f, 20f + i * 3f));
+        RemoteFigureTag.Arrange(tags, none, 1280f, 720f);
+        float before = far.Shift;
+        far.Step(0.016f, false);
+        Assert.That(far.Placed, Is.False);
+        Assert.That(far.Alpha, Is.GreaterThan(0.5f).And.LessThan(0.99f), "it fades, it does not vanish");
+        Assert.That(far.Shift, Is.EqualTo(before), "and does not wander while it does");
+        for (int i = 0; i < 60; i++) far.Step(0.016f, false);
+        Assert.That(far.Gone, Is.True);
+
+        tags.RemoveRange(0, 5);
+        Assert.That(tags[0], Is.SameAs(far));
+        RemoteFigureTag.Arrange(tags, none, 1280f, 720f);
+        far.Step(0.016f, true);
+        Assert.That(far.Gone, Is.False);
+        for (int i = 0; i < 60; i++) far.Step(0.016f, false);
+        Assert.That(far.Alpha, Is.GreaterThan(0.99f));
     }
 
     // ---- cost ------------------------------------------------------------------------------------------------------------
