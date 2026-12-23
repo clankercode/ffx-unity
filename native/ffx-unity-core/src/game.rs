@@ -1582,6 +1582,7 @@ fn run_game(
     census.track("tex_audit", &mut table, crate::tex_audit::register); // lane B112: only with FFXU_LOG_TEX_SIZES=1
     census.track("atel_shadow", &mut table, crate::atel_shadow::register); // lane C2: only after ffxu_enable_atel_shadow
     let _ = census.track("file_mods", &mut table, crate::file_mods::setup_at_boot); // lane B134: boot-time file mods + live overlay
+    census.track("battle_routes", &mut table, crate::battle_routes::register); // lane B598: census-only links on the six multiplayer hooks
     census.finish(&mut table); // lane B255: outer fire-count hooks only when --hook-census / FFXU_HOOK_CENSUS=1
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,

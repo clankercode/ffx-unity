@@ -1,0 +1,243 @@
+diff --git a/crates/ffx-battle/src/effect.rs b/crates/ffx-battle/src/effect.rs
+index 72f0414..9d4789a 100644
+--- a/crates/ffx-battle/src/effect.rs
++++ b/crates/ffx-battle/src/effect.rs
+@@ -40,6 +40,12 @@ pub mod bridge {
+         call(mem, f, args)
+     }
+ 
++    /// `MsEffectLimitStart(i)` ([`ms_effect_limit_start`]) and
++    /// `MsEffectLimitSync(i)` ([`crate::flow::bridge::ms_effect_limit_sync`]),
++    /// called through the game so hooks on them see an overdrive's window
++    /// open and close.
++    pub const MS_EFFECT_LIMIT_START: u32 = 0x007a_fd30;
++    pub const MS_EFFECT_LIMIT_SYNC: u32 = 0x007a_fde0;
+     /// `TOBtlInitTidusLimitWindow` (system).
+     pub const TO_BTL_INIT_TIDUS_LIMIT_WINDOW: u32 = 0x0089_8180;
+     /// `TOBtlOpenTidusLimitWindow(kind)` (system).
+@@ -450,7 +456,7 @@ pub mod bridge {
+         let (c, _) = crate::command::bridge::get_command(mem, u32::MAX, 0, given);
+         if matches!(byte(mem, c, 0x58), 0x20 | 0x25 | 0x30 | 0x40) {
+             LIMIT_FADE.set(mem, 0);
+-            ms_effect_limit_start(mem, s, i);
++            game(mem, &mut *s.call, MS_EFFECT_LIMIT_START, &[i]);
+             return 0xc;
+         }
+         0xb
+@@ -658,7 +664,8 @@ pub mod bridge {
+                 }
+                 0xb => effect_go(mem, host, s, i, a),
+                 0xc => {
+-                    if crate::flow::bridge::ms_effect_limit_sync(mem, i) < 0 {
++                    let sync = game(mem, &mut *s.call, MS_EFFECT_LIMIT_SYNC, &[i]);
++                    if sync.cast_signed() < 0 {
+                         let f = LIMIT_FADE.get(mem);
+                         let f = if f < 6 {
+                             LIMIT_FADE.set(mem, f + 1);
+diff --git a/crates/ffx-battle/src/input.rs b/crates/ffx-battle/src/input.rs
+index b00810b..dbe7342 100644
+--- a/crates/ffx-battle/src/input.rs
++++ b/crates/ffx-battle/src/input.rs
+@@ -41,6 +41,9 @@ pub mod bridge {
+     pub const DBG_PRINTF: u32 = 0x0062_f500;
+     /// `TOSetBtlActiveChr` (menu): the actor's battle menu opens.
+     pub const TO_SET_BTL_ACTIVE_CHR: u32 = 0x0089_bb10;
++    /// `MsCheckAutoInput(i, actor)` ([`ms_check_auto_input`]), called
++    /// through the game so a hook on it can decide who picks a command.
++    pub const MS_CHECK_AUTO_INPUT: u32 = 0x0079_2120;
+     /// "battle internal error : %s\n" (`MsBattleError`).
+     pub const BATTLE_ERROR_FORMAT: u32 = 0x00b5_4d44;
+     /// `MsBattleError("send_menu")`'s message.
+@@ -1014,7 +1017,8 @@ pub mod bridge {
+                 } else if st & 0x400 == 0
+                     || ms_set_provoking_command(mem, host, s, i, a, cmd, flag) == 0
+                 {
+-                    if ms_check_auto_input(mem, i, a) != 0 && AUTO_OFF.get(mem) == 0 {
++                    let f = code(mem, MS_CHECK_AUTO_INPUT);
++                    if (s.call)(mem, f, &[i, a]) != 0 && AUTO_OFF.get(mem) == 0 {
+                         plain(mem, s);
+                     } else {
+                         let f = code(mem, TO_SET_BTL_ACTIVE_CHR);
+diff --git a/crates/ffx-battle/src/process.rs b/crates/ffx-battle/src/process.rs
+index 97c62d8..509b866 100644
+--- a/crates/ffx-battle/src/process.rs
++++ b/crates/ffx-battle/src/process.rs
+@@ -595,6 +595,10 @@ pub mod bridge {
+     pub const IDLE_ROUNDS_LIMIT: Global<i8> = Global::new(0x0112_bde3);
+     /// Set: a waiting status lasts one more round at most.
+     pub const STATUS_SHORT: Global<u8> = Global::new(0x0112_a8fb);
++    /// `MsRegistInputCue(chr, prio, turn, flag)`
++    /// ([`crate::cue::bridge::ms_regist_input_cue`]), called through the
++    /// game so a hook on it sees each turn accepted.
++    pub const MS_REGIST_INPUT_CUE: u32 = 0x007b_2430;
+     /// `MagicFile_GetMagicId` (system).
+     pub const MAGIC_FILE_GET_MAGIC_ID: u32 = 0x009d_a3b0;
+ 
+@@ -644,7 +648,7 @@ pub mod bridge {
+         let list = ms_order_calc(mem, 0);
+         if n > 0 {
+             let first = u32::from(mem.read::<u8>(list));
+-            if crate::cue::bridge::ms_regist_input_cue(mem, first, 0, 1, 0) != 0 {
++            if game(mem, &mut *call, MS_REGIST_INPUT_CUE, &[first, 0, 1, 0]) != 0 {
+                 let a = ms_get_chr(mem, first);
+                 ms_limit_type_turn_check(mem, first, a);
+             }
+diff --git a/crates/ffx-bridge/src/route.rs b/crates/ffx-bridge/src/route.rs
+index fd9d9a7..bcd2020 100644
+--- a/crates/ffx-bridge/src/route.rs
++++ b/crates/ffx-bridge/src/route.rs
+@@ -198,6 +198,12 @@ pub trait Router {
+     fn frame_alloc(&mut self, bytes: u32) -> u32;
+     /// Releases the frame at `at` and every one allocated after it.
+     fn frame_free(&mut self, at: u32);
++    /// Whether a hook sits on the function at `addr` (`ffx-host`'s
++    /// `Table::chain`); no hooks by default.
++    fn hooked(&mut self, addr: u32) -> bool {
++        let _ = addr;
++        false
++    }
+ }
+ 
+ thread_local! {
+@@ -244,6 +250,15 @@ pub fn with<R>(f: impl FnOnce(&mut (dyn Router + 'static)) -> R) -> Option<R> {
+     Some(f(unsafe { &mut *p.as_ptr() }))
+ }
+ 
++/// Whether this thread's router has a hook on the function at `addr`: a
++/// caller that would run the function's Rust version directly must then
++/// call the address instead. False without a router (the hooked game: its
++/// hooks are in the code itself, which a direct Rust call never reached).
++#[must_use]
++pub fn hooked(addr: u32) -> bool {
++    with(|r| r.hooked(addr)).unwrap_or(false)
++}
++
+ /// The primitive call: `addr` with `stack` words, `ecx`/`edx` as `conv`
+ /// takes them (ignored otherwise), `float` saying what to pop from `ST0`.
+ #[allow(clippy::must_use_candidate)] // a void original's result goes unread
+diff --git a/crates/ffx-host/src/exec.rs b/crates/ffx-host/src/exec.rs
+index 6d33bbb..d3821a1 100644
+--- a/crates/ffx-host/src/exec.rs
++++ b/crates/ffx-host/src/exec.rs
+@@ -3628,6 +3628,10 @@ impl ffx_bridge::route::Router for Exec {
+         }
+     }
+ 
++    fn hooked(&mut self, addr: u32) -> bool {
++        self.shared.table.is_chained(addr)
++    }
++
+     fn call_x87(&mut self, addr: u32, st: &[f64], float: ffx_bridge::route::Float) -> f64 {
+         use ffx_bridge::route::Float;
+         // an intrinsic with a Rust side (through its thunk or its slot's
+diff --git a/crates/ffx-host/src/table.rs b/crates/ffx-host/src/table.rs
+index e8aa405..52942fb 100644
+--- a/crates/ffx-host/src/table.rs
++++ b/crates/ffx-host/src/table.rs
+@@ -5,7 +5,7 @@
+ //! Unicorn otherwise. Later this is the modding seam: a mod replaces an
+ //! entry.
+ 
+-use std::collections::{BTreeMap, HashMap};
++use std::collections::{BTreeMap, HashMap, HashSet};
+ use std::hash::{BuildHasherDefault, Hasher};
+ 
+ use crate::exec::Exec;
+@@ -104,6 +104,10 @@ pub struct Table {
+     wrapped_ports: BTreeMap<u32, Entry>,
+     /// The hook chains ([`Port::Chain`]'s index).
+     chains: Vec<Chain>,
++    /// The addresses whose entry is a chain now ([`Table::is_chained`]): a
++    /// set of its own, small enough to stay in the cache, for callers that
++    /// ask before every call.
++    chained: HashSet<u32, BuildHasherDefault<AddrHasher>>,
+ }
+ 
+ impl Table {
+@@ -115,6 +119,7 @@ impl Table {
+ 
+     /// Registers `entry` at `addr`, replacing (and returning) an earlier one.
+     pub fn register(&mut self, addr: u32, entry: Entry) -> Option<Entry> {
++        self.chained.remove(&addr);
+         self.index.insert(addr, entry);
+         self.entries.insert(addr, entry)
+     }
+@@ -127,6 +132,7 @@ impl Table {
+     /// its original.
+     pub fn wrap(&mut self, addr: u32, entry: Entry, prologue: &'static [u8]) -> Option<Entry> {
+         self.wraps.insert(addr, prologue);
++        self.chained.remove(&addr);
+         self.index.insert(addr, entry);
+         let replaced = self.entries.insert(addr, entry);
+         if let Some(e) = replaced {
+@@ -160,9 +166,18 @@ impl Table {
+         };
+         self.index.insert(addr, hooked);
+         self.entries.insert(addr, hooked);
++        self.chained.insert(addr);
+         true
+     }
+ 
++    /// Whether hooks sit on `addr` ([`Table::chain`]). A caller with its own
++    /// short cut to a port (the script interpreter's natives) asks this
++    /// first and calls through the table when they do.
++    #[must_use]
++    pub fn is_chained(&self, addr: u32) -> bool {
++        self.chained.contains(&addr)
++    }
++
+     /// The hook chain `i` ([`Port::Chain`]).
+     #[must_use]
+     pub fn chain_at(&self, i: u32) -> Option<&Chain> {
+diff --git a/crates/ffx-script/src/vm/bridge/run.rs b/crates/ffx-script/src/vm/bridge/run.rs
+index 05f14d7..dd00341 100644
+--- a/crates/ffx-script/src/vm/bridge/run.rs
++++ b/crates/ffx-script/src/vm/bridge/run.rs
+@@ -116,6 +116,13 @@ pub trait NativeHost: Host {
+     fn call_n(&mut self, addr: u32, args: &[u32]) -> u32 {
+         self.call(addr, args)
+     }
++    /// Whether a hook sits on the native at `addr` (rebased). The dispatch
++    /// then calls the address, so the hook runs, instead of the native's
++    /// Rust version. The default: none.
++    fn hooked(&self, addr: u32) -> bool {
++        let _ = addr;
++        false
++    }
+     /// Calls a two-operand CRT intrinsic (`_CIatan2` through the game's
+     /// import thunk at `addr`, rebased) with `a` in `ST1` and `b` in `ST0`;
+     /// returns its `ST0` as an `fstp m64` stores it. The default (hosts
+@@ -174,6 +181,9 @@ impl NativeHost for ffx_bridge::RawMem {
+         // the extra words sit on the caller's side, which pops
+         ffx_bridge::route::cdecl(addr, &a)
+     }
++    fn hooked(&self, addr: u32) -> bool {
++        ffx_bridge::route::hooked(addr)
++    }
+     fn call_intrinsic2(&mut self, addr: u32, a: f64, b: f64) -> f64 {
+         // the thunk jumps to the CRT's intrinsic, which takes its operands
+         // in ST1 and ST0 and leaves the result alone in ST0 (`fstp m64`)
+@@ -240,10 +250,12 @@ fn sym_of(host: &impl Mem, f: u32) -> u32 {
+ }
+ 
+ /// Calls an integer handler: its Rust version ([`super::native::find`])
+-/// or the original, with `n` of `(worker, args, stack)`.
++/// or the original, with `n` of `(worker, args, stack)`. A hooked one
++/// ([`NativeHost::hooked`]) is called by its address, as the original
++/// interpreter would.
+ fn call_int<H: NativeHost>(host: &mut H, f: u32, w: u32, args: u32, s: u32, n: usize) -> u32 {
+     match super::native::find::<H>(sym_of(host, f)) {
+-        Some(super::native::Native::Int(r)) => r(host, w, args, s),
++        Some(super::native::Native::Int(r)) if !host.hooked(f) => r(host, w, args, s),
+         _ => host.call(f, &[w, args, s][..n]),
+     }
+ }
+@@ -266,7 +278,7 @@ pub fn script_finish_native<H: NativeHost>(host: &mut H, id: u32, w: u32, args:
+     let f: u32 = host.read(e + 8);
+     if f != 0 {
+         let x = match super::native::find::<H>(sym_of(host, f)) {
+-            Some(super::native::Native::Float(r)) => r(host, w, args, s),
++            Some(super::native::Native::Float(r)) if !host.hooked(f) => r(host, w, args, s),
+             _ => host.call_float(f, &[w, args, s]),
+         };
+         // fstp m32, then fld/fstp of that f32 (a quiet NaN stays as it is)
