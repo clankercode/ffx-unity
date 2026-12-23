@@ -3354,7 +3354,7 @@ a whole message without a check in between, then ask `r:ok()` once **before usin
 | `ffxu.bytes.to_utf8(text)` | The text's UTF-8 as a byte string. Half a surrogate pair (a name cut inside an emoji) becomes U+FFFD. |
 | `ffxu.bytes.from_utf8(s)` | The text of UTF-8 bytes, or `nil, why` when they aren't valid. |
 | `ffxu.bytes.deflate(s)` | `s` compressed: a raw deflate stream (RFC 1951, no zlib or gzip header). |
-| `ffxu.bytes.inflate(s, max)` | A raw deflate stream expanded, or `nil, why`. `max` (0 to 1048576) must be given: the most bytes the result may have, so a small message can't expand into a huge one. `why` is `over the cap`, `the stream ends early`, `there is data after the stream`, `not a deflate stream` or `too many blocks for its data` (thousands of blocks that hold next to nothing, or more than 64 blocks with codes of their own for under 64 bytes each: only a sender that flushes its encoder every few bytes makes those). Give the smallest `max` that will do: up to 64 KiB fits a handler even for a hostile stream (about 3 ms), 1 MiB does not (8 ms for an ordinary one, 40 ms for a hostile one), and a call past its time stops the mod. |
+| `ffxu.bytes.inflate(s, max)` | A raw deflate stream expanded, or `nil, why`. `max` (0 to 1048576) must be given: the most bytes the result may have, so a small message can't expand into a huge one. `why` is `over the cap`, `the stream ends early`, `there is data after the stream`, `not a deflate stream` or `too many blocks for its data` (tens of thousands of blocks that hold next to nothing, or more than 64 blocks with codes of their own for under 256 bytes each: only a sender that flushes its encoder that often makes those). Give the smallest `max` that will do, and refuse an `s` longer than `max` first: up to 64 KiB each then fits a handler even for a hostile stream (about 1.5 ms; 3 ms when `s` is longer), 1 MiB does not (9 ms for an ordinary one, up to 45 ms for a hostile one), and a call past its time stops the mod. |
 | `ffxu.bytes.fnv1a(s[, seed])` | The FNV-1a hash of `s`, 32 bits, as a number. `seed` (a hash so far) goes on from there: `fnv1a(b, fnv1a(a))` is `fnv1a(a .. b)`. For telling data apart, not for security. |
 | `ffxu.bytes.mul32(a, b)` | The low 32 bits of `a * b`, 0 to 4294967295. A Lua number loses them in a large product. Negative numbers down to -2147483648 count as their 32 bits. |
 | `ffxu.bytes.hex(s)` | `s` as lowercase hex, two digits a byte (up to 512 KiB of `s`). |
@@ -3373,7 +3373,8 @@ a whole message without a check in between, then ask `r:ok()` once **before usin
   it was marked with `ffxu.json.list` or was decoded from a list (also when it was emptied since).
 - A metatable is not looked at: a mod's own object is written with its own fields, not its class's. FFXU's read-only
   tables (`ffxu.state.party`) are written with what they show, except the lists made row by row as they are read (a save
-  scan's): those are written empty, so copy the rows you want first.
+  scan's): those are written empty, so copy the rows you want first. `motion_frame` of a party member or battler is
+  worked out as it is read, so it is left out too: copy it into your own table if you need it.
 - JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there. `encode` refuses a gap before
   a later entry (`[null,1]`), but nulls at the end leave no trace: `[1,null]` comes back as `[1]`, `[null]` as `[]`.
   A text that is only `null` gives `nil` without a `why`.

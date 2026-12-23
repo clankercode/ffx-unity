@@ -333,6 +333,29 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
                 return Put(1, 1).Put(127, 7).Put(1, 1).Put(107, 7).Put(0, 1).Put(0, 1).Put(0, 1);
             }
 
+            /// <summary>A block whose own codes give every literal, the end and one distance a code; it holds so many 'a', then its end.</summary>
+            public Bits FullTables(bool last, int letters = 0)
+            {
+                Put(last ? 5 : 4, 3).Put(0, 5).Put(0, 5).Put(14, 4);
+                // the code lengths 1, 8, 9 and 16 (repeat) get codes of two bits: 00, 01, 10, 11, highest bit first
+                foreach (int symbol in new[] { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1 })
+                    Put(symbol == 16 || symbol == 8 || symbol == 9 || symbol == 1 ? 2 : 0, 3);
+                // 255 lengths of 8: one, 42 repeats of 6, two more; then 9 for literal 255 and for the end, 1 for the distance
+                Put(2, 2);
+                for (int i = 0; i < 42; i++) Put(3, 2).Put(3, 2);
+                Put(2, 2).Put(2, 2).Put(1, 2).Put(1, 2).Put(0, 2);
+                for (int i = 0; i < letters; i++) Put(0x86, 8); // 'a' is its own code, 01100001
+                return Put(511, 9);
+            }
+
+            /// <summary>A stored block of no bytes, which starts its length at a whole byte.</summary>
+            public Bits EmptyStored()
+            {
+                Put(0, 3);
+                if (_count > 0) Put(0, 8 - _count);
+                return Put(0, 16).Put(0xFFFF, 16);
+            }
+
             public byte[] Done()
             {
                 if (_count > 0) Put(0, 8 - _count);
@@ -340,7 +363,7 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
             }
         }
 
-        [TestCase(false, 8193)]
+        [TestCase(false, 32769)]
         [TestCase(true, 65)]
         public void AStreamOfEmptyBlocksIsRefusedEarly(bool dynamic, int stopsAt)
         {
@@ -358,13 +381,29 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
         [Test]
         public void CheapBytesBuyFewBlocksWithCodesOfTheirOwn()
         {
-            // 4 KiB of one byte costs a stored block; what it then allows is a table build for every 64 bytes, not for each
+            // 4 KiB of one byte costs a stored block; what it then allows is a table build for every 256 bytes, not for each
             var bits = new Bits().Put(0, 3).Put(0, 5).Put(4096, 16).Put(~4096 & 0xFFFF, 16);
             for (int i = 0; i < 4096; i++) bits.Put('a', 8);
             for (int i = 0; i < 4000; i++) bits.EmptyDynamic(false);
             Assert.That(ModDeflate.Inflate(bits.EmptyDynamic(true).Done(), 65536, out string why, out int written, out int blocks), Is.Null);
             Assert.That(why, Is.EqualTo("too many blocks for its data"));
-            Assert.That((written, blocks), Is.EqualTo((4096, 1 + (8192 + 2 * 4096) / 128)), "the stored block, 127 that fit and the one too many");
+            Assert.That((written, blocks), Is.EqualTo((4096, 1 + (32768 + 2 * 4096) / 512)), "the stored block, 79 that fit and the one too many");
+        }
+
+        [TestCase(319, true)]
+        [TestCase(320, false)]
+        [TestCase(1085, false)] // review 2: 36 KB, valid for zlib, 5 ms at the 64 KiB cap
+        public void MatchesBuyFewBlocksWithFullTables(int blocks, bool fits)
+        {
+            // 64 KiB from one 'a' and 254 matches of 258 bytes, then blocks that hold only 286 code lengths and their end
+            var bits = new Bits().Put(2, 3).Put(0x89, 8);
+            for (int i = 0; i < 254; i++) bits.Put(0xA3, 8).Put(0, 5); // length 258 (symbol 285, 11000101), distance 1
+            bits.Put(0, 7);
+            for (int i = 1; i <= blocks; i++) bits.FullTables(i == blocks);
+            var data = ModDeflate.Inflate(bits.Done(), 65536, out string why, out int written, out int begun);
+            Assert.That(why, Is.EqualTo(fits ? null : "too many blocks for its data"));
+            Assert.That((written, begun), Is.EqualTo((1 + 254 * 258, 1 + Math.Min(blocks, 320))));
+            if (fits) Assert.That(data, Has.All.EqualTo((byte)'a'));
         }
 
         [Test]
@@ -377,18 +416,20 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
             var back = ModDeflate.Inflate(bits.EmptyFixed(true).Done(), n, out string why);
             Assert.That(why, Is.Null);
             Assert.That(back, Has.Length.EqualTo(n).And.All.EqualTo((byte)'a'));
-            // and zlib flushed after every few bytes, where it takes codes of a block's own as soon as they are shorter
-            foreach (int step in new[] { 100, 1000 })
-            {
-                var data = Noise(40000, 5, 2);
-                for (int i = 0; i < data.Length; i++) data[i] += 200; // 9 bits each in the fixed codes
-                using var packed = new MemoryStream();
-                using (var deflate = new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, true))
-                    for (int at = 0; at < data.Length; at += step) { deflate.Write(data, at, step); deflate.Flush(); }
-                back = ModDeflate.Inflate(packed.ToArray(), data.Length, out why);
-                Assert.That(why, Is.Null, $"flushed every {step}");
-                Assert.That(back, Is.EqualTo(data));
-            }
+        }
+
+        [TestCase(256, true)]
+        [TestCase(100, false)] // past the bound: over 64 such blocks for under 256 bytes each
+        public void ASenderThatFlushesOftenMayUseItsOwnCodes(int step, bool fits)
+        {
+            // what zlib's sync flush makes: a block with codes of its own, then an empty stored one. By hand, since Mono's
+            // DeflateStream.Flush doesn't flush its encoder.
+            var bits = new Bits();
+            const int flushes = 250;
+            for (int i = 0; i < flushes; i++) bits.FullTables(false, step).EmptyStored();
+            var back = ModDeflate.Inflate(bits.EmptyFixed(true).Done(), step * flushes, out string why);
+            Assert.That(why, Is.EqualTo(fits ? null : "too many blocks for its data"));
+            if (fits) Assert.That(back, Has.Length.EqualTo(step * flushes).And.All.EqualTo((byte)'a'));
         }
 
         [Test]
@@ -696,6 +737,18 @@ local s = '[' .. ('[],'):rep(1999) .. '[]]'
 ffxu.on('update', function() assert(#ffxu.json.decode(s) == 2000) end)");
             host.Fire(ModEvent.Update);
             Assert.That(host.Find("b").BudgetSteps, Is.GreaterThan(6000 / 4 + 2000));
+        }
+
+        [TestCase("('\\1'):rep(65536)")] // six characters each once escaped
+        [TestCase("('x'):rep(65536)")]
+        [TestCase("{ ('x'):rep(65000), print }")]
+        public void ARefusedEncodeIsChargedForTheTextItWrote(string value)
+        {
+            // review 2: at 4 steps a call a loop on it ran for 4 s before the 4 ms budget looked at the clock
+            var host = Host("local v = " + value + " ffxu.on('update', function() assert(ffxu.json.encode(v) == nil) end)");
+            host.Fire(ModEvent.Update);
+            // written up to the limit and no further
+            Assert.That(host.Find("b").BudgetSteps, Is.InRange(65000 / 4, 65536 / 4 + 200));
         }
 
         [Test]

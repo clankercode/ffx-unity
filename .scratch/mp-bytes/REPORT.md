@@ -1,4 +1,4 @@
-ready f1b31f7f7
+ready 4e197b26e
 
 # mp-bytes (B596): mod API 57
 
@@ -18,15 +18,24 @@ Documented in `docs/modding.md`, API version 57; its example is run by a test.
 ## Tests
 
 - EditMode, lane filter `ModBytes|Modding|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`
-  on f1b31f7f7: exit 0, 558 of 559 passed, 1 skipped, 0 failed. `ModBytesTests` 46 of 46.
-- Wider filter over the other users of the mod host and its read-only views (same code): exit 0, 1053 of 1055, 2 skipped.
-- `tools/unity.sh check` exit 0 (511c038e4; after it only a comment and docs changed); `tools/check-test-filter.py` exit 0.
+  on 4e197b26e: exit 0, 566 of 567 passed, 1 skipped, 0 failed. `ModBytesTests` 54 of 54.
+- Wider filter over the other users of the mod host and its read-only views: exit 0, 1053 of 1055, 2 skipped. Run at
+  review 1's fixes, not again since (only inflate and the charge of `json.encode` changed after it).
+- `tools/unity.sh check` exit 0 (same C# as 4e197b26e); `tools/check-test-filter.py` exit 0.
+
+## Review 2 (1 major, 2 minors): all addressed, see fix-2.txt
+
+- `inflate` builds a block's tables about 40% faster and allows one block with codes of its own for every 256 bytes
+  written (64 free), not 64. The review's 36 KB stream is refused after 0.9 ms (was 4.8 ms, handler stopped 100 of 100).
+- A refused `ffxu.json.encode` is charged for the text it wrote; the docs name `motion_frame` as left out.
 
 ## Review 1 (1 major, 7 minors): all addressed, see fix-1.txt
 
 - `inflate` refuses streams of hollow blocks (`too many blocks for its data`) and builds the fixed codes once.
-- Still true: `max` = 1 MiB doesn't fit a handler (8 ms for ordinary data, about 40 ms for a hostile stream); up to
-  64 KiB does (about 3 ms at worst). 64 KiB of tiny JSON values doesn't fit either. Both are in the docs.
+- Still true: `max` = 1 MiB doesn't fit a handler (9 ms for ordinary data, up to 45 ms for a hostile stream). Up to 64 KiB
+  does: about 1.5 ms at worst, but 3 ms when the stream is longer than 64 KiB itself, which on a busy box still stopped
+  2 to 14 of 100 handlers; the docs say to refuse such a stream by its length first. 64 KiB of tiny JSON values doesn't
+  fit either. Both are in the docs.
 - ffxu-dev merged (c9c53b5bb), no conflicts.
 
 ## For the reviewer
