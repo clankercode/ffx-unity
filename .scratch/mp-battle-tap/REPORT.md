@@ -1,20 +1,39 @@
-ready 00fd3dd1c8e1ba12532f0175b7bdced420222e26
+ready d6be526a1a05be4daeb121072a88dfd92f8b355f
 
-# mp-battle-tap (B603): all five items done
+# mp-battle-tap (B603): all five items done, review 1 fixed
 
 FFXU can now watch a battle at the desktop multiplayer mod's own points: the start (seed, save block, label, first
 strike), every accepted turn with its state hash, each opened command window, and the end. It is off by default and only
 reads the game. `docs/multiplayer-battle-tap.md` has the offsets, the moments and the recording format.
 
-`ffxu-dev` is merged in (B598 and B596 had landed). One conflict: two `mod` lines at one place in `lib.rs`, both kept.
+`ffxu-dev` at 156367325 is merged in, and `lane/mp-native-routes` with it. `ffxu-dev` has since moved to 40888fd90
+(mp-figures, C# and docs). It changes none of this lane's files and `git merge-tree` merges it cleanly; I did not merge or
+test it.
 
-`ffxu-dev` has since moved to 7155b5b17 (mp-net). `git merge-tree` merges it cleanly; I did not merge or test that.
+## For battle-drive
+
+- A game over is reported only after the player dismisses its screen. Until then the tap says the battle runs, so a
+  shared battle must read the outcome itself when the game decides it (`g_BtlEndForced`, `g_BtlEndKind`).
+
+## Fixed after review 1
+
+| Finding | Now |
+|---|---|
+| Major 1: a disarm during a battle's start left the tap "running", and a re-arm misnumbered turns | such a battle is not tapped at all, also when a new arm follows the disarm |
+| Major 2: a load from a battle was told as an escape | told as aborted, with the game's own end kind kept; a real flee is still an escape |
+| Minor 1: wrong cause for the hash difference, and a loose test | cause corrected below; the live test now needs all 12 hashes to match |
+| Minor 2: a game over is told late | documented, and noted above |
+| Minor 3: the recorder wrote to disk under the tap's lock, without a size limit | written after the lock is released; a recording stops before 64 MiB |
+| Minor 4: nothing checked the C# struct sizes | asserted in Rust and in an EditMode test |
+
+One more fault turned up in the full test run, in the tests only: a unit test that plays the real game ended the battle
+a tap test had open in the same process. The two now take turns.
 
 ## For the lead
 
-- **Outside my listed paths:** two lines in `game.rs`. One registers the tap, just before `entry`; the other calls
-  `battle_sync::reset()` beside the other resets when the game stops. Without the reset the tap would stay armed into
-  the next game in the same process.
+- **Outside my listed paths:** three lines in `game.rs`. One registers the tap, just before `entry`; one wraps the
+  battle leave, so a load is told as aborted; one calls `battle_sync::reset()` when the game stops. Without the
+  reset the tap would stay armed into the next game in the same process.
 - **B598's route for `MsRegistInputCue` works:** the tap's chain on it saw 13 turns in each full live battle, and
   B598's own link on the same address did not disturb it. The tap uses none of the other five routes, so this lane says
   nothing about them.
@@ -43,33 +62,38 @@ C#: `FfxGame.BattleSync.cs`, P/Invoke and thin wrappers only. Recording: `--batt
 
 ## Checks
 
-On the merged tree, d1b642d24 (only a sentence in the docs page changed after it):
+All on d6be526a1, the commit named at the top:
 
 | Command | Result |
 |---|---|
-| `tools/native.sh test` | 1204 passed, 0 failed, 4 ignored; no game-gated test skipped |
 | `tools/native.sh clippy` | exit 0 |
-| `tools/native.sh test linux --test battle_sync_live -- --nocapture` | 3 passed |
+| `tools/native.sh test` | 1207 passed, 0 failed, 4 ignored; no game-gated test skipped |
+| `tools/native.sh test linux --test battle_sync_live -- --nocapture` | 4 passed |
 | `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture` | passed |
-| `tools/unity.sh check` | exit 0, compile ok |
 | `tools/native.sh build linux`, `install-unity linux`, `build windows` | exit 0 each |
+| `tools/unity.sh check` | exit 0, compile ok |
+| `tools/unity.sh test EditMode` with the struct test and five rule tests as filter | 32 passed, 0 failed, 0 skipped |
 
 - **Determinism:** developer save 7, battle 6, played whole by the auto-battle in two processes on the virtual clock.
   13 turns each, all 13 equal in turn, actor and hash, from equal seeds and save blocks. Same build, same machine. In
-  the last run the second battle started one game update later than the first; I did not look into why. The recorded
+  an earlier run the second battle started one game update later than the first; I did not look into why. The recorded
   `update` is therefore not comparable between runs, as the page says.
+- **The hash is taken at the right moment.** By the end of the same update 4 of 12 differ, and the cause is the
+  monster: its own command joins the queue later in that update, so the queued-command count is one higher. My first
+  report blamed the overdrive gauges, which was wrong. All four are the monster's turns.
+- **A load from a battle**, live, both ways: aborted with end kind 3 (leave) and 5 (forced end).
 - **Disarmed:** the battle A/B test's 38 events are byte-equal to the ones from before the tap.
-- **Exports:** the Linux and Windows plug-ins export the same 356 `ffxu_` functions.
+- **Exports:** the Linux and Windows plug-ins export the same 357 `ffxu_` functions.
 - Native baseline before this lane, from ec000d05c's commit message (I did not run it): 1178 passed, 0 failed, 4 ignored.
 
 ## Not verified
 
 - The Windows DLL was built and its exports compared. It was never loaded or run.
-- The C# wrappers compile, but nothing has called them, and no test asserts their struct sizes (324, 28 and 40 bytes).
-- Only a victory was seen live. Escape, defeat, abort and disarming mid-battle are tested on the unit tests' test game.
+- The C# wrappers compile and their struct sizes are tested, but nothing has called them against a running game.
+- Live I saw a victory and the two ways a load leaves a battle. A real flee, a defeat and disarming in a battle are
+  tested only on the unit tests' test game. The reviewer saw a game over live; I did not.
+- The start race is tested only on the test game, as the fix plan allows.
 - One battle, from one save. No boss, aeon or story battle was tapped.
-- The hash must be taken right after the cue is accepted: by the end of the same update 4 of 12 differed. The likely
-  cause is the overdrive gauges the caller raises next; I did not trace it to a byte.
 - No player run: everything ran in the native test harness.
 
 ## Not done, by design
@@ -77,4 +101,4 @@ On the merged tree, d1b642d24 (only a sentence in the docs page changed after it
 Driving a battle, injecting commands, the turn barrier and ParityV1's seed restore (mp-battle-drive); ParityV2's stream
 (mp-ai-stream); replaying desktop recordings (mp-replay-check); the Lua calls (mp-battle-api).
 
-Notes: `.scratch/mp-battle-tap/impl.txt`.
+Notes: `.scratch/mp-battle-tap/impl.txt` and `.scratch/mp-battle-tap/fix-1.txt`.
