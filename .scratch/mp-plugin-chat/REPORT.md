@@ -1,67 +1,45 @@
-ready 74129e049
+ready 0bf675f9e
 
 # B608 mp-plugin-chat
 
-Stacked on lane/mp-plugin-presence, lane/mp-plugin and lane/mp-pair (all merged in). The sha above is the last code commit.
-
-## Decide first: chat is off by default
-
-The brief has connect always ask for features 1+2+4. It asks for 2+4, and for 1 (chat) only when the setting "Chat" is on
-(default off). Reason: `MultiplayerModTests.cs` line 740 (lane/mp-plugin's file, not mine to edit) asserts `6u`.
-To get the brief's behaviour, change these together:
-- `lib/chat.lua`: `default = true` for the `chat` setting
-- `MultiplayerModTests.cs` line 740: `6u` to `7u`
-- `MultiplayerChatTests.cs`: `ChatIsAskedForOnlyWhenThePlayerTurnedItOn`
-- the mod's `README.md`: "Off until you turn it on"
+Chat for the bundled multiplayer mod, merged with lane/mp-pair (presence, plugin, ffxu-dev d401445e7). Not reviewed yet.
+Details, commands and step table: `sync-1.txt`.
 
 ## What is there
 
-- `lib/chat.lua`: codec for 0x12-0x15 and 0x95-0x99, session state, block list, settings
-- `lib/regions.lua`: regions for region chat
-- `lib/chat_ui.lua`: window with Party / Region / World / DM tabs, unread counts, pages, refusal texts, Who list,
-  block, contacts, and /who /dm /block /unblock. Key `/` (else L, N, B)
-- bubbles: a line shows in the figure's name tag for 6 s, cut to 24 letters
-- hooks in `main.lua` and the other owned files; README section "Chat"
+- `lib/chat.lua` (messages 0x12-0x15, 0x95-0x99, session, block list, settings), `lib/chat_ui.lua` (window with Party,
+  Region, World, DM; Who, Block, DMs, bubbles), `lib/regions.lua` (region of the game's place); hooks in `main.lua`
+- The mod asks for API 65. Another region counts after 1 s outside battles and loads
+- Chat is a setting, off by default: the owner decides later
+- Enter no longer opens the field: the game took the same press as its Confirm. `/` (or L, N, B) and "Write" open it
 
 ## Tests
 
-- Brief's filter on 74129e049: exit 0, 585 tests, 569 passed, 0 failed, 16 skipped (no relay binary, TLS peer, or relay
-  and presence vectors set). Result: `.scratch/unity-EditMode.SjYhzWf7.xml`. 44 tests are new (MultiplayerChatTests)
-- `tools/unity.sh check`: "FFXU compile ok"
-- Frame budget, 16 members with 50 party + 50 world history lines: at most 16,177 steps (brief: 18,000; free: 20,000)
+- Whole filter on 0bf675f9e with a loopback relay: 615 passed, 0 failed, 0 skipped, exit 0
+- Worst frame of all tests: 17,915 steps (limit 18,000). 16 members joining with 50 party + 50 world lines: 16,265
 
-## Live check
+## Live
 
-x-left, own relay on 127.0.0.1, `tools/mp-pair.sh --bot --shot`: exit 0, PASS. That PASS does not cover chat; the logs
-and pictures do. Our two party lines reached the bot; its lines, its bubble and both Who rows showed in our player.
-Run folder: `.scratch/mp-pair/runs/20261223-182423-2444920`. Pictures (not in git), in `.scratch/mp-plugin-chat/live/`:
-- `chat-window.png`: the window with both players' lines
-- `bubble-and-who.png`: a bubble over the bot, and the Who list
-
-The player was lane/mp-plugin-presence's 16:25 build, older than some Runtime commits here. The mod was a copy with Chat
-on and a small driver calling the window's functions; nobody pressed keys.
-
-## Not done
-
-- Features 1+2+4 always asked for (see the top)
-- Region chat: grey here, "Region chat needs a newer FFXU". It needs `ffxu.state.place` (API 65; this tree has 60)
-- No bubble over our own leader: figures offer no tag there
+Two players built from this tree, own relay on 127.0.0.1, x-boss, hidden. Keys and mouse were X events sent to the
+players' windows, not a hand on a keyboard. Connect, making and joining the room were function calls of `tools/mp-pair.sh`;
+Chat was on through a changed default in the mod's copy.
+Shown: party lines each way, a region line ("Besaid"), a DM, Who, Block and its undo, bubbles, Esc.
+Pictures (not in git): `.scratch/mp-plugin-chat/live/sync1/`, `{1280,1920}-{remastered,classic}-{window-bubble,who}.png`.
 
 ## Not verified
 
-- Region chat and region names with a real place
-- A player built from this tree; real key, mouse and pad input
-- DMs, Block and contact states against a real relay (fake link only); World lines live
-- Two FFXU players chatting (the other side was the bot)
+- A real keyboard, a pad, an input method; turning Chat on in Settings by hand
+- A region change, a battle or a load live: both players stayed in one room (tests only)
+- World lines live; more than two players; chat with a desktop player
+- One click on Block did nothing while the machine's load was over 300; later clicks worked. Cause not looked into
 
-## For the lead: missing in the API
+## For the lead
 
-- no language getter; Enter cannot be bound as a key
-- a mod is not told when a text field loses the keys (Esc)
-- figures: no screen point, no longer tag text, no tag over the own leader
-- `text_input` holds 256 units, so 200 emoji cannot be typed
-- no call scrolls a window's body
+- The relay's document (6.10) says a region holds 3 s, and 0 is sent for a place of none. We do 1 s and keep the last region
+- 85 steps are left under the limit in the worst flood test, which has no chat in it
+- API gaps: `on_key` does not keep the key from the game; a mod is not told that its field lost the keys; no language
+  getter; no tag over the own leader; tags of 24 letters; no call scrolls a window; `text_input` holds 256 units
+- Blocks compare the whole handle in ASCII lower case: "Yuna#2" is not "Yuna"
+- `mod.toml`'s description does not mention chat yet
 
-## Known limits
-
-- Blocks compare the whole handle in ASCII lower case: "Yuna#2" is not "Yuna", and look-alike letters are not matched
+Left in `.scratch/mp-plugin-chat/`: notes, scripts, test logs, the cited pictures.
