@@ -243,6 +243,7 @@ namespace FFXU.Tests
 
             new object[] { OptionsPanel.ModsPageIndex, "Lua mods", 2 },
             new object[] { OptionsPanel.ModsPageIndex, "Allow cheat mods", 2 },
+            new object[] { OptionsPanel.ModsPageIndex, "Allow network mods", 2 },
         };
 
         [TestCaseSource(nameof(MigratedRowsTable))]
@@ -270,7 +271,7 @@ namespace FFXU.Tests
                 _view.Options.Show(null, null);
                 _view.Options.SetCategory(page);
             }
-            else if (name == "Allow cheat mods")
+            else if (name is "Allow cheat mods" or "Allow network mods")
             {
                 UserSettings.Current.Mods = true;
                 _view.Options.Show(null, null);
