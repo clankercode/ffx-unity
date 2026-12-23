@@ -1,13 +1,14 @@
 -- FFXU's own Lua mod (lanes B604 and B605, API 60): multiplayer over an ffx-multiplayer relay: the lobby and presence.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
--- lib/ffxu_announce), where the players are (lib/pose) and the window (lib/lobby). Nothing connects before the player
--- presses Connect.
+-- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars) and the window (lib/lobby). Nothing
+-- connects before the player presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
+local Avatars = require("lib.avatars")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
 -- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
@@ -19,6 +20,10 @@ local Pose = require("lib.pose")
 -- settings). Relays nothing here reads are counted from their first bytes and never decoded.
 local TAKE, TAKE_WORK, READ, WORK, DRAWING, BUSY = 48, 14500, 8, 15500, 3000, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
+-- Poses read in a frame of over BUSY; in any other, the newest of everybody. What a room's presence takes of the work in
+-- such a frame (seven figures looked after, one pose read, ours sent) is kept free of reading, never of taking: the link's
+-- inbox must not fill.
+local BUSY_POSES, PRESENCE = 1, 2000
 -- With this many messages waiting to be read, no more are taken.
 local WAITING = 64
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
@@ -32,7 +37,7 @@ local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, 
 local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
-local room, handover, announce, lobby, mode, sender
+local room, handover, announce, lobby, mode, sender, avatars
 
 local function send(message)
   if not link then return false, "closed" end
@@ -102,6 +107,7 @@ function on.joined()
   handover:reset()
   announce:reset()
   sender:reset()
+  avatars:reset()
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice = nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
@@ -126,6 +132,7 @@ end
 function on.left(why)
   handover:reset()
   announce:reset()
+  avatars:reset()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
@@ -148,7 +155,10 @@ end
 function on.member_joined(member)
   ffxu.log(member.name .. " joined")
 end
-function on.member_left(member, why) ffxu.log(member.name .. " " .. why) end
+function on.member_left(member, why)
+  avatars:drop(member.id)
+  ffxu.log(member.name .. " " .. why)
+end
 function on.pending(why) app.notice = why end
 function on.settled() app.notice = nil end
 
@@ -164,6 +174,7 @@ handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
+avatars = Avatars.new(room, ffxu.field.figure)
 
 -- ---- what the window's buttons do -----------------------------------------------------------------------------------
 
@@ -376,14 +387,16 @@ local function read_messages(work, most_work)
   return work
 end
 
--- Where we are, to the others: in a room we mean to stay in, over a link that works. (A resuming link would only queue
--- poses that are old when they arrive.)
-local function presence(now)
-  if not room:joined() or room.replaying or leaving or not app.up() then return end
-  sender:tick(now, ffxu.state, lobby:typing(now), 0)
-end
-
 local busy = false
+
+-- Where the others are, and to them where we are: in a room we mean to stay in, over a link that works. (A resuming link
+-- would only queue poses that are old when they arrive, and brings none: the figures would stand about.)
+local function presence(now)
+  if not room:joined() or room.replaying then return end
+  if leaving or not app.up() then avatars:reset() return end
+  avatars:tick(ffxu.state.room.id, busy and BUSY_POSES or nil)
+  sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
+end
 
 ffxu.on("frame", function()
   local now, work = ffxu.clock.ms(), 0
@@ -395,12 +408,12 @@ ffxu.on("frame", function()
       read_rooms()
     end
     if live < WAITING then work = take_messages(work, TAKE_WORK - spare) end
-    work = read_messages(work, WORK - spare)
+    work = read_messages(work, WORK - spare - (room:joined() and PRESENCE or 0))
     handover:answer()
     announce:tick()
     pay_leave()
+    busy = work > BUSY
     presence(now)
-  end
-  busy = work > BUSY
+  else busy = false end
   if draws or not busy and lobby:due(now) then lobby:draw(now) end
 end)

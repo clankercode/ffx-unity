@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using FFXU.Modding;
 using FFXU.Modding.Net;
+using FFXU.Runtime.Field;
 using MoonSharp.Interpreter;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -23,10 +24,15 @@ namespace FFXU.Tests
         {
             _dir = Path.Combine(Path.GetTempPath(), "ffxu-b605-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_dir);
+            RemoteFigures.ResetForTest();
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder()
+        {
+            RemoteFigures.ResetForTest();
+            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
@@ -184,6 +190,7 @@ namespace FFXU.Tests
             public Player(string dir, bool join = true, double now = 1000)
             {
                 Now = now;
+                RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
@@ -453,6 +460,225 @@ during, after = lobby:typing(7999), lobby:typing(8000)
 ");
             Assert.That(lua.DoString("return table.concat(sent, ' ')").String, Is.EqualTo("2 66 2"));
             Assert.That(lua.DoString("return tostring(before) .. ' ' .. tostring(during) .. ' ' .. tostring(after)").String, Is.EqualTo("false true false"));
+        }
+
+        // ---- lib/avatars.lua, on the figures of API 60 ----------------------------------------------------------------
+
+        private static string Figures() => string.Join(" ", RemoteFigures.All.Select(f => f.Name + ":" + f.Model + (f.Visible ? "" : "-")));
+        private static readonly FakeRelay.Member Auron = new FakeRelay.Member(12, "Auron", 0xE57373FF);
+
+        [Test]
+        public void AMembersPosesMoveTheirFigure()
+        {
+            using var p = new Player(_dir);
+            p.Leader(0);
+            p.Frame();
+            Assert.That(RemoteFigures.All, Is.Empty, "a member never seen has no figure");
+            p.Say(p.From(7, 1, Pose(tick: 5, room: 7, x: 10, y: -2, z: 30, facing: 1.5f, speed: 57, gait: 37.5f, model: 2), 4000));
+            var f = RemoteFigures.All.Single();
+            Assert.That((f.Owner, f.Name, f.Model, f.Visible), Is.EqualTo((Id, "Yuna", 2, true)));
+            Assert.That(f.Color, Is.EqualTo(new Color32(0xBA, 0x68, 0xC8, 0xFF)), "the relay's colour of them");
+            var n = f.Playout.Newest;
+            Assert.That((n.T, n.Room, n.X, n.Y, n.Z, n.Facing, n.Speed, n.Gait), Is.EqualTo((5000.0, 7, 10f, -2f, 30f, 1.5f, 57f, 37.5f)),
+                "the time is the relay's: a desktop player's tick only counts poses");
+            p.Say(p.From(7, 1, Pose(tick: 6, room: 7, x: 11, model: 2), 4066));
+            Assert.That((RemoteFigures.All.Single(), f.Playout.Count, f.Playout.Newest.X), Is.EqualTo((f, 2, 11f)), "the same figure walks on");
+            p.Frames(20);
+            Assert.That(f.Playout.Count, Is.EqualTo(2), "each pose once");
+            p.Say(p.From(7, 1, Pose(x: float.NaN), 4100), p.From(7, 1, Pose(size: 20), 4100), p.From(99, 1, Pose(), 4100), p.From(9, 1, Pose(), 4100));
+            Assert.That((RemoteFigures.All.Count, f.Playout.Count), Is.EqualTo((1, 2)), "an unreadable pose, a stranger's, our own");
+        }
+
+        [Test]
+        public void AMemberSomewhereElseIsHiddenAndNotRemoved()
+        {
+            using var p = new Player(_dir);
+            p.Leader(0);
+            p.Say(p.From(7, 1, Pose(room: 7, model: 2)));
+            var f = RemoteFigures.All.Single();
+            foreach (var (room, state, seen) in new[]
+                     {
+                         (7, 1, false), (7, 0, true), (7, 16, false), (7, 32, false), (7, 2 + 4 + 8 + 64, true), (8, 0, false), (7, 0, true), (7, 1 + 64, false),
+                     })
+            {
+                p.Say(p.From(7, 1, Pose(room: (ushort)room, state: (byte)state, model: 2)));
+                Assert.That((RemoteFigures.All.Single() == f, f.Visible), Is.EqualTo((true, seen)), "room " + room + ", state " + state);
+            }
+            p.Say(p.From(7, 1, Pose(room: 7, model: 2)));
+            p.State.Map = 8;
+            p.Frame();
+            Assert.That(f.Visible, Is.False, "we went elsewhere");
+            p.State.Map = 7;
+            p.Frame();
+            Assert.That(f.Visible, Is.True, "and came back");
+        }
+
+        [Test]
+        public void WithoutAModelOfTheirOwnMembersWalkAsTheirPlaceInTheRoomSays()
+        {
+            using var p = new Player(_dir, join: false);
+            p.Leader(0);
+            // 7 Yuna, 9 we, 12 Auron, 13 watching, 14 to 19 more
+            p.Join(new[] { Auron, new FakeRelay.Member(13, "Maechen", spectator: 1) }
+                .Concat(Enumerable.Range(14, 6).Select(i => new FakeRelay.Member((uint)i, "P" + i))).ToArray());
+            foreach (uint id in new uint[] { 7, 12, 13, 14, 15, 16, 17, 18, 19 }) p.Say(p.From(id, 1, Pose()));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3 P14:4 P15:5 P16:6 P17:7 P18:1 P19:2"), "one who watches is nobody and takes no place");
+            p.Frame(1000);
+            Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(2), "we are the second");
+            // a model FFXU has no figure for is no model; one of the seven is worn
+            p.Say(p.From(7, 1, Pose(model: 8)), p.From(12, 1, Pose(model: 0x20EE)), p.From(14, 1, Pose(model: 7)));
+            Assert.That(Figures(), Does.StartWith("Yuna:1 Auron:3 P14:7 P15:5"));
+            // one before them leaves: everybody moves up
+            p.Say(FakeRelay.MemberLeft(7, 0));
+            p.Frame(100);
+            Assert.That(Figures(), Is.EqualTo("Auron:2 P14:7 P15:4 P16:5 P17:6 P18:7 P19:1"));
+            Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheFigureFollowsAMembersRecordAndEndsWithTheirStay()
+        {
+            using var p = new Player(_dir);
+            p.Leader(0);
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(7, 1, Pose()), p.From(12, 1, Pose()));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3"));
+            p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(12, "Sir Auron", 0x81C784FF)));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1 Sir Auron:3"));
+            Assert.That(RemoteFigures.All[1].Color, Is.EqualTo(new Color32(0x81, 0xC7, 0x84, 0xFF)));
+            p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(12, "Sir Auron", spectator: 1)));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1"));
+            p.Say(FakeRelay.MemberUpdated(Auron), p.From(12, 1, Pose()));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3"));
+            p.Say(FakeRelay.MemberLeft(12, 2));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1"));
+            p.Say(FakeRelay.MemberJoined(Auron));
+            Assert.That(Figures(), Is.EqualTo("Yuna:1"), "a new stay has shown nothing yet");
+        }
+
+        [TestCase("left")]
+        [TestCase("kicked")]
+        [TestCase("closed")]
+        [TestCase("asked to leave")]
+        [TestCase("another mode")]
+        [TestCase("link lost")]
+        [TestCase("disconnected")]
+        [TestCase("mod stopped")]
+        public void NobodyStandsAboutOnceWeAreOut(string how)
+        {
+            using var p = new Player(_dir);
+            p.Leader(0);
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(7, 1, Pose()), p.From(12, 1, Pose()));
+            Assert.That(RemoteFigures.All.Count, Is.EqualTo(2));
+            p.Frame(250);
+            switch (how)
+            {
+                case "left": p.Say(FakeRelay.RoomLeft(0)); break;
+                case "kicked": p.Say(FakeRelay.RoomLeft(2)); break;
+                case "closed": p.Say(FakeRelay.RoomLeft(4)); break;
+                case "asked to leave": p.Click("Leave the room"); p.Frame(); break;
+                case "another mode": p.Say(FakeRelay.RoomUpdated(1, "{}")); break;
+                case "link lost": p.Heard = false; p.Frames(40, 1000); break;
+                case "disconnected": p.Click("Disconnect"); p.Frames(3); break;
+                case "mod stopped": p.Host.UnloadAll(); break;
+            }
+            Assert.That(RemoteFigures.All, Is.Empty);
+        }
+
+        [Test]
+        public void ThePlayerPicksTheirAvatarAndItIsKept()
+        {
+            using (var p = new Player(_dir))
+            {
+                p.Leader(0);
+                p.Frame(250);
+                Assert.That(p.Item("avatar").Tabs.Concat(p.Item("avatar_2").Tabs).Select(t => t.Label + (t.Active ? "*" : "")),
+                    Is.EqualTo(new[] { "Auto*", "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }));
+                Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(2), "auto: the second in the room");
+                p.Pick("avatar_2", "7");
+                p.Frame(250);
+                Assert.That(p.Item("avatar_2").Tabs.Single(t => t.Active).Label, Is.EqualTo("Rikku"));
+                Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(7));
+            }
+            using var again = new Player(_dir);
+            again.Leader(0);
+            again.Frame(250);
+            Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(7));
+            again.Pick("avatar", "0");
+            again.Frame(250);
+            Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(2));
+        }
+
+        /// <summary>Seven others walking at the desktop's 20 poses a second, the window open: steps are the test, the times are for the README.</summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AFullRoomWalkingStaysFarUnderTheFramesBudget(bool window)
+        {
+            using var p = new Player(_dir, join: false);
+            p.Join(Enumerable.Range(20, 6).Select(i => new FakeRelay.Member((uint)i, "Player " + i)).ToArray());
+            if (!window) p.Host.RunAction(Id, "window");
+            var clock = new System.Diagnostics.Stopwatch();
+            var times = new List<double>();
+            long most = 0, all = 0;
+            uint[] ids = { 7, 20, 21, 22, 23, 24, 25 };
+            void Walk(int frames)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    p.Leader(i * 0.5f, speed: 30, gait: 20);
+                    if (i % 3 == 0) p.Dialer.Say(p.Link, ids.Select(id => p.From(id, 1, Pose((uint)i, 7, i + id, 0, i, 1, 57, model: 3, gait: 37), (ulong)p.Now)).ToArray());
+                    p.Now += 1000.0 / 60;
+                    p.Link.Pump();
+                    p.Host.PollNet();
+                    clock.Restart();
+                    p.Host.Fire(ModEvent.Frame, 0.016);
+                    times.Add(clock.Elapsed.TotalMilliseconds);
+                    most = Math.Max(most, p.Mod.Budget.Steps);
+                    all += p.Mod.Budget.Steps;
+                    Assert.That(p.Mod.Running, Is.True, p.Mod.Error);
+                }
+            }
+            Walk(300); // compiled and warm
+            times.Clear(); most = all = 0;
+            Walk(3000);
+            double mean = times.Average();
+            times.Sort();
+            TestContext.Out.WriteLine($"8 members, window {(window ? "open" : "shut")}: mean {mean:0.000} ms, p99 {times[times.Count * 99 / 100]:0.000} ms, " +
+                $"worst {times[times.Count - 1]:0.000} ms, {all / 3000} steps a frame, most {most}");
+            Assert.That(RemoteFigures.All.Count, Is.EqualTo(7));
+            Assert.That(most, Is.LessThan(ModBudget.FreeSteps / 2), "steps, a count, not a time");
+        }
+
+        /// <summary>Everybody at once with poses that read and records that change: no frame takes the steps the mod may be stopped after.</summary>
+        [TestCase(10)]
+        [TestCase(30)]
+        public void AFloodOfPosesNeverStopsTheMod(int fps)
+        {
+            using var p = new Player(_dir, join: false);
+            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, "Player number " + id) { Ready = (byte)(i % 2) };
+            uint[] ids = { 7, 20, 21, 22, 23, 24, 25 };
+            p.Join(ids.Skip(1).Select(id => Of(id, 0)).ToArray());
+            string settings = "{\"x\":\"" + new string('x', 4000) + "\"}";
+            p.MostSteps = 0;
+            for (int i = 0, n = 0; i < 20 * fps; i++)
+            {
+                p.Leader(i * 0.5f, speed: 30, gait: 20);
+                while (p.Link.Stats().Waiting < 200)
+                {
+                    uint id = ids[n / 7 % 7];
+                    p.Dialer.Say(p.Link, (n++ % 7) switch
+                    {
+                        0 => p.From(id, 1, Pose((uint)n, (ushort)(7 + n % 2), n % 1000, state: (byte)(n % 3), model: (ushort)(n % 9), size: 200)),
+                        1 => FakeRelay.MemberUpdated(Of(id, n)),
+                        2 => FakeRelay.MemberLeft(id, 0),
+                        3 => FakeRelay.MemberJoined(Of(id, n)),
+                        4 => FakeRelay.RoomUpdated(4, settings),
+                        _ => p.From(id, 1, Pose((uint)n, 7, n % 1000, model: (ushort)(n % 9))),
+                    });
+                }
+                p.Frame(1000.0 / fps);
+            }
+            TestContext.Out.WriteLine($"a flood with poses, {fps} fps: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps));
         }
 
         // ---- lib/room.lua: the channels whose newest message counts ---------------------------------------------------
