@@ -3555,12 +3555,19 @@ What the host does with them:
 - **Playout.** The figure is drawn 100 ms behind the newest pose and moves between poses on every frame, so 10 to 20
   poses a second are enough and late, doubled or reordered ones do no harm. Of two poses with the same `t` the one passed
   on last counts. When poses stop it goes on along its `facing` at its `speed` for 250 ms and then stands. A jump of more
-  than 60 units is a teleport, not a slide.
+  than 60 units is a teleport, not a slide. A standing player needs only about one pose a second. A `t` that goes back
+  (the sender's clock was put back) is followed at once from 5 seconds, after four poses from one second, and after
+  the time itself below that.
+- **Silence.** The host never takes a silent figure out: it stands where its last pose left it until the mod hides or
+  removes it, so watch for players who are gone.
 - **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
-  nearest, where there are several), else at the received height.
+  nearest, where there are several). Where the ground rises or falls away from a received height that does not follow it,
+  they stay on that ground, and past the walk mesh's edge at its last height; where the received height leaves the ground
+  (a lift, a ladder, a jump) they take the received height.
 - **Moves.** The member's own standing, walking and running motions, faded from one to the next.
 - **Rooms.** A figure shows only while its newest pose names the room the player is in.
-- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load, the game's full-screen menus, the save screens
+- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load (with the black a Remastered room is held under
+  until its plants are ready), the game's full-screen menus, the save screens
   and the name entry. The tag also hides under the pause menu and the map, while its figure's head is off the screen, and
   where it would lie over the HUD.
 - **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
@@ -3586,7 +3593,7 @@ if not f then ffxu.log(why) return end
 local at, room
 ffxu.on("update", function()
   local s = ffxu.state
-  if not s.leader then return end
+  if not s.leader.x then return end                   -- no leader in this room (yet)
   if room ~= s.map then room, at = s.map, { x = s.leader.x, y = s.leader.y, z = s.leader.z } end
   local t = os.clock() * 1000
   local a = t / 1000 * 0.8                            -- radians: 20 units out, 16 units a second
