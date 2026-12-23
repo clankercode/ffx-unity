@@ -65,6 +65,8 @@ struct Event {
     reserved: u32,
 }
 const TURN: u32 = 2;
+const READY: u32 = 6;
+const BEGAN: u32 = 7;
 
 #[allow(unused_extern_crates)]
 extern crate ffx_unity_core;
@@ -90,6 +92,8 @@ unsafe extern "C" {
     fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
+    fn ffxu_battle_sync_go(g: *mut Game) -> i32;
+    fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
 
@@ -98,6 +102,8 @@ const CHILD: &str = "FFXU_BATTLE_DRIVE_CHILD";
 const SAVE_BLOCK: u32 = 0x0112_ca90;
 const BLOCK: usize = 0x68c0;
 const BRND: u32 = 0x0113_5ee0;
+/// `g_BtlStatus` (u8).
+const STATUS: u32 = 0x0112_a8e0;
 /// The game's auto-battle key and its flag (u32).
 const F4: i64 = 0x3e;
 const AUTO_BATTLE: u32 = 0x0133_d6e0;
@@ -274,9 +280,9 @@ fn has_game(test: &str) -> bool {
 struct Recordings(PathBuf);
 
 impl Recordings {
-    fn new() -> Self {
+    fn new(name: &str) -> Self {
         let base = std::env::var_os("FFXU_XLEFT_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let dir = base.join(format!("battle-drive-{}", std::process::id()));
+        let dir = base.join(format!("battle-drive-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
@@ -356,10 +362,42 @@ impl Play {
     }
 }
 
-/// The battle played by the auto-battle, recorded by the switch.
-fn play_recorded(folder: &Path) {
+impl Play {
+    fn told(&self, kind: u32) -> Option<Event> {
+        self.events().into_iter().find(|e| e.kind == kind)
+    }
+
+    /// Held at the barrier for `updates`, then let go.
+    fn through_the_barrier(&self, updates: u32) -> Event {
+        self.step_until(3000, "the barrier", || self.told(READY).is_some());
+        for _ in 0..updates {
+            self.step();
+            assert_eq!(self.memory(STATUS, 1), [0x16]);
+        }
+        assert_eq!((self.told(BEGAN), self.turns().len()), (None, 0));
+        assert_eq!(unsafe { ffxu_battle_sync_go(self.g) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_go(self.g) }, 0);
+        // the game's own waits (the message window, sounds, actors) may still run
+        let from = self.told(READY).unwrap().update;
+        self.step_until(600, "the battle after Go", || self.told(BEGAN).is_some());
+        let began = self.told(BEGAN).unwrap();
+        eprintln!("held {updates} updates; began {} after the barrier", began.update - from);
+        began
+    }
+}
+
+/// The battle played by the auto-battle, recorded by the switch; under ParityV1 as a host does it, held first.
+fn play_recorded(folder: &Path, parity: bool) {
     let p = Play::boot(folder, 7);
+    if parity {
+        assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x01) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 1) }, 1);
+    }
     assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    if parity {
+        let began = p.through_the_barrier(20);
+        assert_eq!((began.a, began.b, began.c), (p.start().unwrap().0.seed_digest, 1, 0));
+    }
     p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
     p.f4_on();
     p.step_until(9000, "the battle's end", || p.status().running == 0);
@@ -375,6 +413,7 @@ fn recording() -> Recorded {
 
 fn play_started(folder: &Path) {
     let r = recording();
+    let parity = r.start.rules & 0x01 != 0;
     // another player's game: another save, and other random streams
     let p = Play::boot(folder, 109);
     let streams = [0x5a; 68 * 4];
@@ -398,6 +437,11 @@ fn play_started(folder: &Path) {
     assert_eq!(p.drive(&r), 0, "accepted, and refused at the boundary: a battle runs");
     p.step();
     assert!(p.events().iter().any(|e| (e.kind, e.a) == (5, 5)), "in battle");
+    // held 30 times as long as the host was, or let go at once
+    let began = p.through_the_barrier(if parity { 600 } else { 0 });
+    eprintln!("rules {:#x}: the Start's seed {:08x}, began {began:x?}", r.start.rules, s.seed_digest);
+    assert_eq!((began.b, began.c), (u32::from(parity), 0));
+    assert_eq!(began.a == s.seed_digest, parity, "only ParityV1 undoes what the load drew");
     p.f4_on();
     p.step_until(9000, "the battle's end", || p.status().running == 0);
     let turns = p.turns();
@@ -407,26 +451,37 @@ fn play_started(folder: &Path) {
         eprintln!("  turn {} actor {} hash {:08x} | {} {} {:08x}", a.0, a.1, a.2, b.0, b.1, b.2);
     }
     assert_eq!(turns[0], r.turns[0], "turn 1 of the driven battle is not the recorded one");
+    assert_eq!(turns, r.turns);
     p.stop();
 }
 
-/// Records the battle once and plays `kind` from it.
-fn from_recording(test: &str, kind: &str) {
-    let recordings = Recordings::new();
+/// Records the battle once by the child `record` and plays `kind` from it.
+fn from_recording(test: &str, record: &str, kind: &str) {
+    let recordings = Recordings::new(record);
     let path = recordings.0.join("battle.jsonl");
-    let folder = child_with(test, "record", &format!("{kind}-record"), &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+    let folder = child_with(test, record, &format!("{kind}-{record}"), &[("FFXU_BATTLE_TAP_RECORD", &path)]);
     let _ = std::fs::remove_dir_all(folder);
-    let folder = child_with(test, kind, kind, &[(RECORDING, &path)]);
+    let folder = child_with(test, kind, &format!("{kind}-from-{record}"), &[(RECORDING, &path)]);
     let _ = std::fs::remove_dir_all(folder);
 }
 
-#[test]
-fn a_recorded_start_is_driven_to_the_same_first_turn() {
-    const TEST: &str = "a_recorded_start_is_driven_to_the_same_first_turn";
+fn run_test(test: &str, record: &str, kind: &str) {
     match as_child() {
-        Some((kind, folder)) if kind == "record" => play_recorded(&folder),
-        Some((_, folder)) => play_started(&folder),
-        None if has_game(TEST) => from_recording(TEST, "started"),
+        Some((k, folder)) if k == "record" => play_recorded(&folder, false),
+        Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true),
+        Some((k, folder)) if k == "started" => play_started(&folder),
+        Some((k, _)) => panic!("no child {k}"),
+        None if has_game(test) => from_recording(test, record, kind),
         None => {}
     }
+}
+
+#[test]
+fn a_recorded_start_is_driven_to_the_same_battle() {
+    run_test("a_recorded_start_is_driven_to_the_same_battle", "record", "started");
+}
+
+#[test]
+fn a_battle_held_at_the_barrier_begins_from_the_starts_seed() {
+    run_test("a_battle_held_at_the_barrier_begins_from_the_starts_seed", "record-v1", "started");
 }

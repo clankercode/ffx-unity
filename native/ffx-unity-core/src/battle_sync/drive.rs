@@ -9,22 +9,30 @@
 //! rebuild writes into it), forces the first strike and asks for the battle by its label. The seed goes in when
 //! the game starts that battle (`MsBattleExe`), before the tap reads it.
 //!
+//! **Barrier.** The game's own hold (`g_BtlReadHold`) is armed again before every step of the load until [`go`],
+//! so a battle waits at status 0x16, loaded and not begun. After Go, under ParityV1, the Start's seed is written
+//! back right before the step that leaves 0x16: whatever the load drew is undone. [`hold`] does the same for the
+//! battles this game starts itself.
+//!
 //! Its hooks are registered after the tap's, so they run before them. Nothing here acts unless the tap is armed
 //! and a battle was asked for: each hook reads one atomic and calls `next`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use ffx_battle::actor::bridge::ms_get_chr;
+use ffx_battle::battle_end::bridge::MESSAGE_WINDOW;
 use ffx_battle::init::bridge::{SCENE_FIELD_INDEX, SCENE_GROUP_INDEX, SCENE_SLOT_INDEX};
 use ffx_battle::process::bridge::LABEL_LOCK;
-use ffx_battle::state::bridge::{EXE, STATUS};
+use ffx_battle::read::bridge::{DEBUG_READ_WAIT, READ_HOLD, READ_WAIT};
+use ffx_battle::state::bridge::{EXE, SEP_TRANS, STATUS};
 use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
 use super::{
-    ARMED, BATTLE_EXE, BRND, FIRST_ATTACK_SET, RAND_FIXED, RND, RND2, RULE_HASH_NO_CUES, RULE_PARITY_V1, SAVE_BLOCK,
-    SAVE_BLOCK_LEN, Start, lock,
+    ARMED, BATTLE_END_CALLBACK, BATTLE_EXE, BRND, FIRST_ATTACK_SET, FNV_OFFSET, RAND_FIXED, RND, RND2,
+    RULE_HASH_NO_CUES, RULE_PARITY_V1, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock,
 };
 use crate::devboot::EI_ABM_PARA_GET;
 
@@ -33,6 +41,14 @@ use crate::devboot::EI_ABM_PARA_GET;
 const LABEL_EXE: u32 = 0x0078_1c90;
 /// `MsBtlReadManage()` (cdecl): one step of a battle's load.
 const READ_MANAGE: u32 = 0x0078_3020;
+
+/// A load at 0x16 waits for the hold, which each step counts down: at this value one step never drains it.
+const HOLD: i32 = 2;
+/// An actor's byte that keeps a load at 0x16 while it is set.
+const HIT_TERMINATE: u32 = 0x433;
+/// `g_AtelBattleEndStatus`, and its bit that a lost battle is no game over. The end callback resets it.
+const END_STATUS: u32 = 0x0132_6b48;
+const NO_GAME_OVER: u32 = 0x200;
 
 /// The block's config word, and its bits that say which sphere grid the save has: those follow the block.
 const CONFIG: usize = 0x3d0c;
@@ -52,6 +68,11 @@ const RULES: u8 = RULE_PARITY_V1 | RULE_NO_GAME_OVER | RULE_HASH_NO_CUES;
 
 /// An event: a driven start that did not become a battle; `a` says why ([`Refusal`]).
 pub const EVENT_REFUSED: u32 = 5;
+/// An event: a held battle is loaded and waits for [`go`].
+pub const EVENT_READY: u32 = 6;
+/// An event: a held battle begins. `a`: FNV-1a 32 of the seed it begins with (the Start's `seed_digest` when it was
+/// restored), `b`: 1 when it was restored, `c`: 1 when it began before Go (something else dropped the hold).
+pub const EVENT_BEGAN: u32 = 7;
 
 /// Why a start was refused (`FFXU_BATTLE_REFUSED_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,19 +107,55 @@ struct Queued {
     formation: Formation,
 }
 
+/// A battle this module holds or plays, from `MsBattleExe` to its end.
+struct Battle {
+    start: Start,
+    /// Another game's, not this one's own.
+    driven: bool,
+    /// Go was given; and what comes with it was done.
+    go: bool,
+    gone: bool,
+    /// The barrier was told.
+    ready: bool,
+    /// It left the load.
+    began: bool,
+    /// The no-game-over bit was set here.
+    bit_set: bool,
+}
+
+impl Battle {
+    fn new(start: Start, driven: bool, go: bool) -> Self {
+        Self { start, driven, go, gone: false, ready: false, began: false, bit_set: false }
+    }
+
+    fn rule(&self, rule: u8) -> bool {
+        self.start.rules & u32::from(rule) != 0
+    }
+}
+
 struct Drive {
+    /// This game's own battles are held too.
+    hold: bool,
     /// A start was accepted and its boundary job has not run yet.
     asked: bool,
     queued: Option<Queued>,
+    /// Go came before the battle it is for.
+    go: bool,
+    battle: Option<Battle>,
     /// The forced first strike as it was before ours, until the load has read ours.
     first_strike_was: Option<i8>,
 }
 
 impl Drive {
-    const IDLE: Self = Self { asked: false, queued: None, first_strike_was: None };
+    const IDLE: Self =
+        Self { hold: false, asked: false, queued: None, go: false, battle: None, first_strike_was: None };
 
     fn busy(&self) -> bool {
-        self.asked || self.queued.is_some() || self.first_strike_was.is_some()
+        self.hold
+            || self.asked
+            || self.queued.is_some()
+            || self.battle.is_some()
+            || self.first_strike_was.is_some()
     }
 }
 
@@ -119,7 +176,32 @@ fn change<R>(f: impl FnOnce(&mut Drive) -> R) -> R {
     r
 }
 
-/// The tap was disarmed: nothing is driven any more. A forced first strike is still put back.
+/// Holds the battles this game starts itself from now on, or no longer. False while disarmed.
+pub fn hold(on: bool) -> bool {
+    let armed = ARMED.load(Ordering::Acquire);
+    change(|d| d.hold = on && armed);
+    armed
+}
+
+/// Lets the held battle begin; or, given early, the one that was asked for. False when there is none, or when it
+/// was given already.
+pub fn go() -> bool {
+    change(|d| match &mut d.battle {
+        Some(b) if !b.go => !std::mem::replace(&mut b.go, true),
+        None if d.asked || d.queued.is_some() => !std::mem::replace(&mut d.go, true),
+        _ => false,
+    })
+}
+
+/// The rules a battle of this game's own has beyond the armed ones: the host's story may let it be lost, and then
+/// it is so for everyone.
+pub(super) fn own_rules(mem: &impl ffx_bridge::Mem) -> u8 {
+    let driven = drive().battle.as_ref().is_some_and(|b| b.driven);
+    if !driven && mem.read::<u32>(END_STATUS) & NO_GAME_OVER != 0 { RULE_NO_GAME_OVER } else { 0 }
+}
+
+/// The tap was disarmed: nothing is driven or held any more. A forced first strike is still put back, and the
+/// game's hold drains by itself.
 pub(super) fn disarmed() {
     change(|d| *d = Drive { first_strike_was: d.first_strike_was, ..Drive::IDLE });
 }
@@ -169,6 +251,7 @@ pub fn request(
             return Err(Refusal::Pending);
         }
         d.asked = true;
+        d.go = false;
         Ok(())
     })?;
     let job = move |e: &mut Exec| match begin(e, r) {
@@ -285,6 +368,7 @@ fn write_seed(e: &Exec, s: &Start) {
 pub(super) fn register(table: &mut Table) {
     assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
     assert!(table.chain(READ_MANAGE, Link::Rust(on_read_manage)));
+    assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
     assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
 }
 
@@ -292,23 +376,28 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ACTIVE.load(Ordering::Acquire) || !e.is_main() || args.arg(Conv::Cdecl, 0) != 0 {
         return next.call(e, args);
     }
-    let Some(q) = change(|d| d.queued.take()) else { return next.call(e, args) };
     #[allow(clippy::cast_possible_truncation)] // the game passes them sign-extended
     let asked = (args.arg(Conv::Cdecl, 1) as i16, args.arg(Conv::Cdecl, 2) as i8, args.arg(Conv::Cdecl, 3) as i8);
-    if asked != q.formation {
+    // the battle that ran, if one did, is freed by this one
+    drop_battle(e);
+    let Some(q) = change(|d| d.queued.take()) else { return own_battle(e, args, next) };
+    if q.formation != asked {
         // the game starts a battle of its own instead
+        change(|d| d.go = false);
         put_first_strike_back(e);
         refused(e, Refusal::Replaced);
-        return next.call(e, args);
+        return own_battle(e, args, next);
     }
     write_seed(e, &q.start);
+    change(|d| d.battle = Some(Battle::new(q.start, true, std::mem::take(&mut d.go))));
     // the tap hashes this battle under its own rules, and the ones after it under those it was armed with
-    #[allow(clippy::cast_possible_truncation)] // `check`: RULES
     let (armed_rules, generation) = {
         let mut s = lock();
-        (std::mem::replace(&mut s.rules, q.start.rules as u8), s.generation)
+        #[allow(clippy::cast_possible_truncation)] // `check`: RULES
+        let rules = std::mem::replace(&mut s.rules, q.start.rules as u8);
+        (rules, s.generation)
     };
-    let ret = next.call(e, args);
+    let (ret, tapped) = tapped(e, args, next);
     {
         // armed anew meanwhile: those rules stay
         let mut s = lock();
@@ -316,21 +405,150 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
             s.rules = armed_rules;
         }
     }
-    if STATUS.get(&e.mem()) == 0 {
-        put_first_strike_back(e);
+    if tapped {
+        READ_HOLD.set(&mut e.mem(), HOLD);
+    } else {
+        // no file for it, or disarmed or armed anew while it started
+        change(|d| d.battle = None);
+        if STATUS.get(&e.mem()) == 0 {
+            put_first_strike_back(e);
+        }
         refused(e, Refusal::Game);
     }
     ret
 }
 
+/// The game's function, and whether the tap follows the battle it started.
+fn tapped(e: &mut Exec, args: &Args, next: Next) -> (Ret, bool) {
+    let before = lock().battles;
+    let ret = next.call(e, args);
+    let s = lock();
+    let tapped = s.running && s.battles != before;
+    (ret, tapped)
+}
+
+/// A battle this game starts itself.
+fn own_battle(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let (ret, tapped) = tapped(e, args, next);
+    if tapped {
+        let start = lock().start;
+        if change(|d| {
+            d.battle = d.hold.then(|| Battle::new(start, false, false));
+            d.hold
+        }) {
+            READ_HOLD.set(&mut e.mem(), HOLD);
+        }
+    }
+    ret
+}
+
+/// Whether this step of the load leaves 0x16: what the game checks there (`MsBtlReadManage`), only read.
+fn passes(mem: &impl ffx_bridge::Mem) -> bool {
+    let waits = DEBUG_READ_WAIT.get(mem) != 0 && READ_WAIT.get(mem) != 0;
+    STATUS.get(mem) == 0x16
+        && !waits
+        && READ_HOLD.get(mem) <= 1 // the step counts it down first
+        && MESSAGE_WINDOW.get(mem) == 0
+        && SEP_TRANS.get(mem) == 0
+        && (0..0x1f).all(|i| mem.read::<u8>(ms_get_chr(mem, i).wrapping_add(HIT_TERMINATE)) == 0)
+}
+
+fn live_seed_digest(mem: &impl ffx_bridge::Mem) -> u32 {
+    let mut s = Start { rnd: mem.read(RND), rnd2: mem.read(RND2), ..Start::default() };
+    for (k, w) in (0u32..).zip(&mut s.brnd) {
+        *w = mem.read(BRND + 4 * k);
+    }
+    s.rand_fixed = u32::from(mem.read::<u16>(RAND_FIXED));
+    fnv1a(FNV_OFFSET, &s.seed_bytes())
+}
+
+/// What a step of the load does with a held battle before the game's own code.
+#[derive(Default)]
+struct Step {
+    /// The Start to take the seed from, when this step begins the battle under ParityV1.
+    seed: Option<Start>,
+    /// The seed the battle begins with, if this step begins it.
+    digest: u32,
+}
+
+fn before_step(e: &Exec) -> Option<Step> {
+    let mut mem = e.mem();
+    let status = STATUS.get(&mem);
+    let mut d = drive();
+    let b = d.battle.as_mut().filter(|b| !b.began && status > 1)?;
+    if b.go && !std::mem::replace(&mut b.gone, true) {
+        // the Start's word on a lost battle; a battle of this game's own keeps the bit its story gave it
+        let word: u32 = mem.read(END_STATUS);
+        if b.rule(RULE_NO_GAME_OVER) {
+            b.bit_set = word & NO_GAME_OVER == 0;
+            mem.write(END_STATUS, word | NO_GAME_OVER);
+        } else if b.driven {
+            mem.write(END_STATUS, word & !NO_GAME_OVER);
+        }
+    }
+    // after Go a load that has not come to 0x16 yet must still stop there, or it runs past the seed
+    if !b.go || b.rule(RULE_PARITY_V1) && status != 0x16 {
+        READ_HOLD.set(&mut mem, HOLD);
+    }
+    let seed = (b.go && b.rule(RULE_PARITY_V1)).then_some(b.start);
+    drop(d);
+    if !passes(&mem) {
+        return Some(Step::default());
+    }
+    if let Some(s) = &seed {
+        write_seed(e, s);
+    }
+    Some(Step { seed, digest: live_seed_digest(&mem) })
+}
+
+fn after_step(e: &Exec, step: &Step) {
+    let status = STATUS.get(&e.mem());
+    let event = change(|d| {
+        let b = d.battle.as_mut()?;
+        if status == 1 && !std::mem::replace(&mut b.began, true) {
+            let restored = u32::from(step.seed.is_some());
+            return Some((EVENT_BEGAN, [step.digest, restored, u32::from(!b.go)]));
+        }
+        let ready = status == 0x16 && !b.go && !std::mem::replace(&mut b.ready, true);
+        ready.then_some((EVENT_READY, [0; 3]))
+    });
+    if let Some((kind, abc)) = event {
+        lock().event(kind, e.shared().clock.frame(), abc);
+    }
+}
+
 fn on_read_manage(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !ACTIVE.load(Ordering::Acquire) || !e.is_main() {
+        return next.call(e, args);
+    }
+    let step = before_step(e);
+    let ret = next.call(e, args);
+    if let Some(step) = step {
+        after_step(e, &step);
+    }
+    // the load reads the forced strike once, at 0x0a; 0x22 is a map load before that
+    if matches!(STATUS.get(&e.mem()), 1 | 2 | 0x0b..=0x21) {
+        put_first_strike_back(e);
+    }
+    ret
+}
+
+/// The battle is over: its no-game-over bit goes with it, if it was set here and is still the one set here.
+fn drop_battle(e: &Exec) {
+    if change(|d| d.battle.take()).is_some_and(|b| b.bit_set) {
+        let word: u32 = e.mem().read(END_STATUS);
+        e.mem().write(END_STATUS, word & !NO_GAME_OVER);
+    }
+}
+
+fn on_battle_end_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     if ACTIVE.load(Ordering::Acquire) && e.is_main() {
-        // the load reads the forced strike once, at 0x0a; 0x22 is a map load before that
-        let status = STATUS.get(&e.mem());
-        if matches!(status, 1 | 2 | 0x0b..=0x21) {
-            put_first_strike_back(e);
+        // the game's function reset the word (but for a soft reset, 6), and a script may set it anew from here on
+        if args.arg(Conv::Cdecl, 3) != 6 {
+            change(|d| d.battle.as_mut().map(|b| b.bit_set = false));
         }
+        drop_battle(e);
     }
     ret
 }
@@ -353,8 +571,14 @@ fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
         if gone {
             refused(e, Refusal::Replaced);
         }
+        if gone {
+            change(|d| d.go = false);
+        }
         if gone || status == 0 && exe == 0 {
             put_first_strike_back(e);
+        }
+        if status == 0 {
+            drop_battle(e);
         }
     }
     next.call(e, args)
@@ -393,11 +617,41 @@ pub(super) mod tests {
         Ret::eax(0)
     }
 
+    /// Set: every file is there at once, so one step runs a load from any status to 0x16, drawing on the way,
+    /// and on to 1 when nothing holds it.
+    const CACHED: u32 = FIELDS + 0x900;
+    fn game_read_manage(e: &mut Exec, _: &Args) -> Ret {
+        let mut mem = e.mem();
+        let status = STATUS.get(&mem);
+        if mem.read::<u8>(CACHED) == 0 || status == 0 || status == 1 {
+            return Ret::eax(0);
+        }
+        if DEBUG_READ_WAIT.get(&mem) != 0 && READ_WAIT.get(&mem) != 0 {
+            return Ret::eax(0);
+        }
+        if READ_HOLD.get(&mem) > 0 {
+            let hold = READ_HOLD.get(&mem);
+            READ_HOLD.set(&mut mem, hold - 1);
+        }
+        if status != 0x16 {
+            mem.write(BRND + 4, 0x00d2_a3a1u32);
+        }
+        STATUS.set(&mut mem, 0x16);
+        let loading = (0..0x1f).any(|i| mem.read::<u8>(ms_get_chr(&mem, i) + HIT_TERMINATE) != 0);
+        if READ_HOLD.get(&mem) == 0 && MESSAGE_WINDOW.get(&mem) == 0 && SEP_TRANS.get(&mem) == 0 && !loading {
+            // what the battle starts from
+            let first: u32 = mem.read(BRND + 4);
+            mem.write(SEEN + 4, first);
+            STATUS.set(&mut mem, 1);
+        }
+        Ret::eax(0)
+    }
+
     pub(in super::super) fn register_game(table: &mut Table) {
         for (at, name, port) in [
             (LABEL_EXE, "test_label_exe", game_label_exe as fn(&mut Exec, &Args) -> Ret),
             (EI_ABM_PARA_GET, "test_para_get", game_para_get),
-            (READ_MANAGE, "test_read_manage", |_, _| Ret::eax(0)),
+            (READ_MANAGE, "test_read_manage", game_read_manage),
         ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }
@@ -482,7 +736,10 @@ pub(super) mod tests {
         STATUS.set(&mut e.mem(), 0x0b);
         e.call_cdecl(READ_MANAGE, &[]).unwrap();
         assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), -1);
-        assert!(!ACTIVE.load(Ordering::Acquire), "nothing left to do");
+        // over: nothing left to do
+        STATUS.set(&mut e.mem(), 0);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert!(!ACTIVE.load(Ordering::Acquire));
     }
 
     #[test]
@@ -587,5 +844,167 @@ pub(super) mod tests {
         disarm();
         assert!(job.unwrap()(&mut e).unwrap_err().contains("Disarmed"));
         assert_eq!(EXE.get(&e.mem()), 0);
+    }
+
+    /// The host's battle asked for and brought up to its first load step, with every file cached.
+    fn loading(e: &mut Exec, rules: u32) -> Start {
+        let s = Start { rules, ..host_start() };
+        e.mem().write(CACHED, 1u8);
+        ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+        ask_for(e, &s, &host_block(), 0).unwrap();
+        process(e);
+        s
+    }
+
+    fn steps(e: &mut Exec, n: u32) {
+        (0..n).for_each(|_| assert_eq!(e.call_cdecl(READ_MANAGE, &[]).unwrap(), 0));
+    }
+
+    /// The events after `after` but for the start: (kind, a, b, c).
+    fn kinds(after: u64) -> Vec<(u32, [u32; 3])> {
+        told(after).iter().filter(|t| t.0 != EVENT_START).map(|t| (t.0, t.3)).collect()
+    }
+
+    #[test]
+    fn a_held_battle_waits_for_go_and_starts_from_the_starts_seed() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        assert!(!go(), "nothing to let go");
+        let s = loading(&mut e, 0x01);
+        let digest = super::super::fnv1a(super::super::FNV_OFFSET, &s.seed_bytes());
+        steps(&mut e, 1);
+        assert_eq!(STATUS.get(&e.mem()), 0x16, "the cached load did not run through");
+        assert_eq!(kinds(0), [(EVENT_READY, [0; 3])]);
+        steps(&mut e, 400);
+        assert_eq!((STATUS.get(&e.mem()), kinds(0).len()), (0x16, 1), "held, and told once");
+        assert_ne!(e.mem().read::<u32>(BRND + 4), s.brnd[1], "the load drew");
+        assert!(go() && !go(), "once");
+        // each thing the game waits for: no pass, whatever it draws meanwhile
+        let actor = ms_get_chr(&e.mem(), 0x1e) + HIT_TERMINATE;
+        for (at, on) in [(0x0112_c910u32, 1u8), (0x0113_618c, 1), (actor, 1)] {
+            e.mem().write(at, on);
+            steps(&mut e, 5);
+            assert_eq!(STATUS.get(&e.mem()), 0x16, "{at:#x}");
+            e.mem().write(BRND + 4, at);
+            e.mem().write(at, 0u8);
+            if at != actor {
+                e.mem().write(actor, 1u8);
+            }
+        }
+        DEBUG_READ_WAIT.set(&mut e.mem(), 1);
+        READ_WAIT.set(&mut e.mem(), 1);
+        steps(&mut e, 3);
+        assert_eq!(STATUS.get(&e.mem()), 0x16);
+        DEBUG_READ_WAIT.set(&mut e.mem(), 0);
+        steps(&mut e, 1);
+        assert_eq!((STATUS.get(&e.mem()), e.mem().read::<u32>(SEEN + 4)), (1, s.brnd[1]), "the pass");
+        assert_eq!(kinds(1)[1..], [(EVENT_BEGAN, [digest, 1, 0])]);
+        // the battle's own draws are its own
+        e.mem().write(BRND + 4, 77u32);
+        steps(&mut e, 3);
+        assert_eq!((e.mem().read::<u32>(BRND + 4), kinds(0).len()), (77, 2));
+    }
+
+    #[test]
+    fn go_before_the_barrier_never_skips_the_seed() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        // before the game even took the battle up; with ParityV1 the load still stops at 0x16
+        let s = Start { rules: 0x01, ..host_start() };
+        e.mem().write(CACHED, 1u8);
+        ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+        ask_for(&mut e, &s, &host_block(), 0).unwrap();
+        assert!(go());
+        process(&mut e);
+        steps(&mut e, 6);
+        assert_eq!((STATUS.get(&e.mem()), e.mem().read::<u32>(SEEN + 4)), (1, s.brnd[1]));
+        assert_eq!(kinds(0).iter().map(|k| (k.0, k.1[1], k.1[2])).collect::<Vec<_>>(), [(EVENT_BEGAN, 1, 0)]);
+        // without it nothing is held after Go and nothing restored
+        STATUS.set(&mut e.mem(), 0);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        loading(&mut e, 0);
+        steps(&mut e, 5);
+        assert_eq!(STATUS.get(&e.mem()), 0x16);
+        assert!(go());
+        steps(&mut e, 2);
+        assert_eq!((STATUS.get(&e.mem()), e.mem().read::<u32>(SEEN + 4)), (1, 0x00d2_a3a1));
+        assert_eq!(kinds(0).last().unwrap().1[1..], [0, 0]);
+    }
+
+    #[test]
+    fn the_games_own_battle_is_held_only_when_asked() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(!hold(true), "disarmed");
+        assert!(arm(0x01));
+        e.mem().write(CACHED, 1u8);
+        ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+        let own = |e: &mut Exec| {
+            STATUS.set(&mut e.mem(), 0);
+            e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+            e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+            steps(e, 3);
+            STATUS.get(&e.mem())
+        };
+        assert_eq!(own(&mut e), 1, "the player's battle, as ever");
+        assert!(hold(true));
+        assert_eq!(own(&mut e), 0x16);
+        assert!(go());
+        steps(&mut e, 2);
+        let first = start_into(None).unwrap().brnd[1];
+        assert_eq!((STATUS.get(&e.mem()), e.mem().read::<u32>(SEEN + 4)), (1, first), "the host restores too");
+        // disarmed at the barrier: the battle goes on
+        assert_eq!(own(&mut e), 0x16);
+        disarm();
+        steps(&mut e, 2);
+        assert_eq!(STATUS.get(&e.mem()), 1);
+        assert!(!ACTIVE.load(Ordering::Acquire));
+        // no longer asked for
+        assert!(arm(0) && hold(true) && hold(false));
+        assert_eq!(own(&mut e), 1);
+    }
+
+    #[test]
+    fn a_lost_battle_is_no_game_over_exactly_when_the_start_says_so() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        const NONE: u32 = 0x0001_0001;
+        for (rules, was, at_go) in [(0x40, NONE, NONE | 0x200), (0x40, NONE | 0x200, NONE | 0x200), (0, NONE | 0x200, NONE), (0, NONE, NONE)] {
+            STATUS.set(&mut e.mem(), 0);
+            e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+            e.mem().write(END_STATUS, was);
+            loading(&mut e, rules);
+            steps(&mut e, 3);
+            assert_eq!(e.mem().read::<u32>(END_STATUS), was, "not before Go");
+            assert_eq!(start_into(None).unwrap().rules, rules, "a driven battle's rules are the Start's");
+            assert!(go());
+            steps(&mut e, 1);
+            assert_eq!(e.mem().read::<u32>(END_STATUS), at_go, "rules {rules:#x} was {was:#x}");
+            steps(&mut e, 2);
+            // freed with no end callback (a load): what was set here goes with it, a bit that was there stays
+            STATUS.set(&mut e.mem(), 0);
+            e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+            let left = if rules == 0x40 { was } else { at_go };
+            assert_eq!(e.mem().read::<u32>(END_STATUS), left);
+        }
+        // the end callback resets the word itself; a bit the next script sets after it stays
+        loading(&mut e, 0x40);
+        assert!(go());
+        steps(&mut e, 3);
+        e.call_cdecl(super::super::BATTLE_END_CALLBACK, &[1, 0, 0, 1]).unwrap();
+        e.mem().write(END_STATUS, NONE | 0x200);
+        STATUS.set(&mut e.mem(), 0);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert_eq!(e.mem().read::<u32>(END_STATUS), NONE | 0x200);
+        // the game's own battle keeps its own word, and its Start tells the others
+        assert!(hold(true));
+        e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+        assert_eq!(start_into(None).unwrap().rules, 0x40);
+        assert!(go());
+        steps(&mut e, 3);
+        assert_eq!(e.mem().read::<u32>(END_STATUS), NONE | 0x200);
     }
 }

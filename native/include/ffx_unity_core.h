@@ -453,4 +453,17 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
 int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
                                      uint32_t block_len, uint32_t keep);
 
+/* The load barrier. A driven battle always waits, loaded, at the game's load status 0x16 until _go; after _hold(1)
+ * the battles this game starts itself do too (from the next one on). A READY event says it waits. There is no time
+ * limit here: whoever drives it calls _go, or disarms (the battle then begins by itself, with nothing restored).
+ * _go may come early, from an accepted _drive_start on. After it, under ParityV1, the START's seed is written back
+ * right before the battle begins; BEGAN tells that moment. At _go bit 9 of the game's battle end status (a lost
+ * battle is no game over) is made what a driven START's rules say; a battle of this game's own keeps its bit, and its
+ * START carries NoGameOver (0x40) when the story set it.
+ * _hold returns 1 when done, 0 while disarmed. _go returns 1 when taken, 0 for no such battle or a second _go. */
+#define FFXU_BATTLE_EVENT_READY 6u /* a held battle is loaded and waits */
+#define FFXU_BATTLE_EVENT_BEGAN 7u /* it begins: a = its seed's digest now, b = 1 restored, c = 1 before any _go */
+int32_t ffxu_battle_sync_hold(ffxu_game *g, int32_t on);
+int32_t ffxu_battle_sync_go(ffxu_game *g);
+
 #endif
