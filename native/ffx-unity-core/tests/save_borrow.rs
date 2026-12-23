@@ -68,6 +68,15 @@ unsafe extern "C" {
     fn ffxu_learn_primers(g: *mut GameHandle, mask: u32) -> i64;
     fn ffxu_unlock_airship_destinations(g: *mut GameHandle, mask: u32) -> i64;
     fn ffxu_set_blitz_goals(g: *mut GameHandle, comp: u32, player: u32, goals: u32) -> i64;
+    fn ffxu_char_rename_apply(
+        g: *mut GameHandle,
+        target: i32,
+        name: *const c_char,
+        error: *mut c_char,
+        cap: u32,
+    ) -> i32;
+    fn ffxu_soundtrack_apply(g: *mut GameHandle, original: i32) -> i64;
+    fn ffxu_cloister_start(g: *mut GameHandle, take_prize: i32) -> i32;
 }
 
 const CHILD: &str = "FFXU_SAVE_BORROW_SCENE";
@@ -807,5 +816,43 @@ fn a_second_borrow_in_another_room_keeps_the_place() {
         let e = run.restored();
         assert_eq!((&e["exit"], &e["room_changed"]), (&"abort".into(), &true.into()), "{e}");
         assert_eq!(run.block()[..2], [0x43, 0], "the block names the room the player is in");
+    });
+}
+
+/// What every edit of the live block answers while it is borrowed.
+const REFUSED: &str = "Not during a shared multiplayer battle.";
+
+#[test]
+fn the_editor_and_grants_are_refused_while_borrowed() {
+    in_child("the_editor_and_grants_are_refused_while_borrowed", |run| {
+        run.borrowed();
+        run.park(true);
+        let before = run.block();
+        let edit = CString::new(r#"{"op":"set_ronso_rage","cmd":12403,"unlocked":true}"#).unwrap();
+        let ability = CString::new(r#"{"op":"set_ability","chr":0,"cmd":12294,"learned":true}"#).unwrap();
+        let asks: [(&str, &dyn Fn() -> i64); 7] = [
+            ("save editor", &|| unsafe { ffxu_save_editor_apply(run.g, edit.as_ptr()) }),
+            ("items", &|| unsafe { ffxu_grant_items(run.g, [0x2000].as_ptr(), [7].as_ptr(), 1) }),
+            ("AP", &|| unsafe { ffxu_grant_ap(run.g, 1, 100) }),
+            ("ability curator", &|| unsafe { ffxu_ability_curator_apply(run.g, ability.as_ptr()) }),
+            ("primers", &|| unsafe { ffxu_learn_primers(run.g, 0x3ff_ffff) }),
+            ("airship", &|| unsafe { ffxu_unlock_airship_destinations(run.g, 0x7f5) }),
+            ("blitzball goals", &|| unsafe { ffxu_set_blitz_goals(run.g, 1, 0, 9) }),
+        ];
+        for (name, ask) in asks {
+            let said = run.ticket(ask());
+            assert_eq!(said["ok"], false, "{name}: {said}");
+            assert_eq!(said["error"], REFUSED, "{name}");
+        }
+        // Those with an answer of their own.
+        let mut said = vec![0; 512];
+        let name = CString::new("Guest").unwrap();
+        assert_eq!(unsafe { ffxu_char_rename_apply(run.g, 0, name.as_ptr(), said.as_mut_ptr(), 512) }, -1);
+        assert_eq!(unsafe { CStr::from_ptr(said.as_ptr()) }.to_str(), Ok(REFUSED));
+        assert_eq!(unsafe { ffxu_soundtrack_apply(run.g, 1) }, 0);
+        assert_eq!(run.error(), REFUSED);
+        assert_eq!(unsafe { ffxu_cloister_start(run.g, 0) }, 1);
+        assert_eq!(run.result("cloister"), format!("err cloister skip refused: {REFUSED}"));
+        assert_eq!(differences(&without_clock(&run.block()), &without_clock(&before)), [""; 0]);
     });
 }
