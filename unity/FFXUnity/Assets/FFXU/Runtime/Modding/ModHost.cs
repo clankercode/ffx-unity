@@ -694,6 +694,7 @@ end";
             // lane B575 (audit-small-fixes): 53 is B564's, inside ffxu.mix; 54 is B580's, inside ffxu.cheats
             if (m.Manifest.Api >= 55) Api55(m, ffxu);
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
+            if (m.Manifest.Api >= 62) Api62(m, ffxu); // lane B602 (mp-world-marks)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1173,6 +1174,7 @@ end";
             StopApi41(m); // lane B473
             StopApi50(m); // lane B506
             StopApi51(m); // lane B524
+            StopApi62(m); // lane B602
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
