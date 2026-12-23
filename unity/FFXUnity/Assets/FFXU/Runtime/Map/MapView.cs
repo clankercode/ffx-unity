@@ -58,19 +58,22 @@ namespace FFXU.Runtime.RoomMap
         {
             MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature,
             MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest,
-            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer, MarkerKind.Mod, MarkerKind.OneWay
+            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer, MarkerKind.Mod, MarkerKind.OneWay,
+            MarkerKind.OtherPlayer, MarkerKind.Waypoint
         };
         internal static readonly string[] LegendNames =
         {
             "You", "Party", "People", "Creatures",
             "Objective", "Save sphere", "Treasure", "Opened",
-            "Exit", "Ping", "Primer", "Mod marker", "One way"
+            "Exit", "Ping", "Primer", "Mod marker", "One way",
+            "Player", "Waypoint"
         };
         internal static readonly bool[] LegendAlways =
         {
             true, true, true, true,
             true, true, true, true,
-            true, false, false, false, false
+            true, false, false, false, false,
+            false, false
         };
 
         private readonly MapOpenState _state = new();
@@ -261,7 +264,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s), {_counts[(int)MarkerKind.Mod]} mod marker(s), {_counts[(int)MarkerKind.OneWay]} one-way arrow(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s), {_counts[(int)MarkerKind.Mod]} mod marker(s), {_counts[(int)MarkerKind.OneWay]} one-way arrow(s), {_counts[(int)MarkerKind.OtherPlayer]} other player(s), {_counts[(int)MarkerKind.Ping]} ping(s), {_counts[(int)MarkerKind.Waypoint]} waypoint(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -1436,11 +1439,11 @@ namespace FFXU.Runtime.RoomMap
             {
                 ref readonly var m = ref _list[i];
                 _how[i] = 0;
-                if (fogMask && !MapFog.ShowsMarker(true, _fogBitmap, _fogOriginX, _fogOriginZ, _fogCellSize, m.Icon, m.Position))
+                if (fogMask && !MapFog.ShowsMarker(true, _fogBitmap, _fogOriginX, _fogOriginZ, _fogCellSize, m))
                     continue;
                 if (!projector.Project(m.Position, out var at)) continue;
                 float r = MapMarkers.Radius(MapMarkers.LookOf(m)) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
-                if (fogFadeMarkers && !MapFog.AlwaysVisibleMarker(m.Icon))
+                if (fogFadeMarkers && !MapFog.AlwaysVisible(m))
                 {
                     alpha *= _renderer.SampleFogMarkerAlpha(m.Position, fogNow);
                     if (alpha < .02f) continue;
@@ -1454,10 +1457,13 @@ namespace FFXU.Runtime.RoomMap
                     at = placed;
                     if (pinned) how |= MapMarkers.OnRim;
                 }
-                if (m.Layer != 1) how |= MapMarkers.Thing;
+                // lane B602: a waypoint's pin stands with its tip on the spot (on the rim the pointer says where)
+                if (MapMarkers.LookOf(m) == MarkerKind.Waypoint && (how & MapMarkers.OnRim) == 0) at.y += r * MapMarkers.PinTip;
+                if (m.Layer != 1 && !MapMarkers.StandsStill(m)) how |= MapMarkers.Thing;
                 if (MapMarkers.IsGround(m.Icon)) how |= MapMarkers.Ground;
                 if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
-                if ((int)m.Icon < _counts.Length) _counts[(int)m.Icon]++;
+                int named = (int)MapMarkers.LegendOf(m);
+                if (named < _counts.Length) _counts[named]++;
                 // under the room map's legend bar only the player is marked: a dot there reads as part of the legend;
                 // the same under its title and under the badge and compass, which would be drawn over the marker
                 if (legend > 0 && m.Icon != MarkerKind.Player && UnderChrome(new Rect((at.x - r) / scale, (-at.y - r) / scale, r * 2 / scale, r * 2 / scale), panel, head))
@@ -1504,16 +1510,19 @@ namespace FFXU.Runtime.RoomMap
                             up = MapMarkers.DestinationDirection(pAt, at, la, lb, gotLine, radius);
                         }
                     }
-                    if (!float.IsNaN(m.Facing) && projector.Project(m.Position, out var from) && projector.Project(m.Position + MapMarkers.Facing(m.Facing) * 12, out var ahead)
-                        && (ahead - from).sqrMagnitude > 1e-4f)
-                        up = (ahead - from).normalized;
+                    if (MapMarkers.TryHeading(projector, m.Position, m.Facing, out var ahead))
+                    {
+                        if (MapMarkers.Turns(m)) up = ahead;
+                        else if ((_how[i] & MapMarkers.OnRim) == 0) // lane B602: an upright icon's heading, a small pointer beside it
+                            mesh.Add(at + ahead * (_extent[i] + size * 1.6f), ahead, MapMarkers.PointerShape, size * 2.6f, colour);
+                    }
                     if (m.Icon == MarkerKind.Player && !still && _dev is { Dragging: true })
                     {
                         // Leave a faint origin while its lifted twin follows the target.
                         colour.a = (byte)(colour.a * .32f);
                         _ghost.style.rotate = new Rotate(new Angle(Mathf.Atan2(up.x, up.y) * Mathf.Rad2Deg, AngleUnit.Degree));
                     }
-                    if (m.Icon == MarkerKind.Ping || m.Icon == MarkerKind.Destination || m.Icon == MarkerKind.Player && e > 0)
+                    if (MapMarkers.LookOf(m) == MarkerKind.Ping || m.Icon == MarkerKind.Destination || m.Icon == MarkerKind.Player && e > 0)
                     {
                         // a ring that spreads from it: a ping or story destination always, the player in the room map ("you are here")
                         var ring = colour;
@@ -1523,7 +1532,7 @@ namespace FFXU.Runtime.RoomMap
                         float phase = still && m.Icon == MarkerKind.Destination ? .35f : Mathf.Repeat(Time.unscaledTime * pulseRate, 1);
                         mesh.Add(at, Vector2.up, MapMarkers.PulseShape, pulseRadius, ring, 0, phase);
                     }
-                    mesh.Add(at, up, MapMarkers.Shape(MapMarkers.LookOf(m)), r, colour, MapMarkers.Variant(MapMarkers.LookOf(m)));
+                    mesh.Add(at, up, MapMarkers.ShapeOf(m), r, colour, MapMarkers.Variant(MapMarkers.LookOf(m)));
                 }
             SyncLegendItems();
         }

@@ -79,8 +79,8 @@ namespace FFXU.Modding
             MarkerKind look = MarkerKind.Mod;
             if (!icon.IsNil())
             {
-                if (icon.Type != DataType.String || !MapMarkers.TryModIcon(icon.String, out look))
-                    throw new ScriptRuntimeException($"{fn}: 'icon' must be \"star\", \"chest\", \"save\", \"exit\" or \"primer\"");
+                if (icon.Type != DataType.String || !MapMarkers.TryModIcon(icon.String, out look, m.Manifest.Api >= 62))
+                    throw new ScriptRuntimeException($"{fn}: 'icon' must be \"star\", \"chest\", \"save\", \"exit\" or \"primer\"{(m.Manifest.Api >= 62 ? ", or \"player\", \"ping\" or \"waypoint\"" : "")}");
             }
             var state = spec.Get("state");
             bool done = false;
@@ -103,20 +103,19 @@ namespace FFXU.Modding
             if (label == "") label = null;
 
             bool exists = _markers.Find(m.Id, id) != null;
-            if (!exists)
-            {
-                if (_markers.CountForMod(m.Id) >= ModMarkerRegistry.MaxMarkersPerMod)
-                    throw new ScriptRuntimeException($"{fn}: at most {ModMarkerRegistry.MaxMarkersPerMod} markers a mod, over every room");
-                if (_markers.Markers.Count >= ModMarkerRegistry.MaxMarkers)
-                    throw new ScriptRuntimeException($"{fn}: the mods hold {ModMarkerRegistry.MaxMarkers} markers already; none can be added until one goes");
-            }
+            var marks = m.Manifest.Api >= 62 ? ReadMarkerSpec62(spec, look, fn) : MarkerSpec62.None; // lane B602
+            if (!exists && _markers.RefuseOneMore(m.Id, m.Manifest.Api >= 62) is { } refused)
+                throw new ScriptRuntimeException($"{fn}: {refused}");
             var colour = new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, done ? ModMarkerRegistry.DoneAlpha : (byte)255);
             var marker = new MapMarker
             {
                 Position = GameStateView.FieldPoint(new Vector3(x, y, z)), Icon = MarkerKind.Mod, Look = look, Colour = colour,
                 Size = size, Pinned = pinned, Facing = float.NaN, Label = label, Layer = 2
             };
-            _markers.Set(m.Id, id, roomNumber, in marker).Field = new Vector3(x, y, z);
+            if (m.Manifest.Api >= 62) marks.Apply(ref marker);
+            var held = _markers.Set(m.Id, id, roomNumber, in marker);
+            held.Field = new Vector3(x, y, z);
+            held.Old = m.Manifest.Api < 62;
             m.MapMarkersValue = null;
             return DynValue.True;
         }
@@ -167,6 +166,7 @@ namespace FFXU.Modding
                 row.Set("label", marker.Marker.Label == null ? DynValue.Nil : DynValue.NewString(marker.Marker.Label));
                 row.Set("pinned", DynValue.NewBoolean(marker.Marker.Pinned));
                 row.Set("size", DynValue.NewNumber(marker.Marker.Size));
+                if (m.Manifest.Api >= 62) MarkerRow62(row, marker);
                 all.Set(++n, ReadOnly(m, row, "ffxu.map_markers.list.row"));
             }
             m.MapMarkersValue = ReadOnly(m, all, "ffxu.map_markers.list");
@@ -176,7 +176,8 @@ namespace FFXU.Modding
         /// <summary>The icon's name as the mod gave it (<see cref="MapMarkers.TryModIcon"/>).</summary>
         private static string ModIconName(MarkerKind look) => look switch
         {
-            MarkerKind.Chest => "chest", MarkerKind.SaveSphere => "save", MarkerKind.Exit => "exit", MarkerKind.Primer => "primer", _ => "star"
+            MarkerKind.Chest => "chest", MarkerKind.SaveSphere => "save", MarkerKind.Exit => "exit", MarkerKind.Primer => "primer",
+            MarkerKind.OtherPlayer => "player", MarkerKind.Ping => "ping", MarkerKind.Waypoint => "waypoint", _ => "star"
         };
 
         private static uint RgbOf(Color32 c) => (uint)(c.r << 16 | c.g << 8 | c.b);

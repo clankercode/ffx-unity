@@ -16,6 +16,8 @@ namespace FFXU.Modding
         public int Room = -1;
         /// <summary>Where it stands as the mod gave it: the game's field space (y down).</summary>
         public Vector3 Field;
+        /// <summary>Lane B602: placed by a mod older than API 62; those share <see cref="ModMarkerRegistry.MaxMarkers"/> between them.</summary>
+        public bool Old;
         /// <summary>The ready marker, in Unity space. A "done" one carries its dimming in its colour's alpha.</summary>
         public MapMarker Marker;
     }
@@ -29,8 +31,13 @@ namespace FFXU.Modding
     {
         /// <summary>At most this many markers a mod, over every room.</summary>
         public const int MaxMarkersPerMod = 16;
-        /// <summary>At most this many markers over every mod (the map draws at most 192 things a frame, all markers together).</summary>
+        /// <summary>At most this many markers over every mod older than API 62.</summary>
         public const int MaxMarkers = 64;
+        /// <summary>API 62 (lane B602): at most this many markers a mod, over every room.</summary>
+        public const int MaxMarkersPerMod62 = 64;
+        /// <summary>API 62: at most this many markers over every mod, the older ones' among them (the map draws
+        /// <see cref="MarkerMesh.Capacity"/> a frame, all markers together).</summary>
+        public const int MaxMarkers62 = 128;
         /// <summary>The alpha of a "done" marker: drawn dimmed, a little over a third.</summary>
         public const byte DoneAlpha = 96;
 
@@ -59,6 +66,25 @@ namespace FFXU.Modding
             for (int i = 0; i < _markers.Count; i++)
                 if (string.Equals(_markers[i].ModId, modId, StringComparison.Ordinal)) n++;
             return n;
+        }
+
+        /// <summary>
+        /// Why mod <paramref name="modId"/> may not add one more marker, or null when it may. A mod of API 62 or newer holds
+        /// 64, all mods together 128; an older mod keeps what it was promised, 16 of the 64 the older mods share, so a newer
+        /// mod that holds many does not lock the older ones out of theirs.
+        /// </summary>
+        public string RefuseOneMore(string modId, bool api62)
+        {
+            int perMod = api62 ? MaxMarkersPerMod62 : MaxMarkersPerMod;
+            if (CountForMod(modId) >= perMod) return $"at most {perMod} markers a mod, over every room";
+            int held = _markers.Count, most = MaxMarkers62;
+            if (!api62 && held < MaxMarkers62)
+            {
+                held = 0;
+                most = MaxMarkers;
+                for (int i = 0; i < _markers.Count; i++) if (_markers[i].Old) held++;
+            }
+            return held >= most ? $"the mods hold {most} markers already; none can be added until one goes" : null;
         }
 
         /// <summary>Marker <paramref name="id"/> of mod <paramref name="modId"/> in room <paramref name="room"/>, added or replaced.</summary>
