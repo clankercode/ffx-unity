@@ -140,7 +140,36 @@ namespace FFXU.Modding
         /// <summary>The windows shown now (for the self-test).</summary>
         internal int Shown { get; private set; }
 
-        public ModWindows(ModHost host) => _host = host;
+        public ModWindows(ModHost host) { _host = host; _texts = new ModTextFields(host); }
+
+        /// <summary>API 58 (lane B597): the windows' text fields.</summary>
+        private readonly ModTextFields _texts;
+        internal ModTextFields TextsForTest => _texts;
+        /// <summary>EditMode tests: the name and password screen (they have no <see cref="Ui.Instance"/>).</summary>
+        internal NameEntryView NameEntryForTest;
+        private NameEntryView NameEntry => NameEntryForTest ?? Ui.Instance?.NameEntry;
+        /// <summary>One of the fields had the keys: over the password screen its own box gets them back afterwards.</summary>
+        private bool _nameEntryOwed;
+
+        /// <summary>A click on a window beside the password screen leaves the keys with the screen's box, unless a text
+        /// field of a window has them.</summary>
+        private void KeepNameEntryKeys()
+        {
+            if (_passwordActive && _texts.Focused == null) NameEntry?.RestoreFocusAfterOverlayClick();
+        }
+
+        /// <summary>After the fields' own tick: the field over the password screen let go, so the screen's box types again.</summary>
+        private void ReturnNameEntryKeys()
+        {
+            if (_texts.Focused != null) { _nameEntryOwed = true; return; }
+            if (!_passwordOpen) _nameEntryOwed = false;
+            // not while something else types (the bug report's box): then it gets them once that is done
+            if (!_nameEntryOwed || !_passwordActive || !FfxuKeys.ScreenInputFree()) return;
+            _nameEntryOwed = false;
+            NameEntry?.RestoreFocusAfterOverlayClick();
+        }
+
+        internal bool Has(ModWindow w) => _views.ContainsKey(w);
 
         /// <summary>EditMode tests: attaches directly to a test layer without a live UIDocument.</summary>
         public void AttachForTest(VisualElement layer, VisualElement pcLayer = null)
@@ -251,6 +280,8 @@ namespace FFXU.Modding
         public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
+            _texts.Now = now;
+            _texts.BeginMoves(); // lane B597: a window moved in the tree keeps its typed-in field's focus
             UnderMinimapRoom(s);
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
@@ -350,6 +381,7 @@ namespace FFXU.Modding
                 }
             }
             _anchoredShown = shown;
+            _texts.EndMoves();
         }
 
         /// <summary>
@@ -360,6 +392,7 @@ namespace FFXU.Modding
         internal void TickFollow(Snapshot s, bool hidden, bool battle, bool gameMenu, ModHudView hudView)
         {
             if (!Attach()) return;
+            _texts.BeginMoves();
             int shown = _anchoredShown;
             _placedFollow.Clear();
             var windows = _host.Windows;
@@ -396,6 +429,9 @@ namespace FFXU.Modding
                 if (want) shown++;
             }
             Shown = shown;
+            _texts.EndMoves();
+            _texts.Settle(this);
+            ReturnNameEntryKeys();
             Keys();
             GamepadScroll();
         }
@@ -419,7 +455,7 @@ namespace FFXU.Modding
         private static bool PlayerWorksIn(ModWindow w)
         {
             if (w.Follow >= 0 || w.Bare || !w.Interactive || w.AvoidHud) return false;
-            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null) return true;
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null || w.Items[i].Kind == ModItemKind.TextInput) return true;
             return false;
         }
 
@@ -975,7 +1011,8 @@ namespace FFXU.Modding
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
-                    root.RegisterCallback<PointerUpEvent>(_ => { if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick(); });
+                    root.RegisterCallback<PointerDownEvent>(_ => { if (v.Window != null) _texts.WindowPressed(v.Window); }, TrickleDown.TrickleDown);
+                    root.RegisterCallback<PointerUpEvent>(_ => KeepNameEntryKeys());
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
@@ -1414,6 +1451,15 @@ namespace FFXU.Modding
                     else { while (v.FlowViews.Count <= idx) v.FlowViews.Add(null); v.FlowViews[idx] = flow; }
                     return scroll;
                 }
+                case ModItemKind.TextInput:
+                {
+                    // the place alone: the field in it goes with its id (ModTextFields)
+                    var place = new VisualElement { name = "mod-text-input", pickingMode = PickingMode.Ignore };
+                    place.style.marginTop = 3; place.style.marginBottom = 3;
+                    place.style.maxWidth = Length.Percent(100);
+                    place.style.flexShrink = 0;
+                    return place;
+                }
                 default: return TextLabel(15, TextColor);
             }
         }
@@ -1761,7 +1807,7 @@ namespace FFXU.Modding
             if (!_views.TryGetValue(w, out var v)) return;
             int index = v.Items.IndexOf(e);
             if (index >= 0) _host.Click(w, index, row);
-            if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick();
+            KeepNameEntryKeys();
         }
 
         // ---- content -------------------------------------------------------------------------------------------------
@@ -1857,6 +1903,7 @@ namespace FFXU.Modding
                     case ModItemKind.Section: RenderSection(e, item); break;
                     case ModItemKind.Cards: RenderCards(v, i, (ScrollView)e, item); break;
                     case ModItemKind.Table: RenderTable(v, (ScrollView)e, item); break;
+                    case ModItemKind.TextInput: _texts.Place(w, item, e); break;
                     case ModItemKind.Flow:
                     {
                         var scroll = (ScrollView)e;
@@ -3001,6 +3048,7 @@ namespace FFXU.Modding
 
         internal void Dispose()
         {
+            _texts.Dispose();
             foreach (var v in _views.Values) { v.Drag?.Dispose(); v.Root.RemoveFromHierarchy(); }
             _views.Clear();
             _full?.RemoveFromHierarchy();

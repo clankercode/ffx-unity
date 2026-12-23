@@ -292,6 +292,7 @@ namespace FFXU.Modding
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
             if (item.Kind != ModItemKind.Tabs || item.Handler == null) return;
+            PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(tabId ?? "");
             Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_click");
@@ -311,6 +312,7 @@ namespace FFXU.Modding
                 w.Dirty = true;
             }
             if (item.Handler == null) return;
+            PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewBoolean(item.Collapsed);
             Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_toggle");
@@ -325,6 +327,7 @@ namespace FFXU.Modding
             if (item.Kind != ModItemKind.Cards || row < 1 || row > item.Cards.Count) return;
             if (item.Selected != row) { item.Selected = row; item.Dirty = true; w.Dirty = true; }
             if (item.Handler == null) return;
+            PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewNumber(row);
             Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select");
