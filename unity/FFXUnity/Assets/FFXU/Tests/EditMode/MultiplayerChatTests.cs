@@ -476,6 +476,7 @@ namespace FFXU.Tests
             }
             public ModItem Item(string id) => Index(id) < 0 ? null : Window("chat").Items[Index(id)];
             public void Pick(string tabs, string tab) => Host.ClickTab(Window("chat"), Index(tabs), tab);
+            public void Card(int row) => Host.ClickCard(Window("chat"), Index("players"), row);
             public string Field => Item("line")?.Input.Text;
             public void Type(string text) { Host.InputChanged(Window("chat"), Item("line").Input, text); }
             public void Enter() => Host.InputSubmitted(Window("chat"), Item("line").Input);
@@ -838,7 +839,7 @@ namespace FFXU.Tests
             p.Frames(20);
             Assert.That(p.Text("chat"), Does.Contain("Tabs Party (1) | Region | World | DM (1)"));
             p.Pick("scope", "3");
-            Assert.That(p.Text("chat"), Does.Contain("Tabs Party (1) | Region | World | DM\n").And.Contain("Text Yuna (to you)").And.Contain("Text With Yuna"));
+            Assert.That(p.Text("chat"), Does.Contain("Tabs Party (1) | Region | World | DM\n").And.Contain("Text Yuna (to you)").And.Contain("Text With Yuna: online"));
             p.Host.BoundKey(Id, "chat");
             p.Chat();
             p.Type("yes");
@@ -949,6 +950,155 @@ namespace FFXU.Tests
             p.Say(FakeRelay.MemberLeft(7, 0));
             p.Frames(5);
             Assert.That(RemoteFigures.All, Is.Empty);
+        }
+
+        // ---- who is there, blocks, DMs -------------------------------------------------------------------------------
+
+        private static string Who(string prefix) => FakeRelay.Hex(FakeRelay.Body(0x14, w => { FakeRelay.Str(w, prefix); w.Write((byte)0); }));
+        private static string Block(uint id, byte on) => FakeRelay.Hex(FakeRelay.Body(0x15, w => { w.Write(id); w.Write(on); }));
+        private static byte[] WhoList(int total, params (uint Id, string Handle, byte Region, byte Flags)[] rows) => FakeRelay.Body(0x97, w =>
+        {
+            w.Write((ushort)total); w.Write((byte)rows.Length);
+            foreach (var r in rows) { w.Write(r.Id); FakeRelay.Str(w, r.Handle); w.Write(0xBA68C8FFu); w.Write(r.Region); w.Write(r.Flags); }
+        });
+        private static byte[] Contact(uint id, byte state) => FakeRelay.Body(0x98, w => { w.Write(id); w.Write(state); });
+        private static void Submit(Player p, string text) { p.Type(text); p.Enter(); }
+
+        [Test]
+        public void WhoListsThePlayersAndARowStartsADm()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Chat();
+            p.Host.BoundKey(Id, "chat");
+            Submit(p, "/who yu");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Who("yu") }));
+            Assert.That(p.Text("chat"), Does.Contain("Looking"));
+            p.Say(WhoList(60, (7, "Yuna", 3, 1 + 2), (8, "Yunalesca", 0, 0), (9, "Yu", 0, 2)));
+            p.Frames(30);
+            Assert.That(p.Item("found").Text, Does.StartWith("3 of 60 players"));
+            var rows = p.Item("players").Cards;
+            Assert.That(rows.Select(r => r.Title + ":" + r.Mark), Is.EqualTo(new[] { "Yuna:", "Yunalesca:no DMs", "Yu:you" }));
+            Assert.That(rows[0].Sub, Is.Not.Empty, "the region has its line");
+            Assert.That(p.Item("player"), Is.Null);
+            p.Card(1);
+            p.Pick("player", "dm");
+            Submit(p, "hello you");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(3, 1, "hello you", to: 7) }));
+            p.Pick("todo", "who");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Who("") }), "the button asks for everybody");
+            p.Say(FakeRelay.Error(9, "chat: too many Who requests"));
+            Assert.That(p.Kept(3).Last(), Is.EqualTo("* Too many searches: wait a second."));
+        }
+
+        [Test]
+        public void ASlashDmGoesToTheNameAndNoCommandIsSaid()
+        {
+            using var p = new Player(_dir);
+            p.Join("BCDF", new FakeRelay.Member(12, "Sir Auron"), new FakeRelay.Member(13, "Sir"));
+            p.Frames(20);
+            p.Chat();
+            p.Host.BoundKey(Id, "chat");
+            Submit(p, "/dm sir auron two words");
+            Submit(p, "/DM Sir you");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(3, 1, "two words", to: 12), SayHex(3, 2, "you", to: 13) }), "the longest name that fits");
+            Submit(p, "/dance");
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That(p.Kept(3).Last(), Does.StartWith("* There are /who"));
+            Submit(p, "/dm Seymour good evening");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Who("Seymour") }), "a name not met is looked for");
+            Assert.That(p.Field, Is.EqualTo("/dm Seymour good evening"));
+            p.Say(WhoList(1, (30, "Seymour", 0, 2)));
+            p.Frames(20);
+            p.Card(1);
+            p.Pick("player", "dm");
+            Assert.That(p.Field, Is.EqualTo("good evening"));
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(3, 3, "good evening", to: 30) }));
+        }
+
+        [Test]
+        public void ABlockIsKeptByNameAndToldToEachSession()
+        {
+            using (var p = new Player(_dir))
+            {
+                p.Join();
+                p.Frames(20);
+                p.Host.BoundKey(Id, "chat");
+                Submit(p, "/who");
+                p.Say(WhoList(1, (7, "Yuna", 0, 3)));
+                p.Frames(20);
+                p.Chat();
+                p.Card(1);
+                p.Pick("player", "block");
+                Assert.That(p.Chat(), Is.EqualTo(new[] { Block(7, 1) }));
+                Assert.That(p.Item("players").Cards[0].Mark, Is.EqualTo("blocked"));
+                p.Say(Said(Party, 1, "do you hear me"), Said(World, 2, "and here", seq: 5));
+                Assert.That((p.Kept(Party).Length, p.Kept(World).Length), Is.EqualTo((0, 0)));
+                Assert.That(p.Chat(), Is.Empty, "told once");
+                // another session, where the name has another id
+                p.Cut();
+                p.Greet(21, 99, 7, refuse: true);
+                Assert.That(p.Chat().Where(h => h.StartsWith("15", StringComparison.Ordinal)), Is.Empty, "no old id is sent");
+                p.Say(Said(World, 3, "again", from: 70, seq: 6));
+                Assert.That(p.Chat(), Does.Contain(Block(70, 1)));
+                Assert.That(p.Kept(World), Is.Empty);
+            }
+            using (var p = new Player(_dir)) // the next start
+            {
+                p.Chat();
+                p.Join();
+                Assert.That(p.Chat(), Does.Contain(Block(7, 1)));
+                p.Frames(20);
+                p.Host.BoundKey(Id, "chat");
+                Submit(p, "/unblock yuna");
+                Assert.That(p.Chat(), Does.Contain(Block(7, 0)));
+                p.Say(Said(Party, 1, "at last"));
+                Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Yuna: at last" }));
+            }
+        }
+
+        [Test]
+        public void ADmPartnersStateIsShownAndAnotherDmDoesNotTakeTheLine()
+        {
+            using var p = new Player(_dir);
+            p.Say(Said(3, 1, "psst", to: 9), Said(3, 2, "me too", from: 12, handle: "Auron", to: 9));
+            p.Frames(20);
+            p.Pick("scope", "3");
+            Assert.That(p.Item("head").Text, Is.EqualTo("With Yuna: online"));
+            p.Say(Contact(7, 0));
+            p.Frames(20);
+            Assert.That(p.Item("head").Text, Is.EqualTo("With Yuna: offline"));
+            Assert.That(p.Item("partner").Tabs.Select(t => t.Label), Is.EqualTo(new[] { "Yuna (offline)", "Auron" }));
+            p.Say(Contact(7, 2));
+            p.Frames(20);
+            Assert.That(p.Item("head").Text, Is.EqualTo("With Yuna: reconnecting"));
+            p.Host.BoundKey(Id, "chat");
+            p.Chat();
+            Submit(p, "are you there");
+            p.Pick("partner", "2");
+            p.Say(Refused(1, 4));
+            Assert.That(p.Field, Is.EqualTo(""), "a line for one is not put in the field to another");
+            Assert.That(p.Kept(3).Last(), Is.EqualTo("* They are not online. (are you there)"));
+            Submit(p, "hello");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(3, 1, "are you there", to: 7), SayHex(3, 2, "hello", to: 12) }));
+        }
+
+        [Test]
+        public void AFullWhoListStaysUnderTheFreeSteps()
+        {
+            using var p = new Player(_dir);
+            p.Join("BCDF", Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray());
+            p.Frames(20);
+            p.Host.BoundKey(Id, "chat");
+            Submit(p, "/who");
+            p.MostSteps = 0;
+            p.Say(WhoList(500, Enumerable.Range(100, 50).Select(i => ((uint)i, "A player with a rather long name " + i, (byte)(i % 28 + 1), (byte)3)).ToArray()));
+            TestContext.Out.WriteLine($"a list of 50 read: {p.MostSteps} steps");
+            p.Frames(500);
+            TestContext.Out.WriteLine($"a list of 50, 16 in the room: most {p.MostSteps} steps");
+            Assert.That(p.Item("players").Cards.Count, Is.EqualTo(50));
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
         }
     }
 }

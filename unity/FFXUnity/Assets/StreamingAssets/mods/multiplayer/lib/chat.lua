@@ -317,8 +317,91 @@ talk.__index = talk
 function chat.new(send, changed)
   chat.talk = setmetatable({ send = send, changed = changed or function() end, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
+  chat.talk.blocked = {}
+  for _, name in pairs(type(ffxu.store.chat_blocked) == "table" and ffxu.store.chat_blocked or {}) do
+    if type(name) == "string" then chat.talk.blocked[name:lower()] = name end
+  end
+  chat.talk:strangers()
   chat.talk:forget()
   return chat.talk
+end
+
+-- ---- the players -----------------------------------------------------------------------------------------------------
+
+-- As many players are known at once; blocks the relay takes; partners shown to pick from.
+local KNOWN, BLOCKS, PARTNERS = 1024, 256, 6
+
+-- A new session: nobody is known by id, and no block of ours is with the relay.
+function talk:strangers() self.known, self.met_count, self.blocks, self.found, self.listing, self.waiting = {}, 0, {}, nil, nil, {} end
+
+-- An id and its handle, from anything that names both. A block is kept by name, so the relay hears of it here.
+function talk:met(id, handle)
+  if not self.granted or id == 0 or id == self.me then return end
+  local name = handle:lower()
+  local one = self.known[name]
+  if not one then
+    if self.met_count >= KNOWN then self.known, self.met_count = {}, 0 end
+    self.known[name], self.met_count = { id = id, handle = handle }, self.met_count + 1
+  else one.id = id end
+  if self.blocked[name] and not self.blocks[id] and self.send({ type = "Block", id = id, on = 1 }) then self.blocks[id] = name end
+end
+
+-- The known player whose handle a text starts with, the longest such handle (one may have spaces), and the text after it.
+function talk:find(text)
+  local best, rest
+  local at = 0
+  repeat
+    at = text:find(" ", at + 1, true)
+    local one = self.known[text:sub(1, at and at - 1 or #text):lower()]
+    if one then best, rest = one, at and text:sub(at + 1) or "" end
+  until not at
+  return best, rest
+end
+
+-- Whom a DM goes to from now on.
+function talk:write_to(id, handle)
+  self.partner = nil
+  for _, p in ipairs(self.partners) do if p.id == id then self.partner = p end end
+  if self.partner then return end
+  if #self.partners >= PARTNERS then table.remove(self.partners, 1) end
+  self.partner = { id = id, handle = handle }
+  self.partners[#self.partners + 1] = self.partner
+end
+
+function talk:is_blocked(handle) return self.blocked[handle:lower()] ~= nil end
+
+-- Blocks a name or lifts its block, here and across restarts. Nil, or why not.
+function talk:block(handle, on)
+  local name, kept = handle:lower(), {}
+  for _, h in pairs(self.blocked) do kept[#kept + 1] = h end
+  if on and not self.blocked[name] and #kept >= BLOCKS then return "Your block list is full." end
+  if not on and not self.blocked[name] then return handle .. " is not blocked." end
+  self.blocked[name] = on and handle or nil
+  kept = {}
+  for _, h in pairs(self.blocked) do kept[#kept + 1] = h end
+  ffxu.store.chat_blocked = kept
+  if on then
+    if self.known[name] then self:met(self.known[name].id, handle) end
+    for i = #self.partners, 1, -1 do if self.partners[i].handle:lower() == name then table.remove(self.partners, i) end end
+    if self.partner and self.partner.handle:lower() == name then self.partner = nil end
+  else
+    for id, blocked in pairs(self.blocks) do
+      if blocked == name and self.send({ type = "Block", id = id, on = 0 }) then self.blocks[id] = nil end
+    end
+  end
+  self.changed()
+end
+
+-- Asks who is there with a name that starts so; the answer comes as `found`, a WhoList. True when the link took it.
+function talk:who(prefix)
+  self.found = nil
+  return self.send({ type = "Who", prefix = prefix, region = 0 }) and true or false
+end
+
+-- An Error of the relay's that is about chat, in words; nil for any other.
+function talk:error(text)
+  if text == "chat: too many Who requests" then return "Too many searches: wait a second." end
+  if text == "block list is full" then return "The relay takes no more blocks in this session." end
 end
 
 -- Another server, whose ids and numbers have nothing to do with the last one's. What was said can still be read.
@@ -326,7 +409,7 @@ function talk:forget()
   self.seen, self.order, self.next = {}, {}, 1
   -- the last line held of World and of each region, by scope_key(); of which of them the relay has told us all up to there
   self.have, self.whole, self.catching = {}, {}, {}
-  self.code, self.partner = nil, nil
+  self.code, self.partner, self.partners, self.contacts = nil, nil, {}, {}
   for _, line in ipairs(self.lines[PARTY]) do line.mid = nil end -- another line has that id there
 end
 
@@ -344,6 +427,7 @@ end
 function talk:welcome(info)
   give_up(self)
   self.granted, self.me, self.sent = info.features % 2 == 1, info.player_id, nil
+  self:strangers()
   if info.boot == "" or info.boot ~= self.boot then self:forget() end
   self.boot, self.catching = info.boot, {}
   self.changed()
@@ -399,20 +483,68 @@ function take.Said(self, m)
   local history = m.flags % 2 == 1
   if m.scope == WORLD or m.scope == REGION then follow(self, m.scope, m.region, m.seq, history) end
   if known(self, m.mid) then return end
+  self:met(m.from, m.handle)
+  if m.from ~= self.me and self:is_blocked(m.handle) then return end
   local line = { text = m.text, mid = m.mid, from = m.from, to = m.to, mine = m.from == self.me, history = history }
   if m.from ~= 0 then line.handle, line.color = m.handle, m.color end
   if line.mine then
     local said = self.pending[m.cid]
     self.pending[m.cid] = nil
     line.to_handle = said and said.to_handle
-  elseif m.scope == DM and m.from ~= 0 and not self.partner then self.partner = { id = m.from, handle = m.handle } end
+  end
+  if m.scope == DM and m.from ~= 0 then
+    local other, handle = line.mine and m.to or m.from, line.mine and line.to_handle or m.handle
+    self.contacts[other] = 1
+    if handle and not line.mine then
+      local partner = self.partner -- a DM that comes never changes whom the next line goes to
+      self:write_to(other, handle)
+      self.partner = partner or self.partner
+    end
+  end
   add(self, m.scope, line)
 end
 
 function take.ChatRefused(self, m)
   local said = self.pending[m.cid]
   self.pending[m.cid] = nil
+  if said and m.reason == 4 then self.contacts[said.to] = 0 end
   if said and self.refused then self.refused(said, m.reason, m.retry_ms) end
+end
+
+-- A WhoList is up to 50 rows, too many for one frame: this reads some more of the one that came. Once all of it reads it is
+-- `found`; one that breaks a rule is dropped whole. Answers why, or nil.
+function talk:read_rows(most)
+  local list = self.listing
+  local r, rows, why = list.reader, list.entries, nil
+  for _ = 1, math.min(most, list.count - #rows) do
+    local row
+    row, why = read_fields(r, ROW, {})
+    if row and not r:ok() then row, why = nil, "it is cut short or its text is not UTF-8" end
+    if not row then break end
+    rows[#rows + 1] = row
+    self:met(row.id, row.handle)
+  end
+  if not why and #rows < list.count then return end
+  self.listing = nil
+  if not why and r:left() > 0 then why = r:left() .. " bytes too many" end
+  if why then return "WhoList: " .. why end
+  self.found = { total = list.total, entries = rows }
+  self.changed()
+end
+
+-- Those who are in our room, a few a frame. members: the room's list, met from its end.
+function talk:meet(most)
+  local waiting = self.waiting
+  for _ = 1, math.min(most, #waiting) do
+    local member = table.remove(waiting)
+    self:met(member.id, member.name)
+  end
+end
+
+-- 0 offline, 1 online, 2 reconnecting
+function take.ContactState(self, m)
+  self.contacts[m.id] = m.state
+  self.changed()
 end
 
 function take.ChatHistoryDone(self, m)
@@ -428,6 +560,14 @@ end
 -- One of the relay's chat messages, as it came. Answers why it does not read, or nil.
 function talk:take(body)
   if not self.granted then return end
+  if body:unicode() == TYPES.WhoList.id then
+    local r = bytes.reader(body)
+    r:skip(1)
+    local total, count = r:u16(), r:u8()
+    if not r:ok() or count > chat.ROWS_MOST then return "WhoList: its head does not read" end
+    self.listing = { reader = r, total = total, count = count, entries = {} }
+    return
+  end
   local message, why = chat.decode(body)
   if not message then return why end
   if take[message.type] then take[message.type](self, message) end
@@ -439,7 +579,7 @@ function talk:say(scope, text)
   local to = scope == DM and self.partner or nil
   local cid = self.cid % 0xFFFFFFFF + 1
   if not self.send({ type = "Say", scope = scope, to = to and to.id or 0, cid = cid, flags = 0, text = text }) then return false end
-  self.cid, self.pending[cid] = cid, { scope = scope, text = text, to_handle = to and to.handle }
+  self.cid, self.pending[cid] = cid, { scope = scope, text = text, to = to and to.id or 0, to_handle = to and to.handle }
   return true
 end
 
