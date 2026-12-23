@@ -198,8 +198,11 @@ return function(t, what)
     __pairs = function() return next, t, nil end,
     __ipairs = function() return ipairs(t) end,
     __metatable = false,
+    __ffxu_view = true,
   })
 end";
+        /// <summary>Lane B596: the prelude's mark on the metatable of a view, which a mod's own locked table doesn't have.</summary>
+        internal const string ViewMark = "__ffxu_view";
 
         public sealed partial class Mod
         {
@@ -689,6 +692,7 @@ end";
             if (m.Manifest.Api >= 52) Api52(m, ffxu); // lane B537 (arena-region-counts)
             // lane B575 (audit-small-fixes): 53 is B564's, inside ffxu.mix; 54 is B580's, inside ffxu.cheats
             if (m.Manifest.Api >= 55) Api55(m, ffxu);
+            if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
