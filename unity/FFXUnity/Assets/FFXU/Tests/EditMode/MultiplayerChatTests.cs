@@ -449,6 +449,7 @@ namespace FFXU.Tests
                     _heardMs = _linkMs;
                     if (Dialer.All.Count > 0 && Link.State == NetState.Up) Dialer.Say(Link, FakeRelay.Body(0x94, w => w.Write((byte)0)));
                 }
+                Host.BeginFrame(); // as the player does: the count of UI calls starts again
                 Host.PollNet();
                 Host.Fire(ModEvent.Frame, 0.016);
                 MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
@@ -655,6 +656,7 @@ namespace FFXU.Tests
             Assert.That(p.Kept(Party).Length, Is.EqualTo(2));
             p.Say(FakeRelay.RoomLeft(0));
             p.Say(Player.Room("WXYZ"), Said(Party, 30, "other", flags: 1, seq: 1), FakeRelay.ReplayDone(0));
+            p.Frame(); // a join waits for a frame that does not draw the chat's window: the two together are over the budget
             Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Yuna: other" }));
             p.Say(FakeRelay.RoomLeft(0));
             p.Say(Player.Room(), Said(Party, 21, "before you", flags: 1, seq: 1), FakeRelay.ReplayDone(0));
@@ -895,6 +897,46 @@ namespace FFXU.Tests
                 TestContext.Out.WriteLine($"history of {words.Length} letters a line, 16 in the room: most {p.MostSteps} steps");
                 Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             }
+        }
+
+        /// <summary>
+        /// A full room left and joined again with all its history, both windows open and everybody walking and talking, with
+        /// each amount of traffic before the join: whichever of the windows is due then, and however much one frame reads,
+        /// no frame comes near the free steps. (The presence tests do the same with a relay that does not chat.)
+        /// </summary>
+        [Test]
+        public void AFullRoomJoinedAgainWithItsHistoryNeverStopsTheMod([Values(16, 250, 1100)] int ms, [Values(5, 192)] int letters)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            uint[] ids = more.Select(m => m.Id).Append(7u).ToArray();
+            string words = new string('w', letters);
+            ulong mid = 1, seq = 1;
+            byte[] Line(byte scope, byte flags, uint from) => Said(scope, mid++, words, from, "Player number " + from, flags, seq++);
+            byte[] Walk(int n) => PoseOf(ids[n % ids.Length], seq++, model: (ushort)(n % 7));
+            p.Join("BCDF", more);
+            p.Frames(20);
+            long most = 0;
+            int at = 0;
+            for (int before = 0; before < 60; before++)
+            {
+                p.Say(FakeRelay.RoomLeft(0));
+                p.Frames(before % 4 * 5);
+                p.MostSteps = 0;
+                p.Dialer.Say(p.Link, Enumerable.Range(0, before).Select(n => n % 3 == 0 ? Line(World, 0, 20) : Walk(n)).ToArray());
+                p.Dialer.Say(p.Link, new[] { Player.Room(before % 2 == 0 ? "BCDG" : "BCDF", more) }
+                    .Concat(Enumerable.Range(0, 50).Select(_ => Line(Party, 1, 20))).Append(FakeRelay.ReplayDone(0))
+                    .Concat(Enumerable.Range(0, 50).Select(_ => Line(World, 1, 20))).Append(HistoryDone(World, seq))
+                    .Concat(Enumerable.Range(0, 30).Select(Walk)).Concat(ids.Select(id => Line(Party, 0, id))).ToArray());
+                p.Frame(ms);
+                p.Frames(80);
+                if (p.MostSteps > most) (most, at) = (p.MostSteps, before);
+                Assert.That(p.Kept(Party).Length, Is.EqualTo(50 + ids.Length), "every line, once");
+                Assert.That(RemoteFigures.All.Count, Is.EqualTo(8), "as many as a mod may show, seen again");
+            }
+            TestContext.Out.WriteLine($"joined again with history, {letters} letters a line, {ms} ms: most {most} steps (after {at} messages)");
+            Assert.That(most, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
         }
 
         // ---- over the heads ------------------------------------------------------------------------------------------

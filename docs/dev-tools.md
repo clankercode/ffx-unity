@@ -2399,7 +2399,7 @@ and checks:
   `Runtime/Modding/TextInputSelfTest.cs`): a mod of its own draws a window with three `text_input` fields (mod API 58)
   while the game loads. PASS when `focus = true` has the keys in the field, no key typed there reaches the mod's bind,
   the look or the player, and typing, Enter, Tab, Esc, clicks and the pad's South and East do what docs/modding.md says.
-  Its picture `code-focused` has a focused filled field, a filled one without the keys and an empty one.
+  Its picture `empty-filled-focused` has a focused filled field, an empty one and one filled by `value =`.
   The characters are key events sent to the panel: the window system's own way there is not part of it.
 - `--selftest-fiend-plate-entry --devsave=N --battle=F,G,N --mods --assume-focus [--plate-entry-shots=DIR]
   [--plate-entry-seconds=S]` (lane B533, `Runtime/Modding/FiendPlateEntrySelfTest.cs`): copies the bundled
@@ -2945,6 +2945,11 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   the file prefix (`TAG-PAGE-WxH-SCALE.png`). Each page logs `ffx esc-shell: PAGE WxH scale S -> FILE | REPORT` with
   the shell's layout checks (crumbs, Back/Close, badges, the foot's corners against the panel's: `ShellChecks`); a
   `FAULT` in any fails the run. A page the save can't open is logged as skipped.
+- `--selftest-world-marks --devsave=7 --mods --assume-focus`: mod API 62's marks (lane B602). A throwaway mod, written
+  into the run's own mods folder, stands a label at the leader's place and sets a ping with `ttl = 2`. The labels' alpha
+  is read every frame: 1 in the field, 0 with the Esc menu open, 0 through a room load and 1 again after it, 0 in a
+  battle; the ping is read at 1.5 s (half faded) and 2.5 s (gone). `--world-marks-room=MAP` (default 17) and
+  `--battle=F,G,N` (default 8,0,4) name the room and the battle. Each state logs an `ffx world-marks:` line.
 - `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
   B123, extended by B129). Opens it cold (the first Escape after boot), warm, and after a live UI-scale change
   (`open_scaled`), then files an in-game bug report (`bug_report`). Gates each open on the menu's own share of its two
