@@ -3218,7 +3218,7 @@ number a mod has read into a local or a table of its own never changes behind it
 
 | Field | Bit | True when |
 | --- | --- | --- |
-| `battle` | 1 | a battle runs, from its start to the return to the field |
+| `battle` | 1 | a battle runs, until it is decided: the results page after it is `menu`, with `no_player` until the field is back |
 | `menu` | 2 | the game's main menu, a save or shop screen, the sphere grid, the name entry, FFXU's own Esc menu, or a battle's results page is open |
 | `cutscene` | 4 | a movie plays; or the player has no control and none of `battle`, `menu`, `dialog` and `loading` says why |
 | `dialog` | 8 | a message window is open outside a battle's results page (with or without the control: a sign, a talk, a subtitle) |
