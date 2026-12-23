@@ -19,6 +19,7 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         public const string NetNotAsked = "the mod's mod.toml does not say net = true";
+        public const string NetStopped = "the mod has stopped";
         public const string NetMissing = "the network is not available here";
         public const string NetOff = "network mods are off (Settings › Mods › Allow network mods)";
 
@@ -26,6 +27,8 @@ namespace FFXU.Modding
         /// (<c>net = true</c>), the player must allow network mods, and the run must have a relay it may reach.</summary>
         internal string NetRefusal(Mod m)
         {
+            // code of a mod can outlive its stop: another mod's condition, called by it, may have failed one of its own
+            if (!m.Running || m.Script == null) return NetStopped;
             if (!m.Manifest.Net) return NetNotAsked;
             if (_services is not IModNet net) return NetMissing;
             if (!net.NetworkModsAllowed) return NetOff;
@@ -73,8 +76,13 @@ namespace FFXU.Modding
             if (address == null) return Answer(refused);
             m.NetNextConnect = now + NetConnectEverySeconds;
             if (m.NetLink != null) NetEnd(m.NetLink);
-            m.NetLink = NetOpen(address, hello);
-            return NetTable(m, m.NetLink);
+            m.NetLink = null;
+            var link = NetOpen(address, hello);
+            DynValue table;
+            try { table = NetTable(m, link); }
+            catch { NetEnd(link); throw; } // never a link that no mod holds
+            m.NetLink = link;
+            return table;
         }
 
         private static Net.NetHello NetHelloOf(Table options)
@@ -205,11 +213,12 @@ namespace FFXU.Modding
         /// </summary>
         public void PollNet()
         {
+            bool allowed = _services is IModNet { NetworkModsAllowed: true };
             for (int i = 0; i < _mods.Count; i++)
             {
                 var m = _mods[i];
                 if (m.NetLink is not { } link) continue;
-                if (!link.Over && !(_services is IModNet { NetworkModsAllowed: true })) link.Close(NetOff);
+                if (!allowed) link.Close(NetOff, false);
                 while (link.NextLog(out string line)) _services.Log(m.Id, "net: " + NetLine(line), false);
                 while (ReferenceEquals(m.NetLink, link) && link.NextChange())
                 {
@@ -219,7 +228,11 @@ namespace FFXU.Modding
                     FireNetState(m, state, link.Why);
                 }
             }
-            for (int i = _netEnding.Count - 1; i >= 0; i--) if (_netEnding[i].WaitEnd(0)) _netEnding.RemoveAt(i);
+            for (int i = _netEnding.Count - 1; i >= 0; i--)
+            {
+                if (!allowed) _netEnding[i].Close(NetOff, false);
+                if (_netEnding[i].WaitEnd(0)) _netEnding.RemoveAt(i);
+            }
         }
 
         /// <summary>One line of a text that may be the relay's.</summary>

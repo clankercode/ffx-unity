@@ -35,12 +35,13 @@ namespace FFXU.Tests
         private readonly Queue<byte[]> _bodies = new Queue<byte[]>();
         public bool Open;
         public string LostWhy;
+        public NetEnd End;
         public int Parts;
 
         public void Opened(INetConnection from) { lock (_gate) { Open = true; Monitor.PulseAll(_gate); } }
         public void Received(INetConnection from, byte[] body) { lock (_gate) { _bodies.Enqueue(body); Monitor.PulseAll(_gate); } }
         public void Heard(INetConnection from) { lock (_gate) Parts++; }
-        public void Lost(INetConnection from, string why) { lock (_gate) { LostWhy = why; Monitor.PulseAll(_gate); } }
+        public void Lost(INetConnection from, string why, NetEnd end) { lock (_gate) { LostWhy = why; End = end; Monitor.PulseAll(_gate); } }
 
         private bool Wait(Func<bool> done)
         {
@@ -182,7 +183,8 @@ namespace FFXU.Tests
             var (events, peer) = Connect();
             peer.Shutdown(SocketShutdown.Both);
             peer.Close();
-            Assert.That(events.WaitLost(), Is.Not.Empty);
+            Assert.That(events.WaitLost(), Is.EqualTo("the relay closed the connection"));
+            Assert.That(events.End, Is.EqualTo(NetEnd.Closed));
         }
 
         [Test]
@@ -197,6 +199,190 @@ namespace FFXU.Tests
                 string why = events.WaitLost();
                 Assert.That(why, Is.Not.Empty);
                 Assert.That(why, Does.Not.Contain("127.0.0.1").And.Not.Contain(address.Port.ToString()));
+            }
+        }
+
+        // ---- a peer that takes the connection and then says nothing (a hung proxy) ------------------------------------
+
+        private (ModNetEvents Events, Socket Peer) ConnectSilent(string scheme, int timeoutMs)
+        {
+            string text = "://127.0.0.1:" + Listen().Port + (scheme == "tcp" ? "" : "/ffxmp");
+            var events = new ModNetEvents();
+            _connection = new NetDialer(NetAddress.Parse(scheme + text, out _)).Dial(timeoutMs, events);
+            var peer = _listener.AcceptSocket();
+            peer.ReceiveTimeout = peer.SendTimeout = ModNetTestRelay.LimitMs;
+            return (events, peer);
+        }
+
+        /// <summary>Reads what the client sent until the client's end of the connection is gone.</summary>
+        private static void AssertPeerSeesTheEnd(Socket peer)
+        {
+            var data = new byte[4096];
+            try { while (peer.Receive(data) > 0) { } }
+            catch (SocketException e) { Assert.That(e.SocketErrorCode, Is.EqualTo(SocketError.ConnectionReset), "the socket is still open"); }
+        }
+
+        [TestCase("ws")]
+        [TestCase("wss")]
+        public void ASilentPeerIsGivenUpWithinTheLimit(string scheme)
+        {
+            var (events, peer) = ConnectSilent(scheme, 300);
+            using (peer)
+            {
+                Assert.That(events.WaitLost(), Is.EqualTo("the relay did not answer"));
+                Assert.That(events.Open, Is.False);
+                Assert.That(_connection.WaitClosed(ModNetTestRelay.LimitMs), Is.True, "its thread ends");
+                AssertPeerSeesTheEnd(peer);
+            }
+        }
+
+        [TestCase("tcp")]
+        [TestCase("ws")]
+        [TestCase("wss")]
+        public void DropEndsAConnectionToASilentPeer(string scheme)
+        {
+            var (events, peer) = ConnectSilent(scheme, 10 * ModNetTestRelay.LimitMs);
+            using (peer)
+            {
+                if (scheme != "tcp") Assert.That(peer.Receive(new byte[1]), Is.EqualTo(1), "it is inside the handshake");
+                _connection.Drop();
+                Assert.That(_connection.WaitClosed(ModNetTestRelay.LimitMs), Is.True, "its thread ends");
+                AssertPeerSeesTheEnd(peer);
+            }
+        }
+
+        // ---- the WebSocket client against a peer in the test ----------------------------------------------------------
+
+        private static string ReadHead(Socket peer)
+        {
+            var b = new System.Text.StringBuilder();
+            while (!b.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal)) b.Append((char)ReadExactly(peer, 1)[0]);
+            return b.ToString();
+        }
+
+        private static string Upgrade(string head, string protocol = "ffxmp.v2", string more = "")
+        {
+            string key = null;
+            foreach (string line in head.Split('\n'))
+                if (line.StartsWith("Sec-WebSocket-Key: ", StringComparison.OrdinalIgnoreCase)) key = line.Substring(19).Trim();
+            Assert.That(Convert.FromBase64String(key).Length, Is.EqualTo(16));
+            string accept;
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+                accept = Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+            return "HTTP/1.1 101 Switching Protocols\r\nupgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: " + accept
+                + "\r\nSec-WebSocket-Protocol: " + protocol + "\r\n" + more + "\r\n";
+        }
+
+        private static byte[] Ascii(string text) => System.Text.Encoding.ASCII.GetBytes(text);
+
+        private (ModNetEvents Events, Socket Peer) ConnectWs(params byte[] withTheAnswer)
+        {
+            var (events, peer) = ConnectSilent("ws", ModNetTestRelay.LimitMs);
+            string head = ReadHead(peer);
+            Assert.That(head, Does.StartWith("GET /ffxmp HTTP/1.1\r\n").And.Contain("Sec-WebSocket-Protocol: ffxmp.v2\r\n")
+                .And.Contain("Host: 127.0.0.1:" + ((IPEndPoint)_listener.LocalEndpoint).Port + "\r\n"));
+            var answer = new List<byte>(Ascii(Upgrade(head)));
+            answer.AddRange(withTheAnswer);
+            peer.Send(answer.ToArray());
+            events.WaitOpen();
+            return (events, peer);
+        }
+
+        /// <summary>One client frame: its first byte and its payload, unmasked.</summary>
+        private static (byte First, byte[] Payload) ReadClientFrame(Socket peer)
+        {
+            byte[] two = ReadExactly(peer, 2);
+            Assert.That(two[1] & 0x80, Is.EqualTo(0x80), "a client masks every frame");
+            int n = two[1] & 0x7F;
+            if (n == 126) { byte[] l = ReadExactly(peer, 2); n = l[0] << 8 | l[1]; }
+            else if (n == 127) { byte[] l = ReadExactly(peer, 8); n = l[4] << 24 | l[5] << 16 | l[6] << 8 | l[7]; }
+            byte[] mask = ReadExactly(peer, 4), data = n == 0 ? new byte[0] : ReadExactly(peer, n);
+            for (int i = 0; i < n; i++) data[i] ^= mask[i & 3];
+            return (two[0], data);
+        }
+
+        [Test]
+        public void WebSocketFramesAreReadWholeInPiecesAndWithTheAnswer()
+        {
+            // the first message comes in one packet with the upgrade's answer
+            var (events, peer) = ConnectWs(0x82, 2, 0x8A, 9);
+            using (peer)
+            {
+                Assert.That(events.Next(), Is.EqualTo(new byte[] { 0x8A, 9 }));
+                // a message in three parts, with a Ping between them, cut inside a header
+                peer.Send(new byte[] { 0x02, 1, 0x8B, 0x89, 2, 7 });
+                peer.Send(new byte[] { 8, 0x00, 0, 0x80 });
+                peer.Send(new byte[] { 2, 5, 6 });
+                Assert.That(events.Next(), Is.EqualTo(new byte[] { 0x8B, 5, 6 }));
+                var pong = ReadClientFrame(peer);
+                Assert.That(pong.First, Is.EqualTo(0x8A));
+                Assert.That(pong.Payload, Is.EqualTo(new byte[] { 7, 8 }));
+                foreach (int size in new[] { 125, 126, 65535, 65536, NetConnection.MaxBody })
+                {
+                    var body = new byte[size];
+                    for (int i = 0; i < size; i++) body[i] = (byte)(i * 31 >> 3);
+                    _connection.Write(body);
+                    var frame = ReadClientFrame(peer);
+                    Assert.That(frame.First, Is.EqualTo(0x82));
+                    Assert.That(frame.Payload, Is.EqualTo(body));
+                    peer.Send(size < 126 ? new byte[] { 0x82, (byte)size } : size < 65536 ? new byte[] { 0x82, 126, (byte)(size >> 8), (byte)size }
+                        : new byte[] { 0x82, 127, 0, 0, 0, 0, 0, (byte)(size >> 16), (byte)(size >> 8), (byte)size });
+                    peer.Send(body);
+                    Assert.That(events.Next(), Is.EqualTo(body));
+                }
+                Assert.That(events.Parts, Is.GreaterThan(0), "a long body says it is still arriving");
+                _connection.Write(new byte[] { NetType.Bye });
+                _connection.Finish();
+                Assert.That(ReadClientFrame(peer).Payload, Is.EqualTo(new[] { NetType.Bye }));
+                var close = ReadClientFrame(peer);
+                Assert.That(close.First, Is.EqualTo(0x88));
+                Assert.That(close.Payload, Is.EqualTo(new byte[] { 3, 232 }), "a normal closure, 1000");
+            }
+        }
+
+        [TestCase(new byte[] { 0x82, 0 }, "the relay sent a frame of a wrong size", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x82, 127, 0, 0, 0, 0, 0, 16, 0, 1 }, "the relay sent a frame of a wrong size", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x82, 127, 255, 255, 255, 255, 255, 255, 255, 255 }, "the relay sent a frame of a wrong size", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x81, 1, 65 }, "the relay sent a text message", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x80, 1, 65 }, "the relay broke the WebSocket framing", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x02, 1, 65, 0x82, 1, 65 }, "the relay broke the WebSocket framing", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x82, 0x81, 0, 0, 0, 0, 65 }, "the relay broke the WebSocket framing", NetEnd.Broke)]
+        [TestCase(new byte[] { 0xC2, 1, 65 }, "the relay broke the WebSocket framing", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x09, 1, 65 }, "the relay broke the WebSocket framing", NetEnd.Broke)]
+        [TestCase(new byte[] { 0x88, 0 }, "the relay closed the connection", NetEnd.Closed)]
+        [TestCase(new byte[] { 0x88, 2, 3, 232 }, "the relay closed the connection", NetEnd.Closed)]
+        [TestCase(new byte[] { 0x88, 2, 3, 233 }, "the relay closed the connection (1001)", NetEnd.Closed)]
+        [TestCase(new byte[] { 0x88, 9, 3, 240, 114, 101, 109, 111, 118, 101, 100 }, "the relay closed the connection (1008)", NetEnd.Refused)]
+        public void AWebSocketEndsWithItsReason(byte[] frames, string why, NetEnd end)
+        {
+            var (events, peer) = ConnectWs();
+            using (peer)
+            {
+                peer.Send(frames);
+                Assert.That(events.WaitLost(), Is.EqualTo(why));
+                Assert.That(events.End, Is.EqualTo(end));
+            }
+        }
+
+        [TestCase("HTTP/1.1 403 Forbidden\r\n\r\n", "the relay refused the WebSocket (HTTP 403)")]
+        [TestCase("nonsense\r\n\r\n", "the relay did not answer as a WebSocket")]
+        [TestCase("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: AAAA\r\n\r\n",
+            "the relay did not answer as a WebSocket")]
+        [TestCase("protocol", "the relay does not speak ffxmp.v2")]
+        [TestCase("extension", "the relay did not answer as a WebSocket")]
+        [TestCase("endless", "the relay did not answer as a WebSocket")]
+        public void AnAnswerThatIsNotTheUpgradeIsRefused(string answer, string why)
+        {
+            var (events, peer) = ConnectSilent("ws", ModNetTestRelay.LimitMs);
+            using (peer)
+            {
+                string head = ReadHead(peer);
+                if (answer == "protocol") answer = Upgrade(head, "other");
+                if (answer == "extension") answer = Upgrade(head, more: "Sec-WebSocket-Extensions: permessage-deflate\r\n");
+                if (answer == "endless") answer = "HTTP/1.1 101 x\r\nA: " + new string('a', 20000);
+                peer.Send(Ascii(answer));
+                Assert.That(events.WaitLost(), Is.EqualTo(why));
+                Assert.That(events.Open, Is.False);
             }
         }
 

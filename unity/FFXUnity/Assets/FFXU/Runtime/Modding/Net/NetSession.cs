@@ -67,7 +67,9 @@ namespace FFXU.Modding.Net
         public const int RingFrames = 4096, RingBytes = 4 << 20;
         /// <summary>The reason of the <see cref="NetState.Up"/> that ends a resume.</summary>
         public const string ResumedWhy = "resumed";
-        private const int BadMessage = 11;
+        /// <summary>How long a link closed while its connection is gone tries to bring it back, only to say Bye.</summary>
+        public const int LeaveWithinMs = 5000;
+        private const int BadMessage = 11, NotAllowed = 12;
         private static readonly int[] FreshBackoff = { 250, 500, 1000 }, ResumeBackoff = { 0, 250, 500, 1000, 2000 };
 
         private enum Step { Waiting, Dialing, Hello, Resume, CatchUp, Live, Closed }
@@ -92,6 +94,9 @@ namespace FFXU.Modding.Net
         private NetInfo _info = new NetInfo();
         private int _tries;
         private bool _resuming;
+        private bool _leaving; // closed for the mod already; what is left is to say Bye before _leaveBy
+        private long _leaveBy;
+        private string _notAllowed; // the last message was the relay's Error not_allowed, with this text
         private long _dialAt, _deadline, _heard, _pinged, _lostAt;
         private string _lastWhy = "";
 
@@ -110,6 +115,8 @@ namespace FFXU.Modding.Net
         }
 
         public NetState State => _state;
+        /// <summary>Nothing more to do. Later than <see cref="NetState.Closed"/> when a Bye is still under way.</summary>
+        public bool Over => _step == Step.Closed;
         public int Session => _info.Session;
         /// <summary>The last round trip and its spread in ms, or -1 before the first answer.</summary>
         public int PingMs { get; private set; } = -1;
@@ -164,6 +171,7 @@ namespace FFXU.Modding.Net
 
         public void Tick(long now)
         {
+            if (_leaving && !Over && now >= _leaveBy) { End("", false); return; }
             switch (_step)
             {
                 case Step.Waiting:
@@ -222,9 +230,15 @@ namespace FFXU.Modding.Net
         }
 
         /// <summary>The connection failed to open, or broke.</summary>
-        public void Lost(string why, long now)
+        public void Lost(string why, long now, NetEnd end = NetEnd.Broke)
         {
             if (_step == Step.Closed || _step == Step.Waiting) return;
+            // put out (an operator's kick or ban): the Error not_allowed is the last message before the relay's own close.
+            // Coming back would undo it, so the player decides
+            string putOut = end != NetEnd.Broke && Writable ? _notAllowed : null;
+            if (putOut != null) { End("the relay ended the link: " + putOut, false); return; }
+            if (end == NetEnd.Refused) { End(why, false); return; }
+            _notAllowed = null;
             _lastWhy = why;
             if (Writable)
             {
@@ -307,6 +321,7 @@ namespace FFXU.Modding.Net
             if (_step == Step.Resume)
             {
                 if (type == NetType.Resumed) Resumed(body, now);
+                else if (_leaving) End("", false); // no session any more: that is what was wanted
                 else if (type == NetType.ResumeFailed)
                 {
                     // the relay waits for a Hello on this same connection
@@ -320,6 +335,7 @@ namespace FFXU.Modding.Net
                 else throw new NetFormatException("it is not an answer to Resume");
                 return;
             }
+            _notAllowed = null;
             if (NetType.ServerCounted(type))
             {
                 if (!_host.Deliver(_info.Session, body)) { End("inbox full", true); return; }
@@ -334,6 +350,7 @@ namespace FFXU.Modding.Net
                     // the relay ends the session after bad_message (a mod sent it something it cannot read): say so
                     // and stay closed, since the same message would only end the next session too
                     if (error.Code == BadMessage) { End("the relay ended the link: " + error.Message, false); return; }
+                    if (error.Code == NotAllowed) _notAllowed = error.Message;
                 }
             }
             else if (type == NetType.Pong) Ponged(body, now);
@@ -386,14 +403,20 @@ namespace FFXU.Modding.Net
         private void Resumed(byte[] body, long now)
         {
             var r = NetBodies.ReadResumed(body);
-            if (r.PlayerId != _info.PlayerId || r.From != _rx + 1 || !Acked(r.Rx)) { Broken("the resume's counts do not match", now); return; }
+            if (r.PlayerId != _info.PlayerId || r.From != _rx + 1 || !Acked(r.Rx))
+            {
+                if (_leaving) SayBye();
+                else Broken("the resume's counts do not match", now);
+                return;
+            }
             // what is left in the ring goes out again, in order
             _unwritten.Clear();
             foreach (byte[] kept in _ring) _unwritten.Enqueue(kept);
             _ackedRx = _rx;
             _step = Step.CatchUp;
-            Ping(now);
+            if (!_leaving) Ping(now);
             Flush(now);
+            if (_leaving) SayBye();
         }
 
         /// <summary>The relay has the first <paramref name="count"/> counted frames. False when that cannot be.</summary>
@@ -441,26 +464,46 @@ namespace FFXU.Modding.Net
             Write(NetBodies.ReportLink((ushort)Math.Min(trip, 0xFFFE), (ushort)Math.Min(JitterMs, 0xFFFE), 0));
         }
 
-        /// <summary>The mod is done: what still waits goes out as far as the relay's rate allows, then Bye.</summary>
-        public void Close(string why, long now)
+        /// <summary>
+        /// The mod is done: what still waits goes out as far as the relay's rate allows, then Bye. While the connection is
+        /// gone the relay holds the player's place, so the link is <see cref="NetState.Closed"/> for the mod at once and
+        /// goes on for a short time to resume and say Bye; not when it <paramref name="mayDial"/> no more.
+        /// </summary>
+        public void Close(string why, long now, bool mayDial = true)
         {
             if (_step == Step.Closed) return;
-            Flush(now);
-            End(why, true);
+            if (_leaving) { if (!mayDial) End("", false); return; }
+            if (!_resuming || Writable || !mayDial) { Flush(now); End(why, true); return; }
+            Say(NetState.Closed, why);
+            _leaving = true;
+            _leaveBy = now + LeaveWithinMs;
+            _tries = 1; // the wait before a second try
+            if (_step == Step.Waiting) { _dialAt = now; Tick(now); }
         }
 
         private void End(string why, bool bye)
         {
-            bool open = _step == Step.Live || _step == Step.CatchUp;
-            if (bye && open) { Write(NetBodies.Bye()); _host.Finish(); }
-            else _host.Drop();
+            if (bye && Writable) SayBye();
+            else
+            {
+                _host.Drop();
+                _step = Step.Closed;
+                Forget();
+            }
+            Say(NetState.Closed, why);
+        }
+
+        private void SayBye()
+        {
+            Write(NetBodies.Bye());
+            _host.Finish();
             _step = Step.Closed;
             Forget();
-            Say(NetState.Closed, why);
         }
 
         private void Say(NetState state, string why)
         {
+            if (_leaving) return; // the mod heard its last word
             _state = state;
             _host.Changed(state, why, _info);
         }

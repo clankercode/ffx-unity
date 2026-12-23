@@ -202,6 +202,33 @@ namespace FFXU.Tests
             Assert.That(why, Is.Not.Empty);
         }
 
+        /// <summary><c>--net-relay=$RELAY</c> with RELAY unset, and <c>--net-relay URL</c> with a space: the player named a
+        /// relay, so the saved one must not stand in for it.</summary>
+        [TestCase("--net-relay=")]
+        [TestCase("--net-relay= ")]
+        [TestCase("--net-relay")]
+        [TestCase("--net-relay", "tcp://127.0.0.1:1")]
+        public void AFlagWithoutAnAddressIsAnErrorAndNotAFallback(params string[] flags)
+        {
+            var args = new List<string> { "game" };
+            args.AddRange(flags);
+            string flag = NetGate.FlagValue(GameSettings.FindArg(args.ToArray(), "net-relay"), GameSettings.HasFlag(args.ToArray(), "net-relay"));
+            foreach (bool automated in new[] { false, true })
+            {
+                Assert.That(NetGate.Target(flag, "tcp://10.1.2.3:5", automated, out string why), Is.Null);
+                Assert.That(why, Is.EqualTo(NetGate.FlagEmpty));
+            }
+        }
+
+        [Test]
+        public void WithoutTheFlagTheSavedAddressStands()
+        {
+            string[] args = { "game", "--net-relays", "--mods" };
+            string flag = NetGate.FlagValue(GameSettings.FindArg(args, "net-relay"), GameSettings.HasFlag(args, "net-relay"));
+            Assert.That(NetGate.Target(flag, "tcp://10.1.2.3:5", false, out _).Host, Is.EqualTo("10.1.2.3"));
+            Assert.That(NetGate.FlagValue("tcp://127.0.0.1:1", true), Is.EqualTo("tcp://127.0.0.1:1"));
+        }
+
         [Test]
         public void TheSwitchIsOffByDefaultAndTheFlagTurnsItOnForARun()
         {

@@ -231,6 +231,30 @@ namespace FFXU.Tests
             Assert.That(_dialer.Last.Finished, Is.True);
         }
 
+        /// <summary>The whole link, over a real socket: closed while the peer says nothing, its threads and its socket go.</summary>
+        [TestCase("ws")]
+        [TestCase("wss")]
+        public void AClosedLinkLeavesNoSocketAtASilentPeer(string scheme)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var link = Open(NetAddress.Parse(scheme + "://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/ffxmp", out _), "Silent");
+                using (var peer = listener.AcceptSocket())
+                {
+                    peer.ReceiveTimeout = ModNetTestRelay.LimitMs;
+                    var data = new byte[4096];
+                    Assert.That(peer.Receive(data), Is.GreaterThan(0), "it is inside the handshake");
+                    link.Close("closed");
+                    Assert.That(link.WaitEnd(ModNetTestRelay.LimitMs), Is.True);
+                    try { while (peer.Receive(data) > 0) { } }
+                    catch (SocketException e) { Assert.That(e.SocketErrorCode, Is.EqualTo(SocketError.ConnectionReset), "the socket is still open"); }
+                }
+            }
+            finally { listener.Stop(); }
+        }
+
         // ---- the real relay -----------------------------------------------------------------------------------------
 
         /// <summary>A TCP proxy to the relay on loopback, whose connections can be cut without a goodbye.</summary>
@@ -372,6 +396,29 @@ namespace FFXU.Tests
             WaitFor(guest, NetState.Closed);
             Assert.That(host.ServerNow(out double ms), Is.True);
             Assert.That(ms, Is.GreaterThan(0));
+        }
+
+        [TestCase("tcp")]
+        [TestCase("ws")]
+        public void TestRelayHearsByeFromALinkClosedWhileItsConnectionIsGone(string scheme)
+        {
+            var host = Open(ModNetTestRelay.Address("tcp"), "Host");
+            WaitFor(host, NetState.Up);
+            Assert.That(host.Send(new NetWriter(0x03).Str("bye2").Str("").U8(4).U8(2).U32(0).Body()), Is.Null);
+            byte[] room = TakeOf(host, 0x83);
+            string code = System.Text.Encoding.ASCII.GetString(room, 3, room[1] | room[2] << 8);
+            _proxy = new CuttableProxy(ModNetTestRelay.Address("tcp").Port);
+            var guest = Open(NetAddress.Parse(scheme == "tcp" ? "tcp://127.0.0.1:" + _proxy.Port : "ws://127.0.0.1:" + _proxy.Port + "/ffxmp", out _), "Guest");
+            WaitFor(guest, NetState.Up);
+            Assert.That(guest.Send(new NetWriter(0x04).Str(code).Str("").U8(0).Body()), Is.Null);
+            TakeOf(guest, 0x83);
+            TakeOf(host, 0x84);
+            _proxy.Cut();
+            WaitFor(guest, NetState.Resuming);
+            guest.Close("closed");
+            byte[] left = TakeOf(host, 0x85); // within the test's limit, which is shorter than the grace time
+            Assert.That(left[left.Length - 1], Is.Zero, "left, not lost: the relay got the Bye");
+            Assert.That(guest.WaitEnd(ModNetTestRelay.LimitMs), Is.True);
         }
     }
 }

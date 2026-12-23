@@ -557,6 +557,127 @@ namespace FFXU.Tests
             Assert.That(_host.Changes.Count(c => c.State == NetState.Closed), Is.EqualTo(1));
         }
 
+        // ---- closed while the connection is gone: the relay still holds the player's place ------------------------------
+
+        [Test]
+        public void ACloseWhileResumingSaysByeOnTheNextConnection()
+        {
+            Up();
+            _session.Submit(1, Mine(1), _now);
+            _session.Lost("the relay refused the connection", _now);
+            Tick(0);
+            _session.Lost("the relay refused the connection", _now); // the next try would wait 250 ms
+            int dials = _host.Dials;
+            _host.TakeWritten();
+            _session.Close("closed by the mod", _now);
+            Assert.That((_host.State, _host.Why), Is.EqualTo((NetState.Closed, "closed by the mod")), "the mod is told at once");
+            Assert.That(_session.Over, Is.False);
+            Assert.That(_host.Dials, Is.EqualTo(dials + 1), "at once");
+            _session.Opened(_now);
+            Assert.That(_host.TakeWritten().Single(), Is.EqualTo(ResumeBody(0)));
+            _session.Received(Resumed(0, 1, 0), _now);
+            var w = _host.TakeWritten();
+            Assert.That(w, Does.Contain(Mine(1)), "what was queued");
+            Assert.That(w.Last(), Is.EqualTo(new[] { NetType.Bye }));
+            Assert.That((_host.Finishes, _session.Over), Is.EqualTo((1, true)));
+            Tick(60000);
+            Assert.That(_host.Dials, Is.EqualTo(dials + 1));
+            Assert.That(_host.Changes.Count(c => c.State == NetState.Closed), Is.EqualTo(1), "and told once");
+            Assert.That(_host.State, Is.EqualTo(NetState.Closed));
+        }
+
+        [Test]
+        public void ACloseDuringTheResumesAnswerSaysByeToo()
+        {
+            Up();
+            Reconnect();
+            _session.Close("closed", _now);
+            Assert.That(_host.Written, Is.Empty);
+            _session.Received(Resumed(9, 1, 0), _now); // counts that do not match end nothing here: Bye does
+            Assert.That(_host.TakeWritten().Last(), Is.EqualTo(new[] { NetType.Bye }));
+            Assert.That((_host.Finishes, _session.Over), Is.EqualTo((1, true)));
+            Assert.That(_host.Changes.Last().State, Is.EqualTo(NetState.Closed));
+        }
+
+        [TestCase("failed")]
+        [TestCase("error")]
+        [TestCase("silent")]
+        [TestCase("refused")]
+        public void ALastTryThatFailsIsGivenUpInAShortTime(string how)
+        {
+            Up();
+            Reconnect();
+            _session.Close("closed", _now);
+            int dials = _host.Dials;
+            if (how == "failed") _session.Received(new byte[] { NetType.ResumeFailed, 1 }, _now);
+            if (how == "error") _session.Received(Error(12, "this address is banned"), _now);
+            if (how == "failed" || how == "error") Assert.That(_session.Over, Is.True);
+            for (int i = 0; i < NetSession.LeaveWithinMs / 50 && !_session.Over; i++)
+            {
+                if (how == "refused") _session.Lost("the relay refused the connection", _now);
+                Tick(50);
+            }
+            Assert.That(_session.Over, Is.True);
+            Assert.That(_host.Written, Is.Empty, "no Hello: nobody wants a new session");
+            Assert.That(_host.Dials - dials, Is.LessThanOrEqualTo(5));
+            Assert.That(_host.Changes.Last().State, Is.EqualTo(NetState.Closed));
+            dials = _host.Dials;
+            Tick(60000);
+            Assert.That(_host.Dials, Is.EqualTo(dials));
+        }
+
+        [Test]
+        public void ACloseThatMayNotDialAgainDropsTheSession()
+        {
+            Up();
+            _session.Lost("cut", _now);
+            int dials = _host.Dials;
+            _session.Close("network mods are off", _now, false);
+            Assert.That((_session.Over, _host.State), Is.EqualTo((true, NetState.Closed)));
+            Tick(1000);
+            Assert.That(_host.Dials, Is.EqualTo(dials));
+        }
+
+        // ---- put out by the relay -------------------------------------------------------------------------------------
+
+        [TestCase(NetEnd.Closed)]
+        [TestCase(NetEnd.Refused)]
+        public void AnOperatorsKickClosesTheLink(NetEnd end)
+        {
+            Up();
+            _session.Received(Error(12, "removed by the server operator"), _now);
+            Assert.That(_host.State, Is.EqualTo(NetState.Up), "the same code comes on a connection that stays open");
+            _session.Lost("the relay closed the connection", _now, end);
+            Assert.That((_host.State, _host.Why), Is.EqualTo((NetState.Closed, "the relay ended the link: removed by the server operator")));
+            Tick(60000);
+            Assert.That(_host.Dials, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ANotAllowedThatEndedNothingDoesNotStopALaterResume()
+        {
+            Up();
+            _session.Received(Error(12, "you cannot kick yourself"), _now);
+            _session.Lost("the connection broke", _now); // a cut is not the relay's doing
+            Assert.That(_host.State, Is.EqualTo(NetState.Resuming));
+            Tick(0);
+            _session.Opened(_now);
+            _session.Received(Resumed(0, 1, 0), _now);
+            _session.Received(ResumeDone(0), _now);
+            _session.Received(Error(12, "you cannot kick yourself"), _now);
+            _session.Received(Pong((ulong)_now, 1), _now); // it went on after the error
+            _session.Lost("the relay closed the connection", _now, NetEnd.Closed);
+            Assert.That(_host.State, Is.EqualTo(NetState.Resuming));
+        }
+
+        [Test]
+        public void APolicyCloseClosesTheLinkWithoutAnError()
+        {
+            Up();
+            _session.Lost("the relay closed the connection (1008)", _now, NetEnd.Refused);
+            Assert.That((_host.State, _host.Why), Is.EqualTo((NetState.Closed, "the relay closed the connection (1008)")));
+        }
+
         [Test]
         public void CloseBeforeTheLinkIsUpDropsIt()
         {
