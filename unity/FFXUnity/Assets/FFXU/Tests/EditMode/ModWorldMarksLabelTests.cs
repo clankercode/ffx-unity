@@ -240,6 +240,7 @@ namespace FFXU.Tests
         [Test]
         public void Api62WorldLabelsAreThirtyTwoAModAndNoneForOlderMods()
         {
+            _state.Map = 7;
             Write("many", @"
                 local first, made, why = nil, 0, nil
                 for i = 1, 33 do
@@ -258,9 +259,27 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        [TestCase(-1)]
+        [TestCase(0)]
+        public void Api62ALabelWithoutARoomIsRefusedWhileNoRoomIsKnown(int map)
+        {
+            _state.Map = map;
+            Write("early", @"
+                local l, why = ffxu.world.label{ x = 0, y = 0, z = 0, text = 'x' }
+                local named = ffxu.world.label{ x = 0, y = 0, z = 0, text = 'x', room = 7 }
+                ffxu.log(tostring(l), string.find(tostring(why), ""room not known yet"", 1, true) ~= nil, named ~= false)
+            ", Toml("early", 62));
+            var host = Load();
+            Assert.That(host.Find("early").Running, Is.True, host.Find("early").Error);
+            Assert.That(LastLine(_services, "early").Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[] { "false", "true", "true" }));
+            Assert.That(host.WorldLabels.Labels.Count, Is.EqualTo(1), "it takes none of the mod's 32");
+            host.UnloadAll();
+        }
+
         [Test]
         public void Api62WorldLabelsRefuseABadSpec()
         {
+            _state.Map = 7;
             Write("bad", @"
                 local base = { x = 0, y = 0, z = 0, text = 'x' }
                 local n = 0
@@ -294,12 +313,16 @@ namespace FFXU.Tests
             int at = docs.IndexOf("<!-- ModWorldMarks tests run this block", StringComparison.Ordinal);
             Assert.That(at, Is.GreaterThan(0), "docs/modding.md lost the marks example");
             int from = docs.IndexOf("```lua\n", at, StringComparison.Ordinal) + 7;
-            _state.Map = 69;
+            _state.Map = -1; // as at a normal start: mods load before the game was read
             Write("docs62", docs.Substring(from, docs.IndexOf("\n```", from, StringComparison.Ordinal) - from), Toml("docs62", 62));
             var host = Load();
             Assert.That(host.Find("docs62").Running, Is.True, host.Find("docs62").Error);
+            _state.Map = 69;
+            host.Fire(ModEvent.RoomEnter, 69, 0, "Besaid");
+            Assert.That(host.Find("docs62").Running, Is.True, host.Find("docs62").Error);
             Assert.That(host.Markers.CountForMod("docs62"), Is.EqualTo(2));
             Assert.That(host.WorldLabels.CountForMod("docs62"), Is.EqualTo(1));
+            Assert.That(host.WorldLabels.Labels[0].Room, Is.EqualTo(69));
             host.UnloadAll();
         }
     }

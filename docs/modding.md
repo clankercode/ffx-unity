@@ -3552,7 +3552,7 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 | Field | What it does |
 | --- | --- |
 | `x`, `y`, `z` | The point, in the game's field space (y down), as `ffxu.map_markers` takes it. The label stands just over it, so take a person's height (about 18) off `y` for a name over a head. Required. |
-| `room` | The room it stands in, as `ffxu.state.map` gives it (default: the room of this moment). In other rooms the label is kept and not drawn. |
+| `room` | The room it stands in, as `ffxu.state.map` gives it (default: the room of this moment; needed while no room is known, as when the mod's file runs at start-up). In other rooms the label is kept and not drawn. |
 | `text` | A string or a number, one line, cut to 24 letters. Drawn as it is: tags in it mean nothing. |
 | `icon` | A map marker's icon name, `"star"` to `"waypoint"`. A label needs a `text` or an `icon`. |
 | `color` | `0xRRGGBB`, `"#rrggbb"` or a HUD palette name, for the text and the icon (default near white). |
@@ -3563,7 +3563,8 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 | `label:set(spec)` | Changes the fields `spec` names and keeps the others; `icon = false` and `text = ""` take that part away. `true`, or `false, why` when the label was removed. |
 | `label:remove()` | Takes it away. `true`, or `false` when it was gone already. |
 
-- A mod may hold 32 labels over every room; one more gives `false, why`. All of a mod's labels go when it stops.
+- A mod may hold 32 labels over every room; one more gives `false, why`, and so does a label without `room` while no room is
+  known. All of a mod's labels go when it stops.
 - A label gets smaller with the distance, down to a readable size. Walls do not hide it.
 - Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
   loads; in a cutscene or a talk they fade out. They are drawn under the game's own windows, take no clicks, and one that
@@ -3573,22 +3574,28 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 <!-- ModWorldMarks tests run this block: keep it whole. -->
 ```lua
 local HEAD = 18                                   -- about a person's height; y points down
-local peer = { room = ffxu.state.map, x = 0, y = 0, z = 40, yaw = 0, name = "Lulu" }
-
-local label = ffxu.world.label{ x = peer.x, y = peer.y - HEAD, z = peer.z, text = peer.name, icon = "player" }
+local label
 
 local function moved(p)                           -- when a peer's new place arrives
   ffxu.map_markers.set("peer", { room = p.room, x = p.x, y = p.y, z = p.z, icon = "player", heading = p.yaw,
     label = p.name, over_fog = true })
-  if label then label:set{ room = p.room, x = p.x, y = p.y - HEAD, z = p.z } end
+  if label then
+    label:set{ room = p.room, x = p.x, y = p.y - HEAD, z = p.z }
+  else
+    label = ffxu.world.label{ room = p.room, x = p.x, y = p.y - HEAD, z = p.z, text = p.name, icon = "player" } or nil
+  end
 end
 
 local function pinged(p)                          -- a spot someone points at, for five seconds
   ffxu.map_markers.set("ping", { room = p.room, x = p.x, y = p.y, z = p.z, icon = "ping", ttl = 5, over_fog = true })
 end
 
-moved(peer)
-pinged(peer)
+-- The file itself runs before the game was read (ffxu.state.map is -1 then): the first marks wait for a room.
+ffxu.on("room_enter", function(room)
+  local peer = { room = room, x = 0, y = 0, z = 40, yaw = 0, name = "Lulu" }
+  moved(peer)
+  pinged(peer)
+end)
 ```
 
 ## Live reload
