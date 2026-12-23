@@ -38,7 +38,7 @@
 mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
 mod gate; // lane B606: whose turn it is to choose
-use commands::{EVENT_COMMAND, FROM_MENU};
+use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
@@ -478,7 +478,7 @@ impl Recorder {
             }),
             (EVENT_COMMAND, _) => serde_json::json!({
                 "kind": "command", "battle": battle, "update": update, "turn": turn, "actor": a,
-                "from": if b == FROM_MENU { "menu" } else { "queue" }, "taken": c != 0,
+                "from": (["menu", "queue", "here"][b.min(2) as usize]), "taken": c != 0,
                 "gil": command.map_or(0, |c| c.gil), "block": command.map(|c| hex(&c.block)),
             }),
             (EVENT_BEGAN, _) => serde_json::json!({

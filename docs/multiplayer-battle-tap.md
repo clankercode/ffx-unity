@@ -103,7 +103,7 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
 | `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
 | `point` | `battle`, `update`, `turn`, `actor`, `owner` (a turn needs a command, see Drive) |
-| `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu` or `queue`), `taken`, `gil`, `block` (0x48 bytes, hex; see Drive) |
+| `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu`, `queue` or `here`), `taken`, `gil`, `block` (0x48 bytes, hex; see Drive) |
 | `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
@@ -213,7 +213,11 @@ driven one, or one of this game's own that is held. They may change at any time.
 - When a turn needs a command, the game calls `TOSetBtlActiveChr` `0x0089bb10` once. A `POINT` event tells the turn, the
   actor and the owner. If the turn waits, the game's call goes no further, so no window opens.
 - The game never asks again. A waiting turn is looked at anew in every input step (`MsBattleProcess_InputCue`
-  `0x00792a90`): when its seat becomes local or the game's, or the tap is disarmed, the window opens then.
+  `0x00792a90`). When nobody else has it any more, because its seat became local or the game's, the tap was disarmed, or
+  the battle is not a shared one now (disarmed and armed again), it is handed back:
+  - a party member's or an aeon's turn opens the player's window;
+  - a monster's turn gets the plain command, so its own mind chooses. The window never opens for a monster. (With a local
+    seat a monster's turn goes on waiting: this player commands it, from their own menu.)
 - There is no time limit here either.
 - Tested on the real game: a turn waited 1800 updates (60 s of game time), then its seat came to this player and all 13
   turns had the recording's hashes. While it waited no turn was counted, no window opened, and of the random streams
@@ -254,7 +258,8 @@ in that turn. A null block is the plain command: the actor, no entry, no gil, wh
 The game hands a monster's turn to its own mind when `MsCheckAutoInput(i, actor)` `0x00792120` says so. For a monster
 with a seat (1, 2 or 3) in a shared battle the answer is now no, so its turn comes to the menu point as a party member's
 does: a `POINT` event, no window, and it waits for a command. The byte the game keeps for this (`+0xdf3`) is not
-written, so a seat given back (0) needs no repair.
+written, so a later turn of a monster whose seat went back to 0 is its own mind's again. A turn that already waits is
+handed back with the plain command, told as a `COMMAND` event from `here`.
 
 - The game's menu has nothing for a monster. Whoever plays it needs their own menu.
 - **A fiend whose master left** gets seat 3, not 0. It then still comes to its menu point in every game, and the host's
@@ -264,6 +269,9 @@ written, so a seat given back (0) needs no repair.
     the battle recorded with the fiends left to themselves, so the detour through the menu point draws nothing.
   - A fiend's own move, read from the command cue in turn 3, was sent back as its command for turn 6 at another actor.
     It hit that actor in turn 6 and the battle went on to its end.
+  - A waiting fiend's turn and a waiting party member's, each handed back by a seat of 0 and later by a disarm, or a
+    disarm and an arm between two updates, with the auto-battle on and off: every battle went on to its end, and no
+    monster ever got the window.
 - Not tried: a monster with more than one menu point in a turn, bosses with scripted turns, and moves on the whole party.
 
 ### The real clock

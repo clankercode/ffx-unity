@@ -50,7 +50,7 @@ namespace FFXU.Interop
             /// <summary>Start: scene, first strike (int), seed digest. Turn: actor, hash. Menu: actor.
             /// End: result, the game's end kind, 1 for a game over. Refused: a <see cref="BattleSyncRefusal"/>. Began: the
             /// seed's digest, 1 restored, 1 before any Go. Point: actor, its <see cref="BattleSyncOwner"/>. Command: actor,
-            /// 1 from the queue (0 the menu), 1 when the game took it.</summary>
+            /// where from (see <see cref="BattleSyncCommand.From"/>), 1 when the game took it.</summary>
             public uint A, B, C;
             public uint Reserved;
         }
@@ -69,7 +69,8 @@ namespace FFXU.Interop
             public ulong Seq;
             public uint Battle, TurnNumber, Actor;
             public int Gil;
-            /// <summary>0 chosen in this game's menu, 1 from the queue.</summary>
+            /// <summary>0 chosen in this game's menu, 1 from the queue, 2 the plain command for a monster's turn that
+            /// nobody has any more.</summary>
             public uint From;
             public uint Taken;
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = BattleSyncCommandBlock)]

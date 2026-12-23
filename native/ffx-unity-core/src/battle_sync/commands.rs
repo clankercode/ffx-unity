@@ -36,11 +36,13 @@ const WINDOW_CHR: u32 = 0x023c_c088;
 /// `g_BtlHelpWinOpen` (u8).
 const HELP_OPEN: u32 = 0x0133_c93c;
 
-/// An event: a command was given to the game. `a` the actor, `b` where it came from ([`FROM_MENU`], [`FROM_QUEUE`]),
-/// `c` 1 when the game took it. Its bytes: [`command`].
+/// An event: a command was given to the game. `a` the actor, `b` where it came from ([`FROM_MENU`], [`FROM_QUEUE`],
+/// [`FROM_HERE`]), `c` 1 when the game took it. Its bytes: [`command`].
 pub const EVENT_COMMAND: u32 = 9;
 pub const FROM_MENU: u32 = 0;
 pub const FROM_QUEUE: u32 = 1;
+/// The plain command, given here to a monster whose turn waited for a player it no longer has.
+pub const FROM_HERE: u32 = 2;
 
 /// A command (`ffxu_battle_command` in `native/include/ffx_unity_core.h`).
 #[repr(C)]
@@ -52,7 +54,7 @@ pub struct Command {
     pub turn: u32,
     pub actor: u32,
     pub gil: i32,
-    /// [`FROM_MENU`] or [`FROM_QUEUE`].
+    /// [`FROM_MENU`], [`FROM_QUEUE`] or [`FROM_HERE`].
     pub from: u32,
     /// The game took it.
     pub taken: u32,
@@ -107,6 +109,13 @@ pub(super) struct Given {
     actor: u8,
     gil: i32,
     block: [u8; BLOCK],
+}
+
+impl Given {
+    /// The plain command: it leaves the choice to the game.
+    pub(super) fn plain(turn: u32, actor: u8) -> Self {
+        Self { turn, actor, gil: 0, block: plain(actor) }
+    }
 }
 
 /// The commands given for turns to come, in the order they came.
@@ -191,7 +200,7 @@ fn note(e: &Exec, from: u32, block: [u8; BLOCK], gil: i32, taken: bool) {
 
 /// Gives `c` to the game at its menu point, as the menu does; a window open for the turn closes, as after the menu's
 /// own skip command.
-pub(super) fn apply(e: &mut Exec, c: &Given) {
+pub(super) fn apply(e: &mut Exec, c: &Given, from: u32) {
     let at = e.alloc(BLOCK as u32);
     let taken = at != 0 && {
         e.mem().write_bytes(at, &c.block);
@@ -200,7 +209,7 @@ pub(super) fn apply(e: &mut Exec, c: &Given) {
         matches!(ret, Ok(0))
     };
     close_window(e);
-    note(e, FROM_QUEUE, c.block, c.gil, taken);
+    note(e, from, c.block, c.gil, taken);
 }
 
 /// Closes the command window, if one is open.
@@ -255,7 +264,7 @@ pub(super) mod tests {
     }
 
     /// (the calls so far, the block, gil and flag of the last).
-    fn given(e: &Exec) -> (u32, [u8; BLOCK], i32, u32) {
+    pub(in super::super) fn given(e: &Exec) -> (u32, [u8; BLOCK], i32, u32) {
         let mem = e.mem();
         let mut block = [0; BLOCK];
         mem.read_bytes(GIVEN, &mut block);
