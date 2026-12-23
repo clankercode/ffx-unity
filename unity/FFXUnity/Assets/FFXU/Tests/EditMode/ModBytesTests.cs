@@ -358,6 +358,83 @@ ffxu.log((pcall(ffxu.bytes.hex, ('x'):rep(524289))), (pcall(ffxu.bytes.hex, '\u{
             }));
         }
 
+        // ---- JSON -------------------------------------------------------------------------------------------------------
+
+        [Test]
+        public void JsonEncodesLuaValues()
+        {
+            var said = Run(@"
+local e = ffxu.json.encode
+ffxu.log(e({ 1, 'two', true, { a = 1.5 } }), e({}), e(ffxu.json.list()), e(ffxu.json.list({ 7 })), e(nil), e('x'), e(false))
+ffxu.log(e({ -3, 4294967295, 9007199254740992, 0.1, 1e300 }))
+ffxu.log(e('q\34 \\ \n\t\r\1 é'))
+ffxu.log(e({ a = { b = {} } }), e(ffxu.state.party) ~= nil, e({ gone = nil, 5 }))
+local t = { x = 1, y = 2 } t.x = nil
+ffxu.log(e(t))
+local l = { 1, 2, 3 } l[3] = nil
+ffxu.log(e(l))");
+            Assert.That(said[0], Is.EqualTo("[1,\"two\",true,{\"a\":1.5}]\t{}\t[]\t[7]\tnull\t\"x\"\tfalse"));
+            Assert.That(said[1], Does.StartWith("[-3,4294967295,9007199254740992,0.1,1").And.EndWith("300]"));
+            Assert.That(said[2], Is.EqualTo("\"q\\\" \\\\ \\n\\t\\r\\u0001 é\""));
+            Assert.That(said.GetRange(3, 3), Is.EqualTo(new[] { "{\"a\":{\"b\":{}}}\ttrue\t[5]", "{\"y\":2}", "[1,2]" }));
+        }
+
+        [Test]
+        public void JsonRefusesWhatHasNoJson()
+        {
+            var said = Run(@"
+local e = ffxu.json.encode
+local loop = {} loop.me = loop
+local deep = {} for i = 1, 7 do deep = { deep } end
+ffxu.log(e(deep) ~= nil, e({ deep }) == nil)
+for _, v in ipairs({ loop, { 0/0 }, { 1/0 }, { f = print }, { 1, x = 2 }, { [1] = 1, [3] = 3 }, { [0] = 1 }, { [1.5] = 1 }, { [true] = 1 }, ('x'):rep(65536) }) do
+  local text, why = e(v)
+  ffxu.log(text, type(why) == 'string' and #why > 5)
+end
+ffxu.log((pcall(ffxu.json.list, setmetatable({}, {}))), (pcall(ffxu.json.list, ffxu.state)), (pcall(ffxu.json.list, 5)))");
+            Assert.That(said[0], Is.EqualTo("true\ttrue"), "8 tables deep are written, 9 are not");
+            Assert.That(said.GetRange(1, 10), Is.All.EqualTo("nil\ttrue"));
+            Assert.That(said[11], Is.EqualTo("false\tfalse\tfalse"));
+        }
+
+        [Test]
+        public void JsonDecodesAndComesBackTheSame()
+        {
+            var said = Run(@"
+local d, e = ffxu.json.decode, ffxu.json.encode
+local t = d(' { \34fiend_master\34 : 3, \34list\34:[1, -2.5e1 ,{}], \34none\34: null, \34on\34:true, \34s\34:\34a\\u00e9\\n\\/\\ud83d\\ude00\34 } ')
+ffxu.log(t.fiend_master, #t.list, t.list[2], t.none, t.on, t.s == 'aé\n/\u{1F600}')
+for _, s in ipairs({ '[]', '{}', '[[],{}]', '[1,\34a\34,true,false]', '{\34a\34:[]}', '0', '\34\34', '-1.5' }) do
+  assert(e(d(s)) == s, s .. ' came back as ' .. tostring(e(d(s))))
+end
+local l = d('[]') table.insert(l, 4)
+ffxu.log(e(l), d('null'), select('#', d('null')))
+ffxu.log(d('{\34a\34:1,\34a\34:2}').a)");
+            Assert.That(said, Is.EqualTo(new[] { "3\t3\t-25\tnil\ttrue\ttrue", "[4]\tnil\t1", "2" }));
+        }
+
+        [Test]
+        public void BadJsonSaysWhereAndNeverThrows()
+        {
+            foreach (var bad in new[]
+            {
+                "", " ", "{", "[", "[1", "[1,", "[1,]", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "{a:1}", "{'a':1}", "[1 2]", "1 2", "[]]", "01", "-", "1.", ".5", "+1", "1e",
+                "NaN", "Infinity", "1e999", "tru", "nul", "\"a", "\"\\x\"", "\"\\u12g4\"", "\"\\u12", "\"a\nb\"", "// c\n1", "[1/**/]", "\u00a01", "\0", "\"\\",
+            })
+            {
+                Assert.That(ModJson.Decode(bad, new MoonSharp.Interpreter.Script(), out string why), Is.Null, bad);
+                Assert.That(why, Does.Match(" at character [0-9]+$"), bad);
+            }
+            Assert.That(ModJson.Decode("[[[[[[[[1]]]]]]]]", new MoonSharp.Interpreter.Script(), out _), Is.Not.Null, "8 deep");
+            Assert.That(ModJson.Decode("[[[[[[[[[1]]]]]]]]]", new MoonSharp.Interpreter.Script(), out string deep), Is.Null);
+            Assert.That(deep, Does.StartWith("nested deeper than 8"));
+            Assert.That(ModJson.Decode(new string('[', 65536), new MoonSharp.Interpreter.Script(), out _), Is.Null);
+            Assert.That(ModJson.Decode(new string(' ', 65536) + "1", new MoonSharp.Interpreter.Script(), out string size), Is.Null);
+            Assert.That(size, Is.EqualTo("over 64 KiB"));
+            Assert.That(Run("ffxu.log(ffxu.json.decode('[1,]')) ffxu.log((pcall(ffxu.json.decode)))"),
+                Is.EqualTo(new[] { "nil\ta value is missing at character 4", "false" }));
+        }
+
         [Test]
         public void AnOlderModSeesNoneOfIt()
         {
