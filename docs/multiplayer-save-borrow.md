@@ -105,9 +105,9 @@ The native side restores by itself; C# need not ask.
 | flee | after its results screen is closed | none | `a_flee_restores` |
 | game over | before the jump to the title | none | `a_game_over_restores_before_the_title` |
 | abort (lost link, mod off or reloaded) | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
-| a save load | before the loaded save replaces the block | none | `a_save_load_restores_first`, `a_load_from_the_sphere_grid_restores_at_once` |
-| return to title | before the jump | none | `the_way_to_the_title_restores`, `the_title_from_the_sphere_grid_restores_at_once` |
-| developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow` |
+| a save load | before the loaded save replaces the block | none | `a_save_load_restores_first`, `a_load_from_the_sphere_grid_restores_at_once`, `a_load_before_the_results_brings_nothing`, `a_load_under_the_results_brings_nothing` |
+| return to title | before the jump | none | `the_way_to_the_title_restores`, `the_title_from_the_sphere_grid_restores_at_once`, `the_title_before_the_results_leaves_no_reward` |
+| developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow`, `a_developer_save_before_the_results_brings_nothing`, `a_developer_save_under_the_results_brings_nothing` |
 | quit (`ffxu_stop`) | when the game's thread is gone | none | `a_stopped_game_holds_nothing` (guard), unit test (bytes) |
 | a second borrow that fails (`failed`) | at once | none | unit test `a_second_borrow_that_fails_says_the_block_is_back` |
 | no battle came | after 900 updates of free roam | none | unit test `a_borrow_nobody_uses_ends_by_itself` |
@@ -115,8 +115,14 @@ The native side restores by itself; C# need not ask.
 An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
 write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
 queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
-free roam, or 600 updates at most, and the unpaid gains are cleared. Gains in memory when no battle was fought on the
-borrow are the player's own, whose results are still to come: they stay
+free roam, or 600 updates at most.
+
+What a shared battle earned lies in the game's reward record (`0x02310ea0`: who counts, AP, gil, items, gear) until
+the results pay it. Every exit after a battle empties that record, or the results would pay it into the player's own
+save. If the results screen is already up (a load or a developer save under it), its own rest of the gil and its gear
+list are ended too. A developer save cannot reach the game's memory where it ends the borrow, so the next step of the
+same frame clears the record, before any game code runs; if that battle is still on, its end clears it again. Gains in
+memory when no battle was fought on the borrow are the player's own, whose results are still to come: they stay
 (`a_borrow_without_a_battle_keeps_the_players_own_gains`).
 
 The block never goes back while a game menu is open. The sphere grid works on its own copy of the nodes, and
