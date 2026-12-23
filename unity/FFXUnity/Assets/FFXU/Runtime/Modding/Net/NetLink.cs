@@ -53,7 +53,7 @@ namespace FFXU.Modding.Net
             public Change(NetState state, string why, NetInfo info) { State = state; Why = why; Info = info; }
         }
 
-        private enum Kind { Submit, Close, Opened, Received, Heard, Lost }
+        private enum Kind { Submit, Close, CloseNow, Opened, Received, Heard, Lost }
 
         private readonly struct Event
         {
@@ -62,8 +62,9 @@ namespace FFXU.Modding.Net
             public readonly byte[] Body;
             public readonly string Why;
             public readonly int Session;
-            public Event(Kind kind, INetConnection from = null, byte[] body = null, string why = null, int session = 0)
-            { Kind = kind; From = from; Body = body; Why = why; Session = session; }
+            public readonly NetEnd End;
+            public Event(Kind kind, INetConnection from = null, byte[] body = null, string why = null, int session = 0, NetEnd end = NetEnd.Broke)
+            { Kind = kind; From = from; Body = body; Why = why; Session = session; End = end; }
         }
 
         private readonly INetDialer _dialer;
@@ -89,7 +90,7 @@ namespace FFXU.Modding.Net
         private NetState _state = NetState.Connecting;
         private NetInfo _info = new NetInfo();
         private string _why = "";
-        private bool _closing;
+        private bool _closing, _noDial;
         private readonly NetBucket _frameRate, _byteRate;
 
         private static readonly Stopwatch Uptime = Stopwatch.StartNew();
@@ -213,12 +214,16 @@ namespace FFXU.Modding.Net
             lock (_gate) { ms = _clock() + _offset; return _hasOffset; }
         }
 
-        /// <summary>Ends the link: queued frames, then Bye. Returns at once; the state follows.</summary>
-        public void Close(string why)
+        /// <summary>
+        /// Ends the link: queued frames, then Bye. Returns at once; the state follows. A link whose connection is gone may
+        /// make one more for its Bye, unless it <paramref name="mayDial"/> no more (also said later, of a closing link).
+        /// </summary>
+        public void Close(string why, bool mayDial = true)
         {
-            if (_closing) return;
+            if (_closing && (mayDial || _noDial)) return;
             _closing = true;
-            lock (_gate) Post(new Event(Kind.Close, why: why));
+            _noDial = !mayDial;
+            lock (_gate) Post(new Event(mayDial ? Kind.Close : Kind.CloseNow, why: why));
         }
 
         /// <summary>Waits until a closed link has said goodbye, at most <paramref name="ms"/> (only when the game quits).</summary>
@@ -236,7 +241,7 @@ namespace FFXU.Modding.Net
                 while (true)
                 {
                     Pump();
-                    if (_session.State == NetState.Closed) return;
+                    if (_session.Over) return;
                     lock (_gate)
                         if (_events.Count == 0) Monitor.Wait(_gate, _session.Pacing ? 5 : 50);
                 }
@@ -262,14 +267,14 @@ namespace FFXU.Modding.Net
                 var e = _taken.Dequeue();
                 long now = _clock();
                 if (e.Kind == Kind.Submit) { _session.Submit(e.Session, e.Body, now); continue; }
-                if (e.Kind == Kind.Close) { _session.Close(e.Why, now); continue; }
+                if (e.Kind == Kind.Close || e.Kind == Kind.CloseNow) { _session.Close(e.Why, now, e.Kind == Kind.Close); continue; }
                 if (e.From != _connection || _connection == null) continue; // from a connection given up before
                 switch (e.Kind)
                 {
                     case Kind.Opened: _session.Opened(now); break;
                     case Kind.Received: _session.Received(e.Body, now); break;
                     case Kind.Heard: _session.Heard(now); break;
-                    case Kind.Lost: _connection = null; _session.Lost(e.Why, now); break;
+                    case Kind.Lost: _connection = null; _session.Lost(e.Why, now, e.End); break;
                 }
             }
             _session.Tick(_clock());
@@ -322,6 +327,6 @@ namespace FFXU.Modding.Net
         void INetEvents.Opened(INetConnection from) { lock (_gate) Post(new Event(Kind.Opened, from)); }
         void INetEvents.Received(INetConnection from, byte[] body) { lock (_gate) Post(new Event(Kind.Received, from, body)); }
         void INetEvents.Heard(INetConnection from) { lock (_gate) Post(new Event(Kind.Heard, from)); }
-        void INetEvents.Lost(INetConnection from, string why) { lock (_gate) Post(new Event(Kind.Lost, from, why: why)); }
+        void INetEvents.Lost(INetConnection from, string why, NetEnd end) { lock (_gate) Post(new Event(Kind.Lost, from, why: why, end: end)); }
     }
 }

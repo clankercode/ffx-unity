@@ -5,11 +5,14 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
-using System.Net.WebSockets;
 using System.Threading;
 
 namespace FFXU.Modding.Net
 {
+    /// <summary>How a connection ended: it broke (or never opened), the relay closed it in order, or the relay closed it
+    /// because of a rule (WebSocket Close 1008).</summary>
+    public enum NetEnd { Broke, Closed, Refused }
+
     /// <summary>What a connection reports, from its own threads. <c>Lost</c> comes at most once and last.</summary>
     internal interface INetEvents
     {
@@ -17,7 +20,7 @@ namespace FFXU.Modding.Net
         void Received(INetConnection from, byte[] body);
         /// <summary>Part of a long body arrived: the relay is alive.</summary>
         void Heard(INetConnection from);
-        void Lost(INetConnection from, string why);
+        void Lost(INetConnection from, string why, NetEnd end = NetEnd.Broke);
     }
 
     /// <summary>An open (or opening) connection. No call waits for the network.</summary>
@@ -58,7 +61,8 @@ namespace FFXU.Modding.Net
     /// <summary>A failure whose text may be shown: it names no address.</summary>
     internal sealed class NetConnectionException : Exception
     {
-        public NetConnectionException(string message) : base(message) { }
+        public readonly NetEnd End;
+        public NetConnectionException(string message, NetEnd end = NetEnd.Broke) : base(message) { End = end; }
     }
 
     internal abstract class NetConnection : INetConnection
@@ -72,8 +76,8 @@ namespace FFXU.Modding.Net
         private readonly INetEvents _events;
         private readonly Queue<byte[]> _out = new Queue<byte[]>();
         private readonly ManualResetEvent _readerDone = new ManualResetEvent(false);
-        private bool _open, _finish, _dropped; // guarded by _out
-        private int _lost;
+        private bool _open, _finish, _dropped, _lost; // guarded by _out
+        private byte[] _answer; // guarded by _out: the payload WriteAnswer sends next
         private Timer _deadline; // held: a timer nobody refers to may be collected before it fires
 
         protected NetConnection(NetAddress address, int timeoutMs, INetEvents events)
@@ -85,11 +89,14 @@ namespace FFXU.Modding.Net
 
         public void Start() => new Thread(Read) { IsBackground = true, Name = "FFXU net read" }.Start();
 
-        /// <summary>Opens the connection within <see cref="TimeoutMs"/>; throws when it cannot.</summary>
+        /// <summary>Opens the connection; throws when it cannot. After <see cref="TimeoutMs"/> it is cut, which must end any
+        /// wait in here.</summary>
         protected abstract void Open();
         /// <summary>The next whole body; null at an orderly end.</summary>
         protected abstract byte[] ReadBody();
         protected abstract void WriteBody(byte[] body);
+        /// <summary>Writes what <see cref="Answer"/> was given; on the writer's thread, as every write.</summary>
+        protected virtual void WriteAnswer(byte[] payload) { }
         /// <summary>Tells the relay that nothing more comes (a normal closure).</summary>
         protected abstract void Goodbye();
         /// <summary>Ends every wait on the socket. May run on any thread and more than once.</summary>
@@ -97,6 +104,8 @@ namespace FFXU.Modding.Net
 
         protected bool Dropped { get { lock (_out) return _dropped; } }
         protected void HeardPart() => _events.Heard(this);
+        /// <summary>Has the writer send an answer before the next body. Only the newest waits.</summary>
+        protected void Answer(byte[] payload) { lock (_out) { _answer = payload; Monitor.PulseAll(_out); } }
 
         public bool WaitClosed(int ms) => _readerDone.WaitOne(ms);
 
@@ -104,52 +113,73 @@ namespace FFXU.Modding.Net
         {
             try
             {
-                Open();
-                lock (_out)
+                using (new Timer(_ => Fail("the relay did not answer", NetEnd.Broke, true), null, TimeoutMs, Timeout.Infinite))
                 {
-                    if (_dropped) { Cut(); return; }
-                    _open = true;
+                    Open();
+                    lock (_out)
+                    {
+                        if (_dropped || _lost) return;
+                        _open = true;
+                    }
                 }
                 new Thread(WriteLoop) { IsBackground = true, Name = "FFXU net write" }.Start();
                 _events.Opened(this);
                 while (true)
                 {
                     byte[] body = ReadBody();
-                    if (body == null) { Fail("the relay closed the connection"); return; }
+                    if (body == null) { Fail("the relay closed the connection", NetEnd.Closed); return; }
                     _events.Received(this, body);
                 }
             }
-            catch (Exception e) { Fail(Reason(e)); }
-            finally { _readerDone.Set(); }
+            catch (Exception e) { Fail(e); }
+            finally
+            {
+                try { Cut(); } catch (Exception) { /* it is gone */ }
+                _readerDone.Set();
+            }
         }
 
         private void WriteLoop()
         {
+            var stall = new Timer(_ => Fail("the relay stopped reading"), null, Timeout.Infinite, Timeout.Infinite);
             try
             {
                 while (true)
                 {
-                    byte[] body;
+                    byte[] body, answer;
                     lock (_out)
                     {
-                        while (_out.Count == 0 && !_finish && !_dropped) Monitor.Wait(_out);
+                        while (_out.Count == 0 && _answer == null && !_finish && !_dropped) Monitor.Wait(_out);
                         if (_dropped) return;
-                        body = _out.Count > 0 ? _out.Dequeue() : null;
+                        answer = _answer;
+                        _answer = null;
+                        body = answer == null && _out.Count > 0 ? _out.Dequeue() : null;
                     }
-                    if (body == null) break;
-                    WriteBody(body);
+                    if (body == null && answer == null) break;
+                    stall.Change(WriteTimeoutMs, Timeout.Infinite);
+                    if (answer != null) WriteAnswer(answer);
+                    else WriteBody(body);
+                    stall.Change(Timeout.Infinite, Timeout.Infinite);
                 }
                 Goodbye();
                 _readerDone.WaitOne(GoodbyeMs); // the relay reads to the end before the socket goes
                 Drop();
             }
-            catch (Exception e) { Fail(Reason(e)); }
+            catch (Exception e) { Fail(e); }
+            finally { stall.Dispose(); }
         }
 
-        private void Fail(string why)
+        private void Fail(Exception e) => Fail(Reason(e), (e as NetConnectionException)?.End ?? NetEnd.Broke);
+
+        private void Fail(string why, NetEnd end = NetEnd.Broke, bool onlyOpening = false)
         {
+            lock (_out)
+            {
+                if (_lost || onlyOpening && _open) return;
+                _lost = true; // before the cut: the threads it wakes have a worse reason to give
+            }
             Drop();
-            if (Interlocked.Exchange(ref _lost, 1) == 0) _events.Lost(this, why);
+            _events.Lost(this, why, end);
         }
 
         public void Write(byte[] body)
@@ -195,7 +225,6 @@ namespace FFXU.Modding.Net
         /// <summary>Why it failed, in words that name no address (a mod and the log see them).</summary>
         internal static string Reason(Exception e)
         {
-            string cancelled = null;
             for (var x = e; x != null; x = x.InnerException)
             {
                 if (x is AggregateException many && many.InnerExceptions.Count > 0) x = many.InnerExceptions[0];
@@ -211,23 +240,21 @@ namespace FFXU.Modding.Net
                         _ => "the connection failed (" + s.SocketErrorCode + ")",
                     };
                 if (x is System.Security.Authentication.AuthenticationException) return "the relay's certificate was refused";
-                if (x is OperationCanceledException) cancelled = "the relay did not answer";
             }
-            if (cancelled != null) return cancelled;
-            return e is WebSocketException ? "the WebSocket connection failed" : e is ObjectDisposedException ? "the connection broke"
-                : "the connection failed (" + e.GetType().Name + ")";
+            return e is ObjectDisposedException ? "the connection broke" : "the connection failed (" + e.GetType().Name + ")";
         }
     }
 
-    /// <summary>The TCP form: <c>u32 length</c> (little-endian) and the body.</summary>
-    internal sealed class NetTcpConnection : NetConnection
+    /// <summary>A connection that owns its socket, so that <see cref="Cut"/> ends every wait on it, whatever is on top.</summary>
+    internal abstract class NetSocketConnection : NetConnection
     {
         private volatile Socket _socket;
-        private readonly byte[] _length = new byte[4];
 
-        public NetTcpConnection(NetAddress address, int timeoutMs, INetEvents events) : base(address, timeoutMs, events) { }
+        protected NetSocketConnection(NetAddress address, int timeoutMs, INetEvents events) : base(address, timeoutMs, events) { }
 
-        protected override void Open()
+        protected Socket Socket => _socket;
+
+        protected void Connect()
         {
             IPAddress[] all = Address.Fixed != null ? new[] { Address.Fixed } : Dns.GetHostAddresses(Address.Host);
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -251,6 +278,24 @@ namespace FFXU.Modding.Net
             throw last;
         }
 
+        protected override void Cut()
+        {
+            var socket = _socket;
+            if (socket == null) return;
+            try { socket.Shutdown(SocketShutdown.Both); } catch (Exception) { /* not connected */ }
+            socket.Close(); // ends a Receive that waits on another thread
+        }
+    }
+
+    /// <summary>The TCP form: <c>u32 length</c> (little-endian) and the body.</summary>
+    internal sealed class NetTcpConnection : NetSocketConnection
+    {
+        private readonly byte[] _length = new byte[4];
+
+        public NetTcpConnection(NetAddress address, int timeoutMs, INetEvents events) : base(address, timeoutMs, events) { }
+
+        protected override void Open() => Connect();
+
         protected override byte[] ReadBody()
         {
             if (!Fill(_length, false)) return null;
@@ -267,7 +312,7 @@ namespace FFXU.Modding.Net
             int part = 0;
             for (int at = 0; at < into.Length;)
             {
-                int got = _socket.Receive(into, at, into.Length - at, SocketFlags.None);
+                int got = Socket.Receive(into, at, into.Length - at, SocketFlags.None);
                 if (got <= 0)
                 {
                     if (at > 0 || inside) throw new NetConnectionException("the connection broke");
@@ -289,98 +334,12 @@ namespace FFXU.Modding.Net
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
             for (int at = 0; at < frame.Length;)
             {
-                int sent = _socket.Send(frame, at, frame.Length - at, SocketFlags.None);
+                int sent = Socket.Send(frame, at, frame.Length - at, SocketFlags.None);
                 if (sent <= 0) throw new NetConnectionException("the connection broke");
                 at += sent;
             }
         }
 
-        protected override void Goodbye() => _socket.Shutdown(SocketShutdown.Send);
-
-        protected override void Cut()
-        {
-            var socket = _socket;
-            if (socket == null) return;
-            try { socket.Shutdown(SocketShutdown.Both); } catch (Exception) { /* not connected */ }
-            socket.Close(); // ends a Receive that waits on another thread
-        }
-    }
-
-    /// <summary>The WebSocket form (the runtime's own client): one binary message is one body.</summary>
-    internal sealed class NetWebSocketConnection : NetConnection
-    {
-        public const string SubProtocol = "ffxmp.v2";
-        private readonly ClientWebSocket _socket = new ClientWebSocket();
-        private readonly CancellationTokenSource _cut = new CancellationTokenSource();
-        private readonly byte[] _chunk = new byte[16 * 1024];
-
-        public NetWebSocketConnection(NetAddress address, int timeoutMs, INetEvents events) : base(address, timeoutMs, events)
-        {
-            _socket.Options.AddSubProtocol(SubProtocol);
-            _socket.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan; // the session pings; the relay charges for these
-        }
-
-        protected override void Open()
-        {
-            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(_cut.Token))
-            {
-                limit.CancelAfter(TimeoutMs);
-                _socket.ConnectAsync(Address.WebSocketUri, limit.Token).GetAwaiter().GetResult();
-            }
-            if (_socket.SubProtocol != SubProtocol) throw new NetConnectionException("the relay does not speak " + SubProtocol);
-        }
-
-        protected override byte[] ReadBody()
-        {
-            byte[] whole = null;
-            int count = 0;
-            while (true)
-            {
-                var got = _socket.ReceiveAsync(new ArraySegment<byte>(_chunk), _cut.Token).GetAwaiter().GetResult();
-                if (got.MessageType == WebSocketMessageType.Close)
-                {
-                    int code = (int)(got.CloseStatus ?? 0);
-                    if (code == 0 || code == 1000) return null;
-                    throw new NetConnectionException("the relay closed the connection (" + code + ")");
-                }
-                if (got.MessageType != WebSocketMessageType.Binary) throw new NetConnectionException("the relay sent a text message");
-                if (count + got.Count > MaxBody) throw new NetConnectionException("the relay sent a frame of a wrong size");
-                if (whole == null && got.EndOfMessage)
-                {
-                    whole = new byte[got.Count];
-                    Buffer.BlockCopy(_chunk, 0, whole, 0, got.Count);
-                    count = got.Count;
-                }
-                else
-                {
-                    if (whole == null) whole = new byte[_chunk.Length * 4];
-                    if (count + got.Count > whole.Length) Array.Resize(ref whole, Math.Min(MaxBody, Math.Max(whole.Length * 2, count + got.Count)));
-                    Buffer.BlockCopy(_chunk, 0, whole, count, got.Count);
-                    count += got.Count;
-                }
-                if (!got.EndOfMessage) { HeardPart(); continue; }
-                if (count == 0) throw new NetConnectionException("the relay sent a frame of a wrong size");
-                if (whole.Length != count) Array.Resize(ref whole, count);
-                return whole;
-            }
-        }
-
-        protected override void WriteBody(byte[] body)
-        {
-            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(_cut.Token))
-            {
-                limit.CancelAfter(WriteTimeoutMs);
-                _socket.SendAsync(new ArraySegment<byte>(body), WebSocketMessageType.Binary, true, limit.Token).GetAwaiter().GetResult();
-            }
-        }
-
-        // a normal closure (1000) ends the session on the relay, as Bye does
-        protected override void Goodbye() => _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", _cut.Token).GetAwaiter().GetResult();
-
-        protected override void Cut()
-        {
-            _cut.Cancel();
-            _socket.Abort(); // no Close frame: the relay keeps the session for its grace time
-        }
+        protected override void Goodbye() => Socket.Shutdown(SocketShutdown.Send);
     }
 }
