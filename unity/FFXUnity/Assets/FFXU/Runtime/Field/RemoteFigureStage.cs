@@ -434,13 +434,20 @@ namespace FFXU.Runtime.Field
 
         private bool _tagsCovered;
 
-        /// <summary>Takes every tag off the picture while the screen is held black (<see cref="RemoteFigureTagCover"/>).</summary>
-        internal void CoverTags(bool black)
+        /// <summary>
+        /// Takes every tag off the picture while a Remastered room is held black until its plants are ready. The figures
+        /// stay posed: the black lies over them, and they come with the room in the frame it lifts.
+        /// </summary>
+        internal static void CoverTags(VisualElement? tags, ref bool covered)
         {
-            if (_tags == null || black == _tagsCovered) return;
-            _tagsCovered = black;
-            _tags.style.opacity = black ? 0f : 1f; // not visibility: a tag's own would show it all the same
+            bool black = Effects.ScreenFilterView.HoldBlack;
+            if (tags == null || black == covered) return;
+            covered = black;
+            tags.style.opacity = black ? 0f : 1f; // not visibility: a tag's own would show it all the same
         }
+
+        /// <summary>Called by <see cref="RemoteFigureTagCover"/>, when the frame's hold is decided.</summary>
+        internal void CoverTags() => CoverTags(_tags, ref _tagsCovered);
 
         /// <summary>From the top of the hair to the tag (world units): room for the step's bob.</summary>
         private const float TagGap = 1f;

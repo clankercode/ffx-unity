@@ -110,19 +110,22 @@ public sealed class RemoteFigureTests
     }
 
     [Test]
-    public void NothingShowsWhileTheScreenIsHeldBlack()
+    public void NoTagShowsWhileTheScreenIsHeldBlack()
     {
-        // a Remastered room is held black until its plants are ready: the world is hidden, so are figures and tags
-        var f = Make();
-        f.Name = "Rikku";
-        Pose(f, 20);
+        // a Remastered room is held black until its plants are ready. The black lies over the figures, which are ready under it
+        // and come with the room; the tags lie over the black and are taken off until it lifts
+        var tags = new UnityEngine.UIElements.VisualElement();
+        bool covered = false;
+        float Seen() => tags.style.opacity.value;
         try
         {
             FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = true;
-            Assert.That(RemoteFigures.FieldShows(Field()), Is.False);
-            Assert.That(RemoteFigures.TagShown(f, Field()), Is.False);
+            RemoteFigureStage.CoverTags(tags, ref covered);
+            Assert.That(Seen(), Is.Zero);
+            Assert.That(RemoteFigures.FieldShows(Field()), Is.True, "else the figures would come a frame after the room");
             FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false;
-            Assert.That(RemoteFigures.TagShown(f, Field()), Is.True, "and come with the room");
+            RemoteFigureStage.CoverTags(tags, ref covered);
+            Assert.That(Seen(), Is.EqualTo(1f), "and come with the room");
         }
         finally { FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false; }
     }
@@ -181,6 +184,24 @@ public sealed class RemoteFigureTests
         for (float x = 39.9f; x > 0f; x -= 0.3f)
             Assert.That(floor.Stand(new Vector3(x, received, 1f), false), Is.EqualTo(Mathf.Max(0f, x - 10f)).Within(0.01f), "back, x " + x);
         Assert.That(floor.Searches, Is.LessThan(40), "400 frames");
+    });
+
+    [Test]
+    public void OffTheWalkMeshTheFeetFollowItsEdge() => WithFloor(new[]
+    {
+        // a strip that rises along x and ends at z = 10: a player walks up on it, leaves it and comes back lower down
+        new Vector3(0f, 0f, -10f), new Vector3(0f, 0f, 10f), new Vector3(40f, 40f, 10f),
+        new Vector3(0f, 0f, -10f), new Vector3(40f, 40f, 10f), new Vector3(40f, 40f, -10f),
+    }, () =>
+    {
+        var floor = new RemoteFigureFloor();
+        float x = 1f, z = 5f;
+        void Check(string where) =>
+            Assert.That(floor.Stand(new Vector3(x, 0f, z), false), Is.EqualTo(x).Within(0.05f), where + " x " + x + " z " + z);
+        for (; x < 30f; x += 0.3f) Check("up");
+        for (; z < 22f; z += 0.3f) Check("out");
+        for (; x > 8f; x -= 0.3f) Check("beside it");
+        for (; z > 5f; z -= 0.3f) Check("back on it");
     });
 
     [Test]

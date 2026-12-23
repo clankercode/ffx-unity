@@ -21,6 +21,11 @@ namespace FFXU.Runtime.Field
             private Vector3 _centre, _at;
             private float _y;
             public int Searches;
+            private readonly float _reach;
+            private readonly bool _edge;
+
+            /// <summary><paramref name="edge"/>: off the walk mesh, its nearest edge within <paramref name="reach"/> answers.</summary>
+            public Kept(float reach, bool edge) { _reach = reach; _edge = edge; }
 
             public bool Near(Vector3 at, out float y)
             {
@@ -30,20 +35,22 @@ namespace FFXU.Runtime.Field
                 const float reach = Reach - 0.1f, rise = Rise - 0.1f;
                 if (!same || !(dx * dx + dz * dz <= reach * reach) || !(Mathf.Abs(at.y - _centre.y) <= rise))
                 {
-                    _count = Gather(at, Reach, RemoteFigures.FloorReach + Rise, ref _near);
+                    _count = Gather(at, Reach + _reach, RemoteFigures.FloorReach + Rise, ref _near);
                     _centre = at;
                     _version = WalkFloor.Version;
                     _known = true;
                     Searches++;
                 }
                 _at = at;
-                _has = Nearest(_near, _count, at, out _y);
+                _has = Nearest(_near, _count, at, out _y) || (_edge && Edge(_near, _count, at, _reach, out _y));
                 y = _y;
                 return _has;
             }
         }
 
-        private readonly Kept _received = new Kept(), _walked = new Kept();
+        private readonly Kept _received = new Kept(0f, false), _walked = new Kept(EdgeReach, true);
+        /// <summary>How far off the walk mesh a figure is still held to its edge.</summary>
+        private const float EdgeReach = 20f;
         /// <summary>It stands on a floor: that floor's height, and the floor's and the received height when they last agreed.</summary>
         private bool _on;
         private float _floor, _floorThen, _receivedThen;
@@ -60,8 +67,8 @@ namespace FFXU.Runtime.Field
         /// <summary>
         /// The height the feet stand at: the floor near the received height, if there is one. Else one of the two left the
         /// other since they agreed. The ground did (a bank walked up while the received height stays behind, for want of
-        /// news or because the mod does not know it): the figure goes on along the ground it walked on, and past the walk
-        /// mesh's edge at that ground's last height. The received height did (a lift, a ladder, a jump), or it never
+        /// news or because the mod does not know it): the figure goes on along the ground it walked on, and beside the
+        /// walk mesh at the height of its nearest edge, so it comes back onto it without a step. The received height did (a lift, a ladder, a jump), or it never
         /// stood on a floor: the received height is right. <paramref name="cut"/>: it jumped here, nothing is carried over.
         /// </summary>
         public float Stand(Vector3 at, bool cut)
@@ -86,6 +93,29 @@ namespace FFXU.Runtime.Field
             // GatherNear looks only StepUp over the point it is given
             var from = new Vector3(at.x, at.y + height - WalkFloor.StepUp, at.z);
             return WalkFloor.GatherNear(from, reach, from.y - at.y + height, ref into);
+        }
+
+        /// <summary>The height of the triangles' point nearest <paramref name="at"/> sideways, of those at most
+        /// <see cref="RemoteFigures.FloorReach"/> over or under it.</summary>
+        internal static bool Edge(Vector3[] tris, int count, Vector3 at, float reach, out float y)
+        {
+            y = at.y;
+            float best = reach * reach;
+            bool found = false;
+            for (int i = 0; i + 2 < count; i += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3 a = tris[i + k], b = tris[i + (k + 1) % 3];
+                    float dx = b.x - a.x, dz = b.z - a.z, len = dx * dx + dz * dz;
+                    float t = len > 1e-6f ? Mathf.Clamp01(((at.x - a.x) * dx + (at.z - a.z) * dz) / len) : 0f;
+                    float x = a.x + dx * t - at.x, z = a.z + dz * t - at.z, h = a.y + (b.y - a.y) * t;
+                    float d = x * x + z * z;
+                    if (!(d < best) || !(Mathf.Abs(h - at.y) <= RemoteFigures.FloorReach)) continue;
+                    best = d;
+                    y = h;
+                    found = true;
+                }
+            return found;
         }
 
         /// <summary>Of the triangles over or under the point, the height nearest it, at most <see cref="RemoteFigures.FloorReach"/> away.</summary>

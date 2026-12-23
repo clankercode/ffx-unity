@@ -157,9 +157,7 @@ namespace FFXU.Runtime.Field
             public int Room;
         }
 
-        /// <summary>Never while a Remastered room is held black until its plants are ready: the world is not seen.</summary>
-        public static bool FieldShows(in Scene s) => s.FieldRoom && !s.Loading && !s.Battle && s.Playing && !s.Covered
-            && !Effects.ScreenFilterView.HoldBlack;
+        public static bool FieldShows(in Scene s) => s.FieldRoom && !s.Loading && !s.Battle && s.Playing && !s.Covered;
 
         /// <summary>Whether <paramref name="f"/> is drawn: its newest pose must be of the room the player is in.</summary>
         public static bool Shown(RemoteFigure f, in Scene s) =>
