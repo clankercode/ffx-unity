@@ -739,9 +739,10 @@ namespace FFXU.Modding
                 Loading = s.World.MapLoading || s.World.MapChange || s.World.Map != _state.Map || Runtime.Setup.LoadingScreen.Instance is { Shown: true },
                 Control = _state.Control,
             };
-            (_worldLabels ??= new ModWorldLabelsView(_host)).Tick(scene, _state.Map, Time.unscaledDeltaTime, _windows);
+            (_worldLabels ??= new ModWorldLabelsView(_host)).Tick(scene, _state.Map, Time.unscaledDeltaTime, _windows, _hudView);
         }
         private ModWorldLabelsView _worldLabels;
+        internal ModWorldLabelsView WorldLabelsView => _worldLabels;
 
         /// <summary>
         /// Lane B375: even when Lua mods are disabled, built-in battle status badges (Doom counter and, in Remastered,

@@ -301,6 +301,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void Api62ALabelKeepsClearOfAModsHudGroup()
+        {
+            _state.Battle = true; // the group shows in a battle; only its rect matters here
+            Write("hud", @"
+                ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 900, height = 120, visible = true })
+                ffxu.draw.bar('b', { group = 'g', y = 40, height = 22, hp = 5, max_hp = 6, value = 0.5 })
+            ", Toml("hud", 62));
+            var host = Load();
+            Assert.That(host.Find("hud").Running, Is.True, host.Find("hud").Error);
+            var hud = new ModHudView(host);
+            hud.AttachForTest(new VisualElement(), 1280, 720);
+            hud.SyncAndConsumeForTest(1, true);
+            for (int f = 1; f <= 10; f++) hud.TickDrawForTest(1 + f * .2, 1280, 720, true);
+
+            using var view = new ModWorldLabelsView(host);
+            Assert.That(view.CollectKeepOuts(hud.RootLayerForTest, null, null), Is.EqualTo(0));
+            int keep = view.CollectKeepOuts(hud.RootLayerForTest, null, hud);
+            Assert.That(keep, Is.GreaterThanOrEqualTo(1), "the group's rect");
+            var over = view.KeepOutsForTest[0].Bounds.center;
+            var size = new Vector2(1280, 720);
+            host.WorldLabels.Add(new ModWorldLabel { ModId = "hud", Room = 1, World = new Vector3(over.x / size.x, 0, 100), Text = "Lulu" });
+            view.Draw(1, 1, p => new Vector3(p.x, 1 - over.y / size.y, p.z), size, view.KeepOutsForTest, keep);
+            Assert.That(view.ShownLabels, Is.EqualTo(0), "over the group");
+            view.Draw(1, 1, p => new Vector3(p.x, .1f, p.z), size, view.KeepOutsForTest, keep);
+            Assert.That(view.ShownLabels, Is.EqualTo(1), "well below it");
+            host.UnloadAll();
+        }
+
+        [Test]
         public void Api62TheDocsExampleRuns()
         {
             string docs = "";

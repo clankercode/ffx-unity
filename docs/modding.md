@@ -3541,8 +3541,8 @@ budget.
 | `pinned` | As before, but `true` by default for `"player"`, `"ping"` and `"waypoint"`: beyond the minimap's edge they stay on its rim. |
 | `ttl` | Seconds until it goes by itself (over 0; an hour at most). It fades over its last second. Setting the marker again starts the time again, and setting it without a `ttl` makes it stay. The time is real time: a pause does not stop it and the game's speed does not change it, so a ping lasts as long for every player. |
 
-A mod of API 62 or newer may hold 64 markers over every room, and all mods together 128. Older mods keep their own limits:
-16 a mod and 64 between them. A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
+A mod of API 62 or newer may hold 64 markers over every room, and all mods together 128. While fewer than 128 are held in
+all, older mods keep their own limits: 16 a mod and 64 between them. A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
 its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and `ttl` (as it was given, not what is left).
 
 ### `ffxu.world.label`: a label in the field
@@ -3553,7 +3553,7 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 | --- | --- |
 | `x`, `y`, `z` | The point, in the game's field space (y down), as `ffxu.map_markers` takes it. The label stands just over it, so take a person's height (about 18) off `y` for a name over a head. Required. |
 | `room` | The room it stands in, as `ffxu.state.map` gives it (default: the room of this moment; needed while no room is known, as when the mod's file runs at start-up). In other rooms the label is kept and not drawn. |
-| `text` | A string or a number, one line, cut to 24 letters. Drawn as it is: tags in it mean nothing. |
+| `text` | A string or a number, one line of at most 24 characters; a longer one is cut, and the last of the 24 is then an ellipsis. Drawn as it is: tags in it mean nothing. |
 | `icon` | A map marker's icon name, `"star"` to `"waypoint"`. A label needs a `text` or an `icon`. |
 | `color` | `0xRRGGBB`, `"#rrggbb"` or a HUD palette name, for the text and the icon (default near white). |
 | `size` | `0.5..2` against the usual size (default 1; clamped). |
@@ -3568,7 +3568,7 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 - A label gets smaller with the distance, down to a readable size. Walls do not hide it.
 - Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
   loads; in a cutscene or a talk they fade out. They are drawn under the game's own windows, take no clicks, and one that
-  would lie over the minimap, another part of the HUD or a mod's anchored window is not drawn until it is clear.
+  would lie over the minimap, another part of the HUD, a mod's HUD group or its anchored window is not drawn until it is clear.
 - A wrong field raises an error and changes nothing. `set` is cheap: a moving player's label can be set every update.
 
 <!-- ModWorldMarks tests run this block: keep it whole. -->
