@@ -88,7 +88,7 @@ namespace FFXU.Modding
 
         // ---- ffxu.world -------------------------------------------------------------------------------------------
 
-        /// <summary>At most this many letters of a world label.</summary>
+        /// <summary>At most this many letters of a world label, the ellipsis of a cut one among them.</summary>
         public const int WorldLabelMaxLength = 24;
 
         private readonly ModWorldLabelRegistry _worldLabels = new ModWorldLabelRegistry();
@@ -115,12 +115,16 @@ namespace FFXU.Modding
 
         private const string WorldLabelFn = "ffxu.world.label";
 
-        /// <summary><c>ffxu.world.label{...}</c>: the label's handle, or <c>false, why</c> when the mod holds all it may.</summary>
+        /// <summary><c>ffxu.world.label{...}</c>: the label's handle, or <c>false, why</c> when the mod holds all it may, or no room is known and none was given.</summary>
         private DynValue WorldLabelCall(Mod m, ByteObject<ModWorldLabel> handle, CallbackArguments a)
         {
             m.Budget.Charge(16);
             var label = new ModWorldLabel { ModId = m.Id, Room = _state.Map };
-            ReadWorldLabel(label, WorldLabelSpec(a, 0, WorldLabelFn), true, WorldLabelFn);
+            var spec = WorldLabelSpec(a, 0, WorldLabelFn);
+            ReadWorldLabel(label, spec, true, WorldLabelFn);
+            // a mod's file runs before the game was read: "the room of this moment" is none, and the label would never be drawn
+            if (_state.Map <= 0 && spec.Get("room").IsNil())
+                return DynValue.NewTuple(DynValue.False, DynValue.NewString($"{WorldLabelFn}: room not known yet: give 'room', or make the label from room_enter or update"));
             if (_worldLabels.CountForMod(m.Id) >= ModWorldLabelRegistry.MaxPerMod)
                 return DynValue.NewTuple(DynValue.False, DynValue.NewString($"{WorldLabelFn}: at most {ModWorldLabelRegistry.MaxPerMod} labels a mod, over every room"));
             _worldLabels.Add(label);
