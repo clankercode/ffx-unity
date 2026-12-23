@@ -113,3 +113,17 @@ pub unsafe extern "C" fn ffxu_battle_sync_drive_start(
         })
     }
 }
+
+/// Lane B606: holds the battles this game starts itself at the load barrier too (`on` not 0), or no longer. 1 when
+/// done, 0 while disarmed or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32 {
+    unsafe { with_game(g, |_| i32::from(battle_sync::hold(on != 0))) }
+}
+
+/// Lane B606: lets the held battle begin, or the one asked for as soon as it is loaded. 1 when taken, 0 when there is
+/// none or it was let go already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_go(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |_| i32::from(battle_sync::go())) }
+}

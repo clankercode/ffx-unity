@@ -86,6 +86,8 @@ refused. Keep recordings in the run folder and delete them afterwards.
 | `turn` | `battle`, `update`, `turn`, `actor`, `hash` |
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
 | `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
+| `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
+| `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
 Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
@@ -154,9 +156,30 @@ Up to code 9 from the label call the live block and the first strike are as they
 alone by a game on developer save 109, whose save differs in 5116 bytes, with other random streams. All 13 turn hashes
 were equal, on the virtual clock. Test: `tools/native.sh test linux --test battle_sync_drive -- --nocapture`.
 
+### The load barrier
+
+A driven battle always waits, loaded and not begun, until `ffxu_battle_sync_go(g)`. After `ffxu_battle_sync_hold(g, 1)`
+the battles this game starts itself wait too, which is what a host needs. A `READY` event says that one waits.
+
+- The wait is the game's own: a load leaves status 0x16 only when `g_BtlReadHold` `0x0112ca64` is 0, and it is set again
+  before every step of the load (`MsBtlReadManage` `0x00783020`).
+- Go may come early, from an accepted start on. Under ParityV1 a load that has not come to 0x16 by then still stops
+  there, so that it cannot run past the next step.
+- Under ParityV1 the start's seed is written back right before the step that begins the battle. Whatever the load drew,
+  in 20 updates or 600, is undone. The game's other reasons to wait there (the debug wait, the message window, a sound
+  transfer, an actor still loading) are read, never called: the game's own check writes.
+- `BEGAN` tells that moment: the digest of the seed the battle begins with, whether it was restored, and whether it
+  began before Go, which means that something else dropped the hold.
+- At Go the game's "a lost battle is no game over" bit (0x200 at `0x01326b48`) is made what a driven start's NoGameOver
+  rule (0x40) says. A battle of this game's own keeps its bit, and its start carries the rule when the story set it.
+- **There is no time limit here.** Whoever holds a battle must let it go. Disarming does too: the battle then begins by
+  itself, with nothing restored.
+
+Tested on the real game: a host held for 20 updates and a guest held for 600 played all 13 turns with equal hashes
+(ParityV1). Without the restore on one of the two sides they split at turn 4, so the rule must be the same on both.
+
 ## Not done here
 
-- **ParityV1's seed restore** at the start. The tap reads the seed and never writes it. Lane mp-battle-drive.
 - **ParityV2's private stream.** Lane mp-ai-stream.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
   game stay equal for a whole battle; equal hash definitions do not prove that.

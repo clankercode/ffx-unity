@@ -33,8 +33,8 @@
 //! next battle's start, so a battle is either tapped whole or not at all.
 
 mod drive; // lane B606 (mp-battle-drive): starting and playing a battle another game started
-use drive::EVENT_REFUSED;
-pub use drive::{Refusal, check as check_drive, request as request_drive};
+use drive::{EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
+pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -120,7 +120,7 @@ pub struct Start {
     /// The encounter type's two bytes.
     pub encounter_a: u32,
     pub encounter_b: u32,
-    /// The rules byte the tap was armed with.
+    /// The rules byte the tap was armed with, and NoGameOver (0x40) for a battle the story lets be lost.
     pub rules: u32,
     /// FNV-1a 32 over the seed's [`SEED_BYTES`] and over the save block.
     pub seed_digest: u32,
@@ -391,6 +391,13 @@ impl Recorder {
             EVENT_REFUSED => serde_json::json!({
                 "kind": "refused", "battle": battle, "update": update, "turn": turn, "why": a,
             }),
+            EVENT_READY => serde_json::json!({
+                "kind": "ready", "battle": battle, "update": update, "turn": turn,
+            }),
+            EVENT_BEGAN => serde_json::json!({
+                "kind": "began", "battle": battle, "update": update, "turn": turn, "seed_digest": format!("{a:08x}"),
+                "restored": b != 0, "before_go": c != 0,
+            }),
             _ => serde_json::json!({
                 "kind": "end", "battle": battle, "update": update, "turn": turn, "result": a,
                 "end_kind": b, "game_over": c != 0,
@@ -592,6 +599,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     start.first_strike = i32::from(mem.read::<i8>(FIRST_ATTACK_SET));
     start.seed_digest = fnv1a(FNV_OFFSET, &start.seed_bytes());
     start.block_digest = fnv1a(FNV_OFFSET, &block);
+    let own_rules = drive::own_rules(&mem);
     let mut s = lock();
     // the game freed a battle still running to start this one
     s.end(start.update, RESULT_ABORTED, 0, 0);
@@ -601,7 +609,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
     s.battles = s.battles.wrapping_add(1).max(1);
     start.battle = s.battles;
-    start.rules = u32::from(s.rules);
+    start.rules = u32::from(s.rules | own_rules);
     s.start = start;
     s.block = block;
     s.turn = Status::default();
