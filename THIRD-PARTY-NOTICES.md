@@ -216,7 +216,7 @@ changes, each marked `FFXU patch (lane B62)` (the fourth `(lane B599)`) in the s
    `xpcall` message decoration at the catching frame) so a mod cannot bypass its
    memory, UI or time budget or overflow the CLR stack.
 4. `DataTypes/DynValue.cs`: `SetNumber`, a number the host keeps in a table is
-   changed in place instead of allocated again.
+   changed in place instead of allocated again; `rawget` and `next` give copies.
 
 MoonSharp's licence (compiled into the shipped player):
 
