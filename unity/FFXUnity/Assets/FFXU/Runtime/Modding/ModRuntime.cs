@@ -736,7 +736,7 @@ namespace FFXU.Modding
             {
                 Battle = _state.Battle || _state.Results,
                 Covered = covered || _state.Menu || _state.Movie,
-                Loading = s.World.MapLoading || s.World.MapChange || s.World.Map != _state.Map || Runtime.Setup.LoadingScreen.Instance is { Shown: true },
+                Loading = ModWorldLabelRules.IsLoading(s.World, Runtime.Setup.LoadingScreen.Instance is { Shown: true }, _state.Map, StateView3D.Instance?.MapLevel),
                 Control = _state.Control,
             };
             (_worldLabels ??= new ModWorldLabelsView(_host)).Tick(scene, _state.Map, Time.unscaledDeltaTime, _windows, _hudView);

@@ -2,6 +2,7 @@
 // view builds, and the calls.
 using System;
 using System.IO;
+using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.RoomMap;
@@ -26,6 +27,22 @@ namespace FFXU.Tests
             Assert.That(ModWorldLabelRules.NextAlpha(1, new ModWorldLabelScene { Control = true, Battle = true }, .016f), Is.EqualTo(0));
             Assert.That(ModWorldLabelRules.NextAlpha(1, new ModWorldLabelScene { Control = true, Covered = true }, .016f), Is.EqualTo(0));
             Assert.That(ModWorldLabelRules.NextAlpha(1, new ModWorldLabelScene { Control = true, Loading = true }, .016f), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheRoomLeftIsStillDrawnWhileTheNextOneLoads()
+        {
+            const string Left = "/map/bsil/bsil00/", Next = "/map/bsvr/bsvr00/";
+            // seen live (room 70 to 17): the game is in the next room with control, no load flag is set, the old picture stands
+            var w = new World { Map = 17, Level = Next, PlayerControl = true };
+            Assert.That(ModWorldLabelRules.IsLoading(w, false, 17, Left), Is.True, "the room left is on the screen");
+            Assert.That(ModWorldLabelRules.IsLoading(w, false, 17, ""), Is.True, "no room is on the screen yet");
+            Assert.That(ModWorldLabelRules.IsLoading(w, false, 17, Next), Is.False);
+            Assert.That(ModWorldLabelRules.IsLoading(w, false, 17, null), Is.False, "no 3D view to ask");
+            Assert.That(ModWorldLabelRules.IsLoading(w, false, 70, Next), Is.True, "the mods still hold the room left");
+            Assert.That(ModWorldLabelRules.IsLoading(w, true, 17, Next), Is.True, "the loading screen");
+            Assert.That(ModWorldLabelRules.IsLoading(new World { Map = 17, Level = Next, MapChange = true }, false, 17, Next), Is.True);
+            Assert.That(ModWorldLabelRules.IsLoading(new World { Map = 17, Level = Next, MapLoading = true }, false, 17, Next), Is.True);
         }
 
         [Test]
