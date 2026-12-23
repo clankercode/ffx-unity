@@ -95,8 +95,10 @@ namespace FFXU.Runtime.DebugTools
                 try { run(); }
                 catch (Exception e) { Debug.LogException(e); }
             }
-            var keys = Keyboard.current;
-            var pad = Gamepad.current;
+            // lane B597: a mod window's text field has the keys and the pad (the mouse still works the menu)
+            bool typing = ModKeys.TextInputFocused;
+            var keys = typing ? null : Keyboard.current;
+            var pad = typing ? null : Gamepad.current;
             if (host.Focused && FfxuKeys.Pressed(keys, FfxuAction.DebugLauncher))
             {
                 if (_open) { Close(); return; }

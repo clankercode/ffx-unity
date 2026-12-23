@@ -140,6 +140,9 @@ namespace FFXU.Modding
     {
         public int Map = -1;
         public string MapName = "";
+        /// <summary>Lane B609 (API 65): the game's index of the place <see cref="MapName"/> names (1..1023); 0 none. Both
+        /// are written by <see cref="ModPlace.Read"/>.</summary>
+        public int Place;
         public string Level = "";
         public long Update = -1;
         public double GameTime, Speed = 1;

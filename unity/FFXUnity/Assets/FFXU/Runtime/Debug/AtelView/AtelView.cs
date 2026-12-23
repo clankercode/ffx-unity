@@ -569,7 +569,7 @@ namespace FFXU.Runtime.DebugTools
 
         private bool HandleInput()
         {
-            if (BugReports.Active) return false; // lane B183: the bug report box owns all input while open
+            if (BugReports.Active || ModKeys.TextInputFocused) return false; // lanes B183, B597: the bug report box, a mod's text field
             var kb = Keyboard.current;
             var gp = Gamepad.current;
 

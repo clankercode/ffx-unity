@@ -150,6 +150,14 @@ namespace FFXU.Runtime.RoomMap
             return IsWorldRevealed(bitmap, worldPos.x, worldPos.z, originX, originZ, cellSize);
         }
 
+        /// <summary>Lane B602: whether the fog never hides <paramref name="marker"/>: its kind (<see cref="AlwaysVisibleMarker"/>), or
+        /// its mod asked for it (<see cref="MapMarker.OverFog"/>).</summary>
+        public static bool AlwaysVisible(in MapMarker marker) => marker.OverFog || AlwaysVisibleMarker(marker.Icon);
+
+        /// <summary>Whether <paramref name="marker"/> is drawn under the current fog state.</summary>
+        public static bool ShowsMarker(bool fogActive, byte[]? bitmap, float originX, float originZ, float cellSize, in MapMarker marker) =>
+            marker.OverFog || ShowsMarker(fogActive, bitmap, originX, originZ, cellSize, marker.Icon, marker.Position);
+
         /// <summary>
         /// Whether the fog mask pass should run: only when the room's guide keeps fog (<paramref name="roomHasFog"/>)
         /// AND the player's "Minimap: fog of war" setting is on (<paramref name="settingEnabled"/>).

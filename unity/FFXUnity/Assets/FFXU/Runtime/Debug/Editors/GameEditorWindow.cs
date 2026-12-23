@@ -220,7 +220,7 @@ namespace FFXU.Runtime.DebugTools
 
             TickOpen();
 
-            if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
+            if (BugReports.Active || ModKeys.TextInputFocused) return; // lanes B183, B597: the bug report box, a mod's text field
             var kb = Keyboard.current;
             var focused = _layer?.panel?.focusController?.focusedElement;
             bool typing = focused is TextField || (focused is VisualElement ve && ve.GetFirstAncestorOfType<TextField>() != null);
