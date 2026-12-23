@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B603, mp-battle-tap): the C ABI of `crate::battle_sync`.
+//
+// Header block: native/include/ffx_unity_core.h.
+
+//! The battle tap.
+use super::with_game;
+use crate::battle_sync::{self, EVENTS, Event, SAVE_BLOCK_LEN, Start, Status};
+use crate::game::Game;
+
+/// Arms the tap (`on` not 0) for battles that start from now on, under the Start rules byte `rules`, or
+/// disarms it. 1 when done; 0 without a game (arming only) or for rules the tap cannot hash.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32 {
+    if on == 0 {
+        battle_sync::disarm();
+        return 1;
+    }
+    unsafe { with_game(g, |_| i32::from(battle_sync::arm(rules))) }
+}
+
+/// The newest tapped battle's start, and its save block when `block` is not null: both of the same
+/// battle. 1 when written, 0 before the first (or without a game), -1 for a null `out` or a `block_cap`
+/// under `SAVE_BLOCK_LEN`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_start(
+    g: *mut Game,
+    out: *mut Start,
+    block: *mut u8,
+    block_cap: u32,
+) -> i32 {
+    if out.is_null() || (!block.is_null() && (block_cap as usize) < SAVE_BLOCK_LEN) {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |_| {
+            // SAFETY: the caller passes at least `block_cap` (>= SAVE_BLOCK_LEN) writable bytes, or null.
+            let block = (!block.is_null()).then(|| std::slice::from_raw_parts_mut(block, SAVE_BLOCK_LEN));
+            let Some(start) = battle_sync::start_into(block) else { return 0 };
+            out.write(start);
+            1
+        })
+    }
+}
+
+/// Where the tap stands: armed, a tapped battle running, its newest accepted turn. 1 when written, 0
+/// without a game or for a null `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |_| {
+            out.write(battle_sync::status());
+            1
+        })
+    }
+}
+
+/// Copies up to `max` tapped events with `seq` after `after` into `out`, oldest first, without
+/// allocating; `lost` (may be null) gets how many after `after` the ring no longer has. Returns the
+/// events copied (0: none, or no game), -1 for a null `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_events(
+    g: *mut Game,
+    after: u64,
+    out: *mut Event,
+    max: u32,
+    lost: *mut u64,
+) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |_| {
+            let room = (max as usize).min(EVENTS);
+            // SAFETY: the caller passes room for `max` events.
+            let (n, gone) = battle_sync::events_into(after, std::slice::from_raw_parts_mut(out, room));
+            if !lost.is_null() {
+                lost.write(gone);
+            }
+            n as i32
+        })
+    }
+}

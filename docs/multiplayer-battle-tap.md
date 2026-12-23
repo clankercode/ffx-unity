@@ -1,0 +1,117 @@
+# Multiplayer: the battle tap
+
+The battle tap watches the battles FFXU plays at the same points as the desktop multiplayer mod. It is what a shared
+battle, or a replay of a desktop recording, is checked with. It only reads the game: it never changes a battle, sends
+nothing, and is off by default.
+
+Code: `native/ffx-unity-core/src/battle_sync.rs`, exports in `src/abi/battle_sync.rs`, C# in
+`Assets/FFXU/Interop/FfxGame.BattleSync.cs`. The protocol is the desktop mod's `docs/design.md`.
+
+## What is captured, and when
+
+| What | The game's function | Moment |
+|---|---|---|
+| Start: seed and save block | `MsBattleExe` `0x00781020`, mode 0 | before it runs, since it draws random numbers and writes the save |
+| Start: label and first strike | the same | after it ran |
+| Turn: number, actor, state hash | `MsRegistInputCue` `0x007b2430` | right after it accepted the cue (it returned non-zero) |
+| Menu point: actor | `TOSetBtlActiveChr` `0x0089bb10` | after it opened a command window |
+| End: result | `AtelBattleEndCallback` `0x00861160` | before it gives the field back |
+
+- **Seed:** the 68 `brnd` words at `0x01135ee0`, `rnd`'s two words at `0x00c42200`, and `g_BtlRandFixed` (u16) at
+  `0x01136410`. As bytes that is the protocol's 282-byte SeedBlock, little-endian, in that order.
+- **Save block:** 0x68C0 bytes at `0x0112ca90`. It is a player's save: never log it or commit it.
+- **Label:** `map << 16 | formation`, from `MsBattleGetNum`. First strike is the i8 at `0x0112a923`: -1 none, 1 the
+  party, 2 the monsters.
+- **Turns** count accepted cues, the battle's first being turn 1. A refused cue (the queue is full) is no turn.
+- **Results** are the protocol's: 1 victory, 2 escape, 3 defeat, 4 aborted, 0 unknown. The game's own end kinds map to
+  them as 2 and 4 victory (4: every monster left or was removed), 3 and 5 escape, 1 defeat, anything else aborted.
+
+A battle can also stop without the end callback: a load, the title, or another battle started over it. The tap then
+reports it as aborted at the first frame boundary that finds no battle, or at the next start. If the tap is disarmed in
+a battle, that battle's end is reported as unknown.
+
+Arming takes effect at the next battle's start, so a battle is tapped whole or not at all.
+
+## The state hash
+
+FNV-1a 32 (offset basis 2166136261, prime 16777619) over these bytes in this order:
+
+1. For each actor slot 0 to 0x1E whose byte `+0xDD2` is not 0, these parts of its 0xF90-byte record. The records start
+   at the pointer held at `0x011334d4`.
+
+   | Offset | Bytes | What |
+   |---|---|---|
+   | `0x00E` | 2 | character id |
+   | `0x594` | 8 | max HP, max MP |
+   | `0x5BC` | 2 | overdrive gauge |
+   | `0x5D0` | 8 | HP, MP |
+   | `0x606` | 18 | statuses and their counters |
+   | `0x65C` | 8 | CTB wait and delay, Cheer to Jinx |
+   | `0xDC8` | 1 | in the battle |
+   | `0xDCC` | 3 | KO, escaped, stone |
+
+2. `g_BtlRandFixed`, 2 bytes, little-endian.
+3. The count of queued commands, 1 byte at `0x0112bde1`. Left out when the rules byte has HashNoCues (`0x80`).
+4. The monsters' private random stream, 4 bytes, little-endian. Only when the rules have both ParityV1 (`0x01`) and
+   ParityV2 (`0x02`).
+
+The moment matters as much as the bytes. After an accepted cue the caller raises some overdrive gauges, which are
+hashed, so a hash taken later in the same update can differ.
+
+FFXU has no private stream for monsters yet, so arming refuses ParityV2. It also refuses duel rules (`0x20`), whose hash
+covers more than the battle's state. Refusing is deliberate: the tap never reports a hash that is quietly wrong.
+
+## Reading it from C#
+
+- `FfxGame.ArmBattleSync(on, rules)` arms or disarms.
+- `FfxGame.ReadBattleSyncEvents(after, buffer, out lost)` copies the events after a sequence number into your buffer.
+  Poll with the last `Seq` you saw. The native side keeps the newest 1024 events; `lost` counts what you missed.
+- `FfxGame.TryBattleSyncStart(out start, block)` gives the newest battle's seed, label and (optionally) save block.
+- `FfxGame.BattleSync()` says whether the tap is armed and running, and the newest turn.
+
+There is no Lua call yet: that is the lane mp-battle-api.
+
+## Recording and comparing
+
+`--battle-tap-record=PATH`, or `FFXU_BATTLE_TAP_RECORD=PATH`, arms the tap when the game starts (rules byte 0) and
+writes every tapped battle to a new file, one JSON object a line, each line as it happens.
+
+**A recording holds a save block.** The file must not exist yet, its folder must, and a path inside a git work tree is
+refused. Keep recordings in the run folder and delete them afterwards.
+
+| `kind` | Fields |
+|---|---|
+| `start` | `version` (1), `battle`, `update`, `scene`, `first_strike`, `encounter` (two bytes), `rules`, `seed` (282 bytes, hex), `seed_digest`, `block` (raw deflate of the save block, hex), `block_len`, `block_digest` |
+| `turn` | `battle`, `update`, `turn`, `actor`, `hash` |
+| `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
+| `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
+
+Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
+can differ between two runs of the same battle, even on one machine, so do not compare it. Two recordings of the same
+battle agree when their `turn` lines have equal `turn`, `actor` and `hash`:
+
+    jq -c 'select(.kind=="turn") | [.turn,.actor,.hash]' a.jsonl > a.turns
+    jq -c 'select(.kind=="turn") | [.turn,.actor,.hash]' b.jsonl > b.turns
+    cmp a.turns b.turns
+
+The first line that differs names the turn the two games split at.
+
+## Tests
+
+- `tools/native.sh test linux --lib -- battle_sync`: the hash, the ring, the hooks and the recorder on a test game. With
+  `FFXU_MP_VECTORS` set to the folder of the multiplayer project's `*-vectors.json` it also checks the published hash
+  vectors (20 of them); without it that test is skipped.
+- `tools/native.sh test linux --test battle_sync_live -- --nocapture`: the real game, developer save 7 and battle 6 on
+  the virtual clock. Needs `FFX_GAME_DIR`. It records the whole battle twice, played by the auto-battle, and compares:
+  13 turns each, all equal (2026-12-23). The recordings go to `FFXU_XLEFT_DIR`, or the temporary folder without it, and
+  are deleted at the end.
+- `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture`: with the tap compiled in and disarmed, a
+  battle plays the same events as before it existed.
+
+## Not done here
+
+- **Driving a battle:** injecting commands, holding a menu, the turn barrier. Lane mp-battle-drive.
+- **ParityV1's seed restore** at the start. The tap reads the seed and never writes it. Lane mp-battle-drive.
+- **ParityV2's private stream.** Lane mp-ai-stream.
+- **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
+  game stay equal for a whole battle; equal hash definitions do not prove that.
