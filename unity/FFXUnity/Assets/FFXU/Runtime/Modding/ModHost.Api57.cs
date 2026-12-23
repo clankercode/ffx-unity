@@ -1,8 +1,8 @@
-// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate, hashes, hex), for mods
-// that build and read binary messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
+// FFXU (lane B596, mp-bytes): mod API 57 — ffxu.bytes (a byte writer and reader, raw deflate, hashes, hex) and ffxu.json,
+// for mods that build and read messages. MoonSharp has no string.pack, its numbers are doubles (no u64, no f32 bits) and its strings are
 // UTF-16. Pure computation: nothing here reaches the game, a file or the network, so it has no permission gate; each
 // call is charged to the mod's budget by the bytes it touches. The byte work itself is in ModBytes.cs and
-// ModInflate.cs.
+// ModInflate.cs, the JSON in ModJson.cs.
 // (API 56 is lane B595's, mp-net.)
 using System;
 using System.Collections.Generic;
@@ -25,6 +25,7 @@ namespace FFXU.Modding
             BytesDeflate(m, bytes);
             BytesHashes(m, bytes);
             ffxu.Set("bytes", ReadOnly(m, bytes, "ffxu.bytes"));
+            ffxu.Set("json", ReadOnly(m, Json(m), "ffxu.json"));
         }
 
         /// <summary>What a call costs that works through <paramref name="n"/> bytes: a few steps, and one per 16 bytes, as
@@ -281,6 +282,38 @@ namespace FFXU.Modding
                 string b = ModBytes.Unhex(s);
                 return b == null ? Refused("not pairs of hex digits") : DynValue.NewString(b);
             }, "unhex"));
+        }
+
+        // ---- ffxu.json --------------------------------------------------------------------------------------------------
+
+        private static Table Json(Mod m)
+        {
+            var json = new Table(m.Script);
+            Action<int> charge = n => m.Budget.Charge(n);
+            json.Set("encode", DynValue.NewCallback((c, a) =>
+            {
+                m.Budget.Charge(4);
+                string text = ModJson.Encode(a[0], charge, out string why);
+                if (text == null) return Refused(why);
+                m.Budget.Charge(text.Length >> 2);
+                return DynValue.NewString(text);
+            }, "encode"));
+            json.Set("decode", DynValue.NewCallback((c, a) =>
+            {
+                string text = a.AsType(0, "ffxu.json.decode", DataType.String).String;
+                m.Budget.Charge(4 + (Math.Min(text.Length, ModJson.MaxText) >> 2));
+                var value = ModJson.Decode(text, m.Script, out string why);
+                return why == null ? value : Refused(why);
+            }, "decode"));
+            json.Set("list", DynValue.NewCallback((c, a) =>
+            {
+                m.Budget.Charge(4);
+                var v = a.AsType(0, "ffxu.json.list", DataType.Table, true);
+                var t = v.IsNil() ? new Table(m.Script) : v.Table;
+                if (!ModJson.MarkList(t, m.Script)) throw new ScriptRuntimeException("ffxu.json.list: the table has a metatable of its own");
+                return DynValue.NewTable(t);
+            }, "list"));
+            return json;
         }
     }
 }
