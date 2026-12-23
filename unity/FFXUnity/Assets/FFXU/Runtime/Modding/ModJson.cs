@@ -41,6 +41,12 @@ namespace FFXU.Modding
 
         private static bool IsMarked(Table t) => t.MetaTable != null && ReferenceEquals(t.MetaTable, ListMeta(t.OwnerScript));
 
+        /// <summary>The data behind one of FFXU's own read-only views (the metatable its prelude makes says so), or the table
+        /// itself. A mod's own object is written as it is, whatever its class and its lock are.</summary>
+        private static Table Behind(Table t) =>
+            t.MetaTable is Table meta && meta.RawGet(ModHost.ViewMark) != null && meta.RawGet("__index") is { Type: DataType.Table } data
+                ? data.Table : t;
+
         private sealed class Refusal : Exception { public Refusal(string why) : base(why) { } }
 
         /// <summary>
@@ -65,7 +71,7 @@ namespace FFXU.Modding
                 case DataType.Boolean: b.Append(v.Boolean ? "true" : "false"); break;
                 case DataType.Number: WriteNumber(b, v.Number); break;
                 case DataType.String: WriteText(b, v.String); break;
-                case DataType.Table: WriteTable(b, EvalJson.Unwrap(v.Table), depth + 1, charge); break;
+                case DataType.Table: WriteTable(b, Behind(v.Table), depth + 1, charge); break;
                 default: throw new Refusal("a " + v.Type.ToLuaTypeString() + " has no JSON");
             }
             if (b.Length > MaxText) throw new Refusal("over 64 KiB");
@@ -116,7 +122,13 @@ namespace FFXU.Modding
             if (double.IsNaN(n) || double.IsInfinity(n)) throw new Refusal("NaN and infinity have no JSON");
             // a whole number without a point or an exponent, as every reader takes an integer
             if (n == Math.Floor(n) && Math.Abs(n) <= 9007199254740992.0) b.Append(((long)n).ToString(CultureInfo.InvariantCulture));
-            else b.Append(n.ToString("R", CultureInfo.InvariantCulture));
+            else
+            {
+                string text = n.ToString("R", CultureInfo.InvariantCulture);
+                // Mono's "R" drops a digit too many for a few numbers in a million
+                bool exact = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double back) && back == n;
+                b.Append(exact ? text : n.ToString("G17", CultureInfo.InvariantCulture));
+            }
         }
 
         private static void WriteText(StringBuilder b, string s)
@@ -138,17 +150,21 @@ namespace FFXU.Modding
             b.Append('"');
         }
 
+        public static DynValue Decode(string text, Script script, out string why) => Decode(text, script, null, out why);
+
         /// <summary>The text's value, or null with <paramref name="why"/>, which says where. A JSON null is nil: an object's
-        /// key is absent, a list has a gap.</summary>
-        public static DynValue Decode(string text, Script script, out string why)
+        /// key is absent, a list has a gap. <paramref name="charge"/> is told of the values as they are read, since many
+        /// small ones cost more than their characters.</summary>
+        public static DynValue Decode(string text, Script script, Action<int> charge, out string why)
         {
             why = "over 64 KiB";
             if (text.Length > MaxText) return null;
-            var r = new Reader(text, script);
+            var r = new Reader(text, script, charge);
             try
             {
                 var v = r.Value(0);
                 r.End();
+                charge?.Invoke(r.Values & 63);
                 why = null;
                 return v;
             }
@@ -159,9 +175,10 @@ namespace FFXU.Modding
         {
             private readonly string _s;
             private readonly Script _script;
-            public int At;
+            private readonly Action<int> _charge;
+            public int At, Values;
 
-            public Reader(string s, Script script) { _s = s; _script = script; }
+            public Reader(string s, Script script, Action<int> charge) { _s = s; _script = script; _charge = charge; }
 
             private char Next => At < _s.Length ? _s[At] : '\0';
 
@@ -193,6 +210,7 @@ namespace FFXU.Modding
 
             public DynValue Value(int depth)
             {
+                if ((++Values & 63) == 0) _charge?.Invoke(64);
                 Space();
                 char c = Next;
                 if (c == '"') return DynValue.NewString(Text());
@@ -228,11 +246,8 @@ namespace FFXU.Modding
             private Table List(int depth)
             {
                 var t = new Table(_script);
-                if (Eat(']'))
-                {
-                    MarkList(t, _script); // so that it is written back as []
-                    return t;
-                }
+                MarkList(t, _script); // so that it is written back as a list, empty or emptied later
+                if (Eat(']')) return t;
                 int i = 0;
                 do t.Set(++i, Value(depth)); while (Eat(','));
                 if (!Eat(']')) throw new Refusal("',' or ']' is missing");

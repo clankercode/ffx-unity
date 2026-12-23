@@ -531,6 +531,46 @@ ffxu.log(d('{\34a\34:1,\34a\34:2}').a)");
         }
 
         [Test]
+        public void JsonWritesAModsOwnObjectNotItsClass()
+        {
+            var said = Run(@"
+local e = ffxu.json.encode
+ffxu.log(e(setmetatable({ hp = 5 }, { __index = { kind = 'cls' }, __metatable = 'locked' })))
+ffxu.log(e(setmetatable({ hp = 5 }, { __index = { kind = 'cls' }, __metatable = false })))
+ffxu.log(e(setmetatable({}, { __index = { kind = 'cls' }, __metatable = 'locked' })))
+ffxu.log(e(ffxu.json) == nil, e(ffxu.settings))");
+            Assert.That(said, Is.EqualTo(new[] { "{\"hp\":5}", "{\"hp\":5}", "{}", "true\t{}" }), "FFXU's own views are still read through (ffxu.json holds functions)");
+        }
+
+        [Test]
+        public void JsonNumbersComeBackExactly()
+        {
+            var script = new MoonSharp.Interpreter.Script();
+            void Same(double x)
+            {
+                string text = ModJson.Encode(MoonSharp.Interpreter.DynValue.NewNumber(x), _ => { }, out string why);
+                Assert.That(why, Is.Null);
+                Assert.That(ModJson.Decode(text, script, out why).Number, Is.EqualTo(x), text);
+            }
+            // doubles whose shortest text ("R") Mono gets wrong, by their bits
+            foreach (long bits in new long[] { 0x3fe3bd6ff9a77ae0, 0x40f6d91c50a5e239, 0x417745687b84a1f1, 0x3f7d6cb69d07a63a, 0x047bcfb638181703 }) Same(BitConverter.Int64BitsToDouble(bits));
+            foreach (double x in new[] { 0.1, 1 / 3.0, double.Epsilon, double.MaxValue, double.MinValue, 1e23, 9007199254740993.0 }) Same(x);
+        }
+
+        [Test]
+        public void ADecodedListStaysAList()
+        {
+            var said = Run(@"
+local d, e = ffxu.json.decode, ffxu.json.encode
+local l = d('[1,2]')
+table.remove(l) table.remove(l)
+ffxu.log(e(l), e(d('[null]')), e(d('[1,null]')), e(d('{\34a\34:null}')), e(d('-0')))
+ffxu.log(e(d('[null,1]')))");
+            Assert.That(said[0], Is.EqualTo("[]\t[]\t[1]\t{}\t0"), "as the docs say: nulls at the end are dropped, -0 is 0");
+            Assert.That(said[1], Does.StartWith("nil\t"));
+        }
+
+        [Test]
         public void BadJsonSaysWhereAndNeverThrows()
         {
             foreach (var bad in new[]
@@ -646,6 +686,16 @@ ffxu.on('update', function() for i = 1, 5 do assert(r:str16() == 'Tidus') end en
             host.Fire(ModEvent.Update);
             Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
             Assert.That(host.Find("b").BudgetSteps, Is.LessThan(500));
+        }
+
+        [Test]
+        public void JsonIsChargedByTheValueToo()
+        {
+            var host = Host(@"
+local s = '[' .. ('[],'):rep(1999) .. '[]]'
+ffxu.on('update', function() assert(#ffxu.json.decode(s) == 2000) end)");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("b").BudgetSteps, Is.GreaterThan(6000 / 4 + 2000));
         }
 
         [Test]

@@ -198,8 +198,11 @@ return function(t, what)
     __pairs = function() return next, t, nil end,
     __ipairs = function() return ipairs(t) end,
     __metatable = false,
+    __ffxu_view = true,
   })
 end";
+        /// <summary>Lane B596: the prelude's mark on the metatable of a view, which a mod's own locked table doesn't have.</summary>
+        internal const string ViewMark = "__ffxu_view";
 
         public sealed partial class Mod
         {

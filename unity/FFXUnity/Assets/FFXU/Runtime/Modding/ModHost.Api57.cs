@@ -315,7 +315,7 @@ namespace FFXU.Modding
             {
                 string text = a.AsType(0, "ffxu.json.decode", DataType.String).String;
                 m.Budget.Charge(4 + (Math.Min(text.Length, ModJson.MaxText) >> 2));
-                var value = ModJson.Decode(text, m.Script, out string why);
+                var value = ModJson.Decode(text, m.Script, charge, out string why);
                 return why == null ? value : Refused(why);
             }, "decode"));
             json.Set("list", DynValue.NewCallback((c, a) =>
