@@ -52,6 +52,32 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B598 mp-native-routes: LANDED 29ac3534b (lane 677dae1c3)
+Multiplayer stage 1, native only. A carried ffx-rust patch (`docs/upstream/ffx-rust-battle-hook-routes.patch`, 8th in
+the list) routes six battle hooks the script interpreter used to call directly, so FFXU's Table::chain hooks see them;
+`native/ffx-unity-core/src/battle_routes.rs` with 7 chain tests (6 fail on the old copy). One Opus 5.6 high review
+round: pass, 0 majors, 4 minors; native 1185/0/4, battle A/B events equal to the unpatched baseline (sha256 f955ee35).
+Batch 273 POSTLAND OK (native clippy/build/install/test, EditMode 66/66). Follow-ups (minor): (a) a native replaced
+by Table::register/wrap is still skipped by scripts, and --hook-census then turns the route on and reports a dead hook
+as firing (latent, no hook does it today): mark replaced entries as hooked or flag them; (b) the bypass doc misses brnd
+0x007988f0, MsSetBtlCommand 0x00792d60, MsSetRamChr 0x0079b4f0 (battle-tap/battle-drive need these); (c) 14 of 1514
+natives have no table entry (Table::chain false): list them in the doc; (d) put the 0.5-5 ns per call cost in the .md.
+
+## B595 mp-net (mod API 56): LANDED f186bec1c (lane c0af40b1b)
+Multiplayer stage 1, owner request 2026-12-23. `ffxu.net`: one link to a multiplayer relay per mod (`net = true` in
+mod.toml plus Settings > Mods > "Allow network mods", off by default; `--allow-network-mods` for one run), relay from
+`--net-relay=URL` or the saved `UserSettings.NetworkRelay` (no default); the host owns the socket, TLS, framing, Hello,
+token, Ping/Ack, resume, resend ring and Bye off the game's thread; event `net_state`. Our own RFC 6455 client
+(Net/NetWebSocket.cs) over a socket the connection owns. Two Opus 5.6 high review rounds (stepped workflow
+`mp-net-review`): r1 2 majors + 3 minors (a ws/wss peer that accepts TCP and then says nothing was never ended by the
+dial limit or Drop; a bad `--net-relay` fell back silently to the saved relay), r2 pass. Batch 274 POSTLAND OK
+917/904/0/13. Tests run against the real relay on loopback (`tools/tests/net_relay_tests.sh`).
+Follow-ups (minor, r2): (a) `Net/NetSession.cs:248,363` with `ResumeBackoff[0] = 0` (:73): every finished resume
+resets `_tries`, so a relay that accepts a resume and closes is dialled again at once (583 connections in 2 s on
+loopback); reset only after the link has been up about 5 s. (b) `Net/NetSession.cs:178` vs `docs/modding.md:3247`:
+an outage longer than the grace time ends in `closed`, not a new session; say so in the guide (the mod must connect
+again) or go on with Fresh(). Routing notes: no NetworkRelay row in Options yet (the relay is set by flag or by hand).
+
 ## B596 mp-bytes (mod API 57): LANDED bd65c39e3 (lane d3a0f15a5)
 Multiplayer stage 1, owner request 2026-12-23. `ffxu.bytes` (little-endian writer/reader, utf8/str16, deflate,
 `inflate(s, max)`, fnv1a, hex), `ffxu.json` (strict, 64 KiB, 8 deep), `ffxu.clock.ms()`; `string.byte` gives 255

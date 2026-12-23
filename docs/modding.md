@@ -2,8 +2,9 @@
 
 FFXU runs small Lua mods beside the game: they read the game's state, react to its events, draw a panel or a toast,
 and ask for the few things the F12 panel can already ask for (speed, pause, a quick save). A mod cannot read or write
-files, start programs, use the network or change the game's memory. A changed file reloads its mod while the game
-runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
+files, start programs or change the game's memory. It cannot use the network either, with one exception the player
+has to allow: a mod that says `net = true` may hold one link to the multiplayer relay the player chose
+([API 56](#api-version-56)). A changed file reloads its mod while the game runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
 from Lua, key binds, the battle's battlers, more events and `ffxu.store`. A mod says which version it needs; an API 1
 mod runs on as before and doesn't see the API 2 calls.
 
@@ -45,6 +46,7 @@ description = "..."      # optional: one-line description shown on the mod's car
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
+net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -90,6 +92,11 @@ Changed from plain Lua:
   (since lane B596; before it `string.byte` gave 63 for 255, a fault in MoonSharp), so a string with one character per
   byte can hold binary data. `string.byte` gives 63 (`?`) for a character above 255; `string.unicode` gives its code.
   `string.format("%c", 0)` is empty: write a zero byte with `string.char(0)`.
+
+**The network.** There is no socket, no URL and no request call. `ffxu.net` ([API 56](#api-version-56)) is the only way
+out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
+network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
+owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -3196,6 +3203,103 @@ and failed to load still counts as on, as the Mods page shows it on.
 if ffxu.mods.enabled("magic-urn-helper") then return end
 ```
 
+## API version 56
+
+`api = 56` in `mod.toml` (lane B595, mp-net). Everything in API 1 to 55 stays; a mod at `api = 55` or lower sees none
+of the API 56 additions.
+
+### `ffxu.net`: one link to a multiplayer relay
+
+A mod can hold one link to an `ffx-multiplayer` relay and exchange whole messages with it. A message is a **frame
+body**: a Lua string with one character for each byte (0 to 255), whose first byte is the message's type. The relay's
+protocol document says what is in each; FFXU does not look inside the mod's messages.
+
+**Who may.** All of these, or every call answers `false, why`:
+
+1. `mod.toml` says `net = true`.
+2. The player turned on Settings › Mods › **Allow network mods** (off by default; `--allow-network-mods` turns it on for
+   one run). Turning it off closes every link at once.
+3. The run has a relay: `--net-relay=URL`, or the player's saved address. There is no built-in one. `URL` is
+   `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or `wss://host[:port]/path`. A bad `--net-relay` is an error,
+   never a fall back to the saved one; so is one without a value (`--net-relay=`, or `--net-relay URL` with a space).
+4. An automated run (`--selftest-*`, `--devsave=`, a benchmark) ignores the saved address and takes only a `--net-relay`
+   on this machine (`127.x.x.x`, `::1`, `localhost`).
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.net.allowed()` | `true`, or `false, why`: whether `connect` would be let through now |
+| `ffxu.net.connect{ name =, color =, features = }` | starts a link and returns it at once, or `false, why`. `name`: 1 to 24 characters, no control characters. `color`: `0xRRGGBBAA`. `features`: what to ask the relay for, a sum of 1 (chat), 2 (boot id, the default) and 4 (host handover). Any other key is an error. One link a mod; one `connect` a second |
+| `link:send(body)` | `true` when queued, else `false` and one word (below) |
+| `link:poll([max])` | the received bodies, oldest first: a list of up to `max` (64 at most, the default), empty when there are none. It stops early after 1 MiB. A closed link still gives what came before its end |
+| `link:state()` | the state's name (below) and a read-only `info` |
+| `link:stats()` | `{ ping, jitter, queued, queued_bytes, waiting, resumes, sent, received }`. `ping` and `jitter` are ms, and nil before the first answer; `queued` is what the relay has not confirmed; `waiting` is what `poll` has not taken |
+| `link:now()` | the relay's clock in ms, estimated, or nil before the first session |
+| `link:close()` | sends what is queued, says goodbye (Bye) and ends the link. The others in the room see the player leave |
+| `ffxu.on("net_state", function(state, why) end)` | the mod's own link changed its state |
+
+`info` holds `player_id`, `handle`, `motd`, `features` (what the relay granted), `boot` (the relay's run, as 16 hex digits
+in a string, or `""`), `session`, `resumed` and `why`. Player ids start at 1; before the first session it is 0.
+
+| State | Meaning |
+| --- | --- |
+| `connecting` | no session yet, or the last one is lost and a new one is being made |
+| `up` | messages flow |
+| `quiet` | nothing heard for 5 s; messages are still taken |
+| `resuming` | the connection broke; FFXU is bringing the same session back. `send` still works, in order |
+| `closed` | the end: this link does nothing more. `why` says the reason; `connect` again for a new one |
+
+**A lost connection.** The relay keeps a player's place for 30 s. FFXU reconnects by itself within that time, sends
+what the relay missed and gives the mod what it missed, each message once and in order; the mod sees `resuming`, then
+`up` with `info.resumed` true and the same `info.session`. When that fails, `net_state("connecting", why)` comes and then
+`up` with a **higher `info.session`**: the mod has a new player id and is in no room, and what was queued for the old
+session is dropped. So compare `info.session` at every `up`.
+
+**What `send` refuses.** `closed`; `offline` (no session yet); `type` (a message FFXU owns: Hello, Ping, ReportPing,
+Resume, Ack, Bye, ReportLink; also Admin, and any type the protocol does not have); `size` (over 1 MiB); `rate` (over 250
+messages or 900 KiB a second, under the relay's own limit); `full` (the relay has not confirmed the last 4,096
+messages or 4 MiB); `bytes` (a character over 255).
+
+**Keep polling.** The inbox holds 4,096 messages or 4 MiB. When it is full the link closes with `inbox full`; FFXU never
+drops a single message in silence. Messages arrive while the game is paused or a room loads. `frame` runs while the
+game is paused and `update` does not, so poll from `frame`. A `HostOffer` or `HostProbe` comes through `poll` like any
+other message, and the mod has to answer it.
+
+**What FFXU does itself.** The socket, TLS (a `wss://` certificate is always checked) and framing; Hello and the
+session's token, which no mod and no log sees; a ping each second, confirmations, reconnecting and Bye. All of it runs
+off the game's thread. A mod that stops, fails, reloads or is switched off says Bye, and so does the game when it quits.
+A link closed while it is `resuming` is `closed` for the mod at once; FFXU then tries for up to 5 s to reach the relay
+once more, only to say Bye. If it cannot (or the game quits, which waits half a second, or **Allow network mods** was
+turned off, after which FFXU dials nothing), the others see a lost player until the relay's 30 s are over.
+
+**When the relay ends it.** A message the relay cannot read ends the link for good, since sending it again would end the
+next one too. So does an operator's kick or ban: the link closes with the relay's words and does not come back by itself.
+
+**Reading bytes.** This Lua's `string.byte` answers 63 for a byte of 255; `string.unicode` answers every byte rightly.
+
+```lua
+-- mod.toml: api = 56, net = true
+local link, why = ffxu.net.connect{ name = "Tidus" }
+if not link then ffxu.log("no link: " .. why) return end
+local session = 0
+ffxu.on("net_state", function(state, why)
+  local _, info = link:state()
+  if state == "up" and info.session ~= session then
+    session = info.session            -- a new session: in no room
+    link:send("\2")                    -- ListRooms
+  elseif state == "closed" then
+    ffxu.ui.toast("Multiplayer: " .. why)
+  end
+end)
+ffxu.on("frame", function()
+  for _, body in ipairs(link:poll()) do
+    if body:unicode() == 0x82 then    -- RoomList: a little-endian count comes first
+      local low, high = body:unicode(2, 3)
+      ffxu.log("rooms: " .. (low + high * 256))
+    end
+  end
+end)
+```
+
 ## API version 57
 
 `api = 57` in `mod.toml` (lane B596, mp-bytes; 56 is lane B595's, mp-net). Everything in API 1 to 55 stays; a mod at
@@ -3446,6 +3550,12 @@ end)
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
   gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `ModNet*Tests` (API 56, lane B595): the gates (the key, the switch, the relay's address, an automated run
+  reaching nothing but this machine); TCP framing; the session against a scripted relay and a clock the test moves
+  (resume, resend, counts, quiet, a full inbox, Bye, the token said nowhere); the link's limits; the Lua calls, what
+  ends a link and who hears `net_state`. `tools/tests/net_relay_tests.sh` runs them with a real relay on this machine
+  (`FFXU_TEST_RELAY_BIN`): TCP and WebSocket, connections cut under load with no message lost, the relay's own protocol
+  vectors, and a self-signed certificate refused. Without it those cases skip.
 - EditMode `NoAutoLifeApi54Tests` (API 54, lane B580): `ffxu.cheats.clear_eternal_autolife` absent at API 53;
   refused without `cheats = true` and with Allow cheat mods off (nothing reaches the game, one log line
   and the answer); queued silently when allowed, with its `done` table; the game's own refusal said once.
