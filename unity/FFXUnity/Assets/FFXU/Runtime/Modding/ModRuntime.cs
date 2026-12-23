@@ -574,6 +574,7 @@ namespace FFXU.Modding
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
+            _host.PollNet(); // lane B595: the mods' links, also while the game is paused
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -1008,7 +1009,7 @@ namespace FFXU.Modding
         {
             StopWatching();
             if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
-            if (_host != null) _host.UnloadAll();
+            if (_host != null) { _host.UnloadAll(); _host.WaitNetEnd(500); } // lane B595: a link's Bye goes out before the process does
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();

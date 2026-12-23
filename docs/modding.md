@@ -86,6 +86,10 @@ Changed from plain Lua:
   over 8,192 items; pattern matching checks the time budget; re-entrant native callbacks (`table.sort`, `string.gsub`,
   metamethods, `xpcall`, `coroutine.resume`) are depth-capped; `rawset` and `table.insert`/`remove`/`sort` refuse the
   read-only `ffxu` tables.
+- A string holds UTF-16 characters, not bytes. `string.byte` and `string.char` round-trip 0 to 255 for every mod
+  (since lane B596; before it `string.byte` gave 63 for 255, a fault in MoonSharp), so a string with one character per
+  byte can hold binary data. `string.byte` gives 63 (`?`) for a character above 255; `string.unicode` gives its code.
+  `string.format("%c", 0)` is empty: write a zero byte with `string.char(0)`.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
