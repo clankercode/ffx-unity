@@ -3458,7 +3458,7 @@ ffxu.ui.window("room", {
 | --- | --- |
 | `id` | required, 1 to 64 characters, one field of that id in a window. The text, the caret and the focus belong to the id, not to the item's place: a chat may add a line above its field while the player types. |
 | `value` | the text to put in the field (see below). |
-| `placeholder` | the grey words of an empty field, 120 characters at most. |
+| `placeholder` | the words of an empty field, dimmer than typed text, 120 characters at most. |
 | `max` | the most characters it takes, 1 to 256, 64 by default. They are counted as `#text` counts them in a mod: most characters are one, an emoji is two (and is never cut in half). |
 | `password` | `true` draws dots, and the text cannot be copied or cut to the clipboard. The mod still gets the text itself. |
 | `focus` | `true` gives the field the keys when it appears, or when `focus` turns `true`. It waits while the window is hidden or something of FFXU's has the input (the loading screen, the Esc menu, a dialog), and a field that a movie or a menu hid has the keys again when it is back. It does not take them from another mod's field, and the player's Esc or click elsewhere ends it (see "Asking again" below). |
@@ -3475,7 +3475,7 @@ own `on_key`. A key still down when the field lets go stays from the game until 
 
 | Input | What it does |
 | --- | --- |
-| click on a field | gives it the keys |
+| click on a field | gives it the keys, with the caret at the end of its text; the next click puts the caret where it is |
 | click anywhere else | takes them away; the game does not get that click |
 | Esc | takes them away, and nothing else: the window stays and the Esc menu does not open |
 | Enter | calls `on_submit`; the field keeps the keys unless the mod changes that |
@@ -3502,7 +3502,7 @@ end}
 A mod may filter from `on_change`, for example `ffxu.ui.set("room", "code", string.upper(text))`: the caret stays
 where the player types.
 
-**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys; without `id` it takes them from whichever field of
+**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys, with the caret at the end of its text; without `id` it takes them from whichever field of
 that window has them. It answers `true`, or `false` and why (no such window, no `text_input` of that id). `true` means
 that the ask was taken, not that the field has the keys: it is looked at once, at the end of the frame. It does nothing
 when the window is not on screen then, when another mod's field has the keys, or when FFXU's own menus, dialogs or
@@ -3515,7 +3515,7 @@ A window with `show = "pc_menu"` is over FFXU's Esc menu, which keeps its keys: 
 **Asking again.** Once the player left a mod's field (Esc, a click elsewhere, the pad's Cancel), that mod's asks,
 `ffxu.ui.focus` and `focus = true` alike, are not heard until it has asked for nothing for one second. An ask made in
 that second is dropped and starts the second again, so a mod that asks from `update` cannot keep the player in a field.
-What the player does with the mod ends the wait at once: a click on a field, a button, list, tab, card, section or flow
+What the player does with the mod ends the wait at once: a click on its window (not the one that left the field), a button, list, tab, card, section or flow
 node of it, a key it bound (`key`), a key over its window (`on_key`), or its action on the Mods page. So "press T to
 chat" and a "Chat" button work straight after an Esc.
 
@@ -3652,12 +3652,19 @@ What the host does with them:
 - **Playout.** The figure is drawn 100 ms behind the newest pose and moves between poses on every frame, so 10 to 20
   poses a second are enough and late, doubled or reordered ones do no harm. Of two poses with the same `t` the one passed
   on last counts. When poses stop it goes on along its `facing` at its `speed` for 250 ms and then stands. A jump of more
-  than 60 units is a teleport, not a slide.
+  than 60 units is a teleport, not a slide. A standing player needs only about one pose a second. A `t` that goes back
+  (the sender's clock was put back) is followed at once from 5 seconds, after four poses from one second, and after
+  the time itself below that.
+- **Silence.** The host never takes a silent figure out: it stands where its last pose left it until the mod hides or
+  removes it, so watch for players who are gone.
 - **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
-  nearest, where there are several), else at the received height.
+  nearest, where there are several). Where the ground rises or falls away from a received height that does not follow it,
+  they stay on that ground, and past the walk mesh's edge at its last height; where the received height leaves the ground
+  (a lift, a ladder, a jump) they take the received height.
 - **Moves.** The member's own standing, walking and running motions, faded from one to the next.
 - **Rooms.** A figure shows only while its newest pose names the room the player is in.
-- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load, the game's full-screen menus, the save screens
+- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load (with the black a Remastered room is held under
+  until its plants are ready), the game's full-screen menus, the save screens
   and the name entry. The tag also hides under the pause menu and the map, while its figure's head is off the screen, and
   where it would lie over the HUD.
 - **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
@@ -3683,7 +3690,7 @@ if not f then ffxu.log(why) return end
 local at, room
 ffxu.on("update", function()
   local s = ffxu.state
-  if not s.leader then return end
+  if not s.leader.x then return end                   -- no leader in this room (yet)
   if room ~= s.map then room, at = s.map, { x = s.leader.x, y = s.leader.y, z = s.leader.z } end
   local t = os.clock() * 1000
   local a = t / 1000 * 0.8                            -- radians: 20 units out, 16 units a second

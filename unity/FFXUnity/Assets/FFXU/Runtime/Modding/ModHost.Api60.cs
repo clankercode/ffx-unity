@@ -49,19 +49,19 @@ namespace FFXU.Modding
             m.Budget.Charge(4);
             var t = FigureSpec(a, 1, "figure:pose");
             if (f.Removed) return FigureRefused(RemoteFigures.Gone);
-            double room = FigureNumber(t, "room", null);
+            double room = FigureNumber(t, "figure:pose", "room", null);
             // a map id of the game is 16 bits
             if (!(room >= 0 && room <= ushort.MaxValue) || room != Math.Floor(room)) return FigureRefused("room out of range");
             var p = new RemotePose
             {
-                T = FigureNumber(t, "t", null),
+                T = FigureNumber(t, "figure:pose", "t", null),
                 Room = (int)room,
-                X = (float)FigureNumber(t, "x", null),
-                Y = (float)FigureNumber(t, "y", null),
-                Z = (float)FigureNumber(t, "z", null),
-                Facing = (float)FigureNumber(t, "facing", 0),
-                Speed = (float)FigureNumber(t, "speed", 0),
-                Gait = (float)FigureNumber(t, "gait", -1),
+                X = (float)FigureNumber(t, "figure:pose", "x", null),
+                Y = (float)FigureNumber(t, "figure:pose", "y", null),
+                Z = (float)FigureNumber(t, "figure:pose", "z", null),
+                Facing = (float)FigureNumber(t, "figure:pose", "facing", 0),
+                Speed = (float)FigureNumber(t, "figure:pose", "speed", 0),
+                Gait = (float)FigureNumber(t, "figure:pose", "gait", -1),
             };
             return f.Playout.Push(p, RemoteFigures.NowMs, out string why) ? DynValue.True : FigureRefused(why);
         }
@@ -90,14 +90,14 @@ namespace FFXU.Modding
             var v = t.Get("model");
             if (create || !v.IsNil())
             {
-                double n = FigureNumber(t, "model", null);
+                double n = FigureNumber(t, fn, "model", null);
                 model = n >= 1 && n <= 255 && n == Math.Floor(n) ? (int)n : 0;
                 if (!RemoteFigures.Supported(model)) { why = RemoteFigures.NoModel; return false; }
             }
             var color = f.Color;
             if (!t.Get("color").IsNil())
             {
-                double n = FigureNumber(t, "color", null);
+                double n = FigureNumber(t, fn, "color", null);
                 if (!(n >= 0 && n <= uint.MaxValue) || n != Math.Floor(n)) { why = "color must be 0xRRGGBBAA"; return false; }
                 uint c = (uint)n;
                 color = new Color32((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c);
@@ -131,12 +131,12 @@ namespace FFXU.Modding
         }
 
         /// <summary>A number of the table; text or nothing where one is needed throws (a NaN goes on, to be refused).</summary>
-        private static double FigureNumber(Table t, string key, double? fallback)
+        private static double FigureNumber(Table t, string fn, string key, double? fallback)
         {
             var v = t.Get(key);
             if (v.Type == DataType.Number) return v.Number;
             if (v.IsNil() && fallback is double d) return d;
-            throw new ScriptRuntimeException($"{FigureFn}: '{key}' must be a number");
+            throw new ScriptRuntimeException($"{fn}: '{key}' must be a number");
         }
     }
 }

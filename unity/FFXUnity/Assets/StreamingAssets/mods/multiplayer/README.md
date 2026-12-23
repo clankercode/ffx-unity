@@ -10,7 +10,8 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 - The room's members: the host, who plays FFXU, whose link is quiet, lost or away, pings. Leave.
 - The others who are in the same room of the game walk there as figures with their names, and the window says where each
   member is.
-- A short cut of the network does not lose the room: FFXU's link resumes it.
+- A short cut of the network does not lose the room: FFXU's link resumes it. When the relay itself goes, the window names
+  the room that went with it.
 
 ## Turning it on
 
@@ -49,8 +50,8 @@ What is sent, in a Wander room only and while the link is up:
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
-- It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey, "needs a later
-  version".
+- It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey; a line under the list
+  says that they need a later version of the mod.
 - It claims no Pose capability, in the Hello or anywhere else.
 - It drops channels 3, 9 and 10 (battles, duels, blitzball duels) unread and sends nothing on them.
 - FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
@@ -61,8 +62,9 @@ What is sent, in a Wander room only and while the link is up:
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped after
-  (at most 18,476 in the tests' floods, a whole room at once included). Of what waits to be read, only a member's newest
-  update, link state and announce count, and only the room's newest settings.
+  (measured, in rooms of 8 and of 16: at most 17,044 in the tests' floods, a whole room at once included, and 17,682 in
+  1,191 random mixes). Of what waits to be read, only a member's newest update, link state and announce count, and only the
+  room's newest settings and table of pings: a game that stood still for two minutes comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more. **Several at once can**: the link then closes with "inbox full", and the player is out of the
   room. So can one at under 10 frames a second. This version cannot remove a member, even as the host.

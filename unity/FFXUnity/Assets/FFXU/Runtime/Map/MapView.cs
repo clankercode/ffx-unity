@@ -1167,7 +1167,8 @@ namespace FFXU.Runtime.RoomMap
             _holding = !_state.Active && _captured && held;
             bool capture = _state.Active || _holding;
             if (capture != _captured) { _captured = capture; host.Capture(this, capture); }
-            if (_state.Current != MapOpenState.Phase.Open || !focused || consumed) return;
+            // lane B597: the arrows move the caret of a mod's text field, not the map under it
+            if (_state.Current != MapOpenState.Phase.Open || !focused || consumed || ModKeys.TextInputFocused) return;
 
             var mouse = Mouse.current;
             float turn = 0, tilt = 0, zoom = 0;
