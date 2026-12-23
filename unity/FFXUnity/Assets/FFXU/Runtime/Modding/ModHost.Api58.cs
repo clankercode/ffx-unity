@@ -83,8 +83,8 @@ namespace FFXU.Modding
 
     public sealed partial class ModHost
     {
-        /// <summary>Lane B597: a mod's ask for the keys since the view last looked (the last one counts): give them to
-        /// <see cref="Input"/>, or with none, take them from the window's field.</summary>
+        /// <summary>Lane B597: a mod's ask for the keys: give them to <see cref="Input"/>, or with none, take them from the
+        /// window's field.</summary>
         internal struct FocusAsk
         {
             internal ModWindow Window;
@@ -92,14 +92,29 @@ namespace FFXU.Modding
             /// <summary>From an item's <c>focus = true</c>: it waits for its window and for the input to be free.</summary>
             internal bool Waits;
         }
-        private FocusAsk _focusAsk;
 
-        /// <summary>The ask since the last look, which is then gone from here.</summary>
-        internal FocusAsk TakeFocusAsk()
+        public sealed partial class Mod
         {
-            var ask = _focusAsk;
-            _focusAsk = default;
-            return ask;
+            /// <summary>API 58: this mod's ask since the view last looked (its last one counts).</summary>
+            internal FocusAsk Focus;
+            /// <summary>API 58: a <c>focus = true</c> of this mod that has not been answered yet: its window is hidden, or
+            /// FFXU has the input.</summary>
+            internal FocusAsk FocusWaiting;
+            /// <summary>API 58: the player left this mod's field. Its asks are refused until it has made none for
+            /// <see cref="ModTextFields.QuietSeconds"/>, or the player does something with the mod.</summary>
+            internal bool FocusShut;
+            /// <summary>API 58: when the player left, or the last ask refused since (the windows' clock).</summary>
+            internal double FocusShutAt;
+            /// <summary>API 58: the frame of the player's last click or key for this mod.</summary>
+            internal int FocusActedFrame = -1;
+        }
+
+        /// <summary>API 58: the player clicked something of the mod or pressed a key of it, so its asks for the keys are
+        /// the player's wish again.</summary>
+        private static void PlayerActs(Mod m)
+        {
+            m.FocusShut = false;
+            m.FocusActedFrame = FFXU.Runtime.ModKeys.Frame;
         }
 
         private void Api58(Mod m, Table ui) => ui.Set("focus", DynValue.NewCallback((c, a) => FocusInput(m, a), "focus"));
@@ -118,7 +133,7 @@ namespace FFXU.Modding
                 for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == item.String) input = w.Inputs[i];
                 if (input == null) return Answer($"no text_input '{item.String}' in window '{windowId}'");
             }
-            _focusAsk = new FocusAsk { Window = w, Input = input };
+            m.Focus = new FocusAsk { Window = w, Input = input };
             return DynValue.True;
         }
 
@@ -159,7 +174,7 @@ namespace FFXU.Modding
                 changed = true;
             }
             bool wants = t.Get("focus").CastToBool();
-            if (wants && !input.WantsKeys) _focusAsk = new FocusAsk { Window = w, Input = input, Waits = true };
+            if (wants && !input.WantsKeys) m.Focus = new FocusAsk { Window = w, Input = input, Waits = true };
             input.WantsKeys = wants;
             int version = input.TextVersion;
             input.SetText(ModTextInput.Clean(input.Text, max));
