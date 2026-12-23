@@ -57,6 +57,15 @@ While the block is borrowed these are refused. Each is logged once per battle
 The game packs a save and writes its file at different moments. A pack taken while the block was borrowed stays
 refused after the restore too, until the game packs the player's own block again.
 
+## Edits refused while borrowed
+
+FFXU's own edits of the live block would change the host's game in this battle and be gone with the restore. While
+the block is borrowed they answer "Not during a shared multiplayer battle." and write nothing: the save editor, the
+grants (AP, items, primers, airship places, blitzball goals), the ability curator (its repeat too), renaming a
+character, the soundtrack switch and a cloister skip. A cloister skip that is running stops. The name entry screen is
+the game's own and is left alone: a refusal there would leave the player stuck in it. Test:
+`the_editor_and_grants_are_refused_while_borrowed`.
+
 ## Every exit
 
 The native side restores by itself; C# need not ask.

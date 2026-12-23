@@ -130,6 +130,10 @@ fn guard() -> MutexGuard<'static, Guard> {
     GUARD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What an edit of the live block says while it is borrowed: it would change the host's game in this battle and be
+/// gone with the restore. For the player.
+pub(crate) const NOT_WHILE_BORROWED: &str = "Not during a shared multiplayer battle.";
+
 /// Whether the live block is borrowed.
 pub(crate) fn borrowed() -> bool {
     guard().borrowed
