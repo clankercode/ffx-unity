@@ -1,6 +1,7 @@
 -- The multiplayer window: the link, the player's name and colour, the room list, create and join, and the room's members.
 -- It draws what main.lua's `app` holds and calls app's functions; it knows nothing of messages.
 local Room = require("lib.room")
+local MODELS = require("lib.avatars").MODELS
 local lobby = {}
 lobby.__index = lobby
 
@@ -46,6 +47,7 @@ function lobby.new(app)
     form = { name = type(store.name) == "string" and store.name or "Player",
       code = "", password = "", room_name = "", room_password = "", max = 8 },
     color = lobby.PALETTE[store.color] and store.color or 1,
+    avatar = MODELS[store.avatar] and store.avatar or 0, -- 0: Auto
   }, lobby)
   self:menu()
   return self
@@ -97,6 +99,23 @@ function lobby:typing(now) return self.typed_ms ~= nil and now - self.typed_ms <
 -- Text the mod puts into a field itself: the window's own `value` would leave the player's typing alone.
 function lobby:put(id, key, text) self.form[key], self.set[id] = text, text end
 
+-- Whom the others see us as: two rows of four, Auto first.
+function lobby:avatar_items(items)
+  local function pick(id)
+    self.avatar = tonumber(id)
+    ffxu.store.avatar = self.avatar
+    self:changed()
+  end
+  local rows = { {}, {} }
+  for i = 0, #MODELS do
+    local row = rows[i < 4 and 1 or 2]
+    row[#row + 1] = { id = tostring(i), label = MODELS[i] or "Auto", active = i == self.avatar }
+  end
+  items[#items + 1] = { "text", "Avatar", color = "muted" }
+  items[#items + 1] = { "tabs", rows[1], id = "avatar", on_click = pick }
+  items[#items + 1] = { "tabs", rows[2], id = "avatar_2", on_click = pick }
+end
+
 function lobby:link_items(items, state)
   local s = STATES[state]
   items[#items + 1] = { "row", "Link", s[1], color = s[2] }
@@ -126,6 +145,7 @@ function lobby:link_items(items, state)
   end
   items[#items + 1] = { "tabs", rows[1], id = "color", on_click = pick }
   items[#items + 1] = { "tabs", rows[2], id = "color_2", on_click = pick }
+  self:avatar_items(items)
   items[#items + 1] = { "button", "Connect", on_click = function()
     ffxu.store.name = self.form.name
     self.app.connect(self.form.name, lobby.PALETTE[self.color][2])
@@ -207,6 +227,7 @@ function lobby:room_items(items)
   items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
   items[#items + 1] = { "row", "Players", room:players() .. " of " .. room.max_players }
   items[#items + 1] = { "cards", cards, id = "members", max_height = 320 }
+  self:avatar_items(items)
   items[#items + 1] = { "button", "Leave the room", on_click = function() self.app.leave() end }
 end
 
