@@ -315,7 +315,7 @@ talk.__index = talk
 -- Our side of the chat. send(message): true when the link took it. changed(scope): there is something new to see.
 -- lines[scope]: { text, handle, color, from, to, mine, history } in the order they came; without a handle it is nobody's.
 function chat.new(send, changed)
-  chat.talk = setmetatable({ send = send, changed = changed or function() end, granted = false, listen = 0,
+  chat.talk = setmetatable({ send = send, changed = changed or function() end, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
   chat.talk:forget()
   return chat.talk
@@ -326,21 +326,30 @@ function talk:forget()
   self.seen, self.order, self.next = {}, {}, 1
   -- the last line held of World and of each region, by scope_key(); of which of them the relay has told us all up to there
   self.have, self.whole, self.catching = {}, {}, {}
-  self.code = nil
+  self.code, self.partner = nil, nil
   for _, line in ipairs(self.lines[PARTY]) do line.mid = nil end -- another line has that id there
 end
 
 -- World has one numbering of its lines, and so has each region.
 local function key(scope, region) return scope == WORLD and "world" or region end
 
+-- What was sent and not answered: nobody will say now whether it arrived. refused(said, reason, retry_ms): the window's.
+local function give_up(self)
+  local pending = self.pending
+  self.pending = {}
+  if self.refused then for _, said in pairs(pending) do self.refused(said, 0, 0) end end
+end
+
 -- A new session: nothing is subscribed. info: the link's.
 function talk:welcome(info)
+  give_up(self)
   self.granted, self.me, self.sent = info.features % 2 == 1, info.player_id, nil
   if info.boot == "" or info.boot ~= self.boot then self:forget() end
   self.boot, self.catching = info.boot, {}
   self.changed()
 end
 function talk:closed()
+  give_up(self)
   self.granted, self.sent = false, nil
   self.changed()
 end
@@ -392,7 +401,18 @@ function take.Said(self, m)
   if known(self, m.mid) then return end
   local line = { text = m.text, mid = m.mid, from = m.from, to = m.to, mine = m.from == self.me, history = history }
   if m.from ~= 0 then line.handle, line.color = m.handle, m.color end
+  if line.mine then
+    local said = self.pending[m.cid]
+    self.pending[m.cid] = nil
+    line.to_handle = said and said.to_handle
+  elseif m.scope == DM and m.from ~= 0 and not self.partner then self.partner = { id = m.from, handle = m.handle } end
   add(self, m.scope, line)
+end
+
+function take.ChatRefused(self, m)
+  local said = self.pending[m.cid]
+  self.pending[m.cid] = nil
+  if said and self.refused then self.refused(said, m.reason, m.retry_ms) end
 end
 
 function take.ChatHistoryDone(self, m)
@@ -411,6 +431,16 @@ function talk:take(body)
   local message, why = chat.decode(body)
   if not message then return why end
   if take[message.type] then take[message.type](self, message) end
+end
+
+-- Says a line (from chat.normalize); a DM goes to `partner`. True when the link took it: the relay answers with the line
+-- itself, or why not.
+function talk:say(scope, text)
+  local to = scope == DM and self.partner or nil
+  local cid = self.cid % 0xFFFFFFFF + 1
+  if not self.send({ type = "Say", scope = scope, to = to and to.id or 0, cid = cid, flags = 0, text = text }) then return false end
+  self.cid, self.pending[cid] = cid, { scope = scope, text = text, to_handle = to and to.handle }
+  return true
 end
 
 -- Tells the relay what we hear, whenever that is something else than it knows: `listen`, our region, our room of the game.
@@ -437,6 +467,8 @@ function chat.settings(self)
       + (DMS[s.chat_dms] or chat.DM_ROOM)
   end
   ffxu.ui.settings({
+    { key = "chat", kind = "bool", label = "Chat", default = false,
+      description = "Ask the relay for chat. Counts from the next Connect on." },
     { key = "chat_world", kind = "bool", label = "World chat", default = true, on_change = read,
       description = "Hear what is said to everybody on the relay." },
     { key = "chat_region", kind = "bool", label = "Region chat", default = true, on_change = read,

@@ -361,20 +361,22 @@ namespace FFXU.Tests
             public readonly ModState State = new ModState { Map = 7, Update = 1 };
             public readonly ModHost Host;
             public NetLink Link;
+            public NetHello Hello;
             public double Now = 1000;
             public long MostSteps;
             private long _linkMs = 1000, _heardMs;
             private int _read;
 
-            public Player(string dir, uint features = 7, ulong boot = 99, bool connect = true)
+            public Player(string dir, uint features = 7, ulong boot = 99, bool connect = true, bool chat = true)
             {
                 RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
-                Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
+                Host.NetOpen = (address, hello) => { Hello = hello; return Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false); };
                 Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
                 Assert.That(Mod.Running, Is.True, Mod.Error);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
+                if (chat) Assert.That(Host.StepModSetting(Id, "chat", 1), Is.True);
                 Frame(250);
                 if (!connect) return;
                 Click("lobby", "Connect");
@@ -464,6 +466,29 @@ namespace FFXU.Tests
                 for (int i = 0; i < w.Count; i++)
                     if (w.Items[i].Kind == ModItemKind.Button && w.Items[i].Text == button) { Host.Click(w, i); return; }
                 Assert.Fail("no button " + button + " in:\n" + Text(window));
+            }
+
+            private int Index(string id)
+            {
+                var w = Window("chat");
+                for (int i = 0; w != null && i < w.Count; i++) if (w.Items[i].Id == id) return i;
+                return -1;
+            }
+            public ModItem Item(string id) => Index(id) < 0 ? null : Window("chat").Items[Index(id)];
+            public void Pick(string tabs, string tab) => Host.ClickTab(Window("chat"), Index(tabs), tab);
+            public string Field => Item("line")?.Input.Text;
+            public void Type(string text) { Host.InputChanged(Window("chat"), Item("line").Input, text); }
+            public void Enter() => Host.InputSubmitted(Window("chat"), Item("line").Input);
+            /// <summary>The state byte of the newest Pose sent.</summary>
+            public byte PoseState()
+            {
+                Link.Pump();
+                return Dialer.All.SelectMany(c => c.Written).Last(b => b[0] == 0x06 && b[1] == 1)[11 + 28];
+            }
+            public void Stand()
+            {
+                State.HasLeader = true;
+                State.LeaderModel = "c001"; State.LeaderKey = 1;
             }
 
             /// <summary>The mod's own chat messages since the last call, as hex.</summary>
@@ -643,6 +668,232 @@ namespace FFXU.Tests
             p.Frames(60);
             Assert.That(p.Kept(World).Length, Is.EqualTo(200));
             Assert.That((p.Kept(World).First(), p.Kept(World).Last()), Is.EqualTo(("Yuna: line 61", "Yuna: line 260")));
+        }
+
+        // ---- the window ----------------------------------------------------------------------------------------------
+
+        private static string SayHex(byte scope, uint cid, string text, uint to = 0) =>
+            FakeRelay.Hex(FakeRelay.Body(0x12, w => { w.Write(scope); w.Write(to); w.Write(cid); w.Write((byte)0); FakeRelay.Str(w, text); }));
+        private static byte[] Refused(uint cid, byte reason, uint retry = 0) =>
+            FakeRelay.Body(0x96, w => { w.Write(cid); w.Write(reason); w.Write(retry); });
+
+        [Test]
+        public void ChatIsAskedForOnlyWhenThePlayerTurnedItOn()
+        {
+            using (var p = new Player(_dir, chat: false, features: 6))
+            {
+                Assert.That(p.Hello.Features, Is.EqualTo(6u));
+                p.Host.BoundKey(Id, "chat");
+                p.Frames(30);
+                Assert.That(p.Window("chat"), Is.Null, "no chat, no window");
+            }
+            using (var p = new Player(_dir))
+            {
+                Assert.That(p.Hello.Features, Is.EqualTo(7u));
+                p.Frames(20);
+                Assert.That(p.Window("chat"), Is.Not.Null);
+            }
+        }
+
+        [Test]
+        public void WhatIsWrittenIsSaidInTheScopeThatIsOpen()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Frames(20);
+            p.Chat();
+            Assert.That(p.Field, Is.Null, "no field before it is asked for");
+            p.Host.BoundKey(Id, "chat");
+            Assert.That(p.Field, Is.EqualTo(""));
+            p.Type("  hello   there ");
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(World, 1, "hello there") }));
+            Assert.That(p.Field, Is.EqualTo(""), "and the field is ready for the next");
+            p.Say(Said(World, 50, "hello there", from: 9, handle: "Tidus", cid: 1));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Tidus: hello there" }), "it stands there when the relay says it");
+            p.Pick("scope", "0");
+            p.Type("to the party");
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Party, 2, "to the party") }));
+            p.Type("   ");
+            p.Enter();
+            Assert.That(p.Field, Is.Null, "an empty line closes it");
+            Assert.That(p.Chat(), Is.Empty);
+            p.Host.WindowKey(p.Window("chat"), "Enter");
+            Assert.That(p.Field, Is.EqualTo(""), "Enter over the window opens it");
+        }
+
+        [Test]
+        public void ARefusedLineIsExplainedAndKept()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Host.BoundKey(Id, "chat");
+            p.Type("quick");
+            p.Enter();
+            p.Say(Refused(1, 1, 2400));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "* Too fast: wait 3 s." }));
+            Assert.That(p.Field, Is.EqualTo("quick"));
+            p.Enter();
+            p.Type("next");
+            p.Say(Refused(2, 7));
+            Assert.That(p.Kept(World).Last(), Is.EqualTo("* You said that already. (quick)"));
+            Assert.That(p.Field, Is.EqualTo("next"), "what is being written stays");
+            p.Say(Refused(77, 1));
+            Assert.That(p.Kept(World).Length, Is.EqualTo(2), "nobody asked");
+            // never sent at all
+            p.Chat();
+            p.Type(new string('x', 201));
+            p.Enter();
+            p.Pick("scope", "0");
+            p.Type("anybody?");
+            p.Enter();
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That(p.Kept(World).Last(), Is.EqualTo("* That line is too long."));
+            Assert.That(p.Kept(Party), Is.EqualTo(new[] { "* Join a room to talk to your party." }));
+            Assert.That(p.Field, Is.EqualTo("anybody?"));
+        }
+
+        [Test]
+        public void EveryReasonHasItsWords()
+        {
+            var lua = Libraries();
+            var words = Enumerable.Range(0, 12).Select(r => lua.DoString($"return require('lib.chat_ui').refusal({r}, 61000, 2)").String).ToList();
+            Assert.That(words.Distinct().Count(), Is.EqualTo(12), string.Join("\n", words));
+            Assert.That(words[5], Does.Contain("61 s"));
+            Assert.That(lua.DoString("return require('lib.chat_ui').refusal(5, 3600000, 2)").String, Does.Contain("60 min"));
+            Assert.That(lua.DoString("return require('lib.chat_ui').refusal(99, 0, 2)").String, Is.EqualTo("The relay did not take that line."));
+        }
+
+        [Test]
+        public void ALineTheLinkLostIsNotForgotten()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Host.BoundKey(Id, "chat");
+            p.Type("are you there");
+            p.Enter();
+            p.Cut();
+            p.Greet(21, 99, 7, refuse: true);
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "* The connection was lost: that line may not have arrived." }));
+            Assert.That(p.Field, Is.EqualTo("are you there"));
+        }
+
+        [Test]
+        public void ThePoseSaysThatWeWrite()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join();
+            p.Frames(20);
+            Assert.That(p.PoseState() & 64, Is.EqualTo(0));
+            p.Host.BoundKey(Id, "chat");
+            p.Frames(10);
+            Assert.That(p.PoseState() & 64, Is.EqualTo(64));
+            p.Enter();
+            p.Frames(10);
+            Assert.That(p.PoseState() & 64, Is.EqualTo(0), "closed");
+            p.Host.BoundKey(Id, "chat");
+            p.Type("hm");
+            p.Frames(110, 100);
+            Assert.That(p.PoseState() & 64, Is.EqualTo(0), "left alone: a mod is not told of an Esc");
+            Assert.That(p.Field, Is.EqualTo("hm"));
+            p.Type("hmm");
+            p.Frames(10);
+            Assert.That(p.PoseState() & 64, Is.EqualTo(64));
+        }
+
+        [Test]
+        public void TheWindowShowsTheNewestLinesAndTurnsBack()
+        {
+            using var p = new Player(_dir);
+            p.Say(Enumerable.Range(1, 40).Select(n => Said(World, (ulong)n, "line " + n, seq: (ulong)n)).ToArray());
+            p.Frames(60);
+            Assert.That(p.Text("chat"), Does.Contain("Text Yuna").And.Contain("Text line 40").And.Not.Contain("line 20\n"));
+            var name = p.Window("chat").Items.First(i => i.Text == "Yuna");
+            Assert.That(name.Color, Is.EqualTo(0xBA68C8FFu), "in the colour the relay gives");
+            p.Pick("todo", "earlier");
+            Assert.That(p.Text("chat"), Does.Not.Contain("line 40"));
+            string page = p.Text("chat");
+            p.Say(Said(World, 90, "line 41", seq: 41));
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Is.EqualTo(page), "a new line does not move what is being read");
+            p.Pick("todo", "latest");
+            Assert.That(p.Text("chat"), Does.Contain("line 41"));
+            // long lines: fewer of them, and each whole
+            string emoji = string.Concat(Enumerable.Repeat("\U0001F600", 200));
+            p.Say(Said(World, 91, emoji, seq: 42));
+            p.Frames(20);
+            var w = p.Window("chat");
+            Assert.That(string.Concat(Enumerable.Range(0, w.Count).Select(i => w.Items[i].Text).Where(t => t.StartsWith("\U0001F600", StringComparison.Ordinal))), Is.EqualTo(emoji));
+            Assert.That(w.Count, Is.LessThan(ModHost.MaxItems));
+        }
+
+        [Test]
+        public void ANewLineElsewhereIsCountedOnItsTab()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Say(Said(Party, 1, "psst"), Said(3, 2, "you there?", to: 9), Said(Party, 3, "old", flags: 1));
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Does.Contain("Tabs Party (1) | Region | World | DM (1)"));
+            p.Pick("scope", "3");
+            Assert.That(p.Text("chat"), Does.Contain("Tabs Party (1) | Region | World | DM\n").And.Contain("Text Yuna (to you)").And.Contain("Text With Yuna"));
+            p.Host.BoundKey(Id, "chat");
+            p.Chat();
+            p.Type("yes");
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(3, 1, "yes", to: 7) }));
+            p.Say(Said(3, 4, "yes", from: 9, handle: "Tidus", to: 7, cid: 1));
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Does.Contain("Text To Yuna"));
+        }
+
+        [Test]
+        public void RegionChatIsGreyWithoutThePlace()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            bool old = p.Mod.Script.DoString("return ffxu.api").Number < 65;
+            Assert.That(p.Item("scope").Tabs[1].Disabled, Is.EqualTo(old));
+            Assert.That(p.Text("chat").Contains("Region chat needs a newer FFXU"), Is.EqualTo(old));
+            p.Place(3);
+            p.Frames(200);
+            p.Host.BoundKey(Id, "chat");
+            Assert.That(p.Item("scope").Tabs[1].Disabled, Is.False);
+            p.Pick("scope", "1");
+            p.Chat();
+            p.Type("aloha");
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Region, 1, "aloha") }));
+        }
+
+        /// <summary>Sixteen in the room, the window open, and at once all the history the relay keeps.</summary>
+        [Test]
+        public void AJoinWithAllItsHistoryStaysUnderTheFreeSteps()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            string text = string.Concat(Enumerable.Repeat("a line of words ", 12));
+            string[] codes = { "BCDF", "BCDG", "BCDH" };
+            int round = 0;
+            foreach (string words in new[] { "short", text, string.Concat(Enumerable.Repeat("\U0001F600", 200)) })
+            {
+                string code = codes[round++];
+                p.Say(FakeRelay.RoomLeft(0));
+                p.Frames(20);
+                p.MostSteps = 0;
+                ulong at = (ulong)words.Length * 1000;
+                var history = Enumerable.Range(1, 50).Select(n => Said(Party, at + (ulong)n, words, flags: 1, seq: (ulong)n));
+                var world = Enumerable.Range(1, 50).Select(n => Said(World, at + 100 + (ulong)n, words, flags: 1, seq: at + (ulong)n));
+                p.Say(new[] { Player.Room(code, more) }.Concat(history).Append(FakeRelay.ReplayDone(0)).Concat(world).Append(HistoryDone(World, at + 50)).ToArray());
+                p.Pick("scope", "0");
+                p.Frames(120);
+                Assert.That(p.Kept(Party).Length, Is.EqualTo(50));
+                TestContext.Out.WriteLine($"history of {words.Length} letters a line, 16 in the room: most {p.MostSteps} steps");
+                Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            }
         }
     }
 }

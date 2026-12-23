@@ -1,0 +1,268 @@
+-- The chat window: what was said, a scope at a time, and the field to write in. It draws what lib/chat.lua's talk holds.
+-- There is no call to scroll a window's body, so it shows as many of the newest lines as fit, and "Earlier" turns back.
+local Chat = require("lib.chat")
+local ui = {}
+ui.__index = ui
+
+local WINDOW = "chat"
+local PARTY, REGION, WORLD, DM = Chat.PARTY, Chat.REGION, Chat.WORLD, Chat.DM
+local ORDER, NAMES = { PARTY, REGION, WORLD, DM }, { [PARTY] = "Party", [REGION] = "Region", [WORLD] = "World", [DM] = "DM" }
+-- The lines get this many rows of text of about this many letters each, a handle's row counted; the most lines of a page.
+local ROWS, LETTERS, PAGE = 14, 50, 14
+-- A window's text item takes no more than this.
+local ITEM = 200
+local DRAW_MS, BUSY_DRAW_MS = 200, 1000
+-- A mod is not told that its field lost the keys (Esc, a click elsewhere): after this long without a letter nobody types.
+local IDLE_MS = 10000
+-- Enter is the game's own Confirm, which no mod can bind: the first of these that is free opens the field, and Enter does
+-- while the pointer is over the window.
+local KEYS, KEY_NAMES = { "Slash", "L", "N", "B" }, { Slash = "/" }
+
+local function wait(ms)
+  local s = math.max(1, math.ceil(ms / 1000))
+  return s < 120 and s .. " s" or math.ceil(s / 60) .. " min"
+end
+local NO_SCOPE = { [PARTY] = "Join a room to talk to your party.", [REGION] = "Region chat is off, or you are in no region yet.",
+  [WORLD] = "World chat is off in Settings, Mods." }
+local REFUSED = {
+  [0] = "The connection was lost: that line may not have arrived.",
+  [1] = function(ms) return "Too fast: wait " .. wait(ms) .. "." end,
+  [2] = "That line is too long.", [3] = "There is nothing in that line.", [4] = "They are not online.",
+  [5] = function(ms) return "The relay's operator muted you: " .. wait(ms) .. " left." end,
+  [7] = "You said that already.", [8] = "They take no direct messages from you.",
+  [9] = "They left: that line may not have arrived.", [10] = "You cannot write to them.",
+  [11] = "World chat is turned off on this relay.",
+}
+-- Why a line was not said, in words. reason: the relay's (its document, 6.7), 0 for a lost connection.
+function ui.refusal(reason, retry_ms, scope)
+  if reason == 6 then return NO_SCOPE[scope] or REFUSED[10] end
+  local words = REFUSED[reason] or "The relay did not take that line."
+  return type(words) == "function" and words(retry_ms) or words
+end
+
+local function hex(color) return string.format("#%06x", math.floor(color / 0x100)) end
+
+-- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in, missing() = why there is no region chat,
+-- region_name() }.
+function ui.new(talk, where)
+  local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
+    draft = "", back = 0, unread = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
+  talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
+  self:menu()
+  return self
+end
+
+function ui:menu()
+  ffxu.menu.toggle("chat", "Show the chat window", function()
+    self:show(not self.shown)
+    return self.shown
+  end, { description = "With a relay that chats, and Chat turned on in Settings, Mods.", checked = self.shown })
+end
+
+function ui:show(on)
+  self.shown, ffxu.store.chat_shown = on, on
+  if not on then
+    self.writing = false
+    ffxu.ui.close(WINDOW)
+  end
+  self.dirty = true
+end
+
+-- Takes a key once there is a relay that chats: who does not chat keeps them all.
+function ui:bind()
+  if self.key then return end
+  for _, key in ipairs(KEYS) do
+    local ok, bound = ffxu.keys.bind("chat", key, "Write a chat line")
+    if ok then self.key = KEY_NAMES[bound] or bound return end
+  end
+end
+
+-- Something was said in a scope, or (no line) what the window says of the relay changed.
+function ui:heard(scope, line)
+  self.dirty = true
+  if self.talk.granted then self:bind() elseif self.drawn then
+    self.writing, self.drawn = false, false
+    ffxu.ui.close(WINDOW)
+  end
+  if not line then
+    if scope == self.scope then self.back = 0 end
+  elseif scope ~= self.scope then
+    if line.handle and not line.history and not line.mine then self.unread[scope] = math.min(99, (self.unread[scope] or 0) + 1) end
+  elseif self.back > 0 then self.back = math.min(self.back + 1, Chat.KEPT - 1) end -- the page that is read stays
+end
+
+-- Why nothing can be said in a scope now, or nil.
+function ui:closed(scope)
+  if scope == REGION and self.where.missing() then return self.where.missing() end
+  if scope == PARTY and not self.where.room:joined() then return NO_SCOPE[PARTY] end
+  if scope == REGION and (self.where.region() == 0 or bit32.band(self.talk.listen, Chat.HEAR_REGION) == 0) then return NO_SCOPE[REGION] end
+  if scope == WORLD and bit32.band(self.talk.listen, Chat.HEAR_WORLD) == 0 then return NO_SCOPE[WORLD] end
+  if scope == DM and not self.talk.partner then return "Nobody to write to yet." end
+end
+
+function ui:pick(scope)
+  self.scope, self.back, self.unread[scope] = scope, 0, nil
+  self:draw(ffxu.clock.ms())
+end
+
+-- Is the player writing a line? For the others, who see it over our figure.
+function ui:typing(now) return self.writing and now - self.touched < IDLE_MS end
+
+-- Opens the field and gives it the keys.
+function ui:write()
+  if not self.talk.granted then return end
+  if not self.shown then
+    self:show(true)
+    self:menu()
+  end
+  self.touched, self.writing = ffxu.clock.ms(), true
+  self:draw(self.touched)
+  ffxu.ui.focus(WINDOW, "line")
+end
+function ui:stop()
+  self.writing = false
+  self:draw(ffxu.clock.ms())
+end
+
+function ui:put(text)
+  self.draft = text
+  ffxu.ui.set(WINDOW, "line", text)
+end
+
+-- Enter in the field. A line that cannot be sent stays in it.
+function ui:submit(text)
+  self.draft, self.touched = text, ffxu.clock.ms()
+  local line, why = Chat.normalize(text)
+  if why == "empty" then
+    self:put("")
+    return self:stop()
+  end
+  why = why and ui.refusal(2) or self:closed(self.scope)
+  if not why and not self.talk:say(self.scope, line) then why = "The link takes nothing now: try again." end
+  if why then self.talk:note(self.scope, why) else self:put("") end
+  self.back = 0
+  self:draw(self.touched)
+end
+
+-- The relay did not take a line. It goes back into the field, or, when the player writes the next one already, is quoted.
+function ui:refused(said, reason, retry_ms)
+  local words = ui.refusal(reason, retry_ms, said.scope)
+  if self.draft == "" and self.writing and self.scope == said.scope then self:put(said.text)
+  else words = words .. " (" .. said.text .. ")" end
+  self.talk:note(said.scope, words)
+end
+
+-- ---- drawing --------------------------------------------------------------------------------------------------------
+
+-- Bytes rather than letters: wide characters take more of them, so that the guess errs on the side of too few lines.
+local function rows(text) return math.max(1, math.ceil(#ffxu.bytes.to_utf8(text) / LETTERS)) end
+
+-- The first and last line of the page that ends `back` lines before the newest.
+function ui:page()
+  local lines = self.talk.lines[self.scope]
+  local last = math.max(math.min(#lines, 1), #lines - self.back)
+  local first, room = last, ROWS
+  for i = last, math.max(1, last - PAGE + 1), -1 do
+    room = room - rows(lines[i].text) - 1
+    if room < 0 and i < last then break end
+    first = i
+  end
+  return lines, first, last
+end
+
+local function text_items(items, text, color)
+  while text ~= "" do
+    local cut = ITEM
+    local unit = text:unicode(cut)
+    if #text > cut and unit >= 0xD800 and unit < 0xDC00 then cut = cut - 1 end -- never through an emoji
+    items[#items + 1] = { "text", text:sub(1, cut), size = 14, color = color }
+    text = text:sub(cut + 1)
+  end
+end
+
+local function name_of(line)
+  if not line.to or line.to == 0 then return line.handle end
+  return line.mine and "To " .. (line.to_handle or "a player") or line.handle .. " (to you)"
+end
+
+function ui:line_items(items)
+  local lines, first, last = self:page()
+  self.first = first
+  if last == 0 then
+    items[#items + 1] = { "text", "Nothing said here yet.", size = 13, color = "muted" }
+    return
+  end
+  local before
+  for i = first, last do
+    local line = lines[i]
+    if not line.handle then
+      items[#items + 1] = { "text", line.text:sub(1, ITEM), size = 12, color = "muted" }
+      before = nil
+    else
+      local name = name_of(line)
+      if name ~= before then items[#items + 1] = { "text", name, size = 12, bold = true, color = hex(line.color) } end
+      before = name
+      text_items(items, line.text)
+    end
+  end
+end
+
+function ui:head()
+  local missing = self.where.missing()
+  if self.scope == REGION and not missing then return self.where.region_name() end
+  if self.scope == DM then return self.talk.partner and "With " .. self.talk.partner.handle or "Nobody to write to yet." end
+  return missing
+end
+
+function ui:draw(now)
+  self.dirty, self.drawn_ms = false, now
+  if not self.shown or not self.talk.granted then return end
+  self.drawn = true
+  local tabs, missing = {}, self.where.missing()
+  for i, scope in ipairs(ORDER) do
+    local new = self.unread[scope]
+    tabs[i] = { id = tostring(scope), label = new and NAMES[scope] .. " (" .. new .. ")" or NAMES[scope], active = scope == self.scope,
+      disabled = scope == REGION and missing ~= nil, color = new and "gold" or nil }
+  end
+  local items = { { "tabs", tabs, id = "scope", on_click = function(id) self:pick(tonumber(id)) end } }
+  local head = self:head()
+  if head then items[2] = { "text", head, id = "head", size = 12, color = "muted" } end
+  self:line_items(items)
+  if self.writing then
+    items[#items + 1] = { "text_input", id = "line", value = self.draft, placeholder = "Say something", max = 256, focus = true,
+      on_change = function(text) self.draft, self.touched = text, ffxu.clock.ms() end,
+      on_submit = function(text) self:submit(text) end }
+  end
+  local todo = { { id = "write", label = self.key and "Write (" .. self.key .. ")" or "Write", active = self.writing } }
+  if self.first > 1 then todo[#todo + 1] = { id = "earlier", label = "Earlier" } end
+  if self.back > 0 then todo[#todo + 1] = { id = "latest", label = "Latest" } end
+  items[#items + 1] = { "tabs", todo, id = "todo", on_click = function(id) self:act(id) end }
+  ffxu.ui.window(WINDOW, {
+    title = "Chat", anchor = "bottom_left", x = 24, y = -24, width = 420, show = "field", draggable = true, remember = true,
+    closable = true, on_close = function()
+      self:show(false)
+      self:menu()
+    end,
+    on_key = function(key) if (key == "Enter" or key == "NumpadEnter") and not self.writing then self:write() end end,
+    items = items,
+  })
+end
+
+function ui:act(id)
+  if id == "write" then
+    if self.writing and self:typing(ffxu.clock.ms()) then return self:stop() end
+    return self:write()
+  end
+  if id == "earlier" then
+    local lines = self.talk.lines[self.scope]
+    self.back = math.min(#lines - self.first + 1, #lines - 1)
+  else self.back = 0 end
+  self:draw(ffxu.clock.ms())
+end
+
+-- Is the window to be drawn now? When something changed; less often in a busy frame.
+function ui:due(now, busy)
+  return self.dirty and self.shown and self.talk.granted and now - self.drawn_ms >= (busy and BUSY_DRAW_MS or DRAW_MS)
+end
+
+return ui
