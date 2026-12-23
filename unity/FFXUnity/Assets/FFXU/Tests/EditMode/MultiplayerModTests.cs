@@ -739,6 +739,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Connect();
             Assert.That((l.Hello.Name, l.Hello.Color, l.Hello.Features), Is.EqualTo(("Yúna", 0xBA68C8FFu, 6u)), "no Pose capability among the features");
             Assert.That(l.Has("Connected") && l.Has("Tidus#2"), l.Text);
+            Assert.That(l.Has("Row Server"), Is.False, "it cannot say which one: nothing to check once connected");
             Assert.That(l.Sent(), Is.EqualTo(new[] { ListRooms }));
             Assert.That(l.Text, Does.Not.Contain("127.0.0.1"));
             l.Click("Disconnect");
@@ -795,12 +796,12 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Relay(FakeRelay.RoomList(SomeRooms));
             Assert.That(l.Item("rooms").Cards.Select(Lobby.Show), Is.EqualTo(new[]
             {
-                "BCDF|Besaid|Wander||2/8|", "GHJK|Kilika|Co-op||1/4|muted",
-                "LMNP|(no name)|Wander||1/2,password|", "QRST|Luca|Hunt||1/8|muted",
+                "LMNP|(no name)|Wander||1/2,password|", "BCDF|Besaid|Wander||2/8|",
+                "GHJK|Kilika|Co-op||1/4|muted", "QRST|Luca|Hunt||1/8|muted",
             }));
             Assert.That(l.Has("Grey rooms need a later version of this mod."), l.Text);
             l.Sent();
-            l.Card("rooms", 2);
+            l.Card("rooms", 3);
             l.Frame();
             Assert.That(l.Field("code"), Is.Empty);
             Assert.That(l.Item("rooms").Selected, Is.Zero, "a grey card cannot be picked: the line under the list says why");
@@ -808,7 +809,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Click("Join");
             l.Frame();
             Assert.That(l.Sent(), Is.Empty, "nor by its code");
-            l.Card("rooms", 3);
+            l.Card("rooms", 1);
             l.Frame();
             Assert.That(l.Field("code"), Is.EqualTo("LMNP"));
             l.Click("Refresh");
@@ -933,6 +934,106 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Sent(), Is.Empty, "and is not asked for twice");
         }
 
+        /// <summary>The relay lists its rooms in any order: the window shows those that can be joined first, each kind by name and
+        /// then code, so a refresh moves nothing (visual review 5).</summary>
+        [Test]
+        public void TheRoomListKeepsItsOrderWhateverTheRelaysIs()
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            var rooms = SomeRooms.Concat(Enumerable.Range(0, 20).Select(i =>
+                ("Z" + (char)('B' + i) + "BB", i % 3 == 0 ? "Besaid" : "Room " + (char)('a' + i), (byte)(i % 2 == 0 ? 4 : 1), (byte)1, (byte)4, false))).ToArray();
+            var expected = rooms.OrderBy(r => r.Item3 == 4 ? 0 : 1).ThenBy(r => r.Item2, StringComparer.Ordinal)
+                .ThenBy(r => r.Item1, StringComparer.Ordinal).Select(r => r.Item1).ToArray();
+            var random = new System.Random(5);
+            for (int round = 0; round < 6; round++)
+            {
+                l.Relay(FakeRelay.RoomList(round == 0 ? rooms : rooms.OrderBy(_ => random.Next()).ToArray()));
+                l.Frame(4);
+                Assert.That(l.Item("rooms").Cards.Select(c => c.Badge), Is.EqualTo(expected), "round " + round);
+            }
+            int last = expected.ToList().FindLastIndex(code => rooms.Single(r => r.Item1 == code).Item3 == 4);
+            l.Card("rooms", last + 1);
+            l.Frame();
+            Assert.That(l.Field("code"), Is.EqualTo(expected[last]), "a card picks its own room");
+        }
+
+        /// <summary>On a real panel of the player's size (1600 by 900 at 1280x720 and 1920x1080): the list with a notice fits
+        /// whole, no scrollbar comes, nothing moves when the notice does, and it is in sight (visual review 5).</summary>
+        [TestCase(0)]
+        [TestCase(2)]
+        [TestCase(64)]
+        public void ANoticeIsSeenAndMovesNothing(int rooms)
+        {
+            using var l = new Lobby(_dir);
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var layer = new VisualElement();
+            layer.style.width = 1600; layer.style.height = 900;
+            panel.Root.Add(layer);
+            var views = new ModWindows(l.Host);
+            using var end = new Ending(views.Dispose);
+            views.AttachForTest(layer);
+            void Draw()
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    l.Frame();
+                    views.TickAnchored(new FFXU.Api.Snapshot(), hidden: false, battle: false, gameMenu: false, now: l.Now / 1000, paused: false);
+                    panel.LayoutAt(1600, 900, 1f);
+                }
+            }
+            Label Line(string text) => views.RootOfForTest(l.Window).Query<Label>().Where(x => x.text == text).First();
+            // where every button and field is, and the window's own box
+            string Places()
+            {
+                var root = views.RootOfForTest(l.Window);
+                var at = root.Query<VisualElement>().Where(x => x is Button || x is TextField).ToList().Select(x => x.worldBound).Append(root.worldBound);
+                return string.Join("\n", at.Select(r => $"{r.x:F0} {r.y:F0} {r.width:F0} {r.height:F0}"));
+            }
+            void Fits(string what)
+            {
+                var body = views.RootOfForTest(l.Window).Q<ScrollView>("mod-body-scroll");
+                TestContext.Out.WriteLine($"{rooms} rooms, {what}: {body.contentContainer.layout.height:F0} of {body.contentViewport.layout.height:F0}, window {body.parent.layout.height:F0}");
+                Assert.That(body.contentContainer.layout.height, Is.LessThanOrEqualTo(body.contentViewport.layout.height + 0.5f), what);
+                Assert.That(body.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), what);
+            }
+            l.Open();
+            l.Connect();
+            l.Relay(FakeRelay.RoomList(Enumerable.Range(0, rooms).Select(i =>
+                ("B" + (char)('B' + i / 20) + (char)('B' + i % 20) + "B", "Room " + i, (byte)(i % 2 == 0 ? 4 : 1), (byte)1, (byte)4, i == 0)).ToArray()));
+            Draw();
+            Draw(); // the long list is read over several frames
+            if (rooms > 0) Assert.That(l.Item("rooms").Cards.Count, Is.EqualTo(rooms));
+            Fits("no notice");
+            string before = Places();
+            l.Type("code", "B1");
+            Draw();
+            l.Click("Join");
+            Draw();
+            Fits("a bad code");
+            Assert.That(Places(), Is.EqualTo(before), "nothing moves");
+            var line = Line("A room code is four letters.").worldBound;
+            var disconnect = views.RootOfForTest(l.Window).Query<Button>().Where(b => b.text == "Disconnect").First().worldBound;
+            Assert.That(line.height, Is.GreaterThan(10f));
+            Assert.That(line.yMin, Is.InRange(disconnect.yMax, disconnect.yMax + 12f), "under the link, at the top, where it is always in sight");
+            foreach (ushort code in new ushort[] { 3, 4, 5, 9 })
+            {
+                l.Relay(FakeRelay.Error(code, "words"));
+                Draw();
+                Fits("error " + code);
+                Assert.That(Places(), Is.EqualTo(before), "error " + code);
+            }
+            if (rooms == 0) return;
+            l.Type("code", "BBCB");
+            Draw();
+            l.Click("Join");
+            Draw();
+            Assert.That(l.Item("notice").Text, Does.Contain("needs a later version"));
+            Fits("a Co-op room's code");
+            Assert.That(Places(), Is.EqualTo(before), "a Co-op room's code");
+        }
+
         /// <summary>Every heading stands off what is above it, in all of the window's states (visual review 4).</summary>
         [Test]
         public void EveryHeadingHasTheSameSpaceAboveIt()
@@ -998,7 +1099,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Draw();
             Assert.That(Look("code"), Is.EqualTo(("Four letters", false)));
             Assert.That(Look("password"), Is.EqualTo(("Password, if it has one", false)));
-            l.Card("rooms", 1);
+            l.Card("rooms", 2);
             Draw();
             Assert.That(Look("code"), Is.EqualTo(("BCDF", true)), "filled in by choosing a room");
             // typed by the player: the hint goes while the field has the keys, and neither they nor the caret move
