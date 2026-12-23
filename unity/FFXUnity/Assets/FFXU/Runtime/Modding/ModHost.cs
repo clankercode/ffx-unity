@@ -1282,6 +1282,7 @@ end";
             if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
             if (m.Manifest.Api >= 59) PushState59(m, all, hadLeader); // lane B599
+            if (m.Manifest.Api >= 65) PushState65(m, all); // lane B609
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 
