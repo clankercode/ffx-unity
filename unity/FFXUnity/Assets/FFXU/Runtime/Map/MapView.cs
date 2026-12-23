@@ -201,7 +201,7 @@ namespace FFXU.Runtime.RoomMap
         private string?[] _exitNames = Array.Empty<string?>();
         private readonly string?[] _labelText = new string?[MaxLabels];
         // each marker on the screen this frame (pixels from the picture's centre, y up), after they gave way to each other
-        private readonly Vector2[] _at = new Vector2[MarkerMesh.Capacity];
+        private readonly Vector2[] _at = new Vector2[MarkerMesh.Capacity], _spotAt = new Vector2[MarkerMesh.Capacity]; // _spotAt: before the rim and the pin
         private readonly float[] _radius = new float[MarkerMesh.Capacity], _alpha = new float[MarkerMesh.Capacity], _clear = new float[MarkerMesh.Capacity], _extent = new float[MarkerMesh.Capacity];
         private int _tagSide = 1, _tagShown, _chromeKey;
         private readonly byte[] _how = new byte[MarkerMesh.Capacity];
@@ -1444,6 +1444,7 @@ namespace FFXU.Runtime.RoomMap
                     continue;
                 if (!projector.Project(m.Position, out var at)) continue;
                 float r = MapMarkers.RadiusOf(m) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
+                _spotAt[i] = at;
                 if (fogFadeMarkers && !MapFog.AlwaysVisible(m))
                 {
                     alpha *= _renderer.SampleFogMarkerAlpha(m.Position, fogNow);
@@ -1478,7 +1479,7 @@ namespace FFXU.Runtime.RoomMap
             MapMarkers.Spread(_at, _radius, _how, _clear, _list.Count, _playerMarker, size * 1.5f, _extent); // by what each shape covers: the arrow's point, a sphere's ring
             // lane B602: other players close to the player's own arrow are drawn smaller, and the rings of mods' pings under everything
             bool own = _playerMarker >= 0 && _how[_playerMarker] != 0;
-            float pingPhase = Mathf.Repeat(Time.unscaledTime * .7f, 1);
+            float pingPhase = MapMarkers.PingPhase(Time.unscaledTimeAsDouble);
             for (int i = 0; i < _list.Count; i++)
             {
                 if (_how[i] == 0) continue;
@@ -1530,7 +1531,7 @@ namespace FFXU.Runtime.RoomMap
                             up = MapMarkers.DestinationDirection(pAt, at, la, lb, gotLine, radius);
                         }
                     }
-                    if (MapMarkers.TryHeading(projector, m.Position, m.Facing, out var ahead))
+                    if (!float.IsNaN(m.Facing) && MapMarkers.TryHeading(projector, m.Position, _spotAt[i], m.Facing, out var ahead))
                     {
                         if (MapMarkers.Turns(m)) up = ahead;
                         else if ((_how[i] & MapMarkers.OnRim) == 0) // lane B602: an upright icon's heading, a small pointer beside it
