@@ -74,6 +74,8 @@ developer console's memory write (`ffxu_eval_write`) is not refused either.
 **A new export or job that writes the live block** needs a gate, and a line in `WRITERS` in `tests/save_borrow.rs`.
 `every_writer_is_refused_while_borrowed` calls each of them during a borrow and compares the whole block after each. A
 new `game::Job` has to say in `Job::writes_save` whether it writes the block, or it does not compile.
+The one writer nobody calls, the curator's list at every boundary, has a scene of its own:
+`the_curators_list_waits_for_the_players_own_block`.
 
 ## The gear marks
 

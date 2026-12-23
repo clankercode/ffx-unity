@@ -86,7 +86,7 @@ namespace FFXU.Interop
         public SaveSpoils LastSpoils { get; private set; } = new SaveSpoils();
         /// <summary>What went wrong while the player's own block was put back; empty when nothing did.</summary>
         public IReadOnlyList<string> LastErrors { get; private set; } = Array.Empty<string>();
-        /// <summary>A save was refused: the text for the player. Null when none was since the borrow.</summary>
+        /// <summary>A save or an edit of the block was refused: the text for the player. Null when none was since the borrow.</summary>
         public string? Refusal { get; private set; }
 
         /// <summary>Takes a JSON array from <see cref="FfxGame.TakeSaveBorrowEvents"/>. False when it is not one; the

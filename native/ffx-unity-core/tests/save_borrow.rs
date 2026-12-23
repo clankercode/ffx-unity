@@ -80,6 +80,8 @@ unsafe extern "C" {
     fn ffxu_soundtrack_apply(g: *mut GameHandle, original: i32) -> i64;
     fn ffxu_cloister_start(g: *mut GameHandle, take_prize: i32) -> i32;
     fn ffxu_dev_clear_airship_destinations(g: *mut GameHandle) -> i64;
+    fn ffxu_classic_open(g: *mut GameHandle, dir: *const c_char, cache: *const c_char) -> i32;
+    fn ffxu_ability_curator_keep(g: *mut GameHandle, keep: *const c_char) -> i32;
     fn ffxu_parameters_enabled(g: *mut GameHandle) -> i32;
     fn ffxu_parameters_request(g: *mut GameHandle, action: i32) -> i64;
     fn ffxu_parameters_result(g: *mut GameHandle, ticket: i64) -> i64;
@@ -966,6 +968,36 @@ fn every_writer_is_refused_while_borrowed() {
         run.park(true);
         assert_eq!(run.booster(2), Ok(()));
         assert_eq!(u32_at(&run.block(), GIL), 999_999_999);
+    });
+}
+
+/// The one writer that nobody calls: at every boundary the curator unlearns again what its list names.
+#[test]
+fn the_curators_list_waits_for_the_players_own_block() {
+    in_child("the_curators_list_waits_for_the_players_own_block", |run| {
+        // The curator reads the starting abilities from the game's archive, which a player always has open.
+        let dir = CString::new(std::env::var("FFX_GAME_DIR").unwrap()).unwrap();
+        let cache = Path::new(&std::env::var(DOCUMENTS).unwrap()).with_file_name("cache");
+        let cache = CString::new(cache.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { ffxu_classic_open(run.g, dir.as_ptr(), cache.as_ptr()) }, 1, "{}", run.error());
+        // Every ability first, so that the list has something to unlearn in both blocks.
+        run.wait("boosters", || unsafe { ffxu_parameters_enabled(run.g) } == 1);
+        run.park(true);
+        assert_eq!(run.booster(1), Ok(()));
+        run.borrowed();
+        let abilities = |b: &[u8]| (0..7).flat_map(|c| b[0x560a + 0x94 * c..0x5616 + 0x94 * c].to_vec()).collect::<Vec<_>>();
+        let before = abilities(&run.block());
+        // Lulu's magic, all of it: the curator leaves her starting spells and the last one of a list.
+        let magic: Vec<u32> = (0x3040..0x3060).collect();
+        let lulu = CString::new(serde_json::json!({"keep": [[], [], [], [], [], magic]}).to_string()).unwrap();
+        assert_eq!(unsafe { ffxu_ability_curator_keep(run.g, lulu.as_ptr()) }, 32, "{}", run.error());
+        let from = run.updates();
+        run.wait("some updates", || run.updates() > from + 60);
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1);
+        assert_eq!(differences(&abilities(&run.block()), &before), [""; 0]);
+        assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+        assert_own(&run.restored(), "abort");
+        run.wait("unlearned in the player's own", || abilities(&run.block()) != before);
     });
 }
 
