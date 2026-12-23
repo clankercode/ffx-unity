@@ -608,18 +608,30 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(2));
         }
 
-        /// <summary>Seven others walking at the desktop's 20 poses a second, the window open: steps are the test, the times are for the README.</summary>
-        [TestCase(true)]
-        [TestCase(false)]
-        public void AFullRoomWalkingStaysFarUnderTheFramesBudget(bool window)
+        /// <summary>What the busiest frame may take of the steps a call is never stopped under: a tenth stays for what no test thought of.</summary>
+        private const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
+
+        /// <summary>The others in a full room: seven players, and the eight who watch (the relay's limit), who send poses too.</summary>
+        private static uint[] Others(int count) => new uint[] { 7, 20, 21, 22, 23, 24, 25 }.Concat(Enumerable.Range(40, count - 8).Select(i => (uint)i)).ToArray();
+        private static FakeRelay.Member Of(uint id, int n = 0) =>
+            new FakeRelay.Member(id, "Player number " + id, 0x4FC3F7FF, (byte)(id >= 40 ? 1 : 0)) { Ready = (byte)(n % 2) };
+        /// <summary>A room of <paramref name="count"/>, us included.</summary>
+        private static uint[] Full(Player p, int count)
+        {
+            p.Join(Others(count).Skip(1).Select(id => Of(id)).ToArray());
+            return Others(count);
+        }
+
+        /// <summary>Everybody walking at the desktop's 20 poses a second: steps are the test, the times are for the README.</summary>
+        [Test]
+        public void AFullRoomWalkingStaysFarUnderTheFramesBudget([Values] bool window, [Values(8, 16)] int count)
         {
             using var p = new Player(_dir, join: false);
-            p.Join(Enumerable.Range(20, 6).Select(i => new FakeRelay.Member((uint)i, "Player " + i)).ToArray());
+            uint[] ids = Full(p, count);
             if (!window) p.Host.RunAction(Id, "window");
             var clock = new System.Diagnostics.Stopwatch();
             var times = new List<double>();
             long most = 0, all = 0;
-            uint[] ids = { 7, 20, 21, 22, 23, 24, 25 };
             void Walk(int frames)
             {
                 for (int i = 0; i < frames; i++)
@@ -642,21 +654,19 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Walk(3000);
             double mean = times.Average();
             times.Sort();
-            TestContext.Out.WriteLine($"8 members, window {(window ? "open" : "shut")}: mean {mean:0.000} ms, p99 {times[times.Count * 99 / 100]:0.000} ms, " +
+            TestContext.Out.WriteLine($"{count} members, window {(window ? "open" : "shut")}: mean {mean:0.000} ms, p99 {times[times.Count * 99 / 100]:0.000} ms, " +
                 $"worst {times[times.Count - 1]:0.000} ms, {all / 3000} steps a frame, most {most}");
             Assert.That(RemoteFigures.All.Count, Is.EqualTo(7));
-            Assert.That(most, Is.LessThan(ModBudget.FreeSteps / 2), "steps, a count, not a time");
+            Assert.That(RemoteFigures.All.Min(f => f.Playout.Newest.X), Is.GreaterThan(2990), "everybody's poses are read as they come");
+            Assert.That(most, Is.LessThan(count == 8 ? ModBudget.FreeSteps / 2 : MostInAFrame), "steps, a count, not a time");
         }
 
         /// <summary>Everybody at once with poses that read and records that change: no frame takes the steps the mod may be stopped after.</summary>
-        [TestCase(10)]
-        [TestCase(30)]
-        public void AFloodOfPosesNeverStopsTheMod(int fps)
+        [Test]
+        public void AFloodOfPosesNeverStopsTheMod([Values(10, 30)] int fps, [Values(8, 16)] int count)
         {
             using var p = new Player(_dir, join: false);
-            FakeRelay.Member Of(uint id, int i) => new FakeRelay.Member(id, "Player number " + id) { Ready = (byte)(i % 2) };
-            uint[] ids = { 7, 20, 21, 22, 23, 24, 25 };
-            p.Join(ids.Skip(1).Select(id => Of(id, 0)).ToArray());
+            uint[] ids = Full(p, count);
             string settings = "{\"x\":\"" + new string('x', 4000) + "\"}";
             p.MostSteps = 0;
             for (int i = 0, n = 0; i < 20 * fps; i++)
@@ -664,21 +674,85 @@ during, after = lobby:typing(7999), lobby:typing(8000)
                 p.Leader(i * 0.5f, speed: 30, gait: 20);
                 while (p.Link.Stats().Waiting < 200)
                 {
-                    uint id = ids[n / 7 % 7];
-                    p.Dialer.Say(p.Link, (n++ % 7) switch
+                    uint id = ids[n / 8 % ids.Length];
+                    p.Dialer.Say(p.Link, (n++ % 8) switch
                     {
                         0 => p.From(id, 1, Pose((uint)n, (ushort)(7 + n % 2), n % 1000, state: (byte)(n % 3), model: (ushort)(n % 9), size: 200)),
                         1 => FakeRelay.MemberUpdated(Of(id, n)),
                         2 => FakeRelay.MemberLeft(id, 0),
                         3 => FakeRelay.MemberJoined(Of(id, n)),
                         4 => FakeRelay.RoomUpdated(4, settings),
+                        5 => p.From(id, 2, Place((ushort)(n % 300), new string('\u5CF6', 32))),
                         _ => p.From(id, 1, Pose((uint)n, 7, n % 1000, model: (ushort)(n % 9))),
                     });
                 }
                 p.Frame(1000.0 / fps);
             }
-            TestContext.Out.WriteLine($"a flood with poses, {fps} fps: most {p.MostSteps} steps");
-            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps));
+            TestContext.Out.WriteLine($"a flood with poses, room of {count}, {fps} fps: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(MostInAFrame));
+        }
+
+        /// <summary>
+        /// The party goes through a door: everybody's pose names another room and everybody's Place comes, all in one frame, or
+        /// after a stall of ours with all that came meanwhile (review 1). Tried at each distance from the window's last draw.
+        /// </summary>
+        [Test]
+        public void ARoomThatChangesPlaceTogetherNeverStopsTheMod([Values] bool window, [Values(8, 16)] int count, [Values(0, 500, 5000)] int stallMs)
+        {
+            using var p = new Player(_dir, join: false);
+            uint[] ids = Full(p, count);
+            if (!window) p.Host.RunAction(Id, "window");
+            Enter(p, 7, "Besaid - Village");
+            string longest = new string('\u5CF6', 31);
+            int n = 0;
+            byte[] At(uint id, ushort room) => p.From(id, 1, Pose((uint)n, room, ++n % 1000, 0, id, 1, 57, model: (ushort)(n % 9), gait: 37));
+            p.Frames(60);
+            p.MostSteps = 0;
+            for (int door = 0; door < 40; door++)
+            {
+                ushort to = (ushort)(7 + (door + 1) % 2);
+                for (int ms = 0; ms < stallMs; ms += 66) p.Dialer.Say(p.Link, ids.Select(id => At(id, (ushort)(15 - to))).ToArray());
+                p.Dialer.Say(p.Link, ids.SelectMany(id => new[] { At(id, to), p.From(id, 2, Place(to, longest + door % 10)) }).ToArray());
+                if (door % 4 == 0) Enter(p, 7 + door / 4 % 2, "Besaid - Beach");
+                p.Leader(door, speed: 30, gait: 20);
+                p.Frame(stallMs + 16);
+                p.Frames((stallMs > 500 ? 30 : 13) + door, 16, i => { if (i % 4 == 0) p.Dialer.Say(p.Link, ids.Select(id => At(id, to)).ToArray()); });
+                Assert.That(RemoteFigures.All.Select(f => (int)f.Playout.Newest.Room), Is.All.EqualTo((int)to), "a new place is known soon, half a second after the longest stall");
+            }
+            TestContext.Out.WriteLine($"through a door, room of {count}, window {(window ? "open" : "shut")}, {stallMs} ms stall: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(MostInAFrame));
+            if (window) Assert.That(Shown(p).Split(';').Count(x => x.Contains(longest + "9")), Is.EqualTo(ids.Length), "and everybody's name of it");
+        }
+
+        /// <summary>
+        /// The host sends settings at the relay's limits (300 messages and 1 MiB a second, 2 s of burst) while the players walk:
+        /// what waits in the link does not grow at 10 frames a second, so the link does not close with "inbox full" (review 1).
+        /// </summary>
+        [Test]
+        public void SettingsAtTheRelaysLimitsDoNotFillTheInboxWhileOthersWalk([Values(10, 30)] int fps, [Values(8, 16)] int count)
+        {
+            using var p = new Player(_dir, join: false);
+            uint[] ids = Full(p, count);
+            byte[] settings = FakeRelay.RoomUpdated(4, "{\"x\":\"" + new string('x', 4080) + "\"}");
+            double messages = 600, bytes = 2 << 20, poses = 0;
+            int early = 0, seconds = 55, n = 0;
+            p.MostSteps = 0;
+            for (int i = 0; i < seconds * fps; i++)
+            {
+                for (; messages >= 1 && bytes >= settings.Length; messages--, bytes -= settings.Length) p.Dialer.Say(p.Link, settings);
+                messages = Math.Min(600, messages + 300.0 / fps);
+                bytes = Math.Min(2 << 20, bytes + (double)(1 << 20) / fps);
+                for (poses += (count == 8 ? 20.0 : 15.0) / fps; poses >= 1; poses--)
+                { n++; p.Dialer.Say(p.Link, ids.Select(id => p.From(id, 1, Pose((uint)n, 7, n, 0, id, 1, 57, model: 3, gait: 37))).ToArray()); }
+                p.Leader(i * 0.5f, speed: 30, gait: 20);
+                p.Frame(1000.0 / fps);
+                Assert.That(p.Link.Over, Is.False, $"the link closed after {i / fps} s");
+                if (i == 5 * fps) early = p.Link.Stats().Waiting;
+            }
+            int late = p.Link.Stats().Waiting;
+            TestContext.Out.WriteLine($"settings at the limits, room of {count}, {fps} fps: most {p.MostSteps} steps, waiting {early} after 5 s, {late} after {seconds} s");
+            Assert.That(p.MostSteps, Is.LessThan(MostInAFrame));
+            Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 60)), "what waits grows until the link closes");
         }
 
         // ---- lib/place.lua: the name of the place each is in ----------------------------------------------------------
@@ -715,7 +789,9 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             var lua = Libraries();
             var encode = lua.DoString("return require('lib.place').encode");
             var decode = lua.DoString("return require('lib.place').decode");
-            foreach (var (room, name) in new[] { ((ushort)7, "Besaid - Village"), ((ushort)0xFFFF, "\u30D3\u30B5\u30A4\u30C9\u5CF6"), ((ushort)300, "\u00CEle \uD83C\uDFDD"), ((ushort)1, "") })
+            foreach (var (room, name) in new[] { ((ushort)7, "Besaid - Village"), ((ushort)0xFFFF, "\u30D3\u30B5\u30A4\u30C9\u5CF6"), ((ushort)300, "\u00CEle \uD83C\uDFDD"), ((ushort)1, ""),
+                // letters whose low byte alone would be a control character
+                ((ushort)2, "\u300C\u4E00\u3001\u5C0A\u3002\u0410 \uD83D\uDC1F") })
             {
                 byte[] sent = lua.Call(encode, room, name).ToScalar().String.Select(c => (byte)c).ToArray();
                 Assert.That(FakeRelay.Hex(sent), Is.EqualTo(FakeRelay.Hex(Place(room, name))), name);
@@ -757,6 +833,8 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(Reads(new byte[] { 10, 7, 0, 2, 0, 0xC3, 0x28 }), Is.False, "not UTF-8");
             var odd = lua.Call(decode, FakeRelay.Text(Place(7, "A\nB\tC"))).ToScalar().Table;
             Assert.That(odd.Get("name").String, Is.EqualTo("A B C"), "one line, whatever is in it");
+            odd = lua.Call(decode, FakeRelay.Text(Place(7, "A\0B\u007FC\u0085D"))).ToScalar().Table;
+            Assert.That(odd.Get("name").String, Is.EqualTo("A B C D"));
         }
 
         [Test]
@@ -817,7 +895,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         public void TheMembersCardsSayWhereEachIs()
         {
             using var p = new Player(_dir);
-            Assert.That(Shown(p), Is.EqualTo("Yuna||; Tidus||"), "nothing is known yet");
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Unknown|; Tidus||"), "nothing is known yet");
             p.State.MapName = "Besaid - Village";
             Enter(p, 7, "Besaid - Village");
             p.Say(p.From(7, 2, Place(20, "Luca - Dock 3")));
@@ -835,7 +913,30 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|; Tidus|Besaid - Beach|"));
             // gone and back: a new stay, nothing known
             p.Say(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Yuna")));
-            Assert.That(Shown(p), Is.EqualTo("Tidus|Besaid - Beach|; Yuna||"));
+            Assert.That(Shown(p), Is.EqualTo("Tidus|Besaid - Beach|; Yuna|Unknown|"));
+        }
+
+        [Test]
+        public void ALongPlaceIsCutToOneLineOfTheCardAndHereComesFirst()
+        {
+            using var p = new Player(_dir);
+            Enter(p, 7, "Besaid - Village");
+            string Sub(string name)
+            {
+                p.Say(p.From(7, 2, Place(7, name)));
+                p.Frame(250);
+                return p.Item("members").Cards[0].Sub;
+            }
+            Assert.That(Sub(new string('a', 60)), Is.EqualTo(new string('a', 60)));
+            Assert.That(Sub(new string('a', 96)), Is.EqualTo(new string('a', 59) + "\u2026"));
+            // letters of two UTF-16 halves each: never half a letter
+            string pairs = string.Concat(Enumerable.Repeat("\U0001F41F", 12));
+            Assert.That(Sub(new string('a', 48) + pairs), Is.EqualTo(new string('a', 48) + pairs.Substring(0, 10) + "\u2026"));
+            Assert.That(Sub(new string('a', 47) + pairs), Is.EqualTo(new string('a', 47) + pairs.Substring(0, 12) + "\u2026"));
+            var chips = p.Item("members").Cards[0].Chips;
+            Assert.That(chips[0].Text, Is.EqualTo("here"));
+            Assert.That(chips[0].Color, Is.Not.EqualTo(0u));
+            Assert.That(chips.Skip(1).Select(c => c.Color), Has.None.EqualTo(chips[0].Color), "no other mark looks like it");
         }
 
         [Test]
@@ -847,7 +948,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             p.Say(p.From(7, 1, Pose(room: 7)));
             Assert.That(Shown(p), Is.EqualTo("Yuna|Besaid - Village|here; Tidus|Besaid - Village|"), "here: so in the place we are in");
             p.Say(p.From(7, 1, Pose(room: 20)));
-            Assert.That(Shown(p), Is.EqualTo("Yuna||; Tidus|Besaid - Village|"), "somewhere else, and nobody said where");
+            Assert.That(Shown(p), Is.EqualTo("Yuna|Elsewhere|; Tidus|Besaid - Village|"), "nobody said where");
         }
 
         // ---- lib/room.lua: the channels whose newest message counts ---------------------------------------------------

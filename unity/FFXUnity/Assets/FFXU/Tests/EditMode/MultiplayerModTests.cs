@@ -888,7 +888,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Sent(), Is.EqualTo(new[] { Announce }));
             l.Relay(FakeRelay.MemberJoined(new FakeRelay.Member(12, "Wakka", 0xFFB74DFF)), FakeRelay.FromHex("930c00000001c05d0000"));
             Assert.That(l.Item("members").Cards.Select(Lobby.Show), Is.EqualTo(new[]
-                { "1|Yuna|host||FFXU|", "2|Tidus|||FFXU,you|", "3|Wakka|||quiet|" }));
+                { "1|Yuna|host|Unknown|FFXU|", "2|Tidus|||FFXU,you|", "3|Wakka||Unknown|quiet|" }));
             Assert.That(l.Item("members").Cards[2].BadgeColor, Is.EqualTo(0xFFB74DFFu));
             l.Relay(LinkTable(12, 1));
             Assert.That(l.Item("members").Cards[2].Chips.Select(c => c.Text), Is.EqualTo(new[] { "quiet", "21 ms" }));
@@ -946,11 +946,11 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 foreach (int i in at) Assert.That((items[i - 1].Kind, items[i - 1].Number), Is.EqualTo((ModItemKind.Space, 8.0)), items[i].Text);
             }
             l.Open();
-            Check("Your name and colour");
+            Check("Your name and colour", "Avatar");
             l.Connect();
             Check("Rooms", "Join by code", "Create a Wander room");
             l.Relay(Joined(), FakeRelay.ReplayDone(0));
-            Check("Besaid");
+            Check("Besaid", "Avatar");
         }
 
         private sealed class Ending : IDisposable
@@ -1394,21 +1394,21 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             string[] Cards() { l.Frame(5); return l.Item("members").Cards.Select(Lobby.Show).ToArray(); }
             // all in one frame: the newest update counts, and an announce outlives it
             l.Relay(Joined(), Heard, FakeRelay.ReplayDone(1), FakeRelay.MemberUpdated(Yuna("A")), FakeRelay.MemberUpdated(new FakeRelay.Member(9, "Me")), FakeRelay.MemberUpdated(Yuna("B")));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|B|host||FFXU|", "2|Me|||FFXU,you|" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|B|host|Unknown|FFXU|", "2|Me|||FFXU,you|" }));
             // out and in: the update from before it is not the new stay's, and nor is the announce
             l.Relay(FakeRelay.MemberUpdated(Yuna("C")), FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(Yuna("D")));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|D|host|||" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|D|host|Unknown||" }));
             // out, in, out: gone; in, out, in: there, once, with the last stay's announce
             l.Relay(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(Yuna("E")), Heard, FakeRelay.MemberLeft(7, 0));
             Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|" }));
             l.Relay(FakeRelay.MemberJoined(Yuna("F")), FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(Yuna("G")), Heard, FakeRelay.MemberUpdated(Yuna("H")));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|H|host||FFXU|" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|Me|||FFXU,you|", "2|H|host|Unknown|FFXU|" }));
             // an update waits, the member is told of anew, and is updated: the last word counts
             l.Relay(FakeRelay.MemberUpdated(Yuna("old")), FakeRelay.MemberJoined(Yuna("newer")), FakeRelay.MemberUpdated(Yuna("newest")));
-            Assert.That(Cards()[1], Is.EqualTo("2|newest|host||FFXU|"));
+            Assert.That(Cards()[1], Is.EqualTo("2|newest|host|Unknown|FFXU|"));
             // another room in the same frame: the old one's updates do not reach into it, nor its into the old
             l.Relay(FakeRelay.MemberUpdated(Yuna("I")), FakeRelay.RoomUpdated(4, "{}"), FakeRelay.RoomLeft(0), Joined(), FakeRelay.ReplayDone(0), FakeRelay.MemberUpdated(Yuna("J")), FakeRelay.RoomUpdated(4, "{}"));
-            Assert.That(Cards(), Is.EqualTo(new[] { "1|J|host|||", "2|Tidus|||FFXU,you|" }));
+            Assert.That(Cards(), Is.EqualTo(new[] { "1|J|host|Unknown||", "2|Tidus|||FFXU,you|" }));
         }
 
         [Test]
@@ -1466,7 +1466,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             // out and in again, all in one frame: the new stay's announce counts
             l.Relay(FakeRelay.MemberLeft(7, 0), FakeRelay.MemberJoined(new FakeRelay.Member(7, "Yuna")), FakeRelay.Relayed(7, 0xF0, 1, 99, Features(16)));
             Assert.That(Lines(), Is.EqualTo(2));
-            Assert.That(l.Item("members").Cards.Select(Lobby.Show), Does.Contain("2|Yuna|host||FFXU|"));
+            Assert.That(l.Item("members").Cards.Select(Lobby.Show), Does.Contain("2|Yuna|host|Unknown|FFXU|"));
         }
 
         [Test]
