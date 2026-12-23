@@ -1265,9 +1265,11 @@ namespace FFXU.Modding
             {
                 var kind = w.Items[i].Kind;
                 if (i < v.Items.Count && v.Kinds[i] == kind) continue;
-                var e = Make(v, i, kind);
-                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; v.FlowViews[i] = null; }
-                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); v.FlowViews.Add(null); }
+                while (v.FlowViews.Count <= i) v.FlowViews.Add(null);
+                v.FlowViews[i] = null;
+                var e = Make(v, i, kind); // a chart's view goes in FlowViews[i] here (lane B610: it was cleared again after)
+                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; }
+                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); }
                 w.Items[i].Dirty = true;
                 w.Dirty = true;
             }
@@ -1447,8 +1449,7 @@ namespace FFXU.Modding
                     var w = v.Window;
                     int idx = index;
                     var flow = new FlowView(nodeId => _host.ClickNode(w, idx, nodeId));
-                    if (idx >= 0 && idx < v.FlowViews.Count) v.FlowViews[idx] = flow;
-                    else { while (v.FlowViews.Count <= idx) v.FlowViews.Add(null); v.FlowViews[idx] = flow; }
+                    v.FlowViews[idx] = flow; // Layout made its place
                     return scroll;
                 }
                 case ModItemKind.TextInput:
