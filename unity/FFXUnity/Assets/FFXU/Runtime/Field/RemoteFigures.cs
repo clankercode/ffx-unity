@@ -1,0 +1,175 @@
+// FFXU (lane B600, mp-figures): the figures mods show beside the leader (other players of a session), as data: who owns
+// each, which party member it is, its name tag, and the poses received for it. Drawing is RemoteFigureStage's; the
+// rules both need (which clip a pose plays, when the field shows figures, where the feet go) are here, pure, for the
+// tests. Nothing of this reaches the game: no actor, no collision, no game memory, nothing in a save.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Field
+{
+    /// <summary>One figure a mod shows (mod API 60's handle holds it).</summary>
+    internal sealed class RemoteFigure
+    {
+        public readonly string Owner;
+        public readonly RemoteFigurePlayout Playout = new RemoteFigurePlayout();
+        /// <summary>The party member, 1 Tidus ... 7 Rikku (<see cref="RemoteFigures.Supported"/>).</summary>
+        public int Model;
+        public string Name = "";
+        public Color32 Color = new Color32(255, 255, 255, 255);
+        public bool Visible = true;
+        public bool Removed { get; internal set; }
+
+        public RemoteFigure(string owner, int model) { Owner = owner; Model = model; }
+    }
+
+    internal static class RemoteFigures
+    {
+        /// <summary>Figures one mod may have, and all mods together (each is a skinned character drawn every frame).</summary>
+        public const int MaxPerOwner = 8, MaxTotal = 16;
+        public const int MaxNameLetters = 24;
+        public const string TooMany = "too many figures", NoModel = "model not supported yet", Gone = "removed";
+
+        private static readonly List<RemoteFigure> Figures = new List<RemoteFigure>(MaxTotal);
+
+        /// <summary>The live figures, in the order they were made.</summary>
+        public static IReadOnlyList<RemoteFigure> All => Figures;
+
+        /// <summary>The clock poses arrive and are drawn on (real time: the other player's game does not pause with ours).</summary>
+        public static double NowMs => ClockForTest?.Invoke() ?? Time.realtimeSinceStartupAsDouble * 1000.0;
+        internal static Func<double>? ClockForTest;
+
+        public static bool Supported(int model) => model >= 1 && model <= 7;
+
+        /// <summary>The member's standard field model, where its own clips are.</summary>
+        public static string StandardModel(int model) => model switch
+        {
+            1 => "c001", 2 => "c002", 3 => "c003", 4 => "c004", 5 => "c005", 6 => "c006", 7 => "c007", _ => "",
+        };
+
+        /// <summary>The model drawn: the HD one while the high-detail field models are on (never in Classic).</summary>
+        public static string DrawnModel(int model, bool highDetail) => !highDetail ? StandardModel(model) : model switch
+        {
+            1 => "c101", 2 => "c102", 3 => "c103", 4 => "c104", 5 => "c105", 6 => "c106", 7 => "c107", _ => "",
+        };
+
+        /// <summary>A new figure for <paramref name="owner"/>, or null with the reason.</summary>
+        public static RemoteFigure? Add(string owner, int model, out string why)
+        {
+            if (!Supported(model)) { why = NoModel; return null; }
+            int own = 0;
+            for (int i = 0; i < Figures.Count; i++) if (Figures[i].Owner == owner) own++;
+            if (own >= MaxPerOwner || Figures.Count >= MaxTotal) { why = TooMany; return null; }
+            why = "";
+            var f = new RemoteFigure(owner, model);
+            Figures.Add(f);
+            if (Application.isPlaying) RemoteFigureStage.Ensure();
+            return f;
+        }
+
+        public static void Remove(RemoteFigure figure)
+        {
+            figure.Removed = true;
+            Figures.Remove(figure);
+        }
+
+        /// <summary>A mod stopped (reloaded, disabled, failed): its figures go with it.</summary>
+        public static void RemoveOwner(string owner)
+        {
+            for (int i = Figures.Count - 1; i >= 0; i--)
+                if (Figures[i].Owner == owner) Remove(Figures[i]);
+        }
+
+        /// <summary>
+        /// A name as its tag shows it: on one line, at most <see cref="MaxNameLetters"/> letters, without the characters
+        /// that draw nothing or turn the text around (another player chose it).
+        /// </summary>
+        public static string CutName(string name)
+        {
+            var b = new System.Text.StringBuilder(MaxNameLetters);
+            int letters = 0;
+            for (int i = 0; i < name.Length && letters < MaxNameLetters; i++)
+            {
+                char c = name[i];
+                if (char.IsHighSurrogate(c) && i + 1 < name.Length && char.IsLowSurrogate(name[i + 1]))
+                {
+                    b.Append(c).Append(name[++i]);
+                    letters++;
+                    continue;
+                }
+                if (char.IsSurrogate(c)) continue;
+                if (char.IsWhiteSpace(c)) c = ' ';
+                else if (char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format) continue;
+                b.Append(c);
+                letters++;
+            }
+            return b.ToString().Trim();
+        }
+
+        internal static void ResetForTest()
+        {
+            for (int i = Figures.Count - 1; i >= 0; i--) Remove(Figures[i]);
+            ClockForTest = null;
+        }
+
+        /// <summary>
+        /// Which of its clips a figure plays, by the game's own rule for a walking character (the move motion step): over
+        /// the run threshold it runs, at any other speed it walks, at 0 it stands. A sender that does not know its motion
+        /// speed (gait -1) is judged by its ground speed.
+        /// </summary>
+        public static WalkModel.Move MoveFor(in RemoteFigureState s)
+        {
+            float gait = s.Gait >= 0f ? s.Gait : s.Speed / RemoteFigurePlayout.SpeedPerGait;
+            if (gait > RemoteFigurePlayout.RunGait) return WalkModel.Move.Run;
+            return gait > 0f ? WalkModel.Move.Walk : WalkModel.Move.Stand;
+        }
+
+        /// <summary>
+        /// The root's turn for a facing of <paramref name="radians"/> (cos, sin in the game's X, Z): the models look along
+        /// -z of their root.
+        /// </summary>
+        public static Quaternion Turn(float radians) => Quaternion.Euler(0f, -radians * Mathf.Rad2Deg - 90f, 0f);
+
+        /// <summary>What decides whether the field shows figures this frame.</summary>
+        internal struct Scene
+        {
+            /// <summary>A field room is loaded, drawn and not being left.</summary>
+            public bool FieldRoom, Loading, Battle;
+            /// <summary>The field is the player's (<see cref="WalkModel.Gate"/>: no story scene directs the shot).</summary>
+            public bool Playing;
+            /// <summary>A movie, a full screen of the game's own, or a save screen covers the field.</summary>
+            public bool Covered;
+            /// <summary>Something lies over the field that name tags must not show through or beside (Esc menu, map).</summary>
+            public bool Overlaid;
+            public int Room;
+        }
+
+        public static bool FieldShows(in Scene s) => s.FieldRoom && !s.Loading && !s.Battle && s.Playing && !s.Covered;
+
+        /// <summary>Whether <paramref name="f"/> is drawn: its newest pose must be of the room the player is in.</summary>
+        public static bool Shown(RemoteFigure f, in Scene s) =>
+            FieldShows(s) && !f.Removed && f.Visible && f.Playout.Count > 0 && f.Playout.Newest.Room == s.Room;
+
+        public static bool TagShown(RemoteFigure f, in Scene s) => !s.Overlaid && f.Name.Length > 0 && Shown(f, s);
+
+        /// <summary>How far the walk mesh may be from the received height and still be the floor the player stands on
+        /// (beyond it: a lift, a ladder, a jump, or a floor of another storey: the received height is right).</summary>
+        public const float FloorReach = 4f;
+
+        /// <summary>The correction from the received height to the room's floor (Unity y, up), 0 with no floor near.</summary>
+        public static float FloorOffset(bool hasFloor, float floorY, float receivedY) =>
+            hasFloor && Mathf.Abs(floorY - receivedY) <= FloorReach ? floorY - receivedY : 0f;
+
+        /// <summary>Eases <paramref name="from"/> toward <paramref name="to"/> at any frame rate (a stair edge is no jump).</summary>
+        public static float Ease(float from, float to, float dt) => Mathf.Lerp(to, from, Mathf.Exp(-Mathf.Max(0f, dt) / 0.06f));
+
+        /// <summary>Where a clip of <paramref name="length"/> seconds is, <paramref name="elapsed"/> seconds after it began, looped.</summary>
+        public static float ClipSeconds(double elapsed, double length)
+        {
+            if (!(length > 0) || !double.IsFinite(elapsed)) return 0f;
+            double t = elapsed % length;
+            return (float)(t < 0 ? t + length : t);
+        }
+    }
+}
