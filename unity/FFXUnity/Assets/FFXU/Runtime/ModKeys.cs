@@ -49,6 +49,21 @@ namespace FFXU.Runtime
             _typing = on;
         }
 
+        /// <summary>The mod windows' text fields hear the pad's Confirm and Cancel here; null while there is no field.</summary>
+        internal static Action<bool, bool>? TextInputPad;
+
+        /// <summary>
+        /// The pad's Confirm on the text field under the pointer gives it the keys, Cancel takes them away. Read by the
+        /// host before the Esc menu's keys and before the game's input goes out, so neither gets that press too.
+        /// </summary>
+        internal static void ReadTextInputPad(GameHost host)
+        {
+            if (TextInputPad is not { } fields || !host.Focused) return;
+            bool cancel = _typing && GameInput.PadPressedThisFrame(GameInput.PadCancelAction);
+            bool confirm = !_typing && !host.Captured && FfxuKeys.ScreenInputFree() && GameInput.PadPressedThisFrame(GameInput.PadConfirmAction);
+            if (cancel || confirm) fields(confirm, cancel);
+        }
+
         /// <summary>O(1) allocation-free check whether any mod currently holds <paramref name="key"/>.</summary>
         public static bool IsBound(Key key) => (uint)key < (uint)Held.Length && Held[(int)key];
 
@@ -122,6 +137,6 @@ namespace FFXU.Runtime
         }
 
         /// <summary>For the tests: no keys.</summary>
-        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; _typing = false; _typingFrame = -1; FrameForTest = null; Version++; }
+        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; _typing = false; _typingFrame = -1; FrameForTest = null; TextInputPad = null; Version++; }
     }
 }

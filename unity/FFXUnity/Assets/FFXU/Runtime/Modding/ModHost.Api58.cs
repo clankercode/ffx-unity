@@ -28,7 +28,7 @@ namespace FFXU.Modding
         internal int TextVersion;
         /// <summary>The <c>value</c> the mod last passed, or null. Passed again, it leaves the typing alone.</summary>
         internal string Asked;
-        internal DynValue OnChange;
+        internal DynValue OnChange, OnSubmit;
         /// <summary>An item of the spec being read names it.</summary>
         internal bool Seen;
 
@@ -91,7 +91,7 @@ namespace FFXU.Modding
             for (int i = w.Inputs.Count - 1; i >= 0; i--) if (!w.Inputs[i].Seen) w.Inputs.RemoveAt(i);
         }
 
-        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, on_change= }</c>.</summary>
+        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, on_change=, on_submit= }</c>.</summary>
         private static bool ReadTextInput(Mod m, ModWindow w, ModItem item, Table t, Where where)
         {
             string id = item.Id;
@@ -100,6 +100,7 @@ namespace FFXU.Modding
             for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == id) { input = w.Inputs[i]; break; }
             if (input != null && input.Seen) throw new ScriptRuntimeException($"{where.Format()}: two text_inputs have the id '{id}'");
             var onChange = Function(t, "on_change", where);
+            var onSubmit = Function(t, "on_submit", where);
             string placeholder = InputText(m, Text(t, "placeholder", ""), ModTextInput.PlaceholderLength);
             int max = (int)Clamp(Number(t, "max", ModTextInput.DefaultLength), 1, ModTextInput.MaxLength);
             bool password = t.Get("password").CastToBool();
@@ -110,6 +111,7 @@ namespace FFXU.Modding
             input.Seen = true;
             item.Input = input;
             input.OnChange = onChange;
+            input.OnSubmit = onSubmit;
             if (input.Placeholder != placeholder || input.Max != max || input.Password != password)
             {
                 input.Placeholder = placeholder; input.Max = max; input.Password = password;
@@ -146,6 +148,9 @@ namespace FFXU.Modding
             input.Text = text;
             InputEvent(w, input, input.OnChange, "on_change");
         }
+
+        /// <summary>The player pressed Enter in a field: <c>on_submit(text)</c>, under the event budget.</summary>
+        internal void InputSubmitted(ModWindow w, ModTextInput input) => InputEvent(w, input, input.OnSubmit, "on_submit");
 
         private void InputEvent(ModWindow w, ModTextInput input, DynValue handler, string what)
         {

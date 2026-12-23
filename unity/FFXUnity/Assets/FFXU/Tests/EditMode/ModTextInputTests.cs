@@ -98,6 +98,13 @@ namespace FFXU.Tests
                 target.SendEvent(e);
             }
 
+            /// <summary>A mouse button went down there: what the end of that frame makes of it.</summary>
+            internal void MouseAt(Vector2 at) { Views.TextsForTest.Pressed(at); Tick(); }
+
+            /// <summary>The pad's presses as the host reads them before the game's input goes out.</summary>
+            internal void PadPress(Vector2 pointer, bool confirm = false, bool cancel = false, bool used = true) =>
+                Views.TextsForTest.ReadPad(confirm, cancel, pointer, used);
+
             internal void Type(string text) { foreach (char c in text) Key(KeyCode.None, c); }
 
             /// <summary>The device's keys down now, and the game's feed for that update.</summary>
@@ -323,6 +330,170 @@ namespace FFXU.Tests
             s.Key(KeyCode.X, '\0', EventModifiers.Control);
             Assert.That(GUIUtility.systemCopyBuffer, Is.EqualTo("before"), "never on the clipboard");
             Assert.That(s.Input("room", "pass").Text, Is.EqualTo("secret"));
+        }
+
+        // ---- leaving, sending and moving on (item 2) ------------------------------------------------------------------
+
+        [Test]
+        public void ModTextInputEscLeavesTheFieldAndNothingElse()
+        {
+            using var s = Room();
+            s.Click(s.Box("room", "code"));
+            s.Type("ab");
+            s.Key(KeyCode.Escape, '\u001b');
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)));
+            Assert.That(ModKeys.TextInputFocused, Is.True, "the Esc menu's key read asks this: not in this frame");
+            s.Tick();
+            Assert.That(ModKeys.TextInputFocused, Is.False);
+            Assert.That(s.Mods.Find("room").OpenWindows.Count, Is.EqualTo(1), "the window stays");
+            Assert.That(s.Views.IsShown(s.Window("room")), Is.True);
+            Assert.That(s.Input("room", "code").Text, Is.EqualTo("ab"), "and so does the text");
+            Assert.That(RoomLogs("submit"), Is.Empty);
+        }
+
+        [TestCase(KeyCode.Return)]
+        [TestCase(KeyCode.KeypadEnter)]
+        public void ModTextInputEnterSubmitsAndKeepsTheKeys(KeyCode enter)
+        {
+            using var s = Room();
+            s.Click(s.Box("room", "code"));
+            s.Type("ABC");
+            s.Key(enter, '\n');
+            Assert.That(RoomLogs("submit"), Is.EqualTo(new[] { "submit:ABC" }), "once, though the key comes as two events");
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("code"));
+            s.Type("D");
+            Assert.That(s.Input("room", "code").Text, Is.EqualTo("ABCD"), "it types on");
+        }
+
+        [Test]
+        public void ModTextInputEnterHeldSubmitsOnce()
+        {
+            using var s = Room();
+            s.Click(s.Box("room", "code"));
+            s.Hold(Key.Enter);
+            for (int i = 0; i < 4; i++) { s.Key(KeyCode.Return, '\n'); s.Tick(); }
+            Assert.That(RoomLogs("submit").Length, Is.EqualTo(1), "the keyboard's repeats are not more presses");
+            s.Hold();
+            s.Tick();
+            s.Key(KeyCode.Return, '\n');
+            Assert.That(RoomLogs("submit").Length, Is.EqualTo(2));
+        }
+
+        // A chat: on_submit sends the line and empties the field; the next key types into the empty field.
+        [Test]
+        public void ModTextInputSubmitMayEmptyTheField()
+        {
+            Write("chat", "ffxu.ui.window('w', { items = { { 'text_input', id = 'line', on_submit = function(t)\n" +
+                "  ffxu.log('say:' .. t) ffxu.ui.set('w', 'line', '') end } } })", Toml("chat", 58));
+            using var s = new TypeStage(Load());
+            s.Click(s.Box("chat", "line"));
+            s.Type("hi");
+            s.Key(KeyCode.Return, '\n');
+            Assert.That(s.Box("chat", "line").value, Is.EqualTo(""));
+            s.Type("yo");
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("yo"));
+            Assert.That(_services.Calls.Count(c => c.Contains("say:hi")), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ModTextInputEnterMayCloseItsWindow()
+        {
+            Write("once", "ffxu.ui.window('w', { items = { { 'text_input', id = 'a', on_submit = function() ffxu.ui.close('w') end } } })",
+                Toml("once", 58));
+            using var s = new TypeStage(Load());
+            s.Click(s.Box("once", "a"));
+            s.Key(KeyCode.Return, '\n');
+            s.Tick();
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)));
+            Assert.That(s.Mods.Find("once").Error, Is.Empty);
+        }
+
+        [Test]
+        public void ModTextInputTabGoesRoundTheWindowsFields()
+        {
+            using var s = Room();
+            s.Click(s.Box("room", "code"));
+            s.Key(KeyCode.Tab, '\t');
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("pass"));
+            Assert.That(s.Game.Captured, Is.True, "never let go between the two");
+            s.Type("x");
+            Assert.That((s.Input("room", "code").Text, s.Input("room", "pass").Text), Is.EqualTo(("", "x")), "no tab in either");
+            s.Key(KeyCode.Tab, '\t');
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("code"), "round");
+            s.Key(KeyCode.Tab, '\t', EventModifiers.Shift);
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("pass"), "and back");
+        }
+
+        // In the order they are drawn, and never into another window.
+        [Test]
+        public void ModTextInputTabFollowsTheItemsOrder()
+        {
+            Write("two", "function draw(a, b)\n" +
+                "  ffxu.ui.window('w', { items = { { 'text_input', id = a }, { 'text_input', id = 'm' }, { 'text_input', id = b } } })\nend\n" +
+                "draw('x', 'y') draw('y', 'x')\n" +
+                "ffxu.ui.window('other', { items = { { 'text_input', id = 'lone' } } })", Toml("two", 58));
+            using var s = new TypeStage(Load());
+            s.Click(s.Box("two", "y"));
+            var seen = new List<string>();
+            for (int i = 0; i < 3; i++) { s.Key(KeyCode.Tab, '\t'); s.Tick(); seen.Add(s.FocusedId); }
+            Assert.That(seen, Is.EqualTo(new[] { "m", "x", "y" }));
+            s.Click(s.Box("two", "lone", "other"));
+            s.Key(KeyCode.Tab, '\t');
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("lone"), "alone in its window it keeps the keys");
+        }
+
+        [Test]
+        public void ModTextInputAClickElsewhereLeaves()
+        {
+            using var s = Room();
+            var code = s.Box("room", "code");
+            var pass = s.Box("room", "pass");
+            var button = s.Layer.Q<Button>() ?? (VisualElement)s.Layer.Query<Label>().Where(l => l.text == "Join").First();
+
+            s.Click(code);
+            s.MouseAt(code.worldBound.center);
+            Assert.That(s.FocusedId, Is.EqualTo("code"), "on itself");
+            s.Click(pass);
+            s.MouseAt(pass.worldBound.center);
+            Assert.That(s.FocusedId, Is.EqualTo("pass"), "on another field: that one has them");
+            s.MouseAt(button.worldBound.center);
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "on a button");
+            s.Click(code);
+            s.MouseAt(new Vector2(1270, 710));
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "on the game");
+        }
+
+        [Test]
+        public void ModTextInputPadConfirmsTheFieldUnderThePointer()
+        {
+            using var s = Room();
+            var at = s.Box("room", "code").worldBound.center;
+            s.PadPress(new Vector2(1270, 710), confirm: true);
+            Assert.That(s.FocusedId, Is.Null, "the pointer is not on a field");
+            s.PadPress(at, confirm: true, used: false);
+            Assert.That(s.FocusedId, Is.Null, "a mouse left lying there does not take the player's Confirm");
+            s.PadPress(at, cancel: true);
+            Assert.That(s.FocusedId, Is.Null);
+
+            s.PadPress(at, confirm: true);
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(("code", true)), "before the game's input goes out: it never has the press");
+            s.Tick();
+            s.Type("hi");
+            Assert.That(s.Input("room", "code").Text, Is.EqualTo("hi"));
+            s.PadPress(at, confirm: true);
+            Assert.That(RoomLogs("submit"), Is.Empty, "Confirm on a focused field sends nothing");
+            s.PadPress(at, cancel: true);
+            Assert.That((s.FocusedId, s.Game.Captured), Is.EqualTo(((string)null, false)), "Cancel leaves");
+
+            string host = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "GameHost.cs"));
+            int read = host.IndexOf("ReadTextInputPad(this)", StringComparison.Ordinal);
+            Assert.That(read, Is.GreaterThan(host.IndexOf("FfxuKeys.TickBlocked();\n                    ", StringComparison.Ordinal)));
+            Assert.That(read, Is.LessThan(host.IndexOf("Pause?.ReadOpenInput(this, game)", StringComparison.Ordinal)));
         }
     }
 }

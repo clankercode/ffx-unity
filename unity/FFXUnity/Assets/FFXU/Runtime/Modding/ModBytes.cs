@@ -86,9 +86,14 @@ namespace FFXU.Modding
             });
         }
 
-        /// <summary>A u64 from decimal digits and nothing else (no sign, space or exponent).</summary>
-        public static bool TryParseU64(string text, out ulong value) =>
-            ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        /// <summary>A u64 from 1 to 20 decimal digits and nothing else (no sign, space or exponent).</summary>
+        public static bool TryParseU64(string text, out ulong value)
+        {
+            value = 0;
+            if (text.Length > 20) return false;
+            foreach (char c in text) if (c < '0' || c > '9') return false; // TryParse alone passes over NULs at the end
+            return ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        }
     }
 
     /// <summary>A growing little-endian buffer of at most <see cref="ModBytes.MaxBytes"/>. A write that would pass the
@@ -204,6 +209,17 @@ namespace FFXU.Modding
             Position = at;
             Ok = false;
             return "";
+        }
+
+        /// <summary>How many bytes <see cref="Prefixed16"/> would read as text: 0 when they aren't there.</summary>
+        public int PrefixedLength
+        {
+            get
+            {
+                if (Left < 2) return 0;
+                int n = (byte)_bytes[Position] | (byte)_bytes[Position + 1] << 8;
+                return n <= Left - 2 ? n : 0;
+            }
         }
 
         /// <summary>UTF-8 text behind its u16 length (<see cref="ByteWriter.PutPrefixed16"/>).</summary>
