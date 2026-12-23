@@ -3601,6 +3601,7 @@ ffxu.on("update", function()
   f:pose{ t = t, room = room, x = at.x + 20 * math.cos(a), y = at.y, z = at.z + 20 * math.sin(a),
           facing = (a + math.pi / 2) % (2 * math.pi), speed = 16 }
 end)
+```
 
 ## API version 65
 
