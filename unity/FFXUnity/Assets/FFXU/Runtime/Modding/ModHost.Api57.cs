@@ -307,9 +307,7 @@ namespace FFXU.Modding
             {
                 m.Budget.Charge(4);
                 string text = ModJson.Encode(a[0], charge, out string why);
-                if (text == null) return Refused(why);
-                m.Budget.Charge(text.Length >> 2);
-                return DynValue.NewString(text);
+                return text == null ? Refused(why) : DynValue.NewString(text);
             }, "encode"));
             json.Set("decode", DynValue.NewCallback((c, a) =>
             {
