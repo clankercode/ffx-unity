@@ -14,7 +14,7 @@ namespace FFXU.Tests
     public sealed partial class ModdingTests
     {
         /// <summary>Records what the mods asked for, in order.</summary>
-        private class Services : IModServices
+        private partial class Services : IModServices
         {
             public readonly List<string> Calls = new List<string>();
             public readonly List<string> Errors = new List<string>();
