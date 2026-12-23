@@ -3565,8 +3565,9 @@ What the host does with them:
   where it would lie over the HUD.
 - **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
   keeps its place, the others move up (or down at the top of the screen), and a tag that moved up has a thin line in its
-  colour down to its figure's head. Tags show through scenery on purpose, so a friend behind a bush or a wall is found;
-  they stand on a dark plate, and light colours read best on it.
+  colour down to its figure's head. A tag that would have to pass more than four others fades out until there is room.
+  Tags show through scenery on purpose, so a friend behind a bush or a wall is found; they stand on a dark plate, and
+  light colours read best on it.
 - **Looks.** Classic draws the standard field model. Remastered draws the HD one while high-detail field models are
   on, else the standard one (also when the HD one cannot be made), with that look's light and shadows. Figures do not
   blink, have no blob shadow, and their cloth and hair do not swing.

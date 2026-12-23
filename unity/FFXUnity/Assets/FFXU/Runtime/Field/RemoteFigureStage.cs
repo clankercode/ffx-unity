@@ -60,6 +60,8 @@ namespace FFXU.Runtime.Field
             public string TagText = "";
             public Color32 TagColor;
             public bool TagOn;
+            /// <summary>The opacity the tag and its line were last given.</summary>
+            public float Alpha = -1f;
             public readonly RemoteFigureTag Place = new RemoteFigureTag();
             /// <summary><see cref="Place"/> is among the tags arranged on the screen.</summary>
             public bool Arranged;
@@ -455,7 +457,18 @@ namespace FFXU.Runtime.Field
                 if (!v.Arranged) continue;
                 var place = v.Place;
                 place.Step(dt, !v.TagOn || v.Tag!.resolvedStyle.visibility == Visibility.Hidden);
-                if (!place.Placed) { ShowTag(v, false); continue; }
+                if (place.Gone)
+                {
+                    // laid out but unseen: without display it would lose the size it is arranged by
+                    v.Tag!.style.visibility = Visibility.Hidden;
+                    ShowLine(v, false);
+                    continue;
+                }
+                if (place.Alpha != v.Alpha)
+                {
+                    v.Alpha = place.Alpha > 0.995f ? 1f : place.Alpha;
+                    v.Tag!.style.opacity = v.Line!.style.opacity = v.Alpha;
+                }
                 float y = place.Wanted.y + place.Shift;
                 v.Tag!.style.visibility = Visibility.Visible;
                 v.Tag.style.translate = new Translate(place.Box.x, y);
@@ -581,7 +594,7 @@ namespace FFXU.Runtime.Field
                 st.marginLeft = st.marginRight = st.marginTop = st.marginBottom = 0;
                 st.paddingLeft = st.paddingRight = 7; st.paddingTop = st.paddingBottom = 1;
                 // a dark plate: a pale name on sand or sky could not be read by its outline alone
-                // the panel blends in linear light: at 0.72 red on sunlit sand had a contrast of 1.3, at 0.94 about 3.9
+                // the panel blends in linear light: at 0.72 red on sunlit sand had a contrast of 1.3, at 0.94 one of 3.6
                 st.backgroundColor = new Color(0.02f, 0.04f, 0.08f, 0.94f);
                 st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 4;
                 st.display = DisplayStyle.None;
@@ -596,6 +609,7 @@ namespace FFXU.Runtime.Field
                 _tags.Insert(0, v.Line);
                 v.LineOn = false;
                 v.TagText = "";
+                v.Alpha = -1f;
                 v.TagColor = default;
                 v.TagOn = false;
             }
