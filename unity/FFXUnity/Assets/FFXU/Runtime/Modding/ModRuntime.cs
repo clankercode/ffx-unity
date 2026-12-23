@@ -30,7 +30,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -433,7 +433,7 @@ namespace FFXU.Modding
         private static readonly string[] TraceEventNames = BuildTraceEventNames();
         private static string[] BuildTraceEventNames()
         {
-            var names = new string[32];
+            var names = new string[ModHost.EventNames.Length]; // one per event (lane B595: a fixed 32 was full)
             foreach (ModEvent e in Enum.GetValues(typeof(ModEvent))) names[(int)e] = e.ToString();
             return names;
         }
@@ -2473,6 +2473,13 @@ namespace FFXU.Modding
 
         /// <summary>Settings › Mods › Allow cheat mods, or <c>--allow-cheat-mods</c> for this run.</summary>
         public bool CheatsAllowed => UserSettings.Current.AllowCheatMods || GameSettings.Flag("allow-cheat-mods");
+
+        /// <summary>API 56 (lane B595): Settings › Mods › Allow network mods, or <c>--allow-network-mods</c> for this run.</summary>
+        public bool NetworkModsAllowed => UserSettings.Current.AllowNetworkMods || GameSettings.Flag("allow-network-mods");
+
+        /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
+        public Net.NetAddress NetRelay(out string why) =>
+            Net.NetGate.Target(GameSettings.Arg("net-relay"), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)

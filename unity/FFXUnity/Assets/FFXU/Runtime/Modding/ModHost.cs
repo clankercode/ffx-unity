@@ -45,6 +45,8 @@ namespace FFXU.Modding
         MagicUrn,
         // API 51 (lane B524)
         LoopChanged,
+        // API 56 (lane B595)
+        NetState,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -151,6 +153,7 @@ namespace FFXU.Modding
             "arena_region_changed",
             "magic_urn",
             "loop_changed",
+            "net_state",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -182,6 +185,8 @@ namespace FFXU.Modding
         private const int FirstApi46Event = (int)ModEvent.MagicUrn;
         /// <summary>Lane B524: the first event of API 51 (loop_changed).</summary>
         private const int FirstApi51Event = (int)ModEvent.LoopChanged;
+        /// <summary>Lane B595: the first event of API 56 (net_state).</summary>
+        private const int FirstApi56Event = (int)ModEvent.NetState;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -689,6 +694,7 @@ end";
             if (m.Manifest.Api >= 52) Api52(m, ffxu); // lane B537 (arena-region-counts)
             // lane B575 (audit-small-fixes): 53 is B564's, inside ffxu.mix; 54 is B580's, inside ffxu.cheats
             if (m.Manifest.Api >= 55) Api55(m, ffxu);
+            if (m.Manifest.Api >= 56) Api56(m, ffxu); // lane B595 (mp-net)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -892,6 +898,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi56Event && m.Manifest.Api < 56) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 56 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi51Event && m.Manifest.Api < 51) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 51 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi46Event && m.Manifest.Api < 46) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 46 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi41Event && m.Manifest.Api < 41) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 41 (mod.toml says api = {m.Manifest.Api})");
@@ -1168,6 +1175,7 @@ end";
             StopApi41(m); // lane B473
             StopApi50(m); // lane B506
             StopApi51(m); // lane B524
+            StopApi56(m); // lane B595
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
