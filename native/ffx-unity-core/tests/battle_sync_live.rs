@@ -261,6 +261,10 @@ impl Play {
 
 /// Runs `test` again as the child `kind` with its own folder; the folder it left its files in.
 fn child(test: &str, kind: &str, name: &str) -> PathBuf {
+    child_with(test, kind, name, &[])
+}
+
+fn child_with(test: &str, kind: &str, name: &str, env: &[(&str, &Path)]) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
     let folder = root.join(".scratch/native").join(format!("battle-sync-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -269,6 +273,8 @@ fn child(test: &str, kind: &str, name: &str) -> PathBuf {
         .env(CHILD, format!("{kind}={}", folder.display()))
         .env("FFXU_VIRTUAL_CLOCK", "1")
         .env_remove("FFXU_FAST_VERIFY")
+        .env_remove("FFXU_BATTLE_TAP_RECORD")
+        .envs(env.iter().copied())
         .status()
         .unwrap();
     assert!(status.success(), "{name}: {status}");
@@ -388,6 +394,79 @@ fn play_turns(folder: &Path) {
     assert_eq!((end.kind, end.turn, end.reserved), (END, told.len() as u32, 0));
     assert!((1..=3).contains(&end.a), "won, fled or fell, as the game told it: {end:?}");
     p.stop();
+}
+
+/// The battle played by the auto-battle to its end, watched by nothing but the recorder.
+fn play_recorded(folder: &Path) {
+    let p = Play::boot(folder);
+    assert_eq!(p.status().armed, 1, "the recording switch arms the tap");
+    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
+    for _ in 0..3 {
+        if !p.auto_battle() {
+            p.press(F4);
+        }
+    }
+    assert!(p.auto_battle(), "auto-battle never came on");
+    p.step_until(9000, "the battle's end", || p.status().running == 0);
+    p.stop();
+}
+
+/// A folder for recordings, which hold a save: this machine's run folder (`FFXU_XLEFT_DIR`) or the temporary
+/// one, never the work tree. Gone with the test, passed or not.
+struct Recordings(PathBuf);
+
+impl Recordings {
+    fn new() -> Self {
+        let base = std::env::var_os("FFXU_XLEFT_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = base.join(format!("battle-tap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Recordings {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn two_recorded_runs_give_equal_hashes() {
+    const TEST: &str = "two_recorded_runs_give_equal_hashes";
+    if let Some((_, folder)) = as_child() {
+        return play_recorded(&folder);
+    }
+    if !has_game(TEST) {
+        return;
+    }
+    let recordings = Recordings::new();
+    let run = |name: &str| -> Vec<serde_json::Value> {
+        let path = recordings.0.join(format!("{name}.jsonl"));
+        let folder = child_with(TEST, "record", name, &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+        let _ = std::fs::remove_dir_all(folder);
+        let text = std::fs::read_to_string(&path).unwrap();
+        text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    };
+    let (a, b) = (run("record-a"), run("record-b"));
+    let of = |run: &[serde_json::Value], kind: &str| -> Vec<serde_json::Value> {
+        run.iter().filter(|l| l["kind"] == kind).cloned().collect()
+    };
+    // the start holds the save block: name what differs, never print it
+    let (sa, sb) = (&a[0], &b[0]);
+    assert_eq!((&sa["kind"], &sb["kind"]), (&"start".into(), &"start".into()));
+    let differ: Vec<_> = sa.as_object().unwrap().keys().filter(|k| sa[*k] != sb[*k]).collect();
+    let key = |t: &serde_json::Value| (t["turn"].clone(), t["actor"].clone(), t["hash"].clone());
+    let (ta, tb) = (of(&a, "turn"), of(&b, "turn"));
+    let same = ta.iter().zip(&tb).take_while(|(x, y)| key(x) == key(y)).count();
+    eprintln!(
+        "recorded: {} and {} turns, the first {same} equal; seeds {} {}; the starts differ in {differ:?}; ends {} {}",
+        ta.len(), tb.len(), sa["seed_digest"], sb["seed_digest"], a[a.len() - 1], b[b.len() - 1],
+    );
+    assert_eq!(sa["seed"], sb["seed"], "the runs did not start from one seed");
+    assert!(ta.len() >= 3, "too few turns to mean anything");
+    assert_eq!((same, ta.len()), (ta.len(), tb.len()), "the hash lists differ after turn {same}");
+    assert_eq!(a[a.len() - 1]["result"], b[b.len() - 1]["result"]);
 }
 
 #[test]
