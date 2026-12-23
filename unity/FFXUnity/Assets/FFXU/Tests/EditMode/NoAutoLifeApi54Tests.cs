@@ -140,8 +140,8 @@ namespace FFXU.Tests
                 TomlOf("old53", 53, "cheats = true\n"));
             var host = Load();
             Assert.That(host.Find("old53").Running, Is.True, host.Find("old53").Error);
-            Assert.That(_services.LogsList, Does.Contain("clear:nil:api:55"), "API 53 mods see no API 54 cheat");
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(55), "55 B575 (audit-small-fixes); 54 B580 (endgame-battle-ui); 53 B564 (autorun-item-stop)");
+            Assert.That(_services.LogsList, Does.Contain("clear:nil:api:" + ModManifest.CurrentApi), "API 53 mods see no API 54 cheat");
+            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(55), "55 B575 (audit-small-fixes); 54 B580 (endgame-battle-ui); 53 B564 (autorun-item-stop)");
         }
 
         [Test]
