@@ -1,8 +1,8 @@
 // FFXU (lane B600, mp-figures): plays out the poses another player sent, so a figure moves smoothly at any frame rate
 // although its poses come about 15 times a second, late, twice or out of order. Pure C#, no Unity objects, no clock of
 // its own: every call is given the host's time. Rules (the multiplayer design's presence playout): a ring of 32 poses;
-// drawn 100 ms behind the newest; past the newest pose the figure goes on for at most 250 ms, and not at all when it
-// stands; a jump over 60 units is a teleport (it snaps); between two poses a Hermite curve whose tangents are at most 1.5
+// drawn 100 ms behind the newest; past the newest pose the figure goes on along its facing at its own speed for at most
+// 250 ms, and not at all when it stands; a jump over 60 units is a teleport (it snaps); between two poses a Hermite curve whose tangents are at most 1.5
 // times the chord, with the height linear; the facing is the direction (cos, sin) in the game's (X, Z).
 #nullable enable
 using System;
@@ -30,7 +30,12 @@ namespace FFXU.Runtime.Field
     internal struct RemoteFigureState
     {
         public Vector3 Position;
-        public float Facing, Speed, Gait;
+        public float Facing;
+        /// <summary>The ground speed between the two poses, units a second.</summary>
+        public float Speed;
+        /// <summary>The movement value of the pose that decides now, never one between two poses; worked out from that pose's
+        /// speed where the sender did not know it.</summary>
+        public float Gait;
         /// <summary>The figure jumped since the last sample (a teleport or its first pose): nothing is blended across it.</summary>
         public bool Snapped;
         /// <summary>Drawn past the newest pose.</summary>
@@ -101,7 +106,7 @@ namespace FFXU.Runtime.Field
         /// <summary>
         /// Takes one pose that came at <paramref name="nowMs"/>. False when it is not valid (<paramref name="why"/>). A
         /// repeated pose and one older than the ring reaches change nothing and are no fault; a late one takes its place
-        /// in time. A pose of another room, or of a clock that started over, starts the ring again.
+        /// in time; of two with the same time the one that came last counts (a stop within the millisecond of a step). A pose of another room, or of a clock that started over, starts the ring again.
         /// </summary>
         public bool Push(in RemotePose p, double nowMs, out string why)
         {
@@ -112,13 +117,18 @@ namespace FFXU.Runtime.Field
                 if (p.T < newest.T - RestartMs) Clear();
                 else if (p.Room != newest.Room)
                 {
-                    if (p.T <= newest.T) return true; // a late pose of the room the player left
+                    if (p.T < newest.T) return true; // a late pose of the room the player left
                     Clear();
                 }
             }
             int at = _count;
             while (at > 0 && _ring[at - 1].T > p.T) at--;
-            if (at > 0 && _ring[at - 1].T == p.T) return true;
+            if (at > 0 && _ring[at - 1].T == p.T)
+            {
+                _ring[at - 1] = p;
+                _offset[at - 1] = Math.Min(_offset[at - 1], nowMs - p.T);
+                return true;
+            }
             if (_count == Capacity)
             {
                 if (at == 0) return true;
@@ -136,6 +146,9 @@ namespace FFXU.Runtime.Field
             _offset[at] = nowMs - p.T;
             return true;
         }
+
+        /// <summary>The pose's movement value: its own, or the one its ground speed stands for when the sender did not know it.</summary>
+        private static float GaitOf(in RemotePose p) => p.Gait >= 0f ? p.Gait : p.Speed / SpeedPerGait;
 
         /// <summary>Whether a pose walks: a known gait decides, else its speed.</summary>
         public static bool Moves(in RemotePose p) => p.Gait >= 0f ? p.Gait > 0f : p.Speed > 0f;
@@ -176,7 +189,7 @@ namespace FFXU.Runtime.Field
 
             s.Facing = a.Facing;
             s.Speed = a.Speed;
-            s.Gait = a.Gait;
+            s.Gait = GaitOf(a);
             s.Position = new Vector3(a.X, a.Y, a.Z);
             if (_drawn <= a.T) return true; // before the first pose: it waits there
 
@@ -185,9 +198,11 @@ namespace FFXU.Runtime.Field
                 double ahead = Math.Min(_drawn - a.T, MaxExtrapolationMs);
                 if (!Moves(a)) return true;
                 s.Extrapolated = true;
-                Velocity(k, out float vx, out float vz);
-                s.Position.x += (float)(vx * ahead);
-                s.Position.z += (float)(vz * ahead);
+                // its own speed along its facing, never the way between the last two poses over their time: packets that
+                // came in a bunch are stamped a millisecond or less apart, and that quotient has no limit
+                float way = (float)(a.Speed * ahead / 1000.0);
+                float x = a.X + Mathf.Cos(a.Facing) * way, z = a.Z + Mathf.Sin(a.Facing) * way;
+                if (Mathf.Abs(x) <= MaxPosition && Mathf.Abs(z) <= MaxPosition) { s.Position.x = x; s.Position.z = z; }
                 // the time is over and no news came: it stands, not walks on the spot
                 if (_drawn - a.T > MaxExtrapolationMs) { s.Speed = 0f; s.Gait = 0f; }
                 return true;
@@ -210,7 +225,7 @@ namespace FFXU.Runtime.Field
             s.Facing = a.Facing + Turn(a.Facing, b.Facing) * u;
             s.Speed = a.Speed + (b.Speed - a.Speed) * u;
             // which move is played changes at the pose that says so, never at a number between two gaits
-            s.Gait = u < 0.5f ? a.Gait : b.Gait;
+            s.Gait = GaitOf(u < 0.5f ? a : b);
             return true;
         }
 
@@ -221,7 +236,7 @@ namespace FFXU.Runtime.Field
         }
 
         /// <summary>
-        /// The ground velocity at pose <paramref name="i"/>, in units a millisecond: across its neighbours where it has
+        /// The ground velocity at pose <paramref name="i"/> for a segment's tangent (which is capped), in units a millisecond: across its neighbours where it has
         /// both, else from its one neighbour, else its own speed along its facing. A teleport is no neighbour; a standing
         /// pose has none.
         /// </summary>

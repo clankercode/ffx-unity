@@ -119,7 +119,7 @@ public sealed class RemoteFigurePlayoutTests
             double now = i * Step;
             Push(messy, At((i + 1) * Step, (i + 1) * (i + 1) * 0.2f, i + 1), now + Step); // the later one first
             Push(messy, At(i * Step, i * i * 0.2f, i), now + Step);
-            Push(messy, At(i * Step, 999f, 999f), now + Step); // a repeat: the first one stays
+            Push(messy, At(i * Step, i * i * 0.2f, i), now + Step); // the same packet twice
         }
         Assert.That(messy.Count, Is.EqualTo(clean.Count));
         for (double now = 15 * Step; now < 15 * Step + 90; now += 3)
@@ -174,6 +174,88 @@ public sealed class RemoteFigurePlayoutTests
             for (double f = 0; f < Step; f += 16) s = Sample(p, t + f);
         }
         Assert.That(s.Position.x, Is.InRange(120f, 140f), "it is where the player is");
+    }
+
+    [TestCase(66.0)]
+    [TestCase(10.0)]
+    [TestCase(1.0)]
+    [TestCase(0.1)]
+    [TestCase(1e-9)]
+    public void PosesStampedCloseTogetherNeverThrowTheFigure(double gap)
+    {
+        // a runner at 40 units a second whose last two packets arrived in a bunch, so their stamps are too close
+        var p = new RemoteFigurePlayout();
+        const float speed = 40f;
+        double t = 0;
+        float x = 0f;
+        for (int i = 0; i < 10; i++) { t = i * Step; x = i * (float)Step * speed / 1000f; Push(p, At(t, x, speed: speed), t); }
+        x += (float)Step * speed / 1000f;
+        t += gap;
+        Push(p, At(t, x, speed: speed), t);
+        float last = float.NegativeInfinity;
+        for (double now = t; now < t + 1000; now += 4)
+        {
+            var s = Sample(p, now);
+            Assert.That(s.Position.x, Is.LessThanOrEqualTo(x + speed * 0.25f + 0.01f), "time " + (now - t));
+            Assert.That(s.Position.x, Is.GreaterThanOrEqualTo(last - 0.01f), "never back, time " + (now - t));
+            Assert.That(s.Position.z, Is.EqualTo(0f).Within(0.01f));
+            last = s.Position.x;
+        }
+    }
+
+    [Test]
+    public void PastTheNewestPoseTheFigureGoesAlongItsFacingAtItsOwnSpeed()
+    {
+        var p = new RemoteFigurePlayout();
+        Push(p, At(0, 0f), 0);
+        Push(p, At(Step, 3f, facing: Mathf.PI / 2f, speed: 40f), Step); // it has just turned to +z
+        Sample(p, Step + 100);
+        var s = Sample(p, Step + 200);
+        Assert.That(s.Extrapolated, Is.True);
+        Assert.That(s.Position.x, Is.EqualTo(3f).Within(0.01f));
+        Assert.That(s.Position.z, Is.EqualTo(4f).Within(0.05f));
+    }
+
+    [Test]
+    public void AFigureIsNeverCarriedOutOfTheValidRange()
+    {
+        var p = new RemoteFigurePlayout();
+        Push(p, At(0, 99_999f, speed: 2000f), 0);
+        Sample(p, 100);
+        for (double now = 110; now < 500; now += 10)
+            Assert.That(Sample(p, now).Position.x, Is.EqualTo(99_999f), "the pose itself, not a place past the limit");
+    }
+
+    [Test]
+    public void ANewerPoseOfTheSameMillisecondReplacesTheHeldOne()
+    {
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 6; i++) Push(p, At(i * Step, i * 3f), i * Step);
+        double t = 5 * Step;
+        Push(p, At(t, 15f, gait: 0f, speed: 0f), t); // it stopped within the same millisecond
+        Assert.That(p.Count, Is.EqualTo(6));
+        Assert.That(p.Newest.Gait, Is.EqualTo(0f));
+        for (double now = t; now < t + 600; now += 5)
+            Assert.That(Sample(p, now).Position.x, Is.LessThanOrEqualTo(15f + 1e-3f), "it does not run on");
+        Push(p, At(t, 2f, room: 44), t + 1); // it left the room in that millisecond
+        Assert.That((p.Count, p.Newest.Room), Is.EqualTo((1, 44)));
+    }
+
+    [Test]
+    public void WithoutAGaitStandToRunNeverPassesThroughWalk()
+    {
+        var p = new RemoteFigurePlayout();
+        Push(p, At(0, 0f, gait: -1f, speed: 0f), 0);
+        Push(p, At(Step, 0f, gait: -1f, speed: 0f), Step);
+        Push(p, At(2 * Step, 2.6f, gait: -1f, speed: 40f), 2 * Step);
+        Push(p, At(3 * Step, 5.2f, gait: -1f, speed: 40f), 3 * Step);
+        var moves = new System.Collections.Generic.List<FFXU.Runtime.WalkModel.Move>();
+        for (double now = 100; now < 100 + 3 * Step; now += 2)
+        {
+            var move = RemoteFigures.MoveFor(Sample(p, now));
+            if (moves.Count == 0 || moves[moves.Count - 1] != move) moves.Add(move);
+        }
+        Assert.That(moves, Is.EqualTo(new[] { FFXU.Runtime.WalkModel.Move.Stand, FFXU.Runtime.WalkModel.Move.Run }));
     }
 
     [Test]
