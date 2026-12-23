@@ -253,8 +253,8 @@ namespace FFXU.Modding
             {
                 string s = ByteArg(m, a, 0, "ffxu.bytes.inflate");
                 int max = (int)WholeArg(a, 1, "ffxu.bytes.inflate: max", 0, ModBytes.MaxBytes);
-                var data = ModDeflate.Inflate(ModBytes.ToArray(s), max, out string why);
-                m.Budget.Charge((data?.Length ?? max) >> 2); // a refused stream may have expanded up to its cap
+                var data = ModDeflate.Inflate(ModBytes.ToArray(s), max, out string why, out int written, out int blocks);
+                m.Budget.Charge((written >> 2) + blocks); // what it did, for a refused stream too
                 return data == null ? Refused(why) : DynValue.NewString(ModBytes.ToText(data, 0, data.Length));
             }, "inflate"));
         }
