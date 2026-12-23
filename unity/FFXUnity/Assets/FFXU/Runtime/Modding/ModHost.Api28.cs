@@ -304,13 +304,10 @@ namespace FFXU.Modding
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
-            if (item.Kind != ModItemKind.Section) return;
-            if (!item.Disabled)
-            {
-                item.Collapsed = !item.Collapsed;
-                item.Dirty = true;
-                w.Dirty = true;
-            }
+            if (item.Kind != ModItemKind.Section || item.Disabled) return; // lane B610: a disabled one tells its mod nothing
+            item.Collapsed = !item.Collapsed;
+            item.Dirty = true;
+            w.Dirty = true;
             if (item.Handler == null) return;
             PlayerActs(m);
             PushState(m);

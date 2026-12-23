@@ -204,5 +204,41 @@ namespace FFXU.Tests
             Assert.That(B610Said("setflow", "clicked b"), Is.EqualTo(1));
             Assert.That(s.Window().Items[0].FlowWidth, Is.EqualTo(420));
         }
+
+        // ---- R4, R14: sections and cards -----------------------------------------------------------------------------
+
+        [Test]
+        public void B610ADisabledSectionDoesNotCallItsMod()
+        {
+            using var s = B610("dis", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', items = { {'section', 'S', collapsed = true, disabled = true,
+                  on_toggle = function() ffxu.log('toggled') end} } })");
+            s.Host.ToggleSection(s.Window(), 0);
+            Assert.That(B610Said("dis", "toggled"), Is.Zero);
+            Assert.That(s.Window().Items[0].Collapsed, Is.True);
+        }
+
+        [Test]
+        public void B610SectionsAndCardsActOnReleaseInside()
+        {
+            using var s = B610("release", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, items = {
+                  {'section', 'S', on_toggle = function() ffxu.log('section') end},
+                  {'cards', { { title = 'A' }, { title = 'B' } }, on_select = function(i) ffxu.log('card ' .. i) end} } })");
+            var section = s.Item(0);
+            var card = s.Item(1).Q("mod-card");
+            foreach (var (e, said) in new[] { (section, "section"), (card, "card 1") })
+            {
+                Vector2 at = e.worldBound.center, away = new Vector2(900, 600);
+                Pointer(e, EventType.MouseDown, at);
+                Assert.That(B610Said("release", said), Is.Zero, said + ": the press alone does nothing");
+                Pointer(e, EventType.MouseDrag, away);
+                Pointer(e, EventType.MouseUp, away);
+                Assert.That(B610Said("release", said), Is.Zero, said + ": let go outside it, nothing happens");
+                Pointer(e, EventType.MouseDown, at);
+                Pointer(e, EventType.MouseUp, at);
+                Assert.That(B610Said("release", said), Is.EqualTo(1), said + ": let go inside it, it acts once");
+            }
+        }
     }
 }
