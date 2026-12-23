@@ -168,6 +168,7 @@ read the update. They never run during a reload or while another mod runs.
 | --- | --- | --- |
 | `map` | 1 | the map (room) id, -1 before the game runs |
 | `map_name` | 1 | the place's name as the save screens show it ("" where there is none) |
+| `place` | 65 | the index of the place `map_name` names, nil where there is none (see [API version 65](#api-version-65)) |
 | `room` | 1 | read-only table for the current room: `id` (same as `map`), `level` (e.g. `"/map/ptkl/ptkl10/"`), `key` (short level name, e.g. `"ptkl10"`), `name` (same as `map_name`) |
 | `update` | 1 | the game update the state is from |
 | `game_time` | 1 | the game's clock, seconds |
@@ -3523,6 +3524,48 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 65
+
+`api = 65` in `mod.toml` (lane B609, mp-place). Everything before stays; a mod at `api = 64` or lower sees neither
+addition. Both are read-only and need no permission: the place's name is in `map_name` already.
+
+| Name | What it is |
+| --- | --- |
+| `ffxu.state.place` | The game's index of the place the player is in, a whole number 1..1023: the number `ffxu.places.name(index)` ([API 27](#api-version-27)) takes. `nil` while there is none (before the game runs, or the game has set none). |
+
+| Event | When |
+| --- | --- |
+| `place_changed(place, old_place)` | The index changed. `nil` stands for none. `ffxu.state.place` and `map_name` already hold the new place. Once a change; an equal reading or a change of the text language alone fires nothing. |
+
+**Which place it is.** What the save screens would call a save made now: the place the game's script has forced, while
+it forces one, else the save's own place. It is not the room number (`ffxu.state.map`), and it can change inside one
+room.
+
+**When it is read.** With `map_name`, in the same step, so `ffxu.places.name(ffxu.state.place)` and
+`ffxu.state.map_name` always agree (`map_name` is `""` when `place` is nil, or when the game has no name for the place).
+FFXU reads the two on a game update: at once when the room changes, else at most every 0.25 s. There is no other rule
+for a load: if the game sets the place while a room loads, both change then, and if it does not, neither does. While the
+game is held nothing is read, and both keep their values.
+
+**At the start.** A mod that loads with FFXU runs its file before the game was read, so `place` is nil there and the
+first place comes as `place_changed(place, nil)`. A mod reloaded during play has the place at once and gets no event
+for it. So read `ffxu.state.place` once when the file runs, then follow the event. In the frame of a change `update`
+handlers run first and already see the new place.
+
+```lua
+-- mod.toml: api = 65. Says where the player is, now and at each change.
+local function say()
+  local place = ffxu.state.place
+  if place then
+    ffxu.log("place " .. place .. ": " .. ffxu.places.name(ffxu.state.place))
+  else
+    ffxu.log("no place")
+  end
+end
+say()
+ffxu.on("place_changed", say)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3563,6 +3606,10 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
+  dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
+  an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
+  none, refused at API 64; the example above, read out of this file and run.
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
