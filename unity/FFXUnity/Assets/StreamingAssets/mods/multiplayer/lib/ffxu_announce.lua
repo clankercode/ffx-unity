@@ -12,6 +12,9 @@ announce.MAGIC, announce.VERSION = "FFXU", 1
 announce.FEATURES = {}
 -- How long a member of an FFXU battle room may take to announce itself before a client that came by code leaves.
 announce.WAIT_MS = 5000
+-- "Too fast" from the relay within SAID_MS of our announce may mean that it dropped it unread: it goes out again AGAIN_MS
+-- later. (The relay does not say which message it dropped. Said twice does no harm: a sticky relay replaces the last.)
+announce.SAID_MS, announce.AGAIN_MS = 3000, 1000
 -- The most features one announce may name: more is no announce.
 announce.MOST = 16
 
@@ -52,9 +55,17 @@ function announce:say()
 end
 
 function announce:pay()
-  if not self.owed then return end
+  if not self.owed or self.not_before and self.clock() < self.not_before then return end
   local m = self.room:relay(self.room.ANNOUNCE, 0, 1, announce.encode(announce.FEATURES, ""))
-  if not m or self.send(m) then self.owed = false end
+  if not m or self.send(m) then self.owed, self.not_before, self.said_ms = false, nil, self.clock() end
+end
+
+-- The relay dropped a message of ours for its rate. True when that may have been the announce, which is then owed again.
+function announce:dropped()
+  local now = self.clock()
+  if not self.said_ms or now - self.said_ms > announce.SAID_MS then return false end
+  self.owed, self.not_before, self.said_ms = true, now + announce.AGAIN_MS, nil
+  return true
 end
 
 -- May this version stay in a room of this mode? In any, once it can play a shared battle.
@@ -76,7 +87,9 @@ function announce:expect()
   for _, m in ipairs(self.room:list()) do if m.id ~= self.room.me then self.waiting[#self.waiting + 1] = m.id end end
 end
 
-function announce:reset() self.waiting, self.until_ms, self.owed = nil, nil, false end
+function announce:reset()
+  self.waiting, self.until_ms, self.owed, self.not_before, self.said_ms = nil, nil, false, nil, nil
+end
 
 -- Once a frame. Leaves when the time is over and a member who was there at the join has said nothing.
 function announce:tick()

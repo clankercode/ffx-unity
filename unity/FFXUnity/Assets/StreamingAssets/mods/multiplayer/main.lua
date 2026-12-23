@@ -7,20 +7,29 @@ local Handover = require("lib.handover")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 
--- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for: take this many
--- messages and bytes from the link, read this many messages and bytes of them. Every look at a string costs by its length,
--- so a body over TAKE_BYTES is dropped unread: nothing this version reads is near it (a list of 700 long-named rooms).
--- Relays nothing here reads are counted from their first bytes and never decoded.
-local TAKE, TAKE_BYTES, READ, READ_BYTES = 64, 96 * 1024, 8, 24 * 1024
+-- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
+-- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
+-- them and TAKE_WORK: what the relay lets one member send in a tenth of a second (30 messages, 105 KiB) and the poses of a
+-- full room, since the link closes when its inbox is full. Then it reads one of those that wait, and more, up to READ,
+-- while the count stays under WORK. A frame that draws the window does DRAWING less, and after a frame of over BUSY the
+-- window is drawn once a second only. Every look at a string costs by its length, so a body over LIST_BODY is dropped
+-- unread, and in a room one over ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of
+-- settings). Relays nothing here reads are counted from their first bytes and never decoded.
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, BUSY = 48, 14500, 8, 15500, 3000, 8000
+local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
+-- With this many messages waiting to be read, no more are taken.
+local WAITING = 64
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
 local BOOT, HANDOVER = 2, 4
 
 local app = { rooms = {}, more_rooms = 0 }
 local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, nil, nil, false, false, false
--- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle); the place of the
--- RoomUpdated among them; the body that did not fit into the last frame's bytes; the room list to read, and being read.
-local queue, first, last, updated, held, list_body, list = {}, 1, 0, nil, nil, nil, nil
+-- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle), `live` of them to read;
+-- places[player id][message type]: where one waits (enqueue). While a RoomJoined waits, nothing more is taken.
+local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
+-- The last poll, and the next of it to take; the room list to read, and the one being read.
+local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode
 
 local function send(message)
@@ -47,7 +56,8 @@ local function say(text)
 end
 
 local function forget_messages()
-  queue, first, last, updated, held, list_body, list = {}, 1, 0, nil, nil, nil, nil
+  queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
+  polled, next_polled, list_body, list = {}, 1, nil, nil
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
@@ -126,6 +136,8 @@ function on.error(code, text)
     if code == 9 then leave_owed = true return end
     leaving = false
   end
+  -- or our announce, which nobody pressed a button for
+  if code == 9 and announce:dropped() then return end
   app.notice = Lobby.ERRORS[code] or ("The relay says: " .. text)
 end
 
@@ -238,7 +250,7 @@ ffxu.on("net_state", function(state, why)
   lobby:changed()
 end)
 
--- The room list, a slice a frame. A newer list ends the reading of an older one. (No ffxu.task: each one costs 2 MiB.)
+-- The room list, a slice a frame, when there is one. A newer list ends the reading of an older one. (No ffxu.task: each one costs 2 MiB.)
 local function read_rooms()
   local why, done
   if list_body then
@@ -259,32 +271,74 @@ local function read_rooms()
   list = nil
 end
 
-local LIST, UPDATED = proto.id("RoomList"), proto.id("RoomUpdated")
+local LIST, JOINED, OUT = proto.id("RoomList"), proto.id("RoomJoined"), proto.id("RoomLeft")
+local CAME, GONE, UPDATED, LINK = proto.id("MemberJoined"), proto.id("MemberLeft"), proto.id("MemberUpdated"), proto.id("MemberLink")
+local RELAYED, SETTINGS = proto.id("Relayed"), proto.id("RoomUpdated")
 
--- Takes messages from the link, one at a time: the bytes looked at in a frame never pass TAKE_BYTES.
-local function take_messages()
-  local taken = 0
-  for _ = 1, TAKE do
-    local body = held or link:poll(1)[1]
-    held = nil
-    if not body then return end
-    if #body > TAKE_BYTES then room.ignored = room.ignored + 1
+-- Each says all there is to say, so a newer one takes the place of the older one that waits.
+local REPLACES = { [UPDATED] = true, [LINK] = true, [SETTINGS] = true }
+
+-- Queues a body, and lets go of what it makes idle: what REPLACES says, and with a MemberLeft all that waits of its
+-- member. So however much one member sends, at most five messages of it wait: left, joined, announce, update, link.
+local function enqueue(body, kind, id)
+  if kind == SETTINGS then id = 0 end -- no player's id
+  if kind == JOINED or kind == OUT then places = {} -- what waits is another room's: nothing takes its place
+  elseif not id then kind = nil -- cut short: it will not read
+  elseif REPLACES[kind] then
+    local of = places[id]
+    if not of then of = {} places[id] = of end
+    local at = of[kind]
+    if at and at >= first then queue[at] = body return end
+    of[kind] = last + 1
+  elseif kind == GONE then
+    for _, at in pairs(places[id] or {}) do
+      if at >= first and queue[at] then queue[at], live = false, live - 1 end
+    end
+    places[id] = { [GONE] = last + 1 }
+  elseif kind == CAME or kind == RELAYED then
+    local of = places[id]
+    if not of then of = {} places[id] = of end
+    of[kind] = last + 1
+    if kind == CAME then of[UPDATED], of[LINK] = nil, nil end -- what comes after it is read after it
+  end
+  last, live = last + 1, live + 1
+  queue[last] = body
+end
+
+-- Steps, measured in EditMode: to take a message that is dropped and one that is queued, to read one, and a list's slice.
+local DROPPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 230, 20, 1500, 5000
+local READING = { [JOINED] = 7000, [RELAYED] = 2500 }
+
+-- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
+local function take_messages(work, most_work)
+  local n, most = 0, room:joined() and ROOM_BODY or LIST_BODY
+  while n < TAKE and work < most_work and not join_waits do
+    local body = polled[next_polled]
+    if not body then
+      polled, next_polled = link:poll(TAKE - n), 1
+      body = polled[1]
+      if not body then break end
+    end
+    next_polled = next_polled + 1
+    n = n + 1
+    local size = #body
+    if size > most then
+      room.ignored = room.ignored + 1
+      work = work + DROPPING
     else
-      taken = taken + #body
-      if taken > TAKE_BYTES then held = body return end
-      local drop, kind = room:skim(body)
-      if kind == LIST then list_body = body
-      elseif not drop then
-        last = last + 1
-        queue[last] = body
-        if kind == UPDATED then
-          -- each says all of the room's mode and settings: only the newest is read
-          if updated and updated >= first then queue[updated] = false end
-          updated = last
+      local drop, kind, id = room:skim(body)
+      if drop then work = work + DROPPING + size / 16
+      else
+        work = work + QUEUEING + size / 16
+        if kind == LIST then list_body = body
+        else
+          enqueue(body, kind, id)
+          join_waits = kind == JOINED
         end
       end
     end
   end
+  return work
 end
 
 local function read(body)
@@ -296,31 +350,43 @@ local function read(body)
   if not handover:take(message) then room:take(message) end
 end
 
-local function read_messages()
-  local n, bytes = 0, 0
-  while first <= last and n < READ and bytes < READ_BYTES do
+-- Reads what waits; answers the work then, as take_messages().
+local function read_messages(work, most_work)
+  local n = 0
+  while first <= last and n < READ do
     local body = queue[first]
+    if body then
+      local kind = body:unicode()
+      work = work + (READING[kind] or READING_ANY) + #body / 8
+      if work > most_work and (n > 0 or kind == JOINED) then return work end -- (nothing is taken while a join waits: it gets its room)
+      n, live = n + 1, live - 1
+      if kind == JOINED then join_waits = false end
+    else work = work + SKIPPING end
     queue[first] = nil
     first = first + 1
-    if body then
-      n, bytes = n + 1, bytes + #body
-      read(body)
-    end
+    if body then read(body) end
   end
+  if first > last and next(places) then places = {} end
+  return work
 end
 
+local busy = false
+
 ffxu.on("frame", function()
+  local now, work = ffxu.clock.ms(), 0
+  local draws = lobby:due(now, busy)
   if link then
-    -- a new list costs by its length to open: that frame takes nothing else from the link
-    if list_body then read_rooms()
-    else
-      if last - first + 1 < READ then take_messages() end
-      if list then read_rooms() end
+    local spare = draws and DRAWING or 0
+    if list_body or list then
+      work = LISTING + (list_body and #list_body / 16 or 0)
+      read_rooms()
     end
-    read_messages()
+    if live < WAITING then work = take_messages(work, TAKE_WORK - spare) end
+    work = read_messages(work, WORK - spare)
     handover:answer()
     announce:tick()
     pay_leave()
   end
-  lobby:frame(ffxu.clock.ms())
+  busy = work > BUSY
+  if draws or not busy and lobby:due(now) then lobby:draw(now) end
 end)
