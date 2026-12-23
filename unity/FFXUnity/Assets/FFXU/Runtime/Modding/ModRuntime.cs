@@ -684,6 +684,7 @@ namespace FFXU.Modding
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
             _host.PollScene(); // lane B599: the scene_changed event, only when the scene bits change
+            _host.PollPlace(); // lane B609: the place_changed event, only when the place index changed
             _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
