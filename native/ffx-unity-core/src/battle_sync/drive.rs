@@ -46,6 +46,9 @@ const READ_MANAGE: u32 = 0x0078_3020;
 
 /// A load at 0x16 waits for the hold, which each step counts down: at this value one step never drains it.
 const HOLD: i32 = 2;
+/// Two statuses of a load: the step that sets the party up, and the wait for the battle map, which leads to it.
+const SETS_UP_PARTY: i8 = 0x0a;
+const WAITS_FOR_MAP: i8 = 0x22;
 /// An actor's byte that keeps a load at 0x16 while it is set.
 const HIT_TERMINATE: u32 = 0x433;
 /// `g_AtelBattleEndStatus`, and its bit that a lost battle is no game over. The end callback resets it.
@@ -524,6 +527,20 @@ fn after_step(e: &Exec, step: &Step) {
     }
 }
 
+/// Whether a battle at `status` has taken the forced first strike over, so that the setting may be the player's again.
+/// `MsBtlReadManage`'s step for [`SETS_UP_PARTY`] copies it into the battle's own first-attack byte and moves the
+/// status on, in one go: every status that comes later in a battle's life has it, whatever its number.
+fn strike_taken(status: i8) -> bool {
+    match status {
+        // no battle, or one that still loads its files
+        i8::MIN..=0 | 3..=SETS_UP_PARTY => false,
+        // the wait for the battle map: entered before the party is set up, though its number is the highest
+        WAITS_FOR_MAP => false,
+        // the rest of the load, the fight (1, 2) and its end
+        _ => true,
+    }
+}
+
 fn on_read_manage(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ACTIVE.load(Ordering::Acquire) || !e.is_main() {
         return next.call(e, args);
@@ -533,8 +550,7 @@ fn on_read_manage(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if let Some(step) = step {
         after_step(e, &step);
     }
-    // the load reads the forced strike once, at 0x0a; 0x22 is a map load before that
-    if matches!(STATUS.get(&e.mem()), 1 | 2 | 0x0b..=0x21) {
+    if strike_taken(STATUS.get(&e.mem())) {
         put_first_strike_back(e);
     }
     ret
@@ -756,6 +772,22 @@ pub(super) mod tests {
         STATUS.set(&mut e.mem(), 0);
         e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
         assert!(!ACTIVE.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn the_forced_strike_goes_back_once_the_battle_has_it() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        for status in 1..=0x22 {
+            change(|d| d.first_strike_was = Some(-1));
+            e.mem().write(FIRST_ATTACK_SET, 2i8);
+            STATUS.set(&mut e.mem(), status);
+            e.call_cdecl(READ_MANAGE, &[]).unwrap();
+            let kept = (3..=0x0a).contains(&status) || status == 0x22;
+            assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), if kept { 2 } else { -1 }, "status {status:#x}");
+        }
+        change(|d| *d = Drive::IDLE);
     }
 
     #[test]
