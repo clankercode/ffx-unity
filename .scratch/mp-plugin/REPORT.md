@@ -1,4 +1,4 @@
-ready 99b7304f899c6bf177043f667fa080f4f3aa4cb3
+ready 9bc52c15c8c7ff2da795982df3db104cdf54095b
 
 # mp-plugin (B604): the bundled multiplayer mod, stage 2 (lobby)
 
@@ -10,34 +10,39 @@ Off by default in every build (`mod.toml`: `enabled = false`, `net = true`, `api
   `lib/room.lua` (the room, settings, dropped channels), `lib/handover.lua` (who hosts; every offer declined, why 3),
   `lib/ffxu_announce.lua` (channel 0xF0), `lib/lobby.lua` (the window), `README.md`.
 - The window: link state, name and colour (kept), room list, create (Wander, 2-8), join by code and password, members,
-  leave. Co-op, Fiend Master and Hunt rooms are grey; a line under the list says why. When the relay goes, it names the
-  room that went with it.
+  leave. Co-op, Fiend Master and Hunt rooms are grey; a line under the list says why. Rooms that can be joined come first,
+  then by name and code. Notices stand under the link, above the list. When the relay goes, it names the room that went.
 - Peer rules (PLAN 4.5) kept: Wander only, no Pose capability claimed, channels 3, 9 and 10 dropped unread and never
   sent on, one sticky announce on 0xF0.
 
 ## Tests
 
-- EditMode with the real relay on loopback (`tools/tests/net_relay_tests.sh "<filter>"`), on 99b7304f8: exit 0, 1117 cases,
-  1116 passed, 0 failed, 1 skipped (`ModdingTests.Api41EveryFieldResolves...`, needs the game). 142 cases are
-  `MultiplayerModTests`.
-- `tools/unity.sh build linux64` on 961bea3ea: exit 0. No runtime or native code changed after it, only this mod's Lua,
-  tests and documents.
-- That build with this head's mod files on x-boss (hidden, devsave 7, loopback relay over ws, two bots): connected, listed
+- EditMode with the real relay on loopback (`tools/tests/net_relay_tests.sh "<filter>"`, the lane's filter and
+  `RemoteFigure|WalkModelFigurePose` for the merge), on 9bc52c15c: exit 0, 1210 cases, 1209 passed, 0 failed, 1 skipped
+  (`ModdingTests.Api41EveryFieldResolves...`, needs the game). 146 cases are `MultiplayerModTests`.
+- `tools/unity.sh build linux64` on 961bea3ea: exit 0. This lane changed only its Lua, tests and documents after it;
+  the merge of ffxu-dev (mp-figures, runtime code) is not in that build and was run in EditMode only.
+- That build with the mod files of c28d3760d (the same as this head's) on x-boss (hidden, devsave 7, loopback relay over ws, two bots): connected, listed
   both rooms, joined the Wander one, showed both members, and named the room when the relay was killed. Both looks, 1080p and
-  720p. Pictures (not in git): `.scratch/mp-plugin/visual7/sheet-*.png`. Leaving a room live was last run on 9e673f058.
-- Findings one by one: `.scratch/mp-plugin/fix-1.txt` to `fix-4.txt`.
+  720p. Pictures (not in git): `.scratch/mp-plugin/visual9/sheet-*.png`. Leaving a room live was last run on 9e673f058.
+- Findings one by one: `.scratch/mp-plugin/fix-1.txt` to `fix-5.txt`.
 
 ## Frame cost
 
-Target: under 1 ms with 8 members and a 64-room list. **Met in EditMode; the player was not timed again after the fixes.**
+Target: under 1 ms with 8 members and a 64-room list. **The mean meets it; single frames do not always.**
+On a loaded machine p99 comes near or over 1 ms (review 5: list 1.013 ms, room 1.200 ms), and a frame goes over when a
+garbage collection falls in it. The player was not timed again after the fixes.
 
 | Where | Mean | p99 | Worst | Over 1 ms |
 | --- | --- | --- | --- | --- |
-| EditMode, 300 rooms, 64 shown (at most 4944 steps) | 0.038 ms | 0.438 ms | 0.453 ms | 0 of 200 |
-| EditMode, room of 8 with poses (at most 4119 steps) | 0.046 ms | 0.351 ms | 0.727 ms | 0 of 1000 |
+| EditMode, 300 rooms, 64 shown (at most 7168 steps) | 0.053 ms | 0.790 ms | 1.034 ms | 1 of 200 |
+| the same in review 5, load average 12-15 (4944 steps) | - | 1.013 ms | 1.088 ms | 2 of 200 |
+| EditMode, room of 8 with poses (at most 4119 steps) | 0.044 ms | 0.347 ms | 0.672 ms | 0 of 1000 |
+| the same in review 5 | - | 1.200 ms | 96.795 ms | 16 of 1000 |
 
-- The times are the run on 99b7304f8. Earlier runs had single slow room frames (31.8 ms in round 2, 2.562 ms in round 3);
-  their causes were not looked for.
+- The first and third rows are the run on 9bc52c15c. The list's most went from 4944 to 7168 steps: its last slice sorts it.
+- Outside Unity review 5 found a collection in each of 5 frames over 1 ms (of 20,000; at most 3.71 ms). The 96.8 ms frame,
+  and those of 31.8 ms and 2.562 ms in rounds 2 and 3, were not traced.
 - Floods, in rooms of 8 and of 16, the relay's tables of pings included: at most 17,044 steps a frame in the tests, one
   sender at the relay's limits or a whole room at once, and 17,682 in 1,191 random mixes run outside the suite. A call under
   20,000 is never stopped for its time.
@@ -69,7 +74,8 @@ Target: under 1 ms with 8 members and a 64-room list. **Met in EditMode; the pla
 
 ## Gaps in the stage-1 lanes
 
-- mp-net: a mod cannot learn the relay's host:port, so the window's Server row cannot show it (visual review, major).
+- mp-net: a mod cannot learn the relay's host:port, so the window's Server row cannot show it (visual reviews). The row now
+  stands only before connecting, where it says whose choice the relay is.
   The Settings pages have no row for `NetworkRelay` (settings.json or `--net-relay` only).
 - mp-bytes: `ffxu.json` cannot write back a list that holds a null, so a room's settings with one cannot be sent on
   unchanged (`room.write_settings` answers nil and why). A null at the END of a list is lost without a word: `[1,null]`
@@ -80,3 +86,5 @@ Target: under 1 ms with 8 members and a 64-room list. **Met in EditMode; the pla
   `AFilledFieldNeverLooksLikeAHint`; when the fault is mended, `field()` can always give its placeholder.
 - Mod windows (no lane): cards end 5 px before buttons and fields; card chips are 11 px.
 - `ffxu.task` costs 2 MiB each, for every mod.
+- ModWindows (BACKLOG): `cards` end about 5 px short of the fields and buttons (its content has 4 px of padding on the right).
+- ModWindows: a `text` item that is empty or only spaces has no height, so a mod cannot keep a line free for a message.
