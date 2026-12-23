@@ -1,0 +1,159 @@
+// FFXU (lane B597, mp-text-input): mod API 58 — the "text_input" window item, a field the player types into (a room
+// code, a password, a name, a chat line). This file is what a field holds and what its mod hears; ModTextFields.cs
+// draws it and gives it the keys.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using MoonSharp.Interpreter;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// One text field of a mod's window. It belongs to its id in that window, not to its place among the items: a chat
+    /// that adds a line above its field keeps the text, the caret and the focus.
+    /// </summary>
+    public sealed class ModTextInput
+    {
+        public const int MaxLength = 256, DefaultLength = 64, PlaceholderLength = 120;
+
+        public string Id = "", Placeholder = "";
+        /// <summary>What the field holds now: the player's typing, or what the mod put there.</summary>
+        public string Text = "";
+        /// <summary>The most characters it takes (UTF-16 units, as Lua's <c>#text</c> counts them here).</summary>
+        public int Max = DefaultLength;
+        /// <summary>Drawn as dots, and never copied to the clipboard.</summary>
+        public bool Password;
+        /// <summary>Goes up when code, not the player, changed <see cref="Text"/>: the view then takes it over.</summary>
+        internal int TextVersion;
+        /// <summary>The <c>value</c> the mod last passed, or null. Passed again, it leaves the typing alone.</summary>
+        internal string Asked;
+        internal DynValue OnChange;
+        /// <summary>An item of the spec being read names it.</summary>
+        internal bool Seen;
+
+        internal void SetText(string text)
+        {
+            if (Text == text) return;
+            Text = text;
+            TextVersion++;
+        }
+
+        /// <summary>
+        /// <paramref name="s"/> as a field may hold it: control characters, line ends and halves of a surrogate pair
+        /// dropped, cut at <paramref name="max"/> UTF-16 units without splitting a pair. The same string when nothing
+        /// had to go.
+        /// </summary>
+        public static string Clean(string s, int max)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            int i = 0;
+            while (i < s.Length)
+            {
+                int n = UnitsAt(s, i);
+                if (n == 0 || i + n > max) break;
+                i += n;
+            }
+            if (i == s.Length) return s;
+            var b = new StringBuilder(Math.Min(s.Length, max));
+            b.Append(s, 0, i);
+            while (i < s.Length)
+            {
+                int n = UnitsAt(s, i);
+                if (n == 0) { i++; continue; }
+                if (b.Length + n > max) break;
+                b.Append(s, i, n);
+                i += n;
+            }
+            return b.ToString();
+        }
+
+        /// <summary>The UTF-16 units of the character at <paramref name="i"/>: 1, 2 for a surrogate pair, 0 for one a field drops.</summary>
+        private static int UnitsAt(string s, int i)
+        {
+            char c = s[i];
+            if (char.IsHighSurrogate(c)) return i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]) ? 2 : 0;
+            if (char.IsLowSurrogate(c) || char.IsControl(c)) return 0;
+            var category = char.GetUnicodeCategory(c);
+            return category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator ? 0 : 1;
+        }
+    }
+
+    public sealed partial class ModHost
+    {
+        private static void UnseeInputs(ModWindow w)
+        {
+            for (int i = 0; i < w.Inputs.Count; i++) w.Inputs[i].Seen = false;
+        }
+
+        private static void DropInputs(ModWindow w)
+        {
+            for (int i = w.Inputs.Count - 1; i >= 0; i--) if (!w.Inputs[i].Seen) w.Inputs.RemoveAt(i);
+        }
+
+        /// <summary>Reads <c>{ "text_input", id=, value=, placeholder=, max=, password=, on_change= }</c>.</summary>
+        private static bool ReadTextInput(Mod m, ModWindow w, ModItem item, Table t, Where where)
+        {
+            string id = item.Id;
+            if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException($"{where.Format()}: a text_input needs an id of 1 to 64 characters");
+            ModTextInput input = null;
+            for (int i = 0; i < w.Inputs.Count; i++) if (w.Inputs[i].Id == id) { input = w.Inputs[i]; break; }
+            if (input != null && input.Seen) throw new ScriptRuntimeException($"{where.Format()}: two text_inputs have the id '{id}'");
+            var onChange = Function(t, "on_change", where);
+            string placeholder = InputText(m, Text(t, "placeholder", ""), ModTextInput.PlaceholderLength);
+            int max = (int)Clamp(Number(t, "max", ModTextInput.DefaultLength), 1, ModTextInput.MaxLength);
+            bool password = t.Get("password").CastToBool();
+            var value = t.Get("value");
+
+            bool changed = item.Input != input || input == null;
+            if (input == null) w.Inputs.Add(input = new ModTextInput { Id = id });
+            input.Seen = true;
+            item.Input = input;
+            input.OnChange = onChange;
+            if (input.Placeholder != placeholder || input.Max != max || input.Password != password)
+            {
+                input.Placeholder = placeholder; input.Max = max; input.Password = password;
+                changed = true;
+            }
+            int version = input.TextVersion;
+            input.SetText(ModTextInput.Clean(input.Text, max));
+            if (!value.IsNil())
+            {
+                string asked = InputText(m, value.ToPrintString(), max);
+                if (asked != input.Asked) { input.Asked = asked; input.SetText(asked); }
+            }
+            return changed || version != input.TextVersion;
+        }
+
+        /// <summary><c>ffxu.ui.set</c> on a text field: its text, whatever the player has typed.</summary>
+        private static bool SetInputText(Mod m, ModTextInput input, string text)
+        {
+            int version = input.TextVersion;
+            input.SetText(InputText(m, text, input.Max));
+            return version != input.TextVersion;
+        }
+
+        private static string InputText(Mod m, string s, int max)
+        {
+            m.Budget.Charge(1 + (s?.Length ?? 0) / 8);
+            return ModTextInput.Clean(s, max);
+        }
+
+        /// <summary>The player changed a field's text: <c>on_change(text)</c>, under the event budget.</summary>
+        internal void InputChanged(ModWindow w, ModTextInput input, string text)
+        {
+            if (input.Text == text) return;
+            input.Text = text;
+            InputEvent(w, input, input.OnChange, "on_change");
+        }
+
+        private void InputEvent(ModWindow w, ModTextInput input, DynValue handler, string what)
+        {
+            var m = Find(w.ModId);
+            if (handler == null || m == null || !m.Running || !m.Windows.Contains(w) || !w.Inputs.Contains(input)) return;
+            PushState(m);
+            m.Args1[0] = DynValue.NewString(input.Text);
+            Invoke(m, handler, m.Args1, EventBudgetMs, what);
+        }
+    }
+}
