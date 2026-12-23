@@ -30,7 +30,8 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife,
+        IModFieldActors
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -1184,6 +1185,9 @@ namespace FFXU.Modding
             ModLeader.Read(_state, s, game.PlayerGait(), _leaderSpeed); // lane B599
             Scene(s);
         }
+
+        void IModFieldActors.FieldActors(List<ModActor> into) =>
+            ModFieldActors.Read(GameHost.Instance is { Started: true } host ? host.View.Current : null, into);
 
         /// <summary>Lane B599 (API 59): what the player is in the middle of. Read with each update and again each frame:
         /// FFXU's own menu, a movie and the loading screen come and go while the game stands still.</summary>
