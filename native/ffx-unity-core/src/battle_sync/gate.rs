@@ -19,7 +19,7 @@ use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
 use super::drive::{ACTIVE, change, drive};
-use super::{ARMED, SET_BTL_ACTIVE_CHR, lock};
+use super::{ARMED, SET_BTL_ACTIVE_CHR, lock, tell};
 
 /// The actor slots with a seat: party and aeons 0..=0x11, monsters 0x14..=0x1b.
 pub const SEATS: usize = 0x1c;
@@ -127,7 +127,8 @@ fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
         ((!again).then(|| d.gate.owner(actor)), waits)
     };
     if let Some(owner) = told {
-        lock().event(EVENT_POINT, e.shared().clock.frame(), [u32::from(actor), owner as u32, 0]);
+        let update = e.shared().clock.frame();
+        tell(|s| s.event(EVENT_POINT, update, [u32::from(actor), owner as u32, 0]));
     }
     if waits { Ret::eax(1) } else { next.call(e, args) }
 }

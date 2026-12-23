@@ -63,6 +63,21 @@ as firing (latent, no hook does it today): mark replaced entries as hooked or fl
 0x007988f0, MsSetBtlCommand 0x00792d60, MsSetRamChr 0x0079b4f0 (battle-tap/battle-drive need these); (c) 14 of 1514
 natives have no table entry (Table::chain false): list them in the doc; (d) put the 0.5-5 ns per call cost in the .md.
 
+## B599 mp-field-read (mod API 59): LANDED 59f10712a (lane 661ab55bf)
+Multiplayer stage 1, owner request 2026-12-23. Read-only, no gate: `ffxu.state.leader` gains yaw, speed, gait,
+motion, model and model_id; `ffxu.state.scene` gives battle/menu/cutscene/dialog/loading/no_player/free and `bits`
+(the desktop Pose's state byte); event `scene_changed(bits, old_bits)`; `ffxu.field.actors()` (at most 64 rows, empty
+outside a field room). Two Opus 5.6 high review rounds (stepped workflow `mp-field-read-review`): r1 2 majors + 7
+minors (actors() gave battle-arena rows on the results page; loading also read SceneLoading, so the results page
+toggled scene_changed), r2 pass with 4 minors. Merged lane/mp-net at ffa438175 (NetState 56 before SceneChanged 59;
+the ulong trace mask kept). Batch 275 POSTLAND OK 952/939/0/13.
+Follow-ups (minor, r2): (a) `docs/modding.md` near "room.id": room.id stays the OLD room for about 12 updates after
+`loading` sets; fix the wording. (b) leader.speed keeps its last value while the game is held (Esc menu): document
+it, or return 0 while paused (B605 presence already sends 0 while `ffxu.state.paused`). (c) one sentence naming the
+three ways scene.bits differs from the desktop Pose's state byte (movie without player 36 vs 32; loading and menu
+are wider). (d) THIRD-PARTY-NOTICES: name MetaTableModule.cs and TableIteratorsModule.cs for item 4, and add the B596
+StringModule change as a fifth item.
+
 ## B595 mp-net (mod API 56): LANDED f186bec1c (lane c0af40b1b)
 Multiplayer stage 1, owner request 2026-12-23. `ffxu.net`: one link to a multiplayer relay per mod (`net = true` in
 mod.toml plus Settings > Mods > "Allow network mods", off by default; `--allow-network-mods` for one run), relay from

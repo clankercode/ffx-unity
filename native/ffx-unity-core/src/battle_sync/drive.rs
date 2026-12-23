@@ -33,7 +33,7 @@ use ffx_host::table::{Args, Conv, Link, Ret, Table};
 use super::gate::{self, Gate};
 use super::{
     ARMED, BATTLE_END_CALLBACK, BATTLE_EXE, BRND, FIRST_ATTACK_SET, FNV_OFFSET, RAND_FIXED, RND, RND2,
-    RULE_HASH_NO_CUES, RULE_PARITY_V1, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock,
+    RULE_HASH_NO_CUES, RULE_PARITY_V1, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock, tell,
 };
 use crate::devboot::EI_ABM_PARA_GET;
 
@@ -273,7 +273,7 @@ pub fn request(
 
 fn refused(e: &Exec, why: Refusal) {
     let update = e.shared().clock.frame();
-    lock().event(EVENT_REFUSED, update, [why as u32, 0, 0]);
+    tell(|s| s.event(EVENT_REFUSED, update, [why as u32, 0, 0]));
 }
 
 /// Whether the game can take a battle now.
@@ -517,7 +517,8 @@ fn after_step(e: &Exec, step: &Step) {
         ready.then_some((EVENT_READY, [0; 3]))
     });
     if let Some((kind, abc)) = event {
-        lock().event(kind, e.shared().clock.frame(), abc);
+        let update = e.shared().clock.frame();
+        tell(|s| s.event(kind, update, abc));
     }
 }
 
