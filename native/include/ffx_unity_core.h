@@ -170,12 +170,22 @@ int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
  * "failed": the same with no copy to put back. Returns 0 when there is
  * nothing, the text's length, or -2 when the buffer is too small (kept). */
 int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
+/* Lane B601 (mp-save-borrow, docs/multiplayer-save-borrow.md): whose save the
+ * live block is: 0 the player's own, 1 borrowed for a shared battle (every
+ * save writer, the game's and FFXU's, is refused). */
+int32_t ffxu_save_borrow_state(ffxu_game *g);
+/* What the borrow did since the last call, as a UTF-8 JSON array of objects
+ * with a "kind": "refused" ("writer", "text" for the player), once per writer
+ * and shared battle. 0 nothing, the text's length, -2 too small (kept). */
+int32_t ffxu_take_save_borrow_events(ffxu_game *g, char *text, uint32_t capacity);
 /* Self-checks only. Action 1: from free control in the field, back to the
  * title the way a game over goes; the result is in ffxu_request_results.
  * Action 2: the next save the game writes stops the game between its open
  * (the file is emptied) and its write. Action 3: the next save the game
  * writes fails as an open that emptied the file and gave no FILE does (the
- * game goes on; the event's kind is "kept" or "failed"). */
+ * game goes on; the event's kind is "kept" or "failed"). Action 4 (lane B601):
+ * calls each of the game's own save writers once. Action 5 (lane B601): save
+ * writers are refused, as in a shared battle, until the game stops. */
 int32_t ffxu_saves_test_hook(ffxu_game *g, int32_t action);
 /* Queues AtelSetEventJump2(map, entrance, 0) on the game thread at the next
  * frame boundary after validating the target room/entrance and live field

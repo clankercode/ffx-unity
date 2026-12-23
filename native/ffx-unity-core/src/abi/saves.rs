@@ -10,6 +10,7 @@ use serde_json::json;
 use super::{with_game, write_error, write_text};
 use crate::game::Game;
 
+mod borrow; // lane B601 (mp-save-borrow)
 mod guard;
 mod load;
 mod screen;
@@ -17,6 +18,7 @@ pub(crate) fn register(table: &mut ffx_host::table::Table, classic: &std::path::
     load::register(table, classic);
     screen::register(table);
     guard::register(table);
+    crate::save_borrow::register(table); // lane B601: in front of the guard's hooks
     assert!(table.chain(
         BACKUP_EVENT_JUMP,
         ffx_host::table::Link::Rust(on_backup_event_jump)
@@ -403,6 +405,7 @@ fn title_rule(load: i32, at_title: bool, game_paused: bool) -> bool {
 }
 
 pub(crate) fn observe(exec: &mut Exec) {
+    crate::save_borrow::observe(exec); // lane B601
     let field = eligibility(exec).unwrap_or(0);
     let load = if field == 0 {
         0
@@ -422,6 +425,9 @@ pub(crate) fn observe(exec: &mut Exec) {
 /// The pack of a save asked for from the field. A cutscene packs the live state too (lane B546);
 /// the place is read again here, at the boundary, as the frontend's answer is a frame old.
 fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
+    if crate::save_borrow::refuses(crate::save_borrow::Writer::Pack) {
+        return Err(crate::save_borrow::REFUSED.into());
+    }
     if screen::current() == screen::SAVE {
         return pack_at_boundary(exec, false);
     }
@@ -612,6 +618,9 @@ pub unsafe extern "C" fn ffxu_take_save_guard(g: *mut Game, text: *mut c_char, c
 ///   (the file is emptied) and its write.
 /// - Action 3: the next save the game writes fails as an open that emptied
 ///   the file and gave no `FILE` does; the game goes on.
+/// - Action 4 (lane B601): each of the game's own save writers is called once.
+/// - Action 5 (lane B601): the save writers are refused, as in a shared
+///   battle, until the game stops.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_saves_test_hook(g: *mut Game, action: i32) -> i32 {
     unsafe {
@@ -622,6 +631,11 @@ pub unsafe extern "C" fn ffxu_saves_test_hook(g: *mut Game, action: i32) -> i32 
             }
             3 => {
                 guard::fail_next_write();
+                1
+            }
+            4 => i32::from(g.enqueue_boundary_job(crate::save_borrow::call_writers_for_self_check)),
+            5 => {
+                crate::save_borrow::hold_for_self_check();
                 1
             }
             1 => i32::from(g.enqueue_boundary_job(|exec| {
@@ -739,6 +753,9 @@ pub unsafe extern "C" fn ffxu_load_availability(g: *mut Game) -> i32 {
 pub unsafe extern "C" fn ffxu_request_save_pack(g: *mut Game) -> i32 {
     unsafe {
         with_game(g, |g| {
+            if crate::save_borrow::refuses(crate::save_borrow::Writer::Pack) {
+                return i32::from(g.fail(crate::save_borrow::REFUSED));
+            }
             let mut pending = PACK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
