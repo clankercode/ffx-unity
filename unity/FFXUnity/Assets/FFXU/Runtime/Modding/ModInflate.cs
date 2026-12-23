@@ -51,7 +51,8 @@ namespace FFXU.Modding
             // What a block costs before its first byte: one with codes of its own builds two tables, about what 128 of the
             // others cost. A stream may spend FreeWork, and 2 more for each byte it wrote. That covers an encoder that
             // flushes after every byte (2 blocks a byte, fixed codes), and codes of a block's own for every 64 bytes, far
-            // more than an encoder makes unless it is flushed that often. 64 KiB of the worst such stream is about 2 ms.
+            // more than an encoder makes unless it is flushed that often. The worst such stream is about 3 ms for 64 KiB written, 6 times
+            // an ordinary one.
             private const long OwnCodesWork = 128, FreeWork = 8192, WorkPerByte = 2;
 
             // lengths 3-258 (codes 257-285) and distances 1-32768 (codes 0-29): base values and extra bits, RFC 1951 3.2.5
