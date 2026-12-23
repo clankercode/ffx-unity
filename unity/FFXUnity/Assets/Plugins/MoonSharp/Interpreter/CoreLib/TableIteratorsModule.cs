@@ -63,7 +63,11 @@ namespace MoonSharp.Interpreter.CoreLib
 			TablePair? pair = table.Table.NextKey(index);
 
 			if (pair.HasValue)
-				return DynValue.NewTuple(pair.Value.Key, pair.Value.Value);
+			{
+				// FFXU patch (lane B599): a number as a read-only copy, as rawget gives (DynValue.SetNumber)
+				DynValue value = pair.Value.Value;
+				return DynValue.NewTuple(pair.Value.Key, value.Type == DataType.Number ? value.AsReadOnly() : value);
+			}
 			else
 				throw new ScriptRuntimeException("invalid key to 'next'");
 		}
