@@ -98,7 +98,7 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `kind` | Fields |
 |---|---|
 | `start` | `version` (1), `battle`, `update`, `scene`, `first_strike`, `encounter` (two bytes), `rules`, `seed` (282 bytes, hex), `seed_digest`, `block` (raw deflate of the save block, hex), `block_len`, `block_digest` |
-| `turn` | `battle`, `update`, `turn`, `actor`, `hash` |
+| `turn` | `battle`, `update`, `turn`, `actor`, `hash`, `state` (the bytes that were hashed, hex) |
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
 | `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
 | `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
@@ -115,7 +115,9 @@ battle agree when their `turn` lines have equal `turn`, `actor` and `hash`:
     jq -c 'select(.kind=="turn") | [.turn,.actor,.hash]' b.jsonl > b.turns
     cmp a.turns b.turns
 
-The first line that differs names the turn the two games split at.
+The first line that differs names the turn the two games split at. Its `state` says in which field: for each slot with an
+actor, in order, the slot's number (1 byte) and its 50 hashed bytes as the state hash lists them, then `rand_fixed` (2)
+and the command cue's count (1, there even when the rules leave it out of the hash).
 
 ## Tests
 
@@ -264,8 +266,34 @@ written, so a seat given back (0) needs no repair.
     It hit that actor in turn 6 and the battle went on to its end.
 - Not tried: a monster with more than one menu point in a turn, bosses with scripted turns, and moves on the whole party.
 
+### The real clock
+
+Everything above was tested on the virtual clock, where each update is one frame of game time. A player's game runs on
+the real clock, whose time step follows the host, and lane B222 saw battles come out differently there under load.
+
+**Go/no-go 2: go** (2026-12-23), for the one battle tried. The replay by commands (ParityV1, save 7, battle 6) was run
+six times with both games on the real clock and running freely, on 4 hardware threads shared with 16 busy loops. The
+games made 18.6 to 24.5 updates a second instead of 30, and no two runs took the same number of updates. In all six runs
+all 13 turn hashes were equal, so there was no split and no field to name.
+
+- This says that the time step did not reach the hashed state in this battle. It does not say so for others: moves that
+  draw at a moment set by an animation are the likely ones, and what ParityV2 is for.
+- `FFXU_BATTLE_DRIVE_REAL_CLOCK=1 tools/native.sh test linux --test battle_sync_drive -- --nocapture --test-threads=1
+  a_battle_is_replayed_on_the_real_clock_under_load` runs it again (about 3 minutes). It prints both games turn by turn
+  and, at the first split, the fields that differ. Without the variable it is skipped, since its answer is a measurement.
+
+### In C#
+
+`FfxGame` (`Interop/FfxGame.BattleSync.cs`) wraps each export: `DriveBattle`, `HoldBattleSync`, `GoBattleSync`,
+`SeatBattleSync`, `SubmitBattleSync` and `TryBattleSyncCommand`. With an older native library they answer as without a
+game.
+
 ## Not done here
 
+- **Lua.** Lane mp-battle-api gives these to mods.
+- **A live battle between two games.** Every test here replays a recording: nothing has gone over a network, and no
+  player has sat at either side.
+- **The picture of a held battle or a waiting turn.** Not looked at in a real player.
 - **ParityV2's private stream.** Lane mp-ai-stream.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
   game stay equal for a whole battle; equal hash definitions do not prove that.

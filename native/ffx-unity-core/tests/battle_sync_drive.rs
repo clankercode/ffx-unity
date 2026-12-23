@@ -139,9 +139,10 @@ const AUTO_BATTLE: u32 = 0x0133_d6e0;
 /// The command window: the actor it is for, and the actors that have one open.
 const WINDOW_OPEN: u32 = 0x023c_c08c;
 
-/// The game under test, parked.
+/// The game under test, parked; or running freely, as a player's does ([`Play::run_free`]).
 struct Play {
     g: *mut Game,
+    free: std::cell::Cell<bool>,
 }
 
 impl Play {
@@ -165,9 +166,12 @@ impl Play {
         }
     }
 
-    /// One update, parked before and after.
+    /// One update, parked before and after; the next one of a game that runs freely.
     fn step(&self) {
         let from = self.update();
+        if self.free.get() {
+            return self.wait(60, "the next update", || self.update() > from);
+        }
         assert_eq!(unsafe { ffxu_step(self.g, 1) }, 1);
         self.wait(20, "step", || unsafe { ffxu_is_paused(self.g) } == 1 && self.update() > from);
     }
@@ -248,7 +252,7 @@ impl Play {
         unsafe { ffxu_enable_dev_eval() };
         let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
-        let p = Self { g };
+        let p = Self { g, free: false.into() };
         unsafe { ffxu_set_focus(g, 1) };
         p.wait(120, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
         assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
@@ -267,6 +271,19 @@ impl Play {
         p
     }
 
+    /// From here the game runs by itself at its own speed.
+    fn run_free(&self) {
+        assert_eq!(unsafe { ffxu_set_fast(self.g, 0) }, 1);
+        assert_eq!(unsafe { ffxu_set_paused(self.g, 0) }, 1);
+        self.free.set(true);
+    }
+
+    /// Tells how fast the game ran since `update` at `at`.
+    fn speed(&self, (update, at): (i64, Instant)) {
+        let (n, s) = (self.update() - update, at.elapsed().as_secs_f64());
+        eprintln!("{n} updates in {s:.1} s: {:.1} a second", n as f64 / s);
+    }
+
     fn stop(self) {
         assert_eq!(unsafe { ffxu_set_paused(self.g, 0) }, 1);
         assert_eq!(unsafe { ffxu_stop(self.g, 10.0) }, 1);
@@ -278,10 +295,17 @@ fn child_with(test: &str, kind: &str, name: &str, env: &[(&str, &Path)]) -> Path
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
     let folder = root.join(".scratch/native").join(format!("battle-drive-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
+    // a `-real` child runs on the real clock, on the processors a `Load` keeps busy
+    let real = kind.ends_with("-real");
+    let exe = std::env::current_exe().unwrap();
+    let mut command = Command::new(if real { Path::new("taskset") } else { &exe });
+    if real {
+        command.args(["-c", CPUS]).arg(&exe);
+    }
+    let status = command
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
         .env(CHILD, format!("{kind}={}", folder.display()))
-        .env("FFXU_VIRTUAL_CLOCK", "1")
+        .env("FFXU_VIRTUAL_CLOCK", if real { "0" } else { "1" })
         .env_remove("FFXU_FAST_VERIFY")
         .env_remove("FFXU_BATTLE_TAP_RECORD")
         .envs(env.iter().copied())
@@ -424,8 +448,11 @@ impl Play {
 }
 
 /// The battle played by the auto-battle, recorded by the switch; under ParityV1 as a host does it, held first.
-fn play_recorded(folder: &Path, parity: bool) {
+fn play_recorded(folder: &Path, parity: bool, free: bool) {
     let p = Play::boot(folder, 7);
+    if free {
+        p.run_free();
+    }
     if parity {
         assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x01) }, 1);
         assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 1) }, 1);
@@ -437,7 +464,9 @@ fn play_recorded(folder: &Path, parity: bool) {
     }
     p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
     p.f4_on();
+    let from = (p.update(), Instant::now());
     p.step_until(9000, "the battle's end", || p.status().running == 0);
+    p.speed(from);
     p.stop();
 }
 
@@ -566,10 +595,13 @@ impl Play {
 }
 
 /// The guest of [`play_started`] with its party played elsewhere: every command comes from the recording.
-fn play_commanded(folder: &Path) {
+fn play_commanded(folder: &Path, free: bool) {
     let r = recording();
     assert!(!r.commands.is_empty(), "the recording has no commands");
     let p = Play::boot(folder, 109);
+    if free {
+        p.run_free();
+    }
     assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
     let mut seats = [0u8; 0x1c];
     seats[..0x12].fill(REMOTE);
@@ -587,6 +619,7 @@ fn play_commanded(folder: &Path) {
     early.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
     p.through_the_barrier(0);
     let mut late = late.iter().peekable();
+    let from = (p.update(), Instant::now());
     p.step_until(9000, "the battle's end", || {
         let s = p.status();
         if late.peek().is_some_and(|c| (c.0, c.1) == (s.turn, s.actor)) {
@@ -594,6 +627,7 @@ fn play_commanded(folder: &Path) {
         }
         s.running == 0
     });
+    p.speed(from);
     let turns = p.turns();
     let same = turns.iter().zip(&r.turns).take_while(|(a, b)| a == b).count();
     for (a, b) in turns.iter().zip(&r.turns) {
@@ -605,8 +639,11 @@ fn play_commanded(folder: &Path) {
     assert!(!p.auto_battle());
     assert!(given.iter().all(|c| (c.from, c.taken) == (1, 1)), "{given:?}");
     let given: Vec<_> = given.iter().map(|c| (c.turn, c.actor, c.block.to_vec(), c.gil)).collect();
-    assert_eq!(given, r.commands);
-    assert_eq!(turns, r.turns);
+    // on the real clock the parent compares, which knows what was hashed
+    if !free {
+        assert_eq!(given, r.commands);
+        assert_eq!(turns, r.turns);
+    }
     p.stop();
 }
 
@@ -712,7 +749,8 @@ fn play_fiends(folder: &Path, inject: bool) {
 
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
-    let recordings = Recordings::new(record);
+    // named by both: tests run side by side, and two that record alike must not share a file
+    let recordings = Recordings::new(&format!("{kind}-{record}"));
     let path = recordings.0.join("battle.jsonl");
     let folder = child_with(test, record, &format!("{kind}-{record}"), &[("FFXU_BATTLE_TAP_RECORD", &path)]);
     let _ = std::fs::remove_dir_all(folder);
@@ -722,11 +760,13 @@ fn from_recording(test: &str, record: &str, kind: &str) {
 
 fn run_test(test: &str, record: &str, kind: &str) {
     match as_child() {
-        Some((k, folder)) if k == "record" => play_recorded(&folder, false),
-        Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true),
+        Some((k, folder)) if k == "record" => play_recorded(&folder, false, false),
+        Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true, false),
+        Some((k, folder)) if k == "record-real" => play_recorded(&folder, true, true),
+        Some((k, folder)) if k == "commanded-real" => play_commanded(&folder, true),
         Some((k, folder)) if k == "started" => play_started(&folder),
         Some((k, folder)) if k == "waiting" => play_waiting(&folder),
-        Some((k, folder)) if k == "commanded" => play_commanded(&folder),
+        Some((k, folder)) if k == "commanded" => play_commanded(&folder, false),
         Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
         Some((k, folder)) if k == "fiend-move" => play_fiends(&folder, true),
         Some((k, _)) => panic!("no child {k}"),
@@ -763,4 +803,126 @@ fn a_fiend_without_a_master_waits_for_the_hosts_word() {
 #[test]
 fn a_seated_fiend_takes_a_players_command() {
     run_test("a_seated_fiend_takes_a_players_command", "record-v1", "fiend-move");
+}
+
+/// The hashed bytes of an actor in a recording's `state`, after its slot number, in their order.
+const FIELDS: [(&str, usize); 8] = [
+    ("id", 2),
+    ("max HP/MP", 8),
+    ("overdrive", 2),
+    ("HP/MP", 8),
+    ("statuses", 18),
+    ("CTB and stat steps", 8),
+    ("in battle", 1),
+    ("KO/escaped/stone", 3),
+];
+
+/// A recording's turns: (turn, actor, hash, the hashed bytes, update).
+fn turn_states(path: &Path) -> Vec<(u64, u64, String, Vec<u8>, u64)> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let lines = text.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap());
+    let turns = lines.filter(|l| l["kind"] == "turn").map(|l| {
+        let n = |k: &str| l[k].as_u64().unwrap();
+        (n("turn"), n("actor"), l["hash"].as_str().unwrap().to_owned(), unhex(&l["state"]), n("update"))
+    });
+    turns.collect()
+}
+
+/// Which hashed fields of which actors two states differ in.
+fn differing(a: &[u8], b: &[u8]) -> Vec<String> {
+    let parts = |s: &[u8]| {
+        let (actors, tail) = s.split_at(s.len() - 3);
+        let mut out = std::collections::BTreeMap::new();
+        for actor in actors.chunks(51) {
+            let mut at = 1;
+            for (name, len) in FIELDS {
+                out.insert(format!("actor {} {name}", actor[0]), actor[at..at + len].to_vec());
+                at += len;
+            }
+        }
+        out.insert("rand_fixed".to_owned(), tail[..2].to_vec());
+        out.insert("cue count".to_owned(), tail[2..].to_vec());
+        out
+    };
+    let (a, b) = (parts(a), parts(b));
+    let names: std::collections::BTreeSet<_> = a.keys().chain(b.keys()).collect();
+    let differ = names.into_iter().filter(|&k| a.get(k) != b.get(k));
+    differ.map(|k| format!("{k}: {:02x?} | {:02x?}", a.get(k), b.get(k))).collect()
+}
+
+/// Busy loops on the processors the games run on, four for each; gone with this, or with this process.
+struct Load(Vec<std::process::Child>);
+
+/// Both games and the load share these, so the rest of the machine stays usable.
+const CPUS: &str = "0-3";
+const LOOPS: usize = 16;
+
+impl Load {
+    fn new() -> Self {
+        let busy = "while kill -0 $PPID 2>/dev/null; do :; done";
+        let one = |_| Command::new("taskset").args(["-c", CPUS, "sh", "-c", busy]).spawn().unwrap();
+        Self((0..LOOPS).map(one).collect())
+    }
+}
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        for c in &mut self.0 {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+#[test]
+fn a_split_is_told_by_its_fields() {
+    let actor = |slot: u8| [vec![slot], vec![7; 50]].concat();
+    let a = [actor(0), actor(21), vec![1, 2, 3]].concat();
+    assert_eq!(differing(&a, &a), Vec::<String>::new());
+    let mut b = a.clone();
+    b[51 + 1 + 2 + 8 + 2] = 9; // actor 21's HP, after its id, maxima and overdrive
+    b[51 + 51 + 2] = 4;
+    assert_eq!(
+        differing(&a, &b),
+        [
+            "actor 21 HP/MP: Some([07, 07, 07, 07, 07, 07, 07, 07]) | Some([09, 07, 07, 07, 07, 07, 07, 07])",
+            "cue count: Some([03]) | Some([04])"
+        ]
+    );
+    // an actor only one of them has
+    assert_eq!(differing(&a, &[actor(0), vec![1, 2, 3]].concat()).len(), FIELDS.len());
+}
+
+/// The second go/no-go: the replay by commands with both games on the real clock and the processors overloaded.
+/// Only with `FFXU_BATTLE_DRIVE_REAL_CLOCK=1`: it takes minutes, and its answer is a measurement.
+#[test]
+fn a_battle_is_replayed_on_the_real_clock_under_load() {
+    let test = "a_battle_is_replayed_on_the_real_clock_under_load";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    if std::env::var_os("FFXU_BATTLE_DRIVE_REAL_CLOCK").is_none() {
+        eprintln!("SKIP (no FFXU_BATTLE_DRIVE_REAL_CLOCK): {test}");
+        return;
+    }
+    let recordings = Recordings::new("real");
+    let (host, guest) = (recordings.0.join("host.jsonl"), recordings.0.join("guest.jsonl"));
+    let load = Load::new();
+    let folder = child_with(test, "record-real", "record-real", &[("FFXU_BATTLE_TAP_RECORD", &host)]);
+    let _ = std::fs::remove_dir_all(folder);
+    let env: [(&str, &Path); 2] = [(RECORDING, &host), ("FFXU_BATTLE_TAP_RECORD", &guest)];
+    let folder = child_with(test, "commanded-real", "commanded-real", &env);
+    let _ = std::fs::remove_dir_all(folder);
+    drop(load);
+    let (a, b) = (turn_states(&host), turn_states(&guest));
+    let same = a.iter().zip(&b).take_while(|(a, b)| (a.0, a.1, &a.2) == (b.0, b.1, &b.2)).count();
+    for (a, b) in a.iter().zip(&b) {
+        eprintln!("  turn {} actor {} hash {} update {} | {} {} {} {}", a.0, a.1, a.2, a.4, b.0, b.1, b.2, b.4);
+    }
+    eprintln!("GO/NO-GO 2: recorded {} turns, driven {}, the first {same} equal", a.len(), b.len());
+    if let (Some(a), Some(b)) = (a.get(same), b.get(same)) {
+        eprintln!("first split, turn {}: actor {} | {}", a.0, a.1, b.1);
+        differing(&a.3, &b.3).iter().for_each(|d| eprintln!("  {d}"));
+    }
+    assert_eq!((a.len(), b.len()), (same, same), "the two games split");
 }

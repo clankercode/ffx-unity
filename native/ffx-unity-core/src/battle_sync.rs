@@ -235,6 +235,28 @@ fn live_hash(mem: &impl ffx_bridge::Mem, rules: u8) -> u32 {
     hash_tail(h, rules, tail)
 }
 
+/// The bytes [`live_hash`] goes over, for a recording (lane B606), so that two that split can say in which field: for
+/// each slot with an actor its number and its [`HASHED`] bytes, then `rand_fixed` and the cue count.
+fn live_state(mem: &impl ffx_bridge::Mem) -> Vec<u8> {
+    let top = CHR_TOP.get(mem);
+    let mut record = [0u8; RECORD];
+    let mut out = Vec::new();
+    for slot in 0..SLOTS {
+        mem.read_bytes(top.wrapping_add(slot * RECORD as u32), &mut record);
+        push_state(&mut out, slot as u8, &record);
+    }
+    out.extend(mem.read::<u16>(RAND_FIXED).to_le_bytes());
+    out.push(mem.read(COMMAND_CUES));
+    out
+}
+
+fn push_state(out: &mut Vec<u8>, slot: u8, record: &[u8]) {
+    if record[LIVE] != 0 {
+        out.push(slot);
+        HASHED.iter().for_each(|&(at, len)| out.extend(&record[at..at + len]));
+    }
+}
+
 /// Where the tap stands (`ffxu_battle_sync_status` in `native/include/ffx_unity_core.h`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -380,6 +402,8 @@ struct Unsaved {
     start: Option<Box<(Start, [u8; SAVE_BLOCK_LEN])>>,
     /// A command's bytes.
     command: Option<Command>,
+    /// What a turn's hash was made of ([`live_state`], lane B606).
+    state: Option<Vec<u8>>,
 }
 
 /// Writes the events kept for the recording, in their order.
@@ -419,7 +443,7 @@ impl Recorder {
         self.file.write_all(line.as_bytes()).map_err(|e| e.to_string())
     }
 
-    fn line(Unsaved { event, start, command }: &Unsaved) -> String {
+    fn line(Unsaved { event, start, command, state }: &Unsaved) -> String {
         let Event { battle, update, turn, a, b, c, .. } = *event;
         let line = match (event.kind, start.as_deref()) {
             (EVENT_START, Some((start, block))) => {
@@ -438,7 +462,7 @@ impl Recorder {
             }
             (EVENT_TURN, _) => serde_json::json!({
                 "kind": "turn", "battle": battle, "update": update, "turn": turn, "actor": a,
-                "hash": format!("{b:08x}"),
+                "hash": format!("{b:08x}"), "state": state.as_deref().map(hex),
             }),
             (EVENT_MENU, _) => serde_json::json!({
                 "kind": "menu", "battle": battle, "update": update, "turn": turn, "actor": a,
@@ -551,7 +575,7 @@ impl State {
         let event = self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
         if self.recording {
             let start = (kind == EVENT_START).then(|| Box::new((self.start, self.block)));
-            self.unsaved.push(Unsaved { event, start, command: None });
+            self.unsaved.push(Unsaved { event, start, command: None, state: None });
         }
     }
 
@@ -744,6 +768,9 @@ fn on_regist_input_cue(e: &mut Exec, args: &Args, next: Next) -> Ret {
             s.turn.update = update;
             let Status { actor, hash, .. } = s.turn;
             s.event(EVENT_TURN, update, [actor, hash, 0]);
+            if s.recording && let Some(u) = s.unsaved.last_mut() {
+                u.state = Some(live_state(&e.mem()));
+            }
         }
     });
     ret
@@ -921,6 +948,14 @@ mod tests {
         assert_eq!((lines[1]["turn"].as_u64(), lines[1]["actor"].as_u64()), (Some(1), Some(3)));
         assert_eq!(lines[1]["hash"], format!("{:08x}", first.hash));
         assert_eq!(lines[2]["hash"], format!("{:08x}", status().hash));
+        // the bytes the hash was made of, as they were then: three actors' and the tail (rand_fixed, the cues)
+        let state = lines[1]["state"].as_str().unwrap();
+        let state: Vec<u8> =
+            (0..state.len() / 2).map(|k| u8::from_str_radix(&state[2 * k..2 * k + 2], 16).unwrap()).collect();
+        let (actors, tail) = state.split_at(state.len() - 3);
+        assert_eq!(actors.chunks(51).map(|a| a[0]).collect::<Vec<_>>(), [0, 2, 30]);
+        let h = actors.chunks(51).fold(FNV_OFFSET, |h, a| fnv1a(h, &a[1..]));
+        assert_eq!(fnv1a(h, tail), first.hash);
         assert_eq!((lines[4]["result"].as_u64(), lines[4]["game_over"].as_bool()), (Some(2), Some(false)));
         // the game stopped: nothing is written any more, and the tap is off
         reset();
