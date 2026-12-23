@@ -121,5 +121,88 @@ namespace FFXU.Tests
             s.Run("go");
             Assert.That(s.Root().Q("flow-node-a"), Is.Not.Null, B610Look(s.Root()));
         }
+
+        // ---- R2, R3: ffxu.ui.set -------------------------------------------------------------------------------------
+
+        [Test]
+        public void B610WhatSetSaysItChangedIsOnTheScreenForEveryKind()
+        {
+            var cases = new (ModItemKind Kind, string Item, string Value)[]
+            {
+                (ModItemKind.Text, "{'text', 'A', id = 'x'}", "'B'"),
+                (ModItemKind.Row, "{'row', 'L', 'A', id = 'x'}", "'B'"),
+                (ModItemKind.Bar, "{'bar', 0.2, label = 'L', value = 'A', id = 'x'}", "0.8"),
+                (ModItemKind.Bar, "{'bar', 0.2, label = 'L', value = 'A', id = 'x'}", "{ fill = 0.8 }"),
+                (ModItemKind.Bar, "{'bar', 0.2, label = 'L', value = 'A', id = 'x'}", "{ value = 'B' }"),
+                (ModItemKind.Bar, "{'bar', 0.2, label = 'L', value = 'A', id = 'x'}", "{ label = 'B' }"),
+                (ModItemKind.Image, "{'image', 'a.png', id = 'x'}", "'b.png'"),
+                (ModItemKind.Button, "{'button', 'A', id = 'x', on_click = act}", "'B'"),
+                (ModItemKind.List, "{'list', {'A', 'A2'}, id = 'x', on_select = act}", "{'B'}"),
+                (ModItemKind.List, "{'list', {'A', 'A2'}, id = 'x', on_select = act}", "2"),
+                (ModItemKind.Space, "{'space', 8, id = 'x'}", "40"),
+                (ModItemKind.Tabs, "{'tabs', { { id = 'a', label = 'A' } }, id = 'x', on_click = act}", "{ { id = 'b', label = 'B' } }"),
+                (ModItemKind.Section, "{'section', 'A', id = 'x', on_toggle = act}", "'B'"),
+                (ModItemKind.Cards, "{'cards', { { title = 'A' }, { title = 'A2' } }, id = 'x', on_select = act}", "{ { title = 'B' } }"),
+                (ModItemKind.Cards, "{'cards', { { title = 'A' }, { title = 'A2' } }, id = 'x', on_select = act}", "2"),
+                (ModItemKind.Table, "{'table', {'Head'}, { {'A'} }, id = 'x'}", "{ {'B'} }"),
+                (ModItemKind.Flow, "{'flow', { nodes = { { id = 'a', label = 'A' } }, on_click = act }, id = 'x'}", "{ nodes = { { id = 'b', label = 'B' } } }"),
+                (ModItemKind.TextInput, "{'text_input', id = 'x', value = 'A', on_change = act}", "'B'"),
+            };
+            foreach (ModItemKind kind in Enum.GetValues(typeof(ModItemKind)))
+                Assert.That(cases.Any(c => c.Kind == kind), Is.True, "a case for " + kind);
+            var wrong = new List<string>();
+            for (int i = 0; i < cases.Length; i++)
+            {
+                string id = "set" + i, name = cases[i].Kind + " = " + cases[i].Value;
+                Directory.CreateDirectory(Path.Combine(_dir, id));
+                foreach (var (file, side) in new[] { ("a.png", 8), ("b.png", 24) })
+                {
+                    var picture = new Texture2D(side, side);
+                    File.WriteAllBytes(Path.Combine(_dir, id, file), picture.EncodeToPNG());
+                    UnityEngine.Object.DestroyImmediate(picture);
+                }
+                using var s = B610(id, "local function act() ffxu.log('acted') end\n" +
+                    "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, items = { " + cases[i].Item + " } })\n" +
+                    "ffxu.menu.action('go', 'Go', function() ffxu.log(tostring(ffxu.ui.set('w', 'x', " + cases[i].Value + "))) end)\n");
+                string before = B610Look(s.Item(0));
+                var handler = s.Window().Items[0].Handler;
+                s.Run("go");
+                if (B610Said(id, "true") != 1) wrong.Add(name + ": set did not answer true");
+                if (B610Look(s.Item(0)) == before) wrong.Add(name + ": set said true and nothing on the screen changed");
+                if (!ReferenceEquals(s.Window().Items[0].Handler, handler)) wrong.Add(name + ": the item lost its handler");
+            }
+            Assert.That(wrong, Is.Empty, string.Join("\n", wrong));
+        }
+
+        [Test]
+        public void B610SetAnswersFalseForWhatTabsAndCardsCannotShow()
+        {
+            using var s = B610("setno", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', items = {
+                  {'tabs', { { id = 'a', label = 'A' } }, id = 't'}, {'cards', { { title = 'A' } }, id = 'c', max_height = 200, selected = 1} } })
+                ffxu.menu.action('go', 'Go', function()
+                  ffxu.log('tabs ' .. tostring(ffxu.ui.set('w', 't', 'B')))
+                  ffxu.log('cards ' .. tostring(ffxu.ui.set('w', 'c', 'B')))
+                  ffxu.ui.set('w', 'c', { { title = 'B' }, { title = 'C' } })
+                end)");
+            s.Run("go");
+            Assert.That(B610Said("setno", "tabs false"), Is.EqualTo(1));
+            Assert.That(B610Said("setno", "cards false"), Is.EqualTo(1));
+            var cards = s.Window().Items[1];
+            Assert.That((cards.MaxHeight, cards.Selected), Is.EqualTo((200, 1)), "new rows leave the item's other fields");
+        }
+
+        [Test]
+        public void B610SetOnAChartKeepsItsClickAndItsWidth()
+        {
+            using var s = B610("setflow", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', items = { {'flow', { width = 420, nodes = { { id = 'a' } },
+                  on_click = function(id) ffxu.log('clicked ' .. id) end }, id = 'x'} } })
+                ffxu.menu.action('go', 'Go', function() ffxu.ui.set('w', 'x', { nodes = { { id = 'b' } } }) end)");
+            s.Run("go");
+            s.Views.ClickFlowNodeForTest(s.Window(), 0, "b");
+            Assert.That(B610Said("setflow", "clicked b"), Is.EqualTo(1));
+            Assert.That(s.Window().Items[0].FlowWidth, Is.EqualTo(420));
+        }
     }
 }
