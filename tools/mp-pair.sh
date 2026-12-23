@@ -385,7 +385,8 @@ stop_player() {
     # tools/test-box.sh (not published) brings the whole log home; after a KILL it may not have
     if [[ -n ${run_of[$who]:-} ]]; then
         rsync -a "$h:${run_of[$who]}/player.log" "$dir/$who.player.log" 2>/dev/null || true
-        on "$h" "rm -rf -- '${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who'" || true
+        i=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")
+        on "$h" "rm -rf -- '$i/$who'; rmdir -- '$i' 2>/dev/null" || true
     fi
 }
 

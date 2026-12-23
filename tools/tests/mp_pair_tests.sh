@@ -202,7 +202,7 @@ begin --bot; ended
 [[ -s $t/quit-A ]] || bad "the player was not asked to quit"; ok
 grep -qx -- --allow-network-mods "$t/args" && grep -qE '^--net-relay=ws://127\.0\.0\.1:[0-9]+/ffxmp$' "$t/args" \
     && grep -qx -- --headless "$t/args" && grep -qx -- --devsave=7 "$t/args" || bad "the player's arguments: $(cat "$t/args")"; ok
-[[ -z $(ls -A "$t"/box/.scratch/pair-*/ 2>/dev/null) ]] || bad "the mod's copy stays on the box"; ok
+[[ -z $(ls -d "$t"/box/.scratch/pair-* 2>/dev/null) ]] || bad "the mod's copy stays on the box"; ok
 none_left "a good run"
 
 two; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
