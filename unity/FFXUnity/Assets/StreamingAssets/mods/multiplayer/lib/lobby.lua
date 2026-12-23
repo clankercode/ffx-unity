@@ -245,7 +245,7 @@ local function member_card(app, m, place)
   return {
     badge = tostring(place), badge_color = hex(m.color), badge_text_color = "black", title = m.name, sub = at,
     mark = m.id == room.host and "host" or "", mark_color = "gold", chips = chips,
-    highlight = me, muted = m.link >= 2,
+    highlight = me, muted = m.gone,
   }
 end
 
