@@ -33,6 +33,8 @@ local BUSY_POSES, PRESENCE = 1, 2000
 local CHATTING = 800
 -- What drawing the chat's window takes, in a frame that does not draw the other one.
 local DRAWING_CHAT = 6000
+-- A list of players is read and shown so many rows a frame, which takes this.
+local CHAT_ROWS, CHAT_LISTING = 8, 4500
 -- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
 local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
@@ -127,6 +129,7 @@ function on.joined()
   avatars:reset()
   whereabouts:reset(ffxu.state.room.id)
   talk:joined(room.code)
+  talk.waiting = room:list()
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
@@ -163,6 +166,8 @@ end
 
 function on.error(code, text)
   ffxu.log("the relay refused (" .. code .. "): " .. text)
+  local chat_why = talk:error(text)
+  if chat_why then return chat_ui:say_so(chat_why) end
   -- a LeaveRoom or an announce that crossed the room's end: the window has said how it ended, and a join asked for since
   -- is still on its way (no join is refused with this)
   if code == NOT_IN_ROOM and not room:joined() then return end
@@ -178,6 +183,7 @@ function on.error(code, text)
 end
 
 function on.member_joined(member)
+  talk:met(member.id, member.name)
   ffxu.log(member.name .. " joined")
 end
 function on.member_left(member, why)
@@ -210,6 +216,7 @@ Chat.settings(talk)
 region = Regions.tracker()
 chat_ui = ChatUi.new(talk, { room = room, figures = function() return avatars.figures end, region = function() return region.region end,
   missing = function() return Regions.missing(ffxu.state) end,
+  name_of = function(id) return (Regions.name(id)) end,
   region_name = function() return region.region > 0 and Regions.name(region.region) or "In no region yet." end })
 ffxu.on("key", function(name) if name == "chat" then chat_ui:write() end end)
 ffxu.on("room_enter", function(id)
@@ -379,7 +386,7 @@ end
 local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 160, 230, 45, 1500, 5000
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 300
-local READING = { [JOINED] = 7000, [RELAYED] = 2500, [TABLE] = 8000 }
+local READING = { [JOINED] = 7000, [RELAYED] = 2500, [TABLE] = 8000, [Chat.id("Said")] = 2200 }
 -- One that takes more than this is not read on top of a full frame of taking: it waits for the next frame.
 local DEAR = 4000
 
@@ -478,16 +485,24 @@ ffxu.on("frame", function()
     if list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
+    elseif talk.listing then
+      work = CHAT_LISTING
+      local why = talk:read_rows(CHAT_ROWS)
+      if why then ffxu.log("a chat message that does not read: " .. why) end
+    elseif talk.found and chat_ui:carding() then
+      work = CHAT_LISTING
+      chat_ui:make_cards(CHAT_ROWS)
     end
     if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - put_off) end
     work = read_messages(work, WORK - spare - (room:joined() and PRESENCE or 0) - (talk.granted and CHATTING or 0))
     handover:answer()
     announce:tick()
     pay_leave()
-    busy = work > BUSY
+    busy = work + (talk.granted and CHATTING or 0) > BUSY
     presence(now)
     if talk.granted and app.up() then
       region:tick(now, ffxu.state)
+      if #talk.waiting > 0 then talk:meet(1) end
       talk:subscribe(region.region, ffxu.state.room.id)
     end
     if next(chat_ui.bubbles) then chat_ui:float(now) end

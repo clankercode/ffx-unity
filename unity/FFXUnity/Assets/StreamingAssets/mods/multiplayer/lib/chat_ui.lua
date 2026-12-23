@@ -25,6 +25,7 @@ local function wait(ms)
   local s = math.max(1, math.ceil(ms / 1000))
   return s < 120 and s .. " s" or math.ceil(s / 60) .. " min"
 end
+local STATES = { [0] = "offline", [1] = "online", [2] = "reconnecting" }
 local NO_SCOPE = { [PARTY] = "Join a room to talk to your party.", [REGION] = "Region chat is off, or you are in no region yet.",
   [WORLD] = "World chat is off in Settings, Mods." }
 local REFUSED = {
@@ -46,10 +47,10 @@ end
 local function hex(color) return string.format("#%06x", math.floor(color / 0x100)) end
 
 -- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in, missing() = why there is no region chat,
--- region_name(), figures() = lib/avatars.lua's figures by member }.
+-- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member }.
 function ui.new(talk, where)
   local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
-    draft = "", back = 0, unread = {}, bubbles = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
+    draft = "", back = 0, unread = {}, bubbles = {}, regions = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
   talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
   self:menu()
   return self
@@ -135,11 +136,11 @@ function ui:closed(scope)
   if scope == PARTY and not self.where.room:joined() then return NO_SCOPE[PARTY] end
   if scope == REGION and (self.where.region() == 0 or bit32.band(self.talk.listen, Chat.HEAR_REGION) == 0) then return NO_SCOPE[REGION] end
   if scope == WORLD and bit32.band(self.talk.listen, Chat.HEAR_WORLD) == 0 then return NO_SCOPE[WORLD] end
-  if scope == DM and not self.talk.partner then return "Nobody to write to yet." end
+  if scope == DM and not self.talk.partner then return "Pick somebody with Who first, or write /dm, a name and the line." end
 end
 
 function ui:pick(scope)
-  self.scope, self.back, self.unread[scope] = scope, 0, nil
+  self.scope, self.back, self.unread[scope], self.looking = scope, 0, nil, false
   self:draw(ffxu.clock.ms())
 end
 
@@ -175,6 +176,12 @@ function ui:submit(text)
     self:put("")
     return self:stop()
   end
+  if line and line:sub(1, 1) == "/" then
+    why = self:command(line)
+    if why then self:say_so(why) elseif why == nil then self:put("") end
+    return self:draw(self.touched)
+  end
+  self.looking = false
   why = why and ui.refusal(2) or self:closed(self.scope)
   if not why and not self.talk:say(self.scope, line) then why = "The link takes nothing now: try again." end
   if why then self.talk:note(self.scope, why) else self:put("") end
@@ -182,10 +189,130 @@ function ui:submit(text)
   self:draw(self.touched)
 end
 
+-- Words of ours where the player looks.
+function ui:say_so(words)
+  self.looking = false
+  self.talk:note(self.scope, words)
+end
+
+-- ---- the players ----------------------------------------------------------------------------------------------------
+
+function ui:look(prefix)
+  self.looking, self.picked, self.hint = true, nil, nil
+  if not self.talk:who(prefix) then return "That cannot be looked for now." end
+end
+
+local commands = {}
+function commands.who(self, rest) return self:look(rest) end
+function commands.dm(self, rest)
+  if rest == "" then return "Write /dm, a name and the line." end
+  local one, text = self.talk:find(rest)
+  if not one then
+    local why = self:look(rest:match("^%S+"))
+    if why then return why end
+    self.hint = "Nobody of that name was met yet: pick one."
+    return false -- the line stays until one is picked
+  end
+  self.talk:write_to(one.id, one.handle)
+  self:pick(DM)
+  if text ~= "" and not self.talk:say(DM, text) then return "The link takes nothing now: try again." end
+end
+function commands.block(self, rest)
+  if rest == "" then return "Write /block and a name." end
+  local one, text = self.talk:find(rest)
+  local name = one and text == "" and one.handle or rest
+  self:say_so(self.talk:block(name, true) or "Blocked " .. name .. ".")
+end
+function commands.unblock(self, rest)
+  if rest == "" then return "Write /unblock and a name." end
+  self:say_so(self.talk:block(rest, false) or "No longer blocked: " .. rest .. ".")
+end
+
+-- A line that starts with a slash is never said. Nil when it was done, false when it is to stay in the field, else why not.
+function ui:command(line)
+  local word, rest = line:match("^/(%S*)%s*(.*)$")
+  local run = commands[word:lower()]
+  if not run then return "There are /who, /dm, /block and /unblock." end
+  return run(self, rest)
+end
+
+local function plural(n) return n == 1 and "1 player" or n .. " players" end
+
+function ui:card(row)
+  local flags = row.flags
+  return { badge_color = hex(row.color), title = row.handle, sub = self.regions[row.region] or "",
+    mark = row.id == self.talk.me and "you" or self.talk:is_blocked(row.handle) and "blocked"
+      or flags >= Chat.RECONNECTING and "reconnecting" or bit32.band(flags, Chat.DM_OPEN) == 0 and "no DMs" or "" }
+end
+
+-- Is there some of a list left to make cards of?
+function ui:carding() return self.talk.found ~= nil and (self.carded ~= self.talk.found or #self.cards < #self.talk.found.entries) end
+
+-- Makes the cards of up to `most` more rows. A region's name is dear to read the first time: one a frame.
+function ui:make_cards(most)
+  local found = self.talk.found
+  if self.carded ~= found then self.carded, self.cards = found, {} end
+  local cards, asked = self.cards, false
+  for i = #cards + 1, math.min(#found.entries, #cards + most) do
+    local region = found.entries[i].region
+    if region > 0 and not self.regions[region] then
+      if asked then return end
+      asked, self.regions[region] = true, self.where.name_of(region) or "?"
+    end
+    cards[i] = self:card(found.entries[i])
+  end
+  if #cards == #found.entries then self.dirty = true end
+end
+
+-- The list Who gave.
+function ui:who_items(items)
+  local found = self.talk.found
+  if not found or self:carding() then
+    items[#items + 1] = { "text", "Looking...", size = 13, color = "muted" }
+    return
+  end
+  local n = #found.entries
+  local head = self.hint or n < found.total and n .. " of " .. plural(found.total) .. ": /who and the first letters finds the others." or plural(n) .. "."
+  items[#items + 1] = { "text", head, id = "found", size = 12, color = "muted" }
+  if n > 0 then
+    items[#items + 1] = { "cards", self.cards, id = "players", max_height = 260, selected = self.picked or 0,
+      on_select = function(i)
+        self.picked = i
+        self:draw(ffxu.clock.ms())
+      end }
+  end
+  local row = self.picked and found.entries[self.picked]
+  if row and row.id ~= self.talk.me then
+    items[#items + 1] = { "tabs", { { id = "dm", label = "Write to them" },
+      { id = "block", label = self.talk:is_blocked(row.handle) and "Unblock" or "Block" } }, id = "player",
+      on_click = function(id) self:player(id, row) end }
+  end
+end
+
+function ui:player(id, row)
+  if id == "block" then
+    local why = self.talk:block(row.handle, not self.talk:is_blocked(row.handle))
+    if why then self:say_so(why) end
+    if self.cards[self.picked] then self.cards[self.picked] = self:card(row) end
+    return self:draw(ffxu.clock.ms())
+  end
+  if self.talk:is_blocked(row.handle) then
+    self:say_so("You blocked " .. row.handle .. ".")
+    return self:draw(ffxu.clock.ms())
+  end
+  self.talk:write_to(row.id, row.handle)
+  local text = self.draft:match("^/[dD][mM]%s+%S+%s*(.*)$") -- what was to be said to a name nobody had yet
+  self:pick(DM)
+  if text then self:put(text) end
+  self:write()
+end
+
 -- The relay did not take a line. It goes back into the field, or, when the player writes the next one already, is quoted.
 function ui:refused(said, reason, retry_ms)
   local words = ui.refusal(reason, retry_ms, said.scope)
-  if self.draft == "" and self.writing and self.scope == said.scope then self:put(said.text)
+  local partner = self.talk.partner
+  if self.draft == "" and self.writing and self.scope == said.scope and (said.scope ~= DM or partner and partner.id == said.to) then
+    self:put(said.text)
   else words = words .. " (" .. said.text .. ")" end
   self.talk:note(said.scope, words)
 end
@@ -248,8 +375,25 @@ end
 function ui:head()
   local missing = self.where.missing()
   if self.scope == REGION and not missing then return self.where.region_name() end
-  if self.scope == DM then return self.talk.partner and "With " .. self.talk.partner.handle or "Nobody to write to yet." end
+  if self.scope == DM then
+    local p = self.talk.partner
+    if not p then return "Nobody to write to yet." end
+    return "With " .. p.handle .. (self.talk.contacts[p.id] and ": " .. STATES[self.talk.contacts[p.id]] or "")
+  end
   return missing
+end
+
+-- Those we exchanged DMs with, to pick whom the next line goes to.
+function ui:partner_items(items)
+  local tabs = {}
+  for i, p in ipairs(self.talk.partners) do
+    local state = self.talk.contacts[p.id]
+    tabs[i] = { id = tostring(i), label = p.handle .. (state and state ~= 1 and " (" .. STATES[state] .. ")" or ""), active = p == self.talk.partner }
+  end
+  items[#items + 1] = { "tabs", tabs, id = "partner", on_click = function(id)
+    self.talk.partner = self.talk.partners[tonumber(id)] or self.talk.partner
+    self:draw(ffxu.clock.ms())
+  end }
 end
 
 function ui:draw(now)
@@ -263,17 +407,22 @@ function ui:draw(now)
       disabled = scope == REGION and missing ~= nil, color = new and "gold" or nil }
   end
   local items = { { "tabs", tabs, id = "scope", on_click = function(id) self:pick(tonumber(id)) end } }
-  local head = self:head()
-  if head then items[2] = { "text", head, id = "head", size = 12, color = "muted" } end
-  self:line_items(items)
+  if self.looking then self:who_items(items)
+  else
+    local head = self:head()
+    if head then items[2] = { "text", head, id = "head", size = 12, color = "muted" } end
+    if self.scope == DM and #self.talk.partners > 1 then self:partner_items(items) end
+    self:line_items(items)
+  end
   if self.writing then
     items[#items + 1] = { "text_input", id = "line", value = self.draft, placeholder = "Say something", max = 256, focus = true,
       on_change = function(text) self.draft, self.touched = text, ffxu.clock.ms() end,
       on_submit = function(text) self:submit(text) end }
   end
   local todo = { { id = "write", label = self.key and "Write (" .. self.key .. ")" or "Write", active = self.writing } }
-  if self.first > 1 then todo[#todo + 1] = { id = "earlier", label = "Earlier" } end
-  if self.back > 0 then todo[#todo + 1] = { id = "latest", label = "Latest" } end
+  todo[2] = { id = "who", label = "Who", active = self.looking }
+  if not self.looking and self.first > 1 then todo[#todo + 1] = { id = "earlier", label = "Earlier" } end
+  if not self.looking and self.back > 0 then todo[#todo + 1] = { id = "latest", label = "Latest" } end
   items[#items + 1] = { "tabs", todo, id = "todo", on_click = function(id) self:act(id) end }
   ffxu.ui.window(WINDOW, {
     title = "Chat", anchor = "bottom_left", x = 24, y = -24, width = 420, show = "field", draggable = true, remember = true,
@@ -287,6 +436,14 @@ function ui:draw(now)
 end
 
 function ui:act(id)
+  if id == "who" then
+    if self.looking then self.looking = false
+    else
+      local why = self:look("")
+      if why then self:say_so(why) end
+    end
+    return self:draw(ffxu.clock.ms())
+  end
   if id == "write" then
     if self.writing and self:typing(ffxu.clock.ms()) then return self:stop() end
     return self:write()
