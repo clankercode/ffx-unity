@@ -321,6 +321,45 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ModFieldReadSceneChangedSaysTheNewAndTheOldBits()
+        {
+            const string lua = "ffxu.on('scene_changed', function(now, old) ffxu.log('ev ' .. now .. ' ' .. old .. ' ' .. ffxu.state.scene.bits) end)";
+            Write("ev", lua, Toml("ev", 59));
+            Write("old", lua, Toml("old", 58));
+            var host = Load();
+            Assert.That(host.Find("old").Running, Is.False);
+            Assert.That(host.Find("old").Error, Does.Contain("scene_changed").And.Contain("API 59"));
+            List<string> Said() => _services.Logs("ev").FindAll(l => l.StartsWith("ev ", StringComparison.Ordinal));
+            _state.SceneBits = 16;
+            host.PollScene();
+            host.PollScene();
+            Assert.That(Said(), Is.Empty, "the first bits read are what the mod loaded in");
+            _state.SceneBits = 0;
+            host.PollScene();
+            host.PollScene();
+            _state.SceneBits = 9;
+            host.PollScene();
+            Assert.That(Said(), Is.EqualTo(new[] { "ev 0 16 0", "ev 9 0 9" }), "once a change, the state already the new one");
+            _state.SceneBits = -1; // mods off and on again: nothing known, then what is read
+            host.PollScene();
+            _state.SceneBits = 2;
+            host.PollScene();
+            Assert.That(Said().Count, Is.EqualTo(2));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModFieldReadEveryEventHasANameAndABitInTheWordTrace()
+        {
+            var all = (ModEvent[])Enum.GetValues(typeof(ModEvent));
+            Assert.That(ModHost.EventNames.Length, Is.EqualTo(all.Length), "a name an event, in the enum's order");
+            for (int i = 0; i < all.Length; i++) Assert.That((int)all[i], Is.EqualTo(i));
+            Assert.That(ModHost.EventNames, Is.Unique);
+            Assert.That(all.Length, Is.LessThanOrEqualTo(64), "ModRuntime._traceEvents is a 64-bit mask");
+            Assert.That(ModHost.EventNames[(int)ModEvent.SceneChanged], Is.EqualTo("scene_changed"));
+        }
+
+        [Test]
         public void ModFieldReadAWalkingLeaderAllocatesNoMoreThanBefore()
         {
             int Blocks(int api)

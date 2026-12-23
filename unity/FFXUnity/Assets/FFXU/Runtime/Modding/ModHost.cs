@@ -45,6 +45,8 @@ namespace FFXU.Modding
         MagicUrn,
         // API 51 (lane B524)
         LoopChanged,
+        // API 59 (lane B599)
+        SceneChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -151,6 +153,7 @@ namespace FFXU.Modding
             "arena_region_changed",
             "magic_urn",
             "loop_changed",
+            "scene_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -182,6 +185,8 @@ namespace FFXU.Modding
         private const int FirstApi46Event = (int)ModEvent.MagicUrn;
         /// <summary>Lane B524: the first event of API 51 (loop_changed).</summary>
         private const int FirstApi51Event = (int)ModEvent.LoopChanged;
+        /// <summary>Lane B599: the first event of API 59 (scene_changed).</summary>
+        private const int FirstApi59Event = (int)ModEvent.SceneChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -893,6 +898,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi59Event && m.Manifest.Api < 59) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 59 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi51Event && m.Manifest.Api < 51) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 51 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi46Event && m.Manifest.Api < 46) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 46 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi41Event && m.Manifest.Api < 41) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 41 (mod.toml says api = {m.Manifest.Api})");

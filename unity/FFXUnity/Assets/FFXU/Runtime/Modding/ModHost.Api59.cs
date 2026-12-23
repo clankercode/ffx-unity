@@ -154,6 +154,20 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>The scene bits at the last <see cref="PollScene"/>; -1 none yet.</summary>
+        private int _sceneBits = -1;
+
+        /// <summary>Each frame: <c>scene_changed(bits, old_bits)</c> when the bits are not the last frame's. The first
+        /// bits read after mods were turned on are what they loaded in, and say nothing.</summary>
+        public void PollScene()
+        {
+            int now = _state.SceneBits, old = _sceneBits;
+            if (now == old) return;
+            _sceneBits = now;
+            if (old >= 0 && now >= 0 && Handles(ModEvent.SceneChanged))
+                Fire(ModEvent.SceneChanged, DynValue.NewNumber(now), DynValue.NewNumber(old), DynValue.Nil, 2);
+        }
+
         private static DynValue Bool(bool b) => b ? DynValue.True : DynValue.False;
     }
 }

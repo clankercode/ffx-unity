@@ -3230,6 +3230,17 @@ number a mod has read into a local or a table of its own never changes behind it
 battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
 looked at every frame, not only on a game update, so opening the Esc menu shows at once.
 
+| Event | When |
+| --- | --- |
+| `scene_changed(bits, old_bits)` | The bits are not the last frame's. `ffxu.state.scene` already holds the new ones. Once a change, and never for the state the mod loaded in. |
+
+A mod that loads with FFXU runs its file before the game was read, so `bits` is 32 there, and the first real state fires no
+event: take it from `ffxu.state.scene.bits` in the first `update`. A mod reloaded during play has it at once.
+
+The room of a Pose is `ffxu.state.room.id` (API 1): it is the game's own room number out of the save block, the same one
+the desktop multiplayer mod sends, so there is no second id. During a room change it is already the room being
+entered (`loading` is set).
+
 ### `ffxu.field.actors()`: everybody in the room
 
 A new read-only array on each call, the game's order, one row a character:
@@ -3291,7 +3302,8 @@ end)
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
-  bits' rule case by case, the names against the bits, read-only; and a walking leader allocates no block more than
+  bits' rule case by case, the names against the bits, read-only; `scene_changed` once a change, not for the state a mod loaded in, refused at API
+  58; and a walking leader allocates no block more than
   a standing one, nor API 59 more than API 58. `ffxu.field.actors()`: who is
   in it, hidden or not, the player's own kept in a crowd of 80, empty outside the field, fresh and read-only, a full
   list every update inside the budget.
