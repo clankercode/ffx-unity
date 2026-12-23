@@ -1,9 +1,10 @@
-ready 4250c9b5a
+ready e17207c1e
 
 # B601 mp-save-borrow
 
 A guest can play on the host's save block, and nothing written meanwhile reaches the guest's saves. All five items
-are done, one commit each. Notes: `docs/multiplayer-save-borrow.md`.
+are done, and review round 1 is fixed (7 findings of 7). Notes: `docs/multiplayer-save-borrow.md`. Fix notes:
+`.scratch/mp-save-borrow/fix-1.txt`. Merged with ffxu-dev at 156367325 (`f78adfc7b`).
 
 | Item | Commit |
 |---|---|
@@ -12,6 +13,20 @@ are done, one commit each. Notes: `docs/multiplayer-save-borrow.md`.
 | 3 every exit restores | 7425d9013 |
 | 4 C# calls and state | 45ef1d2d9 |
 | 5 docs | 4250c9b5a |
+
+## Review round 1
+
+| Finding | Fix | Commit |
+|---|---|---|
+| 1 blocker: an abort under the sphere grid let the host's nodes into the guest's save | a restore waits until every menu and the grid are closed | 38da1b216 |
+| 2 major: a second borrow lost the first one's room and commanded mask | both are kept, and the player's place too | 94a491728 |
+| 3 major: the save editor, grants and curator wrote the borrowed block | refused with a text, and six more writers like them | 1d5264070 |
+| 4 minor: the player's waiting autosave was lost | the borrow is refused until it is written | e17207c1e |
+| 5 minor: older unpaid AP were paid again | only the gain is paid | e17207c1e |
+| 6 minor: the commanded mask sent right after the borrow was lost | queued behind the borrow | e17207c1e |
+| 7 minor: the only copy was dropped before it was written | written first | e17207c1e |
+
+`ffxu_save_borrow_commanded` now returns 1 for queued; whether it was accepted is in the request results.
 
 ## Exposed
 
@@ -24,14 +39,17 @@ C#: `FfxGame.SaveBorrowed`, `RequestSaveBorrow`, `SaveBorrowCommanded`, `Request
 
 ## Tests
 
+All on `e17207c1e`.
+
 | Command | Result |
 |---|---|
-| `tools/native.sh test` (at item 3; no native change since) | exit 0, 1210 passed, 0 failed, 4 ignored (base: 1178, 4 ignored) |
-| `tools/native.sh test linux --test save_borrow` | exit 0, 10 passed |
+| `tools/native.sh test` | exit 0, 1217 passed, 0 failed, 4 ignored; `save_borrow` 15 of 15 |
 | `tools/native.sh clippy` | exit 0 |
 | `tools/unity.sh check` | exit 0, compile ok |
 | `tools/unity.sh test EditMode "SaveBorrowTests\|QuitCodes\|SelfTestRetapGuard\|FloatSortGuard\|AllocationWindowsRuleTests\|UiOrderTests"` | exit 0, 35 passed (4 new) |
 | `tools/native.sh build linux`, `build windows` | exit 0; both export the same 358 `ffxu_` names |
+
+The 1217 leave out 15 result lines that the scenes' own child processes print into the same log.
 
 ## What a reviewer should know
 
@@ -47,8 +65,12 @@ C#: `FfxGame.SaveBorrowed`, `RequestSaveBorrow`, `SaveBorrowCommanded`, `Request
 
 ## Not done, not verified
 
-- No live player run, and no battle between two games.
+- No live player run, and no shared battle between two games.
+- Whether the bug report's `snapshot.txt` names the host's gil and items while borrowed.
+- Only the sphere grid was run with a restore waiting. The other menus were read in the research notes; for the shops
+  no note says whether they keep a working copy. The restore waits under all of them.
+- A cloister skip already running when the borrow starts is stopped; no test runs that.
 - Nothing in C# calls the abort yet, so "mod disabled or reloaded" is tested as the abort itself.
-- Two shared battles in a row without the field between them count as one borrow; only the last one's AP are paid.
+- Two shared battles in a row without the field between them count as one borrow; only the last one's AP are paid, less any
+  AP an older battle had left unpaid.
 - A stop that times out leaves the guard on. A killed process loses progress since the last save, as without a borrow.
-- The branch is not merged with the current ffxu-dev; no test ran on the merged tree.
