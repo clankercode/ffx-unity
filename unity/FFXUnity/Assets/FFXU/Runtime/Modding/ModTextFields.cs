@@ -1,14 +1,16 @@
 // FFXU (lane B597, mp-text-input): the text fields of the mods' windows (API 58, "text_input") as UI Toolkit fields.
 using System.Collections.Generic;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace FFXU.Modding
 {
     /// <summary>
     /// One <see cref="TextField"/> for each <see cref="ModTextInput"/>, kept while its window has it, whichever place
-    /// it has among the items. A field takes the keys only when asked (a click), so UI Toolkit's own navigation never
+    /// it has among the items. A field takes the keys only when asked (a click, Tab from another, the pad), so UI Toolkit's own navigation never
     /// moves into one. While one has them the player's input is held from the game (<see cref="GameHost.Capture"/>) and
     /// from every other reader (<see cref="ModKeys.TextInputFocused"/>).
     /// </summary>
@@ -28,8 +30,10 @@ namespace FFXU.Modding
         private readonly List<Field> _fields = new List<Field>();
         private Field _focused;
         private GameHost _held;
-        private bool _moving, _had;
+        private bool _moving, _had, _entered;
         private int _caret, _select;
+        private Vector2 _mouse;
+        private double _mouseUsed = double.NegativeInfinity;
 
         /// <summary>EditMode tests: the host whose input is held (they have no <see cref="GameHost.Instance"/>).</summary>
         internal GameHost HostForTest;
@@ -88,6 +92,7 @@ namespace FFXU.Modding
             });
             box.RegisterValueChangedCallback(e => { e.StopPropagation(); Typed(f, e.newValue); });
             _fields.Add(f);
+            ModKeys.TextInputPad = ReadPad;
             return f;
         }
 
@@ -124,12 +129,47 @@ namespace FFXU.Modding
 
         private void KeyDown(Field f, KeyDownEvent e)
         {
-            if (e.keyCode == KeyCode.Escape) { Swallow(e); Leave(); return; }
+            if (Input.compositionString.Length > 0) return; // an input method is composing: Enter, Tab and Esc are its own
+            switch (e.keyCode)
+            {
+                case KeyCode.Escape: Swallow(e); Leave(); return;
+                case KeyCode.Tab: Swallow(e); Next(f, e.shiftKey ? -1 : 1); return;
+                case KeyCode.Return:
+                case KeyCode.KeypadEnter: Swallow(e); Submit(f); return;
+            }
             bool control = e.character != '\0' && char.IsControl(e.character);
             bool plain = e.keyCode == KeyCode.None && control; // a key's second event, with its character alone
-            if (plain || e.keyCode == KeyCode.Tab || e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter
-                || f.Input.Password && Copies(e))
-                Swallow(e);
+            if (plain || f.Input.Password && Copies(e)) Swallow(e);
+        }
+
+        /// <summary>Enter: the mod hears it once a press, and the field keeps the keys unless the mod does something about it.</summary>
+        private void Submit(Field f)
+        {
+            if (_entered) return; // the keyboard's repeat of a held key
+            _entered = true;
+            _host.InputSubmitted(f.Window, f.Input);
+            TakeText(f); // a chat line sent and emptied: the next key types into what the mod left
+        }
+
+        /// <summary>Tab: the window's next field, in the order of its items, round to the first after the last.</summary>
+        private void Next(Field f, int step)
+        {
+            var w = f.Window;
+            int at = w.Items.IndexOf(ItemOf(f)), count = w.Count;
+            for (int n = 1; at >= 0 && n < count; n++)
+            {
+                var item = w.Items[((at + step * n) % count + count) % count];
+                if (item.Kind != ModItemKind.TextInput || Of(item.Input) is not { } next) continue;
+                Enter(next);
+                next.Box.GetFirstAncestorOfType<ScrollView>()?.ScrollToIfChild(next.Box);
+                return;
+            }
+        }
+
+        private static ModItem ItemOf(Field f)
+        {
+            for (int i = 0; i < f.Window.Count; i++) if (f.Window.Items[i].Input == f.Input) return f.Window.Items[i];
+            return null;
         }
 
         /// <summary>The keys that would put a password's text on the clipboard.</summary>
@@ -185,6 +225,53 @@ namespace FFXU.Modding
             if (_held != null) _held.Capture(this, true);
         }
 
+        // ---- the mouse and the pad -------------------------------------------------------------------------------------
+
+        private Field At(Vector2 at)
+        {
+            if (_fields.Count == 0 || _fields[0].Box.panel?.Pick(at) is not { } hit) return null;
+            for (int i = 0; i < _fields.Count; i++) if (_fields[i].Box == hit || _fields[i].Box.Contains(hit)) return _fields[i];
+            return null;
+        }
+
+        /// <summary>A mouse button went down at a point of the panel. Off every field, the one that has the keys lets go
+        /// (a press on a field is that field's own, <see cref="Make"/>). The game never has that press: it is still held
+        /// from it, and then kept from it until the button is up.</summary>
+        internal void Pressed(Vector2 at)
+        {
+            if (_focused != null && At(at) == null) Leave();
+        }
+
+        /// <summary>
+        /// The pad's Confirm gives the keys to the field under the pointer, its Cancel takes them away. The windows have no
+        /// pad cursor, so the pointer says which field; it counts only while the mouse is in use
+        /// (<paramref name="used"/>), or a mouse left lying on a chat's field would take every Confirm of a pad player.
+        /// </summary>
+        internal void ReadPad(bool confirm, bool cancel, Vector2 pointer, bool used)
+        {
+            if (_focused != null) { if (cancel) Leave(); }
+            else if (confirm && used && At(pointer) is { } f) Enter(f);
+        }
+
+        private void ReadPad(bool confirm, bool cancel)
+        {
+            bool used = Mouse.current != null && Time.realtimeSinceStartupAsDouble - _mouseUsed < CursorPolicy.HideAfter;
+            ReadPad(confirm, cancel, used ? PanelPoint(_mouse) : default, used);
+        }
+
+        private Vector2 PanelPoint(Vector2 screen) =>
+            _fields.Count > 0 && _fields[0].Box.panel is { } panel
+                ? RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screen.x, Screen.height - screen.y)) : default;
+
+        private void ReadMouse()
+        {
+            if (_fields.Count == 0 || Mouse.current is not { } mouse) return;
+            var at = mouse.position.ReadValue();
+            if (at != _mouse) { _mouse = at; _mouseUsed = Time.realtimeSinceStartupAsDouble; }
+            if (_focused != null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame
+                || mouse.middleButton.wasPressedThisFrame)) Pressed(PanelPoint(at));
+        }
+
         // ---- each frame ---------------------------------------------------------------------------------------------
 
         /// <summary>Before the windows are laid out: moving an element in the tree takes the focus off it, which is not
@@ -212,6 +299,8 @@ namespace FFXU.Modding
         /// whose focus went elsewhere, lets the keys go.</summary>
         internal void Settle(ModWindows view)
         {
+            if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
+            ReadMouse();
             for (int i = _fields.Count - 1; i >= 0; i--)
             {
                 var f = _fields[i];
@@ -219,6 +308,7 @@ namespace FFXU.Modding
                 if (_focused == f) Leave();
                 f.Box.RemoveFromHierarchy();
                 _fields.RemoveAt(i);
+                if (_fields.Count == 0) ModKeys.TextInputPad = null;
             }
             // (not from its FocusOut: a blur in the middle of a change of focus would undo the change)
             for (int i = 0; i < _fields.Count; i++)
@@ -231,6 +321,7 @@ namespace FFXU.Modding
             Leave();
             foreach (var f in _fields) f.Box.RemoveFromHierarchy();
             _fields.Clear();
+            ModKeys.TextInputPad = null;
         }
     }
 }
