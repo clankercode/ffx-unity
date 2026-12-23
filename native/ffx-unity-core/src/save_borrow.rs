@@ -397,8 +397,11 @@ struct Held {
     own: Vec<u8>,
     /// What was written over it.
     start: Vec<u8>,
-    /// `g_CurrentMapNo` at the borrow.
+    /// `g_CurrentMapNo` at the (first) borrow.
     room: u32,
+    /// The room of a second borrow, when it is another one, and the live block before it: that borrow wrote the
+    /// host's place over the player's. Until the player leaves the room.
+    here: Option<(u32, Vec<u8>)>,
     /// The characters this player commanded, a bit each.
     commanded: u32,
     /// How the battle ended (`AtelBattleEndCallback`'s `how`) and the AP earned, before the results pay them out.
@@ -433,6 +436,7 @@ impl Held {
             own,
             start,
             room,
+            here: None,
             commanded: 0,
             ended: None,
             asked: None,
@@ -441,6 +445,27 @@ impl Held {
             updates: 0,
             roam: 0,
         }
+    }
+
+    /// The hold after a borrow in `room` over the block `live`: a new one, or the one there was (`first`), whose
+    /// copy, room and commanded characters stay. Only the block it runs on and the wait for a battle start again.
+    fn borrowed(first: Option<Self>, live: Vec<u8>, room: u32, host: &[u8], keep: u32) -> Self {
+        let Some(h) = first else {
+            let start = merge(&live, host, keep);
+            return Self::new(live, start, room);
+        };
+        let here = match h.here {
+            _ if room == h.room => None,
+            Some(here) if here.0 == room => Some(here),
+            _ => Some((room, live)),
+        };
+        let start = merge(&h.own, host, keep);
+        Self { here, commanded: h.commanded, ..Self::new(h.own, start, h.room) }
+    }
+
+    /// The block whose place is the player's in `map` (for [`own_block`]).
+    fn place<'a>(&'a self, map: u32, live: &'a [u8]) -> &'a [u8] {
+        self.here.as_ref().filter(|here| here.0 == map).map_or(live, |here| &here.1)
     }
 
     /// Each update: whether the block goes back now. Never while a battle runs (its end writes the block), the
@@ -572,7 +597,7 @@ fn write_block(exec: &mut Exec, block: &[u8]) -> Result<(), String> {
 }
 
 /// The boundary job: the player's own block into native memory, the host's over it, the guard on. A second borrow
-/// before the battle keeps the first copy of the player's own.
+/// before the battle keeps the first one's facts: the player's own block, the room and the commanded characters.
 pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, String> {
     if host.len() != SIZE {
         return Err(format!("save borrow refused: the block must be {SIZE} bytes"));
@@ -580,11 +605,11 @@ pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, 
     if let Some(why) = borrow_refusal(exec) {
         return Err(format!("save borrow refused: {why}"));
     }
-    let own = take_held().map_or_else(|| read_block(exec), |h| h.own);
-    let start = merge(&own, host, keep);
     let room = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
+    let h = Held::borrowed(take_held(), read_block(exec), room, host, keep);
+    let (own, start) = (h.own.clone(), h.start.clone());
     // The copy and the guard come before the first foreign byte.
-    *held() = Some(Held::new(own.clone(), start.clone(), room));
+    *held() = Some(h);
     guard().borrow();
     if let Err(e) = write_block(exec, &start) {
         exec.mem().write_bytes(SAVE, &own);
@@ -645,7 +670,11 @@ fn serve(exec: &mut Exec) {
             roam: crate::abi::saves::roaming(),
         }
     };
-    let due = held().as_mut().is_some_and(|h| h.due(facts));
+    let map = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
+    let due = held().as_mut().is_some_and(|h| {
+        h.here.take_if(|here| here.0 != map);
+        h.due(facts)
+    });
     if due && let Some(h) = take_held() {
         let exit = h.exit();
         put_back(exec, &h, exit, true);
@@ -658,7 +687,7 @@ fn put_back(exec: &mut Exec, h: &Held, exit: &str, field: bool) {
     let live = read_block(exec);
     let map = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
     let moved = field && map != h.room && map != 0 && map != crate::map_jump::TITLE_MAP;
-    let own = own_block(&h.own, &live, moved);
+    let own = own_block(&h.own, h.place(map, &live), moved);
     let mut errors = Vec::new();
     if field {
         errors.extend(write_block(exec, &own).err());
@@ -987,6 +1016,26 @@ mod tests {
 
     fn held_block() -> Held {
         Held::new(vec![0; SIZE], vec![0; SIZE], 70)
+    }
+
+    #[test]
+    fn a_second_borrow_keeps_the_first_ones_facts() {
+        let block = |n: u8| vec![n; SIZE];
+        let mut h = Held::borrowed(None, block(1), 70, &block(2), 0);
+        assert_eq!((&h.own, &h.start, h.room, h.commanded), (&block(1), &block(2), 70, 0));
+        h.commanded = 0b101;
+        h.due(FIELD);
+        // In room 67 now, whose place the game wrote into the host's block.
+        let h = Held::borrowed(Some(h), block(3), 67, &block(4), 0);
+        assert_eq!((&h.own, &h.start, h.room, h.commanded), (&block(1), &block(4), 70, 0b101));
+        assert_eq!((h.updates, h.roam), (0, 0), "the wait for a battle starts again");
+        assert_eq!(h.place(67, &block(4)), block(3), "not the place of the host's new block");
+        assert_eq!(h.place(68, &block(5)), block(5), "the game wrote the next room's place itself");
+        // A third one in the same room: the live place is the second host's.
+        let h = Held::borrowed(Some(h), block(4), 67, &block(6), 0);
+        assert_eq!(h.place(67, &block(6)), block(3));
+        // Back in the first room, the player's own block has the right place.
+        assert!(Held::borrowed(Some(h), block(7), 70, &block(8), 0).here.is_none());
     }
 
     #[test]

@@ -788,3 +788,24 @@ fn a_load_from_the_sphere_grid_restores_at_once() {
         assert_eq!(differences(&run.block()[NODES], &own[NODES]), [""; 0]);
     });
 }
+
+#[test]
+fn a_second_borrow_in_another_room_keeps_the_place() {
+    in_child("a_second_borrow_in_another_room_keeps_the_place", |run| {
+        let own = run.borrowed();
+        let asked = run.updates();
+        assert_eq!(unsafe { ffxu_request_map_jump(run.g, 0x43, 0) }, 1, "{}", run.error());
+        run.wait("map 67", || {
+            let s = run.state();
+            s["map"] == 0x43 && s["updates"].as_u64().is_some_and(|n| n > asked + 60)
+        });
+        run.field(0x43, asked + 60);
+        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1);
+        assert_eq!(run.borrow(&host_block(&own)), "save borrow: the live block is the host's");
+        assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+        assert_eq!(run.result("save abort"), "save abort: the player's own block is back");
+        let e = run.restored();
+        assert_eq!((&e["exit"], &e["room_changed"]), (&"abort".into(), &true.into()), "{e}");
+        assert_eq!(run.block()[..2], [0x43, 0], "the block names the room the player is in");
+    });
+}
