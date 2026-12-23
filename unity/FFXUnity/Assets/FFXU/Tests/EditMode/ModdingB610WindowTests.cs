@@ -533,6 +533,38 @@ namespace FFXU.Tests
             Assert.That((box.worldBound.x, box.worldBound.y), Is.EqualTo((own.x, own.y)).Within(0.5f), "back at its own place");
         }
 
+        /// <summary>What this lane does each frame costs nothing: the windows' tick, what they say they take of the pad and the
+        /// wheel, and the toasts' place, with a window in the way.</summary>
+        [Test]
+        public void B610AFrameWithWindowsAndAToastAllocatesNothing() => B610WithPad(send =>
+        {
+            if (!FFXU.Runtime.Allocation.AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            using var s = B610("alloc", B610TallRows + @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', anchor = 'bottom', width = 400, height = 300, resizable = true, collapsible = true, items = rows })
+                ffxu.ui.window('x', { title = 'X', show = 'always', anchor = 'bottom_right', width = 200, max_height = 200, items = rows })");
+            send(new GamepadState { rightStick = new Vector2(0, -0.5f) });
+            s.Hover();
+            var feed = new PickupFeed(s.Panel.Root);
+            feed.Add(1, 0, 1, "A toast of the mod's", 0);
+            feed.Render(1);
+            s.Panel.Layout();
+            var windows = new List<HudKeepOut>(16);
+            var pad = FFXU.Tests.EditMode.FrameCall.Of<Action>(s.Views, "GamepadScroll");
+            var snapshot = new Snapshot();
+            double now = 2;
+            long bytes = FFXU.Tests.EditMode.FrameCall.BytesOf(() =>
+            {
+                s.Views.TickAnchored(snapshot, hidden: false, battle: false, gameMenu: false, now: now += 1.0 / 60.0, paused: false);
+                pad();
+                windows.Clear();
+                s.Views.CollectAnchoredKeepOuts(feed.Layer, windows);
+                feed.KeepClear(windows);
+            });
+            Assert.That(ModWindowInput.RightStick, Is.True, "the windows were at work");
+            Assert.That(feed.Moved, Is.Not.EqualTo(Vector2.zero), "and the toast stood aside");
+            Assert.That(bytes, Is.Zero);
+        });
+
         // ---- docs/modding.md ------------------------------------------------------------------------------------------------
 
         private static string B610Docs()
