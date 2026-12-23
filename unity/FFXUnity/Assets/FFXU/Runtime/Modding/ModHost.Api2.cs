@@ -134,7 +134,7 @@ namespace FFXU.Modding
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
-        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table", "flow" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table", "flow", "text_input" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
         private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
@@ -386,6 +386,7 @@ namespace FFXU.Modding
             int n = items.IsNil() ? 0 : items.Table.Length;
             if (n > MaxItems) throw new ScriptRuntimeException($"ffxu.ui.window: a window has {MaxItems} items at most");
             bool interactive = false;
+            UnseeInputs(w); // lane B597 (API 58)
             for (int i = 0; i < n; i++)
             {
                 var it = items.Table.Get(i + 1);
@@ -396,8 +397,9 @@ namespace FFXU.Modding
                 ReadItem(m, w, item, it.Table, i + 1);
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List
                     || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards
-                    || item.Kind == ModItemKind.Table || item.Kind == ModItemKind.Flow;
+                    || item.Kind == ModItemKind.Table || item.Kind == ModItemKind.Flow || item.Kind == ModItemKind.TextInput;
             }
+            DropInputs(w); // lane B597 (API 58): the fields whose items are gone
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
             // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
             if (bare && (interactive || w.OnKey != null))
@@ -423,18 +425,22 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (kind == ModItemKind.Flow && m.Manifest.Api < 48)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 48 (mod.toml says api = {m.Manifest.Api})");
+            if (kind == ModItemKind.TextInput && m.Manifest.Api < 58)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 58 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
-            if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
-            bool changed = false;
+            // read what may be refused before the item changes: half a text_input must never be drawn (lane B597)
             string id = Text(t, "id", "");
-            if (id != item.Id) { item.Id = id; }
             uint color = Color(t, "color", where);
             int size = (int)Clamp(Number(t, kind == ModItemKind.Image || kind == ModItemKind.Bar ? "height" : "size", 0), 0, 512);
             int width = (int)Clamp(Number(t, "width", 0), 0, 1024);
             bool bold = t.Get("bold").CastToBool();
             bool highlight = m.Manifest.Api >= 21 && t.Get("highlight").CastToBool();
             int align = Choice(t, "align", AlignNames, 0, where);
+            var typed = kind == ModItemKind.TextInput ? ReadTextInput(m, w, id, t, where) : default;
+            if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
+            item.Id = id;
+            bool changed = false;
             string text = "", value = "", image = "";
             double number = 0;
             DynValue handler = null;
@@ -491,6 +497,7 @@ namespace FFXU.Modding
                     changed |= ReadFlowItem(m, item, t, where);
                     handler = item.Handler;
                     break;
+                case ModItemKind.TextInput: changed |= TakeTextInput(m, w, item, typed); break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
                 || item.Width != width || item.Bold != bold || item.Highlight != highlight || item.Align != align)
@@ -631,6 +638,7 @@ namespace FFXU.Modding
                         changed = ReadFlowItem(m, item, holder, where);
                         break;
                     }
+                    case ModItemKind.TextInput: changed = item.Input != null && SetInputText(m, item.Input, value.ToPrintString()); break;
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }
@@ -662,6 +670,7 @@ namespace FFXU.Modding
                 if (item.Selected != row) { item.Selected = row; item.Dirty = true; w.Dirty = true; }
             }
             if (item.Handler == null) return;
+            PlayerActs(m);
             PushState(m);
             if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select"); }
             else Invoke(m, item.Handler, m.Args0, EventBudgetMs, "on_click");
@@ -672,6 +681,7 @@ namespace FFXU.Modding
         {
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnKey == null) return;
+            PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(key ?? "");
             Invoke(m, w.OnKey, m.Args1, EventBudgetMs, "on_key");
@@ -682,6 +692,7 @@ namespace FFXU.Modding
         {
             var m = Find(modId);
             if (m == null || !m.Running) return;
+            PlayerActs(m);
             FireTo(m, (int)ModEvent.Key, DynValue.NewString(name ?? ""), DynValue.Nil, DynValue.Nil, 1);
         }
 

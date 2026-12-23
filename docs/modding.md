@@ -168,6 +168,7 @@ read the update. They never run during a reload or while another mod runs.
 | --- | --- | --- |
 | `map` | 1 | the map (room) id, -1 before the game runs |
 | `map_name` | 1 | the place's name as the save screens show it ("" where there is none) |
+| `place` | 65 | the index of the place `map_name` names, nil where there is none (see [API version 65](#api-version-65)) |
 | `room` | 1 | read-only table for the current room: `id` (same as `map`), `level` (e.g. `"/map/ptkl/ptkl10/"`), `key` (short level name, e.g. `"ptkl10"`), `name` (same as `map_name`) |
 | `update` | 1 | the game update the state is from |
 | `game_time` | 1 | the game's clock, seconds |
@@ -250,6 +251,7 @@ ffxu.ui.window("counter", {
     {"button", "Reset", on_click = function() ... end},
     {"list", {"one", "two", "three"}, selected = 1, on_select = function(i) ... end},
     {"space", 8},
+    -- (API 58) {"text_input", id = "code", ...}: a field the player types into, see "API version 58"
   },
 })
 ffxu.ui.set("counter", "battles", 4)
@@ -3431,6 +3433,110 @@ ffxu.log(back == msg:rep(20), why)                      -- true  nil
 ffxu.log(ffxu.bytes.inflate(small, 100))                -- nil  over the cap
 ```
 
+## API version 58
+
+`api = 58` in `mod.toml` (lane B597, mp-text-input; 56 and 57 are the other multiplayer lanes'). Everything in API 1
+to 55 stays; a mod at a lower `api` sees none of the API 58 additions.
+
+### `text_input`: a field the player types into
+
+A window item, for a room code, a password, a name or a chat line:
+
+```lua
+ffxu.ui.window("room", {
+  title = "Join a room", width = 320, show = "always",
+  items = {
+    {"text_input", id = "code", placeholder = "Room code", max = 12, focus = true,
+     on_change = function(text) code = text end,
+     on_submit = function(text) join(text) end},
+    {"text_input", id = "pass", placeholder = "Password", password = true},
+    {"button", "Join", on_click = function() join(code) end},
+  },
+})
+```
+
+| Field | What it is |
+| --- | --- |
+| `id` | required, 1 to 64 characters, one field of that id in a window. The text, the caret and the focus belong to the id, not to the item's place: a chat may add a line above its field while the player types. |
+| `value` | the text to put in the field (see below). |
+| `placeholder` | the words of an empty field, dimmer than typed text, 120 characters at most. |
+| `max` | the most characters it takes, 1 to 256, 64 by default. They are counted as `#text` counts them in a mod: most characters are one, an emoji is two (and is never cut in half). |
+| `password` | `true` draws dots, and the text cannot be copied or cut to the clipboard. The mod still gets the text itself. |
+| `focus` | `true` gives the field the keys when it appears, or when `focus` turns `true`. It waits while the window is hidden or something of FFXU's has the input (the loading screen, the Esc menu, a dialog), and a field that a movie or a menu hid has the keys again when it is back. It does not take them from another mod's field, and the player's Esc or click elsewhere ends it (see "Asking again" below). |
+| `width` | in UI pixels; the window's width without it. |
+| `on_change(text)` | the player changed the text. Called once a change, not for the mod's own `value` or `ffxu.ui.set`. |
+| `on_submit(text)` | the player pressed Enter (once a press, however long it is held). |
+
+Any printable character goes in; control characters, tabs, line ends and marks that draw nothing are dropped, from the
+keyboard, from a paste and from `value` alike. Those marks are the zero-width space, the byte order mark, the soft hyphen,
+the word joiner and the ones that turn the direction of the text (U+202A to U+202E and their like), so a pasted room code
+is what it looks like. The zero-width joiner and non-joiner stay, since scripts and emoji are written with them. A `bare`
+window takes no `text_input`, as it takes no button.
+
+**The keys.** While a field has the keys, nothing else acts on them: not the game, not FFXU's shortcuts (F-keys
+included), not a menu or tool of FFXU's that is open beside the window, not a key any mod has bound, not the window's
+own `on_key`. A key still down when the field lets go stays from the game until it is released.
+
+| Input | What it does |
+| --- | --- |
+| click on a field | gives it the keys, with the caret at the end of its text; the next click puts the caret where it is |
+| click anywhere else | takes them away; the game does not get that click |
+| Esc | takes them away, and nothing else: the window stays and the Esc menu does not open |
+| Enter | calls `on_submit`; the field keeps the keys unless the mod changes that |
+| Tab, Shift+Tab | the window's next or previous field, round |
+| pad Confirm (South) | gives the keys to the field under the mouse pointer, while the mouse is in use (moved in the last 2.5 s) |
+| pad Cancel (East) | takes them away |
+
+The typing comes from a keyboard: this version has no on-screen keyboard, and the mods' windows have no pad cursor, so
+a player with only a pad cannot fill in a field. A field also lets go when its window closes, folds or is hidden (the
+Esc menu, a movie, a save screen), and when its mod stops. When the game itself stops, its recovery screen covers the
+windows: a field that has the keys then keeps them until nothing was typed for one second, so the rest of a chat line
+does not press that screen's buttons.
+
+Over the airship's password screen (`show` with `"password"`) a field works the same way. When it lets go, the screen's
+own box has the keys again.
+
+**`value`.** A redraw with the same `value` as the last one leaves the typing and the caret alone, so a window may be
+rebuilt at any time with a constant `value`, or with the text `on_change` last gave. A `value` that is not the last one
+passed replaces the text. To put a text in whatever was passed before, use
+`ffxu.ui.set(window, id, text)`; this is how a chat empties its field after sending:
+
+```lua
+{"text_input", id = "line", max = 200, on_submit = function(text)
+  send(text)
+  ffxu.ui.set("chat", "line", "")
+end}
+```
+
+A mod may filter from `on_change`, for example `ffxu.ui.set("room", "code", string.upper(text))`: the caret stays
+where the player types.
+
+**`ffxu.ui.focus(window [, id])`** gives the field `id` the keys, with the caret at the end of its text; without `id`
+it takes them from whichever field of that window has them. It answers `true`, or `false` and why (no such window, no
+`text_input` of that id). `true` means that the ask was taken, not that the field has the keys: it is looked at once,
+at the end of the frame. It does nothing when the window is not on screen then, when another mod's field has the keys,
+or when FFXU's own menus, dialogs or text boxes have the input. Each mod's asks are its own: one mod's ask changes
+nothing of another's. It counts as a `ffxu.ui.*` call for the UI budget.
+
+A window with `show = "pc_menu"` is over FFXU's Esc menu, which keeps its keys: neither `focus = true` nor
+`ffxu.ui.focus` gives a field there the keys. The player's click does.
+
+**Asking again.** Once the player left a mod's field (Esc, a click elsewhere, the pad's Cancel), that mod's asks,
+`ffxu.ui.focus` and `focus = true` alike, are not heard until it has asked for nothing for one second. An ask made in
+that second is dropped and starts the second again, so a mod that asks from `update` cannot keep the player in a field.
+What the player does with the mod ends the wait at once: a click anywhere on its window (not the click that left the
+field), a key it bound (`key`), a key over its window (`on_key`), or its action on the Mods page. So "press T to
+chat" and a "Chat" button work straight after an Esc.
+
+**Input methods.** Composed text (Japanese, Chinese, Korean) is what UI Toolkit gives a text field: the finished
+characters arrive in `on_change`. While a character is being composed, Esc, Enter and Tab are left to the input method.
+FFXU does not place the input method's candidate window. When the field loses the keys in the middle of a character (a
+click elsewhere, the pad's Cancel, the window hidden), FFXU neither finishes nor keeps the unfinished part: `on_change`
+has only had what was finished before. None of this has been tried with a real input method.
+
+**The game's window.** A field keeps the keys when the player switches to another program, and typing goes on in it when
+they come back.
+
 ## API version 59
 
 `api = 59` in `mod.toml` (lane B599, mp-field-read). Everything in API 1 to 55 stays; a mod at `api = 58` or lower
@@ -3523,6 +3629,85 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 60
+
+`api = 60` in `mod.toml` (lane B600, mp-figures; 56 to 59 are the other multiplayer lanes'). Everything in earlier
+versions stays; a mod at a lower `api` sees none of the additions below.
+
+### `ffxu.field.figure`: other players in the room
+
+A figure is a party member drawn beside the leader, moved by the poses the mod passes on as it receives them. It is
+drawing only: no actor of the game, no collision, nothing the game's scripts can see and nothing in a save.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
+| `f:pose{ t, room, x, y, z, facing, speed, gait }` | Passes on one received pose: `true`, or `false, why`. |
+| `f:set{ name, color, model, visible }` | Changes what is given: `true`, or `false, why` and nothing is changed. A new model is swapped in when it is loaded. |
+| `f:remove()` | Takes the figure out for good: `true`. Every later call on it answers `false, "removed"`. |
+
+A pose's fields, all numbers, in the game's own coordinates (as `ffxu.state.leader`, y down):
+
+- `t`: the sender's clock in milliseconds. Only its differences count, so it needs no agreement between machines.
+- `room`: the map id the sender is in (`ffxu.state.map`), 0 to 65535.
+- `x`, `y`, `z`: where the sender's leader stands.
+- `facing`: radians, as the game keeps it (0 looks along +x, a quarter turn along +z), within 4 pi either way; 0 when left out.
+- `speed`: units a second, 0 to 2000; 0 when left out.
+- `gait`: the game's walking pace, 0 to 200: above 18 is a run and 0 is standing; left out (or -1), the host decides from
+  `speed`.
+
+What the host does with them:
+
+- **Playout.** The figure is drawn 100 ms behind the newest pose and moves between poses on every frame, so 10 to 20
+  poses a second are enough and late, doubled or reordered ones do no harm. Of two poses with the same `t` the one passed
+  on last counts. When poses stop it goes on along its `facing` at its `speed` for 250 ms and then stands. A jump of more
+  than 60 units is a teleport, not a slide. A standing player needs only about one pose a second. A `t` that goes back
+  (the sender's clock was put back) is followed at once from 5 seconds, after four poses from one second, and after
+  the time itself below that.
+- **Silence.** The host never takes a silent figure out: it stands where its last pose left it until the mod hides or
+  removes it, so watch for players who are gone.
+- **Feet.** They stand on the room's walk mesh where one is within 4 units above or below the received height (the
+  nearest, where there are several). Where the ground rises or falls away from a received height that does not follow it,
+  they stay on that ground, and beside the walk mesh at the height of its nearest edge; where the received height leaves the ground
+  (a lift, a ladder, a jump) they take the received height.
+- **Moves.** The member's own standing, walking and running motions, faded from one to the next.
+- **Rooms.** A figure shows only while its newest pose names the room the player is in.
+- **Hidden** in a battle, blitzball, a cutscene, a movie, a room load (with the black a Remastered room is held under
+  until its plants are ready), the game's full-screen menus, the save screens
+  and the name entry. The tag also hides under the pause menu and the map, while its figure's head is off the screen, and
+  where it would lie over the HUD.
+- **Tags.** They stay whole on the screen and never lie on one another or on the leader's head: the nearest figure's tag
+  keeps its place, the others move up (or down at the top of the screen), and a tag that moved up has a thin line in its
+  colour down to its figure's head. A tag that would have to pass more than four others fades out until there is room.
+  Tags show through scenery on purpose, so a friend behind a bush or a wall is found; they stand on a dark plate, and
+  light colours read best on it.
+- **Looks.** Classic draws the standard field model. Remastered draws the HD one while high-detail field models are
+  on, else the standard one (also when the HD one cannot be made), with that look's light and shadows. Figures do not
+  blink, have no blob shadow, and their cloth and hair do not swing.
+
+A name is read for at most 256 characters, those that draw nothing included.
+
+Limits: 8 figures a mod (`"too many figures"` for the ninth) and 16 over all mods. A stopped, reloaded or switched-off
+mod's figures go at once. A model that is not in the list is `"model not supported yet"`. A field of the wrong kind
+(text for a number) is an error of the mod; a number out of range is a refusal with its reason. Each call costs a few
+steps of the mod's budget.
+
+```lua
+-- one figure walking a circle round the place the leader stood when the room was entered
+local f, why = ffxu.field.figure{ model = 7, name = "Rikku", color = 0xFFAA33FF }
+if not f then ffxu.log(why) return end
+local at, room
+ffxu.on("update", function()
+  local s = ffxu.state
+  if not s.leader.x then return end                   -- no leader in this room (yet)
+  if room ~= s.map then room, at = s.map, { x = s.leader.x, y = s.leader.y, z = s.leader.z } end
+  local t = os.clock() * 1000
+  local a = t / 1000 * 0.8                            -- radians: 20 units out, 16 units a second
+  f:pose{ t = t, room = room, x = at.x + 20 * math.cos(a), y = at.y, z = at.z + 20 * math.sin(a),
+          facing = (a + math.pi / 2) % (2 * math.pi), speed = 16 }
+end)
+```
+
 ## API version 62
 
 Marks of players and spots: map markers with a heading and a time to live, and labels that stand in the 3D field. Nothing
@@ -3598,6 +3783,51 @@ ffxu.on("room_enter", function(room)
 end)
 ```
 
+## API version 65
+
+`api = 65` in `mod.toml` (lane B609, mp-place). Everything before stays; a mod at `api = 64` or lower sees neither
+addition. Both are read-only and need no permission: the place's name is in `map_name` already.
+
+| Name | What it is |
+| --- | --- |
+| `ffxu.state.place` | The game's index of the place the player is in, a whole number 1..1023: the number `ffxu.places.name(index)` ([API 27](#api-version-27)) takes. `nil` while there is none (before the game runs, or the game has set none). |
+
+| Event | When |
+| --- | --- |
+| `place_changed(place, old_place)` | The index changed. `nil` stands for none. `ffxu.state.place` and `map_name` already hold the new place. Once a change; an equal reading or a change of the text language alone fires nothing. |
+
+**Which place it is.** What the save screens would call a save made now: the place the game's script has forced, while
+it forces one, else the save's own place. It is not the room number (`ffxu.state.map`), and it can change inside one
+room.
+
+**When it is read.** With `map_name`, in the same step, so `ffxu.places.name(ffxu.state.place)` and
+`ffxu.state.map_name` always agree (`map_name` is `""` when `place` is nil, or when the game has no name for the place).
+FFXU reads the two on a game update: at once when the room changes, else at most every 0.25 s. There is no other rule
+for a load: if the game sets the place while a room loads, both change then, and if it does not, neither does. The game
+often sets it first, so `place_changed` can come while `ffxu.state.map` is still the old room and before `map_loaded`,
+and a load may pass through another place on its way (26, 25, 26 was seen): the game rewrites its index while the player
+is put in the room. A mod that tells others where the player is should wait until `ffxu.state.scene.loading` is false
+and the place has stood for about a second. While the game is held nothing is read, and both keep their values.
+
+**At the start.** A mod that loads with FFXU runs its file before the game was read, so `place` is nil there and the
+first place comes as `place_changed(place, nil)`; the same goes for switching mods off and on. A mod reloaded during
+play has the place at once and gets no event for it. So read `ffxu.state.place` once when the file runs, then follow
+the event. In the frame of a change `update` handlers run first and already see the new place.
+
+```lua
+-- mod.toml: api = 65. Says where the player is, now and at each change.
+local function say()
+  local place = ffxu.state.place
+  if place then
+    ffxu.log("place " .. place .. ": " .. (ffxu.places.name(place) or "?"))
+  else
+    ffxu.log("no place")
+  end
+end
+say()
+ffxu.on("place_changed", say)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3638,6 +3868,11 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
+  dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
+  an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
+  none, refused at API 64; a reloaded mod has the place and no event, and mods switched off forget it; the example
+  above, read out of this file and run.
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene
