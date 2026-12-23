@@ -20,12 +20,16 @@ local Place = require("lib.place")
 -- only. Every look at a string costs by its length, so a body over LIST_BODY is dropped unread, and in a room one over
 -- ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of settings). Relays nothing
 -- here reads are counted from their first bytes and never decoded.
-local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 48, 14500, 8, 15000, 4500, 350, 8000
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 64, 15500, 8, 15500, 4000, 350, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
--- Poses read in a frame of over BUSY; in any other, the newest of everybody, and one place's name. What a room's presence
--- takes of the work in such a frame (seven figures looked after, one pose read, ours sent) is kept free of reading, never
--- of taking: the link's inbox must not fill.
-local BUSY_POSES, PRESENCE = 1, 2000
+-- Last come the newest poses, as many as the count has room for up to MOST_WORK, whoever waits longest first, and one
+-- place's name if it still fits. What finds no room in a few frames running gets it: the next frame takes less from the
+-- link (`behind`).
+-- PRESENCE is what a frame in a room takes in any case: our own pose and place sent, and all the small things.
+local MOST_WORK, PRESENCE = 17650, 2300
+-- To read a pose and move its figure, shown or hidden by it too; a place's name; to look for them, a member; to look at all
+-- the figures when any member changed or we are somewhere else, and that a member.
+local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
 -- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
 local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
@@ -39,8 +43,10 @@ local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, 
 -- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle), `live` of them to read;
 -- places[player id][message type]: where one waits (enqueue). While a RoomJoined waits, nothing more is taken.
 local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
--- What it takes to read the one that was put off for the next frame, which takes that much less from the link; else 0.
-local put_off = 0
+-- What it takes to read the message there was no room for, and to look at the figures and read a pose when there was none for
+-- those; 0 for nothing. After `behind` of PATIENCE such frames in a row the next one takes that much less from the link.
+local put_off, owed, behind = 0, 0, 0
+local PATIENCE = 3
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
@@ -72,7 +78,7 @@ end
 
 local function forget_messages()
   queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
-  polled, next_polled, list_body, list, put_off = {}, 1, nil, nil, 0
+  polled, next_polled, list_body, list, put_off, owed, behind = {}, 1, nil, nil, 0, 0, 0
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
@@ -351,16 +357,16 @@ end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice.
-local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 110, 160, 230, 45, 1500, 5000
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 5000
+-- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
+local LONG = 1024
 -- (a MemberLeft lets go of what waits of its member)
-local LETTING_GO = 300
-local READING = { [JOINED] = 7000, [RELAYED] = 2500, [TABLE] = 8000 }
--- One that takes more than this is not read on top of a full frame of taking: it waits for the next frame.
-local DEAR = 4000
+local LETTING_GO = 420
+local READING = { [JOINED] = 7000, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900 }
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
-  local n, most = 0, room:joined() and ROOM_BODY or LIST_BODY
+  local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil
   while n < TAKE and work < most_work and not join_waits do
     local body = polled[next_polled]
     if not body then
@@ -371,10 +377,15 @@ local function take_messages(work, most_work)
     next_polled = next_polled + 1
     n = n + 1
     local size = #body
-    if size > most then
+    local glance = settings and size > LONG
+    if glance and size <= most and body:unicode() == SETTINGS then
+      queue[settings] = body -- newer than the ones that wait
+      work = work + REPLACING + size / 16
+    elseif size > most then
       room.ignored = room.ignored + 1
       work = work + DROPPING
     else
+      if glance then settings, work = nil, work + size / 16 end
       local drop, kind, id = room:skim(body)
       if drop then work = work + (id and KEEPING or DROPPING) + size / 16
       else
@@ -383,6 +394,7 @@ local function take_messages(work, most_work)
         else
           enqueue(body, kind, id)
           join_waits = kind == JOINED
+          if kind == SETTINGS and size > LONG then settings = places[0][SETTINGS] end
         end
       end
     end
@@ -399,8 +411,9 @@ local function read(body)
   if not handover:take(message) then room:take(message) end
 end
 
--- Reads what waits; answers the work then, as take_messages().
-local function read_messages(work, most_work)
+-- Reads what waits; answers the work then, as take_messages(). The first is read past `most_work` too, up to `all_work`: else
+-- it waits for a frame that takes less.
+local function read_messages(work, most_work, all_work)
   local n = 0
   while first <= last and n < READ do
     local body = queue[first]
@@ -409,8 +422,8 @@ local function read_messages(work, most_work)
       local cost = (READING[kind] or READING_ANY) + #body / 8
       work = work + cost
       if work > most_work then
-        if n > 0 or kind == JOINED then return work end -- (nothing is taken while a join waits: it gets its room)
-        if cost > DEAR and put_off == 0 then put_off = cost return work end
+        if n > 0 or kind == JOINED then return work - cost end -- (nothing is taken while a join waits: it gets its room)
+        if work > all_work then put_off = cost return work - cost end
       end
       n, live, put_off = n + 1, live - 1, 0
       if kind == JOINED then join_waits = false end
@@ -430,31 +443,54 @@ local busy = false
 
 -- Where the others are, and to them where we are: in a room we mean to stay in, over a link that works. (A resuming link
 -- would only queue poses that are old when they arrive, and brings none: the figures would stand about.)
-local function presence(now)
-  if not room:joined() or room.replaying then return end
-  if leaving or not app.up() then avatars:reset() return end
+-- `work` so far, answers the work then; no pose or place is read that would bring it over `most_work`.
+local function presence(now, work, most_work)
+  owed = 0
+  if not room:joined() or room.replaying then return work end
+  if leaving or not app.up() then avatars:reset() return work end
   local at = ffxu.state.room
-  avatars:tick(at.id, busy and BUSY_POSES or nil)
-  whereabouts:tick(now, at, busy and 0 or 1)
+  local seeking = SEEKING * room:count()
+  local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
+  local pose = room:waits(Pose.CHANNEL) and seeking + POSE or 0
+  if work + looking > most_work then owed = looking + pose
+  else
+    if looking > 0 then avatars:look(at.id) end
+    work = work + looking
+    if work + pose > most_work then owed = pose
+    elseif pose > 0 then
+      work = work + seeking
+      work = work + POSE * avatars:read(math.floor((most_work - work) / POSE))
+    end
+  end
+  local n = room:waits(Place.CHANNEL) and work + seeking + PLACE <= most_work and 1 or 0
+  work = work + (seeking + PLACE) * n
+  whereabouts:tick(now, at, n)
   sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
+  return work
 end
 
 ffxu.on("frame", function()
-  local now, work = ffxu.clock.ms(), 0
+  local now, work, window = ffxu.clock.ms(), 0, 0
   local draws = lobby:due(now, busy)
   if link then
-    local spare = draws and DRAWING + DRAWING_EACH * math.max(0, room:count() - 8) or 0
+    window = DRAWING + DRAWING_EACH * math.max(0, room:count() - 8)
+    local spare = draws and window or 0
+    local fixed = room:joined() and PRESENCE or 0
+    behind = put_off + owed > 0 and behind + 1 or 0
+    local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
+    if less > 0 then behind = 0 end
     if list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
     end
-    if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - put_off) end
-    work = read_messages(work, WORK - spare - (room:joined() and PRESENCE or 0))
+    if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) end
+    work = read_messages(work, WORK - spare - less, MOST_WORK - spare - fixed)
     handover:answer()
     announce:tick()
     pay_leave()
     busy = work > BUSY
-    presence(now)
+    work = presence(now, work + fixed, MOST_WORK - spare)
   else busy = false end
-  if draws or not busy and lobby:due(now) then lobby:draw(now) end
+  -- (what came just now is drawn at once when that fits, and else as soon as a frame has set the work aside for it)
+  if draws or not busy and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now) end
 end)
