@@ -92,6 +92,7 @@ refused. Keep recordings in the run folder and delete them afterwards.
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
 | `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
 | `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
+| `point` | `battle`, `update`, `turn`, `actor`, `owner` (a turn needs a command, see Drive) |
 | `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
@@ -182,6 +183,33 @@ the battles this game starts itself wait too, which is what a host needs. A `REA
 
 Tested on the real game: a host held for 20 updates and a guest held for 600 played all 13 turns with equal hashes
 (ParityV1). Without the restore on one of the two sides they split at turn 4, so the rule must be the same on both.
+
+### The menu gate
+
+`ffxu_battle_sync_seats(g, owners, 0x1C)` says who chooses for each actor slot. Seats count only in a shared battle: a
+driven one, or one of this game's own that is held. They may change at any time.
+
+| Owner | Party and aeons (0 to 0x11) | Monsters (0x14 to 0x1B) |
+|---|---|---|
+| 0 game | the player's menu | their own mind |
+| 1 local | the player's menu | the turn waits for a command |
+| 2 remote | the turn waits | the turn waits |
+| 3 host | the turn waits | the turn waits |
+
+- When a turn needs a command, the game calls `TOSetBtlActiveChr` `0x0089bb10` once. A `POINT` event tells the turn, the
+  actor and the owner. If the turn waits, the game's call goes no further, so no window opens.
+- The game never asks again. A waiting turn is looked at anew in every input step (`MsBattleProcess_InputCue`
+  `0x00792a90`): when its seat becomes local or the game's, or the tap is disarmed, the window opens then.
+- There is no time limit here either.
+- Tested on the real game: a turn waited 1800 updates (60 s of game time), then its seat came to this player and all 13
+  turns had the recording's hashes. While it waited no turn was counted, no window opened, and of the random streams
+  only `brnd[2]` moved, which the idle camera and motions draw from (what ParityV2 is for).
+- **The battle view while a turn waits** (`ffxu_battle_view`): no acting actor, and "list open" (byte 52) stays 1 though
+  no window is open, since the game leaves its list level as it was. FFXU's command panel also asks for the window flag
+  `0x023cc08c`, so it stays shut. The mods' `BattleMenu` flag (`ModRuntime.cs`) takes "list open" alone as enough, so a
+  mod must not read it as "the player can choose now"; use the events.
+- Doom, berserk, provoke and confusion never come to the menu point. The game commands those turns itself, and does the
+  same in every game of the battle.
 
 ## Not done here
 

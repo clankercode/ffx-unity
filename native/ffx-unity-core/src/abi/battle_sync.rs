@@ -127,3 +127,14 @@ pub unsafe extern "C" fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32 {
 pub unsafe extern "C" fn ffxu_battle_sync_go(g: *mut Game) -> i32 {
     unsafe { with_game(g, |_| i32::from(battle_sync::go())) }
 }
+
+/// Lane B606: seats the 0x1C actor slots of shared battles, one owner byte (`FFXU_BATTLE_OWNER_*`) each. 1 when done, 0
+/// (nothing changed) for a null `owners`, another count, an unknown owner, while disarmed or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32 {
+    if owners.is_null() || count as usize != battle_sync::SEATS {
+        return 0;
+    }
+    // SAFETY: the caller passes `count` readable bytes.
+    unsafe { with_game(g, |_| i32::from(battle_sync::seats(std::slice::from_raw_parts(owners, battle_sync::SEATS)))) }
+}
