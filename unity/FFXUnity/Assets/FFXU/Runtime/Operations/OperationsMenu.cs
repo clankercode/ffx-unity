@@ -93,8 +93,10 @@ namespace FFXU.Runtime.Operations
             var host = GameHost.Instance;
             if (host == null || !host.Started || host.Game == null) return;
             if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
-            var keys = Keyboard.current;
-            var pad = Gamepad.current;
+            // lane B597: a mod window's text field has the keys and the pad (the mouse still works the menu)
+            bool typing = ModKeys.TextInputFocused;
+            var keys = typing ? null : Keyboard.current;
+            var pad = typing ? null : Gamepad.current;
             if (host.Focused && FfxuKeys.Pressed(keys, FfxuAction.OperationsMenu))
             {
                 if (_open) { Close(host); return; }
