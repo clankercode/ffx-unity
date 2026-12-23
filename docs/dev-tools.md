@@ -2894,6 +2894,11 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   is read every frame: 1 in the field, 0 with the Esc menu open, 0 through a room load and 1 again after it, 0 in a
   battle; the ping is read at 1.5 s (half faded) and 2.5 s (gone). `--world-marks-room=MAP` (default 17) and
   `--battle=F,G,N` (default 8,0,4) name the room and the battle. Each state logs an `ffx world-marks:` line.
+- `--selftest-mod-window-input --devsave=7 --mods --assume-focus`: who hears the wheel over a mod's window, and its resize
+  grip (lane B610). A throwaway mod opens a window that scrolls and a resizable one anchored bottom right; a virtual mouse
+  turns the wheel over the first and beside it, with the game's camera and the Free camera, then drags the grip out and
+  back. Each step logs an `ffx window-input:` line; two pictures go to `--shots=DIR` (default `mod-window-input` under
+  the data folder).
 - `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
   B123, extended by B129). Opens it cold (the first Escape after boot), warm, and after a live UI-scale change
   (`open_scaled`), then files an in-game bug report (`bug_report`). Gates each open on the menu's own share of its two

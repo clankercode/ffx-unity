@@ -192,6 +192,8 @@ namespace FFXU.Modding
         public int WindowsShown => _windows?.Shown ?? 0;
         /// <summary>Lane B320 (API 14): retained HUD groups / bars / plates shown now (for the self-test).</summary>
         internal ModHudView HudView => _hudView;
+        /// <summary>For the self-tests: the mods' windows as drawn (null while no mod has one).</summary>
+        internal ModWindows WindowsView => _windows;
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
         internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
