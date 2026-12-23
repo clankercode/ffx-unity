@@ -2,8 +2,10 @@
 // although its poses come about 15 times a second, late, twice or out of order. Pure C#, no Unity objects, no clock of
 // its own: every call is given the host's time. Rules (the multiplayer design's presence playout): a ring of 32 poses;
 // drawn 100 ms behind the newest; past the newest pose the figure goes on along its facing at its own speed for at most
-// 250 ms, and not at all when it stands; a jump over 60 units is a teleport (it snaps); between two poses a Hermite curve whose tangents are at most 1.5
-// times the chord, with the height linear; the facing is the direction (cos, sin) in the game's (X, Z).
+// 250 ms, and not at all when it stands; a jump over 60 units is a teleport (it snaps); between two poses a Hermite
+// curve whose tangents are at most 1.5 times the chord, with the height linear; the facing is the direction (cos, sin)
+// in the game's (X, Z). Two rules of our own: a sender's clock put back by 1 to 5 s is seen after four poses, and a
+// figure that stood sets off at most 100 ms before the pose it goes to.
 #nullable enable
 using System;
 using UnityEngine;
@@ -55,6 +57,10 @@ namespace FFXU.Runtime.Field
         public const float SpeedPerGait = 1.5f;
         /// <summary>A sender's time this far behind the newest is a clock that started over, not a late pose.</summary>
         public const double RestartMs = 5000;
+        /// <summary>A smaller step back is a clock put back too, not late packets, when <see cref="BehindPoses"/> poses in a
+        /// row, each later than the one before it, are further than <see cref="BehindMs"/> behind the newest.</summary>
+        public const double BehindMs = 1000;
+        public const int BehindPoses = 4;
         /// <summary>The drawn time is moved at most this share faster or slower to follow the arrivals.</summary>
         private const double MaxSlew = 0.1;
         /// <summary>A drawn time this far off is set, not slewed (a gap, a paused game).</summary>
@@ -63,9 +69,14 @@ namespace FFXU.Runtime.Field
         private readonly RemotePose[] _ring = new RemotePose[Capacity];
         /// <summary>For each pose, the host's time it came less the sender's: the smallest is the least delayed.</summary>
         private readonly double[] _offset = new double[Capacity];
+        /// <summary>For each pose, the moment drawn when it came: a figure standing until then had not begun to move to it.</summary>
+        private readonly double[] _met = new double[Capacity];
         private int _count;
         private bool _started;
         private double _drawn, _sampledAt;
+        /// <summary>Poses in a row far behind the newest, and the time of the last of them.</summary>
+        private int _behind;
+        private double _behindT;
         /// <summary>The start of the segment last drawn, to see a teleport passed between two samples.</summary>
         private double _snappedUpTo = double.NegativeInfinity;
 
@@ -74,9 +85,6 @@ namespace FFXU.Runtime.Field
 
         /// <summary>The newest pose held (only while <see cref="Count"/> &gt; 0).</summary>
         public RemotePose Newest => _ring[_count - 1];
-
-        /// <summary>The host's time the newest pose stands for less its delay on the way: how old the figure's news is.</summary>
-        public double AgeMs(double nowMs) => _count == 0 ? double.PositiveInfinity : nowMs - _offset[_count - 1] - _ring[_count - 1].T;
 
         /// <summary>
         /// Whether a pose can be drawn: |position| at most 1e5, |facing| at most 4 pi, speed 0 to 2000, gait -1 or 0 to
@@ -100,13 +108,15 @@ namespace FFXU.Runtime.Field
         {
             _count = 0;
             _started = false;
+            _behind = 0;
             _snappedUpTo = double.NegativeInfinity;
         }
 
         /// <summary>
         /// Takes one pose that came at <paramref name="nowMs"/>. False when it is not valid (<paramref name="why"/>). A
         /// repeated pose and one older than the ring reaches change nothing and are no fault; a late one takes its place
-        /// in time; of two with the same time the one that came last counts (a stop within the millisecond of a step). A pose of another room, or of a clock that started over, starts the ring again.
+        /// in time; of two with the same time the one that came last counts (a stop within the millisecond of a step). A pose of another room,
+        /// or of a clock that was put back, starts the ring again.
         /// </summary>
         public bool Push(in RemotePose p, double nowMs, out string why)
         {
@@ -114,13 +124,16 @@ namespace FFXU.Runtime.Field
             if (_count > 0)
             {
                 var newest = _ring[_count - 1];
-                if (p.T < newest.T - RestartMs) Clear();
+                if (p.T >= newest.T - BehindMs) _behind = 0;
+                else if (_behind == 0 || p.T > _behindT) { _behind++; _behindT = p.T; }
+                if (p.T < newest.T - RestartMs || _behind >= BehindPoses) Clear();
                 else if (p.Room != newest.Room)
                 {
                     if (p.T < newest.T) return true; // a late pose of the room the player left
                     Clear();
                 }
             }
+            double met = _started ? _drawn : double.NegativeInfinity;
             int at = _count;
             while (at > 0 && _ring[at - 1].T > p.T) at--;
             if (at > 0 && _ring[at - 1].T == p.T)
@@ -134,18 +147,29 @@ namespace FFXU.Runtime.Field
                 if (at == 0) return true;
                 Array.Copy(_ring, 1, _ring, 0, at - 1);
                 Array.Copy(_offset, 1, _offset, 0, at - 1);
+                Array.Copy(_met, 1, _met, 0, at - 1);
                 at--;
             }
             else
             {
                 Array.Copy(_ring, at, _ring, at + 1, _count - at);
                 Array.Copy(_offset, at, _offset, at + 1, _count - at);
+                Array.Copy(_met, at, _met, at + 1, _count - at);
                 _count++;
             }
             _ring[at] = p;
             _offset[at] = nowMs - p.T;
+            _met[at] = met;
             return true;
         }
+
+        /// <summary>
+        /// When the way from pose <paramref name="i"/> to the next begins. A standing player sends about one pose a second:
+        /// its next pose is not the end of a second's walk, so the figure stands until the delay before that pose, or
+        /// until the pose came if that was later. Else the turn and the first step would be over in one frame.
+        /// </summary>
+        private double Leaves(int i) =>
+            Moves(_ring[i]) ? _ring[i].T : Math.Max(_ring[i].T, Math.Max(_ring[i + 1].T - DelayMs, _met[i + 1]));
 
         /// <summary>The pose's movement value: its own, or the one its ground speed stands for when the sender did not know it.</summary>
         private static float GaitOf(in RemotePose p) => p.Gait >= 0f ? p.Gait : p.Speed / SpeedPerGait;
@@ -210,8 +234,9 @@ namespace FFXU.Runtime.Field
 
             var b = _ring[k + 1];
             if (Teleports(a, b)) return true; // it stays at the old place until the new pose's time
-            double span = b.T - a.T;
-            float u = (float)((_drawn - a.T) / span);
+            double from = Leaves(k), span = b.T - from;
+            if (_drawn <= from) return true; // it stands yet
+            float u = (float)((_drawn - from) / span);
             float dx = b.X - a.X, dz = b.Z - a.Z;
             float chord = Mathf.Sqrt(dx * dx + dz * dz);
             Velocity(k, out float ax, out float az);
@@ -247,7 +272,7 @@ namespace FFXU.Runtime.Field
             if (!Moves(p)) return;
             int lo = i > 0 && !Teleports(_ring[i - 1], p) ? i - 1 : i;
             int hi = i < _count - 1 && !Teleports(p, _ring[i + 1]) ? i + 1 : i;
-            double span = _ring[hi].T - _ring[lo].T;
+            double span = _ring[hi].T - (lo < i ? Leaves(lo) : p.T);
             if (hi == lo || !(span > 0))
             {
                 vx = Mathf.Cos(p.Facing) * p.Speed / 1000f;

@@ -157,7 +157,9 @@ namespace FFXU.Runtime.Field
             public int Room;
         }
 
-        public static bool FieldShows(in Scene s) => s.FieldRoom && !s.Loading && !s.Battle && s.Playing && !s.Covered;
+        /// <summary>Never while a Remastered room is held black until its plants are ready: the world is not seen.</summary>
+        public static bool FieldShows(in Scene s) => s.FieldRoom && !s.Loading && !s.Battle && s.Playing && !s.Covered
+            && !Effects.ScreenFilterView.HoldBlack;
 
         /// <summary>Whether <paramref name="f"/> is drawn: its newest pose must be of the room the player is in.</summary>
         public static bool Shown(RemoteFigure f, in Scene s) =>
@@ -169,12 +171,19 @@ namespace FFXU.Runtime.Field
         /// (beyond it: a lift, a ladder, a jump, or a floor of another storey: the received height is right).</summary>
         public const float FloorReach = 4f;
 
-        /// <summary>The correction from the received height to the room's floor (Unity y, up), 0 with no floor near.</summary>
-        public static float FloorOffset(bool hasFloor, float floorY, float receivedY) =>
-            hasFloor && Mathf.Abs(floorY - receivedY) <= FloorReach ? floorY - receivedY : 0f;
-
         /// <summary>Eases <paramref name="from"/> toward <paramref name="to"/> at any frame rate (a stair edge is no jump).</summary>
         public static float Ease(float from, float to, float dt) => Mathf.Lerp(to, from, Mathf.Exp(-Mathf.Max(0f, dt) / 0.06f));
+
+        /// <summary>
+        /// The height the feet are drawn at this frame: the ground under them went from <paramref name="was"/> to
+        /// <paramref name="to"/> while they moved <paramref name="moved"/>. A slope (or a lift that carries them) is followed
+        /// as it is, or they would sink into it by the ease's delay; a height that no way of that length gives is eased.
+        /// </summary>
+        public static float FloorStep(float drawn, float was, float to, float moved, float dt) =>
+            Ease(Mathf.Abs(to - was) <= Steepest * moved ? drawn + (to - was) : drawn, to, dt);
+
+        /// <summary>Rise over way of the steepest ground that is followed at once (about 63 degrees).</summary>
+        private const float Steepest = 2f;
 
         /// <summary>Where a clip of <paramref name="length"/> seconds is, <paramref name="elapsed"/> seconds after it began, looped.</summary>
         public static float ClipSeconds(double elapsed, double length)
