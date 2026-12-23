@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B606, mp-battle-drive).
+
+//! Driving a battle (`src/battle_sync/drive.rs`) on the real game: a battle recorded by the battle tap is started
+//! again from the recording alone, by a game that stands elsewhere in its random streams, and must be the same
+//! battle. Developer save 7, battle 6, one game per process, as `battle_sync_live.rs` (whose harness this is).
+//! Skipped without `FFX_GAME_DIR`. A recording holds a save block: it stays in the run folder, and goes with it.
+
+use std::ffi::{CStr, CString, c_char};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct Game {
+    _private: [u8; 0],
+}
+
+/// `ffxu_battle_start` (native/include/ffx_unity_core.h).
+#[repr(C)]
+#[derive(Clone, Debug)]
+struct Start {
+    battle: u32,
+    update: u32,
+    scene: u32,
+    first_strike: i32,
+    encounter_a: u32,
+    encounter_b: u32,
+    rules: u32,
+    seed_digest: u32,
+    block_digest: u32,
+    block_len: u32,
+    brnd: [u32; 68],
+    rnd: u32,
+    rnd2: u32,
+    rand_fixed: u32,
+}
+
+/// `ffxu_battle_sync_state`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Status {
+    armed: u32,
+    running: u32,
+    battle: u32,
+    turn: u32,
+    actor: u32,
+    hash: u32,
+    update: u32,
+}
+
+/// `ffxu_battle_event`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Event {
+    seq: u64,
+    kind: u32,
+    battle: u32,
+    update: u32,
+    turn: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    reserved: u32,
+}
+const TURN: u32 = 2;
+
+#[allow(unused_extern_crates)]
+extern crate ffx_unity_core;
+unsafe extern "C" {
+    fn ffxu_enable_dev_eval();
+    fn ffxu_eval_write(g: *mut Game, addr: u32, data: *const u8, len: u32) -> i32;
+    fn ffxu_eval_read(g: *mut Game, addr: u32, buf: *mut u8, cap: u32) -> i32;
+    fn ffxu_start(dir: *const c_char, documents: *const c_char, error: *mut c_char, cap: u32) -> *mut Game;
+    fn ffxu_stop(g: *mut Game, timeout: f64) -> i32;
+    fn ffxu_is_running(g: *mut Game) -> i32;
+    fn ffxu_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
+    fn ffxu_snapshot_update(g: *mut Game) -> i64;
+    fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32;
+    fn ffxu_request_battle(g: *mut Game, field: i64, group: i64, formation: i64) -> i32;
+    fn ffxu_set_paused(g: *mut Game, on: i32) -> i32;
+    fn ffxu_is_paused(g: *mut Game) -> i32;
+    fn ffxu_step(g: *mut Game, updates: u32) -> i32;
+    fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
+    fn ffxu_set_focus(g: *mut Game, focused: i32);
+    fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
+    fn ffxu_battle_scene(g: *mut Game) -> u32;
+    fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
+    fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
+    fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
+    fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
+    fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
+}
+
+/// Which child this process is: `kind=folder`.
+const CHILD: &str = "FFXU_BATTLE_DRIVE_CHILD";
+const SAVE_BLOCK: u32 = 0x0112_ca90;
+const BLOCK: usize = 0x68c0;
+const BRND: u32 = 0x0113_5ee0;
+/// The game's auto-battle key and its flag (u32).
+const F4: i64 = 0x3e;
+const AUTO_BATTLE: u32 = 0x0133_d6e0;
+
+/// The game under test, parked.
+struct Play {
+    g: *mut Game,
+}
+
+impl Play {
+    fn state(&self) -> serde_json::Value {
+        let mut bytes = vec![0; 16384];
+        let len = unsafe { ffxu_state(self.g, bytes.as_mut_ptr(), 16384) };
+        assert!((0..16384).contains(&len));
+        serde_json::from_str(&unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy()).unwrap()
+    }
+
+    fn update(&self) -> i64 {
+        unsafe { ffxu_snapshot_update(self.g) }
+    }
+
+    fn wait(&self, seconds: u64, what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        while !ready() {
+            assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.state());
+            assert!(Instant::now() < deadline, "{what}: {}", self.state());
+            sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// One update, parked before and after.
+    fn step(&self) {
+        let from = self.update();
+        assert_eq!(unsafe { ffxu_step(self.g, 1) }, 1);
+        self.wait(20, "step", || unsafe { ffxu_is_paused(self.g) } == 1 && self.update() > from);
+    }
+
+    fn step_until(&self, limit: u32, what: &str, mut ready: impl FnMut() -> bool) {
+        for _ in 0..limit {
+            if ready() {
+                return;
+            }
+            self.step();
+        }
+        assert!(ready(), "{what} not after {limit} updates: {}", self.state());
+    }
+
+    /// The game's memory at `addr`, read by the dev export and not by the tap.
+    fn memory(&self, addr: u32, len: usize) -> Vec<u8> {
+        let mut out = vec![0u8; len];
+        for (k, part) in out.chunks_mut(4096).enumerate() {
+            let n = unsafe { ffxu_eval_read(self.g, addr + 4096 * k as u32, part.as_mut_ptr(), part.len() as u32) };
+            assert_eq!(n as usize, part.len(), "read {addr:#x}");
+        }
+        out
+    }
+
+    fn start(&self) -> Option<(Start, Vec<u8>)> {
+        let mut start = std::mem::MaybeUninit::<Start>::zeroed();
+        let mut block = vec![0u8; BLOCK];
+        match unsafe { ffxu_battle_sync_start(self.g, start.as_mut_ptr(), block.as_mut_ptr(), BLOCK as u32) } {
+            1 => Some((unsafe { start.assume_init() }, block)),
+            0 => None,
+            n => panic!("ffxu_battle_sync_start: {n}"),
+        }
+    }
+
+    fn status(&self) -> Status {
+        let mut s = Status::default();
+        assert_eq!(unsafe { ffxu_battle_sync_status(self.g, &mut s) }, 1);
+        s
+    }
+
+    /// Every event so far, polled in small steps as the frontend does.
+    fn events(&self) -> Vec<Event> {
+        let (mut all, mut lost) = (Vec::new(), 0);
+        loop {
+            let after = all.last().map_or(0, |e: &Event| e.seq);
+            let mut out = [Event::default(); 5];
+            let n = unsafe { ffxu_battle_sync_events(self.g, after, out.as_mut_ptr(), 5, &mut lost) };
+            assert_eq!(lost, 0);
+            all.extend_from_slice(&out[..usize::try_from(n).unwrap()]);
+            if n < 5 {
+                return all;
+            }
+        }
+    }
+
+    fn press(&self, scan: i64) {
+        unsafe { ffxu_scan_input(self.g, scan, 1) };
+        (0..3).for_each(|_| self.step());
+        unsafe { ffxu_scan_input(self.g, scan, 0) };
+        (0..3).for_each(|_| self.step());
+    }
+
+    fn auto_battle(&self) -> bool {
+        self.memory(AUTO_BATTLE, 4) == [1, 0, 0, 0]
+    }
+
+    /// The game booted in `scratch`, parked in the room of developer save `save`.
+    fn boot(scratch: &Path, save: i64) -> Self {
+        let dir = std::env::var("FFX_GAME_DIR").unwrap();
+        let docs = scratch.join("documents");
+        let ini = docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster");
+        std::fs::create_dir_all(&ini).unwrap();
+        std::fs::write(docs.join(".ffxu-sandbox"), "FFX Unity private documents v1\n").unwrap();
+        std::fs::write(ini.join("GameSetting.ini"), "Language=en\r\n").unwrap();
+        let dir_c = CString::new(dir).unwrap();
+        let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
+        let mut error = [0; 512];
+        unsafe { ffxu_enable_dev_eval() };
+        let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
+        assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
+        let p = Self { g };
+        unsafe { ffxu_set_focus(g, 1) };
+        p.wait(120, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
+        assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
+        p.wait(20, "park", || unsafe { ffxu_is_paused(g) } == 1);
+        assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
+        // lane B468: the answer comes before the move
+        let asked = p.state()["updates"].as_u64().unwrap();
+        assert_eq!(unsafe { ffxu_request_devsave(g, save) }, 1);
+        p.step_until(4000, "the developer save", || {
+            let s = p.state();
+            (save != 7 || s["map"] == 0x46)
+                && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+                && s["event_frame"].as_u64().is_some_and(|n| n > 45)
+        });
+        (0..30).for_each(|_| p.step());
+        p
+    }
+
+    fn stop(self) {
+        assert_eq!(unsafe { ffxu_set_paused(self.g, 0) }, 1);
+        assert_eq!(unsafe { ffxu_stop(self.g, 10.0) }, 1);
+    }
+}
+
+/// Runs `test` again as the child `kind` with its own folder; the folder it left its files in.
+fn child_with(test: &str, kind: &str, name: &str, env: &[(&str, &Path)]) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+    let folder = root.join(".scratch/native").join(format!("battle-drive-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(CHILD, format!("{kind}={}", folder.display()))
+        .env("FFXU_VIRTUAL_CLOCK", "1")
+        .env_remove("FFXU_FAST_VERIFY")
+        .env_remove("FFXU_BATTLE_TAP_RECORD")
+        .envs(env.iter().copied())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name}: {status}");
+    folder
+}
+
+/// The child this process is, if it is one.
+fn as_child() -> Option<(String, PathBuf)> {
+    let v = std::env::var(CHILD).ok()?;
+    let (kind, folder) = v.split_once('=').expect("kind=folder");
+    Some((kind.to_owned(), folder.into()))
+}
+
+fn has_game(test: &str) -> bool {
+    let there = ffx_import::test_support::game_dir(&format!("battle_sync_drive::{test}")).is_some();
+    if there {
+        assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
+    }
+    there
+}
+
+/// A folder for recordings, which hold a save: this machine's run folder (`FFXU_XLEFT_DIR`) or the temporary
+/// one, never the work tree. Gone with the test, passed or not.
+struct Recordings(PathBuf);
+
+impl Recordings {
+    fn new() -> Self {
+        let base = std::env::var_os("FFXU_XLEFT_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = base.join(format!("battle-drive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Recordings {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+
+/// A recorded battle, read back from the tap's JSON lines.
+struct Recorded {
+    start: Start,
+    block: Vec<u8>,
+    /// (turn, actor, hash)
+    turns: Vec<(u32, u32, u32)>,
+}
+
+fn unhex(s: &serde_json::Value) -> Vec<u8> {
+    let s = s.as_str().unwrap();
+    (0..s.len() / 2).map(|k| u8::from_str_radix(&s[2 * k..2 * k + 2], 16).unwrap()).collect()
+}
+
+impl Recorded {
+    fn read(path: &Path) -> Self {
+        let text = std::fs::read_to_string(path).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let s = &lines[0];
+        assert_eq!(s["kind"], "start");
+        let n = |v: &serde_json::Value| v.as_u64().unwrap() as u32;
+        let seed = unhex(&s["seed"]);
+        let word = |k: usize| u32::from_le_bytes(seed[4 * k..4 * k + 4].try_into().unwrap());
+        let mut block = Vec::new();
+        let packed = unhex(&s["block"]);
+        std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&packed[..]), &mut block).unwrap();
+        assert_eq!(block.len(), BLOCK);
+        let start = Start {
+            battle: 0,
+            update: 0,
+            scene: n(&s["scene"]),
+            first_strike: s["first_strike"].as_i64().unwrap() as i32,
+            encounter_a: n(&s["encounter"][0]),
+            encounter_b: n(&s["encounter"][1]),
+            rules: n(&s["rules"]),
+            seed_digest: 0,
+            block_digest: 0,
+            block_len: 0,
+            brnd: std::array::from_fn(word),
+            rnd: word(68),
+            rnd2: word(69),
+            rand_fixed: u32::from(u16::from_le_bytes([seed[280], seed[281]])),
+        };
+        let hash = |l: &serde_json::Value| u32::from_str_radix(l["hash"].as_str().unwrap(), 16).unwrap();
+        let turns = lines.iter().filter(|l| l["kind"] == "turn").map(|l| (n(&l["turn"]), n(&l["actor"]), hash(l)));
+        Self { start, block, turns: turns.collect() }
+    }
+}
+
+impl Play {
+    fn drive(&self, r: &Recorded) -> i32 {
+        unsafe { ffxu_battle_sync_drive_start(self.g, &r.start, r.block.as_ptr(), BLOCK as u32, 0) }
+    }
+
+    fn turns(&self) -> Vec<(u32, u32, u32)> {
+        self.events().iter().filter(|e| e.kind == TURN).map(|e| (e.turn, e.a, e.b)).collect()
+    }
+
+    fn f4_on(&self) {
+        for _ in 0..3 {
+            if !self.auto_battle() {
+                self.press(F4);
+            }
+        }
+        assert!(self.auto_battle(), "auto-battle never came on");
+    }
+}
+
+/// The battle played by the auto-battle, recorded by the switch.
+fn play_recorded(folder: &Path) {
+    let p = Play::boot(folder, 7);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    p.step_until(3000, "the battle", || unsafe { ffxu_battle_scene(p.g) } != 0);
+    p.f4_on();
+    p.step_until(9000, "the battle's end", || p.status().running == 0);
+    p.stop();
+}
+
+/// Where the recording for a child is.
+const RECORDING: &str = "FFXU_BATTLE_DRIVE_RECORDING";
+
+fn recording() -> Recorded {
+    Recorded::read(Path::new(&std::env::var_os(RECORDING).unwrap()))
+}
+
+fn play_started(folder: &Path) {
+    let r = recording();
+    // another player's game: another save, and other random streams
+    let p = Play::boot(folder, 109);
+    let streams = [0x5a; 68 * 4];
+    assert_eq!(unsafe { ffxu_eval_write(p.g, BRND, streams.as_ptr(), 68 * 4) }, 1);
+    p.step();
+    assert_ne!(p.memory(BRND, 68 * 4), r.start.brnd.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
+    let own = p.memory(SAVE_BLOCK, BLOCK);
+    let others = (0..BLOCK).filter(|&k| own[k] != r.block[k]).count();
+    eprintln!("the guest's own save differs from the host's in {others} bytes, map {}", p.state()["map"]);
+    assert!(others > 1000, "not another save");
+    assert_eq!(p.drive(&r), 2, "disarmed");
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    assert_eq!(p.drive(&r), 0);
+    p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+    let (s, block) = p.start().unwrap();
+    assert_eq!((s.scene, s.first_strike), (r.start.scene, r.start.first_strike));
+    assert_eq!((s.brnd, s.rnd, s.rnd2, s.rand_fixed), (r.start.brnd, r.start.rnd, r.start.rnd2, r.start.rand_fixed));
+    let differ: Vec<_> = (0..BLOCK).filter(|&k| block[k] != r.block[k]).collect();
+    eprintln!("driven start: block differs at {differ:x?}");
+    assert!(differ.iter().all(|k| (0xbc..0xc0).contains(k)), "only the play clock may move");
+    assert_eq!(p.drive(&r), 0, "accepted, and refused at the boundary: a battle runs");
+    p.step();
+    assert!(p.events().iter().any(|e| (e.kind, e.a) == (5, 5)), "in battle");
+    p.f4_on();
+    p.step_until(9000, "the battle's end", || p.status().running == 0);
+    let turns = p.turns();
+    let same = turns.iter().zip(&r.turns).take_while(|(a, b)| a == b).count();
+    eprintln!("GO/NO-GO 1: recorded {} turns, driven {}, the first {same} equal", r.turns.len(), turns.len());
+    for (a, b) in turns.iter().zip(&r.turns) {
+        eprintln!("  turn {} actor {} hash {:08x} | {} {} {:08x}", a.0, a.1, a.2, b.0, b.1, b.2);
+    }
+    assert_eq!(turns[0], r.turns[0], "turn 1 of the driven battle is not the recorded one");
+    p.stop();
+}
+
+/// Records the battle once and plays `kind` from it.
+fn from_recording(test: &str, kind: &str) {
+    let recordings = Recordings::new();
+    let path = recordings.0.join("battle.jsonl");
+    let folder = child_with(test, "record", &format!("{kind}-record"), &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+    let _ = std::fs::remove_dir_all(folder);
+    let folder = child_with(test, kind, kind, &[(RECORDING, &path)]);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_recorded_start_is_driven_to_the_same_first_turn() {
+    const TEST: &str = "a_recorded_start_is_driven_to_the_same_first_turn";
+    match as_child() {
+        Some((kind, folder)) if kind == "record" => play_recorded(&folder),
+        Some((_, folder)) => play_started(&folder),
+        None if has_game(TEST) => from_recording(TEST, "started"),
+        None => {}
+    }
+}

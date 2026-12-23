@@ -84,6 +84,7 @@ refused. Keep recordings in the run folder and delete them afterwards.
 | `start` | `version` (1), `battle`, `update`, `scene`, `first_strike`, `encounter` (two bytes), `rules`, `seed` (282 bytes, hex), `seed_digest`, `block` (raw deflate of the save block, hex), `block_len`, `block_digest` |
 | `turn` | `battle`, `update`, `turn`, `actor`, `hash` |
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
+| `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
 Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
@@ -108,9 +109,52 @@ The first line that differs names the turn the two games split at.
 - `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture`: with the tap compiled in and disarmed, a
   battle plays the same events as before it existed.
 
+## Drive
+
+Driving is the other half: this game starts and plays a battle that another game started. It needs the tap armed, and
+nothing here acts until a start is asked for. Code: `native/ffx-unity-core/src/battle_sync/drive.rs`.
+
+### Starting a battle
+
+`ffxu_battle_sync_drive_start(g, start, block, block_len, keep)` takes a start as the tap reports it, and the save block
+to play it on. At the next frame boundary, in this order:
+
+1. The block is written over the live save block. `keep` names what stays the player's: the config word (1; its sphere
+   grid kind, bits 14 and 15, always follows the block) and the names (2). Without a block the live one is played on.
+2. `eiAbmParaGet` `0x00a54860` rebuilds what the game derives from a save, and the block is written again, since the
+   rebuild writes into it.
+3. The first strike is forced and `MsBattleLabelExe` `0x00781c90` asked for the battle. It answers -1 whether it took
+   it or not; `g_BtlExe` 2 says it did.
+4. When the game starts that battle (`MsBattleExe`), the start's seed is written before the game's function runs, and
+   before the tap reads it. That battle is hashed under the start's rules.
+5. The forced first strike as it was before is put back once the load has read ours, or when the start fails.
+
+**The player's own save block is not kept here.** That is the save borrow's business.
+
+It answers 0 when accepted, else why not. An accepted start can still fail, and then a `REFUSED` event says why:
+
+| Code | Why |
+|---|---|
+| 1 | no game |
+| 2 | the tap is not armed |
+| 3 | a wrong size, or a value the game cannot take |
+| 4 | rules other than ParityV1, NoGameOver and HashNoCues |
+| 5 | a battle runs or is asked for |
+| 6 | the game takes no battle now (`0x0112ca2c` is 1) |
+| 7 | no field, a room change, a menu or a movie: try again later |
+| 8 | another driven start waits |
+| 9 | the game did not take the battle |
+| 10 | the game cancelled it (a room change), or started another battle instead |
+
+Up to code 9 from the label call the live block and the first strike are as they were. After the game took the request
+(9 from `MsBattleExe`, and 10) the block stays: the save borrow puts the player's own back.
+
+**Go/no-go 1: go** (2026-12-23). A recorded battle (developer save 7, battle 6, 13 turns) was started from its recording
+alone by a game on developer save 109, whose save differs in 5116 bytes, with other random streams. All 13 turn hashes
+were equal, on the virtual clock. Test: `tools/native.sh test linux --test battle_sync_drive -- --nocapture`.
+
 ## Not done here
 
-- **Driving a battle:** injecting commands, holding a menu, the turn barrier. Lane mp-battle-drive.
 - **ParityV1's seed restore** at the start. The tap reads the seed and never writes it. Lane mp-battle-drive.
 - **ParityV2's private stream.** Lane mp-ai-stream.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
