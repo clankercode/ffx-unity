@@ -40,6 +40,8 @@ namespace FFXU.Modding
         public uint BadgeColor, BadgeTextColor, MarkColor;
         public bool Muted, Highlight;
         public readonly List<ModCardChip> Chips = new List<ModCardChip>(4);
+        /// <summary>Lane B610: the chips past the cap (<see cref="ModHost.MaxCardChips"/>); the row ends "+N" for them.</summary>
+        public int CutChips;
     }
 
     /// <summary>API 35 (lane B422): one column of a <see cref="ModItemKind.Table"/> item.</summary>
@@ -132,6 +134,9 @@ namespace FFXU.Modding
         /// <summary>API 35 (lane B422): Table columns and rows (Size is its font size, 0 for 13; MaxHeight scrolls it).</summary>
         public readonly List<ModTableColumn> Columns = new List<ModTableColumn>(4);
         public readonly List<ModTableRow> Table = new List<ModTableRow>(8);
+        /// <summary>Lane B610: how many rows (a list's, a table's, cards, tabs) and table columns the mod gave past the
+        /// host's cap. They are not kept; the view says how many are missing.</summary>
+        public int Cut, CutColumns;
         /// <summary>API 48 (lane B464): the flow graph and its canvas size; <see cref="FlowPath"/> is the live route
         /// through it (node ids, in order). Null until a flow item is read.</summary>
         public FlowGraph Flow;
@@ -150,7 +155,7 @@ namespace FFXU.Modding
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
             ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Columns.Clear(); Table.Clear(); Handler = null; Dirty = true;
-            Input = null; Flow = null; FlowWidth = 0; FlowHeight = 0; FlowPath = Array.Empty<string>();
+            Input = null; Cut = 0; CutColumns = 0; Flow = null; FlowWidth = 0; FlowHeight = 0; FlowPath = Array.Empty<string>();
         }
     }
 
