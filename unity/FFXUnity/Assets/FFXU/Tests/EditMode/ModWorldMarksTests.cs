@@ -68,10 +68,14 @@ namespace FFXU.Tests
             new MapMarker { Icon = MarkerKind.Mod, Look = look, Facing = facing, Size = 1, Colour = MapMarkers.Colour(look) };
 
         [Test]
-        public void ThePlayerIconIsAnArrowWithAHeadingAndADotWithout()
+        public void ThePlayerIconIsAnArrowWithAHeadingAndARingWithout()
         {
             Assert.That(MapMarkers.ShapeOf(Mark(MarkerKind.OtherPlayer, 1)), Is.EqualTo(MapMarkers.Shape(MarkerKind.Player)), "the dart");
-            Assert.That(MapMarkers.ShapeOf(Mark(MarkerKind.OtherPlayer)), Is.EqualTo(MapMarkers.Shape(MarkerKind.Party)), "a dot points nowhere");
+            Assert.That(MapMarkers.ShapeOf(Mark(MarkerKind.OtherPlayer)), Is.EqualTo(MapMarkers.RingShape), "a ring points nowhere");
+            foreach (MarkerKind kind in Enum.GetValues(typeof(MarkerKind)))
+                Assert.That(MapMarkers.Shape(kind), Is.Not.EqualTo(MapMarkers.RingShape), $"no other marker's, a party dot least of all: {kind}");
+            Assert.That(MapMarkers.RadiusOf(Mark(MarkerKind.OtherPlayer)), Is.EqualTo(MapMarkers.Radius(MarkerKind.Mod)), "as large as a star");
+            Assert.That(MapMarkers.RadiusOf(Mark(MarkerKind.OtherPlayer, 1)), Is.EqualTo(MapMarkers.Radius(MarkerKind.OtherPlayer)));
             Assert.That(MapMarkers.Colour(MarkerKind.OtherPlayer), Is.Not.EqualTo(MapMarkers.Colour(MarkerKind.Player)), "never the player's own gold");
             Assert.That(MapMarkers.Radius(MarkerKind.OtherPlayer), Is.LessThan(MapMarkers.Radius(MarkerKind.Player)));
         }
@@ -105,6 +109,87 @@ namespace FFXU.Tests
                 Assert.That(MapMarkers.StandsStill(Mark(look)), Is.True, look.ToString());
             Assert.That(MapMarkers.StandsStill(Mark(MarkerKind.Mod)), Is.False);
             Assert.That(MapMarkers.StandsStill(MapMarker.Of(MarkerKind.Ping, Vector3.zero)), Is.False, "the game's own ping as before");
+        }
+
+        [Test]
+        public void AModsPingHasAHueOfItsOwn()
+        {
+            Color.RGBToHSV(MapMarkers.ModColour(MarkerKind.Ping), out float ping, out _, out _);
+            foreach (var kind in new[] { MarkerKind.Player, MarkerKind.Exit, MarkerKind.Chest, MarkerKind.Ping })
+            {
+                Color.RGBToHSV(MapMarkers.Colour(kind), out float hue, out _, out _);
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(ping * 360, hue * 360)), Is.GreaterThan(20), kind.ToString());
+            }
+            Assert.That(MapMarkers.Colour(MarkerKind.Ping), Is.EqualTo(new Color32(255, 240, 150, 255)), "a ping that is no mod's keeps its look");
+        }
+
+        [Test]
+        public void APingsRingStaysSmallOnTheMinimap()
+        {
+            float dot = MapMarkers.Radius(MarkerKind.Ping), widest = MapMarkers.PingRing(dot) * 2.25f;
+            Assert.That(widest, Is.EqualTo((dot * 1.26f + 1) * 1.5f).Within(.001f), "1.5 times the dot as drawn, its outline with it");
+            Assert.That(widest, Is.LessThan(MapMarkers.Radius(MarkerKind.Player) * 1.7f * 2.12f / 3), "under a third of the old ring");
+        }
+
+        [Test]
+        public void AnotherPlayerBesideTheOwnArrowIsSmallerAndNotMoved()
+        {
+            Assert.That(MapMarkers.PeerScale(0, 8, 10, 1), Is.EqualTo(.7f), "on the same spot");
+            Assert.That(MapMarkers.PeerScale(8 + 10 + 6, 8, 10, 1), Is.EqualTo(.7f).Within(.001f), "6 units between the outlines");
+            Assert.That(MapMarkers.PeerScale(8 + 10 + 7, 8, 10, 1), Is.InRange(.8f, .9f), "no jump");
+            Assert.That(MapMarkers.PeerScale(8 + 10 + 8, 8, 10, 1), Is.EqualTo(1));
+            Assert.That(MapMarkers.PeerScale(2 * (8 + 10 + 6), 16, 20, 2), Is.EqualTo(.7f).Within(.001f), "the same at twice the size");
+        }
+
+        // ---- the legend and the key hints ---------------------------------------------------------------------------
+
+        // the room map's panel at 1280x720 is 1087 wide, at 1920x1080 1200 or more; the foot as MapView builds it
+        [TestCase(1087f, true)]
+        [TestCase(1087f, false)]
+        [TestCase(1706f, true)]
+        [TestCase(674f, true)]
+        public void TheFullLegendNeverReachesTheKeyHints(float panel, bool every)
+        {
+            using var host = new BattleMenuListFitTests.LayoutHost();
+            var sheet = Resources.Load<UnityEngine.UIElements.StyleSheet>("ffxu-map");
+            Assert.That(sheet, Is.Not.Null);
+            host.Root.styleSheets.Add(sheet);
+            UnityEngine.UIElements.VisualElement Row(UnityEngine.UIElements.VisualElement parent, string style)
+            {
+                var e = new UnityEngine.UIElements.VisualElement(); e.AddToClassList(style); parent.Add(e); return e;
+            }
+            void Word(UnityEngine.UIElements.VisualElement parent, string style, string text)
+            {
+                var l = new UnityEngine.UIElements.Label(text); l.AddToClassList(style); parent.Add(l);
+            }
+            var chrome = Row(host.Root, "map-chrome");
+            chrome.style.width = panel; chrome.style.height = 600;
+            var foot = Row(chrome, "map-foot");
+            var legend = Row(foot, "map-row");
+            for (int i = 0; i < MapView.LegendKinds.Length; i++)
+            {
+                var item = MapFoot.Item(legend, MapView.LegendNames[i], every || MapView.LegendAlways[i]);
+                for (int n = MapView.LegendKinds[i] == MarkerKind.OtherPlayer ? 2 : 1; n > 0; n--)
+                {
+                    var icon = new UnityEngine.UIElements.Image(); icon.AddToClassList("map-icon"); item.Insert(0, icon);
+                }
+            }
+            var hints = Row(foot, "map-row");
+            foreach (var (key, what) in new[] { ("Drag", "Orbit"), ("Wheel", "Zoom"), ("Right-drag", "Pan") }) { Word(hints, "map-key", key); Word(hints, "map-hint", what); }
+            var close = new UnityEngine.UIElements.Button(); close.AddToClassList("map-close"); hints.Add(close);
+            Word(close, "map-key", "M"); Word(close, "map-hint", "Close");
+
+            var fit = new MapFoot(foot, legend, hints);
+            for (int frame = 0; frame < 6; frame++) { host.LayoutAt(1920, 1080, 1); fit.Fit(); }
+            int level = fit.Level;
+            host.LayoutAt(1920, 1080, 1);
+            float free = hints.layout.xMin - legend.layout.xMax;
+            Debug.Log($"foot {panel}: every row {every}, legend {legend.layout.width:F0}, hints {hints.layout.width:F0}, free {free:F0}, level {level}");
+            Assert.That(free, Is.GreaterThanOrEqualTo(MapFoot.Gap - .5f), "clear of the hints");
+            Assert.That(hints.layout.xMax, Is.LessThanOrEqualTo(foot.contentRect.xMax + .5f), "and the hints inside the foot");
+            if (panel > 1000) Assert.That(legend.layout.height, Is.LessThanOrEqualTo(foot.contentRect.height + .5f), "its rows fit the bar");
+            for (int frame = 0; frame < 4; frame++) { fit.Fit(); Assert.That(fit.Level, Is.EqualTo(level), "it settles"); host.LayoutAt(1920, 1080, 1); }
+            if (!every && panel > 1000) Assert.That(level, Is.EqualTo(0), "the words stay while there is room");
         }
 
         // ---- over_fog ----------------------------------------------------------------------------------------------
@@ -154,6 +239,9 @@ namespace FFXU.Tests
             Assert.That(p.Facing, Is.EqualTo(1.5f));
             Assert.That(p.OverFog, Is.True);
             Assert.That(p.Layer, Is.EqualTo(3), "over the room's things, under the player's arrow");
+            var g = host.Markers.Find("m62", "g").Marker;
+            Assert.That(g.Colour, Is.EqualTo(MapMarkers.ModColour(MarkerKind.Ping)));
+            Assert.That(g.Pulses, Is.False, "a ping that stays is a still dot");
             Assert.That(host.Markers.Find("m62", "s").Marker.Layer, Is.EqualTo(2), "the star as in API 37");
             host.UnloadAll();
         }
@@ -245,6 +333,8 @@ namespace FFXU.Tests
             Assert.That(host.Find("pings").Running, Is.True, host.Find("pings").Error);
             _state.Map = 1;
 
+            Assert.That(host.Markers.Find("pings", "ping").Marker.Pulses, Is.True, "one with a ttl has its ring");
+            Assert.That(host.Markers.Find("pings", "stays").Marker.Pulses, Is.False);
             Assert.That(PingAlpha(host), Is.EqualTo(255));
             now = 104;
             Assert.That(PingAlpha(host), Is.EqualTo(255), "whole until its last second");

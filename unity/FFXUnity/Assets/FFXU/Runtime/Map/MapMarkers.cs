@@ -43,6 +43,8 @@ namespace FFXU.Runtime.RoomMap
         public MarkerKind Look;
         /// <summary>Lane B602: shown where the fog of war hides a chest too (<see cref="MapFog.AlwaysVisible"/>).</summary>
         public bool OverFog;
+        /// <summary>Lane B602: a mod's ping that goes by itself (it has a ttl): a small ring spreads from it. One that stays is a still dot.</summary>
+        public bool Pulses;
 
         /// <summary>A marker of <paramref name="icon"/> with that icon's colour, order and rim behaviour.</summary>
         public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
@@ -170,6 +172,10 @@ namespace FFXU.Runtime.RoomMap
             _ => new Color32(255, 255, 255, 255)
         };
 
+        /// <summary>The colour a mod's marker of that look has when the mod names none, and its legend swatch: a mod's ping is coral
+        /// (lane B602), away from the golds of the player, the exits and the chests; every other look has its kind's own.</summary>
+        internal static Color32 ModColour(MarkerKind look) => look == MarkerKind.Ping ? new Color32(255, 128, 96, 255) : Colour(look);
+
         /// <summary>The marker's radius in the UI's units.</summary>
         public static float Radius(MarkerKind kind) => kind switch
         {
@@ -206,10 +212,30 @@ namespace FFXU.Runtime.RoomMap
         private static bool IsMark(in MapMarker m) =>
             m.Icon == MarkerKind.Mod && m.Look is MarkerKind.OtherPlayer or MarkerKind.Ping or MarkerKind.Waypoint;
 
-        /// <summary>The shape a marker is drawn with: its look's, but another player without a heading is a dot, not an arrow
-        /// that would point somewhere it does not mean.</summary>
-        internal static int ShapeOf(in MapMarker m) =>
-            m.Icon == MarkerKind.Mod && m.Look == MarkerKind.OtherPlayer && float.IsNaN(m.Facing) ? 0 : Shape(LookOf(m));
+        /// <summary>Another player whose heading is not known: a ring, not an arrow that would point somewhere it does not mean.</summary>
+        private static bool IsRing(in MapMarker m) => m.Icon == MarkerKind.Mod && m.Look == MarkerKind.OtherPlayer && float.IsNaN(m.Facing);
+
+        /// <summary>The shape a marker is drawn with: its look's, or a ring for another player without a heading.</summary>
+        internal static int ShapeOf(in MapMarker m) => IsRing(m) ? RingShape : Shape(LookOf(m));
+        /// <summary>Its radius: its look's; the ring is as large as a mod's star.</summary>
+        internal static float RadiusOf(in MapMarker m) => IsRing(m) ? Radius(MarkerKind.Mod) : Radius(LookOf(m));
+        /// <summary>How far its shape reaches with its outline, in its own radii.</summary>
+        internal static float ReachOf(in MapMarker m) => IsRing(m) ? 1.4f : Reach(LookOf(m));
+
+        /// <summary>
+        /// How large another player's marker is drawn beside the player's own arrow: 70% while less than 6 units are free between
+        /// the two outlines, whole again from 8 on (a short ramp, so it does not jump). It is never moved: its place is true.
+        /// </summary>
+        internal static float PeerScale(float distance, float reach, float ownReach, float unit)
+        {
+            float free = (distance - reach - ownReach) / Mathf.Max(unit, 1e-3f);
+            return Mathf.Lerp(.7f, 1, Mathf.InverseLerp(6, 8, free));
+        }
+
+        /// <summary>A mod ping's ring on the minimap: 1.5 times the dot with its outline (<paramref name="dot"/>: its radius in pixels),
+        /// as the radius <see cref="PulseShape"/> takes (that shape's widest ring is 2.05 radii, half its line more).</summary>
+        internal static float PingRing(float dot) => (dot * 1.26f + 1) * 1.5f / 2.25f;
+
 
         /// <summary>Whether a marker's own shape turns to its facing. Of a mod's icons only the player arrow does: a turned chest
         /// or star says nothing, so those stay upright and get a small pointer beside them.</summary>
@@ -238,7 +264,7 @@ namespace FFXU.Runtime.RoomMap
             return true;
         }
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
-        internal const int PointerShape = 5, PulseShape = 6;
+        internal const int PointerShape = 5, PulseShape = 6, RingShape = 10;
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
         internal const float Pad = 2.2f;
 

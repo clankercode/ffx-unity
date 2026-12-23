@@ -92,7 +92,7 @@ namespace FFXU.Modding
                     throw new ScriptRuntimeException($"{fn}: 'state' must be \"active\" or \"done\"");
                 done = state.String == "done";
             }
-            uint rgb = ParseWordColor(spec.Get("color"), RgbOf(MapMarkers.Colour(look)), "color", fn);
+            uint rgb = ParseWordColor(spec.Get("color"), RgbOf(MapMarkers.ModColour(look)), "color", fn);
             var sizeValue = spec.Get("size");
             if (!sizeValue.IsNil() && (sizeValue.Type != DataType.Number || double.IsNaN(sizeValue.Number) || double.IsInfinity(sizeValue.Number)))
                 throw new ScriptRuntimeException($"{fn}: 'size' must be a finite number");
