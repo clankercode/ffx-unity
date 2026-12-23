@@ -102,5 +102,51 @@ namespace FFXU.Tests
             Free();
             Assert.That(Get<Vector3>("_freePosition").y, Is.EqualTo(up), "and L2 is the window's");
         }
+
+        // ---- the game's half ----
+
+        private static object? Field(GameInput input, string name) => typeof(GameInput).GetField(name, Any)!.GetValue(input);
+
+        [Test]
+        public void TheGameGetsNeitherTheWheelNorThePadAWindowTakes()
+        {
+            using var game = new FFXU.Interop.FfxGame(false);
+            using var input = new GameInput();
+            long update = 100;
+            void Frame()
+            {
+                InputSystem.Update();
+                input.Poll(game, focused: true, captured: false, update: ++update);
+            }
+            FFXU.Interop.PadState Sent() => ((FFXU.Interop.PadState[])Field(input, "_sentPads")!)[System.Array.IndexOf((Gamepad[])Field(input, "_pads")!, _pad)];
+            var wheel = new MouseState { position = new Vector2(Screen.width / 2f, Screen.height / 2f), scroll = new Vector2(0, 1) };
+            var pushed = new GamepadState { rightStick = new Vector2(0, -1), leftTrigger = 1f, rightTrigger = 1f };
+            _mouse!.MakeCurrent();
+            try
+            {
+                ModKeys.PointerOverWindow = true;
+                ModWindowInput.SetPad(true, true, true);
+                int before = GameInput.WheelsSent;
+                InputSystem.QueueStateEvent(_mouse, wheel);
+                InputSystem.QueueStateEvent(_pad!, pushed);
+                Frame();
+                Assert.That(GameInput.WheelsSent, Is.EqualTo(before), "the wheel is the window's");
+                Assert.That((Sent().ThumbRY, Sent().LeftTrigger, Sent().RightTrigger), Is.EqualTo(((short)0, (byte)0, (byte)0)), "and so is the pad's part");
+
+                ModKeys.PointerOverWindow = false;
+                ModWindowInput.SetPad(false, false, false);
+                InputSystem.QueueStateEvent(_mouse, wheel);
+                Frame();
+                Assert.That(GameInput.WheelsSent, Is.EqualTo(before + 1), "off the window the game gets the wheel");
+                Assert.That(Sent().ThumbRY, Is.Not.Zero, "and the stick");
+                Assert.That(Sent().LeftTrigger, Is.Zero, "a trigger the window took stays from the game until it is let go");
+                InputSystem.QueueStateEvent(_pad!, new GamepadState());
+                Frame();
+                InputSystem.QueueStateEvent(_pad!, pushed);
+                Frame();
+                Assert.That(Sent().LeftTrigger, Is.Not.Zero, "pressed again it is the game's");
+            }
+            finally { input.ReleaseHeld(game); }
+        }
     }
 }

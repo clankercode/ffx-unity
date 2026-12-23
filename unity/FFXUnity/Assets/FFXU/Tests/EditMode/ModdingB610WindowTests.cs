@@ -292,5 +292,63 @@ namespace FFXU.Tests
             Assert.That((s.Root("w2").worldBound.x, s.Root("w2").worldBound.y), Is.EqualTo((316f, 16f)).Within(0.5f), "beside the first: not moved");
             Assert.That(s.Root("w3").worldBound.y, Is.GreaterThan(40f), "on the first: still stepped clear of its title");
         }
+
+        // ---- R6, R12: the pad ------------------------------------------------------------------------------------------
+
+        private void B610WithPad(Action<Action<GamepadState>> body)
+        {
+            var behaviour = InputSystem.settings.backgroundBehavior;
+            var pad = InputSystem.AddDevice<Gamepad>("B610WindowPad");
+            try
+            {
+                pad.MakeCurrent();
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                ModWindows.PadScrollFrameForTest = 1f / 60f;
+                body(state => { InputSystem.QueueStateEvent(pad, state); InputSystem.Update(); });
+            }
+            finally
+            {
+                ModWindows.PadScrollFrameForTest = null;
+                ModWindowInput.Clear();
+                InputSystem.RemoveDevice(pad);
+                InputSystem.settings.backgroundBehavior = behaviour;
+            }
+        }
+
+        private const string B610TallRows = "local rows = {}\nfor i = 1, 40 do rows[i] = { 'text', 'line ' .. i } end\n";
+
+        [Test]
+        public void B610ThePadScrollsAResizableWindowsBody() => B610WithPad(send =>
+        {
+            using var s = B610("padres", B610TallRows +
+                "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, height = 200, resizable = true, items = rows })");
+            send(new GamepadState { rightStick = new Vector2(0, -1) });
+            s.Pad();
+            Assert.That(s.Root().Q<ScrollView>(name: "mod-body-scroll").scrollOffset.y, Is.GreaterThan(0f));
+        });
+
+        [Test]
+        public void B610AWindowSaysWhatOfThePadItTakes() => B610WithPad(send =>
+        {
+            using var s = B610("padsays", B610TallRows +
+                "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, max_height = 200, collapsible = true, items = rows })\n" +
+                "ffxu.menu.action('short', 'Short', function()\n" +
+                "  ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, max_height = 200, items = { {'text', 'one'} } })\nend)");
+            send(new GamepadState());
+            s.Pad();
+            Assert.That((ModWindowInput.RightStick, ModWindowInput.LeftTrigger, ModWindowInput.RightTrigger), Is.EqualTo((true, true, true)),
+                "more than fits, and it folds: said before the player touches the pad");
+            send(new GamepadState { leftTrigger = 1f });
+            s.Pad();
+            Assert.That(s.Window().Collapsed, Is.True, "L2 folds it");
+            s.Tick();
+            s.Pad();
+            Assert.That((ModWindowInput.RightStick, ModWindowInput.LeftTrigger, ModWindowInput.RightTrigger), Is.EqualTo((false, true, false)),
+                "folded it scrolls nothing: the stick is the camera's again, L2 still unfolds it");
+            s.Run("short");
+            s.Pad();
+            Assert.That((ModWindowInput.RightStick, ModWindowInput.LeftTrigger, ModWindowInput.RightTrigger), Is.EqualTo((false, false, false)),
+                "all of it fits and it does not fold: it takes nothing");
+        });
     }
 }

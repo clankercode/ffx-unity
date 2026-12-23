@@ -2462,17 +2462,19 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list (B464 review: or a <c>list</c>
         /// or <c>flow</c> with more to show than the window's body) without touching D-pad,
-        /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
-        /// Zero allocations when no gamepad is active or no scrollable window is shown.
+        /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window, R2 pages.
+        /// Lane B610: what the window would take is said each frame (<see cref="ModWindowInput"/>), so the game and the cameras
+        /// leave it alone from the first frame of a push. Zero allocations.
         /// </summary>
         private void GamepadScroll()
         {
+            ModWindowInput.SetWheel(_hover != null && _hover.Shown && Scrolls(_hover));
             // Lane B400 (review): over FFXU's Esc menu alone the overlays count as hidden and a "pc_menu" window is up
             // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
             bool overMenu = _hidden && _pcActive;
-            if (_nameEntryOpen || (_hidden && !overMenu)) return;
+            if (_nameEntryOpen || (_hidden && !overMenu)) { ModWindowInput.SetPad(false, false, false); return; }
             var pad = FfxuKeys.ScreenPad();
-            if (pad == null) { _padL2Held = _padR2Held = false; return; }
+            if (pad == null) { _padL2Held = _padR2Held = false; ModWindowInput.SetPad(false, false, false); return; }
             float rsy = pad.rightStick.y.ReadValue();
             bool l2 = pad.leftTrigger.ReadValue() > 0.5f;
             bool r2 = pad.rightTrigger.ReadValue() > 0.5f;
@@ -2481,49 +2483,63 @@ namespace FFXU.Modding
             _padL2Held = l2;
             _padR2Held = r2;
             if (overMenu) l2Edge = r2Edge = false;
-            if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
 
-            // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
-            View target = null;
-            ScrollView targetScroll = null;
+            var target = PadTarget(out var scroll);
+            bool folds = target != null && target.Window.Collapsible && !overMenu;
+            bool scrolls = target != null && !target.Window.Collapsed && MoreToShow(scroll) > 0.5f;
+            ModWindowInput.SetPad(scrolls, folds, scrolls && !overMenu);
+            if (l2Edge && folds)
+            {
+                _host.ToggleFold(target.Window);
+                ApplyFold(target);
+            }
+            if (!scrolls || target.Window.Collapsed) return;
+            if (r2Edge) ScrollCardsBy(scroll, 140f);
+            else if (Mathf.Abs(rsy) >= 0.2f)
+            {
+                float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
+                ScrollCardsBy(scroll, -rsy * 360f * dt);
+            }
+        }
+
+        /// <summary>The top-most shown window the pad works (null for none), and what of it scrolls: a cards list, a list or a
+        /// chart with more than fits, or its body.</summary>
+        private View PadTarget(out ScrollView scroll)
+        {
             var windows = _host.Windows;
             for (int i = windows.Count - 1; i >= 0; i--)
             {
                 var w = windows[i];
                 if (!_views.TryGetValue(w, out var v) || !v.Shown) continue;
+                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded rows), so the
+                // stick scrolls it too when the window has no Cards list; lane B610: a resizable window's as well.
+                var body = BodyScrollOf(v);
                 for (int k = 0; k < v.Kinds.Count; k++)
                 {
-                    if (v.Items[k] is ScrollView sv && (v.Kinds[k] == ModItemKind.Cards
+                    if (v.Items[k] is ScrollView sv && ((v.Kinds[k] == ModItemKind.Cards && (body == null || MoreToShow(sv) > 0.5f || !(MoreToShow(body) > 0.5f)))
                         // B464 review: a list or a chart with more than fits takes the stick as a cards list does, unless the
                         // window's body has more to show than it does (a list cut a little, over a long text); one that fits
                         // leaves the stick to the body
-                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (v.BodyScroll == null || MoreToShow(sv) >= MoreToShow(v.BodyScroll)))))
+                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (body == null || MoreToShow(sv) >= MoreToShow(body)))))
                     {
-                        target = v;
-                        targetScroll = sv;
-                        break;
+                        scroll = sv;
+                        return v;
                     }
                 }
-                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded
-                // rows), so the pad's right stick scrolls it too when the window has no Cards list.
-                if (target == null && v.BodyScroll != null) { target = v; targetScroll = v.BodyScroll; }
-                if (target != null) break;
+                if (body != null && (w.Collapsible || MoreToShow(body) > 0.5f)) { scroll = body; return v; }
             }
-            if (target == null) return;
-            if (l2Edge && target.Window.Collapsible)
-            {
-                _host.ToggleFold(target.Window);
-                ApplyFold(target);
-            }
-            if (!target.Window.Collapsed && targetScroll != null)
-            {
-                if (r2Edge) ScrollCardsBy(targetScroll, 140f);
-                else if (Mathf.Abs(rsy) >= 0.2f)
-                {
-                    float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
-                    ScrollCardsBy(targetScroll, -rsy * 360f * dt);
-                }
-            }
+            scroll = null;
+            return null;
+        }
+
+        /// <summary>Lane B610: something in the window has more than it shows, so the wheel over it scrolls.</summary>
+        private static bool Scrolls(View v)
+        {
+            if (v.Window.Collapsed) return false;
+            if (BodyScrollOf(v) is { } body && MoreToShow(body) > 0.5f) return true;
+            for (int k = 0; k < v.Items.Count; k++)
+                if (v.Items[k] is ScrollView sv && MoreToShow(sv) > 0.5f) return true;
+            return false;
         }
 
         /// <summary>B464 review: the least a list keeps of its rows when the window it is in runs out of room (about three).</summary>
@@ -3133,6 +3149,7 @@ namespace FFXU.Modding
             _full = _safe = _overPassword = _overSphere = _overPc = _overHud = _overHudFull = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
+            ModWindowInput.Clear();
             _hover = null;
             _draggingView = null;
             ModKeys.PointerOverWindow = false;
