@@ -34,7 +34,8 @@ What is sent, in a Wander room only and while the link is up:
 | Pose: room, position, facing, speed, step rate, avatar, and state bits (in a battle, in a menu, loading, typing...) | 1, kept by the relay for who joins later | at most 15 times a second while something changes, once a second when nothing does |
 | Place: the room's number and its name, cut to 96 bytes | 2, not kept | on joining and on each change of room (again if the name is put right just after) |
 
-- **No capability is advertised**: both capability bytes of every Pose are 0, and so is the claim of a treasure or key.
+- **No capability is advertised**: both capability bytes of every Pose are 0. Its tail about the Possess mode claims
+  nothing: slot 0xFF, key 0.
 - What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
   a character, or in another room, is hidden. Figures move by the relay's clock and are smoothed by FFXU. While our own
   link is being resumed nobody is drawn.
