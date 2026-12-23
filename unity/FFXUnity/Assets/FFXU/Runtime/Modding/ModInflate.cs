@@ -27,19 +27,32 @@ namespace FFXU.Modding
         /// <summary>
         /// Expands exactly one stream that uses every byte of <paramref name="packed"/> into at most <paramref name="max"/>
         /// bytes. Null when it can't, with <paramref name="why"/>. It stops at the first byte over the cap, so a small
-        /// stream that expands to gigabytes costs no more than the cap.
+        /// stream that expands to gigabytes costs no more than the cap; and at a stream of blocks that hold next to nothing,
+        /// which the cap would never stop.
         /// </summary>
-        public static byte[] Inflate(byte[] packed, int max, out string why)
+        public static byte[] Inflate(byte[] packed, int max, out string why) => Inflate(packed, max, out why, out _, out _);
+
+        /// <summary>The same, telling what it did, refused or not: the bytes it wrote and the blocks it began.</summary>
+        public static byte[] Inflate(byte[] packed, int max, out string why, out int written, out int blocks)
         {
             var i = new Inflater(packed, max);
             why = i.Run();
+            written = i.Written;
+            blocks = i.Blocks;
             return why == null ? i.Result() : null;
         }
 
         private sealed class Inflater
         {
             private const int MaxBits = 15, FastBits = 9;
-            private const string EndsEarly = "the stream ends early", Bad = "not a deflate stream", TooLong = "over the cap";
+            private const string EndsEarly = "the stream ends early", Bad = "not a deflate stream", TooLong = "over the cap",
+                Hollow = "too many blocks for its data";
+
+            // What a block costs before its first byte: one with codes of its own builds two tables, about what 128 of the
+            // others cost. A stream may spend FreeWork, and 2 more for each byte it wrote. That covers an encoder that
+            // flushes after every byte (2 blocks a byte, fixed codes), and codes of a block's own for every 64 bytes, far
+            // more than an encoder makes unless it is flushed that often. 64 KiB of the worst such stream is about 2 ms.
+            private const long OwnCodesWork = 128, FreeWork = 8192, WorkPerByte = 2;
 
             // lengths 3-258 (codes 257-285) and distances 1-32768 (codes 0-29): base values and extra bits, RFC 1951 3.2.5
             private static readonly ushort[] LengthBase =
@@ -61,6 +74,7 @@ namespace FFXU.Modding
             {
                 public readonly ushort[] Count = new ushort[MaxBits + 1], Symbol = new ushort[288];
                 public readonly ushort[] Fast = new ushort[1 << FastBits]; // symbol << 4 | length; 0 is no short code
+                private readonly int[] _offset = new int[MaxBits + 2], _next = new int[MaxBits + 2]; // Build's own
 
                 /// <summary>Builds the code from its symbols' lengths. How many codes of the longest length go unused: 0 is
                 /// a complete code, below 0 more symbols than codes.</summary>
@@ -75,8 +89,8 @@ namespace FFXU.Modding
                         left = (left << 1) - Count[len];
                         if (left < 0) return left;
                     }
-                    var offset = new int[MaxBits + 2];
-                    var next = new int[MaxBits + 2];
+                    int[] offset = _offset, next = _next;
+                    offset[1] = next[1] = 0;
                     for (int len = 1; len <= MaxBits; len++)
                     {
                         offset[len + 1] = offset[len] + Count[len];
@@ -97,6 +111,19 @@ namespace FFXU.Modding
                 }
             }
 
+            // the codes of every fixed block (RFC 1951 3.2.6): built once, only read after that
+            private static readonly Code FixedSymbols = FixedCode(288, s => s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8);
+            private static readonly Code FixedDistances = FixedCode(30, s => 5);
+
+            private static Code FixedCode(int n, Func<int, int> length)
+            {
+                var lengths = new byte[n];
+                for (int s = 0; s < n; s++) lengths[s] = (byte)length(s);
+                var code = new Code();
+                code.Build(lengths, 0, n);
+                return code;
+            }
+
             private readonly byte[] _in;
             private readonly int _max;
             private byte[] _out;
@@ -112,6 +139,9 @@ namespace FFXU.Modding
                 _out = new byte[Math.Min(max, Math.Max(256, packed.Length * 4))];
             }
 
+            public int Written => _length;
+            public int Blocks { get; private set; }
+
             public byte[] Result()
             {
                 if (_out.Length != _length) Array.Resize(ref _out, _length);
@@ -122,17 +152,21 @@ namespace FFXU.Modding
             public string Run()
             {
                 bool last;
+                long work = 0;
                 do
                 {
                     int head = Take(3);
                     if (head < 0) return EndsEarly;
                     last = (head & 1) != 0;
+                    Blocks++;
+                    work += head >> 1 == 2 ? OwnCodesWork : 1;
+                    if (work > FreeWork + WorkPerByte * _length) return Hollow;
                     string why;
                     switch (head >> 1)
                     {
                         case 0: why = Stored(); break;
-                        case 1: FixedCodes(); why = Block(); break;
-                        case 2: why = ReadCodes() ?? Block(); break;
+                        case 1: why = Block(FixedSymbols, FixedDistances); break;
+                        case 2: why = ReadCodes() ?? Block(_symbols, _distances); break;
                         default: return Bad;
                     }
                     if (why != null) return why;
@@ -220,14 +254,6 @@ namespace FFXU.Modding
                 return null;
             }
 
-            private void FixedCodes()
-            {
-                for (int s = 0; s < 288; s++) _lengths[s] = (byte)(s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8);
-                _symbols.Build(_lengths, 0, 288);
-                for (int s = 0; s < 30; s++) _lengths[s] = 5;
-                _distances.Build(_lengths, 0, 30);
-            }
-
             private string ReadCodes()
             {
                 int head = Take(5), distances = Take(5), orders = Take(4);
@@ -266,11 +292,11 @@ namespace FFXU.Modding
 
             private static bool OneBit(Code c, int n) => c.Count[1] == 1 && n - c.Count[0] == 1;
 
-            private string Block()
+            private string Block(Code symbols, Code distances)
             {
                 while (true)
                 {
-                    int s = Decode(_symbols);
+                    int s = Decode(symbols);
                     if (s < 0) return s == -1 ? EndsEarly : Bad;
                     if (s < 256)
                     {
@@ -284,7 +310,7 @@ namespace FFXU.Modding
                     int extra = Take(LengthExtra[s]);
                     if (extra < 0) return EndsEarly;
                     int n = LengthBase[s] + extra;
-                    int d = Decode(_distances);
+                    int d = Decode(distances);
                     if (d < 0) return d == -1 ? EndsEarly : Bad;
                     if (d >= DistanceBase.Length) return Bad;
                     extra = Take(DistanceExtra[d]);

@@ -284,6 +284,106 @@ ffxu.log(tostring(w) ~= nil, w == w, w == ffxu.bytes.writer())");
             Assert.That(why, Is.EqualTo("over the cap"));
         }
 
+        /// <summary>Bits lowest first, as deflate packs them.</summary>
+        private sealed class Bits
+        {
+            private readonly List<byte> _done = new List<byte>();
+            private int _bits, _count;
+
+            public int Bytes => _done.Count;
+
+            public Bits Put(int value, int n)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    _bits |= (value >> i & 1) << _count;
+                    if (++_count < 8) continue;
+                    _done.Add((byte)_bits);
+                    _bits = _count = 0;
+                }
+                return this;
+            }
+
+            /// <summary>A block with the fixed codes and nothing in it but its end: 10 bits.</summary>
+            public Bits EmptyFixed(bool last) => Put(last ? 3 : 2, 3).Put(0, 7);
+
+            /// <summary>A block with codes of its own (the end, and one distance) and nothing in it but its end.</summary>
+            public Bits EmptyDynamic(bool last)
+            {
+                Put(last ? 5 : 4, 3).Put(0, 5).Put(0, 5).Put(14, 4);
+                foreach (int symbol in new[] { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1 }) Put(symbol == 18 || symbol == 1 ? 1 : 0, 3);
+                // 256 lengths of 0 (138 and 118), then a 1 for the end and a 1 for the distance; then the end itself
+                return Put(1, 1).Put(127, 7).Put(1, 1).Put(107, 7).Put(0, 1).Put(0, 1).Put(0, 1);
+            }
+
+            public byte[] Done()
+            {
+                if (_count > 0) Put(0, 8 - _count);
+                return _done.ToArray();
+            }
+        }
+
+        [TestCase(false, 8193)]
+        [TestCase(true, 65)]
+        public void AStreamOfEmptyBlocksIsRefusedEarly(bool dynamic, int stopsAt)
+        {
+            // valid for zlib, but it writes nothing, so the cap never stops it (review 1: 245 ms for 64 KiB). A count, not a clock.
+            Bits Empty(Bits to, bool last) => dynamic ? to.EmptyDynamic(last) : to.EmptyFixed(last);
+            Assert.That(ModDeflate.Inflate(Empty(Empty(new Bits(), false), true).Done(), 0, out string why), Is.Empty, why);
+            var many = new Bits();
+            while (many.Bytes < 65500) Empty(many, false);
+            var packed = Empty(many, true).Done();
+            Assert.That(ModDeflate.Inflate(packed, 65536, out why, out int written, out int blocks), Is.Null);
+            Assert.That(why, Is.EqualTo("too many blocks for its data"));
+            Assert.That((written, blocks), Is.EqualTo((0, stopsAt)), "it stops near the start, not at the end");
+        }
+
+        [Test]
+        public void CheapBytesBuyFewBlocksWithCodesOfTheirOwn()
+        {
+            // 4 KiB of one byte costs a stored block; what it then allows is a table build for every 64 bytes, not for each
+            var bits = new Bits().Put(0, 3).Put(0, 5).Put(4096, 16).Put(~4096 & 0xFFFF, 16);
+            for (int i = 0; i < 4096; i++) bits.Put('a', 8);
+            for (int i = 0; i < 4000; i++) bits.EmptyDynamic(false);
+            Assert.That(ModDeflate.Inflate(bits.EmptyDynamic(true).Done(), 65536, out string why, out int written, out int blocks), Is.Null);
+            Assert.That(why, Is.EqualTo("too many blocks for its data"));
+            Assert.That((written, blocks), Is.EqualTo((4096, 1 + (8192 + 2 * 4096) / 128)), "the stored block, 127 that fit and the one too many");
+        }
+
+        [Test]
+        public void ManySmallBlocksWithDataStillExpand()
+        {
+            // what a sender makes that flushes after every byte: a block of one 'a', then an empty one (28 bits for the two)
+            var bits = new Bits();
+            const int n = 20000;
+            for (int i = 0; i < n; i++) bits.Put(2, 3).Put(0x89, 8).Put(0, 7).EmptyFixed(false); // 'a' is 0x30 + 97, highest bit first
+            var back = ModDeflate.Inflate(bits.EmptyFixed(true).Done(), n, out string why);
+            Assert.That(why, Is.Null);
+            Assert.That(back, Has.Length.EqualTo(n).And.All.EqualTo((byte)'a'));
+            // and zlib flushed after every few bytes, where it takes codes of a block's own as soon as they are shorter
+            foreach (int step in new[] { 100, 1000 })
+            {
+                var data = Noise(40000, 5, 2);
+                for (int i = 0; i < data.Length; i++) data[i] += 200; // 9 bits each in the fixed codes
+                using var packed = new MemoryStream();
+                using (var deflate = new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, true))
+                    for (int at = 0; at < data.Length; at += step) { deflate.Write(data, at, step); deflate.Flush(); }
+                back = ModDeflate.Inflate(packed.ToArray(), data.Length, out why);
+                Assert.That(why, Is.Null, $"flushed every {step}");
+                Assert.That(back, Is.EqualTo(data));
+            }
+        }
+
+        [Test]
+        public void ARefusedStreamCostsWhatItDidNotItsCap()
+        {
+            var host = Host("local z = ffxu.bytes.deflate('abc') .. 'x' ffxu.on('update', function() ffxu.log(ffxu.bytes.inflate(z, 1048576)) end)");
+            _services.Lines.Clear();
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Lines, Is.EqualTo(new[] { "b: nil\tthere is data after the stream" }));
+            Assert.That(host.Find("b").BudgetSteps, Is.LessThan(1000));
+        }
+
         [Test]
         public void BrokenStreamsAreRefusedNotThrown()
         {
