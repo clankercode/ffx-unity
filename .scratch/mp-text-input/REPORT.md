@@ -1,10 +1,10 @@
-ready ce160c33c84be537007cd31483c9acdad05b7674
+ready 4ad85b3bb04bea3f1a0fec883109a0d100ba34cc
 
 # mp-text-input (B597), mod API 58
 
-A mod window can hold text fields the player types into. Review round 1 is worked in: 3 of 3 majors fixed, 6 of 7 minors
-fixed, and minor 4 needs a person at a real keyboard (see Owner check). `CurrentApi` is 59, from the merge with
-mp-field-read.
+A mod window can hold text fields the player types into. Review round 2 is worked in: the major, the 3 minors and the
+lead's finding G-A are fixed. From round 1, minor 4 still needs a person at a real keyboard (see Owner check).
+`CurrentApi` is 60, from the merge with mp-figures.
 
 ## What is exposed
 
@@ -16,7 +16,19 @@ mp-field-read.
   A click on a field focuses it, a click elsewhere leaves it. Pad South focuses the field under the pointer, East leaves.
 - Documented in `docs/modding.md`, "API version 58". Live check `--selftest-text-input` in `docs/dev-tools.md`.
 
-## Fixed in this round
+## Fixed in round 2
+
+- Beside the airship password screen, a click on a mod's field keeps the keys there. When the field lets go, the screen's
+  own box has them again.
+- A field filled by `value =` or `ffxu.ui.set` has the colour of typed text. Only an empty field is dim, with or without
+  the keys.
+- When the game stops, a field keeps the keys until nothing was typed for 1 s, then the recovery screen has them. At once,
+  the rest of a chat line would press that screen's buttons.
+- Marks that draw nothing (zero-width space, byte order mark, soft hyphen, word joiner, direction controls) are dropped.
+  U+200C and U+200D stay: scripts and emoji need them.
+- The copy and cut keys do nothing in a password field while an input method is composing.
+
+## Fixed in round 1
 
 - Open FFXU screens (operations menu, launcher, test helper, room graph, Atel view, editors, save screen, stopped screen,
   room map) no longer act on keys typed into a field.
@@ -28,25 +40,26 @@ mp-field-read.
 - One mod's ask no longer drops another mod's waiting ask.
 - The placeholder is dimmer than typed text, and a field takes the keys with the caret at the end.
 
-Each finding with its tests, and every raw key reader with its verdict: `.scratch/mp-text-input/fix-1.txt` (not in git).
+Each finding with its tests, and every raw key reader with its verdict: `fix-1.txt` and `fix-2.txt` in
+`.scratch/mp-text-input/` (not in git).
 
-## Tests, on ce160c33c
+## Tests, on 4ad85b3bb
 
 - `tools/unity.sh check`: compile ok, exit 0.
-- `tools/unity.sh test EditMode "$(cat .scratch/mp-text-input/filter-final.txt)"`: 1128 total, 1114 passed, 0 failed,
-  14 skipped, exit 0. 76 of them are the lane's own (filter `ModTextInput`). One paragraph of `docs/modding.md` was
-  re-wrapped after this run, before the commit.
-- The skips are none of this lane's: 12 need the test relay or its TLS peer, 1 needs the game folder, 1 a graphics device.
+- `tools/unity.sh test EditMode "$(cat .scratch/mp-text-input/filter-r2.txt)"`: 1225 total, 1211 passed, 0 failed, 14
+  skipped, exit 0. 84 of them are the lane's own (`ModTextInput`), all passed.
+- The skips are none of this lane's: 12 need the test relay or its TLS peer, 1 the game folder, 1 a graphics device.
 - `tools/check-test-filter.py` with the same filter: ok.
-- `tools/native.sh build linux` and `install-unity linux`, then `tools/unity.sh build linux64`: succeeded, 0 errors.
-- Player on x-boss, hidden and muted: `--selftest-text-input --devsave=7 --mods --assume-focus`: PASS, 23 checks, no
-  exception in its log. New check: a click on the first letter leaves the caret at the end. x-left was off limits.
+- `tools/unity.sh build linux64`: succeeded, 0 errors.
+- Player on x-boss, hidden and muted: `--selftest-text-input --devsave=7 --mods --assume-focus`: PASS, 27 checks, no
+  exception in its log. New checks: the colours of a filled and an empty field, the caret after code set a longer text, and
+  select all with Backspace. x-left was off limits.
 
 ## Pictures (not in git)
 
-In `.scratch/mp-text-input/live/` of this worktree, from that run:
-- `code-focused.png`: the focused field with its caret, a filled field without the keys, an empty one with its placeholder.
-- `password-focused.png`: the password field focused. `left.png`: after Esc and a walk, no field focused.
+In `.scratch/mp-text-input/live/r2/` of this worktree, from that run:
+- `empty-filled-focused.png`: a focused filled field, an empty one, and one filled by `value =` without the keys.
+- `code-focused.png`, `password-focused.png`: those fields focused. `left.png`: after Esc and a walk, no field focused.
 
 ## Tested by reading the source only
 
@@ -60,6 +73,9 @@ set up. The live run uses virtual devices and sends typed characters to the pane
 
 ## Not verified
 
+- The airship password screen in a player: its fix is tested in EditMode, with FFXU's real name entry view on a panel.
+- The stopped game's screen in a player, with a field in use. Tested in EditMode.
+- A real input method: the composing case is tested through a test switch.
 - A real pad. Clipboard copy and paste in the player. Windows and IL2CPP builds.
 - `focus = true` waiting under the loading screen or a movie, in the player.
 
@@ -69,7 +85,7 @@ No on-screen keyboard, and the mods' windows have no pad cursor: a player with o
 
 ## For landing
 
-- ffxu-dev at 33340b875 is merged in and tested. Its next commit, 156367325, adds two briefs only and merges cleanly.
+- ffxu-dev at 40888fd90 (mp-figures) is merged in and tested.
 - The merge brings the native export `ffxu_player_gait`: a native library older than mp-field-read must be rebuilt.
 - Files touched outside the lane's own: a gate or hook of a few lines each in the screens named above, `PauseView`,
   `NameEntryView`, `StateOverlay`, `FfxuKeys`, `ModKeys`, `GameInput`, `GameHost`, `ModUi`, `ModRuntime`, and a few lines in
