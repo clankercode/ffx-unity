@@ -1,10 +1,10 @@
-ready e17207c1e
+ready 1436ef119
 
 # B601 mp-save-borrow
 
 A guest can play on the host's save block, and nothing written meanwhile reaches the guest's saves. All five items
-are done, and review round 1 is fixed (7 findings of 7). Notes: `docs/multiplayer-save-borrow.md`. Fix notes:
-`.scratch/mp-save-borrow/fix-1.txt`. Merged with ffxu-dev at 156367325 (`f78adfc7b`).
+are done, and review rounds 1 (7 findings) and 2 (5 findings) are fixed. Notes: `docs/multiplayer-save-borrow.md`.
+Fix notes: `fix-1.txt` and `fix-2.txt` in `.scratch/mp-save-borrow/`. Merged with ffxu-dev at 40888fd90 (`f7ffde5f8`).
 
 | Item | Commit |
 |---|---|
@@ -28,6 +28,16 @@ are done, and review round 1 is fixed (7 findings of 7). Notes: `docs/multiplaye
 
 `ffxu_save_borrow_commanded` now returns 1 for queued; whether it was accepted is in the request results.
 
+## Review round 2
+
+| Finding | Fix | Commit |
+|---|---|---|
+| 1 major: the guest's gear marks file was changed from the host's gear | the store takes no change while borrowed and for 4 game updates after; the auto-sale watch starts again | 1436ef119 |
+| 2 minor: a restore cleared the guest's own unpaid gains | cleared only when a battle was fought on the borrow | c1efd4d08 |
+| 3 minor: a failed second borrow left C# `Borrowed` true | it sends a `restored` event, exit `failed` | c1efd4d08 |
+| 4 minor: a load from the Saves page could be refused | no quick save first while borrowed | 1436ef119 |
+| 5 minor: AP paid on flag `0x01` alone | `0x10` (has joined) only | c1efd4d08 |
+
 ## Exposed
 
 Native, new in `ffx_unity_core.h`: `ffxu_save_borrow_state`, `ffxu_take_save_borrow_events`,
@@ -39,17 +49,17 @@ C#: `FfxGame.SaveBorrowed`, `RequestSaveBorrow`, `SaveBorrowCommanded`, `Request
 
 ## Tests
 
-All on `e17207c1e`.
+All on `1436ef119`.
 
 | Command | Result |
 |---|---|
-| `tools/native.sh test` | exit 0, 1217 passed, 0 failed, 4 ignored; `save_borrow` 15 of 15 |
-| `tools/native.sh clippy` | exit 0 |
+| `tools/native.sh test` | exit 0, 1223 passed, 0 failed, 4 ignored; `save_borrow` scenes 16 of 16 |
+| `tools/native.sh clippy` | exit 0, no warnings |
 | `tools/unity.sh check` | exit 0, compile ok |
-| `tools/unity.sh test EditMode "SaveBorrowTests\|QuitCodes\|SelfTestRetapGuard\|FloatSortGuard\|AllocationWindowsRuleTests\|UiOrderTests"` | exit 0, 35 passed (4 new) |
-| `tools/native.sh build linux`, `build windows` | exit 0; both export the same 358 `ffxu_` names |
+| `tools/unity.sh test EditMode "SaveBorrowTests\|EquipmentMarks\|AutoSale\|AutoBattleResultsSkip\|SavesMenu\|SaveRules\|QuitCodes\|SelfTestRetapGuard\|FloatSortGuard\|AllocationWindowsRuleTests\|UiOrderTests"` | exit 0, 194 of 194 (8 `SaveBorrowTests`) |
+| `tools/native.sh build linux`, `build windows` | exit 0; both export the same 359 `ffxu_` names |
 
-The 1217 leave out 15 result lines that the scenes' own child processes print into the same log.
+The 1223 leave out 17 result lines that the tests' own child processes print into the same log.
 
 ## What a reviewer should know
 
@@ -67,6 +77,11 @@ The 1217 leave out 15 result lines that the scenes' own child processes print in
 
 - No live player run, and no shared battle between two games.
 - Whether the bug report's `snapshot.txt` names the host's gil and items while borrowed.
+- The gear marks and the load rule are tested with a borrowed flag the test sets. Their connection to a running game
+  (`FfxGame.SaveBorrowed`) is compiled, not run.
+- `ffxu.equip_marks.set` in Lua returns the name it was given even while the store refuses it. That file is outside
+  this lane; the battle API lane should make it say so.
+- A shared battle that starts while the player's own last battle still owes its results clears that reward too.
 - Only the sphere grid was run with a restore waiting. The other menus were read in the research notes; for the shops
   no note says whether they keep a working copy. The restore waits under all of them.
 - A cloister skip already running when the borrow starts is stopped; no test runs that.
