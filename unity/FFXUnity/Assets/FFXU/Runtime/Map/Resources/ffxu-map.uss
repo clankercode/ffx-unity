@@ -72,6 +72,12 @@ Button.map-close:hover { background-color: rgba(39, 83, 91, 0.9); border-color: 
 Button.map-close:hover .map-hint { color: #f1e9cd; }
 Button.map-close:active { background-color: rgba(52, 106, 114, 0.95); }
 Button.map-close .map-hint { margin: 0; }
+/* lane B602: a legend that would reach the key hints leaves them their keys alone; one wider still takes two rows */
+.map-legend, .map-hints, .map-legend-item { flex-shrink: 0; }
+.map-foot-bare .map-hint { display: none; }
+.map-foot-bare Button.map-close .map-key { margin: 0; }
+.map-foot-wrap .map-legend { flex-shrink: 1; flex-wrap: wrap; margin-right: 16px; }
+.map-foot-wrap .map-legend-item { height: 18px; }
 
 /* Developer tools are children of the clipped map chrome, never a new screen. */
 .map-dev-key {

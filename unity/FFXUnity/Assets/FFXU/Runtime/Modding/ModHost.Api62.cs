@@ -32,6 +32,7 @@ namespace FFXU.Modding
             {
                 marker.Facing = Heading;
                 marker.OverFog = OverFog;
+                marker.Pulses = Ttl > 0 && marker.Look == MarkerKind.Ping;
                 if (!Mark) return;
                 marker.Layer = 3;
                 marker.Pinned = Pinned ?? true;

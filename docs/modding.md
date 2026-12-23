@@ -3535,7 +3535,7 @@ budget.
 
 | Field | What it does |
 | --- | --- |
-| `icon` | Also `"player"` (an arrow with a `heading`, a dot without one; cyan), `"ping"` (a dot with a ring that spreads from it) and `"waypoint"` (a pin whose tip stands on the spot; green). `color` changes any of them. These three are drawn exactly where they stand: the map moves crowded chests and people apart, but not them. |
+| `icon` | Also `"player"` (an arrow with a `heading`, a ring without one; cyan; drawn smaller while it is right beside the player's own arrow), `"ping"` (a coral dot; with a `ttl` a small ring spreads from it, without one it is still) and `"waypoint"` (a pin whose tip stands on the spot; green). `color` changes any of them. These three are drawn exactly where they stand: the map moves crowded chests and people apart, but not them. |
 | `heading` | The way it faces, in radians: 0 is the field's +x, and it turns towards +z, as the game's own yaw does. `"player"` turns with it; every other icon stays upright and gets a small pointer beside it. On the minimap's rim the pointer shows the way to the marker instead. |
 | `over_fog` | `true` draws it where the map's fog still hides the room (default `false`: it shows once that part is uncovered). |
 | `pinned` | As before, but `true` by default for `"player"`, `"ping"` and `"waypoint"`: beyond the minimap's edge they stay on its rim. |
