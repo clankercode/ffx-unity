@@ -244,7 +244,16 @@ namespace FFXU.Modding
             if (_host.Find(f.Window.ModId) is not { } m || m.FocusActedFrame == ModKeys.Frame) return;
             m.FocusShut = true;
             m.FocusShutAt = Now;
+            m.FocusShutFrame = ModKeys.Frame;
             m.FocusWaiting = default;
+        }
+
+        /// <summary>The player pressed the mouse on a window: its mod may ask again. The press that takes the keys from
+        /// the mod's own field is not that; the panel may hear of it before or after <see cref="Pressed"/>.</summary>
+        internal void WindowPressed(ModWindow w)
+        {
+            if (_host.Find(w.ModId) is not { FocusShut: true } m || ModKeys.Frame - m.FocusShutFrame <= 1) return;
+            if ((_focused ?? _kept)?.Window.ModId != w.ModId) m.FocusShut = false;
         }
 
         /// <summary>The field that has the keys lets them go.</summary>

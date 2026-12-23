@@ -105,6 +105,8 @@ namespace FFXU.Modding
             internal bool FocusShut;
             /// <summary>API 58: when the player left, or the last ask refused since (the windows' clock).</summary>
             internal double FocusShutAt;
+            /// <summary>API 58: the frame the player left in.</summary>
+            internal int FocusShutFrame = -1;
             /// <summary>API 58: the frame of the player's last click or key for this mod.</summary>
             internal int FocusActedFrame = -1;
         }
