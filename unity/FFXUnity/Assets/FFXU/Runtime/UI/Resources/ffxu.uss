@@ -334,8 +334,10 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .mod-text-input { margin: 0; min-width: 120px; font-size: 15px; }
 .mod-text-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #4c777a; border-radius: 3px; padding: 5px 8px; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .mod-text-input:focus .unity-base-text-field__input { border-color: #f3c787; }
-/* the words of an empty field: 0.58 of the typed text's luminance, 9:1 on the field, so it does not look filled in */
-.mod-text-input .unity-base-text-field__input--placeholder { color: #b0c3c4; }
+/* the words of an empty field: 0.58 of the typed text's luminance, 9:1 on the field, so it does not look filled in.
+   The class of an empty field is ours: UI Toolkit's own stays on a field that code filled without the keys. */
+.mod-text-input .unity-base-text-field__input--placeholder { color: #f4f5ec; }
+.mod-text-input--empty .unity-base-text-field__input, .mod-text-input--empty .unity-base-text-field__input--placeholder { color: #b0c3c4; }
 .save-status { color: #f1e9cd; font-size: 16px; min-height: 24px; margin: 2px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
 /* Lane B390: popup confirmation overlay — drawn over the page so nothing behind it resizes or shifts. */
 .save-confirm-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(4, 14, 20, 0.56); }

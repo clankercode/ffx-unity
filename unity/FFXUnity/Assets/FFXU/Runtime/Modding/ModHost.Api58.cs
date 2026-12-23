@@ -42,8 +42,8 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// <paramref name="s"/> as a field may hold it: control characters, line ends and halves of a surrogate pair
-        /// dropped, cut at <paramref name="max"/> UTF-16 units without splitting a pair. The same string when nothing
+        /// <paramref name="s"/> as a field may hold it: control characters, line ends, unseen marks and halves of a surrogate
+        /// pair dropped, cut at <paramref name="max"/> UTF-16 units without splitting a pair. The same string when nothing
         /// had to go.
         /// </summary>
         public static string Clean(string s, int max)
@@ -77,8 +77,19 @@ namespace FFXU.Modding
             if (char.IsHighSurrogate(c)) return i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]) ? 2 : 0;
             if (char.IsLowSurrogate(c) || char.IsControl(c)) return 0;
             var category = char.GetUnicodeCategory(c);
-            return category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator ? 0 : 1;
+            return category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator || Unseen(c) ? 0 : 1;
         }
+
+        /// <summary>Characters that draw nothing and make two texts that look the same differ, or turn the text after them
+        /// round. The joiners (U+200C, U+200D) stay: scripts and emoji are written with them.</summary>
+        private static bool Unseen(char c) => c switch
+        {
+            '\u00ad' or '\u061c' or '\u180e' or '\u200b' or '\u200e' or '\u200f' or '\ufeff' => true,
+            >= '\u202a' and <= '\u202e' => true, // embeddings and overrides of the direction
+            >= '\u2060' and <= '\u206f' => true, // word joiner, invisible operators, direction isolates
+            >= '\ufff9' and <= '\ufffb' => true, // annotation marks
+            _ => false,
+        };
     }
 
     public sealed partial class ModHost
