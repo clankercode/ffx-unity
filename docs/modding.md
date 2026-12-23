@@ -3271,9 +3271,16 @@ a whole message without a check in between, then ask `r:ok()` once **before usin
 
 - A table with the keys 1 to n and no gap is a list; a table whose keys are all text is an object; anything else (both
   kinds, a gap, another kind of key) is refused with `why`, so nothing is left out unsaid. An empty table is `{}` unless
-  it was marked with `ffxu.json.list` or was decoded from `[]`.
-- JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there (which `encode` then refuses).
+  it was marked with `ffxu.json.list` or was decoded from a list (also when it was emptied since).
+- A metatable is not looked at: a mod's own object is written with its own fields, not its class's. FFXU's read-only
+  tables (`ffxu.state.party`) are written with what they show, except the lists made row by row as they are read (a save
+  scan's): those are written empty, so copy the rows you want first.
+- JSON `null` decodes to `nil`: an object lacks that name, and a list has a gap there. `encode` refuses a gap before
+  a later entry (`[null,1]`), but nulls at the end leave no trace: `[1,null]` comes back as `[1]`, `[null]` as `[]`.
   A text that is only `null` gives `nil` without a `why`.
+- Every number `encode` writes reads back as the same number, except that `-0` becomes `0`.
+- `decode` costs by the characters and by the values. 64 KiB of tiny values can take longer than a handler's 4 ms,
+  which stops the mod: check `#s` first, and keep a peer's JSON to a few KiB.
 - Text is limited to 64 KiB (65,536 characters) both ways, and tables to 8 deep. NaN, infinities and functions are
   refused. An object's names are written in no promised order.
 - Strict JSON only: no comments, single quotes or trailing commas. When a name is said twice the last one counts.
