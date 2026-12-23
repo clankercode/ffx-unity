@@ -29,7 +29,7 @@ namespace FFXU.Modding
         // 54 B580 (endgame-battle-ui: ffxu.cheats.clear_eternal_autolife),
         // 55 B575 (audit-small-fixes: ffxu.mods.enabled, whether another mod is on).
         // Reserved for the multiplayer lanes (2026-12-23, .scratch/mp-plan/PLAN.md section 2): 56 B595 mp-net (ffxu.net),
-        // 57 B596 mp-bytes (ffxu.bytes/json/clock), 58 B597 mp-text-input, 59 B599 mp-field-read, 60 B600 mp-figures,
+        // 57 B596 mp-bytes (ffxu.bytes/json/clock), 58 B597 mp-text-input (the text_input window item, landed), 59 B599 mp-field-read, 60 B600 mp-figures,
         // 61 mp-battle-api, 62 mp-world-marks, 63 mp-encounters, 64 mp-overdrive. Tests pin CurrentApi with >=, so lanes
         // may land out of order; on a merge CurrentApi is the larger side.
         // 60 B600 (mp-figures: ffxu.field.figure, other players shown walking in the room).
