@@ -13,9 +13,10 @@ avatars.MODELS = { "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku"
 -- With one of these a player is not to be seen in the field, whatever place the pose has.
 local AWAY = Pose.BATTLE + Pose.LOADING + Pose.NO_PLAYER
 
--- room: a lib/room.lua room with the Pose's channel opened. make: ffxu.field.figure.
-function avatars.new(room, make)
-  local self = setmetatable({ room = room, make = make, auto = 0, figures = {}, last = {} }, avatars)
+-- room: a lib/room.lua room with the Pose's channel opened. make: ffxu.field.figure. moved(): somebody is in another room
+-- of the game now.
+function avatars.new(room, make, moved)
+  local self = setmetatable({ room = room, make = make, moved = moved, auto = 0, figures = {}, last = {} }, avatars)
   self.hear = function(member, body) self:heard(member, body) end
   return self
 end
@@ -36,6 +37,9 @@ end
 -- The key our own pose carries. choice: the player's (1 to 7; anything else is Auto).
 function avatars:ours(choice) return avatars.MODELS[choice] and choice or self.auto end
 
+-- The room of the game a member's last pose names, or nil.
+function avatars:room_of(id) return self.last[id] and self.last[id].room end
+
 -- The newest message of a member on the Pose's channel: a whole Relayed. One that does not read changes nothing.
 function avatars:heard(member, body)
   if member.id == self.room.me then return end
@@ -46,7 +50,9 @@ function avatars:heard(member, body)
   if not p then return end
   -- the relay's clock: a sender's own tick may as well count poses (the desktop mod's does)
   p.t, p.fresh = server_ms, true
+  local before = self:room_of(member.id)
   self.last[member.id] = p
+  if p.room ~= before then self.moved() end
 end
 
 -- Makes, changes and moves one member's figure as its newest pose says.
