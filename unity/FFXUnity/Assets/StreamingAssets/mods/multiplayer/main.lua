@@ -6,6 +6,7 @@ local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
 local Battle = require("lib.battle")
+local BattleHud = require("lib.battle_hud")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
@@ -54,7 +55,7 @@ local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
-local battle -- the shared battles
+local battle, battle_hud -- the shared battles, and their window
 
 local function send(message)
   if not link then return false, "closed" end
@@ -99,7 +100,8 @@ end
 -- what a room is, so the room itself is asked, on joining and whenever its host changes it.
 local function stays()
   if Announce.plays(room.mode, Room.WANDER) then return true end
-  leave((Room.MODES[room.mode] or "That mode") .. " needs a later version: only Wander rooms for now.")
+  leave((Room.MODES[room.mode] or "That mode") .. " needs a later version: only "
+    .. (battle.can and "Wander and Co-op" or "Wander") .. " rooms for now.")
   return false
 end
 
@@ -157,6 +159,7 @@ function on.left(why, name)
   avatars:reset()
   whereabouts:reset()
   battle:left()
+  battle_hud:close()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
@@ -206,12 +209,17 @@ end }
 handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
 battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = ffxu.clock.ms, log = ffxu.log,
-  up = function() return app.state() == "up" end, pulse = function(id) return avatars.last[id] end, changed = function() lobby:changed() end,
+  up = function() return app.state() == "up" end, pulse = function(id) return avatars.last[id] end,
+  changed = function(shares)
+    battle_hud:changed()
+    if shares then lobby:changed() end
+  end,
   say = function(text)
     say(text)
     ffxu.log(text)
     ffxu.ui.toast(text) -- in a battle the window is not to be seen
   end }
+battle_hud = BattleHud.new(battle)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
@@ -254,6 +262,7 @@ function app.connect(name, color)
   session, joining, hung_up, lost_at, closed = 0, nil, false, nil, nil
   forget_messages()
   battle:check(Announce) -- the player may have changed what this game can share
+  Lobby.coop = battle.can ~= nil
   app.handle = ""
   say(nil)
 end
@@ -268,22 +277,31 @@ function app.refresh()
   if link and not room:joined() then send({ type = "ListRooms" }) end
 end
 
-local function wander(code)
-  for _, r in ipairs(app.rooms) do if r.code == code then return r.mode == Room.WANDER end end
+local function playable(code)
+  for _, r in ipairs(app.rooms) do if r.code == code then return Lobby.plays(r) end end
   return true -- not in the list read: the room itself will say
 end
 
 function app.join(code, password)
   code = code:gsub("%s", ""):upper()
   if not code:match("^%u%u%u%u$") then return say("A room code is four letters.") end
-  if not wander(code) then return say("That room needs a later version: only Wander rooms for now.") end
+  if not playable(code) then
+    return say(battle.can and "That room is for other games, or needs a later version."
+      or "That room needs a later version: only Wander rooms for now.")
+  end
   return ask({ type = "JoinRoom", code = code, password = password, spectator = false }, "Joining " .. code .. "...")
 end
 
-function app.create(name, password, max_players)
-  return ask({ type = "CreateRoom", name = name, password = password, mode = Room.WANDER, max_players = max_players,
-    settings = assert(Room.write_settings(nil, {}, to_json)) }, "Making the room...")
+-- (JSON's empty table would be a list: a Wander room's settings are what the desktop mod's are, nothing said)
+function app.create(name, password, max_players, mode, take_turns)
+  local coop = mode == Room.COOP
+  return ask({ type = "CreateRoom", name = coop and Lobby.tagged(name) or name, password = password, mode = mode,
+    max_players = max_players, settings = assert(Room.write_settings(nil, coop and { take_turns = take_turns } or {}, to_json)) },
+    "Making the room...")
 end
+
+-- Are battles shared in this room, and why not?
+function app.shares() return battle.armed ~= nil or battle:shows(), battle.why end
 
 function app.leave() if room:joined() then leave() end end
 
@@ -389,6 +407,8 @@ end
 local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
+-- To draw the battle's window, in a frame that does not draw the other one.
+local DRAWING_BATTLE = 2600
 -- (a body over ROOM_BODY in a room of shared battles)
 local ASIDE = 700
 -- (a MemberLeft lets go of what waits of its member)
@@ -518,7 +538,8 @@ ffxu.on("frame", function()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
     local fight = battle:needs(now)
-    spare = spare + fight
+    local shown = not draws and battle_hud:due(now)
+    spare = spare + fight + (shown and DRAWING_BATTLE or 0)
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     if list_body or list then
@@ -529,6 +550,10 @@ ffxu.on("frame", function()
     work = read_messages(work, WORK - spare - less, MOST_WORK - spare - fixed)
     handover:answer()
     work = battle:tick(now, work, MOST_WORK - fixed - spare + fight)
+    if shown then
+      battle_hud:draw(now)
+      work = work + DRAWING_BATTLE
+    end
     announce:tick()
     pay_leave()
     busy = work > BUSY

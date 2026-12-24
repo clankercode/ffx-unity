@@ -710,12 +710,25 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public string Said => string.Join("\n", Services.Toasts);
             public string Log => string.Join("\n", Services.Logs);
 
-            public void Click(string button)
+            /// <summary>The battle's window, or null.</summary>
+            public ModWindow Hud => Mod.OpenWindows.FirstOrDefault(w => w.Id == "battle");
+
+            public void Click(string button, ModWindow window = null)
             {
-                for (int i = 0; i < Window.Count; i++)
-                    if (Window.Items[i].Kind == ModItemKind.Button && Window.Items[i].Text == button) { Host.Click(Window, i); return; }
+                window ??= Window;
+                for (int i = 0; i < window.Count; i++)
+                    if (window.Items[i].Kind == ModItemKind.Button && window.Items[i].Text == button) { Host.Click(window, i); return; }
                 Assert.Fail("no " + button + " in:\n" + Text);
             }
+
+            public void Tab(string tabs, string tab)
+            {
+                for (int i = 0; i < Window.Count; i++) if (Window.Items[i].Id == tabs) { Host.ClickTab(Window, i, tab); return; }
+                Assert.Fail("no " + tabs + " in:\n" + Text);
+            }
+
+            /// <summary>All the mod has sent of a type, in hex.</summary>
+            public List<string> Sent(byte type) => Dialer.All.SelectMany(c => c.Written).Where(b => b[0] == type).Select(FakeRelay.Hex).ToList();
 
             public void Frame(double now)
             {
@@ -1154,6 +1167,151 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             Assert.That(t.Of(4).Count(m => m.From == 7), Is.EqualTo(0), "sixteen seconds, and none of them counted");
             t.ToAll(FakeRelay.Body(0x93, w => { w.Write(12u); w.Write((byte)0); w.Write(0u); }), 12);
             t.Until(() => t.Of(4).Any(m => m.From == 7), "then they do", 700);
+        }
+
+        // ---- the battle's window, and Co-op rooms in the lobby --------------------------------------------------------
+
+        private static string Shown(ModWindow w) => string.Join("\n", w.Items.Take(w.Count).Select(x => (x.Text + " | " + x.Value).TrimEnd(' ', '|')));
+
+        [Test]
+        public void TheBattlesWindowShowsWhoseTurnItIsAndGoesWithTheBattle()
+        {
+            using var t = new Table_(_dir, 2, "{\"turn_timeout_s\":45}");
+            Assert.That(t.Players.All(p => p.Hud == null), Is.True, "none without a battle");
+            t["Yuna"].Game.LoadFrames = 200;
+            t["Yuna"].Idle = true;
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            t["Tidus"].Game.Encounter();
+            t.Until(() => t["Tidus"].Hud != null && Shown(t["Tidus"].Hud).Contains("Waiting for Yuna..."), "the host waits for her", 200);
+            Assert.That(Shown(t["Yuna"].Hud), Does.StartWith("Loading the battle..."));
+            t.Until(() => t["Yuna"].Game.Menu >= 0, "her menu");
+            t.Frames(20);
+            string rows = "Tidus | Tidus, Auron, Wakka, Rikku\n> Yuna | Yuna, Kimahri, Lulu\nGames | in step, turn 2\n";
+            Assert.That(Shown(t["Yuna"].Hud), Is.EqualTo("Your turn: Yuna\nTime | 45 s\n" + rows + "Leave the shared battle"));
+            Assert.That(Shown(t["Tidus"].Hud), Is.EqualTo("Yuna's turn: Yuna\nTime | 45 s\n" + rows + "End the shared battle"));
+            t.Frames(36 * 1000 / 16);
+            var time = t["Yuna"].Hud.Items.First(x => x.Id == "time");
+            Assert.That(int.Parse(time.Value.Split(' ')[0]), Is.InRange(8, 9), "it counts down");
+            Assert.That(time.Color, Is.Not.EqualTo(t["Yuna"].Hud.Items.First(x => x.Text == "Games").Color));
+            t["Yuna"].Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
+            t.Frames(20);
+            Assert.That(t.Players.All(p => p.Hud == null), Is.True, "and goes with it");
+        }
+
+        [Test]
+        public void TheBattlesWindowSaysHowTurnsAreTakenAndWhenTheGamesDrift()
+        {
+            using var t = new Table_(_dir, 3, "{\"take_turns\":true,\"turn_timeout_s\":0}", before: p => { if (p.Name == "Yuna") p.Game.SplitAt = 2; });
+            t["Wakka"].Idle = true;
+            t.Fight();
+            t.Until(() => t["Wakka"].Game.Menu >= 0, "Wakka's menu");
+            t.Frames(20);
+            Assert.That(Shown(t["Wakka"].Hud), Does.StartWith("Your turn: Auron\nTime | -\nTidus | turn 1\nYuna | turn 2\n> Wakka | turn 3\nGames | out of step since turn 2\n"));
+            t["Yuna"].Click("Leave the room");
+            t.Until(() => Shown(t["Tidus"].Hud).Contains("Tidus | turn 1, 2"), "her place is the host's", 200);
+            Assert.That(Shown(t["Tidus"].Hud), Does.Not.Contain("Yuna"));
+        }
+
+        [Test]
+        public void OneClickLeavesTheSharedBattle([Values(false, true)] bool host)
+        {
+            using var t = new Table_(_dir, 3);
+            foreach (var p in t.Players) p.Idle = true;
+            t.Fight();
+            t.Until(() => t["Yuna"].Hud != null && t["Tidus"].Hud != null, "the windows");
+            var who = t[host ? "Tidus" : "Yuna"];
+            who.Click(host ? "End the shared battle" : "Leave the shared battle", who.Hud);
+            t.Until(() => !who.Game.Shared && who.Hud == null, "at once", 20);
+            Assert.That(who.Said, Does.Contain("You play on alone: you"));
+            Assert.That(who.Text, Does.Contain("Leave the room"), "still in the room");
+            t.Frames(20);
+            if (host)
+            {
+                Assert.That(t.Players.Select(p => p.Game.Shared), Is.All.False, "the host ends it for all");
+                Assert.That(t["Yuna"].Log, Does.Contain("Tidus ended the shared battle"));
+                foreach (string name in new[] { "Yuna", "Wakka" }) t[name].Game.Finish();
+                t.Until(() => t["Yuna"].Said.EndsWith("Your own save is back."), "a guest has its own save back");
+                return;
+            }
+            foreach (var p in t.Players) p.Idle = false;
+            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "the others play on");
+            t.Same("Tidus", "Wakka");
+        }
+
+        [Test]
+        public void ACoopRoomIsMadeWithItsTagAndSettings()
+        {
+            using var t = new Table_(_dir, 1, join: false);
+            var p = t["Tidus"];
+            t.Frames(20);
+            Assert.That(p.Text, Does.Contain("Create a room"));
+            Assert.That(p.Text, Does.Not.Contain("together"), "Wander is what it offers first");
+            p.Tab("mode", "coop");
+            t.Frames(20);
+            Assert.That(p.Text, Does.Contain("You fight the host's battles together, FFXU players only."));
+            p.Tab("turns", "turns");
+            t.Frames(20);
+            p.Click("Create");
+            t.Frames(2);
+            Assert.That(p.Sent(0x03).Single(), Is.EqualTo(FakeRelay.Hex(FakeRelay.CreateRoom("Player's room [FFXU]", "", 1, 8, "{\"take_turns\":true}"))));
+        }
+
+        [TestCase("a", "a [FFXU]")]
+        [TestCase("12345678901234567890123456789012", "1234567890123456789012345 [FFXU]")]
+        [TestCase("123456789012345678901234\U0001F600", "123456789012345678901234 [FFXU]")]
+        public void TheTagFitsIntoARoomsName(string name, string tagged)
+        {
+            var got = Libraries("Lobby = require('lib.lobby')").DoString("return Lobby.tagged(" + JsonString(name) + ")").String;
+            Assert.That((got, got.Length <= 32), Is.EqualTo((tagged, true)));
+        }
+
+        private static string JsonString(string s) => "'" + s + "'";
+
+        [Test]
+        public void OnlyFfxusOwnCoopRoomsCanBeJoinedFromTheList()
+        {
+            using var t = new Table_(_dir, 1, join: false);
+            var p = t["Tidus"];
+            p.Coming.Enqueue(FakeRelay.RoomList(("BCDF", "Besaid", 4, 2, 8, false), ("GHJK", "Kilika", 1, 1, 4, false), ("LMNP", "Luca [FFXU]", 1, 1, 4, false),
+                ("QRST", "Zanarkand [FFXU]", 2, 1, 4, false)));
+            t.Frames(30);
+            var cards = p.Window.Items.First(x => x.Id == "rooms").Cards;
+            Assert.That(cards.Select(c => c.Badge + (c.Muted ? " grey" : "")), Is.EqualTo(new[] { "BCDF", "LMNP", "GHJK grey", "QRST grey" }));
+            Assert.That(p.Text, Does.Contain("Grey rooms are for other games, or need a later version of this mod."));
+        }
+
+        [Test]
+        public void ADesktopPlayerInACoopRoomIsNamedAndNothingIsShared()
+        {
+            using var t = new Table_(_dir, 2);
+            foreach (var p in t.Players) Assert.That(p.Text, Does.Contain("Battles are shared."), p.Name);
+            t.ToAll(FakeRelay.MemberJoined(new FakeRelay.Member(20, "Cid")));
+            t.Frames(400);
+            foreach (var p in t.Players)
+            {
+                Assert.That(p.Text, Does.Contain("Battles are not shared: Cid does not play FFXU."), p.Name);
+                Assert.That(p.Services.Toasts.Count(x => x.Contains("Cid")), Is.EqualTo(1), "said once: " + p.Said);
+            }
+            t["Tidus"].Game.Encounter();
+            t.Frames(60);
+            Assert.That(t.Battle, Is.Empty);
+            t.ToAll(FakeRelay.MemberLeft(20, 0));
+            t.Until(() => t.Players.All(p => p.Text.Contains("Battles are shared.")), "without him they are again", 200);
+        }
+
+        [Test]
+        public void WhoJoinsACoopRoomOfDesktopPlayersByItsCodeLeavesIt()
+        {
+            using var t = new Table_(_dir, 1, join: false);
+            var p = t["Tidus"];
+            p.Coming.Enqueue(FakeRelay.RoomJoined("BCDF", "Besaid", 1, 8, 20, 9, "{}", new FakeRelay.Member(20, "Cid"), new FakeRelay.Member(9, "Tidus")));
+            p.Coming.Enqueue(FakeRelay.ReplayDone(0));
+            t.Frames(300);
+            Assert.That(p.Sent(0x05), Is.Empty, "five seconds to say who he is");
+            t.Until(() => p.Sent(0x05).Count == 1, "then we go", 60);
+            t.Frames(20);
+            Assert.That(p.Text, Does.Contain("Cid does not play FFXU: shared battles need FFXU on every side for now."));
         }
     }
 }
