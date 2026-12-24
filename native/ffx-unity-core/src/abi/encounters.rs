@@ -87,10 +87,38 @@ pub unsafe extern "C" fn ffxu_field_warp(
     if g.is_null() {
         return unsafe { write_error(buf, cap, "no game handle") };
     }
-    unsafe {
-        with_game(g, |g| {
-            let why = g.field_warp(room, entrance).err().unwrap_or_default();
-            write_text(buf, cap, &why)
-        })
+    unsafe { warp_answer(g, buf, cap, |g| g.field_warp(room, entrance)) }
+}
+
+/// [`ffxu_field_warp`]'s answer to what `ask` says.
+unsafe fn warp_answer(
+    g: *mut Game,
+    buf: *mut c_char,
+    cap: u32,
+    ask: impl FnOnce(&mut Game) -> Result<(), String>,
+) -> i32 {
+    // a panic is with_game's default: None, never the 0 of a warp that was asked for
+    match unsafe { with_game(g, |g| Some(ask(g).err().unwrap_or_default())) } {
+        Some(why) => unsafe { write_text(buf, cap, &why) },
+        None => unsafe { write_error(buf, cap, "panic in native plugin") },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    #[test]
+    fn a_panic_in_a_warp_is_an_error_and_never_asked_for() {
+        let mut g = crate::game::tests::unstarted_game();
+        let mut answer = |ask: fn(&mut Game) -> Result<(), String>| {
+            let mut buf = [0 as c_char; 64];
+            let n = unsafe { warp_answer(&raw mut g, buf.as_mut_ptr(), 64, ask) };
+            (n, unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap().to_owned())
+        };
+        assert_eq!(answer(|_| Ok(())), (0, String::new()));
+        assert_eq!(answer(|_| Err("no".into())), (2, "no".into()));
+        assert_eq!(answer(|_| panic!("planted")), (-1, "panic in native plugin".into()));
     }
 }
