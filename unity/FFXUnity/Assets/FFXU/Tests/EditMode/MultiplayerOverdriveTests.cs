@@ -1187,6 +1187,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ABattleThatEndsWithMuchUntoldStillTellsOurLastResult()
+        {
+            // frames that were short of time have left all FFXU keeps, 32 events, for the end
+            var g = InBattle();
+            for (int i = 0; i < 16; i++) { g.Native.Open(5); g.Native.Play(5, Limit(5, count: i)); }
+            g.Native.Over();
+            g.End();
+            for (int i = 0; i < 10; i++) g.Frame();
+            Assert.That(g.Sent.Select(m => FakeRelay.Hex(m.Skip(11).ToArray())), Is.EqualTo(Enumerable.Range(0, 16).Select(i => FakeRelay.Hex(Limit(5, i + 1, i))).ToArray()));
+        }
+
+        [Test]
         public void WhenFfxuLetsGoTheRestIsPlayedHere()
         {
             var g = InBattle();
