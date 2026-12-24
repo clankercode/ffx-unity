@@ -815,7 +815,7 @@ namespace FFXU.Modding
                 PushState(m);
                 m.Args2[0] = DynValue.NewString(def.Key);
                 m.Args2[1] = ToLuaReadOnly(m, next, "ffxu.settings." + def.Key);
-                Invoke(m, def.OnChange, m.Args2, EventBudgetMs, "setting_change");
+                InvokeByPlayer(m, def.OnChange, m.Args2, "setting_change");
             }
         }
 

@@ -823,10 +823,14 @@ namespace FFXU.Runtime
         }
 
         /// <summary>True while any watched UI Toolkit panel has keyboard focus on a visible, editable text field. Allocation 0.</summary>
-        internal static bool TextFieldFocused()
+        /// <remarks>A mod's question counts as one (API 66): its keys are its own, whatever else reads them.</remarks>
+        internal static bool TextFieldFocused() => ModKeys.QuestionHasKeys || TextFieldHasKeys();
+
+        /// <summary>The same without a mod's question: for the question's own keys, and for the bug report's, which opens over it.</summary>
+        internal static bool TextFieldHasKeys()
         {
             if (TextFocusOverrideForTest != null) return TextFocusOverrideForTest();
-            if (ModKeys.TextInputFocused) return true; // lane B597: a mod window's field, and the frame it let go in
+            if (ModKeys.Typing) return true; // lane B597: a mod window's field, and the frame it let go in
             for (int i = WatchedDocs.Count - 1; i >= 0; i--)
             {
                 var doc = WatchedDocs[i];
@@ -852,7 +856,19 @@ namespace FFXU.Runtime
 
         /// <summary>True while no visible text field has the keys and the bug report box is not up. Allocation 0.</summary>
         internal static bool ScreenInputFree() =>
-            ScreenInputFree(TextFieldFocused(), BugReportUpOverrideForTest != null ? BugReportUpOverrideForTest() : BugReports.Active);
+            ScreenInputFree(TextFieldFocused(), BugReportUp);
+
+        private static bool BugReportUp => BugReportUpOverrideForTest != null ? BugReportUpOverrideForTest() : BugReports.Active;
+
+        /// <summary>The keyboard and the pad for a mod's question alone, which every other screen's gate is closed for. False
+        /// while the bug report's box or a text field has them, or another program.</summary>
+        internal static bool QuestionInput(GameHost? host, out Keyboard? keyboard, out Gamepad? pad)
+        {
+            bool free = WindowFocused(host) && ScreenInputFree(TextFieldHasKeys(), BugReportUp);
+            keyboard = free ? Keyboard.current : null;
+            pad = free ? Gamepad.current : null;
+            return free;
+        }
 
         /// <summary>The keyboard for a screen's own key reads: null while <see cref="ScreenInputFree()"/> is false, so a
         /// screen that tests <c>kb != null</c> takes no key typed into a text field.</summary>
@@ -906,7 +922,7 @@ namespace FFXU.Runtime
         /// <summary>Bug report key pressed while focused, not binding a key, and not typing in a visible text field.</summary>
         internal static bool BugReportKeyReady(GameHost? host, Keyboard? k)
         {
-            if (k == null || !BugReportKeyAllowed(WindowFocused(host), BindingKey(), TextFieldFocused())) return false;
+            if (k == null || !BugReportKeyAllowed(WindowFocused(host), BindingKey(), TextFieldHasKeys())) return false;
             var key = KeyOf(FfxuAction.BugReport);
             return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
         }

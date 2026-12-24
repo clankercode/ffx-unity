@@ -134,7 +134,8 @@ namespace FFXU.Modding
     /// <item>however it goes, the keys held then stay from the game until they are let go (<see cref="BlockHeldInput"/>).</item>
     /// </list>
     /// The host calls <see cref="Attach"/> when the game UI's root is there, <see cref="Tick"/> once a frame and
-    /// <see cref="ModStopped"/> when a mod stops or reloads. A menu under it must not read its keys while <see cref="HasKeys"/>.
+    /// <see cref="ModStopped"/> when a mod stops or reloads. A menu under it must not read its keys while <see cref="HasKeys"/>:
+    /// <see cref="ModKeys.QuestionHasKeys"/> says the same to every gate of FFXU's (<see cref="FfxuKeys.ScreenInputFree()"/>).
     /// </summary>
     public sealed class ModUiConfirm
     {
@@ -222,6 +223,7 @@ namespace FFXU.Modding
             _onOk = false;
             _hover = null;
             Open = true;
+            ModKeys.SetQuestion(true);
             _from.text = "Mod: " + ModPlainText.OneLine(modName, ModHost.TitleLength);
             _title.text = title;
             _text.text = ModPlainText.Lines(question.Text, MostOf("text"));
@@ -281,9 +283,7 @@ namespace FFXU.Modding
         /// <summary>The keys of FFXU's menus, while nothing else has the keyboard (the bug report's box, another program).</summary>
         internal Keys ReadDevices()
         {
-            if (!FfxuKeys.WindowFocused(Host) || !FfxuKeys.ScreenInputFree()) { _scrollRepeat.Reset(); return default; }
-            var k = FfxuKeys.ScreenKeyboard();
-            var p = FfxuKeys.ScreenPad();
+            if (!FfxuKeys.QuestionInput(Host, out var k, out var p)) { _scrollRepeat.Reset(); return default; }
             int pad = GameInput.FreshPadDirMask(p); // 1 up, 2 down, 4 left, 8 right
             // up and down repeat while they are held, as in FFXU's menus; the right stick scrolls too, as it does in the windows
             float stick = p != null ? p.rightStick.ReadValue().y : 0f;
@@ -354,6 +354,7 @@ namespace FFXU.Modding
         {
             Open = false;
             _closedFrame = ModKeys.Frame;
+            ModKeys.SetQuestion(false); // and nobody else's for the rest of this frame
             _question = default;
             _mod = null;
             if (_layer.panel?.focusController?.focusedElement is VisualElement at && _layer.Contains(at)) at.Blur();

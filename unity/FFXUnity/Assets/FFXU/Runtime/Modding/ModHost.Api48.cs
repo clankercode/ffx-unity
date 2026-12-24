@@ -165,7 +165,7 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(nodeId);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "flow on_click");
+            InvokeByPlayer(m, item.Handler, m.Args1, "flow on_click");
         }
 
         /// <summary>EditMode tests: calls one of a mod's plain Lua globals (its own test hook) under the event budget.</summary>

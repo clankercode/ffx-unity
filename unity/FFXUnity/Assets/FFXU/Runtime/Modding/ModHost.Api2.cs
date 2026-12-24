@@ -702,8 +702,8 @@ namespace FFXU.Modding
             if (item.Handler == null) return;
             PlayerActs(m);
             PushState(m);
-            if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select"); }
-            else Invoke(m, item.Handler, m.Args0, EventBudgetMs, "on_click");
+            if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); InvokeByPlayer(m, item.Handler, m.Args1, "on_select"); }
+            else InvokeByPlayer(m, item.Handler, m.Args0, "on_click");
         }
 
         /// <summary>A key went down while the pointer was over window <paramref name="w"/> (which has on_key).</summary>
@@ -714,7 +714,7 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(key ?? "");
-            Invoke(m, w.OnKey, m.Args1, EventBudgetMs, "on_key");
+            InvokeByPlayer(m, w.OnKey, m.Args1, "on_key");
         }
 
         /// <summary>A bound key (<c>ffxu.keys.bind</c>) went down: the <c>key</c> event, to its mod only.</summary>
@@ -738,7 +738,7 @@ namespace FFXU.Modding
             int n = list.Count;
             bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
             for (int h = 0; h < n && m.Running; h++)
-                if (list[h] is { } fn) Invoke(m, fn, args, EventBudgetMs, EventNames[index]);
+                if (list[h] is { } fn) InvokeByPlayer(m, fn, args, EventNames[index]); // (only a bound key comes here)
                 else emptied = true;
             DropEmptied(m, list, emptied);
         }

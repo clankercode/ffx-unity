@@ -203,7 +203,7 @@ namespace FFXU.Modding
             PlayerActs(m);
             if (action.Toggle) return RunToggle(m, action, actionId); // lane B422
             PushState(m);
-            Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
+            InvokeByPlayer(m, action.Fn, m.Args0, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
         }
 
