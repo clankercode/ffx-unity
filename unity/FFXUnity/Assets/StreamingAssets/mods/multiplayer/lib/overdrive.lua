@@ -158,8 +158,8 @@ local AHEAD = 8
 -- their own. A player's game sends one in some seconds. Of all players together one result a tick is checked whole and handed
 -- on, the others wait in their order. After so many that no game makes a player is not heard any more in this battle.
 local LOOKS, FLAWS = 4, 8
--- The most events taken, and messages sent, a tick; and the most messages that wait for the link.
-local EVENTS, SENDS, MOST_OUT = 16, 2, 32
+-- The most events taken, and messages sent, a tick; all the events FFXU keeps; and the most messages that wait for the link.
+local EVENTS, SENDS, ALL_EVENTS, MOST_OUT = 16, 2, 32, 32
 local EVERYBODY = { 0, 1, 2, 3, 4, 5, 6 }
 
 -- deps.send(message): a relay message (lib/proto.lua's) goes out; false when it was not taken: then it is given again at
@@ -318,7 +318,7 @@ end
 -- or false and why the Overdrives are not shared; the battle may go on all the same.
 function overdrive:on_battle_start(battle, me, seats, take_turns, host)
   if self.battle ~= battle then
-    self:drain()
+    self:drain(ALL_EVENTS)
     self:forget()
   end
   self.battle, self.me, self.take_turns, self.off = battle, me, take_turns == true, nil
@@ -351,7 +351,7 @@ end
 -- The battle is over here, or shared no more. What our player did last still goes to the others.
 function overdrive:on_battle_end()
   if not self.battle then return end
-  self:drain()
+  self:drain(ALL_EVENTS)
   self:forget()
   disarm(self)
   if self.standing then ask(self, EVERYBODY) end
