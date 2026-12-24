@@ -96,8 +96,8 @@ namespace FFXU.Interop
 
         /// <summary>
         /// Takes the player to entrance <paramref name="entrance"/> of room <paramref name="room"/> for a mod. Null when asked
-        /// for, else why not: <see cref="MapJumpRefusal"/>'s reasons, a title or opening room, or an entrance the room's own
-        /// event script does not have.
+        /// for, else why not: <see cref="MapJumpRefusal"/>'s reasons, a room that is a title, opening or game over screen or
+        /// no room of the game, or an entrance the room's own event script does not have.
         /// </summary>
         public string? FieldWarp(int room, int entrance)
         {

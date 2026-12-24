@@ -3828,9 +3828,10 @@ room it is the one the game sets when the room is entered.
 
 **`warp` answers the player's choice and nothing else.** Call it from the mod's own key or button, never from a message or a
 timer: another player must not be able to move this one. It is refused in a battle, a menu, a cutscene, a talk, a room
-load or a pause, for the title and opening rooms (23, 348, 349), for 399 (it resets the game), for rooms the game cannot
-load, and for an entrance the room does not have. A room it accepts can still be wrong for the story: the game's scripts
-run there as they would for anyone who walked in.
+load or a pause, for the title and opening rooms (23, 348, 349), for the game over screen (292), for 399 (it resets the
+game), for the Eternal Calm scenes (393 to 398, which end the game here), for the leftover rooms 0, 1 and 2 (no way leads
+out of 0), for rooms the game cannot load, and for an entrance the room does not have. A room it accepts can still be
+wrong for the story: the game's scripts run there as they would for anyone who walked in.
 
 <!-- ModEncounters tests run this block: keep it whole. -->
 ```lua

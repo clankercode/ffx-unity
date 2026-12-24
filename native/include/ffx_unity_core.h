@@ -461,9 +461,9 @@ int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap)
  * (no running game, or its tables are not read yet). Ask it for every label another player sent, before
  * ffxu_battle_sync_drive_start: MsBattleLabelExe takes an unknown one without a word. */
 int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
-/* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title
- * or opening room, and only an entrance the room's own event script has. 0 (empty text) when asked for, else the UTF-8
- * length of the reason why not, -1 on an error. */
+/* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title,
+ * opening or game over screen, none of the leftover rooms 0 to 2, and only an entrance the room's own event script has.
+ * 0 (empty text) when asked for, else the UTF-8 length of the reason why not, -1 on an error. */
 int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf, uint32_t cap);
 
 #endif
