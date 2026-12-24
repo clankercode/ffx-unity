@@ -1205,9 +1205,11 @@ impl Source for Live<'_> {
     }
 }
 
+type Hook = fn(&mut Exec, &Args, Next) -> Ret;
+
 /// Hooks the characters' step and what must not find one lent (before the boot).
 pub fn register(table: &mut Table) {
-    let hooks: [(u32, fn(&mut Exec, &Args, Next) -> Ret); 9] = [
+    let hooks: [(u32, Hook); 9] = [
         (CALC_MAIN, on_calc_main),
         (WORKER_FRAME, on_worker_frame),
         (SET_HIDE_EVENT, on_set_hide_event),
