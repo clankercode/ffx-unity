@@ -1,10 +1,27 @@
-ready e870f0e87
+ready b408caf20
 
 # B610 mod-ui-repairs
 
 All 14 faults were real and are fixed, with the smaller ones, the six doc errors and the two plugin faults. No API number,
-call or field was added. The two follow-ups of B597's text fields are fixed too. `e870f0e87` is the last code commit; the
-branch has ffxu-dev at `34592fe48` merged in.
+call or field was added. The two follow-ups of B597's text fields are fixed too, and so are the 2 majors and 11 minors of
+review 1. `b408caf20` is the last code commit; the branch has ffxu-dev at `34592fe48` merged in.
+
+## Review 1
+
+`fix-1.txt` has each finding with its commit, test and red run, and five places where I did something other than asked.
+The ones to know:
+
+- **M1, M2:** both fixed as the review proposed, `fcf291809` and `a1831f1bc`. Tested with 17, 18 and 24 windows on one
+  anchor, and with a second press at each of the redraw's four stages.
+- **m2:** the title, `[x]`, grip, scrollbar and chart nodes took the keys from the password box too, and are fixed with the
+  rest. The box also selected all when it got the keys back, so the next letter replaced the password. That is fixed in
+  `NameEntryView`, which the character rename screen shares.
+- **m8:** both the stepped and the unstepped place are tested. With the stepped one alone, a third low window landed on the
+  second.
+- **m10:** the windows give up the pad under the Room graph and the ATEL view, not whenever `GameHost` is captured: the
+  airship board captures too, and mods' windows use the pad there.
+- **m6, m7** changed what two older tests pinned (`Api35ATableReads...`, `PanelsAndLogsAreKeptSmall`); both now expect the
+  new behaviour.
 
 ## Faults
 
@@ -76,13 +93,25 @@ drags now go left.
 - A trigger a window took stays from the game until it is let go.
 - Caps outside windows: a settings list and a blitzball section say it in a last line, settings past 32 in the log.
 
-## Checks
+## Checks after review 1
+
+- `tools/unity.sh check`: `FFXU compile ok`. `tools/check-test-filter.py`: ok, all 13 changed files' classes are selected.
+- `tools/unity.sh test EditMode` with the filter and guards below, on `b408caf20`: 1493 total, 1492 passed, 0 failed, 1 skipped. See `full.txt`. The one skipped is
+  `Api41EveryFieldResolves...` again. All zero-allocation tests pass.
+- An earlier full run had five failures (`fix1-first-fail.txt`): the two older tests above, and three cases of the new
+  two-button test, because an earlier test had left a mouse button pressed. The test now lets go of them first.
+- The run just before the final one had one failure, on the same code: `SmartAutobattle2ReviewDefaultProfileNoResume...`,
+  "over its 500 ms budget", with the machine's load near 200. `docs/lanes/BACKLOG.md` lists that test for the same error.
+- No player was built or run after review 1. The live runs below are of `1942dbd99`, before these fixes.
+
+## Checks before review 1
 
 - `tools/unity.sh check`: `FFXU compile ok`.
 - `python3 -I tools/check-test-filter.py "<filter>"`: ok, selects all 10 changed files' classes.
 - `tools/unity.sh test EditMode "<filter.txt>|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`:
   1457 total, 1456 passed, 0 failed, 1 skipped (`Api41EveryFieldResolves...`, needs `FFX_GAME_DIR`). See `full.txt`. All 103
-  `ModTextInput` cases pass. It ran with the one line of `e870f0e87` not yet committed; that was then committed unchanged.
+  `ModTextInput` cases pass (`full.txt` held it then; it now has the run above). It ran with the one line of `e870f0e87`
+  not yet committed; that was then committed unchanged.
 - The full run before it had one failure (`full-first-fail.txt`): the census of files that read the keyboard themselves did
   not list `ModTextFields.cs`. `e870f0e87` lists it with its reason. That commit changes a test file only, so the live runs
   below, on `1942dbd99`, are of the final code.
@@ -101,6 +130,8 @@ drags now go left.
 
 ## Not run, not verified
 
+- None of review 1's fixes was seen in a player: not the two-button press with a real mouse, the password box, the toasts'
+  place or the developer screens with a real pad.
 - No live run of the old code, so the wheel fault was never seen live. In the Free camera the cursor is locked; the virtual
   mouse can still be over a window there. Whether a real locked mouse can be, I do not know. At a choice it can.
 - Live: the pad, toasts, Completionist, Save Editor and the other bundled plugins' windows.
