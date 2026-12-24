@@ -69,7 +69,8 @@ again on the same connection, it goes on at once.
 - **Where a line goes**: Party (your room), Region (everybody in the same region of Spira who listens), World (the whole
   relay), DM (one player).
 - **Your region** goes by the game's own place, the one its save screens name. Another region counts once you have been in
-  it for 3 seconds outside battles and loads, which is the relay's rule for every client. The same goes for a place of no
+  it for 3 seconds, which is the relay's rule for every client. Battles and loads do not count, but what came before them
+  does. The same goes for a place of no
   region: after 3 seconds you hear no region, and the Region tab says so until you are in one again. A battle keeps the
   region you were in.
 - A line has up to 200 characters. One that the relay refuses is explained in the window and goes back into the field.
