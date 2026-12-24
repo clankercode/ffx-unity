@@ -6,7 +6,12 @@ using System.IO;
 using System.Runtime.InteropServices;
 using FFXU.Interop;
 using FFXU.Modding;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -528,6 +533,32 @@ namespace FFXU.Tests
         {
             Load("say('warp', ffxu.field.warp)", 62);
             Assert.That(_services.Logs, Does.Contain("warp nil"));
+        }
+
+        // ---- the player's switch ----------------------------------------------------------------------------------------
+
+        [Test]
+        public void ThePlayersSwitchSaysWhatItLetsAModDo()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var go = new GameObject("network mods switch test");
+            PauseView view = null;
+            try
+            {
+                view = new PauseView(new VisualElement(), go.AddComponent<Ui>());
+                view.OpenForTest();
+                view.Options.SuppressSaveForTest = true;
+                view.Options.Show(null, null);
+                string says = null;
+                foreach (var row in view.Options.RowsForTest(OptionsPanel.ModsPageIndex))
+                    if (row.Name == "Allow network mods") says = row.Description;
+                Assert.That(says, Does.Contain("multiplayer relay").And.Contain("stop or hold random battles").And.Contain("move you to another room"));
+            }
+            finally
+            {
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
         }
 
         // ---- docs/modding.md ---------------------------------------------------------------------------------------------
