@@ -485,7 +485,7 @@ local function presence(now, work, most_work)
   end
   local at = ffxu.state.room
   -- the poses leave the marks their part; in a frame that is full already the marks do not even look
-  local marking = work < most_work and marks:cost() or 0
+  local marking = work < most_work and marks:cost(now) or 0
   most_work = most_work - marking
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
@@ -505,7 +505,7 @@ local function presence(now, work, most_work)
   if marking > 0 then
     work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking)
     owed = owed + marks.owed
-  elseif marks:waits(now) then owed = owed + marks:cost() end
+  elseif marks:waits(now) then owed = owed + marks:cost(now) end
   -- (lib/follow.lua goes here: following the host into another room, once API 63 (mp-encounters, B614) has landed)
   whereabouts:tick(now, at, n)
   sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))

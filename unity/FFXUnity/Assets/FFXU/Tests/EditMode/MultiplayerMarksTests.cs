@@ -651,6 +651,38 @@ namespace FFXU.Tests
             Assert.That(p.Markers, Is.Empty, "who only watches marks nothing");
         }
 
+        /// <summary>
+        /// While we are in a battle many come one after another, mark a spot and leave: the frames of the battle and the first one
+        /// after it stay small, and those who are still there are seen at once (review 1: the mod was stopped, or never drew again).
+        /// </summary>
+        [Test]
+        public void ThoseWhoCameMarkedAndLeftInOurBattleCostTheFrameAfterItNothing([Values(60, 100, 200)] int comers, [Values(1, 2)] int marksEach)
+        {
+            using var p = new Player(_dir);
+            p.Say(FakeRelay.MemberJoined(Auron), p.Walk(7, 1), p.From(12, 6, Mark(Set, 1, x: 12)));
+            p.Frames(5);
+            Assert.That(p.Markers, Is.EqualTo("player-7 waypoint-12"));
+            p.State.SceneBits = 1;
+            p.MostSteps = 0;
+            for (int i = 0; i < comers; i++)
+            {
+                uint id = (uint)(1000 + i);
+                p.Say(FakeRelay.MemberJoined(new FakeRelay.Member(id, "P" + id)), p.From(id, 6, Mark(Set, 1, x: i)));
+                if (marksEach == 2) { p.Say(p.From(id, 6, Mark(Ping, 2, x: i))); p.Frame(300); }
+                p.Say(FakeRelay.MemberLeft(id, 0));
+            }
+            Assert.That(p.Markers, Is.Empty);
+            long before = p.MostSteps;
+            p.State.SceneBits = 0;
+            p.MostSteps = 0;
+            p.Frame();
+            Assert.That(p.Markers, Does.Contain("waypoint-12"), "one that was there before the battle is back with the first frame");
+            p.Say(p.Walk(7, 2), p.From(7, 6, Mark(Set, 1, x: 1)));
+            Assert.That(p.Markers, Is.EqualTo("player-7 waypoint-12 waypoint-7"), "and a new one shows at once");
+            TestContext.Out.WriteLine($"{comers} came in our battle and left, {marksEach} marks each: most {before} steps in it, {p.MostSteps} after it");
+            Assert.That(Math.Max(before, p.MostSteps), Is.LessThan(ModBudget.FreeSteps / 2));
+        }
+
         [Test]
         public void HostileMarksChangeNothingAndStopNothing()
         {
@@ -801,9 +833,19 @@ function members(n)
   room:take{ type = 'RoomJoined', code = 'BCDF', name = '', mode = 4, max_players = 8, host = 1, you = 1, settings = '{}', members = list }
   avatars.seen = room.version
 end
+function comes(id)
+  room:take{ type = 'MemberJoined', member = { id = id, name = 'Player number ' .. id, color = 0x4FC3F7FF, ready = 0, role = 0, spectator = id > 8 and id < 100, ping_ms = 0 } }
+  avatars.seen = room.version
+end
+function goes(id)
+  room.waiting[id] = nil
+  room:take{ type = 'MemberLeft', id = id, reason = 0 }
+  marks:drop(id)
+  avatars.figures[id], avatars.last[id], avatars.seen = nil, nil, room.version
+end
 function hear(body) if room:skim(body) and marks.inbox.any then marks:sort(body) end end
 ffxu.on('frame', function()
-  local cost = marks:cost()
+  local cost = marks:cost(clock)
   counted = marks:tick(clock, here, bits, 0, most)
 end)
 ";
@@ -820,6 +862,7 @@ end)
             void Do(string code) => lua.DoString(code);
             string N(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Do("members(16)");
+            double tick = lua.DoString("return marks.TICK").Number;
             long over = long.MinValue, most = 0;
             string what = "", worst = "";
             for (int frame = 0; frame < 6000; frame++)
@@ -829,7 +872,7 @@ end)
                 for (int n = random.Next(4); n > 0; n--)
                 {
                     int id = 2 + random.Next(16), x = random.Next(100);
-                    switch (random.Next(11))
+                    switch (random.Next(14))
                     {
                         case 0: case 1: case 2: case 3:
                             Do($"for i = 2, 8 do avatars.last[i] = {{ t = clock, room = 7, x = {x} + i, y = 0, z = clock % 50, facing = {N(random.NextDouble() * 6 - 3)} }} " +
@@ -840,9 +883,15 @@ end)
                             lua.Call(lua.Globals.Get("hear"), DynValue.NewString(FakeRelay.Text(FakeRelay.Relayed((uint)id, 6, 0, 1,
                                 Mark((byte)random.Next(3), (ushort)frame, (ushort)(random.Next(10) == 0 ? 8 : 7), x, 0, x, style: (byte)random.Next(2))))));
                             what += "mark "; break;
-                        case 8: Do($"room.members[{Math.Min(id, 16)}].name = 'Another name {x}' room.version = room.version + 1 avatars.seen = room.version"); what += "record "; break;
+                        case 8: Do($"local m = room.members[{id}] if m then m.name = 'Another name {x}' room.version = room.version + 1 avatars.seen = room.version end"); what += "record "; break;
                         case 9: if (random.Next(8) == 0) { Do("here = 15 - here avatars.here = here"); what += "door "; } break;
                         case 10: if (random.Next(8) == 0) { Do("bits = 1 - bits"); what += "battle "; } break;
+                        case 11: Do($"if room.members[{id}] then goes({id}) else comes({id}) end"); what += "comes or goes "; break;
+                        case 13:
+                            if (random.Next(8) != 0) break;
+                            if (host.Markers.CountForMod("another") > 0) host.Markers.ClearMod("another");
+                            else while (host.Markers.Markers.Count < ModMarkerRegistry.MaxMarkers62) host.Markers.Set("another", "m" + host.Markers.Markers.Count, 7, default);
+                            what += "full map "; break;
                     }
                 }
                 int may = random.Next(4) == 0 ? random.Next(3000) : 1000000;
@@ -852,13 +901,44 @@ end)
                 Assert.That(mod.Running, Is.True, mod.Error);
                 double counted = lua.Globals.Get("counted").Number;
                 long steps = mod.Budget.Steps;
-                Assert.That(counted, Is.LessThanOrEqualTo(Math.Max(may, 370)), "it keeps to what it may: " + what);
+                Assert.That(counted, Is.LessThanOrEqualTo(Math.Max(may, tick)), "it keeps to what it may: " + what);
                 Assert.That(host.WorldLabels.Labels.Count, Is.LessThanOrEqualTo(16));
                 most = Math.Max(most, steps);
                 if (steps - (long)counted > over) { over = steps - (long)counted; worst = $"{steps} for {counted}: {what}"; }
             }
             TestContext.Out.WriteLine($"marks alone, seed {seed}: most {most} steps; nearest to what was counted: {over} over, {worst}");
             Assert.That(over, Is.LessThanOrEqualTo(0), worst);
+        }
+
+        /// <summary>
+        /// Frames so full that a look at all that stand never fits in one: it goes on where it stopped, those who left are taken
+        /// away, and no more stand than there may, in a battle or out of it.
+        /// </summary>
+        [Test]
+        public void ALookThatDoesNotFitIntoOneFrameGoesOnInTheNext([Values(0, 1)] int bits, [Values(1300, 1800, 2500)] int may)
+        {
+            var lua = Libraries(Bench, out var host);
+            var mod = host.Find(Id);
+            void Tick() { lua.DoString("clock = clock + 16"); host.BeginFrame(); host.Fire(ModEvent.Frame, 0.016); Assert.That(mod.Running, Is.True, mod.Error); }
+            void Hear(uint id, float x) => lua.Call(lua.Globals.Get("hear"), DynValue.NewString(FakeRelay.Text(FakeRelay.Relayed(id, 6, 1, 1, Mark(Set, 1, x: x)))));
+            int Standing() => (int)lua.DoString("return #marks.standing").Number;
+            lua.DoString($"members(3) bits = {bits} most = {may}");
+            Hear(2, 22);
+            for (int i = 0; i < 3; i++) Tick();
+            // everybody who comes has their mark read, in however many frames that takes, and then leaves
+            int most = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                lua.DoString($"comes({100 + i})");
+                Hear((uint)(100 + i), i);
+                for (int k = 0; k < 2; k++) { Tick(); most = Math.Max(most, Standing()); }
+                lua.DoString($"goes({100 + i})");
+            }
+            Assert.That(most, Is.LessThanOrEqualTo(2 * 4 + 8), "two of each of the four there, and eight of those who left");
+            lua.DoString("bits = 0");
+            for (int i = 0; i < 40; i++) Tick();
+            Assert.That(Standing(), Is.EqualTo(1), "all who left are gone");
+            Assert.That(host.Markers.Markers.Select(m => m.Id), Is.EqualTo(new[] { "waypoint-2" }), "and who stayed is seen");
         }
 
         /// <summary>
