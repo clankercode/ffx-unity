@@ -111,8 +111,9 @@ again on the same connection, it goes on at once.
   comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
-  at 15) or say all the relay lets them (15 Poses each). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
-  one at under 10 frames a second. This version cannot remove a member, even as the host.
+  at 15) or say all the relay lets them (15 Poses each). **Several at once can**: the link then closes with "inbox full",
+  and the player is out of the room. So can one at under 10 frames a second, and one at 10 in a room of 16 while this
+  player sends a long `/dm` every few seconds. This version cannot remove a member, even as the host.
 - In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
 - The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
