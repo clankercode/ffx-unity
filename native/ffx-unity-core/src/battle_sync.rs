@@ -40,7 +40,7 @@ mod drive; // lane B606: starting and playing a battle another game started
 mod gate; // lane B606: whose turn it is to choose
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
-use drive::{EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
+use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
 use gate::EVENT_POINT;
 pub use gate::{SEATS, seats};
@@ -473,6 +473,9 @@ impl Recorder {
             (EVENT_READY, _) => serde_json::json!({
                 "kind": "ready", "battle": battle, "update": update, "turn": turn,
             }),
+            (EVENT_ABANDONED, _) => serde_json::json!({
+                "kind": "abandoned", "battle": battle, "update": update, "turn": turn,
+            }),
             (EVENT_POINT, _) => serde_json::json!({
                 "kind": "point", "battle": battle, "update": update, "turn": turn, "actor": a, "owner": b,
             }),
@@ -648,7 +651,11 @@ pub fn disarm() {
 /// whether it threw the battle away. Both end it through the game's own paths, with the end kinds of a
 /// flee, so only this note tells them apart. An `f` that changes no end kind (refused, asked too early,
 /// already ending) changes nothing here; one that takes its end back takes the note back.
-pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, f: impl FnOnce(&mut M) -> R) -> R {
+///
+/// Lane B606: a battle held at the load barrier is let go first ([`drive::let_go`]): of a held battle the hold is the only
+/// thing in the way of an end, and a leave has no argument that could be wrong. `update`: now.
+pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, update: u32, f: impl FnOnce(&mut M) -> R) -> R {
+    drive::let_go(update);
     let kinds = |mem: &M| (END_FORCED.get(mem), END_KIND.get(mem));
     let before = kinds(mem);
     let ret = f(mem);
@@ -657,6 +664,24 @@ pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, f: impl FnOnce(&mut M) -> R) 
         lock().abandoned = after != (0, 0);
     }
     ret
+}
+
+/// Lane B606: whether a developer save must wait because a battle runs while the tap is armed; it is asked to end, at
+/// every call. The developers' loader changes the room under a battle, whose motions can then hang the game (in any
+/// battle, tapped or not), so this does what the frontend does before each load. A battle that stays busy is ended by
+/// force once it has stood still for long enough (`battle::force_end_rule`).
+pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> bool {
+    let mut mem = ffx_host::arena::ArenaMem { arena: std::sync::Arc::clone(shared.arena()) };
+    if !ARMED.load(Ordering::Acquire) || STATUS.get(&mem) == 0 {
+        return false;
+    }
+    let still = crate::summon_trace::still_updates();
+    let _ = leaving(&mut mem, shared.clock.frame(), |m| {
+        let left = crate::battle::leave_battle(m);
+        // refused while the battle is at work, or ends already
+        crate::battle::force_end_battle(m, still).or(left)
+    });
+    true
 }
 
 /// The game stopped: the next one in this process starts with the tap off.
@@ -1422,7 +1447,7 @@ mod tests {
             e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
             STATUS.set(&mut e.mem(), 1);
         };
-        let leave = |e: &mut Exec| leaving(&mut e.mem(), leave_battle).unwrap();
+        let leave = |e: &mut Exec| leaving(&mut e.mem(), 0, leave_battle).unwrap();
         let end = |e: &mut Exec| {
             e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 0]).unwrap();
             let last = *told(0).last().unwrap();
@@ -1449,11 +1474,11 @@ mod tests {
         assert_eq!(end(&mut e), [RESULT_ESCAPE, 3, 0]);
         // a busy battle ended at once
         start(&mut e);
-        leaving(&mut e.mem(), |m| force_end_battle(m, FORCE_END_STILL_UPDATES)).unwrap();
+        leaving(&mut e.mem(), 0, |m| force_end_battle(m, FORCE_END_STILL_UPDATES)).unwrap();
         assert_eq!(end(&mut e), [RESULT_ABORTED, 5, 0]);
         // refused: the battle goes on
         start(&mut e);
-        assert!(leaving(&mut e.mem(), |m| force_end_battle(m, 0)).is_err());
+        assert!(leaving(&mut e.mem(), 0, |m| force_end_battle(m, 0)).is_err());
         END_FORCED.set(&mut e.mem(), 2);
         assert_eq!(end(&mut e), [RESULT_VICTORY, 2, 0]);
     }

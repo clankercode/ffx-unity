@@ -85,10 +85,14 @@ struct Buf {
 }
 const TURN: u32 = 2;
 const MENU: u32 = 3;
+const END: u32 = 4;
+/// An END event's result.
+const ABORTED: u32 = 4;
 const READY: u32 = 6;
 const BEGAN: u32 = 7;
 const POINT: u32 = 8;
 const COMMAND: u32 = 9;
+const ABANDONED: u32 = 10;
 const LOCAL: u8 = 1;
 const REMOTE: u8 = 2;
 const HOST: u8 = 3;
@@ -122,6 +126,16 @@ unsafe extern "C" {
     fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
     fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *mut Told) -> i32;
     fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
+    fn ffxu_request_battle_leave(g: *mut Game) -> i32;
+    fn ffxu_request_battle_force_end(g: *mut Game) -> i32;
+    fn ffxu_request_title(g: *mut Game) -> i32;
+    fn ffxu_request_map_jump(g: *mut Game, map: i32, entrance: i32) -> i32;
+    fn ffxu_request_load_pack(g: *mut Game, bytes: *const u8, len: u32, book: i32) -> i32;
+    fn ffxu_take_save_load(g: *mut Game, text: *mut c_char, cap: u32) -> i32;
+    fn ffxu_request_save_pack(g: *mut Game) -> i32;
+    fn ffxu_take_save_pack(g: *mut Game, bytes: *mut u8, cap: u32, about: *mut c_char, about_cap: u32) -> i32;
+    fn ffxu_load_availability(g: *mut Game) -> i32;
+    fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
@@ -775,11 +789,16 @@ impl Play {
     /// Stands in developer save 109 with `r`'s battle driven up to its beginning.
     fn guest(folder: &Path, r: &Recorded, seats: [u8; 0x1c]) -> Self {
         let p = Self::boot(folder, 109);
-        p.arm();
-        p.seat(seats);
-        assert_eq!(p.drive(r), 0);
-        p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+        p.join(r, seats);
         p
+    }
+
+    /// Drives `r`'s battle up to its beginning.
+    fn join(&self, r: &Recorded, seats: [u8; 0x1c]) {
+        self.arm();
+        self.seat(seats);
+        assert_eq!(self.drive(r), 0);
+        self.step_until(3000, "the driven battle's start", || self.status().running == 1);
     }
 
     /// Runs until no battle runs, by the game's own status; no monster ever gets the player's window.
@@ -788,6 +807,29 @@ impl Play {
             assert_eq!(self.word(WINDOW_OPEN) & FIENDS_WINDOW, 0, "the player got a monster's window");
             self.memory(STATUS, 1) == [0]
         });
+    }
+
+    fn results(&self) -> String {
+        let mut bytes = vec![0; 1 << 16];
+        assert!(unsafe { ffxu_request_results(self.g, bytes.as_mut_ptr(), 1 << 16) } >= 0);
+        unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy().into_owned()
+    }
+
+    /// Asks to leave the battle as the frontend's load does (`force`: at once by force), until it is over; how many
+    /// updates that took.
+    fn leave(&self, force: bool) -> i64 {
+        let from = self.update();
+        for k in 0..900 {
+            if self.memory(STATUS, 1) == [0] {
+                return self.update() - from;
+            }
+            if k % 15 == 0 {
+                let ask = if force || k >= 90 { ffxu_request_battle_force_end } else { ffxu_request_battle_leave };
+                assert_eq!(unsafe { ask(self.g) }, 1);
+            }
+            self.step();
+        }
+        panic!("the battle cannot be left: status {:x?}: {}", self.memory(STATUS, 1), self.results());
     }
 }
 
@@ -872,6 +914,114 @@ fn play_handed_back(folder: &Path, fiend: bool, rearm: bool, auto: bool) {
     p.stop();
 }
 
+/// A PC save's bytes.
+const PACK: usize = 0x6900;
+/// The game's open menus (u32), the battle results' bit, and the keys that close them.
+const MENUS: u32 = 0x0184_08ec;
+const RESULTS: u32 = 1 << 0x11;
+const CONFIRM: i64 = 0x1c;
+const CANCEL: i64 = 0x2d;
+
+impl Play {
+    /// The game's save as it is now, packed as a file: what a player's load brings back.
+    fn pack(&self) -> Vec<u8> {
+        let (mut bytes, mut about) = (vec![0u8; PACK], vec![0; 4096]);
+        assert_eq!(unsafe { ffxu_request_save_pack(self.g) }, 1);
+        let mut done = 0;
+        self.step_until(60, "the save pack", || {
+            done = unsafe { ffxu_take_save_pack(self.g, bytes.as_mut_ptr(), PACK as u32, about.as_mut_ptr(), 4096) };
+            done != 0
+        });
+        assert_eq!(done, 1, "{}", unsafe { CStr::from_ptr(about.as_ptr()) }.to_string_lossy());
+        bytes
+    }
+
+    /// Closes what the game shows after a battle that was left (its results), as the frontend does before a load, which
+    /// waits behind an open menu.
+    fn close_menus(&self) {
+        for _ in 0..40 {
+            (0..20).for_each(|_| self.step());
+            match self.word(MENUS) {
+                0 if unsafe { ffxu_load_availability(self.g) } == 1 => return,
+                0 => {}
+                open => self.press(if open & RESULTS != 0 { CONFIRM } else { CANCEL }),
+            }
+        }
+        panic!("no place to load from: menus {:#x}, {}", self.word(MENUS), self.state());
+    }
+
+    /// The live save's story progress and place.
+    fn story(&self) -> (Vec<u8>, Vec<u8>) {
+        (self.memory(SAVE_BLOCK + 0xbec, 2), self.memory(SAVE_BLOCK + 0xe, 2))
+    }
+}
+
+/// A battle held at the barrier, or (`point`) standing at a turn that waits for another player, is left as the player's
+/// own battle is: for a load, the title or a developer save, by force, or because the game stops.
+fn play_left(folder: &Path, how: &str, point: bool) {
+    let r = recording();
+    let p = Play::boot(folder, 109);
+    let (own, story) = (p.pack(), p.story());
+    p.join(&r, seated(REMOTE, 0));
+    assert_ne!(p.story(), story, "the host's save is live");
+    let abandoned = || p.events().iter().filter(|e| e.kind == ABANDONED).count();
+    let at = if point { "a waiting turn" } else { "the barrier" };
+    if point {
+        p.through_the_barrier(0);
+        p.step_until(3000, "a party turn", || p.told(POINT).is_some());
+    } else {
+        p.step_until(3000, "the barrier", || p.told(READY).is_some());
+    }
+    // a load, the title and a map jump are refused in a battle, as in any other, and end no sharing: it is left first
+    let load = || unsafe { ffxu_request_load_pack(p.g, own.as_ptr(), PACK as u32, 0) };
+    let mut said = vec![0; 4096];
+    let mut loaded = || unsafe { ffxu_take_save_load(p.g, said.as_mut_ptr(), 4096) };
+    assert_eq!(load(), 1);
+    assert_eq!(unsafe { ffxu_request_title(p.g) }, 1);
+    unsafe { ffxu_request_map_jump(p.g, 0x46, 0) };
+    (0..60).for_each(|_| p.step());
+    assert_eq!(loaded(), -1);
+    assert_eq!((p.memory(STATUS, 1)[0], abandoned()), (if point { 1 } else { 0x16 }, 0), "{}", p.results());
+    if how == "stop" {
+        let from = Instant::now();
+        p.stop();
+        eprintln!("STOPPED at {at} in {:.1} s", from.elapsed().as_secs_f64());
+        return;
+    }
+    let from = p.update();
+    if how != "devsave" {
+        let took = p.leave(how == "force");
+        eprintln!("LEFT at {at} after {took} updates ({how})");
+        assert_eq!(p.told(END).map(|e| e.a), Some(ABORTED));
+    }
+    match how {
+        "devsave" => assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1),
+        "title" => assert_eq!(unsafe { ffxu_request_title(p.g) }, 1),
+        _ => {
+            p.close_menus();
+            assert_eq!(load(), 1);
+            p.step_until(60, "the load", || loaded() == 1);
+        }
+    }
+    let mut results = String::new();
+    p.step_until(1800, how, || {
+        results += &p.results();
+        p.memory(STATUS, 1) == [0]
+            && match how {
+                // its map is the battle's own
+                "devsave" => results.contains("developer save 7 map 70"),
+                "title" => p.state()["map"] == 0x17,
+                _ => p.story() == story && unsafe { ffxu_load_availability(p.g) } == 1,
+            }
+    });
+    // the game goes on there
+    (0..120).for_each(|_| p.step());
+    eprintln!("LEFT {at} for the {how} in {} updates", p.update() - from - 120);
+    // one that had begun is told by its end alone
+    assert_eq!((abandoned(), p.told(END).map(|e| e.a)), (usize::from(!point), Some(ABORTED)));
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     // named by both: tests run side by side, and two that record alike must not share a file
@@ -897,6 +1047,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k.starts_with("back") => {
             play_handed_back(&folder, k.contains("fiend"), k.contains("rearm"), k.contains("auto"));
         }
+        Some((k, folder)) if k.starts_with("left-") => play_left(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -966,6 +1117,22 @@ fn a_party_turn_that_comes_back_is_the_players() {
     run_all(
         "a_party_turn_that_comes_back_is_the_players",
         &["back-party-disarm-auto", "back-party-rearm-auto", "back-party-disarm", "back-party-rearm"],
+    );
+}
+
+#[test]
+fn a_held_battle_can_be_left() {
+    run_all(
+        "a_held_battle_can_be_left",
+        &["left-load", "left-title", "left-devsave", "left-force", "left-stop"],
+    );
+}
+
+#[test]
+fn a_battle_at_a_waiting_turn_can_be_left() {
+    run_all(
+        "a_battle_at_a_waiting_turn_can_be_left",
+        &["left-point-load", "left-point-title", "left-point-devsave", "left-point-force", "left-point-stop"],
     );
 }
 
