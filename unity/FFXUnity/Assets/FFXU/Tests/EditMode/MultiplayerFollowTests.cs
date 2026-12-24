@@ -807,6 +807,82 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             Assert.That(Warps(lua), Is.Empty, "a window that is still up a moment later");
         }
 
+        // ---- what a frame of it takes --------------------------------------------------------------------------------
+
+        /// <summary>The dearest rooms: a Hunt of sixteen, where each member is looked at to know who hunts.</summary>
+        private ModHost Crowd(string frame, string settings = "{}")
+        {
+            var state = new ModState { Map = Here, Update = 1, SceneBits = 0 };
+            var host = Load(World + "deps.state = nil follow = Follow.new(room, deps) frames, extra = 0, nil ffxu.on('frame', function() now = now + 16 frames = frames + 1 " + frame + " end)", null, state);
+            var members = Enumerable.Range(1, 16).Select(i => new FakeRelay.Member((uint)i, "Player number " + i, spectator: (byte)(i > 8 && i != 9 ? 1 : 0))).ToArray();
+            Hear(host.Find(Id).Script, FakeRelay.RoomJoined("BCDF", "", Hunt, 8, 7, 9, settings, members), FakeRelay.ReplayDone(0));
+            return host;
+        }
+
+        private static (long Most, long Mean) Steps(ModHost host, int frames)
+        {
+            long most = 0, all = 0;
+            for (int i = 0; i < frames; i++)
+            {
+                host.Fire(ModEvent.Frame, 0.016);
+                Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+                long steps = host.Find(Id).Budget.Steps;
+                most = Math.Max(most, steps);
+                all += steps;
+            }
+            return (most, all / frames);
+        }
+
+        [Test]
+        public void AFrameTakesLittleWhateverStands()
+        {
+            foreach (string walk in new[] { "97", "90 + math.floor(frames / 150) % 9", "90 + frames % 9", "7" })
+            {
+                var host = Crowd($"follow:on_host_pose(7, {walk}) follow:on_place(7, 97, 'Besaid - Beach') follow:tick()");
+                var (first, _) = Steps(host, 1); // reads the settings and looks who hunts
+                var (most, mean) = Steps(host, 1000);
+                TestContext.Out.WriteLine($"host in {walk}: first frame {first} steps, then most {most}, mean {mean}");
+                Assert.That(first, Is.LessThan(5000), walk);
+                Assert.That(most, Is.LessThan(1000), walk);
+                if (walk == "97") Assert.That(Offer(host.Find(Id).Script), Is.EqualTo("97"));
+            }
+        }
+
+        [Test]
+        public void TheWorstFramesStayUnderTheLimit()
+        {
+            // no frame of main.lua's has this (room:newest gives one pose a member): 200 in one frame. The loop and the calls
+            // are this test's own, so the same loop over a function that does nothing is taken off.
+            var host = Crowd("local f = follow for i = 1, 200 do f:nothing(7, 97) end");
+            host.Find(Id).Script.DoString("function Follow:nothing(id, map) end");
+            long loop = Steps(host, 300).Most;
+            host = Crowd("local f = follow for i = 1, 200 do f:on_host_pose(7, 97) end f:tick()");
+            long first = Steps(host, 1).Most;
+            var (most, mean) = Steps(host, 300);
+            TestContext.Out.WriteLine($"200 poses in each frame: first frame {first} steps, then most {most}, mean {mean}; {loop} of each are the test's loop");
+            Assert.That(first - loop, Is.LessThan(5000));
+            Assert.That(most - loop, Is.LessThan(2500));
+            Assert.That(first, Is.LessThan(ModBudget.FreeSteps / 2), "the loop included");
+            (most, mean) = Steps(Crowd("for i = 1, 50 do follow:on_host_pose(7, 90 + i % 9) end follow:tick()"), 300);
+            TestContext.Out.WriteLine($"50 other rooms a frame: most {most} steps, mean {mean}");
+            Assert.That(most, Is.LessThan(5000));
+
+            // the settings are read when somebody asks, and this does as soon as they come: 4 KiB is what the relay takes
+            string settings = "{\"guest_encounters_off\":true,\"x\":\"" + new string('y', 4040) + "\"}";
+            host = Crowd("if again then room:take(again) end follow:tick()", settings);
+            host.Find(Id).Script.Globals["body"] = FakeRelay.Text(FakeRelay.RoomUpdated(Hunt, settings));
+            host.Find(Id).Script.DoString("again = proto.decode(body)");
+            (most, mean) = Steps(host, 300);
+            TestContext.Out.WriteLine($"4 KiB of settings a frame: most {most} steps, mean {mean}");
+            Assert.That(most, Is.LessThan(5000));
+
+            // the members' records change all the time: who hunts is found again each frame
+            host = Crowd("follow:on_host_pose(7, 97) room.version = room.version + 1 follow:tick()");
+            (most, mean) = Steps(host, 300);
+            TestContext.Out.WriteLine($"other members each frame: most {most} steps, mean {mean}");
+            Assert.That(most, Is.LessThan(5000));
+        }
+
         /// <summary>No message, no frame and no time takes the player anywhere, whatever a host sends: 500 frames of all of it.</summary>
         [Test]
         public void NothingAHostSendsMovesThePlayer([Values(16, 700, 2500)] int frameMs, [Values(1, 2, 3)] int seed)
