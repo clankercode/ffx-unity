@@ -510,6 +510,7 @@ end)
 
             // 3. Steady-state ffxu.blitz.scorers_version() polling allocates no DynValue per call
             WriteMod("poll-mod", 21, @"
+poll = ffxu.blitz.scorers_version
 local last = -1
 ffxu.on('update', function()
   local v = ffxu.blitz.scorers_version()
@@ -517,20 +518,27 @@ ffxu.on('update', function()
   last = v
 end)
 ");
-            Assert.That(host.Reload("poll-mod").Running, Is.True);
-            host.Fire(ModEvent.Update, 3u); // warm up
+            var pollMod = host.Reload("poll-mod");
+            Assert.That(pollMod.Running, Is.True, pollMod.Error);
+            host.Fire(ModEvent.Update, 3u); // the version is new: read and kept
             host.Fire(ModEvent.Update, 4u); // steady state
+            Assert.That(pollMod.Running, Is.True, pollMod.Error);
+            // The call as Lua makes it, without the event around it. An event allocates on this thread (its dispatch, and
+            // name-mod's handler beside this one), and a window in which this thread allocates is answered with the whole
+            // process's bytes, so any other thread's burst counted against the bound: 60 updates alone read 230,400 B of
+            // the 245,760 allowed, two failed full runs 248,624 and 254,480. Nor did the bound check the call: a number
+            // made on every poll is 3,840 B more in 60.
+            var poll = pollMod.Script.Globals.Get("poll").Callback.ClrCallback;
+            Assert.That(poll(null, null).Number, Is.EqualTo(_services.Scorers.Version).And.GreaterThan(0));
             if (FFXU.Runtime.Allocation.AllocCounter.Available)
             {
-                uint frame = 5;
                 long delta = FFXU.Tests.Allocations.LeastBytes(() =>
                 {
                     long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                    for (int n = 0; n < 60; n++) host.Fire(ModEvent.Update, frame++);
+                    for (int n = 0; n < 60; n++) poll(null, null);
                     return FFXU.Runtime.Allocation.AllocCounter.Since(b0);
                 });
-                // MoonSharp handler dispatch itself has a tiny fixed ceiling; verify it stays well below even 1 DynValue/call
-                Assert.That(delta, Is.LessThan(60L * 4096L), "steady-state scorers_version polling stayed bounded");
+                Assert.That(delta, Is.EqualTo(0), "60 steady-state scorers_version calls");
             }
 
             // 4. Hot reload of an API 21 mod clears and re-registers its card sections cleanly without leaking
