@@ -189,7 +189,7 @@ namespace FFXU.Modding
         {
             var t = new Table(m.Script);
             t.Set("parity1", DynValue.True);
-            t.Set("parity2", DynValue.False);
+            t.Set("parity2", DynValue.True); // lane B612
             t.Set("hash_no_cues", DynValue.True);
             t.Set("fiend_seats", DynValue.True);
             t.Set("overdrives", DynValue.False);

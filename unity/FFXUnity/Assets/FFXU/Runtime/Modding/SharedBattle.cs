@@ -65,10 +65,10 @@ namespace FFXU.Modding
         public enum Phases { Off, Armed, Asked, Loading, Loaded, Running }
 
         /// <summary>The rules this game can play a battle by. The others change the battle itself (late members, pursuers, a
-        /// full party, a duel) or need a random stream this build does not have (ParityV2).</summary>
-        public const byte KnownRules = BattleStart.ParityV1 | BattleStart.NoGameOver | BattleStart.HashNoCues;
+        /// full party, a duel).</summary>
+        public const byte KnownRules = ArmRules | BattleStart.NoGameOver;
         /// <summary>What a host may choose. NoGameOver is the story's word, which the game itself adds.</summary>
-        public const byte ArmRules = BattleStart.ParityV1 | BattleStart.HashNoCues;
+        public const byte ArmRules = BattleStart.ParityV1 | BattleStart.ParityV2 | BattleStart.HashNoCues;
         public const byte KnownFlags = BattleStart.Random | BattleStart.Scripted | BattleStart.FiendTouch | BattleStart.TakeTurns;
         /// <summary>How long a guest's start may wait for its moment (a room that loads, an open menu), as the protocol has it.</summary>
         public const double StartSeconds = 12;
@@ -134,6 +134,8 @@ namespace FFXU.Modding
             if (game is not { Running: true }) return NoGame;
             if (Shared) return "a shared battle runs";
             if ((rules & ~(uint)ArmRules) != 0) return $"this game does not play by the rules 0x{rules & ~(uint)ArmRules:x2}";
+            // the monsters' own stream starts from the seed that ParityV1 puts back: no Start has the one alone
+            if ((rules & BattleStart.ParityV2) != 0) rules |= BattleStart.ParityV1;
             // armed already: only a disarm takes the hold off, and lets a battle go that is held and not read yet
             if (Role != Roles.None) game.Arm(false, 0);
             // what the tap saw before is nobody's business here

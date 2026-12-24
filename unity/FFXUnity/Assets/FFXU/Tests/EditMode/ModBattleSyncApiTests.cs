@@ -136,7 +136,7 @@ namespace FFXU.Tests
                 + "ffxu.log('phase ' .. ffxu.battle_sync.status().phase .. ' ' .. #ffxu.battle_sync.poll())");
             _host.LoadAll(_dir);
             Runs();
-            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true false true false true 4660" }));
+            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true true true false true 4660" }));
             Assert.That(_services.Said[1], Does.StartWith("write false"));
             Assert.That(_services.Said[2], Is.EqualTo("phase off 0"));
         }
@@ -227,6 +227,20 @@ namespace FFXU.Tests
                 Update();
                 Assert.That(Said("ok").Single(), Does.StartWith("ok false"), call);
             }
+        }
+
+        /// <summary>The monsters' own stream (2) is built on the first rule (1), which comes with it: no start has the one alone.</summary>
+        [TestCase(1, 1u)]
+        [TestCase(2, 3u)]
+        [TestCase(3, 3u)]
+        [TestCase(130, 131u)]
+        [TestCase(131, 131u)]
+        public void AHostMayGiveTheMonstersTheirOwnStream(int rules, uint armed)
+        {
+            Load("say('arm', bs.arm('host', " + rules + "))");
+            Update();
+            Assert.That(Said("arm"), Is.EqualTo(new[] { "arm true" }));
+            Assert.That((Game.Armed, Game.Rules, (uint)_host.Battle.Rules), Is.EqualTo((true, armed, armed)));
         }
 
         [Test]

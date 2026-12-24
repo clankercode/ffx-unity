@@ -468,6 +468,7 @@ Mods reach all of this through `ffxu.battle_sync` ([modding.md](modding.md), "AP
 - **A live battle between two games.** Every test here replays a recording: nothing has gone over a network, and no
   player has sat at either side.
 - **The picture of a held battle or a waiting turn.** Not looked at in a real player.
-- **Telling the other players that this game knows ParityV2.** The co-op plugin decides that.
+- **Telling the other players that this game knows ParityV2.** `ffxu.battle_sync.supported().parity2` says so to a mod;
+  the co-op plugin has to carry it to the others.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
   game stay equal for a whole battle; equal hash definitions do not prove that.
