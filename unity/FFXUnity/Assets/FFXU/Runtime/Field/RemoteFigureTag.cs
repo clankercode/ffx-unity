@@ -2,8 +2,9 @@
 // sphere, at a door, behind the leader), so their tags would lie on one another: the nearest figure's tag keeps its
 // place over the head, the others move up over it, or down where the screen ends, past four tags at most: a tag further
 // from its head says little, so the rest fade. Where tags cross (lane mp-figures-polish) the order they were stacked in is
-// kept until the figures are clearly the other way round, and a tag on its way to its place never lies on another: it is
-// held beside the one it meets, then goes over it, and its way back over the head is eased. Pure rectangles, no allocation.
+// kept until the figures are clearly the other way round, and a tag on its way to its place never lies on another, nor on
+// the leader's head: it is held beside the one it meets, then goes over it, and its way back over its own head is eased.
+// Pure rectangles, no allocation.
 #nullable enable
 using System.Collections.Generic;
 using UnityEngine;
@@ -71,9 +72,9 @@ namespace FFXU.Runtime.Field
         }
 
         /// <summary>
-        /// After every tag's <see cref="Step"/>: takes each tag that would be drawn on one before it off that one. Two that were
-        /// side by side stay so while that is near the head; else the tag goes over the other, or under it, as they are
-        /// arranged. The list is <see cref="Arrange"/>'s, as it left it.
+        /// After every tag's <see cref="Step"/>: takes each tag that would be drawn on one before it, or on something taken, off
+        /// that. Two that were side by side stay so while that is near the head; else the tag goes over the other, or under it,
+        /// as they are arranged. The list is <see cref="Arrange"/>'s, as it left it.
         /// </summary>
         public static void Settle(List<RemoteFigureTag> tags, List<Rect> taken, float w, float h)
         {
@@ -84,14 +85,14 @@ namespace FFXU.Runtime.Field
                 if (!t.Placed) continue;
                 var at = t.Drawn;
                 bool moved = false, clear = false;
-                for (int step = 0; step <= 2 * i; step++)
+                for (int step = 0; step <= 2 * (i + taken.Count); step++)
                 {
                     var other = Under(tags, i, at);
-                    if (other == null) { clear = true; break; }
-                    var o = other.Drawn;
-                    if (!moved && t.Beside(other, at, o, taken, w, out float x)) { at.x = x; continue; }
+                    var o = other != null ? other.Drawn : default;
+                    if (other == null && !Under(taken, at, out o)) { clear = true; break; }
+                    if (!moved && t.Beside(other != null ? t.SideOf(other) : t.SideOf(o), at, o, taken, w, out float x)) { at.x = x; continue; }
                     if (!moved) { moved = true; at.x = t.Wanted.x + t.Aside; }
-                    at.y = t.Over(other) ? o.yMin - Gap - at.height : o.yMax + Gap;
+                    at.y = (other != null ? t.Over(other) : t.Over(o)) ? o.yMin - Gap - at.height : o.yMax + Gap;
                 }
                 // squeezed between others: its arranged place, unseen until there is a way to it
                 if (!clear || at.y < 0f || at.yMax > h) { clear = false; at = t.Box; }
@@ -117,24 +118,50 @@ namespace FFXU.Runtime.Field
             return null;
         }
 
+        /// <summary>The first taken rectangle that <paramref name="at"/> would lie on.</summary>
+        private static bool Under(List<Rect> taken, in Rect at, out Rect on)
+        {
+            for (int i = 0; i < taken.Count; i++)
+                if (Near(at, taken[i], 0f)) { on = taken[i]; return true; }
+            on = default;
+            return false;
+        }
+
         /// <summary>Whether it passes over another tag, not under it: as they are arranged where one is stacked on the other, else
         /// (it is on its way back to its head) on the side it was on, so it does not drop through the other.</summary>
         private bool Over(RemoteFigureTag other) => _was && other._was && !Stacked(this, other)
             ? _last.yMin <= other._last.yMin : Box.y <= other.Box.y;
 
-        /// <summary>The place beside <paramref name="other"/>, on the side it was on in the last frame; false when they were not side
-        /// by side, and where that is too far from the head, off the screen or on something taken.</summary>
-        private bool Beside(RemoteFigureTag other, Rect at, in Rect o, List<Rect> taken, float w, out float x)
+        /// <summary>The same for something taken: it has no last frame, so where it is now stands for that.</summary>
+        private bool Over(in Rect o) =>
+            (_was && !Stacked(Wanted, o) ? _last.center.y : Box.center.y) <= o.center.y;
+
+        /// <summary>The side of another tag it was on in the last frame: 1 right, -1 left, 0 when they were not side by side.</summary>
+        private int SideOf(RemoteFigureTag other)
         {
-            x = at.x;
-            if (!_was || !other._was) return false;
-            if (_last.xMin >= other._last.xMax - 0.01f) x = o.xMax;
-            else if (_last.xMax <= other._last.xMin + 0.01f) x = o.xMin - at.width;
-            else return false;
-            if (Mathf.Abs(x - Wanted.x) > MaxAside || x < 0f || x + at.width > w) return false;
+            if (!_was || !other._was) return 0;
+            if (_last.xMin >= other._last.xMax - 0.01f) return 1;
+            return _last.xMax <= other._last.xMin + 0.01f ? -1 : 0;
+        }
+
+        /// <summary>The same for something taken. It may have moved onto the tag since: they were side by side when the way out
+        /// is shorter sideways than up or down.</summary>
+        private int SideOf(in Rect o)
+        {
+            if (!_was) return 0;
+            float right = _last.xMin - o.xMax, left = o.xMin - _last.xMax;
+            if (Mathf.Max(right, left) < Mathf.Max(_last.yMin - o.yMax, o.yMin - _last.yMax)) return 0;
+            return right >= left ? 1 : -1;
+        }
+
+        /// <summary>The place beside <paramref name="o"/> on a side of it (<c>SideOf</c>); false without a side, and where that is
+        /// too far from the head, off the screen or on something taken.</summary>
+        private bool Beside(int side, Rect at, in Rect o, List<Rect> taken, float w, out float x)
+        {
+            x = side > 0 ? o.xMax : o.xMin - at.width;
+            if (side == 0 || Mathf.Abs(x - Wanted.x) > MaxAside || x < 0f || x + at.width > w) return false;
             at.x = x;
-            for (int i = 0; i < taken.Count; i++) if (Near(at, taken[i], 0f)) return false;
-            return true;
+            return !Under(taken, at, out _);
         }
 
         /// <summary>
@@ -167,8 +194,9 @@ namespace FFXU.Runtime.Field
             a._ranked && b._ranked && Stacked(a, b) ? SwapSlack : DepthSlack;
 
         /// <summary>Whether one has to be over the other: over their heads they would share some of the screen's width.</summary>
-        private static bool Stacked(RemoteFigureTag a, RemoteFigureTag b) =>
-            a.Wanted.xMin < b.Wanted.xMax + Gap && b.Wanted.xMin < a.Wanted.xMax + Gap;
+        private static bool Stacked(RemoteFigureTag a, RemoteFigureTag b) => Stacked(a.Wanted, b.Wanted);
+
+        private static bool Stacked(in Rect a, in Rect b) => a.xMin < b.xMax + Gap && b.xMin < a.xMax + Gap;
 
         public static Rect Clamp(Rect r, float w, float h)
         {

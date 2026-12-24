@@ -580,21 +580,29 @@ public sealed class RemoteFigureTests
 
     // ---- the tags of figures that cross ----------------------------------------------------------------------------------
 
-    /// <summary>One frame of the stage's: arranged, moved on, settled. Every tag that is seen is clear of every other.</summary>
+    /// <summary>How far two rectangles lie on each other, the shorter way out; negative while they are apart.</summary>
+    private static float Overlap(Rect a, Rect b) =>
+        Mathf.Min(Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin), Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin));
+
+    /// <summary>One frame of the stage's: arranged, moved on, settled. Every tag that is seen is clear of every other and of
+    /// what is taken (the leader's head).</summary>
     private static void Frame(List<RemoteFigureTag> tags, List<Rect> taken, float dt, bool first, string when)
     {
         RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
         for (int i = 0; i < tags.Count; i++) tags[i].Step(dt, first);
         RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
         for (int i = 0; i < tags.Count; i++)
+        {
+            if (!tags[i].Placed || tags[i].Alpha < 0.02f) continue;
+            var a = tags[i].Drawn;
             for (int k = i + 1; k < tags.Count; k++)
             {
-                if (!tags[i].Placed || !tags[k].Placed || tags[i].Alpha < 0.02f || tags[k].Alpha < 0.02f) continue;
-                var a = tags[i].Drawn;
+                if (!tags[k].Placed || tags[k].Alpha < 0.02f) continue;
                 var b = tags[k].Drawn;
-                float over = Mathf.Min(Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin), Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin));
-                Assert.That(over, Is.LessThan(0.05f), when + ": " + a + " lies on " + b);
+                Assert.That(Overlap(a, b), Is.LessThan(0.05f), when + ": " + a + " lies on " + b);
             }
+            foreach (var r in taken) Assert.That(Overlap(a, r), Is.LessThan(0.05f), when + ": " + a + " lies on what is taken, " + r);
+        }
     }
 
     private static void At(RemoteFigureTag t, float x, float y, float depth)
@@ -632,6 +640,30 @@ public sealed class RemoteFigureTests
             Assert.That(t.Drawn.y, Is.EqualTo(t.Wanted.y).Within(0.1f));
             Assert.That(t.Alpha, Is.GreaterThan(0.99f));
         }
+    }
+
+    [Test]
+    public void ATagPassesTheLeadersHeadWithoutLyingOnItOrBlinking([Values(-1f, 0f, 60f)] float beside, [Values(150f, 300f, 600f)] float speed,
+        [Values(30, 60, 144)] int fps)
+    {
+        // a figure runs past the leader, alone (-1) or past another that stands so many pixels from the leader
+        var runner = Tag(340f, 304f, 60f, 54f);
+        var tags = new List<RemoteFigureTag> { runner };
+        if (beside >= 0f) tags.Add(Tag(640f + beside, 300f, 60f, 60f));
+        var taken = new List<Rect> { new Rect(630f, 250f, 20f, 36f) };
+        float dt = 1f / fps, faint = 0f, aside = 0f;
+        float most = Mathf.Max(speed * dt, RemoteFigureTag.MaxAside * (1f - Mathf.Exp(-dt / 0.06f))) + 0.5f;
+        for (int i = 0; i * dt < 600f / speed + 0.5f; i++)
+        {
+            At(runner, Mathf.Min(940f, 340f + speed * i * dt), 304f, 54f);
+            Frame(tags, taken, dt, i == 0, "frame " + i);
+            Assert.That(Mathf.Abs(runner.Aside - aside), Is.LessThanOrEqualTo(most), "sideways in one frame, frame " + i);
+            aside = runner.Aside;
+            Assert.That(runner.Alpha, Is.GreaterThanOrEqualTo(faint), "it does not blink, frame " + i);
+            faint = runner.Alpha;
+        }
+        Assert.That(runner.Drawn.x, Is.EqualTo(runner.Wanted.x).Within(0.1f), "over its head again");
+        Assert.That(runner.Drawn.y, Is.EqualTo(runner.Wanted.y).Within(0.1f));
     }
 
     [TestCase(3, 60)]
