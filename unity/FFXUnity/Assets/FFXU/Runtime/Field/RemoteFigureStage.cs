@@ -48,6 +48,8 @@ namespace FFXU.Runtime.Field
             /// <summary>A fiend's (lane mp-fiends-host): the motion it stands in, null for its rest pose, and the elements its
             /// rigid parts belong to.</summary>
             public ReserveIdle.Clip? Stance;
+            /// <summary>How far a fiend at rest is raised to stand on the ground (<see cref="SetDown"/>).</summary>
+            public float Raised;
             public Task<ushort[]>? Bases;
             public Body(int member, string model) { Member = member; Model = model; Clips = RemoteFigures.StandardModel(member); }
             public Body(string fiend) { Model = Clips = fiend; }
@@ -314,6 +316,7 @@ namespace FFXU.Runtime.Field
                 b.Make = null;
                 if (!done.IsCompletedSuccessfully || done.Result is not { } made) { FailFiend(v, b); return; }
                 Put(v, b, made);
+                b.Raised = SetDown(made, b.Stance);
                 if (b.Bones!.RigidCount > 0 && b.Bases is { IsCompletedSuccessfully: true } bases) b.Bones.AttachClipBases(bases.Result);
                 Swap(v, b, made);
                 return;
@@ -471,7 +474,7 @@ namespace FFXU.Runtime.Field
             var feet = Stand(v, s, s.Snapped || !v.WasShown, dt);
             var turn = RemoteFigures.Turn(s.Facing);
             var body = v.Drawn;
-            if (!(body != null ? InView(planes, feet, turn, body.Model) : InView(planes, feet))) return false;
+            if (!(body != null ? InView(planes, feet + new Vector3(0f, body.Raised, 0f), turn, body.Model) : InView(planes, feet))) return false;
             v.Root.transform.SetPositionAndRotation(feet, turn);
             if (!v.Root.activeSelf) v.Root.SetActive(true);
             v.WasShown = true;
@@ -493,6 +496,18 @@ namespace FFXU.Runtime.Field
         internal static void PoseFiend(StateView3D.BoneDriver bones, ReserveIdle.Clip? stance, double elapsed)
         {
             if (stance != null) bones.Play(stance, RemoteFigures.ClipSeconds(elapsed, stance.Length));
+        }
+
+        /// <summary>
+        /// Sets a fiend without a stance on the ground, and answers by how much it was raised. A stance has the feet at the
+        /// root; a rest pose may have its origin at the hips (m248, m249, m250) and would stand in the ground to its waist.
+        /// </summary>
+        internal static float SetDown(ClassicLibrary.Instance made, ReserveIdle.Clip? stance)
+        {
+            float under = stance == null && made.HasLocalBounds ? -made.LocalBounds.min.y : 0f;
+            if (!(under > 0f) || !float.IsFinite(under)) return 0f;
+            made.Root.transform.localPosition = new Vector3(0f, under, 0f);
+            return under;
         }
 
         /// <summary>The same for a model of any size: by its own bounds once they are known.</summary>
