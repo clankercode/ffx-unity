@@ -1512,6 +1512,43 @@ fn play_replaced_start(folder: &Path) {
     p.stop();
 }
 
+/// A game that is behind gets each command, and the plain one after it, before the battle begins. A game that was there
+/// in time played the command and refused the plain one as late, so here too the recorded battle comes out. `bad`: the
+/// first command cannot be used, and the plain one behind it takes its place with nobody asked again.
+fn play_behind(folder: &Path, bad: bool) {
+    let r = recording();
+    let p = Play::guest(folder, &r, seated(REMOTE, 0));
+    let battle = p.status().battle;
+    let mut commands = r.commands.clone();
+    if bad {
+        commands.truncate(1);
+        commands[0].2[0x10..0x14].fill(0xff);
+    }
+    for c in &commands {
+        let at = Event { turn: c.0, a: c.1, point: c.4, ..Event::default() };
+        assert_eq!((p.submit(battle, c), p.plain(battle, &at)), (0, 0), "a command, and the plain one behind it");
+    }
+    p.through_the_barrier(0);
+    if !bad {
+        p.step_until(9000, "the battle's end", || p.status().running == 0);
+        let given: Vec<_> = p.commands().iter().map(|c| (c.turn, c.actor, c.block.to_vec(), c.gil, c.point)).collect();
+        assert_eq!((given, p.turns(), p.told(UNFIT)), (r.commands, r.turns, None));
+        eprintln!("BEHIND: every command with a plain one behind it: the recorded battle");
+        return p.stop();
+    }
+    let c = &commands[0];
+    p.step_until(3000, "the menu point", || p.told(POINT).is_some());
+    let from = p.update();
+    p.step_until(600, "the turn after the bad command", || p.status().turn > c.0);
+    let e = p.told(UNFIT).expect("the bad command is told");
+    assert_eq!((e.turn, e.a, e.b, e.point), (c.0, c.1, 5, c.4));
+    let given = p.commands()[0];
+    assert_eq!((given.turn, given.actor, given.point, given.from, given.taken), (c.0, c.1, c.4, 1, 1));
+    assert_eq!((given.block[3], given.gil), (0, 0), "the plain one");
+    eprintln!("BEHIND: bad and plain before the menu point: the next turn came {} updates after it", p.update() - from);
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     // named by both: tests run side by side, and two that record alike must not share a file
@@ -1535,6 +1572,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "commanded-7" => play_commanded(&folder, 7, false, false),
         Some((k, folder)) if k == "commanded-early-7" => play_commanded(&folder, 7, false, true),
         Some((k, folder)) if k.starts_with("menu-") => play_menu(&folder, tour(&k), if k == SISTERS.0 { 20 } else { 6 }),
+        Some((k, folder)) if k.starts_with("behind") => play_behind(&folder, k.contains("bad")),
         Some((k, folder)) if k == "unfit" => play_unfit(&folder),
         Some((k, folder)) if k == "wild" => play_wild(&folder),
         Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
@@ -1676,6 +1714,11 @@ fn the_sisters_own_commands_are_accepted() {
         })
         .collect();
     assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+#[test]
+fn a_plain_command_behind_a_queued_one_is_used_only_when_that_is_unfit() {
+    run_all("a_plain_command_behind_a_queued_one_is_used_only_when_that_is_unfit", &["behind-bad", "behind-good"]);
 }
 
 #[test]

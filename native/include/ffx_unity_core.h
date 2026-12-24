@@ -544,14 +544,16 @@ int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t cou
  * while the turn waits, or while its window is open and nothing is chosen yet, is used at the next update, and the
  * window closes. What was queued for a menu point goes when that is over. block is FFXU_BATTLE_COMMAND_BLOCK bytes with
  * the actor in block[0] and at most 3 in block[3]. A null block is the plain command, which leaves the choice to the
- * game, with no gil. Returns 0 when queued, else FFXU_BATTLE_COMMAND_*.
+ * game, with no gil. It alone may also be queued behind another command for the same menu point, and is used only if
+ * that one is refused there: a game that is behind has the host's answer to a bad command before it met the command.
+ * Returns 0 when queued, else FFXU_BATTLE_COMMAND_*.
  *
  * The rest of the block is checked at the menu point, against the battle as it is then: only what the game's own menu
  * could have given this actor now is used (its commands, items the party holds, targets the cursor offers, the gil
  * there is), for a monster one of its own record's moves. The answer is the same in every game of the battle: no
  * setting and no window of this game counts. The plain command always is one. For any other an UNFIT event tells why
- * and nothing takes its place: the turn goes on waiting (or the window stays), and the menu point has room for another
- * command. Who may command whom is not checked here. */
+ * and nothing takes its place but a plain command queued behind it: the turn goes on waiting (or the window stays), and
+ * the menu point has room for another command. Who may command whom is not checked here. */
 #define FFXU_BATTLE_EVENT_COMMAND 9u
 #define FFXU_BATTLE_EVENT_UNFIT 11u /* a queued command was not used: a = the actor, b = why */
 #define FFXU_BATTLE_UNFIT_SHAPE 1u    /* bytes the menu never sets, another number of entries than the command has */
@@ -568,7 +570,7 @@ int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t cou
 #define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn or point 0, a wrong size */
 #define FFXU_BATTLE_COMMAND_LATE 3      /* its menu point is over */
 #define FFXU_BATTLE_COMMAND_FULL 4      /* 256 wait for turns to come already; never for the running turn */
-#define FFXU_BATTLE_COMMAND_DUPLICATE 5 /* one waits for this menu point already */
+#define FFXU_BATTLE_COMMAND_DUPLICATE 5 /* one waits for this menu point already; never the plain one behind another */
 #define FFXU_BATTLE_COMMAND_FAR 6       /* more than 64 turns or menu points ahead */
 typedef struct ffxu_battle_command { /* 112 bytes */
     uint64_t seq;

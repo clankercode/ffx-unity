@@ -272,8 +272,13 @@ leaves the choice to the game.
 
 **Refused at once** (`FFXU_BATTLE_COMMAND_*`), by what needs no game: no shared battle or another battle's number; a
 menu point that is over; a block that is not the actor's or has more than 3 entries; a second one for the same menu
-point; more than 64 turns or menu points ahead; more than 256 waiting for turns to come. The running turn's command
-always has room, so nobody can fill the queue and lock the others out.
+point, but for the plain one (next); more than 64 turns or menu points ahead; more than 256 waiting for turns to come.
+The running turn's command always has room, so nobody can fill the queue and lock the others out.
+
+**The plain command may wait behind another** for the same menu point, one of them. It is used only when the other is
+refused there, at the same moment, with nobody asked again. A game that is behind needs this: it has both a bad command
+and the host's plain one before its own menu point, where the games ahead refused the first and played the second. When
+the other one is good, the plain one is never used, as in the games ahead, which refused it as late.
 
 **Refused at the menu point** (`src/battle_sync/allow.rs`). The game trusts its menu: a wrong ID or target can hang it,
 end it, or spend the party's gil. So the block is checked on the game's thread, against the battle as it is then, before
@@ -293,8 +298,10 @@ the game sees it. It is a list of what may be, taken from the menu's own steps; 
 - **The same answer in every game.** Only the battle's state and its save block are read, never a setting, the language,
   this game's own menu or its debug switches.
 - **A refused command is not replaced.** An `UNFIT` event tells the turn, the actor, the menu point and why
-  (`FFXU_BATTLE_UNFIT_*`), in every game alike, and the turn goes on waiting. The host's plain command, which is always
-  accepted, then resolves it. Or another command does: the menu point has room again.
+  (`FFXU_BATTLE_UNFIT_*`), in every game alike, and the turn goes on waiting. The host's plain command, which always
+  fits, then resolves it, whether it comes after the `UNFIT` or waited behind the refused one. Or another command does:
+  the menu point has room again. But only the plain one may be sent before that game's own `UNFIT`: any other is refused
+  as a second one while the bad one still waits.
 - Who may command whom, and which of two came first, need the seats and the relay's order. The caller checks those.
 
 Limits:
@@ -316,6 +323,8 @@ Tested on the real game:
   escape.
 - The Magus Sisters, summoned and each commanded once in her own window, then replayed from another save: once with half
   of the commands sent early, once with all of them. No command was refused and every turn was equal.
+- A bad command and the plain one behind it, both sent before the battle began: the plain one was played at the menu
+  point. A plain one behind every recorded command changed nothing.
 - Review 1's five blocks that ended or hung the game are refused, and the battle then comes out as recorded.
 - 2,690 random blocks and 2,690 of the menu's with one field changed, over 44 menu points of two battles (party, aeon
   and monsters). None of the random ones was used, 40 of the changed ones were. Both battles went on to their end.

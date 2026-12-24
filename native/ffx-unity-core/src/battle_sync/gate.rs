@@ -16,7 +16,8 @@
 //! menu point as a party member's does.
 //!
 //! **Order.** A command queued for this menu point wins ([`super::commands`]) if the actor could have been given it
-//! ([`super::allow`]); without one the seat decides. One that is refused is told and nothing takes its place.
+//! ([`super::allow`]); without one the seat decides. One that is refused is told, and nothing takes its place but the
+//! plain command, if that waits behind it.
 //!
 //! **Number.** An actor can come to a menu point more than once in a turn (switched out and in again), so each is
 //! numbered from 1 for its turn and actor, and a command is for one of them.
@@ -198,20 +199,30 @@ fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
     #[allow(clippy::cast_possible_truncation)] // an actor's slot
     let actor = args.arg(Conv::Cdecl, 0) as u8;
     let turn = lock().turn.turn;
-    let (point, new, owner, given) = {
+    let (point, new, owner) = {
         let mut d = drive();
         if d.battle.is_none() {
             drop(d);
             return next.call(e, args);
         }
         let (point, new) = d.gate.arrive(turn, actor);
-        (point, new, d.gate.owner(actor), d.gate.queue.take(&point))
+        (point, new, d.gate.owner(actor))
     };
     if new {
         let update = e.shared().clock.frame();
         tell(|s| s.event_at(EVENT_POINT, update, [u32::from(actor), owner as u32, 0], point.number));
     }
-    if given.is_some_and(|c| give(e, &point, &c)) || point.waits { Ret::eax(1) } else { next.call(e, args) }
+    if give_queued(e, &point) || point.waits { Ret::eax(1) } else { next.call(e, args) }
+}
+
+/// Gives the first command queued for the menu point that fits; whether there was one.
+fn give_queued(e: &mut Exec, point: &Point) -> bool {
+    while let Some(command) = change(|d| d.gate.queue.take(point)) {
+        if give(e, point, &command) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Gives a queued command to the game, if it is one the actor could have been given; else says why not.
@@ -276,7 +287,7 @@ fn look_again(e: &mut Exec) {
     });
     match then {
         Some(Then::Command(point, command)) => {
-            give(e, &point, &command);
+            let _ = give(e, &point, &command) || give_queued(e, &point);
         }
         Some(Then::Plain(point)) => {
             let plain = commands::Given::plain(turn, point.actor, point.number);

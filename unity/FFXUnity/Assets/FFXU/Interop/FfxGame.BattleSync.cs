@@ -142,7 +142,7 @@ namespace FFXU.Interop
             Late = 3,
             /// <summary>Too many wait for turns to come; never for the running one.</summary>
             Full = 4,
-            /// <summary>One waits for this menu point already.</summary>
+            /// <summary>One waits for this menu point already, and this is not the plain one behind another.</summary>
             Duplicate = 5,
             /// <summary>More than 64 turns or menu points ahead.</summary>
             Far = 6,
@@ -297,6 +297,7 @@ namespace FFXU.Interop
         /// event's <c>MenuPoint</c>) in <paramref name="turn"/> of the running shared battle:
         /// <see cref="BattleSyncCommandBlock"/> bytes, or null for the plain command, which leaves the choice to the game.
         /// One the actor could not have been given then is not used, which an Unfit event tells, and the turn waits on.
+        /// The plain command may be queued behind another one, and is used only if that one is not.
         /// Who may send it is the caller's to check.
         /// </summary>
         public BattleSyncReject SubmitBattleSync(uint battle, uint turn, uint actor, uint point, byte[]? block, int gil = 0)
