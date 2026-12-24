@@ -297,10 +297,11 @@ function lobby:room_items(items)
   items[#items + 1] = { "row", "Code", room.code, color = "gold" }
   items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
   if room.mode == Room.COOP then
-    local values = room:settings().values
-    local limit = values.turn_timeout_s
-    items[#items + 1] = { "row", "Turns", (values.take_turns and "taken in turn" or "own characters")
-      .. (limit > 0 and ", " .. limit .. " s each" or ", no limit") }
+    local known = room:known() -- (they are read where their price is set aside: lib/battle.lua)
+    local values = known and known.values
+    local limit = values and values.turn_timeout_s
+    items[#items + 1] = { "row", "Turns", values and (values.take_turns and "taken in turn" or "own characters")
+      .. (limit > 0 and ", " .. limit .. " s each" or ", no limit") or "-" }
     local shared, why = self.app.shares()
     items[#items + 1] = { "text", shared and "Battles are shared." or why or "Looking who can share battles...", id = "shares",
       color = shared and "good" or "gold" }
