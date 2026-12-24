@@ -982,6 +982,24 @@ end
             Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("b3", "3")), "the fake game stops the test at a borrow of either");
         }
 
+        /// <summary>The same when there is not enough to spare for a new look: then nobody is asked, instead of by the old one.</summary>
+        [Test]
+        public void WithoutTheStepsForALookNobodyIsAskedByAnOldOne()
+        {
+            var lua = Lua(People);
+            Join(lua);
+            Hear(lua, From(7, Scene(1, 7, 0, Three)));
+            Run(lua, 1100, 10);
+            Assert.That(Calls(lua), Is.EqualTo("b3"));
+            lua.DoString("actors[1].player, actors[3].player = false, true put(5, 0x2020)");
+            for (int i = 0; i < 5; i++)
+            {
+                Hear(lua, From(7, Scene(2, 7, 0, Three, Four, Five)));
+                lua.DoString("for i = 1, 50 do now = now + 10 mirror:tick(state, 3000) end");
+            }
+            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("", "3")), "the fake game stops the test at a borrow of either");
+        }
+
         [Test]
         public void OneSceneAtATime()
         {
@@ -1687,6 +1705,20 @@ end
             Hear(lua, Pose(5, 4, 0x2018));
             Walk(lua, 1500);
             Assert.That((Calls(lua), Get(lua, "possess.count")), Is.EqualTo(("", "0")));
+        }
+
+        /// <summary>The news and their next pose may come in one frame of ours.</summary>
+        [Test]
+        public void WhoOnlyWatchesFromNowOnGivesTheirPersonBack()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 100);
+            Assert.That(Calls(lua), Is.EqualTo("b4"));
+            Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(5, "Wakka", spectator: 1)), Pose(5, 4, 0x2018));
+            Walk(lua, 32);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r4", Ourselves)));
         }
 
         /// <summary>A lost link (2) or one that is away (3): their last pose would keep the person standing about for ten seconds.</summary>
