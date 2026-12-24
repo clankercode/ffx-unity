@@ -2,14 +2,17 @@
 -- the relay keeps it for whoever joins later, and every other client drops the channel unread.
 --
 -- Payload: "FFXU", u8 version, u8 count and as many names (u16 length, UTF-8) of battle features, u8 length and the bytes
--- of the game data's hash (none yet). A later version only adds to the end: what follows is ignored.
+-- of the game data's hash. A later version only adds to the end: what follows is ignored.
 local bytes = ffxu.bytes
 local announce = {}
 announce.__index = announce
 
 announce.MAGIC, announce.VERSION = "FFXU", 1
--- The battle features this build can play: none so far, so nobody may count on one.
-announce.FEATURES = {}
+-- The battle features this game can play and its data's hash, as lib/battle_proto.lua sets them: none without
+-- ffxu.battle_sync, so nobody may count on one.
+announce.FEATURES, announce.DATA_HASH = {}, ""
+-- The one mode besides Wander this version shares battles in: Co-op.
+announce.COOP = 1
 -- How long a member of an FFXU battle room may take to announce itself before a client that came by code leaves.
 announce.WAIT_MS = 5000
 -- "Too fast" from the relay within SAID_MS of our announce may mean that it dropped it unread: it goes out again AGAIN_MS
@@ -56,7 +59,7 @@ end
 
 function announce:pay()
   if not self.owed or self.not_before and self.clock() < self.not_before then return end
-  local m = self.room:relay(self.room.ANNOUNCE, 0, 1, announce.encode(announce.FEATURES, ""))
+  local m = self.room:relay(self.room.ANNOUNCE, 0, 1, announce.encode(announce.FEATURES, announce.DATA_HASH))
   if not m or self.send(m) then self.owed, self.not_before, self.said_ms = false, nil, self.clock() end
 end
 
@@ -68,8 +71,8 @@ function announce:dropped()
   return true
 end
 
--- May this version stay in a room of this mode? In any, once it can play a shared battle.
-function announce.plays(mode, wander) return mode == wander or #announce.FEATURES > 0 end
+-- May this version stay in a room of this mode? In a Co-op one only when this game can play a shared battle.
+function announce.plays(mode, wander) return mode == wander or mode == announce.COOP and #announce.FEATURES > 0 end
 
 -- A payload from a member (the room's "announce" event). One that does not read marks nobody.
 function announce:heard(member, payload)
