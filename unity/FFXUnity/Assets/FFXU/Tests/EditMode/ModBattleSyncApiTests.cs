@@ -348,6 +348,33 @@ namespace FFXU.Tests
             Assert.That(Said("take").Last(), Is.EqualTo("take true nil"), "over: it may again");
         }
 
+        /// <summary>The player can switch a file mod on between two battles, long after the mod armed.</summary>
+        [Test]
+        public void WhatCameAfterArmingIsSeenWhenABattleStarts()
+        {
+            Load("n = n + 1 if n == 1 then say('arm', bs.arm('host')) bs.set_seats{} elseif n == 2 then say('body', bs.start_message{ battle = 1 }) say('arm', bs.arm(nil)) end", "n = 0");
+            Update();
+            Game.OwnBattle();
+            Tick();
+            _services.Changer = "the file mod Hard mode replaces game files";
+            Update();
+            Assert.That(Said("body"), Is.EqualTo(new[] { "body nil the file mod Hard mode replaces game files" }));
+
+            byte[] body = StartCodec.Write(Start(), out _);
+            Clean();
+            Make();
+            Load("n = n + 1 if n == 1 then say('arm', bs.arm('guest')) bs.set_seats{ [1] = 'local' } else for _, b in ipairs(link:poll()) do say('apply', bs.apply_start(b:sub(2))) end end", "n = 0");
+            Update();
+            var message = new byte[body.Length + 1];
+            message[0] = 0x9E;
+            body.CopyTo(message, 1);
+            _dialer.Say(_link, message);
+            _services.Changer = "the enemy editor's changes are in use (2 files)";
+            Update();
+            Assert.That(Said("apply"), Is.EqualTo(new[] { "apply false the enemy editor's changes are in use (2 files)" }));
+            Assert.That(Game.Calls, Has.None.EqualTo("borrow"));
+        }
+
         [Test]
         public void NoCheatAndNoGearMarkWhileTheSaveIsAnotherPlayers()
         {
