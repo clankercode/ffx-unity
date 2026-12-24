@@ -70,7 +70,11 @@ namespace FFXU.Interop
         }
 
         [Serializable]
-        public sealed class EncounterZoneFormation { public int id, weight; }
+        public sealed class EncounterZoneFormation
+        {
+            /// <summary>The weight is the one in use on the map the game rolls by now, else the shipped default.</summary>
+            public int id, weight;
+        }
 
         private bool _noEncounters;
 
