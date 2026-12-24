@@ -103,7 +103,7 @@ namespace FFXU.Tests
         {
             var lua = Module();
             Assert.That(Answer(lua(Room + "return rally.allowed({ rally = true }, members, 9, { [7] = { caps2 = 8 }, [8] = { caps2 = 0 } })")), Does.Contain("Bea"));
-            Assert.That(Answer(lua(Room + "return rally.allowed({ rally = true }, members, 9, { [8] = { caps2 = 8 } })")), Does.Contain("Mira"));
+            Assert.That(Answer(lua(Room + "return rally.allowed({ rally = true }, members, 9, { [8] = { caps2 = 8 } })")), Does.Contain("Mira").And.Contain("not know yet"));
             Assert.That(Answer(lua("return rally.allowed({ rally = true }, { { id = 9, name = 'Tidus' } }, 9, {})")), Is.EqualTo("true"), "nobody else is there");
         }
 
@@ -170,26 +170,42 @@ namespace FFXU.Tests
             var lua = Module();
             string late = turn == 0 ? "" : $"0:5@{turn} 1:3@{turn}";
             string line = turn == 0 ? "050304 / 050304 / 02060100 / " : "050304 / FFFF04 / 020601000503 / ";
-            foreach (string pose in new[] { At(units), At(0, 0, -units), At(0, units) })
+            foreach (string pose in new[] { At(units), At(0, 0, -units), At(-units, 5000) })
                 Assert.That(Plan(lua(Planned(pose))), Is.EqualTo(line + late), pose);
         }
 
         [Test]
-        public void HeightCountsAsFarAsTheGroundDoes()
+        public void OnlyTheWayOverTheGroundCountsNotTheHeight()
         {
-            // 200 along x, 200 up and 100 along z: 300 in all
             var lua = Module();
-            Assert.That(Plan(lua(Planned(At(200, -200, 100)))), Does.EndWith("/ "));
-            Assert.That(Plan(lua(Planned(At(200, -200, 101)))), Does.EndWith("/ 0:5@1 1:3@1"));
+            foreach (double y in new[] { 301.0, -400, 3000, -100000 })
+                Assert.That(Plan(lua(Planned(At(0, y)))), Is.EqualTo("050304 / 050304 / 02060100 / "), y + " above or below is near");
+            // 180 along x and 240 along z: 300 over the ground, whatever the height
+            Assert.That(Plan(lua(Planned(At(180, -400, 240)))), Does.EndWith("/ "));
+            Assert.That(Plan(lua(Planned(At(180, -400, 241)))), Does.EndWith("/ 0:5@1 1:3@1"));
         }
 
         [TestCase("[7] = { room = 224, x = 0, y = 0, z = 0, fresh = true }", TestName = "Another room")]
         [TestCase("[7] = { room = 223, x = 0, y = 0, z = 0, fresh = false }", TestName = "An old Pose")]
         [TestCase("[7] = { room = 223, x = 0, y = 0, z = 0 }", TestName = "A Pose nobody says is new")]
         [TestCase("[7] = { room = 223, x = 0/0, y = 0, z = 0, fresh = true }", TestName = "A place that is no number")]
+        [TestCase("[7] = { room = 223, x = 0, y = 0, z = 0, fresh = true, state = 16 }", TestName = "Loading, near")]
+        [TestCase("[7] = { room = 223, x = 3000, y = 0, z = 0, fresh = true, state = 16 }", TestName = "Loading, far")]
+        [TestCase("[7] = { room = 223, x = 0, y = 0, z = 0, fresh = true, state = 32 }", TestName = "No player to see")]
         [TestCase("", TestName = "No Pose")]
         public void WhoseWayIsNotKnownComesAtTheFourthMenu(string poses) =>
             Assert.That(Plan(Module()(Planned(poses))), Is.EqualTo("050304 / FFFF04 / 020601000503 / 0:5@4 1:3@4"));
+
+        [Test]
+        public void OfAPosesStatesOnlyLoadingAndNoPlayerCountAsAnotherRoom()
+        {
+            // the Pose off the wire, beside the host: every state there is, alone and with the others
+            var lua = Module();
+            lua("pose = require('lib.pose') function at(state) local p = pose.decode(pose.encode{ tick = 1, room = 223, x = 9, y = 9, z = 9, facing = 0, speed = 0, "
+                + "anim = 0, state = state, model = 0, gait = 0 }) p.fresh = true return p end");
+            for (int state = 0; state < 128; state++)
+                Assert.That(Plan(lua(Planned($"[7] = at({state})"))), Does.EndWith((state & (16 | 32)) != 0 ? "/ 0:5@4 1:3@4" : "/ 050304 / 02060100 / "), "state " + state);
+        }
 
         [Test]
         public void TheLineupsAreTheOnesDesktopGamesLogged()
@@ -211,8 +227,19 @@ namespace FFXU.Tests
             var lua = Module();
             string seats = "[0] = 6, 7, 8, 9, 9, 9, 9";
             Assert.That(Plan(lua(Planned(At(3000, id: 6) + At(800) + At(0, id: 8, room: 5), "0, 1, 2", "3", seats))),
-                Is.EqualTo("000102 / FF01FF / 030002 / 0:0@6 2:2@4"));
+                Is.EqualTo("000102 / FF01FF / 030200 / 2:2@4 0:0@6"));
             Assert.That(Plan(lua(Planned(At(3000, id: 6), "0, 255, 255", "3", seats))), Is.EqualTo("00FFFF / 00FFFF / 03 / "), "alone in the line");
+        }
+
+        [Test]
+        public void LatecomersAreListedInTheOrderTheyComeAndThoseOfOneTurnBySlot()
+        {
+            var lua = Module();
+            string seats = "[0] = 9, 7, 9, 8, 9, 7, 9", far = At(3000) + At(400, id: 8);
+            Assert.That(Plan(lua(Planned(far, seats: seats))), Is.EqualTo("050304 / FFFF04 / 020601000305 / 1:3@1 0:5@6"), "into the reserve in that order too");
+            Assert.That(Plan(lua(Planned(At(400) + At(400, id: 8), seats: seats))), Does.EndWith("/ 0:5@1 1:3@1"));
+            Assert.That(FakeRelay.Hex(lua(Planned(far, seats: seats).Replace("return rally.plan{", "return rally.encode_plan(rally.plan{") + ")").String), Is.EqualTo("050304" + "02" + "010301" + "000506"));
+            Assert.That(lua("local a = rally.arrivals.new{} a:begin(" + Planned(far, seats: seats).Substring(7) + $", {{ {seats} }}) return a:pending()[1].chr").Number, Is.EqualTo(3), "who comes next is the first of them");
         }
 
         [Test]
@@ -398,7 +425,7 @@ namespace FFXU.Tests
         {
             var lua = Arrivals();
             Assert.That(Say(lua, "run(a:on_turn(2)) .. '|' .. run(a:on_turn(2)) .. '|' .. run(a:on_turn(1)) .. '|' .. run(a:on_turn(6))"), Is.EqualTo("0:5|||1:3"));
-            Assert.That(Say(Arrivals(), "run(a:on_turn(9))"), Is.EqualTo("0:5 1:3"), "both at once, by slot");
+            Assert.That(Say(Arrivals(), "run(a:on_turn(9))"), Is.EqualTo("0:5 1:3"), "both at once, as the plan has them");
         }
 
         [Test]
@@ -437,6 +464,16 @@ namespace FFXU.Tests
             Assert.That(Say(lua, "tostring(a:on_switched_in(5)) .. tostring(a:on_switched_in(5)) .. tostring(a:on_switched_in(4))"), Is.EqualTo("truefalsefalse"));
             Assert.That(Say(lua, "run(a:on_turn(5))"), Is.EqualTo("1:3"));
             Assert.That(Say(lua, "a:should_veto_wipe()"), Is.EqualTo("false"));
+        }
+
+        [TestCase("", "a:rescue()")]
+        [TestCase("", "a:go_alone()")]
+        [TestCase("a:on_aeon(true) a:on_turn(4)", "a:on_aeon(false)")]
+        public void ASwitchThatIsToldFirstIsNotBroughtInAgainWhoeverCallsTheRest(string before, string call)
+        {
+            var lua = Arrivals();
+            lua(before + " a:on_switched_in(5)");
+            Assert.That(Say(lua, $"run({call}) .. '|' .. all()"), Is.EqualTo("1:3|1:3"));
         }
 
         [Test]
@@ -479,6 +516,17 @@ namespace FFXU.Tests
             // the next battle counts from its own first menu, and no aeon is out in it
             Assert.That(Say(lua, "(function() a:begin(plan, seats) return run(a:on_turn(1)) .. '|' .. run(a:on_turn(2)) end)()"), Is.EqualTo("|0:5"));
             Assert.That(Say(lua, "(function() a:begin(nil, seats) return tostring(a:should_veto_wipe()) .. run(a:on_turn(6)) end)()"), Is.EqualTo("false"), "a battle without a plan");
+        }
+
+        [Test]
+        public void ABattlePlayedAloneDoesNotMakeTheNextOneSo()
+        {
+            foreach (string between in new[] { "", "a:reset()" })
+            {
+                var lua = Arrivals();
+                lua("a:go_alone() " + between + " came = {} a:begin(plan, seats)");
+                Assert.That(Say(lua, "run(a:on_turn(1)) .. '|' .. run(a:on_turn(2)) .. '|' .. #a:pending()"), Is.EqualTo("|0:5|1"), "each at their own menu again");
+            }
         }
 
         [TestCase("error('no such place')")]
@@ -683,6 +731,19 @@ namespace FFXU.Tests
             Assert.That(Say(lua, "c:apply(5)"), Is.EqualTo("7"), "but one that was under way counts, in every game");
         }
 
+        [TestCase(3, 5)]
+        [TestCase(5, 3)]
+        [TestCase(4, 3)]
+        public void WhatAnotherGameCarriedLeavesTheOtherPlayersCryWaiting(int carried, int next)
+        {
+            var lua = Cries();
+            Hear(lua, 8, Call(chr: 3));
+            Hear(lua, 7, Call());
+            lua($"c:carried({carried})");
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("" + next));
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo(carried == 4 ? "5" : "nil"), "nobody's cry was carried by a command for Wakka");
+        }
+
         [Test]
         public void EverybodyPresentHasOneMoreCheerAndNeverOverFive()
         {
@@ -774,6 +835,20 @@ namespace FFXU.Tests
             Assert.That(logs, Is.EqualTo(new[] { "1, 2, 3 cheer, 4, 5" }));
         }
 
+        [Test]
+        public void ABodyOfAnotherLengthIsNotEvenLookedUp()
+        {
+            // to look a body up is to hash all of it, and neither the steps nor the budget show that: so the look-ups are counted
+            var lua = Cries();
+            lua("looked = 0 setmetatable(c.heard[7], { __index = function() looked = looked + 1 end }) function long(n) return c:on_wire(7, ('x'):rep(n)) end");
+            foreach (int n in new[] { 0, 1, 12, 14, 86, 4000, 65000, 1048549 })
+                Assert.That(Answer(lua($"return long({n})")), Does.StartWith("false: "), n + " bytes");
+            Assert.That(Say(lua, "looked"), Is.EqualTo("0"));
+            Assert.That(Answer(lua("return long(13)")), Does.StartWith("false: "));
+            Assert.That(Say(lua, "looked"), Is.EqualTo("1"), "one that could be a Call is");
+            Assert.That(Hear(lua, 7, Call()), Is.EqualTo("true"));
+        }
+
         [TestCase("a stranger's")]
         [TestCase("a watcher's")]
         [TestCase("the host's")]
@@ -783,6 +858,7 @@ namespace FFXU.Tests
         [TestCase("said when they are there")]
         [TestCase("garbage")]
         [TestCase("long")]
+        [TestCase("as long as the relay lets through")]
         [TestCase("of every sort")]
         public void AFloodOfCallsCostsAFrameLittleAndTakesNobodysCry(string kind)
         {
@@ -799,19 +875,22 @@ namespace FFXU.Tests
             if (kind == "said when they are there") mod.Script.DoString("a:on_turn(2)");
             var random = new System.Random(14);
             byte[] Garbage(int n) { var b = new byte[n]; random.NextBytes(b); return b; }
+            byte[] longest = Garbage(1048549);
+            string longestText = FakeRelay.Text(longest);
             (uint, byte[]) One(string what, int i) => what switch
             {
                 "a stranger's" => (99u, Call()), "a watcher's" => (6u, Call()), "the host's" => (9u, Call(chr: (uint)i % 7)), "another battle's" => (7u, Call(battle: Battle + 1 + (uint)i)),
-                "no character's" => (7u, Call(chr: 7 + (uint)i)), "said again" or "said when they are there" => (8u, Call(chr: 3)), "garbage" => (7u, Garbage(13)), _ => (7u, Garbage(4000)),
+                "no character's" => (7u, Call(chr: 7 + (uint)i)), "said again" or "said when they are there" => (8u, Call(chr: 3)), "garbage" => (7u, Garbage(13)),
+                "as long as the relay lets through" => (7u, longest), _ => (7u, Garbage(4000)),
             };
-            string[] sorts = { "a stranger's", "a watcher's", "the host's", "another battle's", "no character's", "said again", "garbage", "long" };
+            string[] sorts = { "a stranger's", "a watcher's", "the host's", "another battle's", "no character's", "said again", "garbage", "long", "as long as the relay lets through" };
             long most = 0;
             for (int frame = 0; frame < 5; frame++)
             {
                 for (int i = 0; i < 100; i++)
                 {
                     var (id, body) = One(kind == "of every sort" ? sorts[i % sorts.Length] : kind, i);
-                    mod.Script.Call(hear, DynValue.NewNumber(id), DynValue.NewString(FakeRelay.Text(body)));
+                    mod.Script.Call(hear, DynValue.NewNumber(id), DynValue.NewString(body == longest ? longestText : FakeRelay.Text(body)));
                 }
                 host.BeginFrame();
                 host.Fire(ModEvent.Frame, 0.016);

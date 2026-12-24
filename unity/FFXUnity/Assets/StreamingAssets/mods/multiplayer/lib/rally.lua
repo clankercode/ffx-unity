@@ -1,6 +1,7 @@
 -- Rally: in a shared Co-op battle the characters of a player who is far from it are still on their way, and walk in some
 -- turns later. The host plans who comes when, and the plan rides in the battle's Start, so every game walks them in at the
 -- same menu. Nothing here touches the battle or the network: that is for who calls it.
+local Pose = require("lib.pose")
 local bytes = ffxu.bytes
 local rally = {}
 
@@ -15,7 +16,7 @@ local function all_claim(members, me, poses, byte, bit)
   for _, m in ipairs(members) do
     if m.id ~= me then
       local pose = poses[m.id]
-      if not pose then return false, m.name .. "'s game has not reported in yet" end
+      if not pose then return false, "we do not know yet what " .. m.name .. "'s game can do" end
       if bit32.band(pose[byte] or 0, bit) == 0 then return false, m.name .. "'s game cannot do it" end
     end
   end
@@ -24,6 +25,7 @@ end
 
 -- May a battle that starts now have latecomers? True, or false and why not. settings: the room's values (lib/room.lua).
 -- members: everybody in the room, { id, name }. poses: the last Pose of each by id (lib/pose.lua), nil for who sent none.
+-- It does not look at the room's mode, and `rally` is on by default in every one: ask first whether this is Co-op.
 function rally.allowed(settings, members, me, poses)
   if settings.rally ~= true then return false, "Rally is off in this room" end
   return all_claim(members, me, poses, "caps2", rally.CAPS2_RALLY)
@@ -42,17 +44,20 @@ end
 -- The front line has three slots, 0 to 2. Who comes late is one of the seven; Seymour (7) stands in the line only.
 local SLOTS, NOBODY, LAST_LATE, SEYMOUR = 3, 0xFF, 6, 7
 -- Within NEAR units of the host a player is there from the start; farther, their characters come before the party's first
--- menu, and a menu later for each EACH units more, but before the MOST_TURNSth at the latest. Nobody knows how far away
--- somebody in another room is, or somebody without a Pose: FAR.
+-- menu, and a menu later for each EACH units more, but before the MOST_TURNSth at the latest. Only the way over the ground
+-- counts, not the height. Nobody knows how far away somebody in another room is, or somebody without a Pose, or one whose
+-- game is loading or has no player to show: FAR.
 local NEAR, EACH, MOST_TURNS, FAR = 300, 450, 6, 4
+local NOWHERE = Pose.LOADING + Pose.NO_PLAYER
 
 local function whole(v, least, most) return type(v) == "number" and v >= least and v <= most and v % 1 == 0 end
 
 -- Before which menu of the party's a player's characters come; 0: they are there from the start.
 local function turns_for(host, pose)
   if not pose or pose.fresh ~= true or pose.room ~= host.room then return FAR end
-  local x, y, z = pose.x - host.x, pose.y - host.y, pose.z - host.z
-  local far = math.sqrt(x * x + y * y + z * z)
+  if bit32.band(pose.state or 0, NOWHERE) ~= 0 then return FAR end
+  local x, z = pose.x - host.x, pose.z - host.z
+  local far = math.sqrt(x * x + z * z)
   if far <= NEAR then return 0 end
   if not (far < math.huge) then return FAR end -- (no number)
   return math.min(MOST_TURNS, 1 + math.floor((far - NEAR) / EACH))
@@ -87,13 +92,14 @@ local function starters(front, late)
 end
 
 -- The host's plan for a battle that starts now, or nil and why there is none. Nothing given is changed.
--- o.host: the host's id. o.host_pos: { room, x, y, z }. o.member_poses: by id, { room, x, y, z, fresh }. o.seats: who has each
--- character, by number from 0, or a lib/seats.lua table (nobody's are the host's). o.party_front: the line, 255 for an empty
--- slot. o.party_reserve: the others, 255 for a free place. o.caught: the id of the player whom a fiend's touch pulled into
--- this battle: it began where they are, so they are there wherever that is.
+-- o.host: the host's id. o.host_pos: { room, x, z }. o.member_poses: by id, { room, x, z, state, fresh }. o.seats: who has
+-- each character, by number from 0, or a lib/seats.lua table (nobody's are the host's). o.party_front: the line, 255 for an
+-- empty slot. o.party_reserve: the others, 255 for a free place. o.caught: the id of the player whom a fiend's touch pulled
+-- into this battle: it began where they are, so they are there wherever that is.
 --
--- { front, late, line, reserve }: the line as it is, who of it comes late { slot, chr, arrive }, and the two lists to begin
--- the battle with, where who comes late waits in the reserve. With nobody late the Start says nothing of Rally.
+-- { front, late, line, reserve }: the line as it is, who of it comes late { slot, chr, arrive } in the order they come (those
+-- of one turn by slot), and the two lists to begin the battle with, where who comes late waits in the reserve. With nobody
+-- late the Start says nothing of Rally.
 function rally.plan(o)
   if not o.host or not o.host_pos then return nil, "nobody knows where the host is" end
   local front, reserve, seats = {}, {}, o.seats.owners or o.seats
@@ -102,21 +108,21 @@ function rally.plan(o)
   local why = flaw(front, {})
   if why then return nil, why end
 
-  local late, first, standing = {}, nil, false
+  local late, standing = {}, false
   for slot = 0, SLOTS - 1 do
     local chr = front[slot + 1]
     if chr ~= NOBODY then
       local id = seats[chr] or 0
       local there = id == 0 or id == o.host or id == o.caught or chr > LAST_LATE
       local arrive = there and 0 or turns_for(o.host_pos, o.member_poses[id])
-      if arrive == 0 then standing = true
-      else
-        late[#late + 1] = { slot = slot, chr = chr, arrive = arrive }
-        if not first or arrive < late[first].arrive then first = #late end
-      end
+      if arrive == 0 then standing = true else late[#late + 1] = { slot = slot, chr = chr, arrive = arrive } end
     end
   end
-  if not standing then table.remove(late, first) end -- somebody has to: who would come first, in the lowest slot
+  table.sort(late, function(a, b)
+    if a.arrive ~= b.arrive then return a.arrive < b.arrive end
+    return a.slot < b.slot
+  end)
+  if not standing then table.remove(late, 1) end -- somebody has to: who would come first, in the lowest slot
   for _, m in ipairs(late) do
     local at = #reserve + 1
     for i = #reserve, 1, -1 do if reserve[i] == NOBODY then at = i end end
@@ -170,6 +176,8 @@ end
 function arrivals:reset() self.late, self.turn, self.aeon, self.alone = {}, 0, false, false end
 
 -- A battle begins. plan: rally.plan's or rally.decode_plan's, nil for none. seats: who has each character at the Start.
+-- The plan is taken as it is. One that came another way, such as from the engine's own reader of a Start (StartCodec, which
+-- lets through some that decode_plan refuses), has to pass rally.encode_plan first: that answers nil and why for a bad one.
 function arrivals:begin(plan, seats)
   self:reset()
   local owners = seats.owners or seats
@@ -193,20 +201,24 @@ local function walk_in(self, all)
   return came
 end
 
--- The party's turn-th menu of this battle is about to open (1 is the first; an aeon's count too, the fiends' do not).
--- Whoever the player switched in by then has to be told first (on_switched_in).
+-- The party's turn-th menu of this battle is about to open (1 is the first; an aeon's count too, the fiends' do not). Every
+-- time one opens is another turn, the one after a Switch too. Whoever was switched in by then has to be told first
+-- (on_switched_in).
 function arrivals:on_turn(turn)
   if turn > self.turn then self.turn = turn end
   return walk_in(self)
 end
 
--- An aeon takes the party's place, or has left it.
+-- An aeon takes the party's place, or has left it. Tell of every Switch first (on_switched_in): whoever is due walks in here,
+-- and one who was switched in unsaid would come a second time.
 function arrivals:on_aeon(out)
   self.aeon = out
   return walk_in(self)
 end
 
--- A player's own Switch brought them in: they do not walk in any more. True when they were on the way.
+-- A player's own Switch brought them in: they do not walk in any more. True when they were on the way. Say it as soon as it
+-- happens, and in any case before on_turn, on_aeon, should_veto_wipe, rescue and go_alone: the party can fall before its next
+-- menu opens.
 function arrivals:on_switched_in(chr)
   for _, m in ipairs(self.late) do
     if m.chr == chr and not m.arrived then m.arrived = true return true end
@@ -245,11 +257,12 @@ function arrivals:should_veto_wipe()
   return false
 end
 
--- The party has fallen: everybody on the way arrives now.
+-- The party has fallen: everybody on the way arrives now. Tell of every Switch first (on_switched_in), before the question
+-- above: one who was switched in and fell with the others would be brought in a second time.
 function arrivals:rescue() return walk_in(self, true) end
 
 -- The battle goes on, but not together with the others any more: nobody counts on the plan, so everybody comes now, or as
--- soon as an aeon that is out has gone.
+-- soon as an aeon that is out has gone. Here too, tell of every Switch first (on_switched_in).
 function arrivals:go_alone()
   self.alone = true
   return walk_in(self)
@@ -363,7 +376,7 @@ end
 -- A Call from the battle channel, `from` as the relay says it, in the relay's order. True when it waits for a command now.
 function calls:on_wire(from, body)
   local of = self.heard[from]
-  local chr = of and of[body]
+  local chr = of and #body == CALL_BYTES and of[body] -- (the length first: to look a body up is to hash all of it)
   if not chr then return false, "it is no call that counts from them" end
   of[body] = nil
   if not self.arrivals:on_the_way(chr) then return false, "they are there already" end
