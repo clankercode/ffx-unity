@@ -24,6 +24,13 @@ room.ANNOUNCE_MOST = 512
 room.ANNOUNCES = 4
 -- The channels it sends on, besides those main.lua opens (room:open).
 room.SENT = { [room.ANNOUNCE] = true }
+-- A look at a body costs by its length from this one on.
+room.LONG = 256
+
+local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
+local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
+-- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
+local PAYLOAD = 28
 
 -- Room settings: snake_case JSON owned by the game mods. What this version reads, with the default of each (a null, as the
 -- desktop mod writes rally_call for "on", is a missing key). A key not here (full_party_scope: its form is not in the
@@ -74,7 +81,6 @@ function room.new(opts)
   self.announced = {} -- how many announces of each member's stay have been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.ordered = {} -- the channels of room:listen, by number
-  self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
   self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
   return self
 end
@@ -83,14 +89,27 @@ end
 -- send on, and to read with room:newest. Only bodies of this kind (the payload's first byte) and of `most` bytes at most
 -- are kept, one a member, and never decoded here: a flood costs a frame no more than one message of each.
 function room:open(channel, kind, most)
-  self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
+  -- (from[player id]: the newest body, not read yet; any: there may be some; at: whose turn it is)
+  self.opened[channel] = { kind = kind, most = most, from = {}, any = false, at = 0 }
 end
 
 -- Opens one of the DROPPED channels, whose messages are all read, in the relay's order, with everything else of the room:
--- to send on, and to hear by the event "battle". by = { look, ids, sizes, long }: a body of a member in `ids` (nil: anybody)
--- whose length is in `sizes` or at least `long` is shown to look(id, body) as it comes, and false drops it (a second true:
--- it took longer); all others are dropped at little cost. Nil: everything is dropped again, as before.
+-- to send on, and to hear by the event "battle". by = { look, ids, sizes }: a body of a member in `ids` (nil: anybody)
+-- whose length is in `sizes` is shown to look(id, body) as it comes, and false drops it (a second true: it took longer); all
+-- others are dropped at little cost. Nil: everything is dropped again, as before.
 function room:listen(channel, by) self.ordered[channel] = by end
+
+-- Takes a body that came on an opened channel (open: room.opened's), from the player whose id these four bytes are: it waits
+-- for room:newest, in place of its sender's last. False for one that is not of the channel's kind. (A room that walks about
+-- brings hundreds of these a second.)
+function room:keep(open, body, a, b, c, d)
+  if #body <= open.most and body:unicode(PAYLOAD) == open.kind then
+    open.from[a + b * 0x100 + c * 0x10000 + d * 0x1000000], open.any = body, true
+    return true
+  end
+  self.ignored = self.ignored + 1
+  return false
+end
 
 -- May a message on an opened channel wait to be read?
 function room:waits(channel) return self.opened[channel].any end
@@ -100,14 +119,13 @@ function room:waits(channel) return self.opened[channel].any end
 function room:newest(channel, read, most)
   local open = self.opened[channel]
   if not open.any then return 0 end
-  local waiting, order, n = self.waiting, self.order or {}, 0
+  local from, order, n = open.from, self.order or {}, 0
   for i = 0, #order - 1 do
     local at = (open.at + i) % #order + 1
     local id = order[at]
-    local of = waiting[id]
-    local body = of and of[channel]
+    local body = from[id]
     if body then
-      of[channel] = nil
+      from[id] = nil
       read(self.members[id], body)
       n = n + 1
       if n == most then open.at = at return n end
@@ -171,7 +189,7 @@ local function add(self, m)
   if not old then
     self.order[#self.order + 1] = m.id
     -- what came before the sender's own arrival was read is looked at again
-    if self.waiting[m.id] then for channel in pairs(self.waiting[m.id]) do self.opened[channel].any = true end end
+    for _, open in pairs(self.opened) do if open.from[m.id] then open.any = true end end
   end
   -- a member's record outlives an update, with what other messages said of it
   local member = old or { link = 0, grace_left_ms = 0, gone = false }
@@ -256,19 +274,15 @@ function take.Relayed(self, m)
   self.ignored = self.ignored + 1
 end
 
-local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
-local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
--- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
-local PAYLOAD = 28
 room.KEPT, room.HEARD, room.WEIGHED = 1, 2, 3
 local KEPT, HEARD, WEIGHED = room.KEPT, room.HEARD, room.WEIGHED
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes; a third value says what it took to find out (KEPT, HEARD, WEIGHED; nil: the least). A body on an opened
--- channel waits for room:newest instead, in place of its sender's last. Of FFXU's own channel a few short relays a member
--- and stay get through, whatever is in them. Else false, its type, and the u32 after it: the player's id in every message
--- about one member (none for one on a channel read in order). Fourth: look()'s second value.
+-- channel is kept, as by room:keep. Of FFXU's own channel a few short relays a member and stay get through, whatever is in
+-- them. Else false, its type, and the u32 after it: the player's id in every message about one member (none for one on a
+-- channel read in order). Fourth: look()'s second value.
 -- The rest: its first six bytes, from who has them already, since every look at a long body costs by its length.
 function room:skim(body, kind, a, b, c, d, channel)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
@@ -276,20 +290,15 @@ function room:skim(body, kind, a, b, c, d, channel)
   local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
   if kind == RELAYED and channel ~= ANNOUNCE then
     local open = self.opened[channel]
-    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then
-      local of = self.waiting[id]
-      if not of then of = {} self.waiting[id] = of end
-      of[channel], open.any = body, true
-      return true, kind, KEPT
-    elseif DROPPED[channel] then
+    if open then return true, kind, self:keep(open, body, a, b, c, d) and KEPT or nil end
+    if DROPPED[channel] then
       -- (only these are ever listened to, so that no other channel's flood pays for the question)
       local by = self.ordered[channel]
       self.dropped = self.dropped + 1
       if by then
         local ids = by.ids
         if ids and not ids[id] then return true, kind, HEARD end
-        local size = #body
-        if size < by.long and not by.sizes[size] then return true, kind, HEARD end
+        if not by.sizes[#body] then return true, kind, HEARD end
         local good, longer = by.look(id, body)
         if not good then return true, kind, WEIGHED, longer end
         self.dropped = self.dropped - 1
@@ -307,9 +316,11 @@ function room:skim(body, kind, a, b, c, d, channel)
     end
     self.announced[id] = n + 1
   elseif kind == MEMBER_LEFT and id then
-    self.announced[id], self.waiting[id] = nil, nil
+    self.announced[id] = nil
+    for _, open in pairs(self.opened) do open.from[id] = nil end
   elseif kind == JOINED or kind == LEFT_ROOM then
-    self.announced, self.waiting = {}, {}
+    self.announced = {}
+    for _, open in pairs(self.opened) do open.from = {} end
   end
   return false, kind, id
 end
