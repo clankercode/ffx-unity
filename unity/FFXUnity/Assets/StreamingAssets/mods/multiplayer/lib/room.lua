@@ -19,6 +19,9 @@ room.ANNOUNCE = 0xF0
 room.DROPPED = { [3] = true, [9] = true, [10] = true }
 -- The longest relay on that channel that is read, header and all: an announce takes some twenty bytes.
 room.ANNOUNCE_MOST = 512
+-- One of a member and stay is read; so many where battles are shared, since a game may read its battle data only after its
+-- player has connected, and says so then.
+room.ANNOUNCES = 4
 -- The channels it sends on, besides those main.lua opens (room:open).
 room.SENT = { [room.ANNOUNCE] = true }
 
@@ -67,7 +70,7 @@ function room.new(opts)
   self.decode, self.encode = opts.decode, opts.encode
   self.on = opts.on or function() end
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
-  self.announced = {} -- the members whose announce of this stay has been let through, by id
+  self.announced = {} -- how many announces of each member's stay have been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.ordered = {} -- the channels of room:listen, by number
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
@@ -248,8 +251,8 @@ local PAYLOAD = 28
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last (a third true
 -- says so, and that one on a channel somebody listens to was looked at). Of FFXU's own channel one short relay a member
--- and stay gets through, whatever is in it. Else false, its type, and the u32 after it: the player's id in every
--- message about one member (none for one on a channel read in order).
+-- and stay gets through (a few where battles are shared), whatever is in it. Else false, its type, and the u32 after it:
+-- the player's id in every message about one member (none for one on a channel read in order).
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
@@ -278,11 +281,12 @@ function room:skim(body)
     return true, kind
   end
   if kind == RELAYED then
-    if #body > room.ANNOUNCE_MOST or self.announced[id] then
+    local n = self.announced[id] or 0
+    if n >= room.ANNOUNCES or n > 0 and not next(self.ordered) or #body > room.ANNOUNCE_MOST then
       self.ignored = self.ignored + 1
-      return true, kind
+      return true, kind, true -- (it costs what one that is kept does)
     end
-    self.announced[id] = true
+    self.announced[id] = n + 1
   elseif kind == MEMBER_LEFT and id then
     self.announced[id], self.waiting[id] = nil, nil
   elseif kind == JOINED or kind == LEFT_ROOM then

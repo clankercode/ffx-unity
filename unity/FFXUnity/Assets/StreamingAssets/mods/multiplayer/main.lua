@@ -215,10 +215,11 @@ battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = 
     battle_hud:changed()
     if shares then lobby:changed() end
   end,
-  say = function(text)
+  renew = function() announce:say() end,
+  say = function(text, told)
     say(text)
     ffxu.log(text)
-    ffxu.ui.toast(text) -- in a battle the window is not to be seen
+    if not told then ffxu.ui.toast(text) end -- in a battle the window is not to be seen
   end }
 battle_hud = BattleHud.new(battle)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)

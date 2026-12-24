@@ -112,6 +112,9 @@ function proto.able(sync)
   return can
 end
 
+-- The digest of the data this game's battles are played with, as four bytes: "" before the game has read it.
+local function digest(can) return can.data_hash and bytes.writer():u32(can.data_hash):str() or "" end
+
 -- What goes out on channel 0xF0 from now on (lib/ffxu_announce.lua). `can` is proto.able's; nil: nothing can be shared.
 -- The names of what this version does not play (fiend seats, overdrives, duels...) are never said, whatever FFXU can do.
 function proto.advertise(announce, can)
@@ -119,7 +122,7 @@ function proto.advertise(announce, can)
   if not can then return end
   announce.FEATURES = { "coop", "parity1", "parity2" }
   if can.hash_no_cues then announce.FEATURES[4] = "hash_no_cues" end
-  announce.DATA_HASH = (can.data_hash or ""):sub(1, 255)
+  announce.DATA_HASH = digest(can)
 end
 
 -- Why a member keeps the whole room from sharing battles, or nil. Everybody counts, who watches too.
@@ -128,7 +131,10 @@ function proto.bars(can, member)
   if not said then return member.name .. " does not play FFXU" end
   local f = said.features
   if not (f.coop and f.parity1 and f.parity2) then return member.name .. "'s FFXU cannot share battles" end
-  if said.data_hash ~= (can.data_hash or "") then return member.name .. "'s game data is not the same as yours" end
+  local ours = digest(can)
+  if ours == "" then return "your game has not read its battle data yet" end
+  if said.data_hash == "" then return member.name .. "'s game has not read its battle data yet" end
+  if said.data_hash ~= ours then return member.name .. "'s game data is not the same as yours" end
 end
 
 return proto

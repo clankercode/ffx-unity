@@ -191,7 +191,7 @@ namespace FFXU.Tests
 
         // ---- who may share a battle: channel 0xF0's announce --------------------------------------------------------
 
-        private const string Able = "{ parity1 = true, parity2 = true, hash_no_cues = true, fiend_seats = false, overdrives = false, data_hash = '\\1\\2\\255' }";
+        private const string Able = "{ parity1 = true, parity2 = true, hash_no_cues = true, fiend_seats = false, overdrives = false, data_hash = 0xFF0201 }";
 
         [Test]
         public void TheAnnounceSaysWhatThisGameCanAndItsData()
@@ -206,10 +206,12 @@ namespace FFXU.Tests
             {
                 w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, (byte)names.Length });
                 foreach (string name in names) FakeRelay.Str(w, name);
-                w.Write(new byte[] { 3, 1, 2, 255 });
+                w.Write(new byte[] { 4, 1, 2, 255, 0 });
             }))));
             Assert.That(Lua(lua, "table.concat({ tostring(Announce.plays(1, 4)), tostring(Announce.plays(2, 4)), tostring(Announce.plays(3, 4)), tostring(Announce.plays(4, 4)) }, ' ')"),
                 Is.EqualTo("true false false true"), "Co-op and Wander, no fiend modes");
+            lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true })");
+            Assert.That(Lua(lua, "#Announce.DATA_HASH"), Is.EqualTo("0"), "the game has not read its battle data yet");
             lua.DoString("Proto.advertise(Announce, nil)");
             Assert.That(Said(), Is.EqualTo("46465855" + "01" + "00" + "00"), "and nothing any more");
         }
@@ -227,13 +229,23 @@ namespace FFXU.Tests
 
         [TestCase("nil", "Yuna does not play FFXU")]
         [TestCase("{ features = {}, data_hash = '' }", "Yuna's FFXU cannot share battles")]
-        [TestCase("{ features = { coop = true, parity1 = true }, data_hash = '\\1\\2\\255' }", "Yuna's FFXU cannot share battles")]
+        [TestCase("{ features = { coop = true, parity1 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU cannot share battles")]
         [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255' }", "")]
+        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '' }", "Yuna's game has not read its battle data yet")]
+        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "")]
         public void AMemberSharesBattlesOnlyWithFfxuAndTheSameData(string said, string why)
         {
             var lua = Libraries("Proto = require('lib.battle_proto')");
             Assert.That(lua.DoString("return Proto.bars(" + Able + ", { name = 'Yuna', ffxu = " + said + " }) or ''").String, Is.EqualTo(why));
+        }
+
+        /// <summary>Two games that both know nothing of their data are not two games with the same data.</summary>
+        [Test]
+        public void AGameThatHasNotReadItsDataSharesNoBattles()
+        {
+            var lua = Libraries("Proto = require('lib.battle_proto')");
+            Assert.That(lua.DoString("return Proto.bars({ parity1 = true, parity2 = true }, { name = 'Yuna', ffxu = { features = { coop = true, parity1 = true, parity2 = true }, data_hash = '' } })").String,
+                Is.EqualTo("your game has not read its battle data yet"));
         }
 
         // ---- lib/seats.lua: who commands whom ------------------------------------------------------------------------
@@ -436,16 +448,28 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 ";
 
         /// <summary>
-        /// A game as ffxu.battle_sync shows one (PLAN 2.7, and what the lane of API 61 has fixed since): a battle is a row of
-        /// turns whose hash hangs on every command, so two games stay equal exactly as long as they play the same.
+        /// A game as ffxu.battle_sync shows one, by the rules of API 61 (lane B611): a battle is a row of turns whose hash
+        /// hangs on every command, so two games stay equal exactly as long as they play the same.
         /// </summary>
         private sealed class Game
         {
             public static readonly int[] Order = { 0, 1, 0x14, 2, 0, 1, 4, 0x15, 5 };
+            /// <summary>What each call costs the mod's budget there.</summary>
+            private static readonly Dictionary<string, int> Costs = new Dictionary<string, int>
+            {
+                ["supported"] = 16, ["acquire"] = 8, ["release"] = 8, ["arm"] = 32, ["set_seats"] = 32, ["start_message"] = 64, ["read_start"] = 64,
+                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["poll"] = 8, ["status"] = 32, ["abort"] = 16,
+            };
+            private const string NotHeld = "this mod does not hold the shared battle", None = "no shared battle runs";
             public Script Lua;
             public ModBudget Budget;
+            /// <summary>FFXU's own word to the player: with every fault, whatever the mod says.</summary>
+            public Action<string> Notice;
             public bool Parity2 = true, Allowed = true, NoCues = true;
-            public string DataHash = "\u0001\u0002ÿ", Busy, Unreadable;
+            /// <summary>0: the game has not read its battle data yet.</summary>
+            public uint DataHash = 0xFF0201;
+            /// <summary>Why the game takes no battle now; why it cannot read a Start, or play one by its rules.</summary>
+            public string Busy, Unreadable, Unplayable;
             public int LoadFrames = 3, Turns = 12, StartSize = 426;
             /// <summary>How many frames a turn takes to play out before the next one is counted (0: none, for the tests that
             /// are about the order alone). In the real game it is seconds.</summary>
@@ -453,8 +477,11 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             private int _playing;
             /// <summary>Nudges the hash at this turn: the games are not the same from there.</summary>
             public int SplitAt = -1;
+            /// <summary>This turn's actor comes to a second menu point in it, as after a Switch out and in again.</summary>
+            public int TwiceAt = -1;
 
             public string Role, Aborted;
+            public uint Rules;
             public bool Held, Going, Loaded, InBattle, Shared, Borrowed, Over;
             public uint Battle, Hash;
             public int Turn;
@@ -464,12 +491,18 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public readonly List<string> Calls = new List<string>(), Played = new List<string>();
             public readonly List<uint> Hashes = new List<uint>();
             private readonly Queue<Dictionary<string, object>> _events = new Queue<Dictionary<string, object>>();
-            private readonly List<(uint Turn, int Actor, string Block, int Gil)> _given = new List<(uint, int, string, int)>();
-            private int _loading;
+            private readonly List<(uint Turn, int Actor, uint Point, string Block, int Gil)> _given = new List<(uint, int, uint, string, int)>();
+            /// <summary>How many of an actor's menu points in a turn have their command, whoever gave it.</summary>
+            private readonly Dictionary<(uint, int), uint> _count = new Dictionary<(uint, int), uint>();
+            private uint _point, _lent;
+            private string _asked;
+            private int _loading, _tries;
+            private bool _seated;
 
-            private void Tell(string kind, params (string, object)[] more)
+            private void Tell(string kind, params (string, object)[] more) => Tell(Battle, kind, more);
+            private void Tell(uint battle, string kind, params (string, object)[] more)
             {
-                var e = new Dictionary<string, object> { ["kind"] = kind, ["battle"] = (double)Battle };
+                var e = new Dictionary<string, object> { ["kind"] = kind, ["battle"] = (double)battle };
                 foreach (var (key, value) in more) e[key] = value;
                 _events.Enqueue(e);
             }
@@ -480,56 +513,39 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             private static DynValue No(string why) => DynValue.NewTuple(DynValue.False, DynValue.NewString(why));
             private static DynValue Nil(string why) => DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
 
+            /// <summary>The table with these keys and no other: the real calls raise an error for one they do not know.</summary>
+            private static Table Only(DynValue v, string call, params string[] keys)
+            {
+                foreach (var pair in v.Table.Pairs)
+                    if (pair.Key.Type != DataType.String || !keys.Contains(pair.Key.String)) throw new ScriptRuntimeException("ffxu.battle_sync." + call + ": takes " + string.Join(", ", keys));
+                return v.Table;
+            }
+
             public DynValue Call(ScriptExecutionContext _, CallbackArguments a)
             {
                 string name = a[0].String;
-                Budget.Charge(8 + (a.Count > 1 && a[1].Type == DataType.String ? a[1].String.Length / 16 : 0));
-                if (name != "poll") Calls.Add(name);
-                if (name == "supported")
-                {
-                    if (!Allowed) return Nil("network mods are off");
-                    var t = new Table(Lua);
-                    t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["data_hash"] = DataHash;
-                    return DynValue.NewTable(t);
-                }
-                if (name == "acquire") { if (!Allowed) return No("network mods are off"); Held = true; return Yes; }
-                if (!Held || !Allowed) return name == "poll" || name == "status" ? Nil("this mod does not hold the shared battle") : No("this mod does not hold the shared battle");
+                Budget.Charge(Costs[name] + (a.Count > 1 && a[1].Type == DataType.String ? a[1].String.Length / 16 : 0));
+                if (name != "poll" && name != "status") Calls.Add(name);
                 switch (name)
                 {
-                    case "release": Alone("the mod let it go"); Held = false; Role = null; return Yes;
-                    case "arm":
-                        if (Shared) return No("a shared battle runs");
-                        Role = a.Count > 1 && a[1].Type == DataType.String ? a[1].String : null;
-                        return Yes;
-                    case "set_seats":
-                        if (Role == null) return No("nothing is armed");
-                        for (int i = 0; i < 31; i++) Seats[i] = a[1].Table.Get(Slot(i)).String;
-                        return Yes;
-                    case "start_message": return Start(a[1].Table);
+                    // these four ask nobody whose the battle is
+                    case "supported":
+                        var t = new Table(Lua);
+                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = true; t["overdrives"] = false;
+                        if (DataHash != 0) t["data_hash"] = (double)DataHash;
+                        return DynValue.NewTable(t);
+                    case "status":
+                        var now = new Table(Lua);
+                        if (Held) now["owner"] = Id;
+                        if (Role != null) now["role"] = Role;
+                        now["battle"] = (double)Battle; now["turn"] = (double)Turn; now["borrowed"] = Borrowed;
+                        return DynValue.NewTable(now);
                     case "read_start": return Unreadable != null ? Nil(Unreadable) : Read(a[1].String);
-                    case "apply_start":
-                        if (Role != "guest") return No("only a guest applies a start");
-                        if (Shared) return No("a shared battle runs");
-                        if (!Seats.Contains("local") && !Seats.Contains("remote")) return No("say who plays whom first (set_seats)");
-                        if (Busy != null) return No(Busy);
-                        Begin(Read(a[1].String).Table);
-                        Borrowed = true;
-                        return Yes;
-                    case "go":
-                        if (!Shared) return No("no shared battle runs");
-                        if ((uint)a[1].Number != Battle || Going) return No("it was let go already");
-                        return DynValue.NewBoolean(Going = true);
-                    case "command": return Give((uint)a[1].Number, (int)a[2].Number, a[3].String, (int)a[4].Number, false);
-                    case "plain": return Give((uint)a[1].Number, (int)a[2].Number, null, 0, true);
-                    case "status": return DynValue.NewTable(new Table(Lua));
-                    case "abort":
-                        if (!Shared) return No("no shared battle runs");
-                        Alone(a[1].String);
-                        return Yes;
                     case "poll":
                         var list = new Table(Lua);
-                        for (int n = 1; n <= (int)a[1].Number && _events.Count > 0; n++)
+                        for (int n = 1; Held && n <= (int)a[1].Number && _events.Count > 0; n++)
                         {
+                            Budget.Charge(8);
                             var e = new Table(Lua);
                             foreach (var pair in _events.Dequeue())
                                 e[pair.Key] = pair.Value is int gil && pair.Key == "spoils" ? new Table(Lua) { ["gil"] = gil } : pair.Value;
@@ -537,15 +553,60 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                         }
                         return DynValue.NewTable(list);
                 }
+                if (!Allowed) return No("network mods are off");
+                if (name == "acquire") { Held = true; return Yes; }
+                if (!Held) return No(NotHeld);
+                switch (name)
+                {
+                    case "release": LetGo(); return Yes;
+                    case "arm":
+                        if (a.Count < 2 || a[1].IsNil()) { End("the mod let it go"); return Yes; }
+                        uint rules = a.Count > 2 && !a[2].IsNil() ? (uint)a[2].Number : 0;
+                        if (Shared || _asked != null) return No("a shared battle runs");
+                        if ((rules & ~131u) != 0) return No("this game does not play by the rules");
+                        (Role, Rules) = (a[1].String, rules);
+                        return Yes;
+                    case "set_seats":
+                        if (Role == null) return No("nothing is armed");
+                        for (int i = 0; i < 31; i++) Seats[i] = a[1].Table.Get(Slot(i)) is { Type: DataType.String } word ? word.String : "ai";
+                        return DynValue.NewBoolean(_seated = true);
+                    case "start_message": return Start(Only(a[1], name, "battle", "flags", "seats"));
+                    case "apply_start":
+                        if (Role != "guest") return No("only a guest applies a start");
+                        if (Shared || _asked != null) return No("a shared battle runs");
+                        if (!_seated) return No("say who plays whom first (set_seats)");
+                        if (Unplayable != null) return No(Unplayable);
+                        (_asked, _tries, Going, Battle) = (a[1].String, 0, false, (uint)Read(a[1].String).Table.Get("battle").Number);
+                        return Yes;
+                    case "go":
+                        if (!Shared && _asked == null) return No(None);
+                        if ((uint)a[1].Number != Battle) return No("another battle is shared");
+                        if (Going) return No("it was let go already");
+                        return DynValue.NewBoolean(Going = true);
+                    case "command": return Give((uint)a[1].Number, (int)a[2].Number, a[3].String, a.Count > 4 ? (int)a[4].Number : 0, a.Count > 5 ? a[5] : DynValue.Nil);
+                    case "plain": return Give((uint)a[1].Number, (int)a[2].Number, null, 0, a.Count > 3 ? a[3] : DynValue.Nil);
+                    case "abort":
+                        if (!Shared && _asked == null) return No(None);
+                        Alone(a[1].String);
+                        return Yes;
+                }
                 throw new ScriptRuntimeException("no call " + name);
+            }
+
+            private void Fresh(bool shared, uint battle)
+            {
+                (InBattle, Over, Loaded, Shared, Turn, Hash, _loading, Battle) = (true, false, false, shared, 0, 0x811C9DC5, LoadFrames, battle);
+                (Menu, Waits, Aborted) = (-1, -1, null);
+                _given.Clear();
+                _count.Clear();
             }
 
             /// <summary>The host's player walks into a battle.</summary>
             public void Encounter()
             {
-                (InBattle, Over, Going, Loaded, Shared, Turn, Hash, _loading, Battle) = (true, false, false, false, Role == "host", 0, 0x811C9DC5, LoadFrames, 0);
-                (Menu, Waits, Aborted) = (-1, -1, null);
-                if (Shared) Tell("starting", ("label", 50.0)); else Aborted = "never shared";
+                Going = false;
+                Fresh(Role == "host", 0);
+                if (Shared) Tell("starting", ("label", 50.0), ("rules", (double)Rules)); else Aborted = "never shared";
             }
 
             private DynValue Start(Table plan)
@@ -554,7 +615,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 Battle = (uint)plan.Get("battle").Number;
                 byte[] body = Bytes(w =>
                 {
-                    w.Write((byte)1); w.Write(Battle); w.Write(50u); w.Write((byte)plan.Get("flags").Number); w.Write((byte)plan.Get("rules").Number);
+                    w.Write((byte)1); w.Write(Battle); w.Write(50u); w.Write((byte)plan.Get("flags").Number); w.Write((byte)Rules);
                     for (int i = 0; i < 31; i++) w.Write((uint)plan.Get("seats").Table.Get(Slot(i)).Number);
                     w.Write(new byte[StartSize - 11 - 124]);
                 });
@@ -567,46 +628,79 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 var t = new Table(Lua);
                 r.ReadByte();
                 t["battle"] = (double)r.ReadUInt32(); t["label"] = (double)r.ReadUInt32(); t["flags"] = (double)r.ReadByte(); t["rules"] = (double)r.ReadByte();
+                t["playable"] = Unplayable == null;
+                if (Unplayable != null) t["why"] = Unplayable;
                 var seats = new Table(Lua);
                 for (int i = 0; i < 31; i++) seats.Set(Slot(i), DynValue.NewNumber(r.ReadUInt32()));
                 t["seats"] = seats;
                 return DynValue.NewTable(t);
             }
 
-            private void Begin(Table start)
-            {
-                (InBattle, Over, Going, Loaded, Shared, Turn, Hash, _loading, Battle) = (true, false, false, false, true, 0, 0x811C9DC5, LoadFrames, (uint)start.Get("battle").Number);
-                (Menu, Waits, Aborted) = (-1, -1, null);
-                Tell("starting", ("label", 50.0));
-            }
+            /// <summary>Happens just before the next command reaches the game.</summary>
+            public Action Late;
 
-            private DynValue Give(uint turn, int actor, string block, int gil, bool own)
+            private DynValue Give(uint turn, int actor, string block, int gil, DynValue options)
             {
-                if (!Shared || !Loaded) return No("no shared battle runs");
+                var late = Late;
+                Late = null;
+                late?.Invoke();
+                bool own = !options.IsNil() && Only(options, "command", "own", "point").Get("own").CastToBool();
+                uint point = !options.IsNil() && options.Table.Get("point") is { Type: DataType.Number } p ? (uint)p.Number : 0;
+                if (!Shared) return No(None);
+                if (gil < 0) return No("the gil is out of range");
                 if (Seats[actor] == "ai") return No("the actor has no other player");
                 if (Seats[actor] == "local" != own) return No(own ? "the actor is not this player's" : "the actor is this player's");
-                if (turn < Turn || turn == Turn && Waits != actor && Turn > 0 && Played.Count(p => p.StartsWith(turn + ":")) > 0) return No("that turn is over");
-                if (turn > Turn + 64) return No("the turn is too far ahead");
-                _given.Add((turn, actor, block ?? (char)actor + new string('\0', 71), gil));
+                if (turn == 0 || turn > Turn + 64) return No("the turn is too far ahead");
+                if (turn < Turn) return No("that turn is over");
+                _count.TryGetValue((turn, actor), out uint given);
+                if (point == 0) point = given + 1;
+                if (point <= given) return No("that menu point has its command");
+                if (point > given + 1) return No("the menu point before it has no command yet");
+                _count[(turn, actor)] = point;
+                _given.Add((turn, actor, point, block ?? (char)actor + new string('\0', 71), gil));
                 return Yes;
             }
 
+            /// <summary>The battle is shared no more and goes on alone; the role and the seats stay for the next one.</summary>
             public void Alone(string why)
             {
-                if (!Shared) return;
-                Aborted = why;
-                Shared = false;
-                Menu = Waits = -1;
+                if (!Shared && _asked == null) return;
+                (Aborted, Shared, _asked, Menu, Waits) = (why, false, null, -1, -1);
                 _given.Clear();
                 Tell("fault", ("why", why));
+                Notice?.Invoke("You play this battle alone now: " + why);
                 Battle = 0;
+            }
+
+            /// <summary>Nothing is shared any more, until the mod arms anew.</summary>
+            public void End(string why)
+            {
+                Alone(why);
+                (Role, _seated) = (null, false);
+                Seats = Enumerable.Repeat("ai", 31).ToArray();
+            }
+
+            /// <summary>The mod holds the battle no more, and hears nothing of it: what FFXU does when the player forbids network mods.</summary>
+            public void LetGo()
+            {
+                End("the mod let it go");
+                _events.Clear();
+                Held = false;
+            }
+
+            /// <summary>The player loads a save or goes to the title: the battle is left, and a guest's own save is back at once.</summary>
+            public void Leave()
+            {
+                Tell("ended", ("result", "aborted"), ("turn", (double)Turn), ("hash", (double)Hash));
+                (Shared, Battle, Menu, Waits, Aborted) = (false, 0, -1, -1, "left");
+                Finish();
             }
 
             /// <summary>A battle that goes on alone is over.</summary>
             public void Finish()
             {
                 InBattle = false;
-                if (Borrowed) { Borrowed = false; Tell("restored", ("spoils", 0)); }
+                if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "abort"), ("spoils", 0)); }
             }
 
             private void Play(int actor, string block, int gil)
@@ -623,12 +717,32 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 int actor = Menu;
                 byte[] block = AttackBlock((byte)actor);
                 block[9] = what;
-                Tell("local", ("turn", (double)Turn), ("actor", (double)actor), ("block", FakeRelay.Text(block)), ("gil", 0.0));
+                _count.TryGetValue(((uint)Turn, actor), out uint given);
+                _count[((uint)Turn, actor)] = given + 1;
+                Tell("local", ("turn", (double)Turn), ("actor", (double)actor), ("point", (double)_point), ("block", FakeRelay.Text(block)), ("gil", 0.0));
                 Play(actor, FakeRelay.Text(block), 0);
+            }
+
+            /// <summary>The battle comes to an actor's menu point.</summary>
+            private void Point(int actor)
+            {
+                Waits = actor;
+                Tell("menu", ("turn", (double)Turn), ("actor", (double)actor), ("point", (double)++_point), ("seat", Seats[actor]));
             }
 
             public void Tick()
             {
+                if (_asked != null)
+                {
+                    // it is tried for twelve seconds, at sixty updates each
+                    if (Busy != null) { if (++_tries > 750) Alone("the battle could not start in time: " + Busy); return; }
+                    string body = _asked;
+                    _asked = null;
+                    (Borrowed, _lent) = (true, Battle);
+                    Fresh(true, Battle);
+                    Tell("starting", ("label", 50.0), ("rules", Read(body).Table.Get("rules").Number));
+                    return;
+                }
                 if (!Shared) return;
                 if (!Loaded)
                 {
@@ -639,34 +753,36 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     return;
                 }
                 if (!Going) return;
+                if (Turn == 0 && Waits < 0) Tell("began");
                 if (Waits < 0)
                 {
+                    if (Turn == TwiceAt && _point == 1) { Point(Order[(Turn - 1) % Order.Length]); return; }
                     if (--_playing > 0) return;
                     _playing = TurnFrames;
                     if (Turn == Turns)
                     {
-                        Tell("ended", ("result", "victory"), ("hash", (double)Hash));
-                        (Shared, InBattle, Over) = (false, false, true);
-                        if (Borrowed) { Borrowed = false; Tell("restored", ("spoils", 250)); }
+                        Tell("ended", ("result", "victory"), ("turn", (double)Turn), ("hash", (double)Hash));
+                        (Shared, InBattle, Over, Battle) = (false, false, true, 0);
+                        if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "win"), ("spoils", 250)); }
                         return;
                     }
                     Turn++;
+                    _point = 0;
                     int next = Order[(Turn - 1) % Order.Length];
                     if (Turn == SplitAt) Hash ^= 1;
                     Hashes.Add(Hash);
                     Tell("turn", ("turn", (double)Turn), ("actor", (double)next), ("hash", (double)Hash));
                     if (next >= 0x14) { Play(next, (char)next + new string('\0', 71), 0); return; }
-                    Waits = next;
-                    Tell("menu", ("turn", (double)Turn), ("actor", (double)next), ("seat", Seats[next]));
+                    Point(next);
                 }
-                int at = _given.FindIndex(g => g.Turn == Turn && g.Actor == Waits);
+                int at = _given.FindIndex(g => g.Turn == Turn && g.Actor == Waits && g.Point == _point);
                 if (at >= 0)
                 {
                     var g = _given[at];
                     _given.RemoveAt(at);
                     Play(g.Actor, g.Block, g.Gil);
                 }
-                else Menu = Seats[Waits] == "remote" ? -1 : Waits;
+                else Menu = Seats[Waits] == "local" || Seats[Waits] == "ai" ? Waits : -1;
             }
         }
 
@@ -692,6 +808,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public long MostSteps;
             /// <summary>What the relay sends does not arrive yet; the player presses nothing; the game's loop stands still.</summary>
             public bool Deaf, Idle, Frozen;
+            /// <summary>The player picks after the mod has asked what happened, in the frame whose instinct would come next.</summary>
+            public bool Late;
             /// <summary>What this player picks.</summary>
             public byte Pick = 0x30;
             public int Read;
@@ -705,7 +823,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => 1000 + (long)_now, () => 0.5, false);
                 Host.LoadAll(mods);
                 Assert.That(Mod.Running, Is.True, Mod.Error);
-                (Game.Lua, Game.Budget) = (Mod.Script, Mod.Budget);
+                (Game.Lua, Game.Budget, Game.Notice) = (Mod.Script, Mod.Budget, Services.Toasts.Add);
                 if (sync) Mod.Script.Globals["SIM"] = DynValue.NewCallback(Game.Call, "SIM");
                 Assert.That(Host.RunAction(MultiplayerCoopTests.Id, "window"), Is.Null);
             }
@@ -749,6 +867,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 if (Frozen) return;
                 Game.Tick();
                 if (Game.Menu >= 0 && !Idle) Game.Choose(Pick);
+                Game.Late = Late ? (() => { if (Game.Menu >= 0) Game.Choose(Pick); }) : (Action)null;
                 Host.BeginFrame();
                 Host.PollNet();
                 Host.Fire(ModEvent.Frame, 0.016);
@@ -1081,7 +1200,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => !t["Yuna"].Game.Shared && !t["Wakka"].Game.Shared, "both are let go", 100);
             foreach (string name in new[] { "Yuna", "Wakka" })
             {
-                Assert.That(t[name].Services.Toasts.Count(x => x == "You play on alone: the host is gone."), Is.EqualTo(1), name + ": " + t[name].Said);
+                Assert.That(t[name].Services.Toasts.Count(x => x == "You play this battle alone now: the host is gone"), Is.EqualTo(1), name + ": " + t[name].Said);
+                Assert.That(t[name].Log, Does.Contain("You play on alone: the host is gone."));
                 Assert.That(t[name].Game.Borrowed, Is.True, "until the battle is over");
                 t[name].Game.Finish();
             }
@@ -1131,7 +1251,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         [Test]
         public void OneWithOtherDataKeepsTheRoomFromSharing()
         {
-            using var t = new Table_(_dir, 3, before: p => { if (p.Name == "Wakka") p.Game.DataHash = "other"; });
+            using var t = new Table_(_dir, 3, before: p => { if (p.Name == "Wakka") p.Game.DataHash = 9; });
             t.Frames(60);
             Assert.That(t.Players.Select(p => p.Game.Role), Is.All.Null);
             t["Tidus"].Game.Encounter();
@@ -1158,8 +1278,9 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
             t["Tidus"].Game.Encounter();
             t.Until(() => t["Tidus"].Game.Over && t["Yuna"].Game.Over, "the two play it");
-            t.Until(() => t["Wakka"].Log.Contains("No shared battle: too late: it came too late."), "Wakka is told");
+            t.Until(() => t["Wakka"].Log.Contains("No shared battle: the battle could not start in time: a room change"), "Wakka is told");
             t.Same("Tidus", "Yuna");
+            Assert.That((t.Of(9).First().From, U32(t.Of(9).First().Payload, 5)), Is.EqualTo((12u, 3u)), "too late, and out of it");
             Assert.That((t["Wakka"].Game.Borrowed, t["Wakka"].Game.InBattle), Is.EqualTo((false, false)));
         }
 
@@ -1169,10 +1290,139 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             using var t = new Table_(_dir, 2);
             t["Yuna"].Idle = true;
             t.Fight();
-            t["Yuna"].Game.Alone("network mods are off");
+            t["Yuna"].Game.LetGo(); // no event tells of it
             t["Yuna"].Game.Allowed = false;
             t.Until(() => t["Tidus"].Game.Over, "the host plays it to the end");
             Assert.That(t.Of(9).Single().From, Is.EqualTo(7u));
+            Assert.That(t["Yuna"].Log, Does.Contain("You play on alone: FFXU shares no battles any more."));
+            // allowed again, the next battle is shared as if nothing had been
+            t["Yuna"].Game.Allowed = true;
+            t["Yuna"].Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed anew");
+        }
+
+        /// <summary>FFXU ends the sharing between two battles too (another link, a game that stopped): the mod arms again.</summary>
+        [Test]
+        public void WhatFfxuDisarmedIsArmedAgain([Values("Tidus", "Yuna")] string who)
+        {
+            using var t = new Table_(_dir, 2);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            t[who].Game.End("the link to the other players is gone");
+            t.Until(() => t[who].Game.Role != null, "armed anew", 60);
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "and a battle is shared");
+            t.Same();
+        }
+
+        /// <summary>The player picks "Leave the shared battle" in the Esc menu, which is FFXU's own.</summary>
+        [Test]
+        public void WhoLeavesByFfxusOwnMenuIsPlayedFor()
+        {
+            using var t = new Table_(_dir, 2);
+            t["Yuna"].Idle = true;
+            t.Fight();
+            t["Yuna"].Game.Alone("the player left the shared battle");
+            t.Until(() => t["Tidus"].Game.Over, "the host plays it to the end");
+            Assert.That(t.Of(9).Single().From, Is.EqualTo(7u));
+            Assert.That(t["Yuna"].Log, Does.Contain("You play on alone: the player left the shared battle."));
+            Assert.That(t["Yuna"].Services.Toasts.Count, Is.EqualTo(1), "said once, not by FFXU and by the mod too: " + t["Yuna"].Said);
+        }
+
+        /// <summary>A guest loads a save in the middle: their battle is over, the others' is not, and nobody waits for them.</summary>
+        [Test]
+        public void AGuestWhoLoadsASaveIsPlayedFor([Values(0, 10)] int limit)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":" + limit + "}");
+            t["Yuna"].Idle = true;
+            t.Fight();
+            t.Until(() => t["Yuna"].Game.Menu >= 0, "her menu");
+            t["Yuna"].Game.Leave();
+            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "the two play it to the end", 400);
+            t.Same("Tidus", "Wakka");
+            Assert.That((t.Of(9).Single().From, U32(t.Of(9).Single().Payload, 5)), Is.EqualTo((7u, 1u)));
+            t.Frames(20);
+            Assert.That(t["Yuna"].Said, Does.Not.Contain("ended this battle differently").And.Contain("Your own save is back."));
+        }
+
+        /// <summary>Connected at the title: what the battles are played with is known only later, and told then.</summary>
+        [Test]
+        public void AGameThatReadsItsDataLaterSharesFromThenOn()
+        {
+            using var t = new Table_(_dir, 2, before: p => { if (p.Name == "Yuna") p.Game.DataHash = 0; });
+            t.Frames(60);
+            Assert.That(t.Players.Select(p => p.Game.Role), Is.All.Null);
+            Assert.That(t["Tidus"].Text, Does.Contain("Yuna's game has not read its battle data yet"));
+            Assert.That(t["Yuna"].Text, Does.Contain("your game has not read its battle data yet"));
+            t["Yuna"].Game.DataHash = t["Tidus"].Game.DataHash;
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
+            t.Same();
+        }
+
+        /// <summary>The host's rules go with its arming, and follow who is in the room.</summary>
+        [Test]
+        public void TheRulesAreThoseEverybodyKnows()
+        {
+            using var t = new Table_(_dir, 3, before: p => { if (p.Name == "Wakka") p.Game.NoCues = false; });
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            Assert.That((t["Tidus"].Game.Rules, t["Yuna"].Game.Rules), Is.EqualTo((3u, 0u)), "both parities, and no more than Wakka can");
+            t["Wakka"].Click("Leave the room");
+            t.Until(() => t["Tidus"].Game.Rules == 131, "without him the hash leaves out the cues", 60);
+            t["Tidus"].Game.Encounter();
+            t.Until(() => t["Tidus"].Game.Over && t["Yuna"].Game.Over, "it ends");
+            Assert.That(t.Of(1).Single().Payload[10], Is.EqualTo(131));
+            t.Same("Tidus", "Yuna");
+        }
+
+        [Test]
+        public void AStartWithRulesThisGameDoesNotKnowIsDeclined()
+        {
+            using var t = new Table_(_dir, 3, before: p => { if (p.Name == "Wakka") p.Game.Unplayable = "this game does not play by the rules 0x02"; });
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            t["Tidus"].Game.Encounter();
+            t.Until(() => t["Tidus"].Game.Over && t["Yuna"].Game.Over, "the two play it", 1000);
+            t.Same("Tidus", "Yuna");
+            Assert.That((t.Of(9).Single().From, U32(t.Of(9).Single().Payload, 5)), Is.EqualTo((12u, 9u)));
+            Assert.That(t["Wakka"].Log, Does.Contain("No shared battle: this game does not play by the rules 0x02."));
+        }
+
+        /// <summary>A Switch out and in again: the same actor chooses twice in one turn, and the same player both times.</summary>
+        [Test]
+        public void ASecondMenuPointInATurnIsTheSamePlayers([Values(false, true)] bool takeTurns, [Values(false, true)] bool idle)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":5,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = 2);
+            t["Yuna"].Idle = idle;
+            t["Yuna"].Pick = 0x3A;
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends for all", 12000);
+            var second = t["Tidus"].Game.Played.Where(x => x.StartsWith("2:")).ToList();
+            Assert.That(second.Count, Is.EqualTo(2), string.Join(" ", t["Tidus"].Game.Played));
+            t.Same("Tidus", "Wakka");
+            if (!idle) Assert.That(second, Is.All.EqualTo("2:1:3a"));
+            Assert.That(t.Players.All(p => !p.Log.Contains("DESYNC")), Is.True);
+        }
+
+        /// <summary>
+        /// The player picks in the very frame their time runs out, before the mod has heard of it. The first command for a
+        /// menu point counts, so it is their own choice in every game, and nobody drops out for it.
+        /// </summary>
+        [Test]
+        public void AChoiceInTheLastMomentCounts([Values(false, true)] bool takeTurns)
+        {
+            using var t = new Table_(_dir, 2, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"));
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            t.Fight();
+            t.Until(() => yuna.Game.Menu >= 0, "her menu");
+            double opened = t.Now;
+            t.Until(() => t.Now - opened > 9000, "almost");
+            // the time is over between two frames in which the game took her choice: every frame around it is tried
+            yuna.Late = true;
+            t.Until(() => t.Of(4).Any(m => m.From == 7), "her command goes out");
+            yuna.Late = yuna.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends for both");
+            t.Same();
+            Assert.That(t["Tidus"].Game.Played[1], Is.EqualTo("2:1:30"), "her own choice");
         }
 
         [Test]
@@ -1203,7 +1453,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
             t["Tidus"].Game.Encounter();
             t.Until(() => t["Tidus"].Hud != null && Shown(t["Tidus"].Hud).Contains("Waiting for Yuna..."), "the host waits for her", 200);
-            Assert.That(Shown(t["Yuna"].Hud), Does.StartWith("Loading the battle..."));
+            t.Until(() => Shown(t["Yuna"].Hud).StartsWith("Loading the battle..."), "hers says that it loads", 30);
             t.Until(() => t["Yuna"].Game.Menu >= 0, "her menu");
             t.Frames(20);
             string rows = "Tidus | Tidus, Auron, Wakka, Rikku\n> Yuna | Yuna, Kimahri, Lulu\nGames | in step, turn 2\n";
@@ -1243,7 +1493,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             var who = t[host ? "Tidus" : "Yuna"];
             who.Click(host ? "End the shared battle" : "Leave the shared battle", who.Hud);
             t.Until(() => !who.Game.Shared && who.Hud == null, "at once", 20);
-            Assert.That(who.Said, Does.Contain("You play on alone: you"));
+            Assert.That(who.Said, Does.Contain("You play this battle alone now: you"));
             Assert.That(who.Text, Does.Contain("Leave the room"), "still in the room");
             t.Frames(20);
             if (host)
@@ -1339,6 +1589,14 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         /// <summary>What a frame may take: a tenth of the steps a call is never stopped under stays for what no test thought of.</summary>
         private const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
 
+        /// <summary>An announce with as many features as one may name, and another game's data each time.</summary>
+        private static byte[] Announce_(int i) => Bytes(w =>
+        {
+            w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 16 });
+            foreach (string name in new[] { "coop", "parity1", "parity2" }.Concat(Enumerable.Range(0, 13).Select(k => "feature number " + k))) FakeRelay.Str(w, name);
+            w.Write((byte)4); w.Write(i);
+        });
+
         /// <summary>A Pose of 40 bytes in another room of the game.</summary>
         private static byte[] PoseOf(int i) => Bytes(w =>
         {
@@ -1349,7 +1607,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 
         private static readonly string[] BattleFloods =
         {
-            "hashes", "commands", "commands for far turns", "Starts of 33 KiB", "Starts", "Ready, Go, End, Dropped and Seat", "another battle's", "bytes of a wrong length", "all kinds and SetState",
+            "announces", "hashes", "commands", "commands for far turns", "Starts of 33 KiB", "Starts", "Ready, Go, End, Dropped and Seat", "another battle's", "bytes of a wrong length", "all kinds and SetState",
         };
 
         /// <summary>
@@ -1389,7 +1647,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 {
                     byte[] one = One(n);
                     bytes -= one.Length + 27;
-                    if (what == "all kinds and SetState" && n % 2 == 0) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(from, "Player") { Ready = (byte)(n % 4) }), from);
+                    if (what == "announces") t.Relay(from, 0, 0xF0, Announce_(n));
+                    else if (what == "all kinds and SetState" && n % 2 == 0) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(from, "Player") { Ready = (byte)(n % 4) }), from);
                     else t.Relay(from, 0, 3, one);
                 }
                 messages = Math.Min(600, messages + 300.0 / fps);
