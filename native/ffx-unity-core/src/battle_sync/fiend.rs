@@ -98,7 +98,13 @@ fn read(mem: &mut impl Mem, actor: u32, id: u16) -> Option<Move> {
         return None;
     }
     let flags: u16 = mem.read(r.wrapping_add(0x1a));
-    let scope = if flags & 1 == 0 { SCOPE_NONE } else { u32::from(flags >> 2 & 3) };
+    let scope = match (flags & 1, flags >> 2 & 3) {
+        (0, _) => SCOPE_NONE,
+        (_, 0) => SCOPE_ONE,
+        (_, 1) => SCOPE_GROUP,
+        (_, 2) => SCOPE_SIDE,
+        _ => SCOPE_SELF,
+    };
     let mut m = Move { id: id.into(), mp: byte(mem, r, 0x25).into(), scope, ..Move::default() };
     for targets in choices(mem, actor, id, flags, scope) {
         m.targets[m.choices as usize] = targets;
