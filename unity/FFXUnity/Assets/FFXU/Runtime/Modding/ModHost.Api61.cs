@@ -432,7 +432,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>The player leaves the shared battle (the Esc menu) and plays it on alone. False when none is shared.</summary>
-        internal bool LeaveBattle() => _battle.Abort(BattleGame, "the player left the shared battle") == null;
+        internal bool LeaveBattle() => BattleGame is { Running: true } game && _battle.Abort(game, "the player left the shared battle") == null;
 
         /// <summary>The mod stops, for whatever reason: a battle it holds is let go of.</summary>
         private void StopApi61(Mod m)
