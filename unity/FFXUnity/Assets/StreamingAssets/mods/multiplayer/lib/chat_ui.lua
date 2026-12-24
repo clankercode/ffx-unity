@@ -2,6 +2,7 @@
 -- There is no call to scroll a window's body, so it shows as many of the newest lines as fit, and "Earlier" turns back.
 local Chat = require("lib.chat")
 local Ink = require("lib.ink")
+local Pose = require("lib.pose")
 local ui = {}
 ui.__index = ui
 
@@ -51,7 +52,7 @@ end
 -- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member }.
 function ui.new(talk, where)
   local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
-    draft = "", jobs = {}, back = 0, unread = {}, bubbles = {}, regions = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
+    draft = "", jobs = {}, back = 0, unread = {}, bubbles = {}, regions = {}, away = false, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
   talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
   talk.over = function() self:over() end
   self:menu()
@@ -63,6 +64,32 @@ function ui:menu()
     self:show(not self.shown)
     return self.shown
   end, { description = "With a relay that chats, and Chat turned on in Settings, Mods.", checked = self.shown })
+end
+
+-- Is the player in a battle or a scene? There the window is away: FFXU has its Skip cutscene button where it stands.
+-- (The cutscene bit alone goes off with each subtitle and in a scene without the player's character; before a game is loaded
+-- there is no place.) A menu, a battle's results page and a load change nothing: what comes after them says it.
+local function elsewhere(before)
+  local s = ffxu.state
+  local bits = s.scene.bits
+  if bit32.band(bits, Pose.BATTLE) ~= 0 then return true end
+  if bit32.band(bits, Pose.MENU + Pose.LOADING) ~= 0 then return before end
+  if bit32.band(bits, Pose.CUTSCENE) ~= 0 then return true end
+  return bit32.band(bits, Pose.DIALOG + Pose.NO_PLAYER) ~= 0 and not s.control and s.place ~= nil
+end
+
+-- Once a frame, and before the field is opened. The line that was being written is there when the field is opened again.
+function ui:follow()
+  local away = elsewhere(self.away)
+  if away == self.away then return end
+  self.away, self.dirty = away, true
+  if away then
+    self.writing = false
+    if self.drawn then
+      self.drawn = false
+      ffxu.ui.close(WINDOW)
+    end
+  end
 end
 
 function ui:show(on)
@@ -167,6 +194,8 @@ function ui:typing(now) return self.writing and now - self.touched < IDLE_MS end
 -- Opens the field and gives it the keys.
 function ui:write()
   if not self.talk.granted then return end
+  self:follow()
+  if self.away then return end
   if not self.shown then
     self:show(true)
     self:menu()
@@ -450,7 +479,7 @@ end
 function ui:draw(now)
   self.talk:sweep(self.scope)
   self.dirty, self.drawn_ms = false, now
-  if not self.shown or not self.talk.granted then return end
+  if not self.shown or self.away or not self.talk.granted then return end
   self.drawn = true
   local tabs = {}
   for i, scope in ipairs(ORDER) do
@@ -508,7 +537,7 @@ end
 
 -- Is the window to be drawn now? When something changed; less often in a busy frame.
 function ui:due(now, busy)
-  return self.dirty and self.shown and self.talk.granted and now - self.drawn_ms >= (busy and BUSY_DRAW_MS or DRAW_MS)
+  return self.dirty and self.shown and not self.away and self.talk.granted and now - self.drawn_ms >= (busy and BUSY_DRAW_MS or DRAW_MS)
 end
 
 return ui

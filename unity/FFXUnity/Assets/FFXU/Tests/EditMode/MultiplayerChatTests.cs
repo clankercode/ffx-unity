@@ -849,6 +849,77 @@ namespace FFXU.Tests
             Assert.That((p.Chat().Count, p.Window("chat")), Is.EqualTo((0, (ModWindow)null)));
         }
 
+        private const int Menu = 2, Cutscene = 4, Dialog = 8, Nobody = 32;
+
+        /// <summary>In a scene the window stood on FFXU's own Skip cutscene button (both in the lower left). A subtitle turns the cutscene bit off.</summary>
+        [Test]
+        public void TheWindowIsAwayInCutscenesAndBattles()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join();
+            void Now(int bits, bool control) { p.State.SceneBits = bits; p.State.Control = control; p.Frame(); }
+            p.Place(20);
+            Now(0, true);
+            p.Frames(20);
+            Assert.That(p.Window("chat"), Is.Not.Null);
+            foreach (var (what, begins, during) in new[]
+                     {
+                         ("a scene", Cutscene, new[] { Cutscene, Dialog, Cutscene, Cutscene + Load, Load, Dialog, Cutscene + Menu, Menu, Cutscene }),
+                         ("a scene that begins with words", Dialog, new[] { Cutscene, Dialog }), ("one without the player's character", Nobody, new[] { Nobody + Dialog, Nobody }),
+                         ("a battle", Fight, new[] { Fight + Dialog, Fight, Menu + Nobody }), // (the results page)
+                     })
+            {
+                p.Key();
+                p.Type("half a li");
+                Now(begins, false);
+                Assert.That(p.Window("chat"), Is.Null, what + ": at once");
+                foreach (int bits in during)
+                {
+                    Now(bits, false);
+                    p.Key();
+                    p.Say(Said(World, (ulong)p.Now, "still here", seq: (ulong)p.Now));
+                    p.Frames(20);
+                    Assert.That(p.Window("chat"), Is.Null, $"{what}, {bits}");
+                }
+                Assert.That(p.PoseState() & 64, Is.EqualTo(0), "and nobody is told that we type");
+                Now(0, true);
+                p.Frames(20);
+                Assert.That(p.Window("chat"), Is.Not.Null, what + ": back after it");
+                Assert.That(p.Text("chat"), Does.Contain("still here"));
+                Assert.That(p.Field, Is.Null, "without a field nobody asked for");
+                p.Key();
+                Assert.That(p.Field, Is.EqualTo("half a li"), "what was begun is not lost");
+            }
+            // what is no scene: a sign read with the control, a load on the way, the menu (FFXU hides the window there by itself)
+            foreach (int bits in new[] { Dialog, Load, Cutscene + Load, Menu })
+            {
+                Now(bits, bits == Dialog);
+                p.Frames(20);
+                Assert.That((p.Window("chat") != null, p.Field), Is.EqualTo((true, "half a li")), "bits " + bits);
+            }
+        }
+
+        /// <summary>The key was heard in a battle, where the window is not to be seen, and opened a field for later.</summary>
+        [Test]
+        public void TheKeyDoesNothingInABattleOrAScene([Values(Fight, Cutscene, Fight + Cutscene)] int bits)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join();
+            p.Frames(20);
+            p.State.SceneBits = bits;
+            p.Key(); // before any frame saw it
+            p.Frames(20);
+            p.Key();
+            p.Frames(20);
+            Assert.That((p.Window("chat"), p.PoseState() & 64), Is.EqualTo(((ModWindow)null, 0)));
+            p.State.SceneBits = 0;
+            p.Frames(20);
+            Assert.That((p.Window("chat") != null, p.Field), Is.EqualTo((true, (string)null)));
+            Assert.That(p.Item("todo").Tabs.First(t => t.Id == "write").Active, Is.False);
+        }
+
         [Test]
         public void WhatIsWrittenIsSaidInTheScopeThatIsOpen()
         {

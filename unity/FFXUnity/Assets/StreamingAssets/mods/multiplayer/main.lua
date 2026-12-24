@@ -527,6 +527,7 @@ end
 ffxu.on("frame", function()
   local now, work, window = ffxu.clock.ms(), 0, 0
   local draws = lobby:due(now, busy)
+  if talk.granted then chat_ui:follow() end
   local chats = talk.granted and not draws and chat_ui:due(now, busy)
   if link then
     local fixed, chatting
