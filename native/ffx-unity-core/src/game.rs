@@ -442,6 +442,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         crate::cloister::observe(exec);
         crate::heading::observe(exec);
         crate::battle_cameras::observe(exec); // lane B52
+        crate::scene_actors::observe(exec); // lane mp-scene-actors: what is released goes back in a menu too
     }
     next.call(exec, args)
 }
@@ -762,6 +763,7 @@ impl Game {
         crate::mix::reset();
         crate::save_borrow::stopped(shared_before_stop.as_ref().map(|s| &**s.arena())); // lane B601: only once the game's thread is gone
         crate::battle_sync::reset();
+        crate::scene_actors::DESK.reset(); // lane mp-scene-actors
         crate::host_cost::set_telemetry_enabled(false);
         true
     }
@@ -1620,6 +1622,7 @@ fn run_game(
     census.track("atel_shadow", &mut table, crate::atel_shadow::register); // lane C2: only after ffxu_enable_atel_shadow
     let _ = census.track("file_mods", &mut table, crate::file_mods::setup_at_boot); // lane B134: boot-time file mods + live overlay
     census.track("battle_routes", &mut table, crate::battle_routes::register); // lane B598: census-only links on the six multiplayer hooks
+    census.track("scene_actors", &mut table, crate::scene_actors::register); // lane mp-scene-actors: characters lent to a mod
     census.finish(&mut table); // lane B255: outer fire-count hooks only when --hook-census / FFXU_HOOK_CENSUS=1
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
