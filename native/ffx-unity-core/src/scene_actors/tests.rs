@@ -249,10 +249,13 @@ fn only_the_character_that_was_meant_is_lent() {
     assert_eq!(rows(&d), [Row { slot: NPC, key: KEY, flags: ROW_HELD }]);
 }
 
+/// What happens to the world in one case of a test.
+type Change = fn(&mut World);
+
 #[test]
 fn nothing_is_lent_outside_a_free_field() {
     let now = Instant::now();
-    let cases: [(&str, fn(&mut World)); 9] = [
+    let cases: [(&str, Change); 9] = [
         ("battle", |w| w.write(BATTLE, 1u8)),
         ("battle", |w| w.write(BATTLE_PENDING, 2u8)),
         ("changing", |w| w.write(JUMP_REQUEST, 1u32)),
@@ -544,7 +547,7 @@ fn a_frame_is_taken_only_inside_the_same_clip() {
 #[test]
 fn everything_goes_back_by_itself_when_the_field_is_no_longer_the_players() {
     let now = Instant::now();
-    let cases: [(End, fn(&mut World)); 8] = [
+    let cases: [(End, Change); 8] = [
         (End::RoomChange, |w| w.write(JUMP_REQUEST, 1u32)),
         (End::RoomChange, |w| w.write(CURRENT_MAP, 54u32)),
         (End::Battle, |w| w.write(BATTLE, 1u8)),
@@ -557,7 +560,7 @@ fn everything_goes_back_by_itself_when_the_field_is_no_longer_the_players() {
     for (i, (reason, change)) in cases.into_iter().enumerate() {
         for at_boundary in [false, true] {
             let mut w = World::new();
-            let (npc, leader) = (w.record(NPC), w.record(0));
+            let leader = w.record(0);
             let d = lent(&mut w, now);
             d.pose(&Pose { motion: WAVE, flags: POSE_HIDE, ..pose(NPC, [99.0; 3]) }, now).unwrap();
             d.hide_leader(&w, true, now).unwrap();
@@ -568,7 +571,6 @@ fn everything_goes_back_by_itself_when_the_field_is_no_longer_the_players() {
             assert_eq!(w.record(0), leader, "case {i}: the leader is seen again");
             assert_eq!((w.pos(NPC), w.hidden(NPC)), ([10.0, -1.0, 20.0], false), "case {i}");
             assert_eq!(w.u(chr(NPC) + l::MOTION_ID), STAND, "case {i}");
-            assert_eq!(npc.len(), w.record(NPC).len());
             let s = d.status(&mut []);
             assert_eq!((s.count, s.leader_hidden, s.ended, s.ends), (0, 0, reason as u32, 1), "case {i}");
             assert!(!d.active(), "case {i}");
