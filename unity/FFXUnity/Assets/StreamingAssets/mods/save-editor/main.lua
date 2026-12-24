@@ -729,7 +729,6 @@ draw_attr = function()
     if view == "abilities" then list = ffxu.save.abilities(chr) end
     if who then pt = ffxu.save.party() end -- the party's own names
     attr.stats = who
-    if not attr_busy then attr_pending = {} end -- a fresh read with no edit in flight shows what the game holds
     ffxu.yield()
     if attr.gen ~= gen then return end
     local party = chr < AEON_FIRST
@@ -915,6 +914,9 @@ draw_attr = function()
       attr.gen = attr.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(ATTR_WINDOW)
     end }
+    -- Only now, with no edit in flight, does the window show what the game holds. Until here it shows the values from
+    -- before the last step, and a press on it must step from what that one asked for.
+    if not attr_busy then attr_pending = {} end
     ffxu.ui.window(ATTR_WINDOW, {
       title = "Save Editor",
       anchor = "center",

@@ -504,6 +504,32 @@ namespace FFXU.Tests
             Assert.That(_services.Applied[applied], Does.Contain("\"chr\":0,"), "to Tidus, for whom it was drawn");
         }
 
+        /// <summary>Review 1 of B610: two quick presses are two steps, wherever in the first one's redraw the second falls: the
+        /// window shows the old value until the redraw's last slice.</summary>
+        [Test]
+        public void ASecondStepDuringTheRedrawIsAStepOfItsOwn([Values(0, 1, 2, 3)] int slices)
+        {
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.StatsJson = SampleStatsJson;
+            _services.AbilitiesJson = Abilities(secondLearned: true);
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "attributes", "attributes"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickTab(win, FindStrip(win, "hp:-1"), "hp:-1");
+            Assert.That(_services.Applied, Is.EqualTo(new List<string> { "{\"op\":\"set_stat\",\"chr\":0,\"stat\":\"hp\",\"value\":7119}" }));
+            _services.StatsJson = SampleStatsJson.Replace("\"hp\":7120", "\"hp\":7119");
+            _services.Answers[1] = "{\"ok\":true,\"op\":\"set_stat\",\"chr\":0,\"name\":\"Tidus\",\"stat\":\"hp\",\"value\":7119,\"value_before\":7120,\"value_after\":7119,"
+                + "\"hp_before\":7120,\"hp_after\":7119,\"mp_before\":41,\"mp_after\":41,\"max_hp_before\":12040,\"max_hp_after\":12040,\"max_mp_before\":120,\"max_mp_after\":120,\"changed\":true}";
+            _host.PollCheats();
+            for (int i = 0; i < slices; i++) _host.ResumeTasks();
+            Assert.That(RowValue(win, "value"), Is.EqualTo(slices < 3 ? "7,120 of 12,040" : "7,119 of 12,040"), "what the window shows by then");
+            _host.ClickTab(win, FindStrip(win, "hp:-1"), "hp:-1");
+            Assert.That(_services.Applied.Count, Is.EqualTo(2));
+            Assert.That(_services.Applied[1], Is.EqualTo("{\"op\":\"set_stat\",\"chr\":0,\"stat\":\"hp\",\"value\":7118}"));
+        }
+
         /// <summary>Lane B610: the same in the item list: a step pressed before the pick's redraw is the shown item's.</summary>
         [Test]
         public void AnItemStepBeforeARedrawIsTheDrawnItems()
