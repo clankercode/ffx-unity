@@ -7,6 +7,7 @@ local Room = require("lib.room")
 local Handover = require("lib.handover")
 local Battle = require("lib.battle")
 local BattleHud = require("lib.battle_hud")
+local Fiends = require("lib.fiend_master")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
@@ -101,7 +102,7 @@ end
 local function stays()
   if Announce.plays(room.mode, Room.WANDER) then return true end
   leave((Room.MODES[room.mode] or "That mode") .. " needs a later version: only "
-    .. (battle.can and "Wander and Co-op" or "Wander") .. " rooms for now.")
+    .. (Lobby.fiends and "Wander, Co-op and Fiend Master" or battle.can and "Wander and Co-op" or "Wander") .. " rooms for now.")
   return false
 end
 
@@ -264,7 +265,8 @@ function app.connect(name, color)
   session, joining, hung_up, lost_at, closed = 0, nil, false, nil, nil
   forget_messages()
   battle:check(Announce) -- the player may have changed what this game can share
-  Lobby.coop = battle.can ~= nil
+  Lobby.coop, Lobby.fiends = battle.can ~= nil, Announce.FIENDS
+  Pose.CLAIMS = Announce.FIENDS and Pose.FIEND_MASTER or 0
   app.handle = ""
   say(nil)
 end
@@ -296,14 +298,28 @@ end
 
 -- (JSON's empty table would be a list: a Wander room's settings are what the desktop mod's are, nothing said)
 function app.create(name, password, max_players, mode, take_turns)
-  local coop = mode == Room.COOP
-  return ask({ type = "CreateRoom", name = coop and Lobby.tagged(name) or name, password = password, mode = mode,
-    max_players = max_players, settings = assert(Room.write_settings(nil, coop and { take_turns = take_turns } or {}, to_json)) },
+  local shared = mode ~= Room.WANDER
+  return ask({ type = "CreateRoom", name = shared and Lobby.tagged(name) or name, password = password, mode = mode,
+    max_players = max_players, settings = assert(Room.write_settings(nil, shared and { take_turns = take_turns } or {}, to_json)) },
     "Making the room...")
 end
 
 -- Are battles shared in this room, and why not?
 function app.shares() return battle.armed ~= nil or battle:shows(), battle.why end
+
+-- Who plays the fiends of the next battle, by name.
+function app.masters()
+  local names = {}
+  for i, id in ipairs(Fiends.masters(room, battle:players())) do names[i] = room.members[id].name end
+  return names[1] and table.concat(names, ", ") or "nobody: they act on their own"
+end
+
+-- Our player wants the fiends, or the party. The window shows it once the relay has told everybody.
+function app.want_fiends(wants)
+  if not room:joined() then return end
+  local ok, why = send({ type = "SetState", ready = room.members[room.me].ready, role = wants and Fiends.WANTS or 0 })
+  if not ok then say("Not sent: " .. tostring(why)) end
+end
 
 function app.leave() if room:joined() then leave() end end
 

@@ -14,7 +14,7 @@ local bytes = ffxu.bytes
 local battle = {}
 battle.__index = battle
 
-battle.COOP = 1 -- the room mode
+battle.COOP, battle.FIENDS = 1, 2 -- the room modes
 local OTHERS, EVERYONE = 0, 0xFFFFFFFF
 -- How long, in the battle's own time (lib/turns.lua): the host waits for the others to load; a guest tries to begin (FFXU
 -- gives up by itself after that time and says why: it has FFXU_MS more for it), loads, and waits for the host's word;
@@ -101,9 +101,15 @@ end
 
 -- ---- in and out of a room --------------------------------------------------------------------------------------------
 
+-- Does the room's mode share battles, as far as this game can play them?
+function battle:shares()
+  local mode, can = self.room.mode, self.can
+  return can ~= nil and (mode == battle.COOP or mode == battle.FIENDS and can.fiend_seats == true)
+end
+
 -- We are in a room, or its mode is another now.
 function battle:enter()
-  local open = self.can ~= nil and self.room.mode == battle.COOP
+  local open = self:shares()
   if open == self.open then return end
   if open then
     self:reset()
@@ -143,7 +149,7 @@ end
 -- "host", "guest", or nil and why no battle is shared in this room now.
 function battle:role()
   local room = self.room
-  if room.mode ~= battle.COOP then return nil end
+  if not self:shares() then return nil end
   if room.replaying then return nil end
   if room.pending then return nil, "The host is changing." end
   if room.host == 0 then return nil, "The room has no host: battles are not shared." end
@@ -151,7 +157,7 @@ function battle:role()
   for _, id in ipairs(room.order) do
     if id ~= room.me then
       local m = room.members[id]
-      local bar = Proto.bars(self.can, m)
+      local bar = Proto.bars(self.can, m, room.mode == battle.FIENDS)
       if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
       cues = cues and m.ffxu.features.hash_no_cues
     end
@@ -192,7 +198,7 @@ function battle:look_around()
       return self.renew()
     end
   end
-  if self.room.mode ~= battle.COOP then -- (what is still to go out goes first)
+  if not self:shares() then -- (what is still to go out goes first)
     if not self.out[1] then self:close() end
     return
   end
