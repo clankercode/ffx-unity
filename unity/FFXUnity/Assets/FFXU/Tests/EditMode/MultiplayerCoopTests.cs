@@ -234,5 +234,136 @@ namespace FFXU.Tests
             var lua = Libraries("Proto = require('lib.battle_proto')");
             Assert.That(lua.DoString("return Proto.bars(" + Able + ", { name = 'Yuna', ffxu = " + said + " }) or ''").String, Is.EqualTo(why));
         }
+
+        // ---- lib/seats.lua: who commands whom ------------------------------------------------------------------------
+
+        private const string WithSeats = @"
+Seats = require('lib.seats')
+function text(owners) local t = {} for slot = 0, 30 do t[slot + 1] = tostring(owners[slot]) end return table.concat(t, ' ') end
+function plan(players, host) local p, why = Seats.plan(players, host) return p and text(p) or 'none: ' .. why end
+function game(players, host, take_turns) return assert(Seats.new(Seats.plan(players, host), take_turns)) end
+";
+
+        /// <summary>The 31 seats as text: characters, Seymour, ten aeons, two empty, eight monsters, three empty.</summary>
+        private static string Row(string characters, int host, int yunas) =>
+            characters + " " + host + " " + string.Join(" ", Enumerable.Repeat(yunas, 10)) + " " + string.Join(" ", Enumerable.Repeat(0, 13));
+
+        [Test]
+        public void CharactersAreDealtRoundFromTheHost()
+        {
+            var lua = Libraries(WithSeats);
+            Assert.That(Lua(lua, "plan({ 9 }, 9)"), Is.EqualTo(Row("9 9 9 9 9 9 9", 9, 9)));
+            Assert.That(Lua(lua, "plan({ 9, 7 }, 9)"), Is.EqualTo(Row("9 7 9 7 9 7 9", 9, 7)), "aeons are Yuna's player's");
+            Assert.That(Lua(lua, "plan({ 9, 7, 12 }, 9)"), Is.EqualTo(Row("9 7 12 9 7 12 9", 9, 7)));
+            Assert.That(Lua(lua, "plan({ 9, 7, 12, 4 }, 9)"), Is.EqualTo(Row("9 7 12 4 9 7 12", 9, 7)));
+            Assert.That(Lua(lua, "plan({ 7, 12, 9, 4 }, 9)"), Is.EqualTo(Row("9 7 12 4 9 7 12", 9, 7)), "the host first wherever it stands, the others as they came");
+            Assert.That(Lua(lua, "plan({ 1, 2, 3, 4, 5, 6, 7, 8 }, 1)"), Is.EqualTo(Row("1 2 3 4 5 6 7", 1, 2)), "an eighth player watches");
+            Assert.That(Lua(lua, "plan({ 7, 12 }, 9)"), Does.StartWith("none: "), "a host who only watches has no battle to share");
+            Assert.That(Lua(lua, "plan({}, 0)"), Does.StartWith("none: "));
+        }
+
+        [TestCase("nil")]
+        [TestCase("{}")]
+        [TestCase("{ [0] = 9, 9, 9, 9, 9, 9 }")]
+        [TestCase("setmetatable({ [3] = -1 }, { __index = function(_, slot) return slot < 18 and 9 or 0 end })")]
+        [TestCase("setmetatable({ [3] = 1.5 }, { __index = function(_, slot) return slot < 18 and 9 or 0 end })")]
+        [TestCase("setmetatable({ [3] = '9' }, { __index = function(_, slot) return slot < 18 and 9 or 0 end })")]
+        [TestCase("setmetatable({ [8] = 0 }, { __index = function(_, slot) return slot < 18 and 9 or 0 end })")]
+        [TestCase("setmetatable({ [0x14] = 7 }, { __index = function(_, slot) return slot < 18 and 9 or 0 end })")]
+        public void SeatsThisVersionCannotPlayAreRefused(string owners)
+        {
+            var got = Libraries(WithSeats).DoString("return Seats.new(" + owners + ", false)");
+            Assert.That(got.Tuple[0].IsNil(), Is.True);
+            Assert.That(got.Tuple[1].Type, Is.EqualTo(DataType.String));
+            Assert.That(Lua(Libraries(WithSeats), "Seats.new(setmetatable({}, { __index = function(_, slot) return slot < 18 and 9 or 0 end }), false) ~= nil"), Is.EqualTo("true"));
+        }
+
+        [Test]
+        public void WithoutTakeTurnsEveryTurnIsItsCharactersPlayers()
+        {
+            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, false)");
+            Assert.That(Lua(lua, "table.concat({ s:point(1, 0), s:point(2, 1), s:point(3, 8), s:point(4, 0x14), s:point(5, 7), s:point(6, 0) }, ' ')"), Is.EqualTo("9 7 7 0 9 9"));
+        }
+
+        [Test]
+        public void TakeTurnsGoesRoundThePlayersWhoeverIsUp()
+        {
+            var lua = Libraries(WithSeats + "s = game({ 9, 7, 12 }, 9, true)");
+            // the same character over and over, a monster and an aeon between: only the party's turns count
+            Assert.That(Lua(lua, "table.concat({ s:point(1, 0), s:point(2, 0), s:point(3, 0x14), s:point(4, 0), s:point(5, 8), s:point(6, 4) }, ' ')"), Is.EqualTo("9 7 0 12 9 7"));
+            // a Switch comes to a second menu in the same turn: the same player's, and it is not counted
+            Assert.That(Lua(lua, "table.concat({ s:point(7, 1), s:point(7, 5), s:point(8, 5) }, ' ')"), Is.EqualTo("12 12 9"));
+        }
+
+        [Test]
+        public void WhoLeavesIsReplacedInPlaceAndTheRoundKeepsItsLength()
+        {
+            var lua = Libraries(WithSeats + "s = game({ 9, 7, 12 }, 9, true) a, b = s:point(1, 0), s:point(2, 0)");
+            Assert.That(Lua(lua, "s:move(7, 9) .. ' ' .. text(s.owners)"), Is.EqualTo("12 " + Row("9 9 12 9 9 12 9", 9, 9)), "two characters and Yuna's ten aeons");
+            Assert.That(Lua(lua, "table.concat({ s:point(3, 0), s:point(4, 0), s:point(5, 0), s:point(6, 0) }, ' ')"), Is.EqualTo("12 9 9 12"));
+            Assert.That(Lua(lua, "s:move(7, 9) .. ' ' .. s:move(9, 9) .. ' ' .. s:move(0, 9) .. ' ' .. s:move(44, 9)"), Is.EqualTo("0 0 0 0"), "said twice, or of nobody, it moves nothing");
+            // and the host's own go on to another, as after a second leave
+            Assert.That(Lua(lua, "s:move(12, 9) .. ' ' .. text(s.owners)"), Is.EqualTo("2 " + Row("9 9 9 9 9 9 9", 9, 9)));
+            Assert.That(Lua(lua, "#s.rotation"), Is.EqualTo("3"));
+        }
+
+        [Test]
+        public void OnlyWhoMayCommandIsHeard()
+        {
+            var lua = Libraries(WithSeats + "a, b = game({ 9, 7, 12 }, 9, false), game({ 9, 7, 12 }, 9, true) function may(s, who, actor) return s:may(who, actor, 9) and 1 or 0 end");
+            string Row_(string s, int actor) => Lua(lua, $"may({s}, 9, {actor}) .. may({s}, 7, {actor}) .. may({s}, 12, {actor}) .. may({s}, 44, {actor})");
+            Assert.That((Row_("a", 0), Row_("a", 1), Row_("a", 2), Row_("a", 8), Row_("a", 7)), Is.EqualTo(("1000", "0100", "0010", "0100", "1000")));
+            Assert.That((Row_("b", 0), Row_("b", 1), Row_("b", 8)), Is.EqualTo(("1110", "1110", "1110")), "any of the round, never a stranger");
+            Assert.That((Row_("a", 0x14), Row_("b", 0x14), Row_("a", 0x12), Row_("a", 31)), Is.EqualTo(("1000", "1000", "0000", "0000")), "a monster is the host's to decide; an empty slot nobody's");
+            lua.DoString("a:move(7, 9) b:move(7, 9)");
+            Assert.That((Row_("a", 1), Row_("b", 1)), Is.EqualTo(("1000", "1010")), "who left commands nobody any more");
+        }
+
+        [Test]
+        public void TheGameIsToldWhoseMenusOpenHere()
+        {
+            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, false) t = game({ 9, 7 }, 9, true)");
+            string Told(string s, int me, string up = "false") => Lua(lua, $"text({s}:here({me}, {up}))").Replace("local", "L").Replace("remote", "r").Replace("ai", ".");
+            string tail = " " + string.Join(" ", Enumerable.Repeat(".", 13));
+            Assert.That(Told("s", 9), Is.EqualTo("L r L r L r L L r r r r r r r r r r" + tail));
+            Assert.That(Told("s", 7), Is.EqualTo("r L r L r L r r L L L L L L L L L L" + tail));
+            Assert.That(Told("s", 44), Is.EqualTo(string.Join(" ", Enumerable.Repeat("r", 18)) + tail), "who holds nobody only watches");
+            // taking turns, no menu opens before it is known whose turn it is
+            Assert.That(Told("t", 9), Is.EqualTo(string.Join(" ", Enumerable.Repeat("r", 18)) + tail));
+            Assert.That(Told("t", 9, "true"), Is.EqualTo(string.Join(" ", Enumerable.Repeat("L", 18)) + tail));
+        }
+
+        /// <summary>
+        /// Three games hear the same moves in the same order, each at a turn of its own, as games ahead and behind do. Once
+        /// all have heard them they agree on every seat, and on whose every later turn is.
+        /// </summary>
+        [Test]
+        public void GamesAheadAndBehindAgreeOnEverySeat([Values(1, 2, 3, 4, 5, 6, 7, 8)] int seed, [Values(false, true)] bool takeTurns)
+        {
+            var random = new System.Random(seed);
+            int count = 2 + seed % 3;
+            string players = string.Join(", ", Enumerable.Range(1, count));
+            var lua = Libraries(WithSeats + $"games = {{}} for i = 1, 3 do games[i] = game({{ {players} }}, 1, {(takeTurns ? "true" : "false")}) end");
+            int[] actors = Enumerable.Range(0, 60).Select(_ => random.Next(4) == 0 ? 0x14 + random.Next(3) : random.Next(18)).ToArray();
+            var moves = Enumerable.Range(2, count - 1).OrderBy(_ => random.Next()).Take(random.Next(1, count)).ToList();
+            var whose = new string[3][];
+            for (int g = 0; g < 3; g++)
+            {
+                int heard = 0;
+                whose[g] = new string[60];
+                var at = moves.Select(_ => random.Next(1, 30)).OrderBy(x => x).ToArray();
+                for (int turn = 1; turn <= 60; turn++)
+                {
+                    for (; heard < moves.Count && at[heard] <= turn; heard++) lua.DoString($"games[{g + 1}]:move({moves[heard]}, 1)");
+                    whose[g][turn - 1] = Lua(lua, $"games[{g + 1}]:point({turn}, {actors[turn - 1]})");
+                }
+            }
+            for (int g = 1; g < 3; g++)
+            {
+                Assert.That(Lua(lua, $"text(games[{g + 1}].owners)"), Is.EqualTo(Lua(lua, "text(games[1].owners)")));
+                Assert.That(whose[g].Skip(30), Is.EqualTo(whose[0].Skip(30)));
+            }
+            foreach (int gone in moves) Assert.That(whose[0].Skip(30), Does.Not.Contain(gone.ToString()));
+        }
     }
 }
