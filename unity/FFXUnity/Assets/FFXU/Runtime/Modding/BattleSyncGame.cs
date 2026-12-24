@@ -21,6 +21,7 @@ namespace FFXU.Modding
         public bool Go() => Game.GoBattleSync();
         public bool Seat(FfxGame.BattleSyncOwner[] owners) => Game.SeatBattleSync(owners);
         public FfxGame.BattleSyncRefusal Drive(in FfxGame.BattleSyncStart start, byte[] save) => Game.DriveBattle(in start, save, Keep);
+        public FfxGame.BattleSyncRefusal Begin(uint label, int firstStrike) => Game.BeginBattleSync(label, firstStrike);
         public FfxGame.BattleSyncReject Submit(uint battle, uint turn, uint actor, uint point, byte[] block, int gil) =>
             Game.SubmitBattleSync(battle, turn, actor, point, block, gil);
         public bool TryStart(out FfxGame.BattleSyncStart start, byte[] save) => Game.TryBattleSyncStart(out start, save);

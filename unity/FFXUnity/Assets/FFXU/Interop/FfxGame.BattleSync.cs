@@ -130,6 +130,8 @@ namespace FFXU.Interop
             Replaced = 10,
             /// <summary>The player's own save is not kept: <see cref="FfxGame.SaveBorrowed"/> has to be true first.</summary>
             NotBorrowed = 11,
+            /// <summary>The player is in a talk, a cutscene or an event's effect (<see cref="BeginBattleSync"/> only).</summary>
+            NoControl = 12,
         }
 
         /// <summary>Why a command was not queued: <c>FFXU_BATTLE_COMMAND_*</c>.</summary>

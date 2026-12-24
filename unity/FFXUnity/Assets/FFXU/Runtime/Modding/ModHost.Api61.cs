@@ -126,6 +126,7 @@ namespace FFXU.Modding
                 var s = BattleBody(m, a, "apply_start", out string why);
                 return Answer(s != null ? BattleConflict() ?? _battle.Apply(s, _clock()) : why);
             });
+            Own("begin", 32, (a, game) => Answer(BattleBegin(a, game)));
             Own("go", 8, (a, game) => Answer(_battle.Go(game, BattleWhole(a, 0, "go", uint.MaxValue))));
             Own("command", 16, (a, game) =>
             {
@@ -183,6 +184,27 @@ namespace FFXU.Modding
                         default: throw new ScriptRuntimeException($"ffxu.battle_sync.{call}: takes own (true or false) and point (1..{SharedBattle.TurnsAhead})");
                     }
             return _battle.Command(game, BattleWhole(a, 0, call, uint.MaxValue), (int)BattleWhole(a, 1, call, 255), point, block, gil, own);
+        }
+
+        /// <summary>
+        /// <c>bs.begin(label [, first_strike])</c>: a battle of this game's own. A mod calls it for what another player did (a
+        /// fiend touched them), so this player may be in the middle of anything: that is refused here, where FFXU's own menus,
+        /// movies and loading screen are known, and again natively, now and when the battle is about to begin.
+        /// </summary>
+        private string BattleBegin(CallbackArguments a, IBattleSyncGame game)
+        {
+            double label = a.Count > 0 && a[0].Type == DataType.Number ? a[0].Number
+                : throw new ScriptRuntimeException("ffxu.battle_sync.begin: takes a battle's label and who strikes first");
+            var first = a.Count > 1 ? a[1] : DynValue.Nil;
+            int strike = first.IsNil() ? -1 : Array.IndexOf(BattleStrikes, first.Type == DataType.String ? first.String : null) + 1;
+            if (strike == 0) throw new ScriptRuntimeException("ffxu.battle_sync.begin: first_strike must be \"party\", \"fiends\" or nil");
+            if (!BattleArmed) return SharedBattle.NotArmed;
+            if (PlayerBusy() is { } busy) return busy;
+            // a host's battle would wait for a Start that start_message then refuses; a guest's own is nobody else's
+            if (_battle.Role == SharedBattle.Roles.Host && BattleConflict() is { } conflict) return conflict;
+            // the label may be another player's word: one that is none is no error of the mod's
+            if (!(label >= 0 && label <= uint.MaxValue) || Math.Floor(label) != label) return SharedBattle.UnknownBattle;
+            return _battle.Begin(game, (uint)label, strike);
         }
 
         private DynValue BattleSupported(Mod m)
@@ -389,8 +411,10 @@ namespace FFXU.Modding
             return bits;
         }
 
+        /// <summary>Who strikes first, as Lua says it: the game's 1 and 2.</summary>
+        private static readonly string[] BattleStrikes = { "party", "fiends" };
         private static DynValue BattleStrike(int strike) =>
-            strike == 1 ? DynValue.NewString("party") : strike == 2 ? DynValue.NewString("fiends") : DynValue.Nil;
+            strike >= 1 && strike <= BattleStrikes.Length ? DynValue.NewString(BattleStrikes[strike - 1]) : DynValue.Nil;
 
         private DynValue BattlePoll(Mod m, DynValue most)
         {
@@ -462,6 +486,7 @@ namespace FFXU.Modding
                     t.Set("spoils", DynValue.NewTable(spoils));
                     break;
                 case "fault":
+                case "refused":
                     Text("why", e.Text);
                     break;
             }

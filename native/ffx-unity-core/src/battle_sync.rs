@@ -46,7 +46,7 @@ mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
-pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
+pub use drive::{Refusal, begin_own, check as check_drive, go, hold, request as request_drive};
 pub use fiend::{Move as FiendMove, moves as fiend_moves};
 use gate::{EVENT_POINT, EVENT_UNFIT};
 pub use gate::{SEATS, seats};
@@ -1462,9 +1462,15 @@ mod tests {
         Checked,
         /// The seed and the save block are copied.
         Copied,
+        /// Lane B611: a battle of this game's own was tapped, and is not held yet.
+        Tapped,
     }
     type Act = (Moment, fn());
     static MEANWHILE: Mutex<Option<Act>> = Mutex::new(None);
+
+    pub(super) fn do_at(at: Moment, act: fn()) {
+        *MEANWHILE.lock().unwrap() = Some((at, act));
+    }
 
     /// What the test has another thread do at `at`, once.
     pub(super) fn meanwhile(at: Moment) {

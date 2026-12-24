@@ -498,6 +498,7 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
 #define FFXU_BATTLE_REFUSED_GAME 9      /* the game did not take it */
 #define FFXU_BATTLE_REFUSED_REPLACED 10 /* the game cancelled it, or started another battle instead */
 #define FFXU_BATTLE_REFUSED_NOT_BORROWED 11 /* the player's own save block is not kept */
+#define FFXU_BATTLE_REFUSED_NO_CONTROL 12 /* _begin only: a talk, a cutscene or an event's effect */
 #define FFXU_BATTLE_EVENT_REFUSED 5u    /* a driven start that became no battle: a is why */
 int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
                                      uint32_t block_len, uint32_t keep);
@@ -595,7 +596,19 @@ int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, ui
                                 const uint8_t *block, uint32_t block_len, int32_t gil);
 int32_t ffxu_battle_sync_command(ffxu_game *g, uint64_t seq, ffxu_battle_command *out);
 
-/* Lane B611 (mp-battle-api): on != 0 makes this game keep the rules of a shared battle, from its asking (or, for a held one
+/* Lane B611 (mp-battle-api): begins a battle of this game's own by its label (map << 16 | formation) at the next frame
+ * boundary, on the player's own save, as a random battle: a fiend's that a mod draws, say. first_strike: 0 nobody, 1 the
+ * party, 2 the monsters, -1 as the game rolls it (nothing is written then). From its START on it is any battle of this
+ * game's own: it waits at the load barrier under _hold(1), else it is played at once.
+ * Another player's doing may call for it at any moment, so the player must be free to act: not in a battle, a menu, a
+ * movie, a pause, a room change or a screen fade, nor in a talk, a cutscene or an event's effect. Refused too without the
+ * tap armed, for a label the game's own tables do not have (GAME), and while a driven start waits or another player's save
+ * is borrowed (PENDING).
+ * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. All of it is looked at again at the boundary: then a REFUSED event
+ * says why not, as it does when the game drops the battle before it starts (REPLACED) or has no file for it (GAME). */
+int32_t ffxu_battle_sync_begin(ffxu_game *g, uint32_t label, int32_t first_strike);
+
+/* Lane B611: on != 0 makes this game keep the rules of a shared battle, from its asking (or, for a held one
  * of this game's own, its start) to its end: the clock runs at x1 whatever ffxu_set_speed asked for (ffxu_speed still says
  * that, ffxu_speed_running says 1), the PC port's speed booster and Supercharge are off, the game's own pause does not
  * open, and ffxu_set_paused(1) is refused; a pause held already lets the game run until the battle is over. What the player
@@ -658,8 +671,8 @@ int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
 int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
 /* Whether the game's own tables have the battle `label` (map << 16 | formation): 1 yes, 0 no, -1 when nobody can tell
  * (no running game, or its tables are not read yet). Ask it for every label another player sent, before a
- * battle is started by it: the game's own MsBattleLabelExe takes an unknown one without a word. (Nothing here starts
- * one yet: this is for the battle drive to come, lane B611.) */
+ * battle is started by it: the game's own MsBattleLabelExe takes an unknown one without a word.
+ * (ffxu_battle_sync_begin asks it itself.) */
 int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
 /* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title,
  * opening or game over screen, none of the leftover rooms (0 to 2, 230, 240, 321, 352), not the dead end 365, and only an

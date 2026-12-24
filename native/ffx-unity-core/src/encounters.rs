@@ -100,8 +100,8 @@ pub fn zone_of(arena: &Arc<Arena>, entrances: &[u16]) -> Option<(u16, Vec<Group>
 /// Lane B614: whether the game's own table has formation `label & 0xffff` on encounter map `label >> 16`, as
 /// `MsFldGetScene` looks a battle's label up. `None` before the table is read: nobody can tell.
 ///
-/// **For whoever starts a battle by a label another player sent** (nothing here does yet; lane B611 will): ask this
-/// first, on the game thread, right before `MsBattleLabelExe`. The game's function answers -1 for an unknown label as
+/// **For whoever starts a battle by a label another player sent** (`battle_sync::begin_own`): ask this first, on the game
+/// thread, right before `MsBattleLabelExe`. The game's function answers -1 for an unknown label as
 /// for a good one and starts nothing.
 #[must_use]
 pub fn has_label(arena: &Arc<Arena>, label: u32) -> Option<bool> {

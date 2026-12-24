@@ -114,6 +114,20 @@ pub unsafe extern "C" fn ffxu_battle_sync_drive_start(
     }
 }
 
+/// Lane B611 (mp-battle-api): begins a battle of this game's own by its label, on the player's own save, at the next frame
+/// boundary. 0 when accepted, else why not (`FFXU_BATTLE_REFUSED_*`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_begin(g: *mut Game, label: u32, first_strike: i32) -> i32 {
+    let begun = unsafe {
+        with_game(g, |g| {
+            let shared = g.shared().filter(|_| g.running())?;
+            Some(battle_sync::begin_own(shared.arena(), label, first_strike, |job| g.enqueue_boundary_job(job)))
+        })
+    };
+    // a null handle and a panic are `None` too, never the 0 of a battle that was asked for
+    begun.unwrap_or(Err(Refusal::NoGame)).map_or_else(|why| why as i32, |()| 0)
+}
+
 /// Lane B606: holds the battles this game starts itself at the load barrier too (`on` not 0), or no longer. 1 when
 /// done, 0 while disarmed or without a game.
 #[unsafe(no_mangle)]

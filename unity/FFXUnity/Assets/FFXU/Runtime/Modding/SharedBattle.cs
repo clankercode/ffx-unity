@@ -27,6 +27,9 @@ namespace FFXU.Modding
         bool Go();
         bool Seat(Owner[] owners);
         Refusal Drive(in FfxGame.BattleSyncStart start, byte[] save);
+        /// <summary>A battle of this game's own, by its label (map &lt;&lt; 16 | formation). <paramref name="firstStrike"/>: 1 the
+        /// party, 2 the monsters, -1 as the game rolls it.</summary>
+        Refusal Begin(uint label, int firstStrike);
         /// <summary><paramref name="point"/>: which of the actor's menu points in that turn, from 1.</summary>
         Reject Submit(uint battle, uint turn, uint actor, uint point, byte[] block, int gil);
         bool TryStart(out FfxGame.BattleSyncStart start, byte[] save);
@@ -81,7 +84,8 @@ namespace FFXU.Modding
         public const double BarrierSeconds = 60;
         private const double RetrySeconds = 0.25;
         private const int Members = 7;
-        internal const string NoBattle = "no shared battle runs", NotArmed = "nothing is armed", NoGame = "the game is not running";
+        internal const string NoBattle = "no shared battle runs", NotArmed = "nothing is armed", NoGame = "the game is not running",
+            UnknownBattle = "this game does not know that battle";
 
         private readonly Queue<SharedBattleEvent> _events = new Queue<SharedBattleEvent>();
         private readonly TapEvent[] _taps = new TapEvent[64];
@@ -140,13 +144,29 @@ namespace FFXU.Modding
             if (Role != Roles.None) game.Arm(false, 0);
             // what the tap saw before is nobody's business here
             while (game.Events(_seen, _taps, out _) is int n && n > 0) _seen = _taps[n - 1].Seq;
-            _mute = false;
+            _mute = _begun = false;
             Role = role;
             Rules = (byte)rules;
             if (!ArmGame(game)) { End(game, null); return "the game cannot share battles"; }
             Phase = Phases.Armed;
             return null;
         }
+
+        /// <summary>
+        /// Begins a battle of this game's own by its label. A host's is shared as any other of its own; a guest's is the
+        /// player's alone. The game looks again when it is about to begin: what came in between is a <c>refused</c> event.
+        /// </summary>
+        public string Begin(IBattleSyncGame game, uint label, int firstStrike)
+        {
+            if (Role == Roles.None) return NotArmed;
+            if (Shared) return "a shared battle runs";
+            var refusal = game.Begin(label, firstStrike);
+            if (refusal != Refusal.None) return Say(refusal);
+            _begun = true;
+            return null;
+        }
+        /// <summary>A battle that was begun here has not started yet.</summary>
+        private bool _begun;
 
         private bool ArmGame(IBattleSyncGame game)
         {
@@ -402,7 +422,7 @@ namespace FFXU.Modding
             Phase = phase;
             _start = null;
             _native = Battle = 0;
-            _asked = _lent = _driven = _go = false;
+            _asked = _lent = _driven = _go = _begun = false;
             _given.Clear();
         }
 
@@ -468,9 +488,10 @@ namespace FFXU.Modding
             Refusal.Locked => "the game takes no battle now",
             Refusal.Busy => "a room change, a menu or a movie is in the way",
             Refusal.Pending => "another battle is on its way",
-            Refusal.Game => "this game does not know that battle",
+            Refusal.Game => UnknownBattle,
             Refusal.Replaced => "the game started something else instead",
             Refusal.NotBorrowed => "the player's own save is not kept",
+            Refusal.NoControl => "the player is in a talk or a cutscene",
             _ => "the game refused it",
         };
 
@@ -545,10 +566,17 @@ namespace FFXU.Modding
             if (e.Kind == TapEvent.Refused)
             {
                 if (Phase == Phases.Asked && _driven) Refused(game, (Refusal)e.A, now);
+                // one that a disarm took back is not the one that waits now: all that disarms here forgets it
+                else if (_begun && e.A != (uint)Refusal.Disarmed)
+                {
+                    _begun = false;
+                    Push(new SharedBattleEvent { Kind = "refused", Text = Say((Refusal)e.A) });
+                }
                 return;
             }
             if (e.Kind == TapEvent.Start)
             {
+                _begun = false;
                 // a guest's own battles are its own: only the one with the host's seed is shared
                 if (Role == Roles.Guest ? Phase != Phases.Asked || !_driven || e.C != _digest || e.A != _start.Label : Phase != Phases.Armed) return;
                 _native = e.Battle;

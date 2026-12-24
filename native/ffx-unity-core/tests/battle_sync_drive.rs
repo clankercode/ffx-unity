@@ -157,6 +157,7 @@ unsafe extern "C" {
     fn ffxu_load_availability(g: *mut Game) -> i32;
     fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
+    fn ffxu_battle_sync_begin(g: *mut Game, label: u32, first_strike: i32) -> i32;
     fn ffxu_battle_sync_enforce(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_data_hash(g: *mut Game) -> u32;
     fn ffxu_battle_sync_fiend_moves(g: *mut Game, actor: u32, out: *mut FiendMove, cap: u32) -> i32;
@@ -1678,6 +1679,78 @@ fn play_enforced(folder: &Path) {
     p.stop();
 }
 
+/// Lane B611: battles this game begins by their label, as a mod does for a fiend that touched somebody. A host's waits at
+/// the barrier, a guest's is played at once; each has the first strike it was asked with, and the next one is not forced.
+fn play_begun(folder: &Path) {
+    const MENU_KEY: i64 = 0x2f;
+    /// `g_BtlFirstAttack` and `g_BtlFirstAttackSet` (both i8).
+    const FIRST_ATTACK: u32 = 0x0112_c9dc;
+    const FORCED: u32 = 0x0112_a923;
+    /// `g_TkEventJumpRequest`: a room change is under way.
+    const JUMP_REQUEST: u32 = 0x0133_084c;
+    let label = recording().start.scene;
+    let p = Play::boot(folder, 7);
+    let begin = |label: u32, strike: i32| unsafe { ffxu_battle_sync_begin(p.g, label, strike) };
+    let starts = || p.events().into_iter().filter(|e| e.kind == 1).collect::<Vec<_>>();
+    assert_eq!(begin(label, 1), 2, "disarmed");
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x03) }, 1);
+    assert_eq!(begin(label, 3), 3, "no such first strike");
+    for unknown in [0, label ^ 0xff, label ^ 0x7fff_0000, u32::MAX] {
+        assert_eq!(begin(unknown, 1), 9, "{unknown:#x}");
+    }
+    p.press(MENU_KEY);
+    p.step_until(120, "the menu", || p.word(MENUS) != 0);
+    assert_eq!(begin(label, 1), 7, "a menu is open");
+    p.close_menus();
+    let own = p.block();
+    for (n, (host, strike)) in [(true, 1i32), (false, 2), (true, -1)].into_iter().enumerate() {
+        assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, i32::from(host)) }, 1);
+        assert_eq!(begin(label, strike), 0, "{n}: {}", p.state());
+        // it waits, or the game has been asked by now
+        assert!([5, 8].contains(&begin(label, strike)), "{n}: a second one");
+        p.step_until(3000, "the begun battle", || starts().len() == n + 1);
+        let (start, e) = (p.start().unwrap().0, starts()[n]);
+        assert_eq!((e.a, e.b as i32, start.scene), (label, strike, label), "{n}");
+        assert_eq!((start.encounter_a, start.encounter_b), (0, 0), "{n}: a random battle's type");
+        assert_eq!(start.rules & 0x03, if host { 0x03 } else { 0x01 }, "{n}: only a held battle has the monsters' stream");
+        assert_eq!(begin(label, 1), 5, "{n}: a battle runs");
+        if host {
+            p.step_until(3000, "the barrier", || p.events().iter().filter(|e| e.kind == READY).count() == n / 2 + 1);
+            (0..60).for_each(|_| p.step());
+            assert_eq!(p.memory(STATUS, 1), [0x16], "{n}: held");
+            assert_eq!(unsafe { ffxu_battle_sync_go(p.g) }, 1);
+        }
+        p.step_until(3000, "the battle", || p.memory(STATUS, 1) == [1]);
+        assert_eq!(p.memory(FORCED, 1), [0xff], "{n}: the next battle would be forced");
+        let first = p.memory(FIRST_ATTACK, 1)[0];
+        eprintln!("BEGUN {n}: host {host}, asked for strike {strike}, the battle has {first}");
+        assert!(strike == -1 || i32::from(first) == strike, "{n}: strike {first}");
+        p.f4_on();
+        p.to_the_battles_end();
+        p.close_menus();
+    }
+    assert_eq!(p.events().iter().filter(|e| e.kind == 5).count(), 0, "refused");
+    let differ = p.block().iter().zip(&own).filter(|(a, b)| a != b).count();
+    assert!(differ > 0, "what was won is not in the player's own save");
+    // a room that comes up: refused until the player stands in it, whatever is in the way
+    assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 0) }, 1);
+    assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1);
+    let mut said = Vec::new();
+    p.step_until(600, "the move", || p.word(JUMP_REQUEST) != 0);
+    let from = p.update();
+    p.step_until(4000, "the room", || {
+        let answer = begin(label, 2);
+        if said.last() != Some(&answer) {
+            said.push(answer);
+        }
+        answer == 0
+    });
+    eprintln!("BEGUN: {} updates into the room, after the answers {said:?}", p.update() - from);
+    assert!(said.len() > 1 && said.iter().all(|a| [0, 7, 12].contains(a)), "{said:?}");
+    p.step_until(3000, "its battle", || starts().len() == 4);
+    p.stop();
+}
+
 /// Start A, disarm, arm, start B before the game's next update: B is played, and nothing of A is written.
 fn play_replaced_start(folder: &Path) {
     let a = recording();
@@ -1824,6 +1897,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
             play_handed_back(&folder, k.contains("fiend"), k.contains("rearm"), k.contains("auto"));
         }
         Some((k, folder)) if k.starts_with("left-") => play_left(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
+        Some((k, folder)) if k == "begun" => play_begun(&folder),
         Some((k, folder)) if k == "replaced" => play_replaced_start(&folder),
         Some((k, folder)) if k.starts_with("out-") => play_way_out(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
         Some((k, folder)) if k == "enforced" => play_enforced(&folder),
@@ -1926,6 +2000,11 @@ fn every_way_out_gives_the_guest_its_whole_block_back() {
 #[test]
 fn a_shared_battle_is_never_paused_or_sped_up() {
     run_test("a_shared_battle_is_never_paused_or_sped_up", "record-v1", "enforced");
+}
+
+#[test]
+fn a_battle_begun_by_its_label_is_this_games_own() {
+    run_test("a_battle_begun_by_its_label_is_this_games_own", "record-v1", "begun");
 }
 
 #[test]

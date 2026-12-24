@@ -115,7 +115,7 @@ namespace FFXU.Tests
         {
             string calls = "local bs = ffxu.battle_sync\nlocal function say(n, a, w) ffxu.log(n .. ' ' .. (type(a) == 'table' and 'table' or tostring(a)) .. ' ' .. tostring(w)) end\n"
                 + "say('acquire', bs.acquire()) say('release', bs.release()) say('arm', bs.arm('host')) say('set_seats', bs.set_seats{}) say('apply_start', bs.apply_start('x'))\n"
-                + "say('go', bs.go(0)) say('command', bs.command(1, 1, 'x')) say('plain', bs.plain(1, 1)) say('abort', bs.abort())\n"
+                + "say('go', bs.go(0)) say('command', bs.command(1, 1, 'x')) say('plain', bs.plain(1, 1)) say('abort', bs.abort()) say('begin', bs.begin(1))\n"
                 + "say('start_message', bs.start_message{}) say('fiend', bs.fiend(20)) say('fiend_command', bs.fiend_command(20, 1))\n"
                 + "say('supported', bs.supported()) say('status', bs.status()) say('poll', bs.poll()) say('read_start', bs.read_start('x'))";
             if (gate == "another holds it") Write("a", Acquire);
@@ -125,14 +125,14 @@ namespace FFXU.Tests
             Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
             string why = gate == "no key" ? ModHost.SharedNotAsked : gate == "switch off" ? ModHost.NetOff : ModHost.BattleNotHeld;
             var said = _services.Said.Where(l => l != "acquire true nil").ToArray();
-            Assert.That(said.Take(12), Is.EqualTo(new[]
+            Assert.That(said.Take(13), Is.EqualTo(new[]
             {
                 "acquire false " + (gate == "another holds it" ? "the shared battle is held by a" : why), "release false " + ModHost.BattleNotHeld,
-                "arm false " + why, "set_seats false " + why, "apply_start false " + why, "go false " + why, "command false " + why, "plain false " + why, "abort false " + why,
+                "arm false " + why, "set_seats false " + why, "apply_start false " + why, "go false " + why, "command false " + why, "plain false " + why, "abort false " + why, "begin false " + why,
                 "start_message nil " + why, "fiend nil " + why, "fiend_command nil " + why,
             }));
-            Assert.That(said.Skip(12).Take(3), Is.EqualTo(new[] { "supported table nil", "status table nil", "poll table nil" }), "these only read");
-            Assert.That(said[15], Does.StartWith("read_start nil ").And.Not.Contain(why), "it looked at the bytes");
+            Assert.That(said.Skip(13).Take(3), Is.EqualTo(new[] { "supported table nil", "status table nil", "poll table nil" }), "these only read");
+            Assert.That(said[16], Does.StartWith("read_start nil ").And.Not.Contain(why), "it looked at the bytes");
             Assert.That(_services.Game.Calls, Is.Empty);
         }
 
