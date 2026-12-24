@@ -709,6 +709,7 @@ end";
             if (m.Manifest.Api >= 52) Api52(m, ffxu); // lane B537 (arena-region-counts)
             // lane B575 (audit-small-fixes): 53 is B564's, inside ffxu.mix; 54 is B580's, inside ffxu.cheats
             if (m.Manifest.Api >= 55) Api55(m, ffxu);
+            if (m.Manifest.Api >= 64) Api64(m, ffxu); // lane mp-overdrive (here, clear of the lines the other multiplayer lanes add)
             if (m.Manifest.Api >= 56) Api56(m, ffxu); // lane B595 (mp-net)
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
@@ -1195,6 +1196,7 @@ end";
             StopApi41(m); // lane B473
             StopApi50(m); // lane B506
             StopApi51(m); // lane B524
+            StopApi64(m); // lane mp-overdrive
             StopApi56(m); // lane B595
             StopApi59(m); // lane B599
             StopApi60(m); // lane B600 (mp-figures)

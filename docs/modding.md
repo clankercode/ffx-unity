@@ -3783,6 +3783,83 @@ ffxu.on("room_enter", function(room)
 end)
 ```
 
+## API version 64
+
+`api = 64` in `mod.toml` (lane mp-overdrive). Everything before stays; a mod at `api = 63` or lower sees none of it.
+
+### `ffxu.overdrive_sync`: the Overdrives of a shared battle
+
+The score of an Overdrive is made while it plays: Tidus's timing, Auron's buttons, Lulu's turns, Wakka's reels. In a
+battle several games play together only the player who commands the character may play it. That game tells the result;
+every other game holds the Overdrive at the point where it asks for the score, with nothing to press, and goes on with
+the same score and from the same place of the battle's random numbers.
+
+**Who may.** `mod.toml` says `net = true` and the player turned on Settings › Mods › **Allow network mods**, as for
+[`ffxu.net`](#api-version-56). Otherwise every call answers `false, why` (`nil, why` where it gives a value). One mod at
+a time holds the Overdrives.
+
+| Name | What it does |
+| --- | --- |
+| `od.arm{ actors =, battle =, timeout = }` | holds the Overdrives for this mod: `true`, or `false, why`. `actors`: the characters played **here**, a list of 0 (Tidus) to 6 (Rikku), empty for none. `battle`: the room's number for the battle that runs shared, else for the next one. `timeout`: seconds a held Overdrive waits for its result, 1 to 600 (default 60). Call it again when the seats change or a new battle gets its number. It takes effect at the next battle's start: a battle that runs already when the first `arm` comes is not shared |
+| `od.disarm()` | lets go of them |
+| `od.apply_result(body)` | gives this game another player's result, as it came: `true`, or `false, why`. It may come before this game's Overdrive has begun. The first one for an Overdrive counts |
+| `od.poll([max])` | what happened since the last call, oldest first (below) |
+| `od.status()` | `{ armed, owner, queued, battle, chr, seq, remote, open }`: `chr` to `open` only while a mini-game is up (`open` in seconds), `queued` the results that wait for their Overdrive |
+| `od.encode_limit(t)`, `od.decode_limit(body)` | a **Limit** body (22 bytes) from and to `{ battle, chr, seq, count, x, y }`; `nil, why` for one no mini-game gives |
+| `od.encode_reel(t)`, `od.decode_reel(body)` | a **Reel** body (302 bytes) from and to `{ battle, chr = 4, seq, symbols, time, start, brnd }` |
+
+`od` stands for `ffxu.overdrive_sync`. A result's `body` in an event is ready to send, so most mods need no codec call.
+
+| Event (`kind`) | Fields |
+| --- | --- |
+| `overdrive_open` | `battle`, `chr`, `seq`, `remote`: a mini-game began. `remote` is true when another player plays it. `seq` counts the character's mini-games in this battle, from 1 |
+| `overdrive_result` | the same, and `count`, `x` (the time left), `y` (the limit), `from`, `send`. With `send` true the result is this game's to tell, and `body` is the message |
+| `overdrive_off` | `why`: this mod no longer holds the Overdrives, though it did not ask for that |
+
+`battle` is nil for a battle the mod gave no number. `from` is `"player"` (played here), `"owner"` (applied),
+`"timeout"` (nobody's in time), `"release"` (the sharing ended) or `"handover"` (the character's seat came to this game
+while it was held: a miss this game decides for all, so `send` is true).
+
+**The messages** are the desktop multiplayer mod's, on its battle channel, little-endian. Limit: `u8 11`, `u32 battle`,
+`u8 chr` (0, 2 or 5), `i32 seq`, `i32 count` (0 a miss, 1 a hit, Lulu's hits up to 16), `f32 x`, `f32 y`. Reel: `u8 12`,
+`u32 battle`, `u8 4`, `i32 seq`, 12 symbols (0 to 10, or 255 for a spin that did not run, never in the first three),
+`f32 time`, `f32 start`, 68 `u32` random words. Any other length, a number that is not finite or a symbol out of range is
+refused, here and once more by the native side before the game sees it. Whether the **sender** may play that character is
+for the mod to check.
+
+**A battle never waits for good.** Without a result in time a held Overdrive is a miss, and Wakka's reels stop by
+themselves. So it is when the mod disarms, stops, fails, reloads or is switched off, when **Allow network mods** goes off,
+when the player loads a save, and when FFXU itself stops answering for 10 s. The rest of that battle is then played here.
+
+```lua
+-- mod.toml: api = 64, net = true
+local od = ffxu.overdrive_sync
+
+-- The host's start came: the room's number for the battle, and the characters this player commands.
+function shared_battle_begins(battle, mine)
+  local ok, why = od.arm{ actors = mine, battle = battle }
+  if not ok then ffxu.log("overdrives are not shared: " .. why) end
+end
+
+-- A message from the player who commands the character (kind 11 or 12).
+function from_peer(body)
+  local ok, why = od.apply_result(body)
+  if not ok then ffxu.log("result refused: " .. why) end
+end
+
+local function send(body) ffxu.log("to the others: " .. #body .. " bytes") end -- ffxu.net's link:send goes here
+
+ffxu.on("frame", function()
+  for _, e in ipairs(od.poll()) do
+    if e.kind == "overdrive_open" and e.remote then
+      ffxu.ui.toast("Another player plays this Overdrive")
+    elseif e.kind == "overdrive_result" and e.body then
+      send(e.body)
+    end
+  end
+end)
+```
+
 ## API version 65
 
 `api = 65` in `mod.toml` (lane B609, mp-place). Everything before stays; a mod at `api = 64` or lower sees neither
@@ -3868,6 +3945,11 @@ end)
 
 ## Checks
 
+- EditMode `OverdriveSyncTests` (API 64, lane mp-overdrive): Limit and Reel against bytes spelled out by hand; every other
+  length, kind, character, count and symbol, NaN and the infinities refused, 20,000 bodies of noise read or refused
+  without an error; the gate's refusals, one mod at a time, the battle's number; every way a mod stops lets go; the API
+  64 section's example, run as it is written. Native: `overdrive_sync` unit tests, and `tests/overdrive_sync.rs` on the
+  real game: an owner's battle, the same without the sync, and a watcher's have equal state hashes.
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
