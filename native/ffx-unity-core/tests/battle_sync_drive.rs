@@ -1022,6 +1022,30 @@ fn play_left(folder: &Path, how: &str, point: bool) {
     p.stop();
 }
 
+/// Start A, disarm, arm, start B before the game's next update: B is played, and nothing of A is written.
+fn play_replaced_start(folder: &Path) {
+    let a = recording();
+    let p = Play::boot(folder, 109);
+    let mut b = Recorded { start: a.start.clone(), block: a.block.clone(), turns: Vec::new(), commands: Vec::new() };
+    b.start.brnd[0] ^= 0xffff;
+    b.start.rnd ^= 0xffff;
+    // the play time's byte above the ones that move by themselves
+    b.block[0xbf] ^= 1;
+    p.arm();
+    assert_eq!(p.drive(&a), 0);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+    p.arm();
+    assert_eq!(p.drive(&b), 0);
+    p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+    let (s, block) = p.start().unwrap();
+    assert_eq!((s.brnd, s.rnd), (b.start.brnd, b.start.rnd), "another start's seed");
+    assert_eq!(block[0xbf], b.block[0xbf], "another start's block");
+    p.step_until(3000, "the barrier", || p.told(READY).is_some());
+    assert_eq!(p.told(5), None, "the start that is played was told as refused");
+    eprintln!("REPLACED START: the second one is played");
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     // named by both: tests run side by side, and two that record alike must not share a file
@@ -1048,6 +1072,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
             play_handed_back(&folder, k.contains("fiend"), k.contains("rearm"), k.contains("auto"));
         }
         Some((k, folder)) if k.starts_with("left-") => play_left(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
+        Some((k, folder)) if k == "replaced" => play_replaced_start(&folder),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -1134,6 +1159,11 @@ fn a_battle_at_a_waiting_turn_can_be_left() {
         "a_battle_at_a_waiting_turn_can_be_left",
         &["left-point-load", "left-point-title", "left-point-devsave", "left-point-force", "left-point-stop"],
     );
+}
+
+#[test]
+fn a_cancelled_start_writes_nothing() {
+    run_test("a_cancelled_start_writes_nothing", "record-v1", "replaced");
 }
 
 /// The hashed bytes of an actor in a recording's `state`, after its slot number, in their order.

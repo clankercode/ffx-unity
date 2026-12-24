@@ -153,6 +153,9 @@ to play it on. At the next frame boundary, in this order:
    before the tap reads it. That battle is hashed under the start's rules.
 5. The forced first strike as it was before is put back once the load has read ours, or when the start fails.
 
+Disarming cancels a start whose frame boundary has not come. If the tap is armed again and another battle is asked for
+before that boundary, only the newer one is played: the cancelled one writes nothing and no `REFUSED` is told for it.
+
 **The player's own save block is not kept here.** That is the save borrow's business.
 
 It answers 0 when accepted, else why not. An accepted start can still fail, and then a `REFUSED` event says why:
