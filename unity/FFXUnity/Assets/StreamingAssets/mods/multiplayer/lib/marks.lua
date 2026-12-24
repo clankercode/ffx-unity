@@ -290,7 +290,8 @@ end
 -- One of our keys went down, in a room whose others can be told. s: ffxu.state.
 function marks:press(name, now, s)
   local me, id = s.leader, self.room.me
-  if s.scene.bits ~= 0 or not me.x or self.room.members[id].spectator then return end
+  local us = self.room.members[id] -- (nil when a relay at fault said that we left, and nothing of the room's end)
+  if s.scene.bits ~= 0 or not me.x or not us or us.spectator then return end
   if name == "ping" and now >= self.ping_ms then
     local m = { op = marks.PING, room = s.room.id, x = me.x + math.cos(me.yaw) * AHEAD, y = me.y, z = me.z + math.sin(me.yaw) * AHEAD }
     if not tell(self, m, 0) then return end
