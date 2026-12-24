@@ -1686,8 +1686,6 @@ fn play_begun(folder: &Path) {
     /// `g_BtlFirstAttack` and `g_BtlFirstAttackSet` (both i8).
     const FIRST_ATTACK: u32 = 0x0112_c9dc;
     const FORCED: u32 = 0x0112_a923;
-    /// `g_TkEventJumpRequest`: a room change is under way.
-    const JUMP_REQUEST: u32 = 0x0133_084c;
     let label = recording().start.scene;
     let p = Play::boot(folder, 7);
     let begin = |label: u32, strike: i32| unsafe { ffxu_battle_sync_begin(p.g, label, strike) };
@@ -1725,8 +1723,13 @@ fn play_begun(folder: &Path) {
         let first = p.memory(FIRST_ATTACK, 1)[0];
         eprintln!("BEGUN {n}: host {host}, asked for strike {strike}, the battle has {first}");
         assert!(strike == -1 || i32::from(first) == strike, "{n}: strike {first}");
-        p.f4_on();
-        p.to_the_battles_end();
+        // the same party three times without a rest: a third fight it could lose, and only the player ends a game over
+        if n < 2 {
+            p.f4_on();
+            p.to_the_battles_end();
+        } else {
+            p.leave(false);
+        }
         p.close_menus();
     }
     assert_eq!(p.events().iter().filter(|e| e.kind == 5).count(), 0, "refused");
@@ -1736,7 +1739,8 @@ fn play_begun(folder: &Path) {
     assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 0) }, 1);
     assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1);
     let mut said = Vec::new();
-    p.step_until(600, "the move", || p.word(JUMP_REQUEST) != 0);
+    // the room's own clock starts anew; the jump itself is over within an update
+    p.step_until(600, "the move", || p.state()["event_frame"].as_u64().is_some_and(|n| n < 3));
     let from = p.update();
     p.step_until(4000, "the room", || {
         let answer = begin(label, 2);
