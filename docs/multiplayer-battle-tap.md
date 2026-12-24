@@ -23,6 +23,8 @@ Code: `native/ffx-unity-core/src/battle_sync.rs`, exports in `src/abi/battle_syn
 - **Label:** `map << 16 | formation`, from `MsBattleGetNum`. First strike is the i8 at `0x0112a923`: -1 none, 1 the
   party, 2 the monsters.
 - **Turns** count accepted cues, the battle's first being turn 1. A refused cue (the queue is full) is no turn.
+  They are always counted so, as under ParityV1, whatever rules the tap was armed with. The desktop mod counts every
+  call when ParityV1 is off: compared with such a recording, every turn after a refused cue is one behind.
 - **Results** are the protocol's: 1 victory, 2 escape, 3 defeat, 4 aborted, 0 unknown. The game's own end kinds map to
   them as 2 and 4 victory (4: every monster left or was removed), 3 and 5 escape, 1 defeat, anything else aborted.
 
