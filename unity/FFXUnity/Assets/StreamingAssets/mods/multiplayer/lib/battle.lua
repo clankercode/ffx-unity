@@ -390,7 +390,10 @@ end
 local function seat(self, b, seats)
   b.seats = seats
   b.players = { [b.host] = true }
-  for slot = 0, Seats.COUNT - 1 do if seats.owners[slot] ~= 0 then b.players[seats.owners[slot]] = true end end
+  for slot = 0, Seats.COUNT - 1 do
+    local id = seats.owners[slot]
+    if id ~= 0 then b.players[id], b.fiends = true, slot > Proto.PARTY_LAST end -- (the monsters come last)
+  end
   for id in pairs(b.players) do
     local m = self.room.members[id]
     b.names[id] = m and m.name or "Somebody"
@@ -1162,7 +1165,12 @@ function battle:tick(now, work, most)
   local room = self.room
   work = work + IDLE
   self.ms = self.clock:tick(now, room.pending ~= nil or not self.up(), self.late)
-  if now >= self.look_ms and work + LOOKING + LOOKING_EACH * room:count() <= most then
+  -- What our own game told keeps the room that was set aside for it: taking turns, the seats have to change between our
+  -- player's choice and the next turn. And a battle that begins never fits beside the look, for which needs() cannot ask
+  -- (MOST): so the look waits for it, or in a slow game a small flood keeps our Start back for good.
+  local told = self.events[self.event_at]
+  local kept = told and self:price(TAKE, TAKING, told.kind) + POLLING or 0
+  if now >= self.look_ms and work + LOOKING + LOOKING_EACH * room:count() + kept <= most then
     self.look_ms = now + LOOK_MS
     work = work + LOOKING + LOOKING_EACH * room:count()
     self:look_around()
@@ -1174,10 +1182,7 @@ function battle:tick(now, work, most)
     local why = "too much waits to be sent or read"
     if self.now then self:quit(self.now, Proto.LEFT, why) elseif self.next then self:alone(why) end
   end
-  -- (what finds no room in this frame does in the next: needs() asks for it. What our own game told keeps the room that was
-  -- set aside for it: taking turns, the seats have to change between our player's choice and the next turn)
-  local told = self.events[self.event_at]
-  local kept = told and self:price(TAKE, TAKING, told.kind) + POLLING or 0
+  -- (what finds no room in this frame does in the next: needs() asks for it)
   while self.inbox[1] and not (self.now and not self.now.seats) do
     local cost = self:price(JUDGE, JUDGING, self.inbox[1][2].kind)
     if work + cost + kept > most then break end
