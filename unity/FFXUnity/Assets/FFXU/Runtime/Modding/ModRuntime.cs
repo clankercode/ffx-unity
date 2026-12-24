@@ -2536,8 +2536,11 @@ namespace FFXU.Modding
         }
 
         /// <summary>API 63 (lane B614): a room's random battles, from the game's own tables.</summary>
-        public FfxGame.EncounterZone EncounterZone(int room) =>
-            GameHost.Instance is { Started: true, Game: { } game } ? game.EncounterZoneOf(room) : null;
+        public FfxGame.EncounterZone EncounterZone(int room, out string why)
+        {
+            why = null;
+            return GameHost.Instance is { Started: true, Game: { } game } ? game.EncounterZoneOf(room, out why) : null;
+        }
 
         /// <summary>API 63 (lane B614): takes the player to a room, natively checked. Null when asked for, else why not.</summary>
         public string FieldWarp(int room, int entrance) =>

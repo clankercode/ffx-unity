@@ -90,25 +90,41 @@ namespace FFXU.Interop
         }
 
         /// <summary>The random battles of room <paramref name="room"/> (an event map number), from the game's own tables;
-        /// null while they cannot be read.</summary>
-        public EncounterZone? EncounterZoneOf(int room)
+        /// null while they cannot be read. <paramref name="why"/>: the fault when the native side had one, else null.</summary>
+        public EncounterZone? EncounterZoneOf(int room, out string? why)
         {
+            why = null;
             if (_game == IntPtr.Zero || _noEncounters) return null;
-            try { return Parse<EncounterZone>(ReadText((b, n) => ffxu_encounter_zone(_game, room, b, n))) is { ready: true } z ? z : null; }
+            try { return ReadZone((b, n) => ffxu_encounter_zone(_game, room, b, n), out why); }
             catch (EntryPointNotFoundException) { _noEncounters = true; return null; }
+        }
+
+        /// <summary><see cref="EncounterZoneOf"/>'s reading of what the native side answers: -1, its own fault (a panic),
+        /// is a reason too and never an exception, which would stop the mod that asked.</summary>
+        internal static EncounterZone? ReadZone(TextResult ask, out string? why)
+        {
+            why = null;
+            try { return Parse<EncounterZone>(ReadText(ask)) is { ready: true } z ? z : null; }
+            catch (InvalidOperationException e) { why = e.Message; return null; }
         }
 
         /// <summary>
         /// Takes the player to entrance <paramref name="entrance"/> of room <paramref name="room"/> for a mod. Null when asked
-        /// for, else why not: <see cref="MapJumpRefusal"/>'s reasons, a room that is a title, opening or game over screen or
-        /// no room of the game, or an entrance the room's own event script does not have.
+        /// for, else why not: <see cref="MapJumpRefusal"/>'s reasons, a room that is a title, opening or game over screen, no
+        /// room of the game, a leftover or a dead end, or an entrance the room's own event script does not have.
         /// </summary>
         public string? FieldWarp(int room, int entrance)
         {
             if (_game == IntPtr.Zero) return "game is not running";
-            try { return ReadText((b, n) => ffxu_field_warp(_game, room, entrance, b, n)) is { Length: > 0 } why ? why : null; }
-            catch (InvalidOperationException e) { return e.Message; } // -1: the native side failed
+            try { return ReadWarp((b, n) => ffxu_field_warp(_game, room, entrance, b, n)); }
             catch (EntryPointNotFoundException) { return "this FFXU's native library is older"; }
+        }
+
+        /// <summary><see cref="FieldWarp"/>'s reading of what the native side answers; -1 as in <see cref="ReadZone"/>.</summary>
+        internal static string? ReadWarp(TextResult ask)
+        {
+            try { return ReadText(ask) is { Length: > 0 } why ? why : null; }
+            catch (InvalidOperationException e) { return e.Message; }
         }
 
         /// <summary>
