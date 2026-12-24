@@ -237,6 +237,14 @@ namespace FFXU.Modding
         private static void FitsAgain(View v, VisualElement root) =>
             root.RegisterCallback<GeometryChangedEvent>(e => { if (e.oldRect.width != e.newRect.width && v.MeasureLabels == 0) v.MeasureLabels = 1; });
 
+        /// <summary>A scroll area without the keyboard's focus: UI Toolkit's own navigation gave it to the scrollbars, so an arrow the
+        /// player walks with scrolled a window as well. Asked while the area is empty: a text field in it has a focus of its own.</summary>
+        private static T Unfocused<T>(T scroll) where T : VisualElement
+        {
+            FfxuKeys.DisableFocusRecursive(scroll);
+            return scroll;
+        }
+
         private Part Make66(View v, ModItem item)
         {
             var w = v.Window;
@@ -246,7 +254,7 @@ namespace FFXU.Modding
             {
                 case ModItemKind.Row: case ModItemKind.Bar: case ModItemKind.Image: case ModItemKind.Space: case ModItemKind.Tabs:
                 case ModItemKind.List: case ModItemKind.Cards: case ModItemKind.Table:
-                    part.Root = Make(v, -1, item.Kind);
+                    part.Root = Unfocused(Make(v, -1, item.Kind));
                     break;
                 case ModItemKind.Button:
                 {
@@ -259,7 +267,7 @@ namespace FFXU.Modding
                 }
                 case ModItemKind.Flow:
                 {
-                    var scroll = MakeScroll();
+                    var scroll = Unfocused(MakeScroll());
                     scroll.name = "mod-flow-scroll";
                     scroll.horizontalScrollerVisibility = ScrollerVisibility.Auto;
                     scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
@@ -352,7 +360,7 @@ namespace FFXU.Modding
                     part.Group = Group("mod-choice-parts", row);
                     part.Group.Add(back); part.Group.Add(box); part.Group.Add(on);
                     Hot(v, part, back); Hot(v, part, box); Hot(v, part, on);
-                    var list = MakeScroll();
+                    var list = Unfocused(MakeScroll());
                     list.name = "mod-choice-list";
                     list.style.flexGrow = 0; list.style.flexShrink = 0;
                     list.style.maxHeight = OptionsHeight;
@@ -441,7 +449,7 @@ namespace FFXU.Modding
             var old = (VisualElement)part.Scroll ?? part.Holder;
             if (scrolls)
             {
-                var scroll = MakeScroll();
+                var scroll = Unfocused(MakeScroll());
                 scroll.name = "mod-section-scroll";
                 scroll.style.flexGrow = 0; scroll.style.flexShrink = 0;
                 scroll.contentViewport.style.flexShrink = 1;

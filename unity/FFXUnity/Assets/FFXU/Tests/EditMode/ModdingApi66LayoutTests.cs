@@ -109,6 +109,22 @@ namespace FFXU.Tests
             foreach (string id in ids) Assert.That((Api66Drawn(tall, id).worldBound.size - Api66Drawn(free, id).worldBound.size).magnitude, Is.LessThan(0.9f), id);
         }
 
+        // Live, fix round 1: Down, pressed to walk, went to the scrollbar of a window too and scrolled it.
+        [Test]
+        public void Api66NothingInAWindowTakesTheKeyboardsFocusByItself([Values("height = 190", "max_height = 190", "height = 190, resizable = true", "width = 300")] string window)
+        {
+            using var s = Api66Items("focus", Api66EveryKind + ", { 'section', 'Long', id = 'long', max_height = 60, items = many(6, function(i) return { 'text', 'line ' .. i } end) }", "", window);
+            Api66Click(s, Api66Part(s, "choice", "mod-choice-box"));
+            var takes = new List<string>();
+            void Walk(VisualElement e)
+            {
+                if (e.focusable) takes.Add(e.GetType().Name + " " + e.name + " in " + e.hierarchy.parent?.name);
+                for (int i = 0; i < e.hierarchy.childCount; i++) Walk(e.hierarchy[i]);
+            }
+            Walk(s.Root());
+            Assert.That(takes, Is.Empty);
+        }
+
         [Test]
         public void Api66ABareWindowOfAHeightShowsNoScrollbar()
         {

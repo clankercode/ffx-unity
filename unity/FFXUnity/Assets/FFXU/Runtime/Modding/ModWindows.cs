@@ -1248,6 +1248,7 @@ namespace FFXU.Modding
                     mouseWheelScrollSize = 28f,
                     style = { flexGrow = 1f, flexShrink = 1f },
                 };
+                if (w.Modern) Unfocused(v.BodyScroll);
                 v.Body.RemoveFromHierarchy();
                 v.BodyScroll.contentContainer.Add(v.Body);
                 v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.BodyScroll);
@@ -1682,6 +1683,7 @@ namespace FFXU.Modding
             while (oldHolder.parent != null && oldHolder.parent != v.Root) oldHolder = oldHolder.parent;
             int at = v.Root.IndexOf(oldHolder);
             VisualElement next = scroll ? MakeScroll() : new VisualElement { pickingMode = PickingMode.Ignore };
+            if (v.Window != null && v.Window.Modern) Unfocused(next);
             if (oldHolder.parent == v.Root) v.Root.Remove(oldHolder);
             if (at < 0) v.Root.Add(next); else v.Root.Insert(at, next);
             v.Body = scroll ? ((ScrollView)next).contentContainer : next;
