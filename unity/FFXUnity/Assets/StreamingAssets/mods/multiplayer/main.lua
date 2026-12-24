@@ -58,6 +58,7 @@ local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
 local battle, battle_hud, fiend_ui -- the shared battles, their window, and the one a fiend's player chooses in
+local claimed = false -- do our poses claim what they may in the room as it is now? (claim)
 
 local function send(message)
   if not link then return false, "closed" end
@@ -107,6 +108,18 @@ local function stays()
   return false
 end
 
+-- What our poses claim: fiend seats, in a room of shared battles in which everybody plays FFXU. A desktop host may turn any
+-- room into a Fiend Master one once everybody in it claims them, and with a desktop player nobody here could play that.
+local function claim()
+  local own = Announce.FIENDS and room.mode ~= Room.WANDER and Announce.plays(room.mode, Room.WANDER)
+  if own then
+    for id, member in pairs(room.members) do
+      if id ~= room.me and not member.ffxu then own = false break end
+    end
+  end
+  Pose.CLAIMS, claimed = own and Pose.FIEND_MASTER or 0, true
+end
+
 local function ask(message, doing)
   local ok, why = send(message)
   if ok then
@@ -127,12 +140,14 @@ function on.joined()
   joining, leave_why, leaving, leave_owed = nil, nil, false, false
   handover:reset()
   battle:left()
+  battle_hud:close() -- (open still when no RoomLeft came before this)
+  fiend_ui:close()
   announce:reset()
   sender:reset()
   avatars:reset()
   whereabouts:reset(ffxu.state.room.id)
   lobby.typed_ms = nil -- the fields are gone with the room list
-  app.notice, closed = nil, nil
+  app.notice, closed, claimed = nil, nil, false
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
   stays()
 end
@@ -151,7 +166,10 @@ function on.settings()
   local changed = room.mode ~= mode
   mode = room.mode
   if changed and stays() and not room.replaying then announce:expect() end
-  if changed then battle:enter() end
+  if changed then
+    battle:enter()
+    claimed = false
+  end
   return changed -- the window shows nothing else of them
 end
 
@@ -187,12 +205,14 @@ function on.error(code, text)
 end
 
 function on.member_joined(member)
+  claimed = false
   ffxu.log(member.name .. " joined")
 end
 function on.member_left(member, why)
   avatars:drop(member.id)
   whereabouts:drop(member.id)
   battle:gone(member.id)
+  claimed = false
   ffxu.log(member.name .. " " .. why)
 end
 function on.pending(why) app.notice = why end
@@ -200,6 +220,7 @@ function on.settled() app.notice = nil end
 
 function on.announce(member, payload)
   if announce:heard(member, payload) then ffxu.log(member.name .. " plays FFXU") end
+  claimed = false
 end
 function on.host(id) battle:host(id) end
 function on.battle(member, payload)
@@ -218,7 +239,10 @@ battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = 
     battle_hud:changed()
     if shares then lobby:changed() end
   end,
-  renew = function() announce:say() end,
+  renew = function()
+    claimed = false
+    announce:say()
+  end,
   names = function()
     local out = {}
     for _, b in ipairs(ffxu.state.battlers) do out[b.index] = b.name end
@@ -274,7 +298,6 @@ function app.connect(name, color)
   forget_messages()
   battle:check(Announce) -- the player may have changed what this game can share
   Lobby.coop, Lobby.fiends = battle.can ~= nil, Announce.FIENDS
-  Pose.CLAIMS = Announce.FIENDS and Pose.FIEND_MASTER or 0
   app.handle = ""
   say(nil)
 end
@@ -433,9 +456,10 @@ end
 local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
--- To draw the battle's window, in a frame that does not draw the other one; what the other one takes more in a room of shared
--- battles, and to read the room's settings for it when they are new.
-local DRAWING_BATTLE, DRAWING_SHARED, NEW_SETTINGS = 2600, 1300, 2250
+-- To draw the battle's window, in a frame that does not draw the other one: in a Co-op battle, and in a Fiend Master one (eight
+-- players of whom seven play the fiends, each named with theirs); what the other one takes more in a room of shared battles,
+-- and to read the room's settings for it when they are new.
+local DRAWING_BATTLE, DRAWING_FIENDS, DRAWING_SHARED, NEW_SETTINGS = 2600, 4100, 1300, 2250
 -- A room of shared battles brings more messages than TAKE a frame when the game runs slowly (a minimized window's 10 frames a
 -- second, everybody walking about and one who floods); what they cost is counted all the same. battle.opened sets TAKE.
 local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
@@ -561,6 +585,7 @@ local function presence(now, work, most_work)
   local n = room:waits(Place.CHANNEL) and work + seeking + PLACE <= most_work and 1 or 0
   work = work + (seeking + PLACE) * n
   whereabouts:tick(now, at, n)
+  if not claimed then claim() end
   sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
   return work
 end
@@ -590,13 +615,14 @@ ffxu.on("frame", function()
     window, fixed = costs()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
-    local fight, shown, picks = 0, false, 0
+    local fight, shown, picks, drawing = 0, false, 0, 0
     if battle.open then -- (a room without shared battles pays for none of it)
       fight, picks = battle:needs(now), fiend_ui:due()
       -- (a turn's time runs while its player waits for this window: the others have the next frame)
       if picks > 0 and draws then draws, spare = false, spare - window end
       shown = picks == 0 and not draws and battle_hud:due(now, busy)
-      spare = spare + fight + picks + (shown and DRAWING_BATTLE or 0)
+      if shown then drawing = battle.now and battle.now.mode == Battle.FIENDS and DRAWING_FIENDS or DRAWING_BATTLE end
+      spare = spare + fight + picks + drawing
     end
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
@@ -612,7 +638,7 @@ ffxu.on("frame", function()
     if picks > 0 then work = work + fiend_ui:update(picks) end
     if shown then
       battle_hud:draw(now)
-      work = work + DRAWING_BATTLE
+      work = work + drawing
     end
     pay_leave()
     busy = work > BUSY

@@ -30,17 +30,21 @@ end
 -- ---- the player's own turn -------------------------------------------------------------------------------------------
 
 -- It runs from the moment the player's menu opens to the moment a command leaves it. When it is over the player's game,
--- and no other, plays on instinct for them: once for each turn and actor, however often they come to a menu in it.
+-- and no other, plays on instinct for them: once for each menu point. An actor may come to a second one in the same turn, and
+-- that has a time of its own.
 local timer = {}
 timer.__index = timer
 
 -- limit_ms: 0 for no limit.
 function turns.timer(limit_ms) return setmetatable({ limit = limit_ms, done = {} }, timer) end
 
-local function key(turn, actor) return turn * 32 + actor end
+-- (more points than that in one turn share the last one's time)
+local POINTS = 256
+local function key(turn, actor, point) return (turn * 32 + actor) * POINTS + math.min(point or 1, POINTS - 1) end
 
-function timer:open(turn, actor, ms)
-  local k = key(turn, actor)
+-- point: which of the actor's menu points in this turn; the first when nobody says.
+function timer:open(turn, actor, ms, point)
+  local k = key(turn, actor, point)
   if self.key == k or self.done[k] then return end
   self.key, self.turn, self.actor, self.since = k, turn, actor, ms
 end
@@ -53,7 +57,7 @@ function timer:stop() self.key, self.turn, self.actor, self.since = nil, nil, ni
 -- Another turn has begun: no menu of an older one is open.
 function timer:next(turn)
   if self.turn and self.turn < turn then self:stop() end
-  for k in pairs(self.done) do if k < turn * 32 then self.done[k] = nil end end
+  for k in pairs(self.done) do if k < key(turn, 0, 0) then self.done[k] = nil end end
 end
 
 -- The milliseconds left, or nil when no menu is open or there is no limit.
