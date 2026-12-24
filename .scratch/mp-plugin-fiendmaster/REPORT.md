@@ -1,4 +1,4 @@
-ready 20a057ac33298aaae7e90f1c8f7446044a18e389
+ready ee6314f6032e70ffbce5b0047046b8a406ef9872
 
 # mp-plugin-fiendmaster: some players command the party, others the fiends (stage 2, M3)
 
@@ -19,6 +19,27 @@ have played one**, and players cannot reach it yet: like Co-op it needs B611 and
 
 `Runtime/`, `native/`, `lib/chat*.lua` and `lib/marks.lua` are untouched.
 
+## Fix round 2 (review 2's N1, N2, N3)
+
+The 35 new test cases, run on the mod before this round and after it (outside Unity): **15 failed, now all 35 pass**.
+
+| | What changed | Before | After |
+| --- | --- | --- | --- |
+| N1 | The look at the room waits while an event of the game's would not fit beside it | 10 of 28 failed: no Start within 2 s | 28 pass: the Start after 0.2 to 0.4 s |
+| N2 | The battle's window without fiends is priced at 2,750 | took up to 2,715 of 2,600 | 2,715 of 2,750 |
+| N3 | The window's price goes by whether players have fiends in the battle, not by the room's mode | took up to 4,024 of 2,600 | 4,024 of 4,100 |
+
+- **N1's test:** a full room of 16 at 10 frames a second, 30 role changes a second from 3 s before the battle, seven starting
+  moments, Co-op and Fiend Master, lobby open and shut. Worst frame 17,480.
+- **The reviewer's own N1 probes on the fixed mod:** 2,304 runs at 6 to 20 frames a second. The Start always came, after 0.8 s at
+  most; no link closed and no mod was stopped.
+- **N2 costs the co-op flood tests nothing:** at most 143 messages wait where 200 are allowed.
+- **N3, one more case:** in the frame that reads a Start the fiends are not known yet when the work is shared out. If the window
+  then turns out dearer than what was set aside, the next frame draws it.
+- **My first try at N3 (acdcb2c22) was wrong:** it made a battle's beginning cost 10,261 of its 10,200 when one player has all the
+  fiends. ee6314f60 mends that (10,070), and a test case now measures it.
+- N4 (judging a Seat can cost a little over its price) was not in this brief and is as the review found it.
+
 ## Fix round 1 (review 1's F1, F3, F4, F6, F9)
 
 The final new tests, run on the mod before the fixes and after them (outside Unity): **67 of 83 failed, now 83 of 83 pass**.
@@ -35,8 +56,8 @@ The 83rd is the price of replacing a silent player: 987 steps of 600 set aside, 
 
 **Where this differs from the brief:**
 
-- **F3: a Co-op battle's window stays at 2,600.** It never takes more (2,585 with eight players). At 4,100 a committed Co-op
-  flood test failed, with 257 messages waiting where 200 are allowed.
+- **F3: a Co-op battle's window is not priced at 4,100.** At that price a committed Co-op flood test failed, with 257 messages
+  waiting where 200 are allowed. This round left it at 2,600 and said it never takes more; with Take Turns it does (N2).
 - **F3 needed a second price.** The worst frame of the six-master test was the battle's beginning, not the window. With eight
   players in a full room that takes about 10,100 steps and was priced at 8,800; it is 10,200 now.
 - **F6 is stricter:** the claim also needs everybody in the room to have announced FFXU, and it goes at once when that ends.
@@ -52,11 +73,11 @@ rejoins; 12 of 12 bad-command floods; random battles: 1,000 of 1,000.
 
 ## Tests
 
-- `tools/unity.sh test EditMode` with the brief's filter, at the commit above: exit 0, 742 total, 737 passed, **0 failed**,
-  5 skipped (they need files or a relay binary named by an environment variable).
+- `tools/unity.sh test EditMode` with the brief's filter, at the commit above: exit 0, 777 total, 772 passed, **0 failed**, 5 skipped
+  (they need files or a relay binary named by an environment variable).
 - `tools/unity.sh check`: exit 0, `FFXU compile ok`.
 - `check-test-filter.py`: exit 0. `check-privacy.py`: clean.
-- The run over B611's built `battle_sync` (286 passed) is from before this round and was not repeated.
+- The run over B611's built `battle_sync` (286 passed) is from before both fix rounds and was not repeated.
 
 ## Steps in a frame
 
@@ -64,19 +85,21 @@ A mod is never stopped under 20,000 steps; the tests allow 18,000.
 
 | Load, a full room of 16 | Worst frame |
 | --- | --- |
-| fiend floods | 17,643 |
-| the co-op lane's battle floods | 17,070 |
-| the lobby's own floods (`MultiplayerModTests`) | 17,957 (17,952 before) |
-| five of eight never load, or leave at once; nobody floods | 17,685 (a guest's) |
-| the same with a settings flood besides (probe, no test) | **18,680**, over the tests' limit (22,551 before) |
+| fiend floods | 17,567 |
+| the co-op lane's battle floods | 17,071 |
+| a flood that runs before the battle begins (N1) | 17,480 |
+| the lobby's own floods (`MultiplayerModTests`) | 17,958 |
+| five of eight never load, or leave at once; nobody floods | 17,686 (a guest's) |
+| the same with a settings flood besides (probe of round 1, not repeated) | **18,680**, over the tests' limit |
+| a settings flood as a battle begins (review 2's probe, no test) | **19,240**, over the tests' limit (19,098 before this round) |
 
 **Two flood cases are left out of the tests (F7):** "settings of 4 KiB at 10" and "roles at 10" frames a second. Both still fail
-if put back:
+if put back (tried again in fix round 2, all 8 cases):
 
 - **Settings close the link after 14 to 21 s.** This is F2, the co-op base's A5 (46cf732b6), which `mp-plugin-coop-fix1` reworks.
   By the reviewer's sweep a Fiend Master battle with the lobby shut now closes the link at 18 to 19 s, **sooner than the 20 to
   21 s before this round** (the window's higher price). The other rows are as they were, within a second.
-- **Of roles over 1,000 messages wait after 25 s.** No mod is stopped.
+- **Of roles 1,078 to 1,970 messages wait after 25 s.** No mod is stopped.
 - After the merge put both back into `FloodsAndRates` and measure again.
 
 ## Faults found and mended on the way
@@ -101,9 +124,14 @@ if put back:
 
 ### With `mp-plugin-coop` (for `mp-plugin-integrate`)
 
-`git merge-tree` with 81bb22215: 26 conflicts (17 in `lib/battle.lua`, 4 in `main.lua`, 3 in `lib/seats.lua`, 1 each in
+`git merge-tree` with 298439729: 27 conflicts (18 in `lib/battle.lua`, 4 in `main.lua`, 3 in `lib/seats.lua`, 1 each in
 `lib/room.lua` and `lib/lobby.lua`).
 
+- **Keep N1's guard together with the 10,200 for a battle's beginning.** Co-op's `tick()` has the same order, look first, and the
+  same cap of 12,000, but no guard; its 8,800 hides the fault. With 10,200 and without the guard, a small flood can keep the
+  host's Start back for good, in Co-op rooms too. In co-op's terms: work out `e` and `rest` before the look, and look only when
+  `work + LOOKING + LOOKING_EACH * room:count() <= rest`. Keep its `JAMMED_LOOK_MS`. The test is
+  `AFloodFromBeforeTheBattleDoesNotKeepTheHostsStartBack`.
 - **`chosen()` breaks without a conflict.** Co-op keeps `b.held` by turn (`b.held[turn] = { ... }`); `chosen()` in
   `lib/battle.lua` still walks it with `ipairs(b.held)`. It would then miss a departed master's waiting choices or raise an error,
   and games ahead and behind could split. It has to walk every turn's list, for example
@@ -112,20 +140,21 @@ if put back:
 - Keep `next_out()`, `host_deadlines()` and `deadlines_price()` from here: co-op's own still gives all seats away in one frame, at
   no price.
 - Keep `timer:open(turn, actor, ms, point)`; co-op's `turn_of` calls it without the point.
-- Keep both window prices, `DRAWING_BATTLE` and `DRAWING_FIENDS`.
+- Keep both window prices, `DRAWING_BATTLE` (2,750, not co-op's 2,600) and `DRAWING_FIENDS`, with `battle_costs()` in `main.lua`,
+  which chooses between them, and `self.commanded` in `lib/seats.lua`, which it goes by.
 - `README.md` is untouched, as asked (F8). Its line on the Pose's claim needs F6's rule: only in FFXU's own battle rooms.
 
 ### With the others
 
-Probed with `git merge-tree` before this round, not merged or run:
+Probed with `git merge-tree` at the commit above, not merged or run:
 
 | Lane | Result |
 | --- | --- |
-| `mp-plugin-chat` 143a477af | no conflict |
+| `mp-plugin-chat` 25b115b2c | 5 conflicts in `main.lua` (new since round 1; not looked into) |
 | `mp-plugin-host` 904e1cce9 | no conflict |
-| `mp-plugin-marks` 5580a52e0 | 3 conflicts in `main.lua`, 2 in `lib/room.lua`. **The co-op lane alone conflicts in the same five places** |
+| `mp-plugin-marks` d7b8e5908 | 3 conflicts in `main.lua`, 2 in `lib/room.lua`. The co-op lane (298439729) alone has 8 and 3 with it |
 
-- **marks needs a merge by hand, best done by one of the two lanes** (it changed while this report was written):
+- **marks needs a merge by hand, best done by one of the two lanes** (these notes are from 5580a52e0; it has moved on since):
   - It drops every relay over `room.longest` (512 bytes) unread. **A battle's Start is longer**, so in a room that shares
     battles Starts must still reach `battle:set_aside` (over 8 KiB) and `room:skim` (up to 8 KiB), or no battle is shared.
   - In `room:skim` keep both: its two kinds on an opened channel, and `room:listen`'s look at channel 3.
@@ -149,4 +178,4 @@ Probed with `git merge-tree` before this round, not merged or run:
 - F5 (pad, and keys past the ninth move or target) is as the review found it; it was not part of this round.
 
 Left in `.scratch/mp-plugin-fiendmaster/` (not in git): the quick runner, and the patches, scripts and logs behind the
-figures above; this round's are in `fix1/`.
+figures above; the fix rounds' are in `fix1/` and `fix2/`.
