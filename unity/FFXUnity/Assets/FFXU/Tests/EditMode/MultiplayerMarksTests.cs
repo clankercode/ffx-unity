@@ -1072,6 +1072,86 @@ end)
         }
 
         /// <summary>
+        /// Every kind of message in random mixes with the inbox mostly full, members and strangers coming and going, doors, battles,
+        /// keys and stalls: what no single flood brings together (review 1 found 18,521 steps with such mixes).
+        /// </summary>
+        [Test]
+        public void RandomMixesWithBattlesNeverStopTheMod([Values(0, 1, 2, 3)] int block)
+        {
+            const int seeds = 8;
+            long worst = 0;
+            int worstSeed = 0, over = 0, frames = 0;
+            for (int seed = block * seeds; seed < (block + 1) * seeds; seed++)
+            {
+                var random = new System.Random(seed + 7000);
+                string settings = "{\"x\":\"" + new string('x', random.Next(2) == 0 ? 4080 : 900) + "\"}";
+                int[] weights = Enumerable.Range(0, 13).Select(_ => random.Next(3) == 0 ? 0 : random.Next(1, 10)).ToArray();
+                weights[random.Next(8, 12)] = 9;
+                int run = random.Next(1, 6);
+                double ms = new[] { 33, 100, 250 }[random.Next(3)];
+                RemoteFigures.ResetForTest();
+                using var p = new Player(_dir, join: false);
+                // (a room holds sixteen: with one who comes and goes there is place for one less)
+                bool strangers = seed % 2 == 0;
+                if (!strangers) weights[12] = 0;
+                uint[] ids = Everybody.Take(seed % 3 == 0 ? 7 : strangers ? 14 : 15).ToArray();
+                p.Join(ids.Skip(1).Select(id => Of(id)).ToArray());
+                p.Frames(10);
+                var inside = new HashSet<uint>(ids);
+                int n = 0, visits = 0;
+                byte[] One()
+                {
+                    n++;
+                    uint id = ids[n / run % ids.Length], stranger = (uint)(1000 + visits / 3);
+                    int at = random.Next(weights.Sum()), kind = 0;
+                    while (at >= weights[kind]) at -= weights[kind++];
+                    ushort here = (ushort)p.State.Map;
+                    switch (kind)
+                    {
+                        case 0:
+                            if (inside.Remove(id)) return FakeRelay.MemberLeft(id, 0);
+                            inside.Add(id);
+                            return FakeRelay.MemberJoined(Of(id, n));
+                        case 1: return FakeRelay.Relayed(id, 0xF0, 1, (ulong)n, new byte[] { 1, 2, 3 });
+                        case 2: return FakeRelay.MemberUpdated(Of(id, n));
+                        case 3: return MemberLink(id, (byte)(n % 4));
+                        case 4: return FakeRelay.RoomUpdated(4, settings);
+                        case 5: return p.From(id, 2, new byte[] { 10, 7, 0, 3, 0, 65, 66, 67 });
+                        case 6: return FakeRelay.Body(0x94, w => { w.Write((byte)ids.Length); foreach (uint m in ids) { w.Write(m); w.Write((ushort)(20 + n % 100)); w.Write((ushort)1); w.Write((byte)0); } });
+                        case 7: return p.From(id, 6, Mark((byte)random.Next(3), (ushort)n, here, x: float.NaN, size: random.Next(2) == 0 ? 23 : 100));
+                        case 8: return p.Walk(id, n % 1000, n % 50, n % 3, (ushort)(random.Next(4) == 0 ? 15 - here : here), (byte)(random.Next(6) == 0 ? 1 : 0));
+                        case 9: return p.From(id, 6, Mark(Ping, (ushort)n, here, n % 500, 0, n % 300, style: (byte)(n % 2)));
+                        case 10: return p.From(id, 6, Mark(Set, (ushort)n, here, n % 500, 0, n % 300));
+                        case 11: return p.From(id, 6, Mark((byte)(1 + n % 2), (ushort)n, here, n % 500, 0, n % 300));
+                        default: // one who comes, marks and goes, each time another
+                            return (visits++ % 3) switch
+                            {
+                                0 => FakeRelay.MemberJoined(new FakeRelay.Member(stranger, "P" + stranger)),
+                                1 => p.From(stranger, 6, Mark(Set, 1, here, n % 500)),
+                                _ => FakeRelay.MemberLeft(stranger, 0),
+                            };
+                    }
+                }
+                for (int frame = 0; frame < 220; frame++)
+                {
+                    int fill = random.Next(5) == 0 ? 20 : 200;
+                    while (p.Link.Stats().Waiting < fill) p.Dialer.Say(p.Link, One());
+                    p.Leader(frame * 0.5f);
+                    if (frame % 23 == 22) p.State.Map = 15 - p.State.Map;
+                    p.State.SceneBits = frame % 40 > 34 ? 1 : 0;
+                    if (frame % 9 == 0) p.Host.BoundKey(Id, frame % 2 == 0 ? "ping" : "waypoint");
+                    p.MostSteps = 0;
+                    p.Frame(random.Next(30) == 0 ? 1100 : ms);
+                    frames++;
+                    if (p.MostSteps >= ModBudget.FreeSteps * 9 / 10) over++;
+                    if (p.MostSteps > worst) (worst, worstSeed) = (p.MostSteps, seed);
+                }
+            }
+            TestContext.Out.WriteLine($"random mixes, block {block}: most {worst} steps (seed {worstSeed}), {over} of {frames} frames at {ModBudget.FreeSteps * 9 / 10} or over");
+            Assert.That(worst, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
+        /// <summary>
         /// A full room of sixteen, all walking, while everybody sends marks as fast as the relay lets them (300 messages a second
         /// each), at 10 and 30 frames a second: the window open, records changing, us going through doors. With `leaving` all who send
         /// leave and join again several times a second, but for 7: 20 does it for them, and 7's marks must still be read. (What

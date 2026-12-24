@@ -27,7 +27,7 @@ local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- place's name if it still fits. What finds no room in a few frames running gets it: the next frame takes less from the
 -- link (`behind`).
 -- PRESENCE is what a frame in a room takes in any case: our own pose and place sent, and all the small things.
-local MOST_WORK, PRESENCE = 17450, 2300
+local MOST_WORK, PRESENCE = 17350, 2300
 -- To read a pose and move its figure, shown or hidden by it too; a place's name; to look for them, a member; to look at all
 -- the figures when any member changed or we are somewhere else, and that a member.
 local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
@@ -382,8 +382,8 @@ end
 local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
--- (a MemberLeft lets go of what waits of its member)
-local LETTING_GO = 420
+-- (a MemberLeft lets go of what waits of its member, and after it a MemberJoined starts anew)
+local QUEUEING_THIS = { [GONE] = 420, [CAME] = 275 }
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
 local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900 }
 
@@ -419,7 +419,7 @@ local function take_messages(work, most_work)
           end
         else work = work + DROPPING + size / 16 end
       else
-        work = work + (kind == GONE and LETTING_GO or QUEUEING) + size / 16
+        work = work + (QUEUEING_THIS[kind] or QUEUEING) + size / 16
         if kind == LIST then list_body = body
         else
           enqueue(body, kind, id)
