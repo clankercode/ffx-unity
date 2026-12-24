@@ -766,6 +766,19 @@ end
             Assert.That(Calls(lua), Is.EqualTo("b3"));
         }
 
+        /// <summary>Who is in the room is not looked up for every frame, but before somebody is asked for it is.</summary>
+        [Test]
+        public void WhoBecameThePlayerOrAnotherIsNotAskedFor()
+        {
+            var lua = Lua(People);
+            Join(lua);
+            Hear(lua, From(7, Scene(1, 7, 0, Three)));
+            Run(lua, 1100, 10);
+            lua.DoString("actors[1].player, actors[3].player = false, true put(5, 0x2020)");
+            for (int i = 0; i < 5; i++) { Hear(lua, From(7, Scene(2, 7, 0, Three, Four, Five))); Run(lua, 500, 10); }
+            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("b3", "3")), "the fake game stops the test at a borrow of either");
+        }
+
         [Test]
         public void OneSceneAtATime()
         {
@@ -868,12 +881,19 @@ end
             return (most, all / frames);
         }
 
-        /// <summary>The game's side for nothing, so that only the library is counted; 48 people besides the player.</summary>
+        /// <summary>48 people and the player, as FFXU's own ffxu.field.actors() gives and charges them.</summary>
+        private sealed class Crowded : ModNetServices, IModFieldActors
+        {
+            public void FieldActors(List<ModActor> into)
+            {
+                for (int i = 0; i < 48; i++) into.Add(new ModActor { Slot = i, Id = 0x2001 + i, Model = "n001", X = i, Motion = 7 });
+                into.Add(new ModActor { Slot = 60, Id = 1, Model = "c001", Player = true });
+            }
+        }
+
+        /// <summary>The rest of the game's side for nothing, so that only the library is counted.</summary>
         private const string Free = @"
-for i = 0, 47 do put(i, 0x2001 + i) end
-put(60, 1, { player = true })
-local list = actors
-deps.actors = function() return list end
+deps.actors = ffxu.field.actors
 deps.borrow = function(slot) borrowed[slot] = true return true end
 deps.pose = function() return true end
 deps.lead = function() end
@@ -884,7 +904,7 @@ ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
         [Test]
         public void AHundredFramesAtOnceAreOneAndAFramesWorkIsBounded()
         {
-            var host = Load(World + Free);
+            var host = Load(World + Free, new Crowded());
             var lua = host.Find(Id).Script;
             uint[] all = { 7, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16 };
             Join(lua, all.Skip(1).ToArray());
@@ -915,7 +935,7 @@ ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
         [Test]
         public void SendingACrowdIsBoundedToo()
         {
-            var host = Load(World + Free);
+            var host = Load(World + Free, new Crowded());
             var lua = host.Find(Id).Script;
             Join(lua);
             var (most, mean) = Steps(host, 100);
@@ -1213,7 +1233,7 @@ end
             Walk(lua, 16);
             Assert.That((Calls(lua), Get(lua, "npc_at[4].x")), Is.EqualTo(("", "78")));
             Hear(lua, Pose(5, 3, 0x2017, 78, 88));
-            Walk(lua, 16);
+            Walk(lua, 112);
             Assert.That(Calls(lua).Split(',').Select(c => c.Trim()).OrderBy(c => c), Is.EqualTo(new[] { "b3", "r4" }), "another one");
             Hear(lua, Pose(5));
             Walk(lua, 16);
@@ -1275,6 +1295,50 @@ end
             Join(lua, 5);
             for (int i = 0; i < 5; i++) { Hear(lua, Pose(5, slot, (ushort)key)); Walk(lua, 1000, 50); }
             Assert.That((Calls(lua), Now(lua), Get(lua, "possess:plays(5)")), Is.EqualTo(("", Ourselves, "nil")));
+        }
+
+        [TestCase("actors[3].hidden = true")]
+        [TestCase("mirrored[4] = true")]
+        [TestCase("actors[1].player, actors[3].player = false, true")]
+        [TestCase("put(4, 0x2099)")]
+        public void WhoCannotBeWalkedAsAnyMoreIsNotAskedFor(string lines)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 3, 0x2017));
+            Walk(lua, 1100);
+            Hear(lua, Pose(5));
+            Walk(lua, 100);
+            Calls(lua);
+            lua.DoString(lines);
+            for (int i = 0; i < 5; i++) { Hear(lua, Pose(5, 4, 0x2018)); Walk(lua, 500, 10); }
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("", Ourselves)));
+        }
+
+        /// <summary>A scene of the same second takes somebody: that is asked at once, not remembered.</summary>
+        [Test]
+        public void WhoHasJustGotAPartIsNotAskedFor()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 3, 0x2017));
+            Walk(lua, 16);
+            Calls(lua);
+            lua.DoString("mirrored[4] = true");
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 100);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r3", Ourselves)));
+        }
+
+        [Test]
+        public void WhoLeavesTheRoomGivesTheirPersonBackWithTheMessage()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 16);
+            Hear(lua, FakeRelay.MemberLeft(5, 0));
+            Assert.That(Now(lua), Is.EqualTo(Ourselves), "not a frame later");
         }
 
         [Test]
@@ -1355,6 +1419,21 @@ end
             Assert.That((Calls(lua), Get(lua, "npc_at[3].x"), Get(lua, "possess:plays(7)")), Is.EqualTo(("", "7", "3")));
         }
 
+        /// <summary>A press comes between two ticks: the friend has let go, and we still hold the person for them.</summary>
+        [Test]
+        public void WhomAFriendHasJustLeftCanBeWalkedAsAtOnce()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 16);
+            Hear(lua, Pose(5));
+            lua.DoString("room:newest(Pose.CHANNEL, heard)");
+            Assert.That(StepIn(lua, "4"), Is.EqualTo("ok"));
+            Walk(lua, 100);
+            Assert.That((Calls(lua), Now(lua), Get(lua, "possess:plays(5)")), Is.EqualTo(("b4, r4, b4, h1", ("4 8216", "true", "4"), "nil")));
+        }
+
         /// <summary>A talk of a friend's with the person we walk as happens in their game, where the person must stand.</summary>
         [TestCase(30f, 0f, 8, true)]
         [TestCase(18f, 24f, 8, true)]
@@ -1427,7 +1506,7 @@ deps.borrow_npc = function(slot) npc[slot] = true return true end
 deps.pose_npc = function() return true end
 deps.release_npc = function(slot) npc[slot] = nil end
 deps.set_leader_hidden = function() return true end
-mirror.tick = function() if reading then room:newest(Pose.CHANNEL, heard) else possess:tick(state) end end");
+mirror.tick = function() if reading then room:newest(Pose.CHANNEL, heard) else possess:tick(state) end end", new Crowded());
             var lua = host.Find(Id).Script;
             uint[] all = { 7, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16 };
             Join(lua, all.Skip(1).ToArray());
@@ -1449,6 +1528,86 @@ mirror.tick = function() if reading then room:newest(Pose.CHANNEL, heard) else p
             (most, mean) = Steps(host, 100, i => Everybody(k => (byte)((k + i) % 40)));
             TestContext.Out.WriteLine($"and each as another one every frame: most {most} steps, mean {mean}");
             Assert.That(most, Is.LessThan(8000));
+        }
+
+        // ---- together ------------------------------------------------------------------------------------------------
+
+        /// <summary>Two players of the mod: what one's game plays, the other's people play, until it is over.</summary>
+        [Test]
+        public void OnePlayersSceneIsPlayedInTheOthersGame()
+        {
+            Script yuna = Lua(People), tidus = Lua(People);
+            Join(tidus);
+            Hear(yuna, FakeRelay.RoomJoined("BCDF", "Besaid", 4, 8, 7, 7, "{}", new FakeRelay.Member(7, "Yuna"), new FakeRelay.Member(9, "Tidus")), FakeRelay.ReplayDone(0));
+            void Both(int frames)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    Run(yuna, 16);
+                    foreach (byte[] b in Sent(yuna)) Hear(tidus, From(7, b.Skip(11).ToArray()));
+                    Run(tidus, 16);
+                }
+            }
+            yuna.DoString("state.scene.bits = 36 state.leader = { model_id = 1 }");
+            for (int step = 1; step <= 20; step++)
+            {
+                yuna.DoString($"actors[2].x, actors[2].motion, actors[3].hidden = {step}, {step}, {(step > 10 ? "true" : "false")}");
+                Both(10);
+                Assert.That(Get(tidus, "posed[3].x .. ' ' .. posed[3].motion .. ' ' .. tostring(posed[4].hidden)"), Is.EqualTo($"{step} {step} {(step > 10 ? "true" : "false")}"));
+            }
+            Assert.That((Borrowed(tidus), Get(tidus, "lead_of.slot"), Get(tidus, "mirror:watching()")), Is.EqualTo(("3 4 5", "0", "7")));
+            Assert.That(Sent(tidus), Is.Empty, "who watches has no scene");
+            yuna.DoString("state.scene.bits = 0");
+            Both(70);
+            Assert.That((Borrowed(tidus), Get(tidus, "lead_of"), Get(tidus, "mirror:watching()")), Is.EqualTo(("", "nil", "nil")));
+        }
+
+        /// <summary>The two libraries wired to each other as the notes for main.lua have it: nobody is in both hands.</summary>
+        [Test]
+        public void NobodyPlaysAPartAndIsWalkedAsAtOnce()
+        {
+            var lua = Village(@"
+local mirror_borrow, npc_borrow = deps.borrow, deps.borrow_npc
+deps.taken = function(slot) return mirror:has(slot) end
+deps.borrow = function(slot, key)
+  if possess:has(slot) then return false, 'walked as' end
+  assert(not npc[slot], 'in both hands: ' .. slot)
+  return mirror_borrow(slot, key)
+end
+deps.borrow_npc = function(slot, key) assert(not borrowed[slot], 'in both hands: ' .. slot) return npc_borrow(slot, key) end
+function both(ms) for i = 1, ms / 16 do now = now + 16 mirror:tick(state) room:newest(Pose.CHANNEL, heard) possess:tick(state) end end");
+            Join(lua, 5);
+            lua.DoString("both(16)");
+            Assert.That(StepIn(lua, "3"), Is.EqualTo("ok"));
+            Hear(lua, From(7, Scene(1, 7, 0, Three, Four)));
+            lua.DoString("both(64)");
+            Assert.That((Borrowed(lua), Get(lua, "whole(npc)")), Is.EqualTo(("4", "3")), "whom we walk as stays ours");
+            Hear(lua, Pose(5, 4, 0x2018), From(7, Scene(2, 7, 0, Three, Four)));
+            lua.DoString("both(64)");
+            Assert.That((Borrowed(lua), Get(lua, "whole(npc)"), Get(lua, "possess:plays(5)")), Is.EqualTo(("4", "3", "nil")), "and who plays a part goes on playing");
+            Hear(lua, From(7, Scene(3, 7, 1)));
+            for (int i = 0; i < 30; i++) { Hear(lua, Pose(5, 4, 0x2018)); lua.DoString("both(80)"); }
+            Assert.That((Borrowed(lua), Get(lua, "whole(npc)"), Get(lua, "possess:plays(5)")), Is.EqualTo(("", "3 4", "4")), "until the scene is over");
+            Hear(lua, FakeRelay.RoomLeft(0));
+            lua.DoString("mirror:reset() both(16)");
+            Assert.That((Borrowed(lua), Get(lua, "whole(npc)"), Get(lua, "hidden")), Is.EqualTo(("", "", "false")));
+        }
+
+        /// <summary>The counts above begin where lib/room.lua has kept the newest message of each member. Its own look at every
+        /// message that comes is main.lua's to bound (take_messages), and it is no small thing for one of 48 actors.</summary>
+        [Test]
+        public void WhatTheRoomsOwnLookAtAMessageTakes()
+        {
+            var host = Load(World + @"
+flood = {}
+function push(body) flood[#flood + 1] = body end
+ffxu.on('frame', function() for i = 1, #flood do room:skim(flood[i]) end end)");
+            var lua = host.Find(Id).Script;
+            Join(lua);
+            for (int i = 0; i < 20; i++) lua.Call(lua.Globals.Get("push"), DynValue.NewString(FakeRelay.Text(From(7, Scene((uint)i, 7, 0, Crowd(48))))));
+            long each = Steps(host, 5).Most / 20;
+            TestContext.Out.WriteLine($"lib/room.lua's look at one message of 48 actors: {each} steps");
+            Assert.That(each, Is.LessThan(170 + (28 + 1881) / 16 + 200), "main.lua counts 170 and a step for 16 bytes");
         }
     }
 }

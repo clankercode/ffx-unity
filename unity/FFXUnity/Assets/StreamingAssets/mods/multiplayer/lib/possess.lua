@@ -16,8 +16,9 @@ possess.STALE_MS = 10000
 local MOST_SLOT = 127
 -- One of our menus holds the others' people as they are for this long; anything more of ours gives them back.
 local MENU_MS = 500
--- Who was refused or taken back is asked again after this long, and who is in the room is looked up as often as the second.
-local LATER_MS, LOOK_MS = 2000, 1000
+-- Who was refused or taken back is asked again after this long, a member whose person we do not have after this long, and the
+-- room is looked at this often at most.
+local LATER_MS, MISSING_MS, LOOK_MS = 2000, 1000, 100
 -- With one of these a player is not in the field, whatever place the pose has.
 local AWAY = Pose.BATTLE + Pose.LOADING + Pose.NO_PLAYER
 local band = bit32.band
@@ -54,6 +55,7 @@ function possess.new(room, deps)
     poses = {}, -- by member: their last pose, `at` when it came
     npcs = {}, -- by slot: { key, id: the member who walks as them, pose: the last one passed on }
     wait = {}, -- by slot: when to ask for them again
+    missing = {}, -- by member: { slot, key, till } of whom they walk as and we do not have
     hidden = false, -- did we hide our own character? It stays true until the game has shown it again
     at = {}, -- our own pose for the person, filled anew each frame
     -- walk: { slot, key } while we walk as somebody. why: what ended it last.
@@ -93,7 +95,7 @@ local function enter(self, here)
   if self.here == here then return end
   self:step_out()
   let_go(self)
-  self.here, self.cast, self.wait = here, nil, {}
+  self.here, self.wait, self.missing, self.looked_ms = here, {}, {}, nil
 end
 
 -- Is this pose of a member's one that counts now, in our room?
@@ -171,6 +173,7 @@ end
 function possess:step_in(state, slot)
   local who, why = self:nearest(state, slot)
   if not who then return false, why end
+  if self.npcs[who.slot] then give_back(self, who.slot) end -- (a friend has let go of them since the last tick)
   if not self.deps.borrow_npc(who.slot, who.id) then return false, "They are busy." end
   if self.deps.set_leader_hidden(true) == false then
     self.deps.release_npc(who.slot)
@@ -196,45 +199,60 @@ function possess:heard(id, p)
   self.poses[id] = p
 end
 
--- Who is in our room and can be walked as, by slot.
-local function look(self, now)
-  local cast, actors = {}, self.deps.actors()
-  local me = own(actors)
-  for i = 1, #actors do
-    local a = actors[i]
-    if not unfit(self, a, me) then cast[a.slot] = a.id end
-  end
-  self.cast, self.looked_ms = cast, now
-end
-
--- Who walks as whom, by slot: the lowest player of each. It ends our own walk for a lower one, and for a talk with our person
--- in another's game, where they must stand still.
+-- Who walks as whom, by slot: the lowest player of each, of the people we have already. The others are the second answer, a
+-- list of { id, slot, key } or nil. It ends our own walk for a lower player, and for a talk with our person in another's game,
+-- where they must stand still.
 local function wanted(self, state, now)
-  local want, walk, me, cast, poses = {}, self.walk, self.room.me, self.cast, self.poses
-  local missed = false
-  for id, p in pairs(poses) do
+  local want, asks, me, npcs = {}, nil, self.room.me, self.npcs
+  for id, p in pairs(self.poses) do
     if id ~= me and here_now(self, id, p, now) then
-      local slot = p.slot
-      if walk then
-        if slot == walk.slot and p.key == walk.key and id < me then
-          self:step_out("Somebody else walks as them now.")
-          walk = nil
-        elseif band(p.state, Pose.DIALOG) ~= 0 and possess.in_talk_range(p, state.leader) then
-          self:step_out("Somebody talks with them.")
-          walk = nil
-        end
+      local slot, key, walk = p.slot, p.key, self.walk
+      local ours = walk and slot == walk.slot and key == walk.key
+      if ours and id < me then self:step_out("Somebody else walks as them now.")
+      elseif walk and band(p.state, Pose.DIALOG) ~= 0 and possess.in_talk_range(p, state.leader) then
+        self:step_out("Somebody talks with them.")
       end
-      if slot then
-        if not cast or cast[slot] ~= p.key then missed = true
-        elseif not want[slot] or id < want[slot] then want[slot] = id end
+      if slot and not (ours and id > me) then
+        local npc = npcs[slot]
+        if npc and npc.key == key then
+          if not want[slot] or id < want[slot] then want[slot] = id end
+        elseif now >= (self.wait[slot] or 0) then
+          local missing = self.missing[id]
+          if not missing or missing.slot ~= slot or missing.key ~= key or now >= missing.till then
+            asks = asks or {}
+            asks[#asks + 1] = { id = id, slot = slot, key = key }
+          end
+        end
       end
     end
   end
-  return want, missed
+  return want, asks
+end
+
+-- Looks who of those is in our room and can be walked as; they are wanted too then.
+local function ask(self, want, asks, now)
+  local by, me, actors = {}, nil, self.deps.actors()
+  for _, who in ipairs(asks) do by[who.slot] = true end
+  for i = 1, #actors do
+    local a = actors[i]
+    if a.player then me = CHARACTER[a.id] or a.id end
+    if by[a.slot] then by[a.slot] = a end
+  end
+  self.looked_ms = now
+  for _, who in ipairs(asks) do
+    local slot, id = who.slot, who.id
+    local a = by[slot]
+    if a ~= true and a.id == who.key and not unfit(self, a, me) then
+      if not want[slot] or id < want[slot] then want[slot] = id end
+    else
+      who.till = now + MISSING_MS
+      self.missing[id] = who
+    end
+  end
 end
 
 local function show_others(self, want, now)
-  local npcs, poses, walk, other = self.npcs, self.poses, self.walk, false
+  local npcs, poses, other = self.npcs, self.poses, false
   for slot, npc in pairs(npcs) do
     local id = want[slot]
     if not id or poses[id].key ~= npc.key then
@@ -244,7 +262,7 @@ local function show_others(self, want, now)
   end
   for slot, id in pairs(want) do
     local npc, p = npcs[slot], poses[id]
-    if not npc and not (walk and walk.slot == slot) and now >= (self.wait[slot] or 0) then
+    if not npc and now >= (self.wait[slot] or 0) then
       if self.deps.borrow_npc(slot, p.key) then
         npc = { key = p.key }
         npcs[slot] = npc
@@ -268,11 +286,18 @@ end
 function possess:reset()
   self:step_out()
   let_go(self)
-  self.poses, self.wait, self.cast, self.menu_ms = {}, {}, nil, nil
+  self.poses, self.wait, self.missing, self.looked_ms, self.menu_ms = {}, {}, {}, nil, nil
 end
 
 -- A member is gone from the room.
-function possess:drop(id) self.poses[id] = nil end
+function possess:drop(id)
+  self.poses[id], self.missing[id] = nil, nil
+  local slot = self:plays(id)
+  if slot then
+    give_back(self, slot)
+    changed(self)
+  end
+end
 
 -- Once a frame, in a room or not (a game that would not show our character is asked again). state: ffxu.state.
 function possess:tick(state)
@@ -291,15 +316,13 @@ function possess:tick(state)
       if now - self.menu_ms <= MENU_MS then return end
     end
     let_go(self)
+    self.looked_ms = nil
     return
   end
   self.menu_ms = nil
   if next(self.poses) then
-    local want, missed = wanted(self, state, now)
-    if missed and (not self.cast or now - self.looked_ms >= LOOK_MS) then
-      look(self, now)
-      want = wanted(self, state, now)
-    end
+    local want, asks = wanted(self, state, now)
+    if asks and (not self.looked_ms or now - self.looked_ms >= LOOK_MS) then ask(self, want, asks, now) end
     if next(want) or next(self.npcs) then show_others(self, want, now) end
   elseif next(self.npcs) then let_go(self) end
   if self.walk then walk_on(self, state) end
