@@ -230,7 +230,7 @@ namespace FFXU.Runtime.AirshipMap
             // The flow asks for an Up/Down tap only when KeysFree said the input takes it, so this queues it (a refusal
             // now would mean the keys turned busy within the frame: the lock-step's retap window covers that).
             if (a.TapScan == NavMapLockStep.UpScan || a.TapScan == NavMapLockStep.DownScan)
-                host.TapUpdatesIfIdle(a.TapScan, 2, quiet: true); // one walk of the cursor sounds once (B476)
+                host.TapUpdatesIfIdle(a.TapScan, 2, quiet: true); // no cursor sound at all: every tap here is quiet, and 0x47 is one (cursor_sound.rs)
             else if (a.TapScan != 0)
                 host.TapUpdates(a.TapScan, 2);
             if (_flow.LastRefusal.Length > 0 && _lastLogged != _flow.LastRefusal)
@@ -250,14 +250,26 @@ namespace FFXU.Runtime.AirshipMap
 
         /// <summary>
         /// Lane menu-instant-select (mod API 67): while the board stands for the game's list, the list's cursor is the one
-        /// on our screen, as <c>ffxu.progress.navmap()</c> has it (<see cref="AirshipMapSelection"/>); while a pick is on
-        /// its way no other can be made.
+        /// on our screen, as <c>ffxu.progress.navmap()</c> has it (<see cref="AirshipMapSelection"/>), and the rows shown are
+        /// our list's, the cursor's always among them; while a pick is on its way no other can be made.
         /// </summary>
         internal static void OverlayMenu(NavMapBoardFlow flow, ref GameMenuState menu)
         {
             if (menu.Kind != GameMenuKind.AirshipList || flow.Phase is not (BoardPhase.Board or BoardPhase.Driving)) return;
             int row = AirshipMapSelection.Active ? flow.LockStep.RowOf(AirshipMapSelection.DestId) : -1;
-            if (row >= 0) menu.Row = row;
+            if (row >= 0)
+            {
+                menu.Row = row;
+                if (AirshipMapSelection.Visible > 0)
+                {
+                    menu.Top = AirshipMapSelection.Top;
+                    menu.Visible = AirshipMapSelection.Visible;
+                }
+                // our list's wheel scrolls it off its cursor, which the game's never does: then the nearest window that
+                // shows the entry
+                menu.Visible = Math.Clamp(menu.Visible, 1, Math.Max(1, menu.Count));
+                menu.Top = Math.Clamp(Math.Clamp(menu.Top, row - menu.Visible + 1, row), 0, Math.Max(0, menu.Count - menu.Visible));
+            }
             menu.Selectable = flow.Phase == BoardPhase.Board;
         }
 

@@ -3875,7 +3875,7 @@ ffxu.on("place_changed", say)
 
 ## API version 67
 
-`api = 67` in `mod.toml` (lane menu-instant-select; 66 is another lane's). Everything before stays; a mod at `api = 65`
+`api = 67` in `mod.toml` (lane menu-instant-select; 66 is another lane's). Everything before stays; a mod at `api = 66`
 or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only do what the player's own keys can.
 
 `ffxu.game_menu` is **the game's own menu that is up**. It is not `ffxu.menu`, the mod's rows on the Esc › Mods page.
@@ -3917,7 +3917,8 @@ is a question, or busy; another screen has the input (the Esc menu, a window tha
 shared multiplayer battle. An index that is not a whole number is an error, not a refusal.
 
 **FFXU's airship screen** (Settings › Interface › Airship map on Glass or Minimal) stands in front of the game's list.
-There `state()` gives its cursor, and `select` and `trigger` act on it, exactly as the player's own pick does.
+There `state()` gives its cursor and the entries it shows, and `select` and `trigger` act on it, exactly as the player's
+own pick does.
 
 `state()` is cheap: an unchanged menu gives back the very same table, and FFXU makes nothing new for it. What is left is
 what the interpreter takes for any call into FFXU (a few hundred bytes).
