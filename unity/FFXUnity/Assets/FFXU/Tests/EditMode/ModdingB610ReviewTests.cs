@@ -165,5 +165,95 @@ namespace FFXU.Tests
             Assert.That(screen.CurrentText, Is.EqualTo("AB"));
         }
 
+        // ---- m3, m10: the toasts, and the developer screens ------------------------------------------------------------
+
+        [Test]
+        public void B610ReviewTheToastsAreBackAtTheirPlaceForTheNextOne([Values("the last one went", "mods off")] string how)
+        {
+            using var s = B610("t2", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', anchor = 'bottom', width = 400, height = 300, items = { {'text', 'one'} } })
+                ffxu.menu.action('shut', 'Shut', function() ffxu.ui.close('w') end)");
+            var feed = new PickupFeed(s.Panel.Root);
+            var box = s.Panel.Root.Q("pickup-feed");
+            var runtime = new GameObject("mod runtime, toasts' place").AddComponent<ModRuntime>();
+            void Field(string name, object value) => typeof(ModRuntime).GetField(name, B610Any).SetValue(runtime, value);
+            void Call(string name) => typeof(ModRuntime).GetMethod(name, B610Any).Invoke(runtime, null);
+            try
+            {
+                Field("_host", s.Host); Field("_windows", s.Views); Field("_feed", feed);
+                feed.Add(1, 0, 1, "first", 0);
+                feed.Render(1);
+                s.Panel.Layout();
+                Rect own = box.worldBound;
+                Call("ToastsClearOfWindows");
+                s.Panel.Layout();
+                Assert.That(feed.Moved, Is.Not.EqualTo(Vector2.zero), "the first toast stands clear of the window");
+                if (how == "mods off")
+                {
+                    Field("_windows", null); // the stage lets its windows go itself
+                    Call("TurnOff"); // nothing moves the feed from here on
+                }
+                else
+                {
+                    feed.Render(100);
+                    Call("ToastsClearOfWindows");
+                    s.Run("shut");
+                    Call("ToastsClearOfWindows");
+                    feed.Add(1, 0, 1, "first", 100);
+                    feed.Render(101);
+                }
+                s.Panel.Layout();
+                Assert.That(feed.Moved, Is.EqualTo(Vector2.zero));
+                Assert.That((box.worldBound.x, box.worldBound.y), Is.EqualTo((own.x, own.y)).Within(0.5f), "drawn at its own place");
+            }
+            finally
+            {
+                Field("_host", null); Field("_windows", null); Field("_feed", null);
+                UnityEngine.Object.DestroyImmediate(runtime.gameObject);
+            }
+        }
+
+        /// <summary>The Room graph and the ATEL view cover the mods' windows and use the pad themselves.</summary>
+        [Test]
+        public void B610ReviewADeveloperScreenHasThePadAlone([Values(typeof(RoomGraphView), typeof(AtelView))] Type screen) => B610WithPad(send =>
+        {
+            using var s = B610("under", B610TallRows +
+                "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, max_height = 200, collapsible = true, items = rows })");
+            var body = s.Root().Q<ScrollView>(name: "mod-body-scroll");
+            var go = new GameObject("developer screen");
+            var instance = screen.GetProperty("Instance");
+            object before = instance.GetValue(null);
+            try
+            {
+                var view = go.AddComponent(screen);
+                instance.SetValue(null, view);
+                void Open(bool on) => screen.GetField("_open", B610Any).SetValue(view, on);
+                var takes = new Func<(bool, bool, bool)>(() => (ModWindowInput.RightStick, ModWindowInput.LeftTrigger, ModWindowInput.RightTrigger));
+                send(new GamepadState());
+                s.Pad();
+                Assert.That(takes(), Is.EqualTo((true, true, true)), "closed: the pad is the window's");
+                Open(true);
+                send(new GamepadState { rightStick = new Vector2(0, -1), leftTrigger = 1f });
+                s.Pad();
+                s.Pad();
+                Assert.That(takes(), Is.EqualTo((false, false, false)), "open: the window takes nothing of the pad");
+                Assert.That((body.scrollOffset.y, s.Window().Collapsed), Is.EqualTo((0f, false)), "and does nothing with it");
+                Open(false);
+                s.Pad();
+                Assert.That(s.Window().Collapsed, Is.False, "L2 still held from the screen is no press");
+                Assert.That(body.scrollOffset.y, Is.GreaterThan(0f), "the stick is the window's again");
+                send(new GamepadState());
+                s.Pad();
+                send(new GamepadState { leftTrigger = 1f });
+                s.Pad();
+                Assert.That(s.Window().Collapsed, Is.True, "a press of its own folds it");
+            }
+            finally
+            {
+                instance.SetValue(null, before);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        });
+
     }
 }
