@@ -130,6 +130,7 @@ namespace FFXU.Runtime.Field
             var world = StateView3D.Instance;
             if (host == null || !host.Started || world == null || world.Library is not { Open: true } library || host.View.Current is not { } s)
             {
+                _gate.Reset(); // no game: the next one starts over
                 for (int i = 0; i < _views.Count; i++) Hide(_views[i]);
                 return;
             }
@@ -175,11 +176,29 @@ namespace FFXU.Runtime.Field
                 FieldRoom = SceneHold.FieldRoom(w.Level) && world.MapLevel == w.Level,
                 Loading = w.MapLoading || w.SceneLoading || w.MapChange,
                 Battle = battle,
-                Playing = _gate.Step(SceneHold.PlayerControl(w), battle, w.MapChange, w.Level, host.View.Cut, w.Fading, s.Update, 0u),
+                Playing = Playing(_gate, w, battle, host.View.Cut, s.Update),
                 Covered = Media.MovieView.Instance is { IsActive: true } || (s.Menus.MainMask != 0 && !s.Menus.EscMenu)
                     || s.SphereGrid.Open || host.Game?.SaveScreen > 0 || nameEntry,
                 Overlaid = pcMenu || s.Menus.EscMenu || RoomMap.MapView.Active || StateOverlay.FullOpen,
             };
+        }
+
+        /// <summary>
+        /// Whether the field is the player's (<see cref="WalkModel.Gate"/>). A save load starts its room over, as for the
+        /// leader (StateView3D.DecideWalk): from the moment the game took the load until its cover goes, nothing of the gate
+        /// is kept and only the player's control counts, or a save made in a scene would show the figures standing in it. A
+        /// load only asked for may still be refused and leaves the room as it is. The gate is not stepped under the cover, so
+        /// the first look after it is a fresh one, also within the same game update.
+        /// </summary>
+        internal static bool Playing(WalkModel.Gate gate, World w, bool battle, bool cut, uint update)
+        {
+            bool control = SceneHold.PlayerControl(w);
+            if (Saves.LoadCover.Rule is { Active: true, Asked: false })
+            {
+                gate.Reset();
+                return control && !battle && !w.MapChange;
+            }
+            return gate.Step(control, battle, w.MapChange, w.Level, cut, w.Fading, update, 0u);
         }
 
         private void SyncViews()
