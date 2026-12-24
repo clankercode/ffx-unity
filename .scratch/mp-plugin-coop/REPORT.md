@@ -1,6 +1,8 @@
-ready 247579a64be7918cca68ec95af106454514a3390
+ready a1858c0de9fe541819e025069a0bba61f9a814bc
 
 # mp-plugin-coop: the Co-op Party core of the multiplayer mod (stage 2, M2)
+
+**The newest part is "After Review 2 (Fix Round 2)" at the end. Its figures replace the ones before it.**
 
 Two to four players share a battle: the host's game sends how it starts, then only commands travel, and each game plays the
 same battle. It works between made-up games in EditMode tests. **No two real games have played a battle yet**, and players
@@ -186,3 +188,93 @@ In Unity, on `81bb22215`. The tests allow 18,000 steps; a call is never stopped 
 `fix1/` has the logs behind these figures (`relay2.log`, `check3.log`, `all4.txt`, `red-all.txt`, `menu-red.txt`, `real4.txt`,
 `probes2.txt`) and the scripts that made them. `harness/` is the runner outside Unity; its `UnityEngine.CoreModule.dll` is a stub
 of mine. `review-r1/` keeps the review's probes and logs; its `overlay/` is removed.
+
+## After Review 2 (Fix Round 2)
+
+C1, C2, A5, C4 and C5 are fixed, in one commit, `a1858c0de`: C1, C2 and A5 are all in the loop that takes messages from the link.
+C6 was not part of this round and is still open. `mod.toml` is unchanged (`api = 60`, `enabled = false`). Only `main.lua`,
+`lib/battle.lua`, `lib/room.lua` and `MultiplayerCoopTests.cs` changed, and no test that was there before was edited.
+
+### What changed
+
+| Finding | Cause | Now |
+| --- | --- | --- |
+| C1 | every word on who hosts asked anew who is heard, twice, and neither was counted | it is asked when the first such word comes and when the last is read, and each word is counted |
+| C2 | a Start under 8 KiB was looked at several times; a look costs a step for every 16 bytes | a Start of any size is set aside after two looks, both counted; what waits is not looked at again |
+| A5 | a frame at 10 fps took slightly less than came in: its share was used up in 98 of 100 frames, with messages left over | only the newest settings wait, the older ones are never parsed; poses and settings cost less each |
+| C5 | the battle channel was heard only once the change to Co-op had been read | it is heard from the moment the change comes in, and closed again if the change is taken back |
+| C4 | the comments said that every game leaves out the same messages | they say it for messages to everybody, and what differs for those to one player |
+
+- **A small change in what is counted:** a long message on the battle channel that is no Start is dropped, but no longer counts
+  towards its sender's flood limit. For those over 8 KiB that was so before.
+- The first version of the C5 fix stopped the mod when settings came after a room was left. A test that was there found it.
+  It is fixed, and `WhatStillComesOfARoomThatIsLeftIsNotHeard` covers it.
+
+### Red, then green
+
+147 new cases. On the mod as reviewed (`298439729`) **95 fail**, 30 of them because the mod was stopped. On `a1858c0de` all pass.
+
+| Finding | Test | Red of cases | Worst frame before | Now |
+| --- | --- | --- | --- | --- |
+| C1 | `ABurstOfWordsOnWhoHostsStaysInItsBudget` (20 to 128 words, Wander, Co-op, in a battle) | 29 of 48 | 16 stopped | 15,460 |
+| C1 | `WhoStoodStillReadsTheWordsOnWhoHostsInItsBudget` (0.3 to 3 s, Wander and Co-op) | 32 of 32 | 12 stopped | 15,244 |
+| C2 | `StartsOfAnySizeCostWhatIsCountedForThem` (1 and 5 Starts of 4,000 and 8,160 bytes) | 16 of 32 | 23,866, 2 stopped | 16,731 |
+| C2 | `AFloodWithStartsOf8000BytesInItStaysInItsBudget` | 7 of 20 | 19,245 | 16,751 |
+| A5 | `MinutesOfSettingsAtTheRelaysLimitsCloseNoLink` | 5 of 5 | 17,348 | 16,505 |
+| C5 | `AStartThatComesWithTheChangeToCoopIsPlayed` | 6 of 6 | the others waited 12 s | under 5 s |
+| C5 | `AChangeToCoopThatIsTakenBackHearsNoStart` | 0 of 2: a guard | | |
+| C5 | `WhatStillComesOfARoomThatIsLeftIsNotHeard` | 0 of 2: a guard | | |
+
+### A5: 420 s of settings, 16 members, 10 fps, in a battle
+
+| Settings | Before | Now: most waiting in the first 30 s | Now: most waiting after that | Turns played |
+| --- | --- | --- | --- | --- |
+| 3,300 bytes | open, 1,935 waiting and growing | 675 | 90 | 220 |
+| 3,440 bytes | closed after 120 s | 700 | 90 | 203 |
+| 3,485 bytes | closed after 95 s | 687 | 90 | 189 |
+| 3,700 bytes | closed after 169 s | 656 | 91 | 207 |
+| 4,080 bytes | open, 1,219 waiting and growing | 587 | 78 | 218 |
+
+The first seconds bring more because the relay lets a member send 600 messages at once. The test allows 200 waiting after 30 s.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `python3 -I tools/check-privacy.py` | exit 0, clean |
+| `check-test-filter.py --base 8367fbdb4`, with "Multiplayer" and with the full filter | exit 0, `MultiplayerCoopTests` selected |
+| `tools/unity.sh check` | exit 0, `FFXU compile ok` |
+| `tools/tests/net_relay_tests.sh "<full filter>"` | exit 0: **780 total, 780 passed, 0 failed, 0 skipped** |
+| of these | Coop 526, Mod 146, Presence 77, the guards 31; the relay tests (tcp, ws) passed |
+| the reviewer's own probes of review 2, outside Unity | 998 cases, no mod stopped, worst frame 16,808 |
+
+- These ran on `dc7b45eeb`. I then shortened that commit's subject, which made it `a1858c0de`; the files are the same (one tree).
+- **The worst frame of the whole Unity run is 16,959 steps, so 1,041 are left to the tests' limit of 18,000.** It was 56.
+- Over B611's built API (`3893ee6bc`, outside Unity, without the oldest flood tests and the 420 s one): 374 passed, 22 failed, 1
+  skipped. None of the 22 points to the mod:
+  - 20 are the new flood with Starts. That game's Starts were 27,253 bytes, and the test counted those of 8,000. With the count
+    corrected in my copy all 20 pass (worst 16,742).
+  - 2 come from my adapter, which was made before B611 knew ParityV2. Both tests fail there on the reviewed mod as well.
+
+### Still open
+
+- **Words on who hosts still close links.** At 400 a second, about what the real relay lets through, links close after 8 to 13 s
+  at 10 and 30 fps, in Wander rooms too. No mod is stopped. At 60 fps the links held for the 15 s of the probe, with up to 1,272
+  words waiting. The review's logs show the same for the older code. It was not in the findings, so I left it.
+- **C6.** Four or five players just under the flood limit still close a link at 10 fps, after 43 to 52 s (38 to 44 s before). With
+  three it held for the 90 s of the probe, but 2,218 to 2,780 messages were waiting by then.
+- **C4 is a comment only.** Who sends different commands to two players can still split their games. With a hostile host 2 of 150
+  random battles split (seeds 11 and 62).
+- Frame rates under 10 fps were not tested.
+- No battle between two real games has been played, and none over the real relay.
+
+### For the merges
+
+- `git merge-tree`: no conflict with `ffxu-dev`, `lane/mp-plugin-host` and `lane/mp-battle-api`. Conflicts with `lane/mp-plugin-chat`
+  (`main.lua`), `lane/mp-plugin-marks` (`main.lua`, `lib/room.lua`) and `lane/mp-plugin-fiendmaster` (`main.lua`, and `battle`,
+  `lobby`, `room` and `seats` in `lib/`). The merged code was not run.
+- `room.waiting` is gone: what waits on an opened channel is in `room.opened[channel].from[player id]`. `battle:set_aside` takes the
+  sender's id. The prices in `main.lua` were measured anew: measure again after each merge, do not pick them from one side.
+- "What waits for other lanes", item 2, is partly done: `lane/mp-battle-api` now says `parity2 = true` and knows ParityV2's rule.
+
+The logs and scripts behind these figures are in `.scratch/mp-plugin-coop/fix2/`, only in this worktree.
