@@ -129,7 +129,7 @@ namespace FFXU.Modding
             Own("apply_start", 64, (a, game) =>
             {
                 var s = BattleBody(m, a, "apply_start", out string why);
-                return Answer(s != null ? _battle.Apply(s, _clock()) : why);
+                return Answer(s != null ? BattleConflict() ?? _battle.Apply(s, _clock()) : why);
             });
             Own("go", 8, (a, game) => Answer(_battle.Go(game, BattleWhole(a, 0, "go", uint.MaxValue))));
             Own("command", 16, (a, game) =>
@@ -271,6 +271,8 @@ namespace FFXU.Modding
                         break;
                     default: throw new ScriptRuntimeException("ffxu.battle_sync.start_message: takes battle, flags and seats");
                 }
+            // asked again: the player may have switched a file mod on since the arm
+            if (BattleConflict() is { } conflict) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(conflict));
             m.Budget.BeginHost(); // packing the save is the host's work
             try
             {

@@ -3793,7 +3793,8 @@ and puts it back whole after the battle, with the gil, the items and the AP of a
 and Supercharge are off. What the player had comes back afterwards. `ffxu.autobattle.take_over` and
 `ffxu.data.override_file` are refused from `arm` on, `ffxu.cheats` and `ffxu.equip_marks.set` during the battle: the other
 games would not have the change. `arm` is refused, with its name, while a mod plays the auto-battle or replaces game
-files, or while file mods, the enemy editor's changes or Supercharge are in use.
+files, or while file mods, the enemy editor's changes or Supercharge are in use. `start_message` and `apply_start` ask
+again, as the player can switch one on later: a host should `abort` then, or the battle waits its 60 s.
 
 **Other players are strangers.** FFXU checks a Start's every length and count, and of a command its length, its actor,
 its entries, the ids and the target slots; the actor must have a seat of another player, and the turn may be at most 64
