@@ -625,8 +625,9 @@ fn is_for(c: &Chosen, at: &Event) -> bool {
     (c.0, c.1, c.4) == (at.turn, at.a, at.point)
 }
 
-/// The guest of [`play_started`] with its party played elsewhere: every command comes from the recording.
-fn play_commanded(folder: &Path, save: i64, free: bool) {
+/// The guest of [`play_started`] with its party played elsewhere: every command comes from the recording, half of them
+/// before the battle begins, or (`early`) all.
+fn play_commanded(folder: &Path, save: i64, free: bool, early: bool) {
     let r = recording();
     assert!(!r.commands.is_empty(), "the recording has no commands");
     let p = Play::boot(folder, save);
@@ -645,8 +646,8 @@ fn play_commanded(folder: &Path, save: i64, free: bool) {
     let (turn, actor, block, gil, point) = r.commands[0].clone();
     assert_eq!(p.submit(battle, &(turn, actor, block[1..].to_vec(), gil, point)), 2);
     assert_eq!(p.submit(battle, &(turn, actor + 1, block, gil, point)), 2);
-    // half of them long before their turns, the rest when their turn waits
-    let (early, late) = r.commands.split_at(r.commands.len() / 2);
+    // long before their turns, the rest when their turn waits
+    let (early, late) = r.commands.split_at(if early { r.commands.len() } else { r.commands.len() / 2 });
     early.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
     p.through_the_barrier(0);
     let mut answered = 0;
@@ -655,6 +656,10 @@ fn play_commanded(folder: &Path, save: i64, free: bool) {
         for at in p.points(false).into_iter().skip(answered) {
             answered += 1;
             late.iter().filter(|c| is_for(c, &at)).for_each(|c| assert_eq!(p.submit(battle, c), 0));
+        }
+        if let Some(e) = p.told(UNFIT) {
+            let c = r.commands.iter().find(|c| is_for(c, &e)).map(|c| &c.2[..0x18]);
+            panic!("UNFIT {}: turn {} actor {:#x}, though its own menu gave it: {c:02x?}", e.b, e.turn, e.a);
         }
         p.status().running == 0
     });
@@ -849,8 +854,21 @@ const TOURS: [(&str, &[Step]); 3] = [
     ),
 ];
 
+/// Battle 20's three monsters outlast a turn of each sister. Their commands stand in no actor's record: the battle's
+/// script writes their menu's list.
+const SISTERS: (&str, &[Step]) = (
+    "menu-sisters",
+    &[
+        ("switch", (0x3002, 1), &[Key(SWITCH), Pick(1)]),
+        ("summon the sisters", (0x3117, 0x30ff), &[Pick(0x3117), Pick(0x30ff)]),
+        ("a sister's first", (0x3124, 0xff), &[Pick(0x3124), Key(CONFIRM)]),
+        ("a sister's first", (0x3124, 0xff), &[Pick(0x3124), Key(CONFIRM)]),
+        ("a sister's first", (0x3124, 0xff), &[Pick(0x3124), Key(CONFIRM)]),
+    ],
+);
+
 fn tour(name: &str) -> &'static [Step] {
-    TOURS.iter().find(|t| t.0 == name).expect("a tour").1
+    TOURS.iter().chain([&SISTERS]).find(|t| t.0 == name).expect("a tour").1
 }
 
 impl Play {
@@ -910,11 +928,11 @@ impl Play {
 
 /// A battle the player plays in the game's own windows, recorded as a host records it: `steps`, and then the last of
 /// them again until it ends, or the auto-battle when that was no escape.
-fn play_menu(folder: &Path, steps: &[Step]) {
+fn play_menu(folder: &Path, steps: &[Step], battle: i64) {
     let p = Play::boot(folder, 109);
     assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x01) }, 1);
     assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 1) }, 1);
-    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, battle, 0, 0) }, 1);
     p.through_the_barrier(20);
     let over = || p.status().running == 0;
     let last = steps.last().unwrap();
@@ -1510,12 +1528,13 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "record" => play_recorded(&folder, false, false),
         Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true, false),
         Some((k, folder)) if k == "record-real" => play_recorded(&folder, true, true),
-        Some((k, folder)) if k == "commanded-real" => play_commanded(&folder, 109, true),
+        Some((k, folder)) if k == "commanded-real" => play_commanded(&folder, 109, true, false),
         Some((k, folder)) if k == "started" => play_started(&folder),
         Some((k, folder)) if k == "waiting" => play_waiting(&folder),
-        Some((k, folder)) if k == "commanded" => play_commanded(&folder, 109, false),
-        Some((k, folder)) if k == "commanded-7" => play_commanded(&folder, 7, false),
-        Some((k, folder)) if k.starts_with("menu-") => play_menu(&folder, tour(&k)),
+        Some((k, folder)) if k == "commanded" => play_commanded(&folder, 109, false, false),
+        Some((k, folder)) if k == "commanded-7" => play_commanded(&folder, 7, false, false),
+        Some((k, folder)) if k == "commanded-early-7" => play_commanded(&folder, 7, false, true),
+        Some((k, folder)) if k.starts_with("menu-") => play_menu(&folder, tour(&k), if k == SISTERS.0 { 20 } else { 6 }),
         Some((k, folder)) if k == "unfit" => play_unfit(&folder),
         Some((k, folder)) if k == "wild" => play_wild(&folder),
         Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
@@ -1629,6 +1648,32 @@ fn commands_made_in_the_games_own_windows_are_accepted() {
         .iter()
         .filter(|(name, _)| std::panic::catch_unwind(|| from_recording(test, name, "commanded-7")).is_err())
         .map(|t| t.0)
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// Review 2: each sister's command as her own menu gives it, then replayed on another save, sent while her turn waits
+/// and sent before the battle begins: none is refused, and every turn is equal.
+#[test]
+fn the_sisters_own_commands_are_accepted() {
+    let test = "the_sisters_own_commands_are_accepted";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    let recordings = Recordings::new("sisters");
+    let path = recordings.0.join("battle.jsonl");
+    let folder = child_with(test, SISTERS.0, SISTERS.0, &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+    let _ = std::fs::remove_dir_all(folder);
+    let r = Recorded::read(&path);
+    let own = |a: u32| r.commands.iter().any(|c| c.1 == a && c.2[8..10] == 0x3124u16.to_le_bytes());
+    assert!([0xf, 0x10, 0x11].into_iter().all(own), "a sister was never commanded: {:x?}", r.commands);
+    let failed: Vec<_> = ["commanded-7", "commanded-early-7"]
+        .into_iter()
+        .filter(|kind| {
+            let play = || child_with(test, kind, &format!("sisters-{kind}"), &[(RECORDING, &path)]);
+            let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(play));
+            played.map(std::fs::remove_dir_all).is_err()
+        })
         .collect();
     assert!(failed.is_empty(), "failed: {failed:?}");
 }
