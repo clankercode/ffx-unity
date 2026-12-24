@@ -1787,13 +1787,17 @@ namespace FFXU.Tests
             uint id = p.MatchId;
             var she = p[7];
             she.Do("local on = deps.on deps.on = function(e, a) on(e, a) if e == 'out_of_step' then blitz:leave() end end");
-            she.Do("deps.read_hash = function() return 9000, 2 end");
             she.Frame();
+            she.Do("deps.read_hash = function() return 9000, 2 end REFUSE = true"); // her own hash of that tick still waits for the link
+            she.Frame();
+            Assert.That(she.Say("blitz.match.record.tick"), Is.EqualTo("9000"));
+            she.Do("REFUSE = false");
             for (uint t = 1; t <= 6; t++) she.Give(9, HashOf(id, 3000 + 30 * t, t));
             she.Give(9, HashOf(id, 9000, 1));
             she.Sent();
             she.Frame();
-            Assert.That((she.Phase, she.Closed, she.Sent().Count), Is.EqualTo(("nil", "1 by 7 winner 9", 1)));
+            Assert.That((she.Phase, she.Closed), Is.EqualTo(("nil", "1 by 7 winner 9")));
+            Assert.That(she.Sent().Select(m => m[0]), Is.EqualTo(new byte[] { 10 }), "her forfeit, and no hash behind it");
             she.Frame();
         }
 
