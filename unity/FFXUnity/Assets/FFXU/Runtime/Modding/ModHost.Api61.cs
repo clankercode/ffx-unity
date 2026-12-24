@@ -142,6 +142,22 @@ namespace FFXU.Modding
                 return Answer(BattleGive(a, "command", 4, game, block, gil.IsNil() ? 0 : (int)gil.Number));
             });
             Own("plain", 16, (a, game) => Answer(BattleGive(a, "plain", 2, game, null, 0)));
+            // these two answer with a value, so a refusal is nil, why
+            void Fiend(string name, Func<CallbackArguments, int, FfxGame.BattleFiendMove[], DynValue> run) => Call(name, 64, a =>
+            {
+                string refused = BattleOwnerRefusal(m);
+                int actor = refused == null ? (int)BattleWhole(a, 0, name, 255) : 0;
+                var game = BattleGame;
+                var moves = refused == null && SharedBattle.IsFiend(actor) && game is { Running: true } ? game.Fiend(actor) : null;
+                return moves != null ? run(a, actor, moves) : DynValue.NewTuple(DynValue.Nil, DynValue.NewString(refused ?? SharedBattle.NoFiend));
+            });
+            Fiend("fiend", (a, actor, moves) => BattleFiend(m, actor, moves));
+            Fiend("fiend_command", (a, actor, moves) =>
+            {
+                int id = (int)BattleWhole(a, 1, "fiend_command", 0xFFFF);
+                byte[] block = SharedBattle.FiendCommand(moves, actor, id, BattleTargets(m, a.Count > 2 ? a[2] : DynValue.Nil), out string why);
+                return block != null ? DynValue.NewString(Net.NetBytes.Text(block)) : DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
+            });
             Call("poll", 8, a => BattlePoll(m, a.AsType(0, "poll", DataType.Number, true)));
             Call("status", 32, a => BattleStatus(m));
             Own("abort", 16, (a, game) => Answer(_battle.Abort(game, Clip(a.AsType(0, "abort", DataType.String, true) is { Type: DataType.String } why ? NetLine(why.String) : "the mod ended it", 200))));
@@ -302,6 +318,58 @@ namespace FFXU.Modding
 
         /// <summary><c>t[slot] = value</c> as Lua reads it: <c>Table.Set(int)</c> puts the key 0 where no script finds it.</summary>
         private static void SetSlot(Table t, int slot, double value) => t.Set(DynValue.NewNumber(slot), DynValue.NewNumber(value));
+
+        private static readonly string[] BattleScopeNames = { "one", "group", "side", "self", "none" };
+
+        private DynValue BattleFiend(Mod m, int actor, FfxGame.BattleFiendMove[] moves)
+        {
+            DynValue Slots(uint bits)
+            {
+                var t = new Table(m.Script);
+                int n = 0;
+                for (int i = 0; i < FfxGame.BattleSyncSeats; i++) if ((bits >> i & 1) != 0) t.Set(++n, DynValue.NewNumber(i));
+                m.Budget.Charge(n);
+                return DynValue.NewTable(t);
+            }
+            var list = new Table(m.Script);
+            uint reach = 0;
+            for (int k = 0; k < moves.Length; k++)
+            {
+                var move = moves[k];
+                var t = new Table(m.Script);
+                t.Set("id", DynValue.NewNumber(move.Id));
+                t.Set("name", DynValue.NewString(ResolveCommandName((uint)move.Id)));
+                t.Set("mp", DynValue.NewNumber(move.Mp));
+                t.Set("usable", DynValue.NewBoolean(move.Usable));
+                t.Set("scope", DynValue.NewString((uint)move.Scope < BattleScopeNames.Length ? BattleScopeNames[(int)move.Scope] : "none"));
+                var choices = new Table(m.Script);
+                for (int c = 0; c < move.Targets.Length; c++)
+                {
+                    choices.Set(c + 1, Slots(move.Targets[c]));
+                    if (move.Usable) reach |= move.Targets[c];
+                }
+                t.Set("targets", DynValue.NewTable(choices));
+                list.Set(k + 1, DynValue.NewTable(t));
+            }
+            var fiend = new Table(m.Script);
+            fiend.Set("actor", DynValue.NewNumber(actor));
+            fiend.Set("moves", DynValue.NewTable(list));
+            fiend.Set("targets", Slots(reach));
+            return DynValue.NewTable(fiend);
+        }
+
+        /// <summary>A slot, a list of slots, or nil: as bits.</summary>
+        private static uint BattleTargets(Mod m, DynValue v)
+        {
+            uint Bit(DynValue slot) => slot.Type == DataType.Number && Math.Floor(slot.Number) == slot.Number && slot.Number >= 0 && slot.Number < WireSeats
+                && SharedBattle.HasSeat((int)slot.Number) ? 1u << (int)slot.Number
+                : throw new ScriptRuntimeException("ffxu.battle_sync.fiend_command: targets must be an actor slot or a list of them");
+            if (v.IsNil()) return 0;
+            if (v.Type != DataType.Table) return Bit(v);
+            uint bits = 0;
+            foreach (var pair in v.Table.Pairs) { m.Budget.Charge(1); bits |= Bit(pair.Value); }
+            return bits;
+        }
 
         private static DynValue BattleStrike(int strike) =>
             strike == 1 ? DynValue.NewString("party") : strike == 2 ? DynValue.NewString("fiends") : DynValue.Nil;

@@ -583,4 +583,24 @@ int32_t ffxu_battle_sync_enforce(ffxu_game *g, int32_t on);
  * before the game has read them, or without a game. */
 uint32_t ffxu_battle_sync_data_hash(ffxu_game *g);
 
+/* Lane B611: what the monster in slot actor (0x14..=0x1b) can do now, for a player who commands it: the moves in its
+ * record, at most FFXU_FIEND_MOVES, each with its choices of targets (a bit for each slot hit), as the game's cursor would
+ * offer them. Copies up to cap and returns how many there are; -1 when no such monster fights, for a null out or without
+ * a game. */
+#define FFXU_FIEND_MOVES 16u
+#define FFXU_FIEND_SCOPE_ONE 0u
+#define FFXU_FIEND_SCOPE_GROUP 1u
+#define FFXU_FIEND_SCOPE_SIDE 2u
+#define FFXU_FIEND_SCOPE_SELF 3u
+#define FFXU_FIEND_SCOPE_NONE 4u /* no target */
+typedef struct ffxu_fiend_move { /* 132 bytes */
+    uint32_t id;
+    uint32_t mp;      /* as the record says; a monster pays none */
+    uint32_t usable;  /* 1: it can be used now */
+    uint32_t scope;
+    uint32_t choices; /* how many of targets are filled */
+    uint32_t targets[FFXU_BATTLE_SEATS];
+} ffxu_fiend_move;
+int32_t ffxu_battle_sync_fiend_moves(ffxu_game *g, uint32_t actor, ffxu_fiend_move *out, uint32_t cap);
+
 #endif
