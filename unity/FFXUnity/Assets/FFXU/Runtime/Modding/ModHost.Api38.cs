@@ -33,6 +33,7 @@ namespace FFXU.Modding
             field.Set("members", DynValue.NewCallback((c, a) => LeaderMembersCall(m), "members"));
             if (m.Manifest.Api >= 59) Api59Field(m, field); // lane B599: actors
             if (m.Manifest.Api >= 60) Api60Field(m, field); // lane B600 (mp-figures)
+            if (m.Manifest.Api >= 69) Api69Field(m, field); // lane mp-scene-actors
             ffxu.Set("field", ReadOnly(m, field, "ffxu.field"));
         }
 

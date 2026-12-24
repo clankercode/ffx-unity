@@ -31,7 +31,7 @@ namespace FFXU.Modding
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
         IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
-        IModFieldActors, IModGameMenu
+        IModFieldActors, IModGameMenu, IModSceneActors
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -582,6 +582,7 @@ namespace FFXU.Modding
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
+            _host.PollSceneActors(); // lane mp-scene-actors: also while the game is paused
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -1240,6 +1241,8 @@ namespace FFXU.Modding
             ModLeader.Read(_state, s, ApiWanted(59) ? game.PlayerGait() : -1, _leaderSpeed); // lane B599
             Scene(s);
         }
+
+        ISceneActors IModSceneActors.SceneActors => GameHost.Instance is { Started: true, Game: { } game } ? game : null; // lane mp-scene-actors
 
         void IModFieldActors.FieldActors(List<ModActor> into) =>
             ModFieldActors.Read(GameHost.Instance is { Started: true } host ? host.View.Current : null, into);
