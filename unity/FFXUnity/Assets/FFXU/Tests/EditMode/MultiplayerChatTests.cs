@@ -233,6 +233,8 @@ namespace FFXU.Tests
         [TestCase("\U0001f469\u200d", "\U0001f469")]
         [TestCase(" \u3000\u200b ", null)]
         [TestCase("", null)]
+        [TestCase("a\u202Eb", "ab")] // no other odd one: a pattern of Lua's sees the low byte alone, a full stop here
+        [TestCase("a\u000b\u007fb\r\nc", "ab c")]
         public void ALineIsTidiedBeforeItIsSent(string text, string line)
         {
             var got = Normalize(Libraries(), text);
@@ -505,11 +507,19 @@ namespace FFXU.Tests
                 return -1;
             }
             public ModItem Item(string id) => Index(id) < 0 ? null : Window("chat").Items[Index(id)];
-            public void Pick(string tabs, string tab) => Host.ClickTab(Window("chat"), Index(tabs), tab);
-            public void Card(int row) => Host.ClickCard(Window("chat"), Index("players"), row);
+            public void Pick(string tabs, string tab) => Count(() => Host.ClickTab(Window("chat"), Index(tabs), tab));
+            public void Card(int row) => Count(() => Host.ClickCard(Window("chat"), Index("players"), row));
             public string Field => Item("line")?.Input.Text;
-            public void Type(string text) { Host.InputChanged(Window("chat"), Item("line").Input, text); }
-            public void Enter() => Host.InputSubmitted(Window("chat"), Item("line").Input);
+            public void Type(string text) => Count(() => Host.InputChanged(Window("chat"), Item("line").Input, text));
+            public void Enter() => Count(() => Host.InputSubmitted(Window("chat"), Item("line").Input));
+            public void Key() => Count(() => Host.BoundKey(Id, "chat"));
+            /// <summary>A handler that is not the frame's: its steps count too, and it must not stop the mod.</summary>
+            private void Count(Action handler)
+            {
+                handler();
+                MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                Assert.That(Mod.Running, Is.True, Mod.Error);
+            }
             /// <summary>The state byte of the newest Pose sent.</summary>
             public byte PoseState()
             {
@@ -753,6 +763,117 @@ namespace FFXU.Tests
             Assert.That(p.Chat(), Is.Empty);
             p.Host.WindowKey(p.Window("chat"), "Enter");
             Assert.That(p.Field, Is.Null, "Enter over the window does not open it: the game gets the same press as its Confirm");
+        }
+
+        private const string Sentence = "I am at the travel agency by the lake now, come over when you are done with the temple and bring the others along, "
+            + "we can go on to the woods together after that if nobody has to leave early tonight, ok?";
+
+        /// <summary>What a field can hold when Enter is pressed: a line in letters, 256 units of emoji, and what takes most work a character.</summary>
+        private static readonly string[] LongLines =
+        {
+            Sentence.Substring(0, 199) + "!", string.Concat(Enumerable.Repeat("\U0001F600", 128)), new string('\u62E1', 200),
+            string.Concat(Enumerable.Repeat("\U0001F469\u200d", 85)), string.Concat(Enumerable.Repeat("e\u0301\u200d ", 64)), string.Concat(Enumerable.Repeat("a\u200b", 128)),
+            "/dm " + string.Concat(Enumerable.Repeat("a ", 126)), "/dm " + string.Concat(Enumerable.Repeat("\u00e9 ", 126)), "/block " + new string('\u62E1', 249),
+        };
+
+        /// <summary>Enter on a long line did all its tidying at once, went over the budget of its handler and stopped the mod.</summary>
+        [Test]
+        public void EnterOnALongLineStaysUnderTheFreeSteps([Values(0, 1, 2, 3, 4, 5, 6, 7, 8)] int which)
+        {
+            string text = LongLines[which];
+            using var p = new Player(_dir);
+            p.Join("BCDF", Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray());
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            p.Chat();
+            p.MostSteps = 0;
+            p.Type(text);
+            p.Enter();
+            long enter = p.MostSteps;
+            p.Frames(40);
+            TestContext.Out.WriteLine($"Enter on {text.Length} units, no. {which}: {enter} steps, the most in a handler or frame after it {p.MostSteps}");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps / 2), "far from the free steps, whatever else a frame does");
+            if (text[0] == '/') return;
+            var line = Normalize(p.Mod.Script, text);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Party, 1, line.String) }));
+            Assert.That(p.Field, Is.EqualTo(""));
+        }
+
+        [Test]
+        public void LinesThatTakeFramesToTidyGoOutInTheOrderTheyWereWritten()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            p.Chat();
+            string[] lines = { new string('\u62E1', 200), "plain", "\u00e9t\u00e9" };
+            foreach (string line in lines) { p.Type(line); p.Enter(); }
+            p.Type("the next");
+            p.Pick("scope", "2");
+            p.Frames(40);
+            Assert.That(p.Chat(), Is.EqualTo(lines.Select((line, i) => SayHex(Party, (uint)i + 1, line))), "to the scope that was open at each Enter");
+            Assert.That(p.Field, Is.EqualTo("the next"), "what is written meanwhile stays");
+            // one that cannot go comes back
+            p.Type("");
+            p.Type(new string('\u62E1', 201));
+            p.Enter();
+            p.Frames(40);
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That((p.Field, p.Kept(World).Last()), Is.EqualTo((new string('\u62E1', 201), "* That line is too long.")));
+            p.Type("\u3000\u200b");
+            p.Enter();
+            p.Frames(40);
+            Assert.That(p.Field, Is.Null, "nothing in it closes the field");
+        }
+
+        /// <summary>Everybody walks and talks, history comes in, and the player writes long lines all the while.</summary>
+        [Test]
+        public void LongLinesWrittenInAFloodStayUnderTheFreeSteps()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            p.Join("BCDF", more);
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            p.Chat();
+            p.MostSteps = 0;
+            ulong seq = 1;
+            for (int i = 0; i < 400; i++)
+            {
+                p.Dialer.Say(p.Link, more.Select(m => PoseOf(m.Id, seq++)).Concat(Enumerable.Range(0, 3).Select(n => Said(i % 2 == 0 ? World : Party, seq, "a line of words", more[n].Id, more[n].Name, seq: seq++))).ToArray());
+                if (i % 25 == 0) { p.Type(LongLines[i / 25 % 6]); p.Enter(); }
+                p.Frame(33);
+            }
+            p.Frames(60);
+            TestContext.Out.WriteLine($"long lines written in a flood: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(p.Chat().Count(h => h.StartsWith("12", StringComparison.Ordinal)), Is.EqualTo(16), "each of them went out");
+        }
+
+        /// <summary>Still being tidied when the session ends: it is not sent in the next one, where a DM's id may be somebody else's.</summary>
+        [Test]
+        public void ALineThatWaitsIsNotSentInAnotherSession()
+        {
+            using var p = new Player(_dir);
+            p.Say(Said(3, 1, "psst", to: 9));
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "3");
+            p.Chat();
+            string line = new string('\u62E1', 200);
+            p.Type(line);
+            p.Enter();
+            Assert.That(p.Field, Is.EqualTo(""));
+            p.Cut();
+            p.Greet(21, 100, 7, refuse: true);
+            p.Frames(40);
+            Assert.That(p.Chat().Where(h => h.StartsWith("12", StringComparison.Ordinal)), Is.Empty);
+            Assert.That((p.Field, p.Kept(3).Last()), Is.EqualTo((line, "* The connection was lost: that line may not have arrived.")));
         }
 
         [Test]

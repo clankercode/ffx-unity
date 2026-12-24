@@ -11,6 +11,8 @@ local ORDER, NAMES = { PARTY, REGION, WORLD, DM }, { [PARTY] = "Party", [REGION]
 local ROWS, LETTERS, PAGE = 14, 50, 14
 -- A window's text item takes no more than this.
 local ITEM = 200
+-- So many characters of a line are tidied at once: with sending it, half of what a handler may always do (20,000 steps).
+local TIDY = 24
 local DRAW_MS, BUSY_DRAW_MS = 200, 1000
 -- A mod is not told that its field lost the keys (Esc, a click elsewhere): after this long without a letter nobody types.
 local IDLE_MS = 10000
@@ -50,8 +52,9 @@ local function hex(color) return string.format("#%06x", math.floor(color / 0x100
 -- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member }.
 function ui.new(talk, where)
   local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
-    draft = "", back = 0, unread = {}, bubbles = {}, regions = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
+    draft = "", jobs = {}, back = 0, unread = {}, bubbles = {}, regions = {}, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
   talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
+  talk.over = function() self:over() end
   self:menu()
   return self
 end
@@ -130,13 +133,13 @@ function ui:float(now)
   end
 end
 
--- Why nothing can be said in a scope now, or nil.
-function ui:closed(scope)
+-- Why nothing can be said in a scope now, or nil. partner: whom a DM would go to.
+function ui:closed(scope, partner)
   if scope == PARTY and not self.where.room:joined() then return NO_SCOPE[PARTY] end
   if scope == REGION and bit32.band(self.talk.listen, Chat.HEAR_REGION) == 0 then return "Region chat is off in Settings, Mods." end
   if scope == REGION and self.where.region() == 0 then return "You are in no region now: nobody would hear you here." end
   if scope == WORLD and bit32.band(self.talk.listen, Chat.HEAR_WORLD) == 0 then return NO_SCOPE[WORLD] end
-  if scope == DM and not self.talk.partner then return "Pick somebody with Who first, or write /dm, a name and the line." end
+  if scope == DM and not partner then return "Pick somebody with Who first, or write /dm, a name and the line." end
 end
 
 function ui:pick(scope)
@@ -168,25 +171,59 @@ function ui:put(text)
   ffxu.ui.set(WINDOW, "line", text)
 end
 
--- Enter in the field. A line that cannot be sent stays in it.
+-- Enter in the field. A line that cannot be sent stays in it. What is not tidied in one step waits in `jobs`, and so does
+-- every line after it: the frame handler goes on with it, and the field is free for the next one.
 function ui:submit(text)
   self.draft, self.touched = text, ffxu.clock.ms()
-  local line, why = Chat.normalize(text)
+  local job = { text = text, tidy = Chat.tidy(text), scope = self.scope, partner = self.talk.partner }
+  if self.jobs[1] or not job.tidy:step(TIDY) then
+    self.jobs[#self.jobs + 1] = job
+    return self:put("")
+  end
+  local why = self:finish(job)
+  if why == nil then self:put("") elseif why then self.talk:note(job.scope, why) end
+  self:draw(self.touched)
+end
+
+-- Goes on with the oldest line that waits: a step of tidying it, or what is to be done with it.
+function ui:work()
+  local job = self.jobs[1]
+  if not job.tidy.done then return job.tidy:step(TIDY) end
+  table.remove(self.jobs, 1)
+  local why = self:finish(job)
+  self.dirty = true
+  if why == nil then return end
+  -- back into the field, unless the next line is being written there: then it is quoted
+  if self.draft == "" and self.writing and self.scope == job.scope then self:put(job.text)
+  elseif why then why = why .. " (" .. job.text .. ")" end
+  if why then self.talk:note(job.scope, why) end
+end
+
+-- The session is over: a line that waits was for that one, and so was the id a DM goes to.
+function ui:over()
+  local jobs = self.jobs
+  self.jobs = {}
+  for _, job in ipairs(jobs) do self:refused({ scope = job.scope, text = job.text, to = job.partner and job.partner.id }, 0, 0) end
+end
+
+-- Says a tidied line, or does what it asks for. Nil when that is done, false when it is to stay in the field, else why not.
+function ui:finish(job)
+  local line, why = job.tidy.line, job.tidy.why
   if why == "empty" then
-    self:put("")
-    return self:stop()
+    if self.draft == "" or self.draft == job.text then self.writing = false end
+    return nil
   end
   if line and line:sub(1, 1) == "/" then
     why = self:command(line)
-    if why then self:say_so(why) elseif why == nil then self:put("") end
-    return self:draw(self.touched)
+    job.scope = self.scope -- where the player looks now
+    if why then self.looking = false end
+    return why
   end
-  self.looking = false
-  why = why and ui.refusal(2) or self:closed(self.scope)
-  if not why and not self.talk:say(self.scope, line) then why = "The link takes nothing now: try again." end
-  if why then self.talk:note(self.scope, why) else self:put("") end
-  self.back = 0
-  self:draw(self.touched)
+  self.looking, self.back = false, 0
+  if why then return ui.refusal(2) end
+  why = self:closed(job.scope, job.partner)
+  if why then return why end
+  if not self.talk:say(job.scope, line, job.partner) then return "The link takes nothing now: try again." end
 end
 
 -- Words of ours where the player looks.
@@ -215,7 +252,7 @@ function commands.dm(self, rest)
   end
   self.talk:write_to(one.id, one.handle)
   self:pick(DM)
-  if text ~= "" and not self.talk:say(DM, text) then return "The link takes nothing now: try again." end
+  if text ~= "" and not self.talk:say(DM, text, self.talk.partner) then return "The link takes nothing now: try again." end
 end
 function commands.block(self, rest)
   if rest == "" then return "Write /block and a name." end

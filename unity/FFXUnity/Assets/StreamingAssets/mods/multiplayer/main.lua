@@ -39,6 +39,8 @@ local CHATTING = 800
 local DRAWING_CHAT = 6000
 -- A list of players is read and shown so many rows a frame, which takes this.
 local CHAT_ROWS, CHAT_LISTING = 8, 4500
+-- A step of a long line the player wrote: some more of it tidied, or the line sent.
+local WRITING = 4500
 -- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
 local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
@@ -530,7 +532,10 @@ ffxu.on("frame", function()
     behind = put_off + owed > 0 and behind + 1 or 0
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
-    if list_body or list then
+    if talk.granted and chat_ui.jobs[1] then
+      work = WRITING
+      chat_ui:work()
+    elseif list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
     elseif talk.listing then
