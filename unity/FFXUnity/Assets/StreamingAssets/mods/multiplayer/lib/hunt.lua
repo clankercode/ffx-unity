@@ -27,7 +27,7 @@ local abs = math.abs
 
 -- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them): any tick; to work out
 -- the hunter, and that a member; to look at the distances, and that a member; the hunter's figure; a message; a battle.
-local TICK, RESOLVE, RESOLVE_EACH, CHECK, CHECK_EACH, GHOST, SAY, FIGHT = 450, 150, 60, 350, 130, 420, 420, 900
+local TICK, RESOLVE, RESOLVE_EACH, CHECK, CHECK_EACH, GHOST, SAY, FIGHT = 500, 150, 60, 350, 130, 420, 420, 900
 
 -- opts.room, opts.send(message), opts.pose(id), opts.log(text): as Fiends.new has them. opts.fiends: what that gave.
 -- opts.pin(id): writes the hunter into the room's settings (`fiend_master`), when we host.
@@ -252,7 +252,8 @@ local function ghost(self)
   elseif fiends.api.world then
     -- (no model for it: at least the name stands there, or nobody would see who comes)
     if seen then
-      local spec = { room = p.room, x = p.x, y = p.y - 18, z = p.z, text = m.name, color = color }
+      -- (the icon too: a name of blanks alone is no text, and a label without either is an error)
+      local spec = { room = p.room, x = p.x, y = p.y - 18, z = p.z, text = m.name, icon = "ping", color = color }
       if g.label then g.label:set(spec) else g.label = fiends.api.world.label(spec) or nil end
     elseif g.label then g.label:remove() g.label = nil end
   end
