@@ -443,10 +443,10 @@ namespace FFXU.Tests
             })
             {
                 Assert.That(_check.CheckQuestion(Lua(spec), _unknown), Is.False, spec);
-                Assert.That(_check.Error, Is.EqualTo("question: " + error));
+                Assert.That(_check.Error, Is.EqualTo("ffxu.ui.confirm: " + error));
             }
             _check.CheckQuestion(Lua("{ title = 'x', on_ok = fn, colour = 'red' }"), _unknown);
-            Assert.That(_log, Is.EqualTo(new[] { "question: unknown field 'colour'" }));
+            Assert.That(_log, Is.EqualTo(new[] { "ffxu.ui.confirm: unknown field 'colour'" }));
         }
 
         // ---- fields nobody reads -----------------------------------------------------------------------------------------

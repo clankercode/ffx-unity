@@ -815,7 +815,7 @@ namespace FFXU.Modding
 
         private string Where()
         {
-            if (_window == null) return "question";
+            if (_window == null) return "ffxu.ui.confirm";
             var b = new StringBuilder("window '").Append(Shown(_window, ModUiSchema.IdLength)).Append('\'');
             if (_item > 0)
             {
