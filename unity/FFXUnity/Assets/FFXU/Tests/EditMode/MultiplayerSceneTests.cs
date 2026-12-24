@@ -664,6 +664,34 @@ end
             Assert.That(Calls(lua), Is.Empty, "and once");
         }
 
+        /// <summary>We and the friend walk into the next room together, and it has the same person in the same slot: the one
+        /// we hold is still the last room's.</summary>
+        [Test]
+        public void NobodyComesAlongIntoAnotherRoom()
+        {
+            var lua = Lua(People);
+            Join(lua);
+            Hear(lua, From(7, Scene(1, 7, 0, Three)));
+            Run(lua, 16);
+            lua.DoString("state.room.id = 8");
+            Hear(lua, From(7, Scene(2, 8, 0, Three)));
+            Run(lua, 16);
+            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("b3, all, b3", "3")));
+        }
+
+        [Test]
+        public void WhoLeavesTheRoomEndsTheirSceneWithTheMessage()
+        {
+            var lua = Lua(People);
+            Join(lua);
+            var lead = Five;
+            lead.Flags = 4;
+            Hear(lua, From(7, Scene(1, 7, 0, Three, lead)));
+            Run(lua, 16);
+            Hear(lua, FakeRelay.MemberLeft(7, 0));
+            Assert.That((Borrowed(lua), Get(lua, "lead_of")), Is.EqualTo(("", "nil")), "not a frame later");
+        }
+
         [Test]
         public void SilenceOfTwoSecondsEndsIt()
         {
@@ -1328,6 +1356,19 @@ end
             Hear(lua, Pose(5, 4, 0x2018));
             Walk(lua, 100);
             Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r3", Ourselves)));
+        }
+
+        [Test]
+        public void AFriendsPersonDoesNotComeAlongIntoAnotherRoom()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 16);
+            lua.DoString("state.room.id = 8");
+            Hear(lua, Pose(5, 4, 0x2018, room: 8));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Get(lua, "whole(npc)")), Is.EqualTo(("b4, r4, b4", "4")), "the next room has its own in that slot");
         }
 
         [Test]
