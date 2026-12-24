@@ -1,4 +1,4 @@
-ready a93d2d977770aaece6be863cca105c05299f174d
+ready 79d962d0099d421f2654ae1c52c8d2368666f30d (review 1 fixed; see "After Review 1")
 
 # B614 mp-encounters: mod API 63
 
@@ -23,7 +23,8 @@ ready a93d2d977770aaece6be863cca105c05299f174d
   the game does with any battle that has not begun.
 - **If the C# side goes silent for 10 s**, the native side lets go of both by itself.
 - **Story battles and formations a script forces** are neither stopped nor held.
-- **Room, entrance and label are checked natively** against the game's own tables. Rooms 23, 348, 349 and 399 are refused.
+- **Room, entrance and label are checked natively** against the game's own tables. Rooms 23, 348, 349 and 399 are
+  refused (since review 1 also 0 to 2, 292 and 393 to 398).
 
 ## Checks
 
@@ -70,7 +71,7 @@ ffx selftest: PASS (selftest-encounters: off for a walk and back with the mod's 
 - The hold was not tried live with a menu, a pause or a script's scene in the middle of it.
 - The Windows library was built and its exports compared. It was not run.
 - `encounter_roll` between two machines was not tried: the plugin that uses it is another lane.
-- `zone`'s weights were tested on a made-up table only. The live run showed its counts for room 137 (2 groups, 13 formations),
+- (Settled after review 1.) `zone`'s weights were tested on a made-up table only. The live run showed its counts for room 137 (2 groups, 13 formations),
   which I did not compare with another source.
 - Three pieces have no failing run from before the code: the label lookup's first test, the archive test of room entrances
   and the docs example.
@@ -85,4 +86,95 @@ ffx selftest: PASS (selftest-encounters: off for a walk and back with the mod's 
   first strike.
 - **A held battle still counts as a battle under way**, so `begin` is refused during a hold: let it go and share the one the
   game starts.
-- The lane merges with `ffxu-dev` without conflicts (tried with `git merge-tree`; the merged result was not built).
+- The lane merged with `ffxu-dev` without conflicts when this was written. It no longer does: see "After Review 1".
+
+## After Review 1
+
+All seven findings are fixed, each with a test that failed first. The last code commit is 79d962d00, which extends the
+live check.
+
+| # | Commit | What changed | Failing test first |
+| --- | --- | --- | --- |
+| 1 | 228cc4c0a | No jump goes to rooms 393 to 398 | `no_jump_leads_to_an_eternal_calm_scene`: `Ok((393, 0))` |
+| 2 | 228cc4c0a | No mod warps to rooms 0, 1 and 2, nor to 292 | `a_mod_goes_to_no_room_outside_the_game`: `Ok` value `(0, 0)` |
+| 3 | e81dfe514 | `zone(room)` gives the default weights unless the game is on that map | `a_weight_is_the_default_...`: `[(4, 0), (9, 0)]`; with the real `btl.bin`: `[0, 0, 0, 0, 0, 0]` |
+| 4 | 244e14bb8 | A panic in `ffxu_field_warp` answers -1 and says so | `a_panic_in_a_warp_...`: `(0, "")` |
+| 5 | 48f7cc66c | "Allow network mods" names the battles and the move | `ThePlayersSwitchSaysWhatItLetsAModDo` |
+| 6 | add612d53 | `enabled()` says `"game"` when a field script has battles off | `a_field_scripts_switch_...`: 1, wanted 0 |
+| 7 | 19fe79b18 | The header no longer names a call that is not here | `the_header_names_only_calls_that_exist`: `["ffxu_battle_sync_drive_start"]` |
+
+### Beyond the review, or different from it
+
+- **Finding 1 also changes the room graph.** `check_target` refuses 393 to 398 too. So `ffxu_request_map_jump` (B66) does,
+  and the graph marks these rooms as refused. The archive test no longer skips them.
+- **Room 292 is refused for mods as well.** It is the game over screen, and its script leads to the title only. I found it by
+  reading the names of all rooms a warp still took. The room graph can still go there.
+- **Finding 6 names the switch that matters less.** No script of a playable room sets the save event's `+0x13` bit: only the
+  title's and three test events do. Rooms use native 0x00aa, bit 0 of ctrl work 0's `+0x210`, in 58 events. `enabled()`
+  reads both.
+- **Finding 4 on the C# side:** a -1 used to throw, which would have stopped the mod. The mod now gets `false` and the reason.
+  That catch has no test of its own.
+
+### Weights in the shipped table
+
+69 rooms have a group with a rate above 0. In seven of them every default in such a group is 0: 86, 87, 88, 267, 268, 335
+and 344 (344 cannot be warped to). There `zone` still gives 0, as the table does. Room 223's script moves its battles to
+other maps, which `zone` does not tell. `docs/modding.md` says both.
+
+### Checks
+
+All at 79d962d00, unless a row says otherwise. The commits were tested together, not one by one.
+
+| Check | Result |
+| --- | --- |
+| New native tests before the fixes | 26 passed, 8 failed: the 7 new ones and the label test with its new weights |
+| The same with every fix but finding 4's | 33 passed, 1 failed: `(0, "")`, wanted `(-1, "panic in native plugin")` |
+| `tools/native.sh test linux -p ffx-unity-core --lib -- encounter map_jump` | 34 passed, 0 failed, 0 ignored |
+| `tools/native.sh test linux` | 1238 passed, 0 failed, 4 ignored; no game-gated test skipped |
+| `tools/native.sh clippy` | exit 0 |
+| Build linux, install-unity linux, build windows | ok; 362 `ffxu_` exports on each, the same names |
+| `tools/unity.sh check` | ok |
+| `tools/check-test-filter.py` with the brief's filter | ok |
+| EditMode `ModEncounters` before finding 5's fix | 71 passed, 1 failed |
+| EditMode, the brief's filter (before the commits; no C# file changed since) | 740 passed, 0 failed, 1 skipped (needs `FFX_GAME_DIR`) |
+| `tools/check-privacy.py` | clean |
+| Player linux64, built on x-left | ok, with this lane's plug-in |
+| `--selftest-encounters`, developer save 64, headless on x-left | PASS on the first run; no error line in the log scan |
+
+From the live run (`20261224-215153-2970018.log`):
+
+```
+ffx encounters: in room 137: weights 137 4 3 3 1 1 1 0
+ffx encounters: in room 137: weights 97 1 1 1 1 1 0
+ffx encounters: in the field: warp 393 0 false room 393 is an Eternal Calm scene and cannot be warped to
+ffx encounters: in the field: warp 398 0 false room 398 is an Eternal Calm scene and cannot be warped to
+ffx encounters: in the field: warp 0 0 false room 0 is not a room of the game
+ffx encounters: in the field: warp 1 0 false room 1 is not a room of the game
+ffx encounters: in the field: warp 2 0 false room 2 is not a room of the game
+ffx encounters: in the field: warp 292 0 false room 292 is the game over screen
+ffx encounters: warp 136 1 true: in room 136, entrance 1, /map/bika/bika01/
+ffx selftest: PASS (selftest-encounters: off for a walk and back with the mod's stop, a held battle by itself, warps refused and taken)
+```
+
+Finding 6 in the running game (developer save 7, a jump to room 21, whose own script switches battles off): `enabled()` went
+from `true` to `false, "game"`. The 0x00aa bit went from 1 to 0, while `g_BattleEnable` stayed 1. The first try of this
+probe asked before the field was up and showed nothing; this is the second.
+
+### Not verified
+
+- The Windows library was built and its exports compared. It was not run.
+- Rooms 394 to 397 were refused in the unit test only, and so was the room graph's jump to all six.
+- The panic was planted in a unit test. No real one was seen.
+
+### For the lead
+
+- **The lane now conflicts with `ffxu-dev`** (`git merge-tree`, after menu-instant-select and mod-ui-repairs landed), in
+  `docs/dev-tools.md`, `ModHost.cs`, `ModManifest.cs` and `ModRuntime.cs`. In all of them both sides stay; `CurrentApi` is
+  67. I did not merge.
+- **Build waits:** `native.sh build linux` waited 63 minutes for a slot. Why, and an idea, are in the main tree's
+  `.scratch/build-waits/mp-encounters.md`.
+
+### Left in `.scratch/`
+
+`fix1-*` in `.scratch/mp-encounters/` (check logs, the scripts and the probe), and the logs of three runs in `.scratch/xleft/`
+(`20261224-2151` to `2153`). The run folders on x-left are emptied; the player there stays for the next review.
