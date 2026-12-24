@@ -559,6 +559,58 @@ namespace FFXU.Tests
             Assert.That(s.Focused, Is.Null, "a closed box keeps no focus");
         }
 
+        private static TextField FieldUnder(Stage s)
+        {
+            var field = new TextField { name = "password" };
+            s.Panel.Root.Insert(0, field);
+            s.Panel.LayoutAt(1280, 720, 1f);
+            return field;
+        }
+
+        private static void GiveKeysTo(Stage s, TextField field)
+        {
+            field.Focus();
+            s.Panel.LayoutAt(1280, 720, 1f);
+            Assert.That(HasKeys(s, field), Is.True, "the field took the keys");
+        }
+
+        private static bool HasKeys(Stage s, TextField field) => s.Focused is VisualElement at && (at == field || field.Contains(at));
+
+        [Test]
+        public void TheFocusGoesBackToTheMarkedButtonButIsNotTakenFromTheBugReport()
+        {
+            using var s = new Stage();
+            var field = FieldUnder(s);
+            s.Ask();
+            GiveKeysTo(s, field);
+            s.Tick();
+            Assert.That(s.Focused, Is.SameAs(s.Cancel));
+            s.Tick(Right);
+            GiveKeysTo(s, field);
+            FfxuKeys.BugReportUpOverrideForTest = () => true; // its box is over this one, and the player types there
+            s.Tick();
+            Assert.That(HasKeys(s, field), Is.True);
+            FfxuKeys.BugReportUpOverrideForTest = null;
+            s.Tick();
+            Assert.That((s.Focused, s.Marked), Is.EqualTo(((Focusable)s.Ok, "ok")), "the one that is marked, and the mark did not move");
+            s.Focused.Blur();
+            s.Tick();
+            Assert.That(s.Focused, Is.SameAs(s.Ok), "nor may nothing at all have it");
+            Assert.That(s.Log, Is.Empty);
+        }
+
+        [Test]
+        public void AClosedBoxLeavesTheFocusWhereItIs()
+        {
+            using var s = new Stage();
+            var field = FieldUnder(s);
+            s.Ask();
+            s.Tick(CancelKey);
+            GiveKeysTo(s, field);
+            s.Tick();
+            Assert.That(HasKeys(s, field), Is.True);
+        }
+
         // ---- the real keyboard, pad and game feed ---------------------------------------------------------------------------------------
 
         /// <summary>
@@ -701,6 +753,31 @@ namespace FFXU.Tests
             d.Press(Key.Enter);
             d.On.Box.Tick(false);
             Assert.That(d.On.Box.Open, Is.False, "and here it answers");
+        }
+
+        // On the airship's password screen ModWindows.Clicked gives the screen's field the keys right after the handler that
+        // asked (KeepNameEntryKeys). They stayed there: Enter sent the password off under the question (review 1).
+        [TestCase(Key.Escape, KeyCode.Escape)]
+        [TestCase(Key.Enter, KeyCode.Return)]
+        public void AFieldThatTakesTheKeysWhileItIsOpenGetsNoneOfItsKeys(Key key, KeyCode code)
+        {
+            using var d = new Devices();
+            var field = FieldUnder(d.On);
+            int heard = 0;
+            field.RegisterCallback<KeyDownEvent>(_ => heard++, TrickleDown.TrickleDown);
+            FfxuKeys.TextFocusOverrideForTest = () => HasKeys(d.On, field); // the game asks its own documents, and this panel is none
+            d.On.Ask();
+            GiveKeysTo(d.On, field);
+            d.On.Box.Tick(false);
+            using (var e = KeyDownEvent.GetPooled('\0', code, EventModifiers.None)) // the panel sends a key to what has the focus
+            {
+                e.target = d.On.Focused as VisualElement;
+                ((VisualElement)d.On.Focused).SendEvent(e);
+            }
+            d.On.Panel.LayoutAt(1280, 720, 1f);
+            d.Press(key);
+            d.On.Box.Tick(false);
+            Assert.That((heard, d.On.Box.Open, d.On.Log.LastOrDefault()), Is.EqualTo((0, false, "no")), "keys the field heard, still open, answered");
         }
 
         // 8.2: "Leaving must also block keys still held. Otherwise the Confirm that pressed 'Close' also talks to someone."

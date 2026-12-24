@@ -252,11 +252,25 @@ namespace FFXU.Modding
             if (!Open) return;
             if (hidden || _layer.panel == null) { Close(); return; }
             if (!ReferenceEquals(_look, ModUiTheme.Current)) Style();
+            KeepFocus();
             if (_askedFrame == ModKeys.Frame) return; // the press that opened it
             var keys = ReadKeys();
             if (keys.Cancel) Answer(false);
             else if (keys.Left || keys.Right || keys.Toggle) Mark(!keys.Left && (keys.Right || !_onOk));
             else if (keys.Confirm) Answer(_onOk);
+        }
+
+        /// <summary>
+        /// Something under the box may take the focus back while it is open: a click on a mod's window beside the password screen
+        /// gives it to that screen's field, right after the handler that asked. With it there, Enter would send the password off,
+        /// and the box would hear no key at all. The bug report's own box, which lies over this one, keeps it.
+        /// </summary>
+        private void KeepFocus()
+        {
+            var marked = _onOk ? _ok : _cancel;
+            if (_layer.panel.focusController.focusedElement == marked) return;
+            if (FfxuKeys.BugReportUpOverrideForTest != null ? FfxuKeys.BugReportUpOverrideForTest() : BugReports.Active) return;
+            marked.Focus();
         }
 
         /// <summary>The keys of FFXU's menus, while nothing else has the keyboard (the bug report's box, another program).</summary>
