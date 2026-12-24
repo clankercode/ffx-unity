@@ -1,10 +1,11 @@
-// FFXU (lane B614, mp-encounters): mod API 63 — `ffxu.encounters`: whether random battles can come, and a mod's wish for
-// none. Two keys open what changes the game: the mod asks (`shared_battle = true` in mod.toml, which needs `net = true`)
+// FFXU (lane B614, mp-encounters): mod API 63 — `ffxu.encounters`: whether random battles can come, a mod's wish for none,
+// and its wish to hold one for a moment before it starts (`encounter_roll` tells it). Two keys open what changes the game: the mod asks (`shared_battle = true` in mod.toml, which needs `net = true`)
 // and the player allows (Settings › Mods › "Allow network mods").
 //
 // The game's own switch is never written: the runtime says each frame what the running mods want, and the native side
 // (native/ffx-unity-core/src/encounter_gate.rs) answers the game's roll with it. So nothing has to be put back when a mod
-// goes, whatever way it goes: its wish is a field of the mod, and a stopped mod's is no longer said.
+// goes, whatever way it goes: its wish is a field of the mod, and a stopped mod's is no longer said. A held battle is the
+// same: the native side starts it as soon as no hold is said, and after 8 s in any case.
 using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
@@ -18,6 +19,10 @@ namespace FFXU.Modding
         public bool Game, Gear;
         /// <summary>The player's booster: 0 none, 1 normal, 2 frequent (which does not ask the gear).</summary>
         public int Mode;
+        /// <summary>Battles held so far (another number, another battle), the held one's label (map &lt;&lt; 16 | formation,
+        /// 0 unknown) and for how many seconds more at most; 0 when none is held.</summary>
+        public uint Held, Label;
+        public double Left;
     }
 
     /// <summary>What API 63 asks of the runtime. A services object without it steers nothing.</summary>
@@ -25,8 +30,9 @@ namespace FFXU.Modding
     {
         /// <summary>The switches as they stand now.</summary>
         ModEncounterSwitches Encounters();
-        /// <summary>What the running mods want until the next call: no random battles, or the game's own way.</summary>
-        void WantEncounters(bool off);
+        /// <summary>What the running mods want until the next call: no random battles, and to hold those that come. A call
+        /// without <paramref name="hold"/> lets the one held now start.</summary>
+        void WantEncounters(bool off, bool hold);
     }
 
     public sealed partial class ModHost
@@ -39,6 +45,8 @@ namespace FFXU.Modding
         {
             /// <summary>API 63: the mod wants no random battles.</summary>
             internal bool EncountersOff;
+            /// <summary>API 63: the mod holds the random battles that come. One mod at a time.</summary>
+            internal bool EncountersHold;
         }
 
         /// <summary>
@@ -54,12 +62,16 @@ namespace FFXU.Modding
             return net.NetworkModsAllowed ? null : NetOff;
         }
 
+        /// <summary>The last held battle the holding mod was told of (<see cref="ModEncounterSwitches.Held"/>).</summary>
+        private uint _encountersTold;
+
         /// <summary>Adds API 63 (<c>ffxu.encounters</c>) to an API 63+ mod's <c>ffxu</c>.</summary>
         private void Api63(Mod m, Table ffxu)
         {
             var t = new Table(m.Script);
             t.Set("enabled", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return EncountersEnabled(m); }, "enabled"));
             t.Set("set", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return EncountersSet(m, OnOff(a, "set")); }, "set"));
+            t.Set("hold", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return EncountersHold(m, OnOff(a, "hold")); }, "hold"));
             ffxu.Set("encounters", ReadOnly(m, t, "ffxu.encounters"));
         }
 
@@ -79,15 +91,39 @@ namespace FFXU.Modding
             return no == null ? DynValue.True : DynValue.NewTuple(DynValue.False, DynValue.NewString(no));
         }
 
+        private string EncountersRefusal(Mod m) =>
+            SharedBattleRefusal(m) ?? (_services is IModEncounters ? null : EncountersMissing);
+
         private DynValue EncountersSet(Mod m, bool on)
         {
-            string refused = SharedBattleRefusal(m);
-            if (refused == null && _services is not IModEncounters) refused = EncountersMissing;
+            string refused = EncountersRefusal(m);
             if (refused != null) return Answer(refused);
             if (m.EncountersOff == !on) return DynValue.True;
             m.EncountersOff = !on;
             SayEncounters();
             return DynValue.True;
+        }
+
+        private DynValue EncountersHold(Mod m, bool on)
+        {
+            string refused = EncountersRefusal(m);
+            if (refused != null) return Answer(refused);
+            if (m.EncountersHold == on) return DynValue.True;
+            if (on)
+            {
+                if (EncountersHolder() is { } other) return Answer(other.Id + " holds them");
+                _encountersTold = ((IModEncounters)_services).Encounters().Held; // what was held before is not its news
+            }
+            m.EncountersHold = on;
+            SayEncounters();
+            return DynValue.True;
+        }
+
+        /// <summary>The mod that holds random battles, or null.</summary>
+        private Mod EncountersHolder()
+        {
+            for (int i = 0; i < _mods.Count; i++) if (_mods[i].EncountersHold) return _mods[i];
+            return null;
         }
 
         /// <summary>The first mod that wants no random battles, or null.</summary>
@@ -97,25 +133,47 @@ namespace FFXU.Modding
             return null;
         }
 
-        private void SayEncounters() => (_services as IModEncounters)?.WantEncounters(EncountersOffBy() != null);
+        private void SayEncounters() => (_services as IModEncounters)?.WantEncounters(EncountersOffBy() != null, EncountersHolder() != null);
 
         /// <summary>
         /// Every frame, the paused ones too: says again what the mods want, since the native side lets go of a wish that
-        /// nobody repeats. The player's switch going off ends every wish for good: the mods have to ask again.
+        /// nobody repeats, and tells the holding mod of a battle that is held now (<c>encounter_roll</c>). The player's
+        /// switch going off ends every wish for good: the mods have to ask again.
         /// </summary>
         public void PollEncounters()
         {
-            if (_services is not IModEncounters) return;
+            if (_services is not IModEncounters game) return;
             if (_services is not IModNet { NetworkModsAllowed: true })
-                for (int i = 0; i < _mods.Count; i++) _mods[i].EncountersOff = false;
+                for (int i = 0; i < _mods.Count; i++) _mods[i].EncountersOff = _mods[i].EncountersHold = false;
             SayEncounters();
+            if (EncountersHolder() is not { } m) return;
+            var s = game.Encounters();
+            if (s.Held == _encountersTold || !(s.Left > 0)) return;
+            _encountersTold = s.Held;
+            FireEncounterRoll(m, s.Label, s.Left);
         }
 
-        /// <summary>The mod stops, however: its wish goes with it, and the game is told at once.</summary>
+        // not through Fire: only the mod that holds the battle can answer it
+        private void FireEncounterRoll(Mod m, uint label, double left)
+        {
+            var list = m.Handlers[(int)ModEvent.EncounterRoll];
+            if (!m.Running || list == null || list.Count == 0) return;
+            PushState(m);
+            m.Args2[0] = label != 0 ? DynValue.NewNumber(label) : DynValue.Nil;
+            m.Args2[1] = DynValue.NewNumber(left);
+            int n = list.Count;
+            bool emptied = false;
+            for (int h = 0; h < n && m.Running; h++)
+                if (list[h] is { } fn) Invoke(m, fn, m.Args2, EventBudgetMs, EventNames[(int)ModEvent.EncounterRoll]);
+                else emptied = true;
+            DropEmptied(m, list, emptied);
+        }
+
+        /// <summary>The mod stops, however: its wishes go with it, and the game is told at once.</summary>
         private void StopApi63(Mod m)
         {
-            if (!m.EncountersOff) return;
-            m.EncountersOff = false;
+            if (!m.EncountersOff && !m.EncountersHold) return;
+            m.EncountersOff = m.EncountersHold = false;
             SayEncounters();
         }
     }

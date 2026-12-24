@@ -2528,11 +2528,16 @@ namespace FFXU.Modding
         public ModEncounterSwitches Encounters()
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } || !game.TryEncounters(out var s)) return default;
-            return new ModEncounterSwitches { Valid = true, Game = s.GameOn != 0, Gear = s.GearOn != 0, Mode = (int)s.Mode };
+            return new ModEncounterSwitches
+            {
+                Valid = true, Game = s.GameOn != 0, Gear = s.GearOn != 0, Mode = (int)s.Mode,
+                Held = s.Held, Label = s.Label, Left = s.LeftMs / 1000.0,
+            };
         }
 
         /// <summary>API 63 (lane B614): what the running mods want of random battles, for the next frames.</summary>
-        public void WantEncounters(bool off) => GameHost.Instance?.Game?.WantEncounters(off ? FfxGame.EncountersOff : 0);
+        public void WantEncounters(bool off, bool hold) =>
+            GameHost.Instance?.Game?.WantEncounters((off ? FfxGame.EncountersOff : 0) | (hold ? FfxGame.EncountersHold : 0));
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)

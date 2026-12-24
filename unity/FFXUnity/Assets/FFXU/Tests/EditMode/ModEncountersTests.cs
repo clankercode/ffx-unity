@@ -16,10 +16,27 @@ namespace FFXU.Tests
         private class Services : ModNetServices, IModEncounters
         {
             public ModEncounterSwitches Now = new ModEncounterSwitches { Valid = true, Game = true, Gear = true, Mode = 1 };
-            public bool Off, WasOff;
+            public bool Off, WasOff, Hold;
             public int Said;
+            /// <summary>The native side: a call without a hold lets the held battle start.</summary>
+            public int Started;
             public ModEncounterSwitches Encounters() => Now;
-            public void WantEncounters(bool off) { Off = off; WasOff |= off; Said++; }
+            public void WantEncounters(bool off, bool hold)
+            {
+                Off = off; WasOff |= off; Hold = hold; Said++;
+                if (!hold) Release();
+            }
+            /// <summary>A step's roll hits: held when that is wanted, else it starts.</summary>
+            public void Roll(uint label = 70 << 16 | 9)
+            {
+                if (!Hold) { Started++; return; }
+                Now.Held++; Now.Label = label; Now.Left = 8;
+            }
+            public void Release()
+            {
+                if (Now.Left > 0) Started++;
+                Now.Left = 0; Now.Label = 0;
+            }
         }
 
         private const string Shared = "net = true\nshared_battle = true\n";
@@ -233,9 +250,144 @@ namespace FFXU.Tests
             Assert.That(Off(), Is.False, "the mod has to ask again");
         }
 
+        // ---- hold ------------------------------------------------------------------------------------------------------
+
+        private const string Hold = "ffxu.on('encounter_roll', function(...) say('roll', ...) end)\nsay('hold', ffxu.encounters.hold(true))\n";
+
+        private int Rolls => _services.Logs.FindAll(l => l.StartsWith("roll ")).Count;
+
+        [Test]
+        public void AHeldBattleIsToldOnceAndStartsWhenLetGo()
+        {
+            Load(Hold + "ffxu.on('update', function() say('go', ffxu.encounters.hold(false)) end)");
+            Assert.That(_services.Logs, Does.Contain("hold true"));
+            _host.PollEncounters();
+            Assert.That(Rolls, Is.Zero);
+            _services.Roll();
+            _services.Now.Left = 7.5;
+            _host.PollEncounters();
+            _host.PollEncounters();
+            Assert.That(_services.Logs.FindAll(l => l.StartsWith("roll ")), Is.EqualTo(new[] { "roll " + (70 << 16 | 9) + " 7.5" }));
+            Assert.That(_services.Started, Is.Zero);
+            _host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs, Does.Contain("go true"));
+            Assert.That(_services.Started, Is.EqualTo(1), "at once, not at the next frame");
+        }
+
+        [Test]
+        public void LetGoAndHoldAgainStartsThisOneAndHoldsTheNext()
+        {
+            Load("ffxu.on('encounter_roll', function(label) say('roll', label) ffxu.encounters.hold(false) ffxu.encounters.hold(true) end)\nffxu.encounters.hold(true)");
+            for (int n = 1; n <= 2; n++)
+            {
+                _services.Roll();
+                Assert.That(_services.Now.Left, Is.GreaterThan(0));
+                _host.PollEncounters();
+                Assert.That((Rolls, _services.Started, _services.Hold), Is.EqualTo((n, n, true)));
+            }
+        }
+
+        [Test]
+        public void ABattleThatIsOnItsWayAlreadyIsNotTold()
+        {
+            Load(Hold);
+            _services.Roll();
+            _services.Release(); // the limit, or a room change, before the mods were asked
+            _host.PollEncounters();
+            Assert.That(Rolls, Is.Zero);
+            _services.Roll(0);
+            _host.PollEncounters();
+            Assert.That(_services.Logs, Does.Contain("roll nil 8"), "a battle whose label cannot be read");
+        }
+
+        [Test]
+        public void ABattleHeldBeforeThisModIsNotItsNews()
+        {
+            _services.Now.Held = 5;
+            Load(Hold);
+            _host.PollEncounters();
+            Assert.That(Rolls, Is.Zero);
+        }
+
+        [Test]
+        public void OneModAtATimeHoldsAndOnlyItIsTold()
+        {
+            Write(Hold, "one");
+            Write(Hold + "ffxu.on('update', function() say('two', ffxu.encounters.hold(true)) say('two', ffxu.encounters.hold(false)) end)", "two");
+            _host.LoadAll(_dir);
+            Assert.That(_services.Logs, Does.Contain("hold true").And.Contain("hold false one holds them"));
+            _services.Roll();
+            _host.PollEncounters();
+            Assert.That(Rolls, Is.EqualTo(1));
+            _host.Fire(ModEvent.Update);
+            Assert.That(_services.Started, Is.Zero, "nobody lets go of another's hold");
+            _host.StopModForTest("one");
+            Assert.That(_services.Started, Is.EqualTo(1));
+            _host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs, Does.Contain("two true"));
+        }
+
+        [Test]
+        public void HoldNeedsWhatSetNeeds()
+        {
+            Load(Hold + "say(pcall(ffxu.encounters.hold))", 63, "net = true\n");
+            Assert.That(_services.Logs, Does.Contain("hold false " + ModHost.SharedNotAsked));
+            Assert.That(_services.Logs.FindAll(l => l.StartsWith("false ")), Has.Count.EqualTo(1));
+            _services.Allowed = false;
+            Load(Hold);
+            Assert.That(_services.Logs, Does.Contain("hold false " + ModHost.NetOff));
+            Assert.That(_services.Hold, Is.False);
+        }
+
+        [Test]
+        public void TheEventIsApi63()
+        {
+            Write("ffxu.on('encounter_roll', function() end)", "enc-mod", 62);
+            _host.LoadAll(_dir);
+            Assert.That(_host.Find("enc-mod").Error, Does.Contain("'encounter_roll' is mod API 63"));
+            Load("ffxu.on('scene_changed', function() end)", 62);
+        }
+
+        /// <summary>With a battle held: <paramref name="way"/> starts it at once, and nothing holds the next.</summary>
+        private void HeldOutBy(Action way, string lua = Hold)
+        {
+            Load(lua);
+            _services.Roll();
+            Assert.That((_services.Started, _services.Now.Left), Is.EqualTo((0, 8.0)));
+            way();
+            Assert.That(_services.Started, Is.EqualTo(1));
+            _host.PollEncounters();
+            Assert.That(_services.Hold, Is.False);
+            _services.Roll();
+            Assert.That(_services.Started, Is.EqualTo(2));
+        }
+
+        [Test] public void HeldOutByAStop() => HeldOutBy(() => _host.StopModForTest("enc-mod"));
+        [Test] public void HeldOutByAnError() => HeldOutBy(() => _host.Fire(ModEvent.Update), Hold + "ffxu.on('update', function() error('x') end)");
+        [Test] public void HeldOutByAnErrorInItsHandler() =>
+            HeldOutBy(() => _host.PollEncounters(), "ffxu.on('encounter_roll', function() error('x') end)\nffxu.encounters.hold(true)");
+        [Test] public void HeldOutByModsOff() => HeldOutBy(() => _host.UnloadAll());
+        [Test] public void HeldOutByAReload() => HeldOutBy(() => { Write("say('new')"); _host.Reload("enc-mod"); });
+        [Test] public void HeldOutByAFolderThatIsGone() => HeldOutBy(() => { Directory.Delete(Path.Combine(_dir, "enc-mod"), true); _host.Reload("enc-mod"); });
+        [Test] public void HeldOutByTheModsSwitch() => HeldOutBy(() => { _choice["enc-mod"] = false; _host.SetEnabled("enc-mod", false); });
+        [Test] public void HeldOutByThePlayersSwitch() => HeldOutBy(() => { _services.Allowed = false; _host.PollEncounters(); });
+
+        [Test]
+        public void AStopOfAModThatDoesNotHoldLetsNothingGo()
+        {
+            Write(Hold, "one");
+            Write(SetOff, "two");
+            _host.LoadAll(_dir);
+            _services.Roll();
+            _host.StopModForTest("two");
+            Assert.That(_services.Started, Is.Zero);
+            _host.PollEncounters();
+            Assert.That((_services.Off, _services.Hold, _services.Started), Is.EqualTo((false, true, 0)));
+        }
+
         // ---- the native side ---------------------------------------------------------------------------------------------
 
         [Test]
-        public void TheStateIsTheHeadersSize() => Assert.That(Marshal.SizeOf<FfxGame.EncountersState>(), Is.EqualTo(16));
+        public void TheStateIsTheHeadersSize() => Assert.That(Marshal.SizeOf<FfxGame.EncountersState>(), Is.EqualTo(32));
     }
 }

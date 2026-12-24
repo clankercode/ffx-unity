@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // FFXU (lane B614, mp-encounters).
 
-//! Random battles as a mod may steer them: switched off.
+//! Random battles as a mod may steer them: switched off, or held for a moment before they start.
 //!
 //! **The switch is not the game's.** The game's own word, `g_BattleEnable`, is never written here. While a mod wants
 //! no random battles, the hook on the roll (`MsBattleEncountExe`) answers "none" and the game's function is not asked:
@@ -9,12 +9,19 @@
 //! wants, whatever a script did to it meanwhile, and it holds again the moment the mod's wish goes: nothing was saved
 //! that could be put back wrongly.
 //!
-//! **Story battles** ask through `MsBattleLabelExe`, which no hook here touches. A slot a script forces
-//! (`g_BtlForcedEncount` and its second word) comes through the roll, but the game takes it before it reads any
-//! switch: so does the hook.
+//! **The hold defers the start, not the request.** A roll that hits leaves `g_BtlExe` at 1, and `MsBattleProcess` asks
+//! `MsBattleExe` for that battle every update until the byte is 0 again. While a mod holds, the hook on `MsBattleExe`
+//! answers without calling it: the request stays the game's own, in the game's own memory, and every way out of a hold is
+//! the same one, calling the game's function. Meanwhile `MsBattleCheck` says "battle", so no step is rolled, the field
+//! menu stays shut and no map jump is taken. A room change drops the request, as it always did (`MsBattleExeClear`).
 //!
-//! **Nobody is left without battles.** A wish holds for [`LEASE_MS`] after the frontend last said it (it says it every
-//! frame): a frontend that dies without a word takes it along.
+//! **Story battles** ask through `MsBattleLabelExe` (`g_BtlExe` 2), which no hook here touches: one that comes during a
+//! hold starts at once. A slot a script forces (`g_BtlForcedEncount` and its second word) comes through the roll, but
+//! the game takes it before it reads any switch: it is neither vetoed nor held.
+//!
+//! **Nobody is left without battles, or stuck in a held one.** A wish holds for [`LEASE_MS`] after the frontend last said
+//! it (it says it every frame): a frontend that dies without a word takes it along. No battle is held longer than
+//! [`HOLD_MS`].
 //!
 //! With no wish every hook reads one atomic and calls `next`.
 
@@ -22,16 +29,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ffx_battle::minor::bridge::ENCOUNT_ON;
-use ffx_battle::process::bridge::{BATTLE_ENABLE, ENCOUNT_MODE, FORCED_ON, FORCED_ON2};
+use ffx_battle::process::bridge::{BATTLE_ENABLE, ENCOUNT_MODE, FORCED_ON, FORCED_ON2, GROUP_INDEX, SLOT_INDEX};
+use ffx_battle::state::bridge::{EXE, FIELD_INDEX};
 use ffx_host::arena::{Arena, ArenaMem};
 use ffx_host::exec::{Exec, Next};
-use ffx_host::table::{Args, Link, Ret, Table};
+use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
 /// `MsBattleEncountExe(map, group, step)` (cdecl): a step's roll. -1 when a battle was asked for, else 0.
 const ENCOUNT_EXE: u32 = 0x0078_0d10;
+/// `MsBattleExe(mode, field, group, slot)` (cdecl): a battle starts (mode 0: from the field).
+const BATTLE_EXE: u32 = 0x0078_1020;
 
 /// How long a wish holds after the frontend last said it.
 pub const LEASE_MS: u64 = 10_000;
+/// The longest a battle is held (the desktop mod's limit): then it starts by itself.
+pub const HOLD_MS: u64 = 8_000;
 
 /// `ffxu_encounters_state`: what decides whether a step can lead to a random battle.
 #[repr(C)]
@@ -45,26 +57,66 @@ pub struct Status {
     pub gear_on: u32,
     /// A mod's wish for none holds.
     pub off: u32,
+    /// A mod's wish to hold those that come holds.
+    pub hold: u32,
+    /// How many battles were held so far in this process: another number, another battle.
+    pub held: u32,
+    /// The held battle's label (`map << 16 | formation`); 0 when it cannot be read.
+    pub label: u32,
+    /// How long it is still held at most, in milliseconds; 0 when none is.
+    pub left_ms: u32,
 }
-const _: () = assert!(size_of::<Status>() == 16);
+const _: () = assert!(size_of::<Status>() == 32);
+
+/// The battle a step's roll asked for while a mod holds.
+#[derive(Clone, Copy)]
+struct Asked {
+    scene: Scene,
+    label: u32,
+    since: u64,
+}
+
+/// The battle asked for: `g_BtlFieldIndex`, the group and the slot.
+type Scene = (i16, u8, u8);
 
 struct Gate {
     off: bool,
+    hold: bool,
     /// When the frontend last said what it wants.
     said: u64,
+    asked: Option<Asked>,
+    /// [`Status::held`]. It outlives the game, so that a reader never takes a new battle for the last one.
+    held: u32,
 }
 
 impl Gate {
-    const IDLE: Self = Self { off: false, said: 0 };
+    const IDLE: Self = Self { off: false, hold: false, said: 0, asked: None, held: 0 };
 
     fn busy(&self) -> bool {
-        self.off
+        self.off || self.hold || self.asked.is_some()
+    }
+
+    /// What is wanted from now on. Without a hold, the battle held now is let go.
+    fn wish(&mut self, off: bool, hold: bool) {
+        self.off = off;
+        self.hold = hold;
+        if !hold {
+            self.asked = None;
+        }
     }
 
     /// Drops the wishes nobody has repeated.
     fn expire(&mut self, now: u64) {
         if now.saturating_sub(self.said) > LEASE_MS {
-            self.off = false;
+            self.wish(false, false);
+        }
+    }
+
+    /// How long the battle at `scene` is still held.
+    fn left(&self, scene: Scene, now: u64) -> u64 {
+        match self.asked {
+            Some(a) if a.scene == scene => HOLD_MS.saturating_sub(now.saturating_sub(a.since)),
+            _ => 0,
         }
     }
 }
@@ -94,36 +146,54 @@ fn now_ms() -> u64 {
     }
 }
 
-/// [`want`]'s flags: no random battles.
+/// [`want`]'s flags: no random battles; hold those that come. A call without [`HOLD`] lets the one held now go.
 pub const OFF: u32 = 1;
+pub const HOLD: u32 = 2;
 
-/// What the frontend wants from now on, for [`LEASE_MS`]: [`OFF`], or 0 for the game's own way.
+/// What the frontend wants from now on, for [`LEASE_MS`]: [`OFF`] and [`HOLD`], or 0 for the game's own way.
 pub fn want(flags: u32) {
     let now = now_ms();
     change(|g| {
         g.said = now;
-        g.off = flags & OFF != 0;
+        g.wish(flags & OFF != 0, flags & HOLD != 0);
     });
 }
 
 /// The game stopped: its memory is gone, and what was wanted of it.
 pub fn reset() {
-    change(|g| *g = Gate::IDLE);
+    change(|g| *g = Gate { held: g.held, ..Gate::IDLE });
+}
+
+fn scene(mem: &ArenaMem) -> Scene {
+    (FIELD_INDEX.get(mem), GROUP_INDEX.get(mem), SLOT_INDEX.get(mem))
 }
 
 /// The game's switches as they stand, and the wish.
 pub fn status(arena: &Arc<Arena>) -> Status {
     let mem = ArenaMem { arena: Arc::clone(arena) };
     let (game_on, mode, gear_on) = (BATTLE_ENABLE.get(&mem) != 0, ENCOUNT_MODE.get(&mem), ENCOUNT_ON.get(&mem) != 0);
+    // a room change took the request back: nothing is held any more
+    let (asks, scene) = (EXE.get(&mem) == 1, scene(&mem));
     let now = now_ms();
     change(|g| {
         g.expire(now);
-        Status { game_on: u32::from(game_on), mode, gear_on: u32::from(gear_on), off: u32::from(g.off) }
+        let left_ms = if asks { g.left(scene, now) as u32 } else { 0 };
+        Status {
+            game_on: u32::from(game_on),
+            mode,
+            gear_on: u32::from(gear_on),
+            off: u32::from(g.off),
+            hold: u32::from(g.hold),
+            held: g.held,
+            label: g.asked.filter(|_| left_ms != 0).map_or(0, |a| a.label),
+            left_ms,
+        }
     })
 }
 
 pub fn register(table: &mut Table) {
     assert!(table.chain(ENCOUNT_EXE, Link::Rust(on_encount_exe)));
+    assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
 }
 
 /// A script forces the next battle's slot: the roll's first branch, which asks no switch.
@@ -140,18 +210,57 @@ fn on_encount_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return next.call(e, args);
     }
     let now = now_ms();
-    let off = change(|g| {
+    let (off, hold) = change(|g| {
         g.expire(now);
-        g.off
+        g.asked = None; // the game rolls only while nothing is asked for: that battle is gone
+        (g.off, g.hold)
     });
-    if off { Ret::eax(0) } else { next.call(e, args) }
+    if off {
+        return Ret::eax(0);
+    }
+    let ret = next.call(e, args);
+    let mem = ArenaMem { arena: Arc::clone(e.arena()) };
+    if hold && EXE.get(&mem) == 1 {
+        let scene = scene(&mem);
+        let label = crate::encounters::label_of(e.arena(), scene.0, scene.1, scene.2).unwrap_or(0);
+        change(|g| {
+            // the wish may have gone while the game rolled
+            if g.hold {
+                g.held = g.held.wrapping_add(1);
+                g.asked = Some(Asked { scene, label, since: now });
+            }
+        });
+    }
+    ret
+}
+
+/// `MsBattleProcess` asks every update while `g_BtlExe` is set and no battle runs.
+fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !ACTIVE.load(Ordering::Acquire) || !e.is_main() || args.arg(Conv::Cdecl, 0) != 0 {
+        return next.call(e, args);
+    }
+    let (asks, scene) = {
+        let mem = ArenaMem { arena: Arc::clone(e.arena()) };
+        (EXE.get(&mem) == 1, scene(&mem))
+    };
+    let now = now_ms();
+    let wait = change(|g| {
+        g.expire(now);
+        let wait = asks && g.left(scene, now) != 0;
+        if !wait {
+            g.asked = None;
+        }
+        wait
+    });
+    if wait { Ret::eax(0) } else { next.call(e, args) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ffx_battle::state::bridge::EXE;
-    use ffx_host::table::{Conv, Entry, Port};
+    use crate::encounters::tests::put_table;
+    use ffx_battle::state::bridge::STATUS;
+    use ffx_host::table::{Entry, Port};
     use std::sync::atomic::AtomicU64;
 
     /// The tests' clock, in milliseconds.
@@ -177,14 +286,45 @@ mod tests {
             return Ret::eax(0);
         }
         EXE.set(&mut mem, 1);
+        FIELD_INDEX.set(&mut mem, 1);
+        GROUP_INDEX.set(&mut mem, 1);
+        SLOT_INDEX.set(&mut mem, 1);
         Ret::eax(u32::MAX)
+    }
+
+    /// `MsBattleExe`: the request is taken and the battle runs.
+    fn game_battle_exe(e: &mut Exec, _: &Args) -> Ret {
+        EXE.set(&mut e.mem(), 0);
+        STATUS.set(&mut e.mem(), 1);
+        Ret::eax(0x1234)
+    }
+
+    /// `MsBattleProcess` outside a battle: a battle asked for starts. Whether one did.
+    fn update(e: &mut Exec) -> bool {
+        let mem = ArenaMem { arena: Arc::clone(e.arena()) };
+        if EXE.get(&mem) != 0 {
+            let (f, g, s) = scene(&mem);
+            e.call_cdecl(BATTLE_EXE, &[0, f as u32, u32::from(g), u32::from(s)]).unwrap();
+        }
+        STATUS.get(&e.mem()) != 0
+    }
+
+    /// A step's roll hits while a mod holds: the game asks for a battle, and it does not start.
+    fn held() -> Exec {
+        let mut e = game();
+        want(HOLD);
+        e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
+        assert!(!update(&mut e) && !update(&mut e), "held");
+        assert_eq!(EXE.get(&e.mem()), 1, "the request stays the game's own");
+        e
     }
 
     fn game() -> Exec {
         let mut table = Table::new();
-        for (at, name, port) in
-            [(ENCOUNT_EXE, "test_encount_exe", game_encount_exe as fn(&mut Exec, &Args) -> Ret)]
-        {
+        for (at, name, port) in [
+            (ENCOUNT_EXE, "test_encount_exe", game_encount_exe as fn(&mut Exec, &Args) -> Ret),
+            (BATTLE_EXE, "test_battle_exe", game_battle_exe),
+        ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }
         register(&mut table);
@@ -193,6 +333,7 @@ mod tests {
         BATTLE_ENABLE.set(&mut mem, 1);
         ENCOUNT_MODE.set(&mut mem, 1);
         ENCOUNT_ON.set(&mut mem, 1);
+        put_table(&e);
         e
     }
 
@@ -272,5 +413,136 @@ mod tests {
         assert!(!step(&mut e));
         reset();
         assert!(step(&mut e));
+    }
+
+    #[test]
+    fn a_rolled_battle_is_held_told_and_starts_when_let_go() {
+        let _one = fresh();
+        let before = status(game().arena()).held;
+        let mut e = held();
+        pass(3_000);
+        let s = status(e.arena());
+        assert_eq!((s.hold, s.held, s.left_ms), (1, before + 1, 5_000));
+        assert_eq!(s.label, 70 << 16 | 9, "map 70, group 1, slot 1");
+        want(HOLD);
+        assert!(!update(&mut e), "said again: the same battle");
+        want(0);
+        assert!(update(&mut e));
+        let s = status(e.arena());
+        assert_eq!((s.hold, s.held, s.label, s.left_ms), (0, before + 1, 0, 0));
+        assert!(!ACTIVE.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn let_go_and_hold_again_starts_this_one_and_holds_the_next() {
+        let _one = fresh();
+        let mut e = held();
+        want(0);
+        want(HOLD);
+        assert!(update(&mut e));
+        STATUS.set(&mut e.mem(), 0);
+        e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
+        assert!(!update(&mut e));
+    }
+
+    #[test]
+    fn a_held_battle_starts_by_itself_after_the_limit() {
+        let _one = fresh();
+        let mut e = held();
+        // the frontend lives and says it every frame
+        for _ in 0..HOLD_MS / 1_000 - 1 {
+            pass(1_000);
+            want(HOLD);
+            assert!(!update(&mut e));
+        }
+        pass(999);
+        want(HOLD);
+        assert!(!update(&mut e));
+        assert_eq!(status(e.arena()).left_ms, 1);
+        pass(1);
+        want(HOLD);
+        assert!(update(&mut e), "8 s are over");
+        assert_eq!(status(e.arena()).left_ms, 0);
+    }
+
+    #[test]
+    fn a_frontend_that_is_gone_holds_nothing() {
+        let _one = fresh();
+        let mut e = game();
+        want(HOLD);
+        pass(LEASE_MS); // the last word, then nothing
+        e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
+        assert!(!update(&mut e));
+        pass(1);
+        assert!(update(&mut e));
+    }
+
+    #[test]
+    fn a_stopped_game_forgets_the_held_battle_and_counts_on() {
+        let _one = fresh();
+        let mut e = held();
+        let n = status(e.arena()).held;
+        reset();
+        let s = status(e.arena());
+        assert_eq!((s.held, s.left_ms), (n, 0));
+        assert!(update(&mut e));
+        let again = held();
+        assert_eq!(status(again.arena()).held, n + 1);
+    }
+
+    #[test]
+    fn a_story_battle_is_never_held_not_even_during_a_hold() {
+        let _one = fresh();
+        let mut e = game();
+        want(HOLD | OFF);
+        EXE.set(&mut e.mem(), 2);
+        assert!(update(&mut e), "no roll asked for it");
+        // one that takes the place of a held one, the very same formation included
+        let mut e = held();
+        EXE.set(&mut e.mem(), 2);
+        assert_eq!(status(e.arena()).left_ms, 0);
+        assert!(update(&mut e));
+    }
+
+    #[test]
+    fn a_scripts_forced_slot_is_not_held() {
+        let _one = fresh();
+        let mut e = game();
+        want(HOLD);
+        FORCED_ON.set(&mut e.mem(), 1);
+        FORCED_ON2.set(&mut e.mem(), 1);
+        e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
+        assert!(update(&mut e));
+    }
+
+    #[test]
+    fn a_battle_no_roll_asked_for_is_not_held() {
+        let _one = fresh();
+        let mut e = game();
+        want(HOLD);
+        EXE.set(&mut e.mem(), 1); // ffx-host's own request writes the same byte
+        assert!(update(&mut e));
+        // nor one put in a held one's place
+        let mut e = held();
+        SLOT_INDEX.set(&mut e.mem(), 0);
+        assert!(update(&mut e));
+    }
+
+    #[test]
+    fn a_room_change_takes_the_request_and_the_hold_with_it() {
+        let _one = fresh();
+        let mut e = held();
+        EXE.set(&mut e.mem(), 0); // MsBattleExeClear
+        assert_eq!(status(e.arena()).left_ms, 0);
+        assert!(!update(&mut e), "no battle, as the game has it");
+        e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
+        assert_eq!(status(e.arena()).left_ms, HOLD_MS as u32, "the next one is a new one");
+    }
+
+    #[test]
+    fn the_games_other_ways_into_a_battle_are_its_own() {
+        let _one = fresh();
+        let mut e = held();
+        assert_eq!(e.call_cdecl(BATTLE_EXE, &[1, 1, 1, 1]).unwrap(), 0x1234, "mode 1 is not the field's");
     }
 }

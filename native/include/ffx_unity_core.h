@@ -434,14 +434,22 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
  * never written: a wish for none is a veto on the roll, so the game's word holds again the moment it goes,
  * whatever a script did to it meanwhile. Story battles are never touched.
  *
- * ffxu_encounters_want: flags 1 wants no random battles, 0 the game's own way. It holds for 10 s after it was last
- * said: say it every frame while it is wanted. Always 1; g may be null. */
+ * A held battle is one a step's roll asked for: the game keeps asking, and the start waits for 8 s at most. Every way
+ * out of a hold is the game's own start.
+ *
+ * ffxu_encounters_want: flags 1 wants no random battles, 2 holds those that come, 0 is the game's own way; a call
+ * without 2 lets the one held now start. It holds for 10 s after it was last said: say it every frame while it is
+ * wanted. Always 1; g may be null. */
 int32_t ffxu_encounters_want(ffxu_game *g, uint32_t flags);
 typedef struct ffxu_encounters_state {
     uint32_t game_on;  /* the game's own switch */
     uint32_t mode;     /* the player's booster: 0 none, 1 normal, 2 frequent */
     uint32_t gear_on;  /* 0 while somebody wears No Encounters (it counts in mode 1 only) */
     uint32_t off;      /* 1 while the wish for none holds */
+    uint32_t hold;     /* 1 while the wish to hold them does */
+    uint32_t held;     /* battles held so far in this process: another number, another battle */
+    uint32_t label;    /* the held battle: map << 16 | formation; 0 when it cannot be read */
+    uint32_t left_ms;  /* how long it is still held at most; 0 when none is */
 } ffxu_encounters_state;
 /* Returns 1, or 0 without a running game or for a null out. */
 int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);

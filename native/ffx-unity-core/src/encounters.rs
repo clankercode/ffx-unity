@@ -54,6 +54,8 @@ pub struct Group {
     pub rate: u8,
     /// The map's first file's name in `cdrom.fnd` (empty without one).
     pub file: String,
+    /// Lane B614: its formations: each one's number and the weight the roll gives it now (the high nibble).
+    pub formations: Vec<(u8, u8)>,
 }
 
 /// The map a random encounter looks up now (`g_SaveData + 4`) and its
@@ -64,6 +66,41 @@ pub fn current(shared: &Shared) -> Option<(u16, Vec<Group>)> {
     let mem = Mem::new(shared.arena());
     let map: u16 = mem.get(JUMP_MAP)?;
     Some((map, groups(&mem, map)?))
+}
+
+/// Lane B614: the groups of encounter map `map` in the game's own table; `None` for a map without a field, or
+/// before the table is read. Map 0 is no map (`MsBtlListFieldNum`).
+#[must_use]
+pub fn of_map(arena: &Arc<Arena>, map: u16) -> Option<Vec<Group>> {
+    if map == 0 {
+        return None;
+    }
+    groups(&Mem::new(arena), map)
+}
+
+/// Lane B614: whether the game's own table has formation `label & 0xffff` on encounter map `label >> 16`, as
+/// `MsFldGetScene` looks a battle's label up.
+#[must_use]
+pub fn has_label(arena: &Arc<Arena>, label: u32) -> bool {
+    let (map, formation) = ((label >> 16) as u16, label & 0xffff);
+    of_map(arena, map)
+        .is_some_and(|g| g.iter().any(|g| g.formations.iter().any(|&(id, _)| u32::from(id) == formation)))
+}
+
+/// Lane B614: the label (`map << 16 | formation`) of what a roll picked: the field's place in the table, the group and the
+/// formation's place in it. `None` past the table's ends, or before it is read.
+#[must_use]
+pub fn label_of(arena: &Arc<Arena>, field: i16, group: u8, slot: u8) -> Option<u32> {
+    let mem = Mem::new(arena);
+    let fields: u32 = mem.get(FIELDS)?;
+    let field = u32::try_from(field).ok()?;
+    if fields == 0 || field >= u32::from(mem.get::<u16>(FIELD_COUNT)?) {
+        return None;
+    }
+    let map: i16 = mem.get(fields + field * FIELD_SIZE)?;
+    let map = u16::try_from(map).ok()?;
+    let (id, _) = *groups(&mem, map)?.get(usize::from(group))?.formations.get(usize::from(slot))?;
+    Some(u32::from(map) << 16 | u32::from(id))
 }
 
 /// What `MsBtlListFieldNum` and `MsBtlListGroup` find for map `map`.
@@ -87,10 +124,14 @@ fn groups(mem: &Mem, map: u16) -> Option<Vec<Group>> {
         let hi: u8 = mem.get(at + 2)?;
         let word = u16::from_le_bytes([lo, hi]);
         let rate: u8 = mem.get(at + 3)?;
+        let formations = (0..u32::from(n))
+            .map(|k| Some((mem.get(at + 5 + 2 * k)?, mem.get::<u8>(at + 6 + 2 * k)? >> 4)))
+            .collect::<Option<Vec<_>>>()?;
         out.push(Group {
             map: word,
             rate,
             file: map_file(mem, word).unwrap_or_default(),
+            formations,
         });
         at += 5 + 2 * u32::from(n);
     }
@@ -173,8 +214,64 @@ impl Mem {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::level_of;
+pub(crate) mod tests {
+    use super::*;
+    use ffx_host::exec::Exec;
+
+    /// Puts an encounter table into `e`'s memory: map 50 (one group, event only) and map 70 (two groups; the second:
+    /// rate 5, formations 4 and 9 at weights 3 and 7).
+    pub(crate) fn put_table(e: &Exec) {
+        const TABLE: u32 = 0x0200_1000;
+        const BLOCK: u32 = 0x0200_1100;
+        let mut mem = e.mem();
+        for (i, (map, offset)) in [(50i16, 0i16), (70, 0x20)].into_iter().enumerate() {
+            mem.write(TABLE + i as u32 * FIELD_SIZE, map);
+            mem.write(TABLE + i as u32 * FIELD_SIZE + 2, offset);
+        }
+        for (at, bytes) in [
+            (0, &[1u8, 1, /**/ 1, 0x02, 0x04, 0, 0, /**/ 77, 0x00][..]),
+            (0x20, &[3, 2, /**/ 1, 0x01, 0x04, 0, 1, /**/ 0, 0x11, /**/ 2, 0x03, 0x04, 5, 10, /**/ 4, 0x33, 9, 0x77]),
+        ] {
+            for (k, b) in bytes.iter().enumerate() {
+                mem.write(BLOCK + at + k as u32, *b);
+            }
+        }
+        mem.write(FIELDS, TABLE);
+        mem.write(BLOCKS, BLOCK);
+        mem.write(FIELD_COUNT, 2u16);
+    }
+
+    #[test]
+    fn a_label_is_looked_up_in_the_games_own_table() {
+        let e = crate::test_support::test_exec(ffx_host::table::Table::new());
+        let arena = e.arena();
+        assert!(!has_label(arena, 70 << 16 | 9), "before the table is read");
+        assert_eq!(label_of(arena, 0, 0, 0), None);
+        put_table(&e);
+        let g = of_map(arena, 70).expect("map 70");
+        assert_eq!(g.iter().map(|g| g.rate).collect::<Vec<_>>(), [0, 5]);
+        assert_eq!(g[1].formations, [(4, 3), (9, 7)]);
+        assert_eq!(of_map(arena, 0), None);
+        assert_eq!(of_map(arena, 71), None);
+        for (label, there) in [
+            (70 << 16, true),
+            (70 << 16 | 4, true),
+            (70 << 16 | 9, true),
+            (70 << 16 | 1, false), // a place in the group is no formation number
+            (50 << 16 | 77, true), // an event's battle, which no step leads to
+            (70 << 16 | 77, false),
+            (70 << 16 | 0x109, false),
+            (9, false),
+            (u32::MAX, false),
+        ] {
+            assert_eq!(has_label(arena, label), there, "{label:#x}");
+        }
+        assert_eq!(label_of(arena, 1, 1, 1), Some(70 << 16 | 9));
+        assert_eq!(label_of(arena, 0, 0, 0), Some(50 << 16 | 77));
+        for (field, group, slot) in [(-1, 0, 0), (2, 0, 0), (1, 2, 0), (1, 1, 2)] {
+            assert_eq!(label_of(arena, field, group, slot), None, "{field} {group} {slot}");
+        }
+    }
 
     #[test]
     fn a_map_files_level_is_the_folder_under_its_area() {
