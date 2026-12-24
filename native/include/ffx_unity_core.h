@@ -399,7 +399,8 @@ int32_t ffxu_hook_census_dump(void);
  * byte (0: no parity rule, the hash with the cue count). Turns are always counted as under ParityV1 (0x01), whatever
  * the rules: only cues the game accepted. Without ParityV1 the desktop mod counts every call, so after a refused cue
  * (a full input queue, rare) its later turn numbers are one higher than these.
- * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x02 ParityV2, 0x20 Pvp),
+ * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x20 Pvp, 0x02 ParityV2 without
+ * 0x01 ParityV1; lane B612: a battle not held at the load barrier starts without ParityV2, as its start says),
  * leaving the tap as it was. on == 0 disarms it (always 1); what was captured stays readable. */
 int32_t ffxu_battle_sync_arm(ffxu_game *g, int32_t on, uint32_t rules);
 #define FFXU_BATTLE_SYNC_BLOCK 0x68C0u
@@ -412,7 +413,7 @@ typedef struct ffxu_battle_start {
     int32_t first_strike;   /* -1 none forced, 1 the party, 2 the monsters */
     uint32_t encounter_a;   /* the encounter type's two bytes (MsBattleLabelExe's a and b) */
     uint32_t encounter_b;
-    uint32_t rules;         /* the rules byte the tap was armed with */
+    uint32_t rules;         /* the rules byte the battle is hashed under */
     uint32_t seed_digest;   /* FNV-1a 32 of the seed's 282 bytes: brnd, rnd, rnd2, rand_fixed (u16) */
     uint32_t block_digest;  /* FNV-1a 32 of the save block */
     uint32_t block_len;     /* FFXU_BATTLE_SYNC_BLOCK */
@@ -489,7 +490,7 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
 #define FFXU_BATTLE_REFUSED_NO_GAME 1
 #define FFXU_BATTLE_REFUSED_DISARMED 2
 #define FFXU_BATTLE_REFUSED_BAD_START 3 /* a size or a value the game cannot take */
-#define FFXU_BATTLE_REFUSED_RULES 4     /* rules other than ParityV1 0x01, NoGameOver 0x40, HashNoCues 0x80 */
+#define FFXU_BATTLE_REFUSED_RULES 4     /* rules other than ParityV1 0x01, ParityV2 0x02 with it, NoGameOver 0x40, HashNoCues 0x80 */
 #define FFXU_BATTLE_REFUSED_IN_BATTLE 5 /* a battle runs or is asked for */
 #define FFXU_BATTLE_REFUSED_LOCKED 6    /* the game takes no battle now */
 #define FFXU_BATTLE_REFUSED_BUSY 7      /* no field, a room change, a menu, a movie: later */

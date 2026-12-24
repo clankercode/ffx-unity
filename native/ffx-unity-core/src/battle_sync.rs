@@ -42,6 +42,7 @@ mod fiend; // lane B611 (mp-battle-api): what a monster can do
 mod gate; // lane B606: whose turn it is to choose
 mod house; // lane B611 (mp-battle-api): speed and pause while a battle is shared
 mod tables; // lane B611: whether two games have the same moves
+mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
@@ -229,22 +230,25 @@ fn state_hash(records: &[u8], rules: u8, tail: Tail) -> u32 {
     hash_tail(records.iter().fold(FNV_OFFSET, |h, r| hash_record(h, r)), rules, tail)
 }
 
-/// The same hash over the running battle's records, one record copied at a time.
-fn live_hash(mem: &impl ffx_bridge::Mem, rules: u8) -> u32 {
+/// The same hash over the running battle's records, one record copied at a time. `ai`: the monsters' private word
+/// ([`ai_stream::word`]); a battle that has none is hashed without the rule.
+fn live_hash(mem: &impl ffx_bridge::Mem, rules: u8, ai: Option<u32>) -> u32 {
     let top = CHR_TOP.get(mem);
     let mut record = [0u8; RECORD];
     let h = (0..SLOTS).fold(FNV_OFFSET, |h, slot| {
         mem.read_bytes(top.wrapping_add(slot * RECORD as u32), &mut record);
         hash_record(h, &record)
     });
-    // arm() refuses ParityV2, so the stream this build does not have is never hashed
-    let tail = Tail { rand_fixed: mem.read(RAND_FIXED), cues: mem.read(COMMAND_CUES), ai_stream: 0 };
+    let rules = if ai.is_some() { rules } else { rules & !RULE_PARITY_V2 };
+    let tail =
+        Tail { rand_fixed: mem.read(RAND_FIXED), cues: mem.read(COMMAND_CUES), ai_stream: ai.unwrap_or_default() };
     hash_tail(h, rules, tail)
 }
 
 /// The bytes [`live_hash`] goes over, for a recording (lane B606), so that two that split can say in which field: for
-/// each slot with an actor its number and its [`HASHED`] bytes, then `rand_fixed` and the cue count.
-fn live_state(mem: &impl ffx_bridge::Mem) -> Vec<u8> {
+/// each slot with an actor its number and its [`HASHED`] bytes, then `rand_fixed` and the cue count, and the monsters'
+/// private word if the battle has one.
+fn live_state(mem: &impl ffx_bridge::Mem, ai: Option<u32>) -> Vec<u8> {
     let top = CHR_TOP.get(mem);
     let mut record = [0u8; RECORD];
     let mut out = Vec::new();
@@ -254,6 +258,7 @@ fn live_state(mem: &impl ffx_bridge::Mem) -> Vec<u8> {
     }
     out.extend(mem.read::<u16>(RAND_FIXED).to_le_bytes());
     out.push(mem.read(COMMAND_CUES));
+    out.extend(ai.into_iter().flat_map(u32::to_le_bytes));
     out
 }
 
@@ -637,11 +642,11 @@ fn tell(change: impl FnOnce(&mut State)) {
 }
 
 /// Arms the tap for battles that start from now on, hashing under `rules` (the protocol's Start rules
-/// byte). False, with the tap left as it was, for rules it cannot hash truthfully: ParityV2 needs the
-/// monsters' private random stream (lane mp-ai-stream), a duel hashes more than the battle's state.
+/// byte). False, with the tap left as it was, for rules it cannot hash truthfully: ParityV2 without the ParityV1
+/// it builds on, a duel, which hashes more than the battle's state.
 pub fn arm(rules: u32) -> bool {
     let Ok(rules) = u8::try_from(rules) else { return false };
-    if rules & (RULE_PARITY_V2 | RULE_PVP) != 0 {
+    if rules & RULE_PVP != 0 || ai_stream::lacks_v1(u32::from(rules)) {
         return false;
     }
     let mut s = lock();
@@ -801,6 +806,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     start.seed_digest = fnv1a(FNV_OFFSET, &start.seed_bytes());
     start.block_digest = fnv1a(FNV_OFFSET, &block);
     let own_rules = drive::own_rules(&mem);
+    let not_here = ai_stream::rule_without_stream();
     tell(|s| {
         // the game freed a battle still running to start this one
         s.end(start.update, RESULT_ABORTED, 0, 0);
@@ -810,7 +816,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         s.battles = s.battles.wrapping_add(1).max(1);
         start.battle = s.battles;
-        start.rules = u32::from(s.rules | own_rules);
+        start.rules = u32::from((s.rules | own_rules) & !not_here);
         s.start = start;
         s.block = block;
         s.turn = Status::default();
@@ -827,16 +833,17 @@ fn on_regist_input_cue(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return ret;
     }
     let update = e.shared().clock.frame();
+    let ai = ai_stream::word();
     tell(|s| {
         if s.running {
             s.turn.turn += 1;
             s.turn.actor = args.arg(Conv::Cdecl, 0) & 0xff;
-            s.turn.hash = live_hash(&e.mem(), s.start.rules as u8);
+            s.turn.hash = live_hash(&e.mem(), s.start.rules as u8, ai);
             s.turn.update = update;
             let Status { actor, hash, .. } = s.turn;
             s.event(EVENT_TURN, update, [actor, hash, 0]);
             if s.recording && let Some(u) = s.unsaved.last_mut() {
-                u.state = Some(live_state(&e.mem()));
+                u.state = Some(live_state(&e.mem(), ai));
             }
         }
     });
@@ -1390,6 +1397,7 @@ mod tests {
         }
         drive::tests::register_game(&mut table);
         commands::tests::register_game(&mut table);
+        ai_stream::tests::register_game(&mut table);
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();
@@ -1568,10 +1576,10 @@ mod tests {
     #[test]
     fn rules_the_tap_cannot_hash_are_refused() {
         let _one = fresh();
-        assert!(!arm(0x03) && !arm(0x20) && !arm(0x100));
+        assert!(!arm(0x02) && !arm(0x20) && !arm(0x100));
         assert!((status().armed == 0), "a refusal leaves the tap as it was");
         assert!(arm(0x81) && (status().armed == 1));
-        assert!(!arm(0x02));
+        assert!(!arm(0x82));
         assert!((status().armed == 1) && lock().rules == 0x81);
         disarm();
         assert!((status().armed == 0));
