@@ -8,6 +8,7 @@ local Handover = require("lib.handover")
 local Battle = require("lib.battle")
 local BattleHud = require("lib.battle_hud")
 local Fiends = require("lib.fiend_master")
+local FiendUi = require("lib.fiend_ui")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
@@ -56,7 +57,7 @@ local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
-local battle, battle_hud -- the shared battles, and their window
+local battle, battle_hud, fiend_ui -- the shared battles, their window, and the one a fiend's player chooses in
 
 local function send(message)
   if not link then return false, "closed" end
@@ -162,6 +163,7 @@ function on.left(why, name)
   whereabouts:reset()
   battle:left()
   battle_hud:close()
+  fiend_ui:close()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
@@ -217,8 +219,10 @@ battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = 
     if shares then lobby:changed() end
   end,
   renew = function() announce:say() end,
-  fiend = function(slot)
-    for _, e in ipairs(ffxu.state.enemies) do if e.index == slot then return e.name end end
+  names = function()
+    local out = {}
+    for _, b in ipairs(ffxu.state.battlers) do out[b.index] = b.name end
+    return out
   end,
   say = function(text, told)
     say(text)
@@ -226,6 +230,7 @@ battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = 
     if not told then ffxu.ui.toast(text) end -- in a battle the window is not to be seen
   end }
 battle_hud = BattleHud.new(battle)
+fiend_ui = FiendUi.new(battle)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
@@ -570,11 +575,14 @@ ffxu.on("frame", function()
     window, fixed = costs()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
-    local fight, shown = 0, false
+    local fight, shown, picks = 0, false, 0
     TAKE = battle.open and TAKE_BATTLE or TAKE_ELSE
     if battle.open then -- (a room without shared battles pays for none of it)
-      fight, shown = battle:needs(now), not draws and battle_hud:due(now, busy)
-      spare = spare + fight + (shown and DRAWING_BATTLE or 0)
+      fight, picks = battle:needs(now), fiend_ui:due()
+      -- (a turn's time runs while its player waits for this window: the others have the next frame)
+      if picks > 0 and draws then draws, spare = false, spare - window end
+      shown = picks == 0 and not draws and battle_hud:due(now, busy)
+      spare = spare + fight + picks + (shown and DRAWING_BATTLE or 0)
     end
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
@@ -587,6 +595,7 @@ ffxu.on("frame", function()
     handover:answer()
     announce:tick()
     if battle.open then work = battle:tick(now, work, MOST_WORK - fixed - spare + fight) end
+    if picks > 0 then work = work + fiend_ui:update(picks) end
     if shown then
       battle_hud:draw(now)
       work = work + DRAWING_BATTLE

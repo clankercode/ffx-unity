@@ -42,7 +42,8 @@ function hud:draw(now)
   items[#items + 1] = { "button", v.host and "End the shared battle" or "Leave the shared battle",
     on_click = function() self.battle:leave() end }
   ffxu.ui.window(WINDOW, {
-    title = "Co-op battle", anchor = "top_left", x = 12, y = 60, width = 260, show = { "battle", "field" },
+    title = v.fiends and "Fiend Master battle" or "Co-op battle",
+    anchor = "top_left", x = 12, y = 60, width = 260, show = { "battle", "field" },
     avoid_hud = true, draggable = true, collapsible = true, remember = true, items = items,
   })
 end

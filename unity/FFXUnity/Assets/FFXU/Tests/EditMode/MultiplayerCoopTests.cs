@@ -509,6 +509,9 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 new Move { Id = 0x4006, Name = "Breath", Mp = 4, Scope = "group", Targets = new[] { 3u, 4u } },
             };
 
+            /// <summary>bs.fiend knows of nothing that any fiend here could do.</summary>
+            public bool Mum;
+
             public string Role, Aborted;
             public uint Rules;
             public bool Held, Going, Loaded, InBattle, Shared, Borrowed, Over;
@@ -574,7 +577,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                         if (!Allowed || !Held) return Nil(Allowed ? NotHeld : "network mods are off");
                         int actor = (int)a[1].Number;
                         var moves = IsFiend(actor) && InBattle ? Moves(actor) : null;
-                        return moves == null ? Nil("no monster fights in that slot") : name == "fiend" ? Fiend(actor, moves) : FiendCommand(actor, moves, (int)a[2].Number, a.Count > 3 ? a[3] : DynValue.Nil);
+                        return moves == null ? Nil("no monster fights in that slot") : name == "fiend" ? Fiend(actor, Mum ? new Move[0] : moves) : FiendCommand(actor, moves, (int)a[2].Number, a.Count > 3 ? a[3] : DynValue.Nil);
                     case "read_start": return Unreadable != null ? Nil(Unreadable) : Read(a[1].String);
                     case "poll":
                         var list = new Table(Lua);
@@ -731,6 +734,10 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 return DynValue.NewTable(t);
             }
 
+            /// <summary>The game refuses so many instincts; and why it refuses the player's own commands.</summary>
+            public int NoPlain;
+            public string NoCommand;
+
             /// <summary>Happens just before the next command reaches the game.</summary>
             public Action Late;
 
@@ -742,6 +749,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 bool own = !options.IsNil() && Only(options, "command", "own", "point").Get("own").CastToBool();
                 uint point = !options.IsNil() && options.Table.Get("point") is { Type: DataType.Number } p ? (uint)p.Number : 0;
                 if (!Shared) return No(None);
+                if (block == null && NoPlain > 0) { NoPlain--; return No("the game refused the command"); }
+                if (block != null && own && NoCommand != null) return No(NoCommand);
                 if (gil < 0) return No("the gil is out of range");
                 if (block != null && IsFiend(actor) && BadFiendCommand(block) is { } bad) return No(bad);
                 if (Seats[actor] == "ai") return No("the actor has no other player");
@@ -925,6 +934,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public bool Deaf, Idle, Frozen;
             /// <summary>The player picks after the mod has asked what happened, in the frame whose instinct would come next.</summary>
             public bool Late;
+            /// <summary>What else this player does in a frame, when they are not idle.</summary>
+            public Action<Player> Acts;
             /// <summary>What this player picks.</summary>
             public byte Pick = 0x30;
             public int Read;
@@ -982,6 +993,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 if (Frozen) return;
                 Game.Tick();
                 if (Game.Menu >= 0 && !Idle) Game.Choose(Pick);
+                if (!Idle) Acts?.Invoke(this);
                 Game.Late = Late ? (() => { if (Game.Menu >= 0) Game.Choose(Pick, late: true); }) : (Action)null;
                 Host.BeginFrame();
                 Host.PollNet();
