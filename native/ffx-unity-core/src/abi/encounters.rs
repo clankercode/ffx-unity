@@ -121,4 +121,32 @@ mod tests {
         assert_eq!(answer(|_| Err("no".into())), (2, "no".into()));
         assert_eq!(answer(|_| panic!("planted")), (-1, "panic in native plugin".into()));
     }
+
+    /// The comments of this lane's header block send a reader only to calls that a header declares.
+    #[test]
+    fn the_header_names_only_calls_that_exist() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../include");
+        let (mut declared, mut core) = (std::collections::HashSet::new(), String::new());
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code: String = text.split("/*").map(|part| part.split_once("*/").map_or(part, |p| p.1)).collect();
+            declared.extend(calls(&code));
+            if path.ends_with("ffx_unity_core.h") {
+                core = text;
+            }
+        }
+        let from = core.find("/* Lane B614 (mp-encounters)").expect("the lane's block");
+        let to = from + core[from..].find("int32_t ffxu_field_warp(").expect("its last call");
+        let named = calls(&core[from..to]);
+        assert!(named.contains("ffxu_encounters_want") && declared.contains("ffxu_encounters_want"));
+        assert_eq!(named.difference(&declared).collect::<Vec<_>>(), [""; 0]);
+    }
+
+    fn calls(text: &str) -> std::collections::HashSet<String> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| w.starts_with("ffxu_"))
+            .map(str::to_owned)
+            .collect()
+    }
 }

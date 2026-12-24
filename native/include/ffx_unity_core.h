@@ -459,8 +459,9 @@ int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
  * rolls by now, else the shipped default). */
 int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
 /* Whether the game's own tables have the battle `label` (map << 16 | formation): 1 yes, 0 no, -1 when nobody can tell
- * (no running game, or its tables are not read yet). Ask it for every label another player sent, before
- * ffxu_battle_sync_drive_start: MsBattleLabelExe takes an unknown one without a word. */
+ * (no running game, or its tables are not read yet). Ask it for every label another player sent, before a
+ * battle is started by it: the game's own MsBattleLabelExe takes an unknown one without a word. (Nothing here starts
+ * one yet: this is for the battle drive to come, lane B611.) */
 int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
 /* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title,
  * opening or game over screen, none of the leftover rooms 0 to 2, and only an entrance the room's own event script has.

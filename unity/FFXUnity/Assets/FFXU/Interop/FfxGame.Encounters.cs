@@ -114,7 +114,7 @@ namespace FFXU.Interop
         /// <summary>
         /// Whether the game's own tables have the battle <paramref name="label"/> (map &lt;&lt; 16 | formation); null while
         /// nobody can tell. For every label another player sent, before a battle is started by it: the game takes an
-        /// unknown one without a word. (API 61's <c>bs.begin(label, first_strike)</c> and <c>apply_start</c>, lane B611.)
+        /// unknown one without a word. (No caller yet: it is for lane B611's API 61.)
         /// </summary>
         public bool? BattleLabelExists(uint label)
         {
