@@ -13,7 +13,10 @@ use serde_json::Value;
 
 use super::super::drive::tests::{end_battle, in_field, loading, steps};
 use super::super::tests::{FIELDS, fresh};
-use super::super::{BATTLE_END_CALLBACK, BATTLE_EXE, BRND, Start, arm, disarm, drive, go, reset};
+use super::super::{
+    BATTLE_END_CALLBACK, BATTLE_EXE, BRND, COMMAND_CUES, HASHED, LIVE, RAND_FIXED, RECORD, REGIST_INPUT_CUE, SLOTS,
+    Start, Tail, arm, disarm, drive, go, hold, reset, start_into, state_hash, status,
+};
 use super::*;
 use crate::battle_routes::{NATIVE_RANDOM, NATIVE_RANDOM16};
 
@@ -394,4 +397,127 @@ fn a_driven_start_takes_the_rule_only_with_parity_v1() {
     let _one = fresh();
     let with = |rules| drive::check(&Start { scene: 1, rules, ..Start::default() }, None, 0).is_ok();
     assert_eq!([0x01, 0x03, 0x83, 0xc3, 0x02, 0x82].map(with), [true, true, true, true, false, false]);
+}
+
+// ---- the state hash
+
+/// A battle this game starts itself, held under the armed rules and let go; its Start. `word` is its `brnd[2]`.
+fn hosted(e: &mut Exec, word: u32) -> Start {
+    assert!(hold(true));
+    e.mem().write(BRND + 8, word);
+    e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+    steps(e, 3);
+    assert!(go());
+    steps(e, 3);
+    assert_eq!(STATUS.get(&e.mem()), 1);
+    start_into(None).unwrap()
+}
+
+/// The hash of a turn that is accepted now.
+fn turn_hash(e: &mut Exec) -> u32 {
+    let turn = status().turn;
+    e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+    assert_eq!(status().turn, turn + 1);
+    status().hash
+}
+
+/// The hash worked out from the test game's memory, with `word` for the stream.
+fn hash_with(e: &Exec, rules: u8, word: u32) -> u32 {
+    let mut records = vec![0; RECORD * SLOTS as usize];
+    e.mem().read_bytes(CHR_TOP.get(&e.mem()), &mut records);
+    let tail = Tail { rand_fixed: e.mem().read(RAND_FIXED), cues: e.mem().read(COMMAND_CUES), ai_stream: word };
+    state_hash(&records, rules, tail)
+}
+
+#[test]
+fn a_turns_hash_ends_with_the_private_word() {
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    // a guest
+    let mut ours = Stream::new(begun(&mut e, BOTH).brnd[2]);
+    for _ in 0..4 {
+        assert_eq!(turn_hash(&mut e), hash_with(&e, 3, ours.state()));
+        // the picture's draws are not hashed, the monsters' are
+        ask(&mut e, IDLE, NATIVE_RANDOM16, 0);
+        assert_eq!(turn_hash(&mut e), hash_with(&e, 3, ours.state()));
+        ask(&mut e, TURN, NATIVE_RANDOM16, 0);
+        ours.random16();
+    }
+    end_battle(&mut e);
+    // and its host
+    assert!(arm(BOTH));
+    let s = hosted(&mut e, 0x0123_4567);
+    assert_eq!((s.rules, s.brnd[2]), (BOTH, 0x0123_4567));
+    assert_eq!(turn_hash(&mut e), hash_with(&e, 3, 0x0123_4567));
+    assert!(private(&mut e));
+}
+
+#[test]
+fn a_battle_without_a_stream_never_says_it_has_one() {
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    begun(&mut e, BOTH);
+    end_battle(&mut e);
+    // armed with the rule, but nobody holds the battle: nothing is restored, and the monsters draw as ever
+    assert!(arm(BOTH) && hold(false));
+    e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+    steps(&mut e, 3);
+    assert_eq!(STATUS.get(&e.mem()), 1);
+    assert_eq!(start_into(None).unwrap().rules, 0x01, "its Start does not carry the rule");
+    assert!(!private(&mut e));
+    assert_eq!(turn_hash(&mut e), hash_with(&e, 1, 0));
+    end_battle(&mut e);
+    // a held battle that was left is hashed without the word, too
+    loading(&mut e, BOTH);
+    steps(&mut e, 3);
+    drive::let_go(1);
+    steps(&mut e, 3);
+    assert_eq!(turn_hash(&mut e), hash_with(&e, 1, 0));
+}
+
+#[test]
+fn the_tap_takes_the_rule_only_with_parity_v1() {
+    let _one = fresh();
+    assert_eq!([0x03, 0x83, 0x02, 0x82, 0x23].map(arm), [true, true, false, false, false]);
+}
+
+/// Each published case as a turn of a battle: its actors, its tail and its stream in the test game's memory.
+#[test]
+fn a_battles_hash_agrees_with_the_published_vectors() {
+    let Some(doc) = vectors("the hash of a battle's turn") else { return };
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    begun(&mut e, BOTH);
+    end_battle(&mut e);
+    let (mut with, mut without) = (0, 0);
+    for case in list(&doc, "battle_hash") {
+        let v2 = case["v2"].as_bool().unwrap();
+        assert!(arm(if v2 { BOTH } else { 1 }));
+        hosted(&mut e, word(&case["ai_stream"]));
+        let mut records = vec![0; RECORD * SLOTS as usize];
+        for slot in list(case, "slots") {
+            let at = RECORD * word(&slot["slot"]) as usize;
+            records[at + LIVE] = 1;
+            for (&(off, len), part) in HASHED.iter().zip(list(slot, "parts")) {
+                let part = part.as_str().unwrap();
+                assert_eq!(part.len(), 2 * len);
+                for k in 0..len {
+                    records[at + off + k] = u8::from_str_radix(&part[2 * k..2 * k + 2], 16).unwrap();
+                }
+            }
+        }
+        let mut mem = e.mem();
+        mem.write_bytes(CHR_TOP.get(&mem), &records);
+        mem.write(RAND_FIXED, word(&case["rand_fixed"]) as u16);
+        mem.write(COMMAND_CUES, number(&case["cues"]) as u8);
+        assert_eq!(turn_hash(&mut e), word(&case["hash"]), "{}", case["name"]);
+        e.mem().write_bytes(CHR_TOP.get(&e.mem()), &vec![0; records.len()]);
+        end_battle(&mut e);
+        *if v2 { &mut with } else { &mut without } += 1;
+    }
+    eprintln!("published battle hashes played: {with} with the stream, {without} without, equal");
+    assert!(with >= 6 && without >= 4);
 }

@@ -49,8 +49,7 @@ impl Stream {
         Self { state: seed }
     }
 
-    #[cfg(test)]
-    pub(super) const fn state(self) -> u32 {
+    const fn state(self) -> u32 {
         self.state
     }
 
@@ -142,6 +141,21 @@ impl AiStream {
         let (block, manager) = (usize::from(ae >> 4), ae & 0xf);
         manager == MONSTER_FILES && self.workers.get(block).copied().flatten() == Some(u32::from(index))
     }
+}
+
+/// The stream's word, for the state hash: `None` while the battle has no stream.
+pub(super) fn word() -> Option<u32> {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    drive().battle.as_ref()?.ai.map(|ai| ai.stream.state())
+}
+
+/// The rule that a battle starting now cannot keep, whatever the tap was armed with: without a hold at the load
+/// barrier there is no restore, so no stream. The tap leaves it out of the battle's Start.
+pub(super) fn rule_without_stream() -> u8 {
+    let d = drive();
+    if d.battle.is_some() || d.hold { 0 } else { RULE_PARITY_V2 }
 }
 
 /// Registered with the drive's hooks.
