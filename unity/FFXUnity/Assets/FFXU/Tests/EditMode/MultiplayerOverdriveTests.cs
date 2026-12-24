@@ -1213,5 +1213,311 @@ namespace FFXU.Tests
             g.Native.Battle();
             Assert.That((g.Say("c.off"), g.Native.Open(0), g.Wire(Seven, Limit(0, battle: Battle + 1)).Ok), Is.EqualTo(("nil", true, true)));
         }
+
+        // ---- several games in one room ----------------------------------------------------------------------------------
+
+        /// <summary>Games that share a battle, and the relay between them: one order for all, nobody's own back.</summary>
+        private sealed class Room
+        {
+            public readonly List<Game> Games;
+            /// <summary>All that went over the relay: from whom, and the payload.</summary>
+            public readonly List<(uint From, byte[] Payload)> Log = new List<(uint, byte[])>();
+            private readonly Dictionary<uint, int> _read = new Dictionary<uint, int>(), _given = new Dictionary<uint, int>();
+            /// <summary>Those the relay's messages do not reach for now.</summary>
+            public readonly HashSet<uint> Late = new HashSet<uint>();
+
+            public Room(string dir, uint[] seats, uint host, bool turns, params uint[] ids)
+            {
+                Games = ids.Select(id => new Game(dir, id)).ToList();
+                foreach (var g in Games)
+                {
+                    (_read[g.Id], _given[g.Id]) = (0, 0);
+                    Assert.That(g.Start(seats, host, turns).Ok, Is.True);
+                    g.Native.Battle();
+                }
+            }
+
+            public Game this[uint id] => Games.Single(g => g.Id == id);
+
+            public void Frame(double ms = 16)
+            {
+                foreach (var g in Games.OrderBy(x => x.Id))
+                {
+                    for (; _read[g.Id] < g.Sent.Count; _read[g.Id]++)
+                    {
+                        byte[] f = g.Sent[_read[g.Id]];
+                        Assert.That((f[0], f[1], BitConverter.ToUInt32(f, 2), f[6], BitConverter.ToInt32(f, 7)), Is.EqualTo(((byte)6, (byte)3, 0u, (byte)0, f.Length - 11)), "a relay to the others on channel 3");
+                        Log.Add((g.Id, f.Skip(11).ToArray()));
+                    }
+                }
+                foreach (var g in Games)
+                {
+                    for (; !Late.Contains(g.Id) && _given[g.Id] < Log.Count; _given[g.Id]++)
+                        if (Log[_given[g.Id]].From != g.Id) g.Hear(Log[_given[g.Id]].From, Log[_given[g.Id]].Payload);
+                    g.Frame(ms);
+                }
+            }
+
+            public void Frames(int n, double ms = 16) { for (int i = 0; i < n; i++) Frame(ms); }
+        }
+
+        private Room Three(bool turns = false, uint[] seats = null) => new Room(_dir, seats ?? Seats(), Host, turns, Host, Seven, Twelve, Ours);
+
+        private static IEnumerable<TestCaseData> Overdrives()
+        {
+            foreach (int count in new[] { 0, 1 })
+            {
+                yield return new TestCaseData(Seven, (byte)0, Limit(0, count: count, x: 1.8f, y: 3)).SetName("Swordplay, count " + count);
+                yield return new TestCaseData(Twelve, (byte)2, Limit(2, count: count, x: 3.2f)).SetName("Bushido, count " + count);
+            }
+            yield return new TestCaseData(Ours, (byte)5, Limit(5, count: 16, x: 0, y: 0)).SetName("Fury, 16 hits");
+            foreach (var (reel, name) in new[] { (0, "Element"), (1, "Attack"), (2, "Status"), (3, "Aurochs") })
+                yield return new TestCaseData(Twelve, (byte)4, Reel(symbols: Spin(reel, 9, 0, 10), time: 17.433332f)).SetName(name + " Reels");
+        }
+
+        [TestCaseSource(nameof(Overdrives))]
+        public void WhatItsPlayerScoresEveryGameGoesOnWith(uint owner, byte chr, byte[] result)
+        {
+            var room = Three();
+            for (int seq = 1; seq <= 2; seq++)
+            {
+                foreach (var g in room.Games) Assert.That(g.Native.Open(chr), Is.EqualTo(g.Id != owner), "only the owner plays");
+                room.Frames(100);
+                foreach (var g in room.Games) Assert.That((g.Waiting, g.Native.Dealt.Count), Is.EqualTo((chr + " " + owner + " " + (g.Id != owner ? "true" : "false"), seq - 1)));
+                room[owner].Native.Play(chr, result);
+                room.Frames(3);
+                byte[] sent = With(result, 6, BitConverter.GetBytes(seq));
+                Assert.That(room.Log.Count, Is.EqualTo(seq));
+                Assert.That((room.Log.Last().From, FakeRelay.Hex(room.Log.Last().Payload)), Is.EqualTo((owner, FakeRelay.Hex(sent))));
+                foreach (var g in room.Games)
+                {
+                    Assert.That(g.Native.Dealt.Last(), Is.EqualTo(((int)chr, seq, g.Id == owner ? "player" : "owner", FakeRelay.Hex(result.Skip(10).ToArray()))), "player " + g.Id);
+                    Assert.That(g.Waiting, Is.EqualTo("nil"));
+                    if (g.Id != owner) Assert.That(g.Native.Applied.Last(), Is.EqualTo((FakeRelay.Hex(sent), (string)null)), "the very bytes, taken");
+                }
+            }
+        }
+
+        [Test]
+        public void WhoLeavesInTheMiddleOfItMissesForAll()
+        {
+            var room = Three();
+            foreach (var g in room.Games) g.Native.Open(0, 3);
+            room.Frames(20);
+            room.Games.Remove(room[Seven]);
+            room.Frames(20);
+            Assert.That(room.Games.All(g => g.Native.Waits(0)), Is.True, "nothing moves before the host's word");
+            foreach (var g in room.Games) g.Reseat(Seats(s => (s[0], s[3]) = (Host, Host)), Host);
+            Assert.That((room[Host].Native.Mask, room[Ours].Native.Mask), Is.EqualTo(("0 1 3", "5 6")));
+            room.Frames(3);
+            byte[] miss = Limit(0, count: 0, x: 0, y: 3);
+            Assert.That(room.Log.Select(l => (l.From, FakeRelay.Hex(l.Payload))), Is.EqualTo(new[] { (Host, FakeRelay.Hex(miss)) }));
+            foreach (var g in room.Games)
+                Assert.That(g.Native.Dealt.Single(), Is.EqualTo((0, 1, g.Id == Host ? "handover" : "owner", FakeRelay.Hex(miss.Skip(10).ToArray()))), "player " + g.Id);
+            Assert.That(room.Games.All(g => g.Waiting == "nil"), Is.True);
+        }
+
+        [Test]
+        public void TheHostsWordForWhoLeftCountsBeforeTheSeatHasMovedHere()
+        {
+            var g = InBattle();
+            g.Native.Open(0);
+            g.Frame();
+            Assert.That(g.Wire(Host, Limit(0, count: 0, x: 0, y: 0)).Ok, Is.True);
+            g.Frame();
+            Assert.That(g.Native.Dealt.Single().From, Is.EqualTo("owner"));
+        }
+
+        [Test]
+        public void ReelsWhosePlayerLeavesAreTheHostsToStop()
+        {
+            var room = Three();
+            foreach (var g in room.Games) g.Native.Open(4);
+            room.Frames(20);
+            room.Games.Remove(room[Twelve]);
+            foreach (var g in room.Games) g.Reseat(Seats(s => (s[2], s[4]) = (Host, Host)), Host);
+            Assert.That((room[Host].Waiting, room[Ours].Waiting), Is.EqualTo(("4 9 false", "4 9 true")));
+            room.Frames(20);
+            Assert.That(room.Log, Is.Empty);
+            byte[] stopped = Reel(symbols: Spin(1));
+            room[Host].Native.Play(4, stopped);
+            room.Frames(3);
+            Assert.That(room.Log.Select(l => (l.From, FakeRelay.Hex(l.Payload))), Is.EqualTo(new[] { (Host, FakeRelay.Hex(stopped)) }));
+            Assert.That(room.Games.Select(g => g.Native.Dealt.Single().Result).Distinct().Single(), Is.EqualTo(FakeRelay.Hex(stopped.Skip(10).ToArray())));
+        }
+
+        [Test]
+        public void NobodyWaitsLongerThanAMinute()
+        {
+            var room = Three();
+            foreach (var g in room.Games) g.Native.Open(0, 3);
+            room.Games.Remove(room[Seven]); // it hangs, and nobody has noticed
+            room.Frames(59, 1000);
+            Assert.That(room.Games.All(g => g.Native.Waits(0)), Is.True);
+            room.Frames(3, 1000);
+            foreach (var g in room.Games)
+            {
+                Assert.That((g.Native.Dealt.Single().From, g.Waiting, g.Sent.Count), Is.EqualTo(("timeout", "nil", 0)), "each game's own miss");
+                Assert.That(g.Wire(Seven, Limit(0)).Ok, Is.False, "too late now");
+                Assert.That(g.List("logs").Single(), Does.Contain("no result came"));
+            }
+        }
+
+        [Test]
+        public void AGameThatIsBehindUsesWhatCameEarly()
+        {
+            var room = Three();
+            var early = new[] { Limit(0, 1, 1, 0.5f, 3), Limit(0, 2, 0, 0, 3), Limit(0, 3, 1, 2.5f, 3) };
+            for (int i = 0; i < 3; i++)
+            {
+                foreach (var g in room.Games.Where(g => g.Id != Ours)) g.Native.Open(0, 3);
+                room.Frame();
+                room[Seven].Native.Play(0, early[i]);
+                room.Frames(3);
+            }
+            Assert.That((room[Ours].Native.Dealt.Count, room[Ours].Native.Queued), Is.EqualTo((0, 3)));
+            for (int i = 0; i < 3; i++) { room[Ours].Native.Open(0, 3); room.Frames(2); }
+            Assert.That(room[Ours].Native.Dealt.Select(d => d.Result), Is.EqualTo(room[Seven].Native.Dealt.Select(d => d.Result)));
+            Assert.That(room[Host].Native.Dealt.Select(d => d.Result), Is.EqualTo(room[Seven].Native.Dealt.Select(d => d.Result)));
+        }
+
+        [Test]
+        public void TakingTurnsEachGameKnowsWhoPlaysIt()
+        {
+            var room = Three(turns: true);
+            byte chr = 0;
+            foreach (uint who in new[] { Ours, Seven, Host, Twelve, Ours })
+            {
+                chr = chr switch { 0 => 5, 5 => 4, 4 => 2, _ => 0 };
+                foreach (var g in room.Games) g.Turn(who);
+                foreach (var g in room.Games) Assert.That(g.Native.Open(chr), Is.EqualTo(g.Id != who));
+                room.Frames(5);
+                room[who].Native.Play(chr, chr == 4 ? Reel() : Limit(chr));
+                room.Frames(3);
+                Assert.That(room.Log.Last().From, Is.EqualTo(who));
+                Assert.That(room.Games.Select(g => g.Native.Dealt.Last().Result).Distinct().Count(), Is.EqualTo(1));
+                Assert.That(room.Games.Select(g => g.Native.Dealt.Last().From), Is.EquivalentTo(new[] { "player", "owner", "owner", "owner" }));
+            }
+            Assert.That(room.Log.Count, Is.EqualTo(5));
+        }
+
+        // ---- floods -------------------------------------------------------------------------------------------------------
+
+        /// <summary>What a hostile member may think of, one after another.</summary>
+        private static byte[] Hostile(string kind, int n)
+        {
+            switch (kind)
+            {
+                case "garbage": return Enumerable.Range(0, 302).Select(i => (byte)(i * 31 + n)).ToArray();
+                case "long": return With(new byte[4096], 0, 12);
+                case "another battle's": return Reel(battle: Battle + 1);
+                case "said again": return Reel();
+                case "far ahead": return Reel(9 + n);
+                case "one after another": return n % 2 == 0 ? Reel(1 + n / 2 % 16) : Limit(2, 1 + n / 2 % 16);
+                case "bad at the very end": return Reel(1 + n % 8, start: float.NaN);
+                case "of every sort": return Hostile(new[] { "garbage", "another battle's", "one after another", "said again", "bad at the very end", "far ahead" }[n % 6], n);
+                default: throw new ArgumentException(kind);
+            }
+        }
+
+        [TestCase("garbage")]
+        [TestCase("long")]
+        [TestCase("another battle's")]
+        [TestCase("said again")]
+        [TestCase("far ahead")]
+        [TestCase("one after another")]
+        [TestCase("bad at the very end")]
+        [TestCase("of every sort")]
+        public void AFloodCostsAFrameLittleAndTheOthersNothing(string kind)
+        {
+            foreach (string who in new[] { "a stranger", "one player", "everybody" })
+            {
+                var g = InBattle();
+                var senders = who == "a stranger" ? new[] { Stranger } : who == "one player" ? new[] { Twelve } : new[] { Twelve, Host, Seven, Ours, Spectator, Master };
+                long most = 0;
+                int told = 0;
+                for (int frame = 0; frame < 60; frame++)
+                {
+                    for (int i = 0; i < 200; i++) g.Hear(senders[i % senders.Length], Hostile(kind, frame * 200 + i));
+                    // (last of all, and heard all the same)
+                    if (who != "everybody" && !g.Native.Waits(0)) { g.Native.Open(0); g.Hear(Seven, Limit(0, ++told)); }
+                    g.Frame();
+                    most = Math.Max(most, g.Mod.Budget.Steps);
+                    Assert.That(g.Run("return #c.row").Number, Is.LessThanOrEqualTo(32), "what waits");
+                }
+                if (who != "everybody")
+                {
+                    Assert.That(g.Native.Dealt.Select(d => (d.Chr, d.Seq, d.From)), Is.EqualTo(Enumerable.Range(1, g.Native.Dealt.Count).Select(i => (0, i, "owner"))));
+                    Assert.That(g.Native.Dealt.Count, Is.GreaterThan(20), "none waits more than a few frames");
+                }
+                TestContext.WriteLine($"{kind}, {who}: {most} steps in a frame of 200");
+                Assert.That(most, Is.LessThan(10000), $"{kind}, {who}");
+            }
+        }
+
+        [Test]
+        public void ManyAtOnceAreAllUsedInTheirOrder()
+        {
+            // a game that stood still for long hears everybody at once: nothing true is lost, and the first still counts
+            var g = InBattle(Seats(s => s[5] = Host));
+            var all = new[] { (Seven, Limit(0, 1)), (Twelve, Limit(2, 1)), (Twelve, Reel(1)), (Host, Limit(5, 1, 9)), (Host, Limit(0, 1, 0)), (Seven, Limit(0, 2)), (Host, Limit(2, 1, 0)), (Twelve, Limit(2, 2)) };
+            foreach (var (from, body) in all) g.Hear(from, body);
+            for (int i = 0; i < 10; i++) g.Frame();
+            Assert.That(g.Native.Applied, Is.EqualTo(new[] { 0, 1, 2, 3, 5, 7 }.Select(i => (FakeRelay.Hex(all[i].Item2), (string)null))));
+            // who had the seat when it came is who counts, though it moves before it is looked at
+            var h = InBattle();
+            foreach (var (from, body) in new[] { (Seven, Limit(0, 1)), (Seven, Limit(0, 2)), (Seven, Limit(0, 3)) }) Assert.That(h.Wire(from, body).Ok, Is.True);
+            h.Reseat(Seats(s => (s[0], s[3]) = (Host, Host)), Host);
+            for (int i = 0; i < 3; i++) h.Frame();
+            Assert.That(h.Native.Applied.Count, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void SeveralWhoSendNonsenseTogetherFillNothingUp()
+        {
+            // each holds a seat, so each is looked at; all of it reads until the last bytes
+            var g = InBattle(Seats(s => (s[0], s[2], s[4], s[5]) = (Seven, Twelve, 30, 31)));
+            var senders = new (uint From, Func<int, byte[]> Body)[]
+            {
+                (Seven, n => Limit(0, 1 + n % 8, y: float.NaN)), (Twelve, n => Limit(2, 1 + n % 8, y: float.NaN)),
+                (30, n => Reel(1 + n % 8, start: float.NaN)), (31, n => Limit(5, 1 + n % 8, y: float.NaN)), (Host, n => Limit(0, 1 + n % 8, x: float.NaN)),
+            };
+            int most = 0;
+            for (int frame = 0; frame < 300; frame++)
+            {
+                foreach (var (from, body) in senders) for (int i = 0; i < 10; i++) g.Hear(from, body(i));
+                g.Frame();
+                most = Math.Max(most, (int)g.Run("return #c.row").Number);
+            }
+            Assert.That(most, Is.InRange(1, 32));
+            for (int i = 0; i < 40; i++) g.Frame();
+            Assert.That((g.Run("return #c.row").Number, g.Native.Applied.Count), Is.EqualTo((0.0, 0)));
+            foreach (var (from, _) in senders) Assert.That(g.Wire(from, Limit(0)).Ok, Is.False, from + " is not heard any more in this battle");
+            g.End();
+            g.Native.Over();
+            g.Start(Seats(), Host, battle: Battle + 1);
+            Assert.That(g.Wire(Seven, Limit(0, battle: Battle + 1)).Ok, Is.True, "but in the next");
+        }
+
+        [Test]
+        public void AFrameThatHasMuchToTellStaysSmallToo()
+        {
+            var g = InBattle();
+            long idle = g.Mod.Budget.Steps;
+            void Burst() { for (int i = 0; i < 16; i++) { g.Native.Open(5); g.Native.Play(5, Limit(5, count: 16)); } }
+            Burst();
+            g.Frame();
+            long own = g.Mod.Budget.Steps;
+            Assert.That(own, Is.LessThan(10000));
+            for (int i = 0; i < 10; i++) g.Frame();
+            Assert.That(g.Sent.Count, Is.EqualTo(16), "a few a frame, none lost");
+            Assert.That(g.Mod.Budget.Steps, Is.LessThan(200), "nothing to do");
+            // and a flood in the same frame: more than any game brings about, and still nothing a mod is stopped for
+            Burst();
+            for (int i = 0; i < 200; i++) g.Hear(i % 2 == 0 ? Twelve : Host, Hostile("one after another", i));
+            g.Frame();
+            TestContext.WriteLine($"idle {idle}, 16 events {own}, with a flood {g.Mod.Budget.Steps}");
+            Assert.That(g.Mod.Budget.Steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
     }
 }
