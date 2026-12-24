@@ -38,7 +38,9 @@ namespace FFXU.Tests
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>The mod's libraries in a mod's sandbox with <paramref name="main"/> in place of its main.lua.</summary>
-        private Script Libraries(string main = "")
+        private Script Libraries(string main = "") => Libraries(main, out _);
+
+        private Script Libraries(string main, out ModHost host)
         {
             string folder = Path.Combine(_dir, "mods", Id);
             Directory.CreateDirectory(Path.Combine(folder, "lib"));
@@ -46,7 +48,7 @@ namespace FFXU.Tests
                 File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
             File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
             File.WriteAllText(Path.Combine(folder, "main.lua"), main);
-            var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
+            host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
             host.LoadAll(Path.Combine(_dir, "mods"));
             Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
             return host.Find(Id).Script;
@@ -456,6 +458,282 @@ namespace FFXU.Tests
             p.Say(p.Walk(7, 2));
             p.Frames(5);
             Assert.That(p.Marker("player-7"), Is.Not.Null, "there is room again");
+        }
+
+        // ---- pings and waypoints ------------------------------------------------------------------------------------------
+
+        /// <summary>What stands over the field: icon, text and place of each label, in the order they came.</summary>
+        private static string Labels(Player p) =>
+            string.Join("; ", p.Host.WorldLabels.Labels.Select(l => $"{l.Icon} {l.Text} {l.Room} {l.Field.x:0.##},{l.Field.y:0.##},{l.Field.z:0.##}"));
+        private static List<(byte Channel, uint Target, byte Flags, byte[] Payload)> Marks(Player p) => p.Relays().Where(r => r.Channel == 6).ToList();
+        private static void Press(Player p, string key) { p.Host.BoundKey(Id, key); p.Frame(); }
+        private static ushort Seq(byte[] payload) => BitConverter.ToUInt16(payload, 4);
+
+        [Test]
+        public void ThePingKeyPointsAheadOfUsAndTheOthersAreTold()
+        {
+            using var p = new Player(_dir);
+            p.Leader(10, -2, 20, Mathf.PI / 2);
+            Press(p, "ping");
+            var sent = Marks(p).Single();
+            Assert.That((sent.Target, sent.Flags), Is.EqualTo((0u, (byte)0)), "to the others, not kept by the relay");
+            var at = new Vector3(BitConverter.ToSingle(sent.Payload, 8), BitConverter.ToSingle(sent.Payload, 12), BitConverter.ToSingle(sent.Payload, 16));
+            Assert.That(Vector3.Distance(at, new Vector3(10, -2, 50)), Is.LessThan(0.001f), "thirty units along the way we face");
+            Assert.That(FakeRelay.Hex(sent.Payload), Is.EqualTo(FakeRelay.Hex(Mark(Ping, Seq(sent.Payload), 7, at.x, at.y, at.z))));
+            var m = p.Marker("ping-9");
+            Assert.That((m.Room, m.Marker.Look, m.Marker.OverFog, m.Marker.Pulses, m.Marker.Label), Is.EqualTo((7, MarkerKind.Ping, true, true, "You")), "we see our own at once");
+            Assert.That(m.Marker.Colour, Is.EqualTo(new Color32(0x4F, 0xC3, 0xF7, 0xFF)));
+            Assert.That(Labels(p), Is.EqualTo("Ping You 7 10,-2,50"));
+            p.Frames(100, 79);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("ping-9", 1)), "7.9 s");
+            p.Frames(3, 79);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), "over 8 s");
+        }
+
+        [Test]
+        public void WePingOnceInTwoSecondsHoweverOftenTheKeyIsPressed()
+        {
+            using var p = new Player(_dir);
+            p.Frames(100, 100, _ => p.Host.BoundKey(Id, "ping"));
+            var sent = Marks(p);
+            Assert.That(sent.Count, Is.EqualTo(5), "ten seconds of a key held down");
+            Assert.That(sent.Select(r => (int)Seq(r.Payload)), Is.EqualTo(Enumerable.Range(Seq(sent[0].Payload), 5)), "each its own number");
+        }
+
+        [Test]
+        public void TheWaypointKeySetsMovesAndClearsOurWaypoint()
+        {
+            using var p = new Player(_dir);
+            p.Leader(10, -2, 20);
+            Press(p, "waypoint");
+            var sent = Marks(p).Single();
+            Assert.That((sent.Target, sent.Flags), Is.EqualTo((0u, (byte)1)), "kept by the relay for who comes later");
+            Assert.That(FakeRelay.Hex(sent.Payload), Is.EqualTo(FakeRelay.Hex(Mark(Set, Seq(sent.Payload), 7, 10, -2, 20))));
+            Assert.That((p.Marker("waypoint-9").Marker.Look, Labels(p)), Is.EqualTo((MarkerKind.Waypoint, "Waypoint You 7 10,-2,20")));
+            p.Frames(100, 1000);
+            Assert.That(p.Markers, Is.EqualTo("waypoint-9"), "it stays");
+            p.Leader(31, -2, 20);
+            Press(p, "waypoint");
+            Assert.That(FakeRelay.Hex(Marks(p).Single().Payload.Skip(6).ToArray()), Is.EqualTo(FakeRelay.Hex(Mark(Set, 0, 7, 31, -2, 20).Skip(6).ToArray())), "21 units off: it moves");
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("waypoint-9", "Waypoint You 7 31,-2,20")), "there is one");
+            p.Frame(1000);
+            p.Leader(45, -2, 20);
+            Press(p, "waypoint");
+            sent = Marks(p).Single();
+            Assert.That((sent.Flags, FakeRelay.Hex(sent.Payload)), Is.EqualTo(((byte)1, FakeRelay.Hex(Mark(Clear, Seq(sent.Payload), 7, 31, -2, 20)))), "14 units off: it is taken away");
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("", "")));
+        }
+
+        [Test]
+        public void NothingIsPlacedWhereNobodyWouldSeeItOrWithoutAPlayer()
+        {
+            using var p = new Player(_dir, join: false);
+            void Refused(string why)
+            {
+                p.Frame(3000);
+                Press(p, "ping"); Press(p, "waypoint");
+                Assert.That((Marks(p).Count, p.Markers, Labels(p)), Is.EqualTo((0, "", "")), why);
+            }
+            Refused("in no room");
+            p.Say(Player.Room());
+            Refused("while the join is replayed");
+            p.Say(FakeRelay.ReplayDone(0));
+            foreach (int bits in new[] { 1, 2, 4, 8, 16, 32 }) { p.State.SceneBits = bits; Refused("scene " + bits); }
+            p.Leader(float.NaN);
+            Refused("no place");
+            p.Leader(0);
+            p.State.HasLeader = false;
+            Refused("no player");
+            p.Leader(0);
+            p.Heard = false;
+            p.Frames(12, 1000);
+            Press(p, "ping"); Press(p, "waypoint");
+            Assert.That((p.Link.State == NetState.Up, Marks(p).Count, p.Markers), Is.EqualTo((false, 0, "")), "the link is being resumed: it would come late");
+        }
+
+        [Test]
+        public void AMembersPingShowsOnTheMapAndInTheFieldForWhatIsLeftOfItsTime()
+        {
+            using var p = new Player(_dir);
+            p.Say(p.From(7, 6, Mark(x: 1, y: -2, z: 3)));
+            var m = p.Marker("ping-7");
+            Assert.That((m.Field, m.Marker.Look, m.Marker.Label, m.Marker.Pulses), Is.EqualTo((new Vector3(1, -2, 3), MarkerKind.Ping, "Yuna", true)));
+            Assert.That(m.Marker.Colour, Is.EqualTo(new Color32(0xBA, 0x68, 0xC8, 0xFF)));
+            Assert.That(Labels(p), Is.EqualTo("Ping Yuna 7 1,-2,3"));
+            p.Frames(77, 100);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("ping-7", 1)));
+            p.Frames(4, 100);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), "eight seconds");
+            p.Say(p.From(7, 6, Mark(x: 4), ago: 5000));
+            p.Frames(27, 100);
+            Assert.That(p.Markers, Is.EqualTo("ping-7"));
+            p.Frames(4, 100);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), "one that was 5 s on its way has 3 left");
+            p.Say(p.From(7, 6, Mark(x: 5), ago: 8100));
+            Assert.That(p.Markers, Is.Empty, "and one of 8 s none");
+            p.Say(p.From(7, 6, Mark(style: 1)));
+            Assert.That(Labels(p), Does.StartWith("Ping Danger! Yuna"));
+            p.Frame(2000);
+            p.Say(p.From(7, 6, Mark(x: 9), ago: -60000));
+            Assert.That(p.Marker("ping-7").Field.x, Is.EqualTo(9f));
+            p.Frames(82, 100);
+            Assert.That(p.Markers, Is.Empty, "a clock that is off gives nobody more than 8 s");
+        }
+
+        [Test]
+        public void APingTooManyIsNotShown()
+        {
+            using var p = new Player(_dir);
+            uint[] ids = { 12, 13, 14, 15, 16 };
+            p.Say(ids.Select(id => FakeRelay.MemberJoined(new FakeRelay.Member(id, "P" + id))).ToArray());
+            p.Say(p.From(7, 6, Mark(x: 1)));
+            p.Frame(1000);
+            p.Say(p.From(7, 6, Mark(x: 2)));
+            Assert.That(p.Marker("ping-7").Field.x, Is.EqualTo(1f), "a second one of a member within 1.5 s");
+            p.Frame(600);
+            p.Say(p.From(7, 6, Mark(x: 3)));
+            Assert.That(p.Marker("ping-7").Field.x, Is.EqualTo(3f), "after that it moves");
+            p.Frame(2000);
+            p.Say(ids.Select(id => p.From(id, 6, Mark(x: id))).ToArray());
+            p.Frames(10);
+            Assert.That(p.Markers.Split(' ').Count(x => x != "ping-7"), Is.EqualTo(4), "four a second from all together");
+            p.Frame(1000);
+            p.Say(p.From(16, 6, Mark(x: 16)));
+            Assert.That(p.Marker("ping-16"), Is.Not.Null, "a second later there is room");
+        }
+
+        [Test]
+        public void AMembersWaypointStandsUntilItIsClearedAndTheNewestCounts()
+        {
+            using var p = new Player(_dir);
+            p.Say(p.From(7, 6, Mark(Set, 65534, x: 1)));
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("waypoint-7", "Waypoint Yuna 7 1,0,0")));
+            p.Frames(100, 1000);
+            Assert.That(p.Markers, Is.EqualTo("waypoint-7"));
+            p.Say(p.From(7, 6, Mark(Set, 1, x: 2)));
+            Assert.That(Labels(p), Is.EqualTo("Waypoint Yuna 7 2,0,0"), "the numbers go round");
+            p.Say(p.From(7, 6, Mark(Set, 65535, x: 3)), p.From(7, 6, Mark(Clear, 1)));
+            p.Frames(3);
+            Assert.That(Labels(p), Is.EqualTo("Waypoint Yuna 7 2,0,0"), "older ones and the same one again change nothing");
+            p.Say(p.From(7, 6, Mark(Clear, 2)));
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("", "")));
+            p.Say(p.From(7, 6, Mark(Set, 1, x: 4)));
+            Assert.That(p.Markers, Is.Empty, "the clear is remembered");
+            // both kinds in one frame: a ping does not take the waypoint's place
+            p.Say(p.From(7, 6, Mark(Set, 3, x: 5)), p.From(7, 6, Mark(Ping, 4, x: 6)));
+            p.Frames(3);
+            Assert.That(p.Markers, Is.EqualTo("ping-7 waypoint-7"));
+        }
+
+        [Test]
+        public void MarksFollowTheirMembersRecordAndStay()
+        {
+            using var p = new Player(_dir);
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(12, 6, Mark(Set, 1, x: 1)), p.From(12, 6, Mark(Ping, 2, x: 2)));
+            p.Frames(3);
+            Assert.That(p.Markers, Is.EqualTo("ping-12 waypoint-12"));
+            p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(12, "Sir Auron", 0x81C784FF)));
+            p.Frames(3);
+            Assert.That((p.Marker("waypoint-12").Marker.Label, p.Marker("waypoint-12").Marker.Colour), Is.EqualTo(("Sir Auron", new Color32(0x81, 0xC7, 0x84, 0xFF))));
+            Assert.That(p.Host.WorldLabels.Labels.Select(l => l.Text), Is.All.EqualTo("Sir Auron"));
+            p.Say(FakeRelay.MemberLeft(12, 0));
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("", "")), "they left");
+            // back again: what they set before is over, what they set now counts, all of it read in one go
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(12, 6, Mark(Set, 1, x: 5)), FakeRelay.MemberLeft(12, 0));
+            p.Frames(3);
+            Assert.That(p.Markers, Is.Empty);
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(12, 6, Mark(Set, 9, x: 6)), FakeRelay.MemberLeft(12, 0), FakeRelay.MemberJoined(Auron),
+                p.From(12, 6, Mark(Set, 1, x: 7)));
+            p.Frames(3);
+            Assert.That(Labels(p), Is.EqualTo("Waypoint Auron 7 7,0,0"));
+            p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(12, "Auron", spectator: 1)));
+            p.Frames(3);
+            Assert.That(p.Markers, Is.Empty, "who only watches marks nothing");
+        }
+
+        [Test]
+        public void AWaypointSetBeforeWeCameIsThereWhenWeJoin()
+        {
+            using var p = new Player(_dir, join: false);
+            p.Say(Player.Room(), p.From(7, 6, Mark(Set, 5, x: 1), ago: 600000), FakeRelay.ReplayDone(3));
+            p.Frames(5);
+            Assert.That(p.Markers, Is.EqualTo("waypoint-7"));
+        }
+
+        [Test]
+        public void MarksGoWithTheRoomAndInABattleAndComeBack()
+        {
+            using var p = new Player(_dir);
+            p.Say(p.Walk(7, 1), p.From(7, 6, Mark(Set, 1, x: 1)), p.From(7, 6, Mark(Ping, 2, x: 2)), p.From(7, 6, Mark(Ping, 2, x: 2)));
+            Press(p, "waypoint");
+            p.Frames(5);
+            const string all = "ping-7 player-7 waypoint-7 waypoint-9";
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo((all, 3)));
+            foreach (var (what, change, back) in new (string, Action, Action)[]
+                     {
+                         ("another room", () => p.State.Map = 8, () => p.State.Map = 7), ("a battle", () => p.State.SceneBits = 1, () => p.State.SceneBits = 0),
+                         ("a room change", () => p.State.SceneBits = 16, () => p.State.SceneBits = 0),
+                     })
+            {
+                change();
+                p.Frame();
+                Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), what);
+                p.Frames(20);
+                Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), what);
+                back();
+                p.Frames(8);
+                Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo((all, 3)), "back from " + what);
+            }
+            p.State.SceneBits = 1;
+            p.Frames(90, 100);
+            p.State.SceneBits = 0;
+            p.Frames(8);
+            Assert.That(p.Markers, Is.EqualTo("player-7 waypoint-7 waypoint-9"), "the ping ended during the battle");
+            // a mark of another room waits for us there
+            p.Say(p.From(7, 6, Mark(Set, 3, room: 8, x: 9)));
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("player-7 waypoint-9", "Waypoint You 7 0,-2,0")));
+            p.State.Map = 8;
+            p.Frames(5);
+            Assert.That(Labels(p), Is.EqualTo("Waypoint Yuna 8 9,0,0"));
+        }
+
+        [TestCaseSource(nameof(Ends))]
+        public void NoMarkOutlivesTheRoom(string how)
+        {
+            using var p = new Player(_dir);
+            p.Say(p.From(7, 6, Mark(Set, 1, x: 1)), p.From(7, 6, Mark(Ping, 2, x: 2)));
+            Press(p, "ping");
+            p.Frame(600);
+            Press(p, "waypoint");
+            p.Frames(4);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("ping-7 ping-9 waypoint-7 waypoint-9", 4)));
+            End(p, how);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)));
+            if (how is "mod stopped" or "disconnected" or "link lost" or "asked to leave" or "another mode") return;
+            p.Join();
+            p.Frames(10);
+            Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), "a new stay starts with none");
+        }
+
+        [Test]
+        public void TheKeysAreTakenInARoomOnlyAndGiveWay()
+        {
+            using (var p = new Player(_dir, join: false))
+            {
+                Assert.That(p.Services.Bound, Is.Empty, "who never joins a room keeps every key");
+                p.Join();
+                p.Say(FakeRelay.RoomLeft(0));
+                p.Join();
+                Assert.That(p.Services.Bound, Is.EqualTo(new[] { "ping=Comma", "waypoint=Semicolon" }), "once");
+            }
+            foreach (string name in new[] { "Comma", "Semicolon", "Digit9", "Digit0" })
+                Assert.That(FFXU.Runtime.ModKeys.Parse(name).ToString(), Is.EqualTo(name), "a key by that name");
+            var prefs = new FFXU.Runtime.UserSettings();
+            foreach (var key in new[] { UnityEngine.InputSystem.Key.Comma, UnityEngine.InputSystem.Key.Semicolon, UnityEngine.InputSystem.Key.Digit9, UnityEngine.InputSystem.Key.Digit0 })
+                Assert.That(FFXU.Runtime.FfxuKeys.ModConflict(prefs, key), Is.Null, key + " is nobody's by default");
+            using var q = new Player(_dir, true, "Comma", "Semicolon");
+            Assert.That(q.Services.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0" }));
+            Assert.That(q.Services.Toasts.Single(), Is.EqualTo("Multiplayer keys: ping [9], waypoint [0]"), "the player is told which");
         }
     }
 }

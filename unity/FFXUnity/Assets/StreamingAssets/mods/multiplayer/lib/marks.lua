@@ -50,10 +50,14 @@ function marks.decode(payload)
   return m
 end
 
--- ---- on the map ------------------------------------------------------------------------------------------------------
+-- ---- on the map and in the field -------------------------------------------------------------------------------------
 
--- What a frame's marks take in steps, measured in EditMode: looking who is to be seen, and one arrow moved.
-marks.LOOKING, marks.ARROW = 260, 290
+-- What a frame's marks take in steps, measured in EditMode (a test holds every tick to them). TICK: any tick. LOOKING: who
+-- is to be seen, and that for each arrow there is or comes. ARROW: one moved. SORTING: a message as it comes. HEARING: one
+-- read, and SEEKING it, a member. CHECKING: a look at the pings and waypoints, for each and one more. DRAWING: one of them.
+-- TAKING: a mark or an arrow taken away.
+marks.TICK, marks.LOOKING, marks.LOOKING_EACH, marks.ARROW = 370, 280, 50, 290
+marks.SORTING, marks.HEARING, marks.SEEKING, marks.CHECKING, marks.DRAWING, marks.TAKING = 90, 560, 42, 95, 330, 150
 -- So many arrows move a frame, in turn: with all seven others in sight each still moves on every second frame.
 marks.ARROWS = 4
 -- Nothing is marked while we are in a battle or between two rooms.
@@ -61,24 +65,68 @@ local HIDDEN = Pose.BATTLE + Pose.LOADING
 -- An arrow goes from pose to pose in the time between them, within these (ms); further than JUMP units it does not glide.
 local QUICKEST, SLOWEST, JUMP = 50, 200, 60
 local HALF, TURN = math.pi, 2 * math.pi
+-- We ping and move our waypoint at most this often (ms). Of the others' pings one a member in EACH_MS is shown, and MANY a
+-- second of all together.
+local PING_MS, POINT_MS, EACH_MS, MANY = 2000, 500, 1500, 4
+-- A ping points this far ahead of us; a press this near our waypoint takes it away (units).
+local AHEAD, NEAR = 30, 20
+-- A mark the map had no room for is tried again after this long.
+local AGAIN_MS = 1000
+local STICKY, DANGER = 1, 1
+-- The room keeps the newest message of a member and channel, and a ping must not push out a waypoint nobody has read. So as
+-- they come (marks:sort) the two kinds go to channels of their own in there, which no message from the relay can name.
+local PINGS, POINTS = 0x106, 0x206
 
 -- room: a lib/room.lua room. avatars: lib/avatars.lua, which knows who is to be seen from where we are, and where.
-function marks.new(room, avatars)
-  return setmetatable({ room = room, avatars = avatars, arrows = {}, list = {}, turn = 0, owed = 0 }, marks)
+-- send(message): true when the link took it. relay_ms(): the relay's clock, or nil while it is not known.
+function marks.new(room, avatars, send, relay_ms)
+  room:open(marks.CHANNEL, marks.KIND, marks.MOST)
+  room:open(PINGS, marks.KIND, marks.MOST)
+  room:open(POINTS, marks.KIND, marks.MOST)
+  local self = setmetatable({ room = room, avatars = avatars, send = send, relay_ms = relay_ms, arrows = {}, list = {}, turn = 0,
+    -- the pings and waypoints that stand, by marker id and in a list, wherever they are; `wake`: when to look at them again
+    spots = {}, standing = {}, wake = math.huge, owed = 0, seq = 0, ping_ms = 0, point_ms = 0,
+    inbox = room.opened[marks.CHANNEL], pings = room.opened[PINGS], points = room.opened[POINTS] }, marks)
+  self.hear = function(member, body) self:heard(member, body) end
+  self:reset()
+  return self
 end
 
--- Takes everything off the map; what is still to be seen comes back with the next tick.
+-- Takes everything off the map and out of the field; what is still to be seen comes back with the next ticks.
 function marks:hide()
   if not self.active then return end
   ffxu.map_markers.clear()
-  self.arrows, self.list, self.active = {}, {}, false
+  for _, spot in ipairs(self.standing) do
+    if spot.label then spot.label:remove() end
+    spot.label, spot.shown = nil, false
+  end
+  self.arrows, self.list, self.active, self.wake = {}, {}, false, 0
 end
 
--- Another room of players, or none.
-function marks:reset() self:hide() end
+-- Another room of players, or none: nobody has marked anything.
+function marks:reset()
+  self:hide()
+  self.spots, self.standing, self.wake = {}, {}, math.huge
+  self.newest = {} -- by member: the number of their last waypoint message, a clear's too
+  self.pinged = {} -- by member: when their last ping was shown
+  self.recent, self.oldest = {}, 1 -- when the last MANY of all were shown, in turn
+end
 
--- A member is gone from the room, or not to be seen.
-function marks:drop(id)
+-- Takes one ping or waypoint off the map and out of the field.
+local function erase(spot)
+  if not spot.shown then return end
+  ffxu.map_markers.remove(spot.marker)
+  if spot.label then spot.label:remove() end
+  spot.label, spot.shown = nil, false
+end
+
+local function forget(self, spot)
+  erase(spot)
+  self.spots[spot.marker] = nil
+  for i, other in ipairs(self.standing) do if other == spot then table.remove(self.standing, i) break end end
+end
+
+local function drop_arrow(self, id)
   local a = self.arrows[id]
   if not a then return end
   ffxu.map_markers.remove(a.marker)
@@ -86,19 +134,180 @@ function marks:drop(id)
   for i, other in ipairs(self.list) do if other == a then table.remove(self.list, i) break end end
 end
 
+-- A member is gone from the room. What they marked goes with the next look: it is of a stay that is over (spot.member), also
+-- when they are back by then. Not here, where a room that leaves and joins all the time would cost a frame too much.
+function marks:drop(id) self.newest[id], self.pinged[id] = nil, nil end
+
 -- Sets a marker; false when the map takes no more (it holds 128 over all mods, and says so with an error).
 function marks:put(id, spec)
   local ok, why = pcall(ffxu.map_markers.set, id, spec)
-  if not ok and not self.refused then
+  if ok then self.active = true
+  elseif not self.refused then
     self.refused = true
     ffxu.log("a mark is not drawn: " .. tostring(why))
   end
   return ok
 end
 
-function marks:add(id, now)
+-- ---- pings and waypoints ---------------------------------------------------------------------------------------------
+
+-- A member's ping or waypoint stands here now, in place of their last one, until `ends`.
+local function stand(self, id, icon, m, ends)
+  local marker = icon .. "-" .. id
+  local spot = self.spots[marker]
+  if not spot then
+    spot = { marker = marker, spec = { icon = icon, over_fog = true } }
+    self.spots[marker], self.standing[#self.standing + 1] = spot, spot
+  end
+  if m.room ~= self.here then erase(spot) end
+  local spec = spot.spec
+  spec.room, spec.x, spec.y, spec.z = m.room, m.x, m.y, m.z
+  spot.member, spot.danger, spot.ends, spot.changed, self.wake = self.room.members[id], m.style == DANGER, ends, true, 0
+end
+
+-- A body on our channel has just come in: it goes where its kind waits.
+function marks:sort(body)
+  local a, b, c, d = body:unicode(2, 5)
+  local op, of = body:unicode(29), self.room.waiting[a + b * 0x100 + c * 0x10000 + d * 0x1000000]
+  if op == marks.PING then of[PINGS], self.pings.any = body, true
+  else of[POINTS], self.points.any = body, true end
+  of[marks.CHANNEL], self.inbox.any = nil, false
+end
+
+-- The newest ping or waypoint message of a member: a whole Relayed. One that does not read changes nothing, and who only
+-- watches marks nothing.
+function marks:heard(member, body)
+  local id = member.id
+  if id == self.room.me or member.spectator then return end
+  local r = bytes.reader(body)
+  r:skip(15) -- type u8, from u32, channel u8, flags u8, seq u64
+  local server_ms = tonumber(r:u64())
+  local m = marks.decode(r:bytes(r:u32()))
+  if not m then return end
+  local now = self.now
+  if m.op == marks.PING then
+    -- one that was long on its way has less of its time left, and a clock that is off gives nobody more
+    local left = marks.TTL * 1000 - math.max((self.relay_ms() or server_ms) - server_ms, 0)
+    local last, one = self.pinged[id], self.recent[self.oldest]
+    if left <= 0 or last and now - last < EACH_MS or one and now - one < 1000 then return end
+    self.pinged[id], self.recent[self.oldest], self.oldest = now, now, self.oldest % MANY + 1
+    return stand(self, id, "ping", m, now + left)
+  end
+  local newest = self.newest[id]
+  local ahead = newest and (m.seq - newest) % 0x10000 -- the numbers go round
+  if ahead and (ahead == 0 or ahead >= 0x8000) then return end
+  self.newest[id] = m.seq
+  if m.op == marks.SET then stand(self, id, "waypoint", m, math.huge)
+  elseif self.spots["waypoint-" .. id] then forget(self, self.spots["waypoint-" .. id]) end
+end
+
+-- Draws one that is new, moved, or of a member with another name or colour.
+local function draw(self, spot, now)
+  local spec, member, name = spot.spec, spot.member, spot.member.name
+  spot.name, spot.color, spot.changed = name, member.color, false
+  if member.id == self.room.me then name = "You" end
+  if spot.danger then name = "Danger! " .. name end
+  -- one table says both: each call reads the fields it knows
+  spec.label, spec.text, spec.color = name, name, math.floor(member.color / 0x100)
+  spec.ttl = spot.ends < math.huge and (spot.ends - now) / 1000 or nil
+  spot.shown = true
+  if spot.label then spot.label:set(spec) else spot.label = ffxu.world.label(spec) or nil end
+  self.active = true
+  return self:put(spot.marker, spec)
+end
+
+-- Looks at all that stand: what is over goes, what is to be seen here and is not drawn as it should be is drawn, as long as
+-- there is work left for it.
+local function check(self, now, here, work, most_work)
+  local standing, members, wake = self.standing, self.room.members, math.huge
+  local cost = marks.CHECKING * (1 + #standing)
+  if work + cost + marks.TAKING > most_work then self.owed = self.owed + cost + marks.TAKING return work end
+  work = work + cost
+  for i = #standing, 1, -1 do
+    local spot = standing[i]
+    local member = spot.member
+    if now >= spot.ends or members[member.id] ~= member or member.spectator then
+      if work + marks.TAKING > most_work then wake = 0
+      else
+        work = work + marks.TAKING
+        forget(self, spot)
+      end
+    else
+      wake = math.min(wake, spot.ends)
+      if spot.spec.room == here and (spot.changed or not spot.shown or spot.name ~= member.name or spot.color ~= member.color) then
+        if work + marks.DRAWING > most_work then
+          self.owed, wake = self.owed + marks.DRAWING, 0
+        else
+          work = work + marks.DRAWING
+          if not draw(self, spot, now) then
+            spot.changed, wake = true, math.min(wake, now + AGAIN_MS)
+          end
+        end
+      end
+    end
+  end
+  self.wake = wake
+  return work
+end
+
+-- ---- ours ------------------------------------------------------------------------------------------------------------
+
+local KEYS = {
+  { "ping", "Multiplayer: ping the spot ahead of you", { "Comma", "Digit9" } },
+  { "waypoint", "Multiplayer: set or clear your waypoint", { "Semicolon", "Digit0" } },
+}
+local KEY_NAMES = { Comma = ",", Semicolon = ";", Digit9 = "9", Digit0 = "0" }
+
+-- Takes the keys, once, with the first room: who never plays with others keeps them all.
+function marks:bind()
+  if self.keys then return end
+  self.keys = {}
+  for _, key in ipairs(KEYS) do
+    for _, choice in ipairs(key[3]) do
+      local ok, bound = ffxu.keys.bind(key[1], choice, key[2])
+      if ok then self.keys[#self.keys + 1] = key[1] .. " [" .. (KEY_NAMES[bound] or bound) .. "]" break end
+    end
+  end
+  if #self.keys > 0 then ffxu.ui.toast("Multiplayer keys: " .. table.concat(self.keys, ", ")) end
+end
+
+-- Tells the others; false when the link takes no more just now, and then nothing is shown here either.
+local function tell(self, m, flags)
+  m.seq = (self.seq + 1) % 0x10000
+  local payload = marks.encode(m)
+  local message = payload and self.room:relay(marks.CHANNEL, 0, flags, payload)
+  if not message or not self.send(message) then return false end
+  self.seq = m.seq
+  return true
+end
+
+-- One of our keys went down, in a room whose others can be told. s: ffxu.state.
+function marks:press(name, now, s)
+  local me, id = s.leader, self.room.me
+  if s.scene.bits ~= 0 or not me.x or self.room.members[id].spectator then return end
+  if name == "ping" and now >= self.ping_ms then
+    local m = { op = marks.PING, room = s.room.id, x = me.x + math.cos(me.yaw) * AHEAD, y = me.y, z = me.z + math.sin(me.yaw) * AHEAD }
+    if not tell(self, m, 0) then return end
+    self.ping_ms = now + PING_MS
+    stand(self, id, "ping", m, now + marks.TTL * 1000)
+  elseif name == "waypoint" and now >= self.point_ms then
+    local m = { op = marks.SET, room = s.room.id, x = me.x, y = me.y, z = me.z }
+    local spot = self.spots["waypoint-" .. id]
+    local at = spot and spot.spec
+    if at and at.room == m.room and (at.x - m.x) ^ 2 + (at.z - m.z) ^ 2 <= NEAR * NEAR then
+      m.op, m.x, m.y, m.z = marks.CLEAR, at.x, at.y, at.z
+    end
+    if not tell(self, m, STICKY) then return end
+    self.point_ms = now + POINT_MS
+    if m.op == marks.CLEAR then forget(self, spot) else stand(self, id, "waypoint", m, math.huge) end
+  end
+end
+
+-- ---- the others as arrows --------------------------------------------------------------------------------------------
+
+local function add_arrow(self, id, now)
   local a = { id = id, marker = "player-" .. id, since = now, took = 0, spec = { icon = "player", over_fog = true } }
-  self.arrows[id], self.list[#self.list + 1], self.active = a, a, true
+  self.arrows[id], self.list[#self.list + 1] = a, a
 end
 
 -- Moves one arrow. f: the figure's record of its member. p: their newest pose.
@@ -128,35 +337,83 @@ local function move(self, a, f, p, now)
   if not self:put(a.marker, spec) then a.still = true end -- a map that is full is asked again with the next pose
 end
 
--- What the next tick may take.
-function marks:cost() return marks.LOOKING + marks.ARROW * math.min(math.max(#self.list, 1), marks.ARROWS) end
+-- ---- each frame ------------------------------------------------------------------------------------------------------
 
--- Once a frame, after the poses were read, while there are figures or something is marked (`active`). here: the game's room
--- we are in. bits: ffxu.state.scene's. `work` so far, answers the work then: nothing is done that would bring it over
--- `most_work`, and `owed` says what that would have taken.
+-- What the next tick may take.
+function marks:cost()
+  local cost = marks.TICK + marks.LOOKING + marks.LOOKING_EACH * #self.list + marks.ARROW * math.min(math.max(#self.list, 1), marks.ARROWS)
+  if self.pings.any or self.points.any then cost = cost + marks.HEARING + marks.SEEKING * self.room:count() end
+  if self.wake == 0 then cost = cost + marks.DRAWING + marks.CHECKING * (1 + #self.standing) end
+  return cost
+end
+
+-- Is there anything that should not wait for long?
+function marks:waits(now) return self.pings.any or self.points.any or now >= self.wake end
+
+-- Once a frame in a room, after the poses were read. here: the game's room we are in. bits: ffxu.state.scene's. `work` so
+-- far, answers the work then: nothing is done that would bring it over `most_work`, and `owed` says what that would have
+-- taken.
 function marks:tick(now, here, bits, work, most_work)
-  local avatars, list = self.avatars, self.list
-  self.owed = 0
+  local avatars, version = self.avatars, self.room.version
+  self.now, self.owed, work = now, 0, work + marks.TICK
   local hidden = bit32.band(bits, HIDDEN) ~= 0
   if hidden or here ~= self.here then
-    self:hide()
-    self.here, list = here, self.list
+    if self.active then
+      -- (it can wait: FFXU draws no mark of another room, and none in a battle)
+      local hiding = marks.TAKING * (1 + #self.standing)
+      if work + hiding > most_work then self.owed = hiding return work end
+      self:hide()
+      work = work + hiding
+    end
+    self.here, self.wake = here, 0
   end
-  -- (who is to be seen may still be another room's, when that look has been put off)
-  if hidden or avatars.here ~= here then return work end
-  local figures, last, arrows = avatars.figures, avatars.last, self.arrows
-  if self.seen ~= self.room.version then
-    self.seen = self.room.version
-    for id in pairs(arrows) do if not figures[id] then self:drop(id) end end
+  if self.seen ~= version then self.seen, self.wake = version, 0 end
+  if self.pings.any or self.points.any then
+    local hearing = marks.HEARING + marks.SEEKING * self.room:count()
+    if work + hearing > most_work then self.owed = hearing
+    else
+      work = work + hearing
+      -- (one a frame, the two kinds in turn while both wait)
+      self.point = self.points.any and not (self.point and self.pings.any)
+      self.room:newest(self.point and POINTS or PINGS, self.hear, 1)
+    end
+  end
+  if hidden then return work end
+  if now >= self.wake then work = check(self, now, here, work, most_work) end
+  -- (while the look at who is there has been put off, who has an arrow may have no figure any more)
+  local figures, last, arrows, list = avatars.figures, avatars.last, self.arrows, self.list
+  if avatars.here ~= here or avatars.seen ~= version or not next(figures) and #list == 0 then return work end
+  local looking = marks.LOOKING + marks.LOOKING_EACH * #list
+  if work + looking > most_work then
+    self.owed = self.owed + looking
+    return work
+  end
+  work = work + looking
+  for i = #list, 1, -1 do
+    local id = list[i].id
+    local f = figures[id]
+    if not f or not f.visible then
+      if work + marks.TAKING > most_work then
+        self.owed = self.owed + marks.TAKING
+        return work
+      end
+      work = work + marks.TAKING
+      drop_arrow(self, id)
+    end
   end
   for id, f in pairs(figures) do
-    if not f.visible then if arrows[id] then self:drop(id) end
-    elseif not arrows[id] then self:add(id, now) end
+    if f.visible and not arrows[id] then
+      if work + marks.LOOKING_EACH > most_work then
+        self.owed = self.owed + marks.LOOKING_EACH
+        return work
+      end
+      work = work + marks.LOOKING_EACH
+      add_arrow(self, id, now)
+    end
   end
   local n = math.min(#list, marks.ARROWS)
-  work = work + marks.LOOKING
   if work + n * marks.ARROW > most_work then
-    self.owed = n * marks.ARROW
+    self.owed = self.owed + n * marks.ARROW
     return work
   end
   for _ = 1, n do

@@ -1,4 +1,4 @@
--- FFXU's own Lua mod (lanes B604 and B605, API 60): multiplayer over an ffx-multiplayer relay: the lobby and presence.
+-- FFXU's own Lua mod (API 62): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
 -- the marks on the map (lib/marks) and the window (lib/lobby). Nothing connects before the player presses Connect.
@@ -21,7 +21,7 @@ local Place = require("lib.place")
 -- only. Every look at a string costs by its length, so a body over LIST_BODY is dropped unread, and in a room one over
 -- ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of settings). Relays nothing
 -- here reads are counted from their first bytes and never decoded.
-local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 64, 15500, 8, 15500, 4000, 350, 8000
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 62, 15500, 8, 15150, 4200, 350, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- Last come the newest poses, as many as the count has room for up to MOST_WORK, whoever waits longest first, and one
 -- place's name if it still fits. What finds no room in a few frames running gets it: the next frame takes less from the
@@ -51,7 +51,7 @@ local put_off, owed, behind = 0, 0, 0
 local PATIENCE = 3
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
-local marks -- the arrows of the others on the map
+local marks -- the others' arrows on the map, and everybody's pings and waypoints
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
@@ -130,7 +130,7 @@ function on.joined()
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
-  stays()
+  if stays() then marks:bind() end
 end
 
 function on.ready()
@@ -202,7 +202,7 @@ announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
-marks = Marks.new(room, avatars)
+marks = Marks.new(room, avatars, send, function() return link and link:now() end)
 room:open(Place.CHANNEL, Place.KIND, Place.MOST)
 whereabouts = Place.new(room, send, function() lobby:changed() end)
 ffxu.on("room_enter", function(id)
@@ -275,6 +275,12 @@ end
 function app.leave() if room:joined() then leave() end end
 
 lobby = Lobby.new(app)
+
+-- Our ping and waypoint keys, only over a link that works: a ping that waits for its return comes when nobody looks any more.
+ffxu.on("key", function(name)
+  if not room:joined() or room.replaying or leaving or app.state() ~= "up" or not Announce.plays(room.mode, Room.WANDER) then return end
+  marks:press(name, ffxu.clock.ms(), ffxu.state)
+end)
 
 -- ---- the link -------------------------------------------------------------------------------------------------------
 
@@ -383,7 +389,7 @@ local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS]
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
-  local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil
+  local n, most, settings, inbox = 0, room:joined() and ROOM_BODY or LIST_BODY, nil, marks.inbox
   while n < TAKE and work < most_work and not join_waits do
     local body = polled[next_polled]
     if not body then
@@ -404,7 +410,14 @@ local function take_messages(work, most_work)
     else
       if glance then settings, work = nil, work + size / 16 end
       local drop, kind, id = room:skim(body)
-      if drop then work = work + (id and KEEPING or DROPPING) + size / 16
+      if drop then
+        if id then
+          work = work + KEEPING + size / 16
+          if inbox.any then
+            marks:sort(body)
+            work = work + marks.SORTING
+          end
+        else work = work + DROPPING + size / 16 end
       else
         work = work + (kind == GONE and LETTING_GO or QUEUEING) + size / 16
         if kind == LIST then list_body = body
@@ -471,8 +484,9 @@ local function presence(now, work, most_work)
     return work
   end
   local at = ffxu.state.room
-  local marking = marks:cost()
-  most_work = most_work - marking -- the poses leave the marks their part
+  -- the poses leave the marks their part; in a frame that is full already the marks do not even look
+  local marking = work < most_work and marks:cost() or 0
+  most_work = most_work - marking
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
   local pose = room:waits(Pose.CHANNEL) and seeking + POSE or 0
@@ -488,10 +502,11 @@ local function presence(now, work, most_work)
   end
   local n = room:waits(Place.CHANNEL) and work + seeking + PLACE <= most_work and 1 or 0
   work = work + (seeking + PLACE) * n
-  if marks.active or next(avatars.figures) then
+  if marking > 0 then
     work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking)
     owed = owed + marks.owed
-  end
+  elseif marks:waits(now) then owed = owed + marks:cost() end
+  -- (lib/follow.lua goes here: following the host into another room, once API 63 (mp-encounters, B614) has landed)
   whereabouts:tick(now, at, n)
   sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
   return work
