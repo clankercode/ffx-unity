@@ -35,7 +35,8 @@ local MOST_WORK, PRESENCE = 17650, 2300
 local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
 -- To work out the colour a player's name is drawn in.
 local TINTING = 600
--- What the chat takes besides reading, with a relay that chats: where we are, and telling the relay so.
+-- What the chat takes besides reading, with a relay that chats: where we are, and telling the relay so. Reading leaves room for
+-- all of it, taking for half: the rest fits into what PRESENCE sets aside, of which a frame that only takes uses some 1,500.
 local CHATTING = 800
 -- What drawing the chat's window takes, in a frame that does not draw the other one.
 local DRAWING_CHAT = 6000
@@ -45,8 +46,10 @@ local CHAT_ROWS, CHAT_LISTING = 8, 4500
 local WRITING = 4500
 -- To take what a blocked name said out of one scope, which may hold 200 lines.
 local SWEEPING = 6800
--- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
-local WAITING, LONGEST = 64, 256
+-- With this many messages waiting to be read besides chat lines, or this long a queue, no more are taken. A room may say more
+-- than a slow frame rate can read, and lines that kept the rest from being taken would fill the link until it closes: so with
+-- LINES of them waiting (a join brings 130 at most) the next are let go as they come, and the window says so.
+local WAITING, LONGEST, LINES = 64, 512, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
 local ROOMS, ROOMS_A_SLICE = 64, 8
 local CHAT, BOOT, HANDOVER = 1, 2, 4
@@ -56,13 +59,15 @@ local SAME_MOMENT = 1000
 
 local app = { rooms = {}, more_rooms = 0 }
 local link, session, joining, leave_why, leaving, leave_owed, hung_up = nil, 0, nil, nil, false, false, false
--- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle), `live` of them to read;
--- places[player id][message type]: where one waits (enqueue). While a RoomJoined waits, nothing more is taken.
-local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
+-- Messages taken and not read yet, queue[first..last] (false: one that a later message made idle; a number: chat lines of that
+-- scope were let go here), `live` of them to read that are no chat lines, and `lines` that are. gaps, while lines are let go:
+-- the scopes that lost some. places[player id][message type]: where one waits (enqueue). While a RoomJoined waits, nothing more
+-- is taken.
+local queue, first, last, live, lines, gaps, places, join_waits = {}, 1, 0, 0, 0, nil, {}, false
 -- What it takes to read the message there was no room for, and to look at the figures and read a pose when there was none for
 -- those; 0 for nothing. After `behind` of PATIENCE such frames in a row the next one takes that much less from the link.
 local put_off, owed, behind = 0, 0, 0
-local PATIENCE = 3
+local PATIENCE = 5
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
@@ -94,7 +99,7 @@ local function say(text)
 end
 
 local function forget_messages()
-  queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
+  queue, first, last, live, lines, gaps, places, join_waits = {}, 1, 0, 0, 0, nil, {}, false
   polled, next_polled, list_body, list, put_off, owed, behind = {}, 1, nil, nil, 0, 0, 0
 end
 
@@ -369,44 +374,71 @@ local LIST, JOINED, OUT, TABLE = proto.id("RoomList"), proto.id("RoomJoined"), p
 local CAME, GONE, UPDATED, LINK = proto.id("MemberJoined"), proto.id("MemberLeft"), proto.id("MemberUpdated"), proto.id("MemberLink")
 local RELAYED, SETTINGS, SAID = proto.id("Relayed"), proto.id("RoomUpdated"), Chat.id("Said")
 
--- Each says all there is to say, so a newer one takes the place of the older one that waits.
+-- Each says all there is to say, so a newer one takes the place of the older one that waits; of a member, one of each type.
 -- (The relay sends a table every 2 s, and the link takes them while the game stands still.)
-local REPLACES = { [UPDATED] = true, [LINK] = true, [SETTINGS] = true, [TABLE] = true }
+-- (true: a member's, by the player's id; 0: the room's own)
+local PLACED = { [UPDATED] = true, [LINK] = true, [SETTINGS] = 0, [TABLE] = 0, [GONE] = true, [CAME] = true, [RELAYED] = true }
 
--- Queues a body, and lets go of what it makes idle: what REPLACES says, and with a MemberLeft all that waits of its
+-- Queues a body, and lets go of what it makes idle: the older one of its place, and with a MemberLeft all that waits of its
 -- member. So however much one member sends, at most five messages of it wait: left, joined, announce, update, link.
+-- Who leaves and joins again and again gets the same places again, so the queue does not grow by it either.
 local function enqueue(body, kind, id)
-  if kind == SETTINGS or kind == TABLE then id = 0 end -- no player's id
-  if kind == JOINED or kind == OUT then places = {} -- what waits is another room's: nothing takes its place
-  elseif not id then kind = nil -- cut short: it will not read
-  elseif REPLACES[kind] then
-    local of = places[id]
-    if not of then of = {} places[id] = of end
+  live = live + 1
+  local whose = PLACED[kind]
+  if whose == true then whose = id end -- (none: it is cut short, and will not read)
+  if whose then
+    local of = places[whose]
+    if not of then of = {} places[whose] = of end
     local at = of[kind]
-    if at and at >= first then queue[at] = body return end
-    of[kind] = last + 1
-  elseif kind == GONE then
-    for _, at in pairs(places[id] or {}) do
-      if at >= first and queue[at] then queue[at], live = false, live - 1 end
-    end
-    places[id] = { [GONE] = last + 1 }
-  elseif kind == CAME or kind == RELAYED then
-    local of = places[id]
-    if not of then of = {} places[id] = of end
-    of[kind] = last + 1
-    if kind == CAME then of[UPDATED], of[LINK] = nil, nil end -- what comes after it is read after it
-  end
-  last, live = last + 1, live + 1
+    local again = at and at >= first
+    if kind == GONE then
+      for _, i in pairs(of) do
+        if i >= first and queue[i] then queue[i], live = false, live - 1 end
+      end
+      if not again then places[whose] = { [GONE] = last + 1 } end -- (so the other places are always after this one)
+    elseif again then
+      if queue[at] then live = live - 1 end
+    elseif kind == CAME then places[whose] = { [GONE] = of[GONE], [CAME] = last + 1 } -- what comes after it is read after it
+    else of[kind] = last + 1 end
+    if again then queue[at] = body return end
+  elseif kind == JOINED or kind == OUT then places = {} end -- what waits is another room's: nothing takes its place
+  last = last + 1
   queue[last] = body
 end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
--- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
-local LONG = 1024
--- (a MemberLeft lets go of what waits of its member)
-local LETTING_GO = 420
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 172, 180, 100, 255, 55, 1500, 7000
+-- Every look costs by the length. No relay of over LONG is read here, so a glance at its type is enough; the same for settings
+-- of over LONG that come one after another. (These are what the calls really take: 40 too few for each of the 50 messages a
+-- flood brings a frame, and the mod was stopped.)
+local LONG, GLANCING = Room.ANNOUNCE_MOST, 95
+-- To say in a scope that lines were let go.
+local SAYING_SO = 250
+-- (a chat line that is queued, and one that is let go)
+local LINE, NO_LINE = 200, 248
+-- Queues a chat line, or lets it go when too many wait: then once some did, all are until only half as many wait, so that a
+-- scope has one gap and not a hundred. One of our own never is: the field waits for it. Answers the work.
+local function enqueue_line(body)
+  if gaps and lines < LINES / 2 then gaps = nil end
+  local cost = LINE
+  if (gaps or lines >= LINES) and not talk:ours(body) then
+    local scope = body:unicode(2) or 0
+    gaps = gaps or {}
+    if gaps[scope] then return NO_LINE end
+    gaps[scope], body, cost = true, scope, NO_LINE
+  else
+    if gaps then cost = NO_LINE end
+    lines = lines + 1
+  end
+  last = last + 1
+  queue[last] = body
+  return cost
+end
+-- (taking at all, whatever comes; and by how much the last one taken may go over)
+local LOOKING_IN, LAST_TAKEN = 190, 370
+-- (a MemberLeft lets go of what waits of its member; an announce is looked at twice; a chat line has no place to look up)
+local TAKING = { [GONE] = 322, [RELAYED] = 278 }
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
 local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900, [SAID] = 2200 }
 -- What a byte of a body adds, a Said's more: its text is looked through for what must not be shown (four times at worst).
@@ -414,6 +446,7 @@ local READING_BYTE, READING_SAID = 1 / 8, 2.5
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
+  work = work + LOOKING_IN
   local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil
   while n < TAKE and work < most_work and not join_waits do
     local body = polled[next_polled]
@@ -424,27 +457,30 @@ local function take_messages(work, most_work)
     end
     next_polled = next_polled + 1
     n = n + 1
-    local size = #body
-    local glance = settings and size > LONG
-    if glance and size <= most and body:unicode() == SETTINGS then
-      queue[settings] = body -- newer than the ones that wait
-      work = work + REPLACING + size / 16
-    elseif size > most then
-      room.ignored = room.ignored + 1
-      work = work + DROPPING
-    else
-      if glance then settings, work = nil, work + size / 16 end
+    local size, long = #body, nil
+    if size > LONG then
+      if size > most then long = RELAYED -- (whatever it is: dropped like one)
+      else long, work = body:unicode(), work + size / 16 end
+    end
+    if long ~= RELAYED and long ~= SETTINGS then
       local drop, kind, id = room:skim(body)
       if drop then work = work + (id and KEEPING or DROPPING) + size / 16
+      elseif kind == SAID then work = work + enqueue_line(body) + size / 16
+      elseif kind == LIST then list_body, work = body, work + QUEUEING + size / 16
       else
-        work = work + (kind == GONE and LETTING_GO or QUEUEING) + size / 16
-        if kind == LIST then list_body = body
-        else
-          enqueue(body, kind, id)
-          join_waits = kind == JOINED
-          if kind == SETTINGS and size > LONG then settings = places[0][SETTINGS] end
-        end
+        work = work + (TAKING[kind] or QUEUEING) + size / 16
+        enqueue(body, kind, id)
+        join_waits = kind == JOINED
       end
+    elseif long == RELAYED then
+      room.ignored = room.ignored + 1
+      work = work + GLANCING
+    elseif settings then
+      queue[settings] = body -- newer than the ones that wait
+      work = work + REPLACING
+    else
+      enqueue(body, SETTINGS)
+      settings, work = places[0][SETTINGS], work + QUEUEING
     end
   end
   return work
@@ -470,7 +506,12 @@ local function read_messages(work, most_work, all_work)
   local n = 0
   while first <= last and n < READ do
     local body, kind = queue[first], nil
-    if body then
+    if not body or type(body) == "number" then
+      if work > most_work then return work end -- (a queue that grows by it stops the taking, and then there is time)
+      work = work + (body and SAYING_SO or SKIPPING)
+      if body then talk:missed(body) end
+      body = nil
+    else
       kind = body:unicode()
       local cost = (READING[kind] or READING_ANY) + #body * (kind == SAID and READING_SAID or READING_BYTE)
       work = work + cost
@@ -478,11 +519,9 @@ local function read_messages(work, most_work, all_work)
         if n > 0 or kind == JOINED then return work - cost end -- (nothing is taken while a join waits: it gets its room)
         if work > all_work then put_off = cost return work - cost end
       end
-      n, live, put_off = n + 1, live - 1, 0
+      n, put_off = n + 1, 0
+      if kind == SAID then lines = lines - 1 else live = live - 1 end
       if kind == JOINED then join_waits = false end
-    else
-      if work > most_work then return work end -- (a queue that grows by it stops the taking, and then there is time)
-      work = work + SKIPPING
     end
     queue[first] = nil
     first = first + 1
@@ -564,7 +603,9 @@ ffxu.on("frame", function()
       work = CHAT_LISTING
       chat_ui:make_cards(CHAT_ROWS)
     end
-    if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) end
+    local most = TAKE_WORK - spare - chatting / 2
+    if less > 0 then most = math.min(most, MOST_WORK - spare - fixed - less - LAST_TAKEN) end -- (what waited has its room then)
+    if live < WAITING and last - first < LONGEST then work = take_messages(work, most) end
     work = read_messages(work, WORK - spare - less - chatting, MOST_WORK - spare - fixed)
     handover:answer()
     announce:tick()

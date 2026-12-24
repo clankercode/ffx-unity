@@ -659,6 +659,18 @@ function talk:take(body)
   if take[message.type] then take[message.type](self, message) end
 end
 
+-- Is this Said, not read yet, a line of our own? (`from`, by the message's layout.)
+function talk:ours(body)
+  local a, b, c, d = body:unicode(28, 31)
+  return d ~= nil and a + b * 0x100 + c * 0x10000 + d * 0x1000000 == self.me
+end
+-- Lines of a scope were let go unread: it says so, once for all that go together.
+function talk:missed(scope)
+  local lines = self.granted and self.lines[scope]
+  local newest = lines and lines[#lines]
+  if lines and not (newest and newest.text == MISSED and not newest.handle) then self:note(scope, MISSED) end
+end
+
 -- Says a line (a tidy one); a DM goes to `partner`. True when the link took it: the relay answers with the line itself, or
 -- why not.
 function talk:say(scope, text, partner)

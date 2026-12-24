@@ -85,6 +85,9 @@ again on the same connection, it goes on at once.
   `/dm Name text` writes to somebody at once. A DM partner is shown as online, offline or reconnecting.
 - **Block** (or `/block Name` for a name you have met, `/unblock Name`) hides all that a name says, what it said before too, and tells the relay to
   drop its DMs. It goes by the whole name: "Yuna#2" is not "Yuna".
+- **When more is said than can be read** (a full room that talks without a pause at 10 frames a second, or a game that stood
+  still), at most 256 lines wait. Those that find no room are let go, and their scope says "Earlier messages were missed."
+  once for them. The answer to your own line is never let go.
 - **What is kept**: older lines come from the relay, which keeps some of World and Region; DMs have no history. FFXU keeps
   200 lines a scope while it runs and **writes no chat to disk, only the names you blocked**.
 
@@ -102,13 +105,13 @@ again on the same connection, it goes on at once.
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
-  after (at most 17,942 in the tests: floods in rooms of 8 and of 16, a whole room walking through a door
+  after (at most 17,980 in the tests: floods in rooms of 8 and of 16, with chat and without, a whole room walking through a door
   together, and a full room left and joined again). Of what waits to be read, only a member's newest update, link state
   and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes
   comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
-  at 15). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
+  at 15) or say all the relay lets them (15 Poses each). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
   one at under 10 frames a second. This version cannot remove a member, even as the host.
 - In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
