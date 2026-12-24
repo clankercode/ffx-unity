@@ -19,18 +19,18 @@ local NAMES = {
 }
 -- (end)
 
+-- One character a place, whose number is the region. (A table filled place by place took a third of what loading the mod may.)
 local by_place, first_place, count = {}, {}, 0
 for i = 1, #RUNS, 2 do
-  local region = RUNS[i]
+  local region, places = RUNS[i], RUNS[i + 1]
   first_place[region] = first_place[region] or count
-  for _ = 1, RUNS[i + 1] do
-    by_place[count] = region
-    count = count + 1
-  end
+  by_place[#by_place + 1] = string.char(region):rep(places)
+  count = count + places
 end
+by_place = table.concat(by_place)
 
 -- The region of a place (the game's place index), 0 for none.
-function regions.of(place) return place and by_place[place] or 0 end
+function regions.of(place) return place and place >= 0 and by_place:unicode(place + 1) or 0 end
 
 -- A name is read once in each language. No call says which language the player has, but the name of the region's first
 -- place comes in it (and FFXU keeps that one itself), so it stands for the language here.

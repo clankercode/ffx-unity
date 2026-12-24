@@ -447,7 +447,7 @@ function ui:line_items(items)
       before = nil
     else
       local name = name_of(line)
-      if name ~= before then items[#items + 1] = { "text", name, size = 12, bold = true, color = Ink.hex(line.color) } end
+      if name ~= before then items[#items + 1] = { "text", name, size = 12, bold = true, color = line.color } end
       before = name
       text_items(items, line.text)
     end

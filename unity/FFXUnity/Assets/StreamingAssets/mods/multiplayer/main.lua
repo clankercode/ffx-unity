@@ -33,6 +33,8 @@ local MOST_WORK, PRESENCE = 17650, 2300
 -- To read a pose and move its figure, shown or hidden by it too; a place's name; to look for them, a member; to look at all
 -- the figures when any member changed or we are somewhere else, and that a member.
 local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
+-- To work out the colour a player's name is drawn in.
+local TINTING = 600
 -- What the chat takes besides reading, with a relay that chats: where we are, and telling the relay so.
 local CHATTING = 800
 -- What drawing the chat's window takes, in a frame that does not draw the other one.
@@ -497,6 +499,10 @@ local function presence(now, work, most_work)
   if not room:joined() or room.replaying then return work end
   -- (`leaving` alone does not tell: any refusal of the relay's ends it, and the room may still be one of shared battles)
   if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then avatars:reset() return work end
+  if avatars.untinted and work + TINTING <= most_work then
+    work = work + TINTING
+    avatars:tint()
+  end
   local at = ffxu.state.room
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0

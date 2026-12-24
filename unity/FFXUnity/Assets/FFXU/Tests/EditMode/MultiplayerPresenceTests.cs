@@ -662,7 +662,8 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         /// <summary>The others in a full room: seven players, and the eight who watch (the relay's limit), who send poses too.</summary>
         private static uint[] Others(int count) => new uint[] { 7, 20, 21, 22, 23, 24, 25 }.Concat(Enumerable.Range(40, count - 8).Select(i => (uint)i)).ToArray();
         private static FakeRelay.Member Of(uint id, int n = 0) =>
-            new FakeRelay.Member(id, "Player number " + id, 0x4FC3F7FF, (byte)(id >= 40 ? 1 : 0)) { Ready = (byte)(n % 2) };
+            // (a dark colour of their own each: those take work to make readable)
+            new FakeRelay.Member(id, "Player number " + id, 0x101010FF + id * 0x00020300, (byte)(id >= 40 ? 1 : 0)) { Ready = (byte)(n % 2) };
         /// <summary>A room of <paramref name="count"/>, us included.</summary>
         private static uint[] Full(Player p, int count)
         {
