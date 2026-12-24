@@ -20,8 +20,8 @@ namespace FFXU.Modding
     /// <item>off: the walk meets no battle, and the game's own switch still says on;</item>
     /// <item>the mod is stopped: the next walk, by a second mod that switches nothing, meets one;</item>
     /// <item>hold: the roll's battle is told and waits about 8 s, then starts by itself;</item>
-    /// <item>warp: refused in that battle, to rooms no mod may name (title, reset, Eternal Calm, 0 to 2, game over) and to an
-    /// entrance the room lacks; then one that arrives.</item>
+    /// <item>warp: refused in that battle, to rooms no mod may name (title, reset, Eternal Calm, 0 to 2, game over, the dead
+    /// end 365, leftovers) and to an entrance the room lacks; then one that arrives.</item>
     /// </list>
     /// </summary>
     internal sealed class EncountersSelfTest : MonoBehaviour
@@ -258,11 +258,13 @@ end)
             }
             yield return Leave(host);
             yield return Until(() => Field(host), 30);
-            foreach (string to in new[] { "23 0", "399 0", "393 0", "398 0", "0 0", "1 0", "2 0", "292 0", FormattableString.Invariant($"{room} 200") })
+            foreach (string to in new[] { "23 0", "399 0", "393 0", "398 0", "0 0", "1 0", "2 0", "292 0", "365 0", "230 0", "240 0", "321 0", "352 0",
+                FormattableString.Invariant($"{room} 200") })
             {
                 Order(Hold, "warp " + to);
                 Say($"in the field: {_said}");
-                if (!_said.Contains(" false ")) { Finish(false, "a warp that had to be refused: " + _said); yield break; }
+                // "room N ...": the target is refused, not the moment
+                if (!_said.Contains(" false room ")) { Finish(false, "a warp that had to be refused: " + _said); yield break; }
             }
             string[] target = (GameSettings.Arg("encounters-warp") ?? "136,1").Split(',');
             if (target.Length != 2 || !int.TryParse(target[0], out int toRoom) || !int.TryParse(target[1], out int toEntrance)) { Finish(false, "--encounters-warp takes ROOM,ENTRANCE"); yield break; }

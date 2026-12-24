@@ -98,6 +98,14 @@ pub const ROOMS_NOT_OF_THE_GAME: std::ops::RangeInclusive<u16> = 0..=2;
 /// The game over screen (`gameover`): the only way on is the title.
 pub const ROOM_GAME_OVER: u16 = 292;
 
+/// Rooms with a script that no script of the game leads to: two blitzball matches without their texts (`lchb0806`,
+/// `bltz0002`), `mmmc0000`, whose script has no map change, and `ssbt0400`.
+pub const ROOMS_LEFT_OVER: &[u16] = &[230, 240, 321, 352];
+
+/// The snowmobile scene `maca0500`: its script has no map change and never gives control, and the game's autosave on
+/// arrival leads back into it.
+pub const ROOM_DEAD_END: u16 = 365;
+
 /// `g_SaveData` (`0x0112ca90`): live save state block (`upstream/ffx-rust/docs/formats/save.md`).
 pub const SAVE_DATA: u32 = 0x0112_ca90;
 /// `affection_room_flags` (`g_SaveData + 0x4c`, 20 × `u32`, 640 bits indexed by event room id).
@@ -386,9 +394,9 @@ pub fn check_target(map: i32, entrance: i32) -> Result<(u16, u8), String> {
 }
 
 /// Lane B614: [`check_target`] for a target a mod names, which may be another player's word: no title, opening, attract
-/// or game over room either, none of [`ROOMS_NOT_OF_THE_GAME`], and only an entrance the room's own event script has
-/// (`entrances`: `Classic::room_entrances`; the game takes entrance 0 for one past the table). Without the archive
-/// nothing can be checked, so nothing is allowed.
+/// or game over room either, none of [`ROOMS_NOT_OF_THE_GAME`] and [`ROOMS_LEFT_OVER`], not [`ROOM_DEAD_END`], and only an
+/// entrance the room's own event script has (`entrances`: `Classic::room_entrances`; the game takes entrance 0 for one
+/// past the table). Without the archive nothing can be checked, so nothing is allowed.
 pub fn check_mod_target(map: i32, entrance: i32, entrances: Option<&[u16]>) -> Result<(u16, u8), String> {
     let (room, at) = check_target(map, entrance)?;
     if matches!(u32::from(room), TITLE_MAP | OPENING_MAP | ATTRACT_MAP) {
@@ -399,6 +407,12 @@ pub fn check_mod_target(map: i32, entrance: i32, entrances: Option<&[u16]>) -> R
     }
     if room == ROOM_GAME_OVER {
         return Err(format!("room {room} is the game over screen"));
+    }
+    if ROOMS_LEFT_OVER.contains(&room) {
+        return Err(format!("room {room} is a leftover the game never leads to"));
+    }
+    if room == ROOM_DEAD_END {
+        return Err(format!("room {room} is a scene with no way out"));
     }
     let Some(entrances) = entrances else {
         return Err("the game's rooms cannot be checked now".into());
@@ -860,6 +874,59 @@ mod tests {
         let why = check_mod_target(292, 0, Some(&[0])).unwrap_err();
         assert_eq!(why, "room 292 is the game over screen", "it leads to the title only");
         assert_eq!(check_mod_target(16, 0, Some(&[0])), Ok((16, 0)), "the first room of the game");
+    }
+
+    #[test]
+    fn a_mod_goes_to_no_leftover_room_and_to_no_dead_end() {
+        for room in [230, 240, 321, 352] {
+            let why = format!("room {room} is a leftover the game never leads to");
+            assert_eq!(check_mod_target(room, 0, Some(&[0])), Err(why));
+        }
+        assert_eq!(check_mod_target(365, 0, Some(&[0])), Err("room 365 is a scene with no way out".into()));
+        assert_eq!(check_mod_target(364, 0, Some(&[0])), Ok((364, 0)));
+        assert_eq!(check_target(365, 0), Ok((365, 0)), "the player's own room graph is not a mod");
+    }
+
+    /// Whether `script` has a map change (`pushimm` room, `pushimm` entrance, the native) to another room a mod may name.
+    /// Native 0x8006 is none: it goes to another entrance of the same room.
+    fn leads_elsewhere(script: &ffx_script::Script, room: u16) -> bool {
+        use ffx_script::opcode::{OPCODES, Operand};
+        let pushed = |i: &ffx_script::Instr| i.operand.filter(|_| OPCODES[usize::from(i.opcode)].name == "pushimm");
+        script.workers().iter().filter_map(|w| script.decode(w.range.clone()).ok()).any(|code| {
+            code.windows(3).any(|w| {
+                OPCODES[usize::from(w[2].opcode)].operand == Operand::Func
+                    && w[2].operand.is_some_and(|n| ffx_import::gamedata::MAP_CHANGES.contains(&n))
+                    && pushed(&w[1]).is_some()
+                    && pushed(&w[0]).is_some_and(|to| to != room && check_mod_target(i32::from(to), 0, Some(&[0])).is_ok())
+            })
+        })
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): no room a mod may name keeps the player for good.
+    #[test]
+    fn every_room_a_mod_may_name_has_a_way_out_in_its_script() {
+        let Some(game) = crate::test_support::game_dir(
+            "map_jump::every_room_a_mod_may_name_has_a_way_out_in_its_script",
+        ) else {
+            return;
+        };
+        let imp = ffx_import::Importer::open(&game).expect("open archive");
+        let (mut accepted, mut dead_ends) = (0, Vec::new());
+        for room in 0..u16::try_from(ROOM_COUNT).unwrap() {
+            if check_mod_target(i32::from(room), 0, Some(&imp.room_entrances(room))).is_err() {
+                continue;
+            }
+            accepted += 1;
+            let name = imp.event_name(room).expect("a name").to_ascii_lowercase();
+            let file = format!("ffx_ps2/ffx/master/jppc/event/obj/{}/{name}/{name}.ebp", &name[..2]);
+            let event = ffx_script::Container::parse(imp.read(&file).expect("the script")).expect("an event script");
+            if !leads_elsewhere(&event.script, room) {
+                dead_ends.push((room, name));
+            }
+        }
+        eprintln!("ROOMS A MOD MAY NAME: {accepted}, without a way out: {dead_ends:?}");
+        assert!(dead_ends.is_empty(), "rooms a mod may name that nobody leaves: {dead_ends:?}");
+        assert!(accepted > 300, "only {accepted} rooms were looked at");
     }
 
     #[test]
