@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// FFXU (lane menu-instant-select): put a game menu's cursor on a row in one step, and optionally confirm it.
+// FFXU (lanes menu-instant-select, menu-instant-select-lists): put a game menu's cursor on a row in one step, and
+// optionally confirm it.
 //
 // Header block: native/include/ffx_unity_game_menu.h.
 
@@ -7,10 +8,12 @@
 //! updates a row, and the game sounds its cursor on every one. This module puts the cursor on the row in one of the
 //! game's updates instead, with no key and no cursor sound.
 //!
-//! **Which menus.** The ones an event script runs itself: a loop that reads Up/Down, keeps the cursor row in a script
-//! variable, and redraws when the row differs from the one it drew last. Each is one [`Layout`] in [`MENUS`]: the
-//! event's name, the variables, and how to tell the loop is the one running. Another script menu of this shape is
-//! another row in that table. The airship NavMap (`hi/hiku2100` worker 9, map 382) has two:
+//! **Which menus.** Two families, one request at a time for both. The engine's own menus (the Triangle menu, its lists,
+//! the shops, a dialog's choice) are in [`engine`]. This file has the ones an event script runs itself: a loop that
+//! reads Up/Down, keeps the cursor row in a script variable, and redraws when the row differs from the one it drew
+//! last. Each is one [`Layout`] in [`MENUS`]: the event's name, the variables, and how to tell the loop is the one
+//! running. Another script menu of this shape is another row in that table. The airship NavMap (`hi/hiku2100` worker 9,
+//! map 382) has two:
 //!
 //! | | list of destinations (`l110`) | List / Input / Search (`l26`) |
 //! | --- | --- | --- |
@@ -22,6 +25,8 @@
 //!
 //! `v16 == v17` is what tells the list from Input and Search, which also run at `v29 == 1`: only the list's own fill
 //! stores its last row in `v17`, and it has at least 13 rows.
+//!
+//! What follows is about the script's menus; [`engine`] says its own.
 //!
 //! **Silent by the script's own rule.** The script plays its cursor sound (SE `0x47`) in the redraw unless its
 //! "redraw without the sound" variable is 1, which it sets for itself when it comes back from its question. A jump
@@ -46,6 +51,8 @@ use ffx_script::vm::store_int;
 
 use crate::battle::Source;
 use crate::completionist::{Vars, event_is};
+
+pub mod engine;
 
 /// `Atel_RunCtrlWorkers(ctrl, input, clear)`: one pass over an event's workers.
 const RUN_CTRL_WORKERS: u32 = 0x0086_7950;
@@ -163,9 +170,14 @@ pub struct Menu {
     pub visible: i32,
     /// The question: the row it is about. -1 in any other menu.
     pub picked: i32,
-    /// 1 when a row can be selected, 0 for a menu that is only read.
-    pub selectable: u32,
+    /// What a request may do now ([`CAN_SELECT`], [`CAN_TRIGGER`]); 0 for a menu that is only read, or busy.
+    pub can: u32,
 }
+
+/// The cursor can be put on a row.
+pub const CAN_SELECT: u32 = 1;
+/// And the row confirmed.
+pub const CAN_TRIGGER: u32 = 2;
 
 /// Game memory a selection may write.
 pub trait MenuMem: Source {
@@ -203,7 +215,8 @@ fn find<S: Source>(src: &S) -> Option<(&'static Layout, Vars, Menu)> {
         };
         // the list's own `picked` is an old pick: only the question is about a row
         let picked = if m.select.is_none() { m.picked.and_then(|v| vars.get(src, v)).unwrap_or(-1) } else { -1 };
-        let menu = Menu { kind: m.kind, row, count, top, visible, picked, selectable: u32::from(m.select.is_some()) };
+        let can = if m.select.is_some() { CAN_SELECT | CAN_TRIGGER } else { 0 };
+        let menu = Menu { kind: m.kind, row, count, top, visible, picked, can };
         return Some((m, vars, menu));
     }
     None
@@ -212,7 +225,7 @@ fn find<S: Source>(src: &S) -> Option<(&'static Layout, Vars, Menu)> {
 /// The supported menu that is up now ([`Menu::default`]: none). Reads only.
 #[must_use]
 pub fn state<S: Source>(src: &S) -> Menu {
-    find(src).map(|(_, _, menu)| menu).unwrap_or_default()
+    find(src).map(|(_, _, menu)| menu).or_else(|| engine::find(src).map(|f| f.menu)).unwrap_or_default()
 }
 
 /// The first row to show so that `row` is in view, moving the view no further than needed.
@@ -249,35 +262,56 @@ fn confirm_buttons<S: Source>(src: &S) -> u16 {
     (0..16).filter(|&i| map[i] & 0x1f == CONFIRM_BUTTON).fold(0, |raw, i| raw | 1 << i)
 }
 
-/// Why `req` cannot be done now, or the menu it would act on.
-fn check<S: Source>(src: &S, req: &Request) -> Result<(&'static Layout, Select, Vars, Menu), String> {
+/// Why `req` cannot be made of `menu`, the one that is up.
+fn check_menu(menu: &Menu, req: &Request) -> Result<(), String> {
     if crate::save_borrow::borrowed() {
         return Err(crate::save_borrow::NOT_WHILE_BORROWED.into());
     }
-    let Some((layout, vars, menu)) = find(src) else {
-        return Err("no game menu that can be selected in is open".into());
-    };
-    if req.kind != KIND_NONE && req.kind != layout.kind {
+    if menu.kind == KIND_NONE {
+        return Err(NO_MENU.into());
+    }
+    if req.kind != KIND_NONE && req.kind != menu.kind {
         return Err("another game menu is open".into());
     }
-    let Some(select) = layout.select else {
-        return Err("the game's question is the player's to answer".into());
-    };
+    let question = matches!(menu.kind, KIND_AIRSHIP_CONFIRM | engine::KIND_DIALOG_CHOICE);
+    if menu.can & CAN_SELECT == 0 {
+        return Err(if menu.kind == KIND_AIRSHIP_CONFIRM { PLAYERS } else { "the game's menu is busy" }.into());
+    }
     if req.row < 0 || req.row >= menu.count {
         return Err(format!("the menu has {} rows", menu.count));
     }
+    if req.trigger && menu.can & CAN_TRIGGER == 0 {
+        return Err(if question { PLAYERS } else { "a Confirm does nothing in this menu" }.into());
+    }
+    Ok(())
+}
+
+const PLAYERS: &str = "the game's question is the player's to answer";
+
+/// Why `req` cannot be done now, or the script menu it would act on.
+fn check<S: Source>(src: &S, req: &Request) -> Result<(&'static Layout, Select, Vars, Menu), String> {
+    let found = find(src);
+    check_menu(&found.as_ref().map(|(_, _, menu)| *menu).unwrap_or_default(), req)?;
+    let Some((layout, vars, menu)) = found else { return Err(NO_MENU.into()) };
+    let Some(select) = layout.select else { return Err(PLAYERS.into()) };
     if req.trigger && confirm_buttons(src) == 0 {
         return Err("no button is mapped to Confirm".into());
     }
     Ok((layout, select, vars, menu))
 }
 
-/// [`check`]'s refusal alone, for the ask.
+const NO_MENU: &str = "no game menu that can be selected in is open";
+
+/// The ask's look: `req` with the menu that is up named, so that it is never for a later one.
 ///
 /// # Errors
 /// Why the request is refused, for the player or a mod's author.
-pub fn check_request<S: Source>(src: &S, req: &Request) -> Result<(), String> {
-    check(src, req).map(|_| ())
+pub fn check_request<S: Source>(src: &S, req: &Request) -> Result<Request, String> {
+    let menu = match engine::find(src).filter(|_| find(src).is_none()) {
+        Some(f) => check_menu(&f.menu, req).map(|()| f.menu)?,
+        None => check(src, req)?.3,
+    };
+    Ok(Request { kind: menu.kind, ..*req })
 }
 
 /// What a pass changed, to look at the result and to put things back.
@@ -434,9 +468,76 @@ pub fn reset() {
     WAITING.store(false, Ordering::Release);
 }
 
-/// Hooks the event's worker pass (before the boot).
+/// Hooks the event's worker pass and the engine menus' controllers (before the boot).
 pub fn register(table: &mut Table) {
     assert!(table.chain(RUN_CTRL_WORKERS, Link::Rust(on_run_ctrl_workers)), "missing menu_select port");
+    register_controllers(table);
+}
+
+/// Hooks the engine menus' controllers alone.
+fn register_controllers(table: &mut Table) {
+    for form in engine::FORMS {
+        let at = form.controller();
+        assert!(table.chain(at, Link::Rust(on_controller)), "missing menu_select port {at:#x}");
+    }
+}
+
+/// The request that waits, when it is one for a script's menu (`script`) or for the engine's.
+fn waiting(slot: &mut Option<Slot>, script: bool) -> Option<&mut Slot> {
+    slot.as_mut().filter(|s| s.outcome == Outcome::Pending && (s.req.kind <= KIND_AIRSHIP_CONFIRM) == script)
+}
+
+fn note(req: &Request, frame: u32, result: &Result<(), String>) {
+    let (row, trigger) = (req.row, req.trigger);
+    ffx_host::log::note(&match result {
+        Ok(()) => format!("ffx game menu: kind {} row {row} trigger {trigger} in update {frame}", req.kind),
+        Err(why) => format!("ffx game menu: refused row {row} trigger {trigger} in update {frame}: {why}"),
+    });
+}
+
+impl From<Result<(), String>> for Outcome {
+    fn from(result: Result<(), String>) -> Self {
+        result.map_or_else(Self::Refused, |()| Self::Done)
+    }
+}
+
+/// One of the engine's controllers, about to run for the menu record in its first argument.
+fn on_controller(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !WAITING.load(Ordering::Acquire) {
+        return next.call(e, args);
+    }
+    let (controller, at, frame) = (next.addr(e), args.arg(Conv::Cdecl, 0), e.shared().clock.frame());
+    let mut mem = Arc::clone(e.shared().arena());
+    let mut held = slot();
+    let Some(s) = waiting(&mut held, false) else {
+        drop(held);
+        return next.call(e, args);
+    };
+    if expired(s.asked, frame) {
+        s.outcome = Outcome::Refused(NOT_REACHED.into());
+        WAITING.store(false, Ordering::Release);
+        drop(held);
+        return next.call(e, args);
+    }
+    let found = engine::find(&mem);
+    // another menu's controller, or an update in which the player presses something: the next one
+    let mine = found.is_none_or(|f| f.form.controller() == controller && f.at == at);
+    if !mine || engine::player_presses(&mem) {
+        drop(held);
+        return next.call(e, args);
+    }
+    // from here on no hook below this one takes the lock again
+    WAITING.store(false, Ordering::Release);
+    let begun = check_menu(&found.map(|f| f.menu).unwrap_or_default(), &s.req).and_then(|()| {
+        let found = found.ok_or(NO_MENU)?;
+        let mut call = |_: &mut Arc<Arena>, f: u32, words: &[u32]| e.call_cdecl(f, words).unwrap_or(0);
+        engine::begin(&mut mem, &found, &s.req, &mut call).map(|a| (found, a))
+    });
+    let ret = next.call(e, args);
+    let result = begun.and_then(|(found, a)| engine::end(&mut mem, &found, &s.req, &a));
+    note(&s.req, frame, &result);
+    s.outcome = result.into();
+    ret
 }
 
 fn on_run_ctrl_workers(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -449,12 +550,12 @@ fn on_run_ctrl_workers(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
     let frame = e.shared().clock.frame();
     // held over the pass: an ask or a look from Unity's thread waits for the answer, a millisecond at most
-    let mut s = slot();
-    WAITING.store(false, Ordering::Release);
-    let Some(s) = s.as_mut().filter(|s| s.outcome == Outcome::Pending) else {
-        drop(s);
+    let mut held = slot();
+    let Some(s) = waiting(&mut held, true) else {
+        drop(held); // the engine's: its controller's
         return next.call(e, args);
     };
+    WAITING.store(false, Ordering::Release);
     if expired(s.asked, frame) {
         s.outcome = Outcome::Refused(NOT_REACHED.into());
         return next.call(e, args);
@@ -467,14 +568,8 @@ fn on_run_ctrl_workers(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         Err(why) => (next.call(e, args), Err(why)),
     };
-    ffx_host::log::note(&match &result {
-        Ok(()) => format!("ffx game menu: kind {} row {} trigger {} in update {frame}", s.req.kind, s.req.row, s.req.trigger),
-        Err(why) => format!("ffx game menu: refused row {} trigger {} in update {frame}: {why}", s.req.row, s.req.trigger),
-    });
-    s.outcome = match result {
-        Ok(()) => Outcome::Done,
-        Err(why) => Outcome::Refused(why),
-    };
+    note(&s.req, frame, &result);
+    s.outcome = result.into();
     ret
 }
 
