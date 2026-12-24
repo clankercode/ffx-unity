@@ -702,5 +702,464 @@ end
                 _ => FakeRelay.Relayed(id, 5, 0, (ulong)n, new byte[2000]),
             };
         }
+
+        // ---- several players' mods in one room --------------------------------------------------------------------------
+
+        /// <summary>For the tests to reach the mod's own handover.</summary>
+        private const string Role = "host_role = handover\n";
+        /// <summary>A mod that shares battles, as a later version puts itself in: it holds `battle`.</summary>
+        private const string Shares = Role + "Announce.FEATURES = { 'coop' }\nhandover.game.battle_capable = function() return true end\n" +
+            "handover.game.in_battle = function() return battle end\n";
+        /// <summary>The same battle where its Start has not begun: the game is in a cutscene.</summary>
+        private const string InAScene = "{ id = 0x00070003, start_applied = false, phase = 'loading', seats_replaced = false }";
+
+        /// <summary>
+        /// A handover room as the relay keeps it (its document, 7.5, with its timers), written from there and apart from the
+        /// mod: it passes on what the players' mods send each other, and only their answers move the host. Its clock is the players'.
+        /// </summary>
+        private sealed class HandoverRoom
+        {
+            public readonly List<Player> Members = new List<Player>();
+            private readonly List<Player> _all = new List<Player>();
+            private readonly HashSet<Player> _still = new HashSet<Player>();
+            private readonly byte _mode;
+            private readonly Dictionary<(uint, byte), byte[]> _sticky = new Dictionary<(uint, byte), byte[]>();
+            private readonly List<uint> _nonces = new List<uint>();
+            private double _now, _alive, _probe = 3000;
+            private ulong _seq = 1;
+            private uint _nonce;
+
+            public uint Host, Epoch = 1;
+            public string Context = "";
+            /// <summary>Every answer to an open offer, every context the host told, and the answers no offer was open for.</summary>
+            public readonly List<(uint Who, byte Answer, byte Why, string Ctx)> Answers = new List<(uint, byte, byte, string)>();
+            public readonly List<(uint Who, string Ctx)> Contexts = new List<(uint, string)>();
+            public int Late, Alives;
+
+            private sealed class Change
+            {
+                public byte Reason, Why;
+                public uint From, To, Asked;
+                public ushort Number;
+                public double Until, AnswerBy;
+                public readonly Dictionary<uint, double> Tried = new Dictionary<uint, double>();
+            }
+            private Change _open;
+            public byte Reason => _open?.Reason ?? 0;
+
+            public HandoverRoom(byte mode, params Player[] players)
+            {
+                _mode = mode;
+                foreach (var p in players) Enter(p);
+                Run(1000);
+            }
+
+            private void All(byte[] body) { foreach (var m in Members) m.Hear(body); }
+
+            public void Enter(Player p)
+            {
+                p.Out();
+                if (!_all.Contains(p)) _all.Add(p);
+                if (Members.Count == 0) Host = p.Me;
+                foreach (var m in Members) m.Hear(FakeRelay.MemberJoined(new FakeRelay.Member(p.Me, p.Name)));
+                Members.Add(p);
+                p.Hear(FakeRelay.RoomJoined("BCDF", "Besaid", _mode, 8, Host, p.Me, "{}", Members.Select(m => new FakeRelay.Member(m.Me, m.Name)).ToArray()));
+                foreach (var s in _sticky.Values) p.Hear(s);
+                p.Hear(FakeRelay.ReplayDone(_seq));
+                p.Hear(_open != null ? Told() : Settled(Epoch, State, Host, 0, Context));
+                Offers();
+            }
+
+            /// <summary>This player's game stands still: its link hears, its loop does not run.</summary>
+            public void Still(Player p, bool still) { if (still) _still.Add(p); else _still.Remove(p); }
+
+            public void Run(double ms)
+            {
+                for (double end = _now + ms; _now < end;)
+                {
+                    _now += 50;
+                    foreach (var p in _all) if (_still.Contains(p)) p.Now += 50; else p.Frame(1, 50);
+                    foreach (var p in _all) foreach (byte[] b in p.Out()) if (Members.Contains(p)) Take(p, b);
+                    Sweep();
+                }
+            }
+
+            public void Until(string what, Func<bool> done, double most = 40000)
+            {
+                double end = _now + most;
+                while (!done())
+                {
+                    if (_now >= end) Assert.Fail(what + " did not come: host " + Host + ", reason " + Reason + ", answers " + string.Join(" ", Answers));
+                    Run(50);
+                }
+                Run(500); // and the windows show it
+            }
+
+            private void Take(Player p, byte[] b)
+            {
+                switch (b[0])
+                {
+                    case 0x05: Leave(p); break;
+                    case 0x06:
+                        uint target = BitConverter.ToUInt32(b, 2);
+                        byte[] relayed = FakeRelay.Relayed(p.Me, b[1], b[6], _seq++, b.Skip(11).ToArray());
+                        if ((b[6] & 1) != 0) _sticky[(p.Me, b[1])] = relayed;
+                        foreach (var m in Members) if (target == 0 ? m != p : target == uint.MaxValue || m.Me == target) m.Hear(relayed);
+                        break;
+                    case 0x0A:
+                        uint to = BitConverter.ToUInt32(b, 1);
+                        byte refused = p.Me != Host ? (byte)14 : to == Host || Members.All(m => m.Me != to) ? (byte)15 : _open != null ? (byte)10 : (byte)0;
+                        if (refused != 0) p.Hear(Settled(0, Kept, Host, refused, Context)); else Begin(Transfer, Host, to, 8000);
+                        break;
+                    case 0x17:
+                        Assert.That(BitConverter.ToUInt16(b, 1), Is.Zero);
+                        if (p.Me != Host) break;
+                        Contexts.Add((p.Me, Context = FakeRelay.Hex(b.Skip(7).ToArray())));
+                        if (_open == null) break;
+                        _open.Asked = 0;
+                        _open.Tried.Clear();
+                        Offers();
+                        break;
+                    case 0x18: Answered(p, b); break;
+                    case 0x19:
+                        if (p.Me != Host || !_nonces.Contains(BitConverter.ToUInt32(b, 3))) break;
+                        Alives++;
+                        _alive = _now;
+                        if (Reason == Unresponsive) Keep(12);
+                        break;
+                }
+            }
+
+            private void Answered(Player p, byte[] b)
+            {
+                Assert.That(BitConverter.ToUInt16(b, 1), Is.Zero);
+                if (_open == null || BitConverter.ToUInt32(b, 3) != Epoch || _open.Asked != p.Me || BitConverter.ToUInt16(b, 7) != _open.Number) { Late++; return; }
+                byte answer = b[9], why = b[10];
+                string ctx = FakeRelay.Hex(b.Skip(15).ToArray());
+                Answers.Add((p.Me, answer, why, ctx));
+                if (answer == Accept && ctx == Context)
+                {
+                    (Host, _open, _alive) = (p.Me, null, _now);
+                    All(Settled(Epoch, Handed, Host, 0, Context));
+                }
+                else if (answer == NotYet) { (_open.Asked, _open.Why, _open.Tried[p.Me]) = (0, why, _now + 1000); if (Reason != Transfer) Offers(); }
+                else NotThem(p.Me, answer == Accept ? (byte)1 : why);
+            }
+
+            private void NotThem(uint who, byte why)
+            {
+                (_open.Asked, _open.Why, _open.Tried[who]) = (0, why, Reason == NoHost ? _now + 10000 : double.PositiveInfinity);
+                if (Reason == Transfer) Keep(why); else Offers();
+            }
+
+            private void Leave(Player p)
+            {
+                p.Hear(FakeRelay.RoomLeft(0));
+                Members.Remove(p);
+                foreach (var key in _sticky.Keys.Where(k => k.Item1 == p.Me).ToList()) _sticky.Remove(key);
+                All(FakeRelay.MemberLeft(p.Me, 0));
+                if (_open != null && _open.From == p.Me && p.Me == Host)
+                {
+                    (_open.Reason, _open.To, Host, _open.Until) = (Left, 0, 0, _now + 20000);
+                    All(Told());
+                }
+                else if (_open != null && _open.Asked == p.Me) NotThem(p.Me, 17);
+                else if (_open == null && Host == p.Me) Begin(Left, p.Me, 0, 20000);
+            }
+
+            private byte[] Told() => Pending(Epoch, _open.Reason, _open.From, _open.To, double.IsInfinity(_open.Until) ? 0 : (uint)(_open.Until - _now));
+
+            private void Begin(byte reason, uint from, uint to, double budget)
+            {
+                Epoch++;
+                if (reason == Left) Host = 0;
+                _open = new Change { Reason = reason, From = from, To = to, Until = _now + budget };
+                All(Told());
+                Offers();
+            }
+
+            private void Offers()
+            {
+                if (_open == null || _open.Asked != 0) return;
+                double Retry(Player m) => _open.Tried.TryGetValue(m.Me, out double at) ? at : 0;
+                var able = Members.Where(m => m.Me != _open.From && (Reason != Transfer || m.Me == _open.To)).ToList();
+                var next = able.FirstOrDefault(m => Retry(m) <= _now);
+                if (next != null)
+                {
+                    (_open.Asked, _open.AnswerBy) = (next.Me, _now + 3000);
+                    next.Hear(Offer(Epoch, ++_open.Number, Context));
+                }
+                else if (able.Any(m => !double.IsInfinity(Retry(m))) || Reason == NoHost) return;
+                else if (Reason == Transfer) Keep(_open.Why);
+                else NobodyCan();
+            }
+
+            private void Keep(byte why)
+            {
+                (_open, _alive) = (null, _now);
+                All(Settled(Epoch, Kept, Host, why, Context));
+            }
+
+            private void NobodyCan()
+            {
+                All(Settled(Epoch, Fallback, 0, 11));
+                (Host, Context) = (0, "");
+                Begin(NoHost, 0, 0, double.PositiveInfinity);
+            }
+
+            private void Sweep()
+            {
+                if (_open != null && _open.Asked != 0 && _now >= _open.AnswerBy) NotThem(_open.Asked, 13);
+                if (_open != null && _now >= _open.Until) { if (Reason == Transfer) Keep(_open.Why == 0 ? (byte)18 : _open.Why); else NobodyCan(); }
+                Offers();
+                if (Host == 0) return;
+                if (_now >= _probe)
+                {
+                    _probe = _now + 3000;
+                    _nonces.Add(++_nonce);
+                    if (_nonces.Count > 4) _nonces.RemoveAt(0);
+                    Members.Single(m => m.Me == Host).Hear(Probe(_nonce));
+                }
+                if (_open == null && _now - _alive >= 12000) Begin(Unresponsive, Host, 0, 8000);
+            }
+
+            /// <summary>What every room test ends with: no mod came near the steps it may be stopped after.</summary>
+            public void Steps(string what)
+            {
+                long most = _all.Max(p => p.MostSteps);
+                TestContext.Out.WriteLine($"{what}: most {most} steps");
+                Assert.That(most, Is.LessThan(MostInAFrame));
+            }
+        }
+
+        private static void Do(Player p, string lua) => p.Mod.Script.DoString(lua);
+
+        [Test]
+        public void TheGuestHostsOnceTheHostHasLeft()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Role);
+            using var tidus = new Player(_dir, 9, "Tidus", Role);
+            var room = new HandoverRoom(4, yuna, tidus);
+            Assert.That((yuna.Room, tidus.Room), Is.EqualTo(("Yuna* Tidus", "Yuna* Tidus")));
+            // stale, cut short and lying offers from the wire, with no handover open
+            tidus.Hear(Offer(1, 1), Offer(2, 1), Settled(2, Handed, 9), Offer(2, 1).Take(9).ToArray(), FakeRelay.FromHex("9c0000020000000700b80b0000ffffffff"));
+            room.Run(500);
+            Assert.That((room.Answers.Count, room.Late, tidus.Room), Is.EqualTo((0, 0, "Yuna* Tidus")));
+
+            yuna.Click("Leave the room");
+            room.Until("a new host", () => room.Host == 9);
+            Assert.That(room.Answers, Is.EqualTo(new[] { (9u, Accept, (byte)0, "") }), "asked once, answered once");
+            Assert.That(room.Contexts, Is.EqualTo(new[] { (9u, "") }), "the new host's first word");
+            Assert.That((yuna.Room, tidus.Room, tidus.Notice), Is.EqualTo(("", "Tidus*", "You host the room now.")));
+            Assert.That((yuna.Services.Toasts.Count, tidus.Services.Toasts.Count), Is.EqualTo((0, 1)));
+            // it is a host the relay can rely on, and one that who comes later sees
+            int before = room.Alives;
+            room.Run(30000);
+            Assert.That((room.Host, room.Epoch, room.Alives - before), Is.EqualTo((9u, 2u, 10)), "every probe is answered");
+            using var wakka = new Player(_dir, 12, "Wakka", Role);
+            room.Enter(wakka);
+            room.Run(500);
+            Assert.That((tidus.Room, wakka.Room), Is.EqualTo(("Tidus* Wakka", "Tidus* Wakka")));
+            Assert.That((wakka.Services.Toasts.Count, room.Late), Is.EqualTo((0, 0)));
+            room.Steps("a host that leaves, two players");
+        }
+
+        [Test]
+        public void AGuestInACutsceneIsPassedOverForOneWhoRunsTheBattle()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Shares);
+            using var tidus = new Player(_dir, 9, "Tidus", Shares);
+            using var wakka = new Player(_dir, 12, "Wakka", Shares);
+            var room = new HandoverRoom(1, yuna, tidus, wakka);
+            foreach (var p in new[] { yuna, wakka }) Do(p, "battle = " + Held);
+            Do(tidus, "battle = " + InAScene);
+            room.Run(500);
+            Assert.That(room.Context, Is.EqualTo(Battle), "the host said which battle it is in");
+            yuna.Click("Leave the room");
+            room.Until("a new host", () => room.Host == 12);
+            Assert.That(room.Answers, Is.EqualTo(new[] { (9u, NotYet, (byte)2, Battle), (12u, Accept, (byte)0, Battle) }));
+            Assert.That((tidus.Room, wakka.Room), Is.EqualTo(("Tidus Wakka*", "Tidus Wakka*")));
+            Assert.That((tidus.Notice, wakka.Notice), Is.EqualTo(("Wakka hosts the room now.", "You host the room now.")));
+            Assert.That(room.Contexts.Last(), Is.EqualTo((12u, Battle)));
+            Do(wakka, "battle = nil");
+            room.Run(500);
+            Assert.That(room.Contexts.Last(), Is.EqualTo((12u, "")), "the battle is over");
+            room.Steps("a guest in a cutscene, three players");
+        }
+
+        [Test]
+        public void AGuestInACutsceneIsAskedAgainAndHostsWhenItIsOver()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Shares);
+            using var tidus = new Player(_dir, 9, "Tidus", Shares);
+            var room = new HandoverRoom(1, yuna, tidus);
+            Do(yuna, "battle = " + Held);
+            Do(tidus, "battle = " + InAScene);
+            room.Run(500);
+            yuna.Click("Leave the room");
+            room.Run(3500);
+            Assert.That(room.Answers.Count, Is.InRange(3, 5), "about once a second");
+            Assert.That(room.Answers, Is.All.EqualTo((9u, NotYet, (byte)2, Battle)));
+            Assert.That(tidus.Notice, Is.EqualTo("The host left."));
+            Do(tidus, "battle = " + Held);
+            room.Until("a new host", () => room.Host == 9);
+            Assert.That(room.Answers.Last(), Is.EqualTo((9u, Accept, (byte)0, Battle)));
+            Assert.That((tidus.Room, room.Late), Is.EqualTo(("Tidus*", 0)));
+            room.Steps("a cutscene that ends");
+        }
+
+        [Test]
+        public void WhoCameTooLateForTheBattleHostsTheRoomWithoutIt()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Shares);
+            using var tidus = new Player(_dir, 9, "Tidus", Shares);
+            var room = new HandoverRoom(1, yuna, tidus);
+            Do(yuna, "battle = " + Held);
+            room.Run(500);
+            yuna.Click("Leave the room");
+            room.Until("a new host", () => room.Host == 9);
+            Assert.That(room.Answers, Is.EqualTo(new[] { (9u, Decline, (byte)1, ""), (9u, Accept, (byte)0, "") }));
+            Assert.That((room.Epoch, tidus.Room), Is.EqualTo((3u, "Tidus*")), "nobody held the battle: it ended, and the room went on");
+            room.Steps("a late joiner");
+        }
+
+        [Test]
+        public void AGameThatCannotHostBattlesDeclinesAndStaysAGuest()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Shares);
+            using var tidus = new Player(_dir, 9, "Tidus", Shares + "handover.game.battle_capable = nil\n");
+            using var wakka = new Player(_dir, 12, "Wakka", Shares);
+            var room = new HandoverRoom(1, yuna, tidus, wakka);
+            yuna.Click("Leave the room");
+            room.Until("a new host", () => room.Host == 12);
+            Assert.That(room.Answers, Is.EqualTo(new[] { (9u, Decline, (byte)3, ""), (12u, Accept, (byte)0, "") }));
+            wakka.Click("Leave the room");
+            room.Run(25000);
+            Assert.That(room.Answers.Skip(2), Is.All.EqualTo((9u, Decline, (byte)3, "")));
+            Assert.That((room.Host, room.Reason, tidus.Room, tidus.Notice), Is.EqualTo((0u, NoHost, "Tidus", "The room has no host.")));
+            Assert.That(tidus.Services.Toasts, Is.Empty);
+            room.Steps("a guest that cannot host");
+        }
+
+        [Test]
+        public void AHostWhoseGameStandsStillIsReplacedAndComesBackAsAGuest()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Role);
+            using var tidus = new Player(_dir, 9, "Tidus", Role);
+            var room = new HandoverRoom(4, yuna, tidus);
+            room.Run(10000);
+            Assert.That(room.Epoch, Is.EqualTo(1u));
+            int alives = room.Alives;
+            room.Still(yuna, true);
+            room.Until("a new host", () => room.Host == 9);
+            Assert.That(room.Alives, Is.EqualTo(alives), "a loop that stands still answers no probe");
+            Assert.That((tidus.Room, tidus.Notice), Is.EqualTo(("Yuna Tidus*", "You host the room now.")));
+            room.Still(yuna, false);
+            room.Run(1000);
+            Assert.That((yuna.Room, yuna.Notice, room.Host), Is.EqualTo(("Yuna Tidus*", "Tidus hosts the room now.", 9u)));
+            Assert.That(yuna.Lua("host_role:acts_as_host()"), Is.EqualTo("false"));
+            room.Steps("a host that stands still");
+        }
+
+        [Test]
+        public void AHostThatComesBackInTimeKeepsTheRole()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Shares);
+            using var tidus = new Player(_dir, 9, "Tidus", Shares);
+            var room = new HandoverRoom(1, yuna, tidus);
+            Do(yuna, "battle = " + Held);
+            Do(tidus, "battle = " + InAScene); // it says "not yet"
+            room.Run(500);
+            room.Still(yuna, true);
+            room.Until("the handover", () => room.Reason == Unresponsive);
+            Assert.That((tidus.Notice, tidus.Room), Is.EqualTo(("The host does not answer.", "Yuna* Tidus")));
+            room.Still(yuna, false);
+            room.Until("its end", () => room.Reason == 0);
+            Assert.That((room.Host, yuna.Room, tidus.Room), Is.EqualTo((7u, "Yuna* Tidus", "Yuna* Tidus")));
+            Assert.That((yuna.Services.Toasts.Count, tidus.Services.Toasts.Count, yuna.Lua("host_role:acts_as_host()")), Is.EqualTo((0, 0, "true")));
+            room.Steps("a host that comes back");
+        }
+
+        [Test]
+        public void AGuestWhoseGameStandsStillIsNotGivenTheRole()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Role);
+            using var tidus = new Player(_dir, 9, "Tidus", Role);
+            using var wakka = new Player(_dir, 12, "Wakka", Role);
+            var room = new HandoverRoom(4, yuna, tidus, wakka);
+            room.Still(tidus, true);
+            yuna.Click("Leave the room");
+            room.Until("a new host", () => room.Host == 12);
+            Assert.That(room.Answers, Is.EqualTo(new[] { (12u, Accept, (byte)0, "") }), "its link heard the offer, its game did not");
+            room.Still(tidus, false);
+            room.Run(1000);
+            Assert.That((room.Host, tidus.Room, wakka.Room), Is.EqualTo((12u, "Tidus Wakka*", "Tidus Wakka*")));
+            Assert.That(tidus.Services.Toasts, Is.Empty);
+            room.Steps("a guest that stands still");
+        }
+
+        [Test]
+        public void AHostHandsTheRoleOnToWhoCanTakeIt()
+        {
+            using var yuna = new Player(_dir, 7, "Yuna", Shares);
+            using var tidus = new Player(_dir, 9, "Tidus", Shares);
+            using var wakka = new Player(_dir, 12, "Wakka", Shares);
+            var room = new HandoverRoom(1, yuna, tidus, wakka);
+            foreach (var p in new[] { yuna, wakka }) Do(p, "battle = " + Held);
+            room.Run(500);
+            Assert.That(yuna.Lua("host_role:transfer(9)"), Is.EqualTo("true"));
+            room.Until("the refusal", () => room.Answers.Count == 1 && room.Reason == 0);
+            Assert.That((room.Answers[0], room.Host), Is.EqualTo(((9u, Decline, (byte)1, ""), 7u)));
+            Assert.That((yuna.Notice, yuna.Lua("host_role:acts_as_host()")), Is.EqualTo(("Tidus did not take over: not in this battle.", "true")));
+            Assert.That(yuna.Lua("host_role:transfer(12)"), Is.EqualTo("true"));
+            room.Until("the new host", () => room.Host == 12);
+            Assert.That(room.Answers.Last(), Is.EqualTo((12u, Accept, (byte)0, Battle)));
+            foreach (var p in new[] { yuna, tidus, wakka }) Assert.That(p.Room, Is.EqualTo("Yuna Tidus Wakka*"), p.Name);
+            Assert.That((yuna.Notice, wakka.Notice), Is.EqualTo(("Wakka hosts the room now.", "You host the room now.")));
+            room.Steps("a host that hands the role on");
+        }
+
+        /// <summary>Three mods in a room of the real relay (tools/tests/net_relay_tests.sh; skipped without it).</summary>
+        [Test]
+        public void TestRelayHandsTheRoleFromGameToGame()
+        {
+            string url = "tcp://127.0.0.1:" + ModNetTestRelay.Address("tcp").Port;
+            using var yuna = new Player(_dir, 0, "Yuna", Role, url);
+            using var tidus = new Player(_dir, 0, "Tidus", Role, url);
+            using var wakka = new Player(_dir, 0, "Wakka", Role, url);
+            var all = new[] { yuna, tidus, wakka };
+            void Until(string what, Func<bool> done)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!done())
+                {
+                    if (clock.ElapsedMilliseconds > ModNetTestRelay.LimitMs) Assert.Fail(what + ": " + string.Join("\n---\n", all.Select(p => p.Text + "\n" + string.Join("\n", p.Services.Logs))));
+                    foreach (var p in all) p.Frame();
+                    System.Threading.Thread.Sleep(5);
+                }
+            }
+            Until("connect", () => all.All(p => p.Has("Row Link Connected")));
+            yuna.Click("Create");
+            Until("create", () => yuna.Room == "Yuna*");
+            string code = System.Text.RegularExpressions.Regex.Match(yuna.Text, "Row Code ([A-Z]{4})").Groups[1].Value;
+            void Join(Player p, string members)
+            {
+                p.Host.InputChanged(p.Window, p.Item("code").Input, code);
+                p.Click("Join");
+                Until(p.Name + " joins", () => p.Room == members && yuna.Room == members);
+            }
+            Join(tidus, "Yuna* Tidus");
+            Join(wakka, "Yuna* Tidus Wakka");
+            Until("the room's kind", () => all.All(p => p.Lua("host_role.room.handover") == "true"));
+            Assert.That(yuna.Lua("host_role:transfer(host_role.room.order[2])"), Is.EqualTo("true"));
+            Until("a transfer", () => all.All(p => p.Room == "Yuna Tidus* Wakka"));
+            tidus.Click("Leave the room");
+            Until("the host leaves", () => yuna.Room == "Yuna* Wakka" && wakka.Room == "Yuna* Wakka");
+            yuna.Click("Leave the room");
+            Until("and the next", () => wakka.Room == "Wakka*");
+            Assert.That(string.Join("\n", all.SelectMany(p => p.Services.Logs)), Does.Not.Contain("does not read").And.Not.Contain("refused"));
+            TestContext.Out.WriteLine($"three mods over the real relay: most {all.Max(p => p.MostSteps)} steps");
+            Assert.That(all.Max(p => p.MostSteps), Is.LessThan(MostInAFrame));
+        }
     }
 }
