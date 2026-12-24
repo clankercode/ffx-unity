@@ -2123,6 +2123,59 @@ namespace FFXU.Tests
             Assert.That(d[7].Say("duels.duel.draft.b"), Is.EqualTo("1"), "their pick behind their noes");
         }
 
+        /// <summary>The opponent challenges us again in the middle of our duel. Once that is taken back, or read, their noes to others are
+        /// passed over again: at once, or from the next frame on.</summary>
+        [Test]
+        public void TheOpponentsNoesToOthersArePassedOverOnceTheirChallengeIsGone([Values("taken back", "read")] string how)
+        {
+            var d = new Duelists(_dir, more: 14);
+            d.Agree();
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            d[7].Give(9, Challenge(0x00090700, 7));
+            if (how == "taken back") d[7].Give(9, Decline(0x00090700, 5));
+            else d[7].Frame();
+            for (int i = 0; i < 20; i++) d[7].Give(9, NoToAnother(i));
+            d[7].Give(9, Pick(id, 0, 0));
+            d[7].Frame();
+            Assert.That(d[7].Say("duels.duel.draft.a"), Is.EqualTo("0"), "their pick behind their noes");
+        }
+
+        /// <summary>We challenge somebody whose own challenge waits unread, and then they take theirs back.</summary>
+        [Test]
+        public void AChallengeThatWaitedWhenOursWentOutCanStillBeTakenBack()
+        {
+            var d = new Duelists(_dir);
+            d[7].Do("TICK = false");
+            d[7].Give(9, Challenge(0x00090700, 7));
+            d[7].Frame();
+            Assert.That(d[7].Say("duels:challenge(9)"), Does.Match("^[0-9]+$"));
+            d[7].Give(9, Decline(0x00090700, 5));
+            d[7].Frame();
+            Assert.That((d[7].Phase, d[7].Say("duels.callers[9]")), Is.EqualTo(("offered", "false")));
+        }
+
+        /// <summary>Who was our opponent before is one of the crowd now: their noes hold up no duel of ours with somebody else.</summary>
+        [Test]
+        public void TheNoesOfAnEarlierOpponentHoldUpNoLaterDuel()
+        {
+            var d = new Duelists(_dir, ids: new uint[] { 7, 9, 12 }, more: 14);
+            d.Agree();
+            Assert.That(d[9].Say("duels:decline(" + Duelists.Id + ")"), Is.EqualTo("true"));
+            d.Carry();
+            d.Frame();
+            Assert.That(d[7].Closed, Is.EqualTo("5 by 9 winner nil"));
+            d.Agree(12, 7);
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            byte seq = 0;
+            foreach (uint who in new[] { 12u, 7u, 7u, 12u, 12u, 7u }) { foreach (uint to in new[] { 7u, 12u }) d[to].Give(who, Pick(id, seq, seq)); seq++; }
+            for (int frame = 0; frame < 12; frame++)
+            {
+                for (int i = 0; i < 20; i++) d[7].Give(9, NoToAnother(frame * 20 + i));
+                d.Frame();
+            }
+            Assert.That((d[7].Phase, d[12].Phase), Is.EqualTo(("preview", "preview")));
+        }
+
         [Test]
         public void TheOpponentsNoesToOthersHoldUpNoRecords([Values(3, 5, 10, 16)] int noes)
         {
