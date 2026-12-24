@@ -8,8 +8,8 @@ use super::with_game;
 use crate::encounter_gate::{self, Status};
 use crate::game::Game;
 
-/// What the frontend wants of the random battles from now on (`flags`: 1 none, 0 the game's own way); it holds for 10 s
-/// after it was last said. Always 1: taking a wish back needs no game.
+/// What the frontend wants of the random battles from now on (`flags`: 1 none, 2 hold those that come, 0 the game's own
+/// way); it holds for 10 s after it was last said. Always 1: taking a wish back needs no game.
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_encounters_want(_: *mut Game, flags: u32) -> i32 {
     encounter_gate::want(flags);
