@@ -124,6 +124,7 @@ function on.joined()
   mode = room.mode
   joining, leave_why, leaving, leave_owed = nil, nil, false, false
   handover:reset()
+  battle:left()
   announce:reset()
   sender:reset()
   avatars:reset()
@@ -131,12 +132,12 @@ function on.joined()
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
-  battle:left()
-  if stays() then battle:enter() end
+  stays()
 end
 
 function on.ready()
   if not Announce.plays(room.mode, Room.WANDER) then return end -- on the way out
+  battle:enter() -- (nothing of a battle is in what was replayed)
   announce:say()
   announce:expect()
 end
@@ -409,8 +410,13 @@ local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 1
 local LONG = 1024
 -- To draw the battle's window, in a frame that does not draw the other one.
 local DRAWING_BATTLE = 2600
--- (a body over ROOM_BODY in a room of shared battles)
-local ASIDE = 700
+-- A room of shared battles brings more messages than TAKE a frame when the game runs slowly (a minimized window's 10 frames a
+-- second, everybody walking about and one who floods); what they cost is counted all the same. The frame handler sets TAKE.
+local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
+-- In a room of shared battles: a body over ROOM_BODY, one that is looked at besides, and a battle message that is queued.
+local BIG, ASIDE, FIGHTING = 60, 700, 375
+-- To read that one takes so much less than READING says of what is relayed: an announce may be five times as long.
+local CHEAPER = 1450
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 420
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
@@ -435,15 +441,19 @@ local function take_messages(work, most_work)
       work = work + REPLACING + size / 16
     elseif size > most then
       -- a battle's Start may hold a large save block: lib/battle.lua keeps it, and a short message waits in its place
-      local start = battle.open and battle:set_aside(body)
+      local start, looked
+      if battle.open then
+        start, looked = battle:set_aside(body)
+        work = work + BIG + (looked and ASIDE + size / 16 or 0)
+      end
       if start then enqueue(start, RELAYED) else room.ignored = room.ignored + 1 end
-      work = work + DROPPING + (battle.open and ASIDE + size / 16 or 0)
+      work = work + DROPPING
     else
       if glance then settings, work = nil, work + size / 16 end
       local drop, kind, id = room:skim(body)
       if drop then work = work + (id and KEEPING or DROPPING) + size / 16
       else
-        work = work + (kind == GONE and LETTING_GO or QUEUEING) + size / 16
+        work = work + (kind == GONE and LETTING_GO or id and QUEUEING or FIGHTING) + size / 16
         if kind == LIST then list_body = body
         else
           enqueue(body, kind, id)
@@ -475,6 +485,9 @@ local function read_messages(work, most_work, all_work)
       local kind = body:unicode()
       local cost = (READING[kind] or READING_ANY) + #body / 8
       work = work + cost
+      if battle.open and kind == RELAYED and body:unicode(6) ~= Room.ANNOUNCE then
+        work, cost = work - CHEAPER, cost - CHEAPER
+      end
       if work > most_work then
         if n > 0 or kind == JOINED then return work - cost end -- (nothing is taken while a join waits: it gets its room)
         if work > all_work then put_off = cost return work - cost end
@@ -537,9 +550,12 @@ ffxu.on("frame", function()
     window, fixed = costs()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
-    local fight = battle:needs(now)
-    local shown = not draws and battle_hud:due(now)
-    spare = spare + fight + (shown and DRAWING_BATTLE or 0)
+    local fight, shown = 0, false
+    TAKE = battle.open and TAKE_BATTLE or TAKE_ELSE
+    if battle.open then -- (a room without shared battles pays for none of it)
+      fight, shown = battle:needs(now), not draws and battle_hud:due(now, busy)
+      spare = spare + fight + (shown and DRAWING_BATTLE or 0)
+    end
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     if list_body or list then
@@ -549,12 +565,12 @@ ffxu.on("frame", function()
     if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) end
     work = read_messages(work, WORK - spare - less, MOST_WORK - spare - fixed)
     handover:answer()
-    work = battle:tick(now, work, MOST_WORK - fixed - spare + fight)
+    announce:tick()
+    if battle.open then work = battle:tick(now, work, MOST_WORK - fixed - spare + fight) end
     if shown then
       battle_hud:draw(now)
       work = work + DRAWING_BATTLE
     end
-    announce:tick()
     pay_leave()
     busy = work > BUSY
     -- a join that was read just now brings its members' cards and our own first pose
