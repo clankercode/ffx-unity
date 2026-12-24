@@ -392,7 +392,9 @@ int32_t ffxu_hook_census_dump(void);
  *
  * ffxu_battle_sync_arm: on != 0 taps every battle that starts from now on (one already running is not
  * tapped, nor is one the tap was armed or disarmed in the start of); rules is the protocol's Start rules
- * byte (0: no parity rule, the hash with the cue count).
+ * byte (0: no parity rule, the hash with the cue count). Turns are always counted as under ParityV1 (0x01), whatever
+ * the rules: only cues the game accepted. Without ParityV1 the desktop mod counts every call, so after a refused cue
+ * (a full input queue, rare) its later turn numbers are one higher than these.
  * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x02 ParityV2, 0x20 Pvp),
  * leaving the tap as it was. on == 0 disarms it (always 1); what was captured stays readable. */
 int32_t ffxu_battle_sync_arm(ffxu_game *g, int32_t on, uint32_t rules);
@@ -458,13 +460,134 @@ typedef struct ffxu_battle_event {
     uint32_t update;    /* the game update */
     uint32_t turn;
     uint32_t a, b, c;
-    uint32_t reserved;  /* 0 */
+    uint32_t point;     /* POINT, COMMAND, UNFIT: the menu point's number; else 0 */
 } ffxu_battle_event;
 /* Copies up to max events with seq > after into out, oldest first, and into *lost (may be null) how many
  * after `after` are gone already. Returns the events copied, 0 without a game, -1 for a null out. Poll
  * with the last seq seen; no allocation. */
 int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event *out, uint32_t max,
                                 uint64_t *lost);
+
+/* Lane B606 (mp-battle-drive): starting and playing a battle another game started. Needs the tap armed;
+ * nothing here acts otherwise. docs/multiplayer-battle-tap.md, "Drive".
+ *
+ * ffxu_battle_sync_drive_start: starts the battle start describes (scene, first_strike, encounter_a and _b,
+ * rules, brnd, rnd, rnd2, rand_fixed; its other fields are ignored) at the next frame boundary. block
+ * (block_len exactly FFXU_BATTLE_SYNC_BLOCK) is written over the live save block first, but for what keep
+ * names; null plays on the live one. The player's own block is not kept here: ffxu_save_borrow's business. Nor is a
+ * block refused while nothing is borrowed: lane B611 (mp-battle-api), which has both, does that. Until then the caller
+ * borrows first.
+ * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. An accepted start can still fail: then a REFUSED event
+ * says why (a), and the live block is as it was unless the game had already been asked (GAME after a START
+ * request, REPLACED). */
+#define FFXU_BATTLE_KEEP_CONFIG 1u /* the live config word, but not its sphere grid kind (bits 14-15) */
+#define FFXU_BATTLE_KEEP_NAMES 2u  /* the names the player gave */
+#define FFXU_BATTLE_REFUSED_NO_GAME 1
+#define FFXU_BATTLE_REFUSED_DISARMED 2
+#define FFXU_BATTLE_REFUSED_BAD_START 3 /* a size or a value the game cannot take */
+#define FFXU_BATTLE_REFUSED_RULES 4     /* rules other than ParityV1 0x01, NoGameOver 0x40, HashNoCues 0x80 */
+#define FFXU_BATTLE_REFUSED_IN_BATTLE 5 /* a battle runs or is asked for */
+#define FFXU_BATTLE_REFUSED_LOCKED 6    /* the game takes no battle now */
+#define FFXU_BATTLE_REFUSED_BUSY 7      /* no field, a room change, a menu, a movie: later */
+#define FFXU_BATTLE_REFUSED_PENDING 8   /* another driven start waits */
+#define FFXU_BATTLE_REFUSED_GAME 9      /* the game did not take it */
+#define FFXU_BATTLE_REFUSED_REPLACED 10 /* the game cancelled it, or started another battle instead */
+#define FFXU_BATTLE_EVENT_REFUSED 5u    /* a driven start that became no battle: a is why */
+int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
+                                     uint32_t block_len, uint32_t keep);
+
+/* The load barrier. A driven battle always waits, loaded, at the game's load status 0x16 until _go; after _hold(1)
+ * the battles this game starts itself do too (from the next one on). A READY event says it waits. There is no time
+ * limit here: whoever drives it calls _go, or disarms (the battle then begins by itself, with nothing restored).
+ * _go may come early, from an accepted _drive_start on. After it, under ParityV1, the START's seed is written back
+ * right before the battle begins; BEGAN tells that moment. At _go bit 9 of the game's battle end status (a lost
+ * battle is no game over) is made what a driven START's rules say; a battle of this game's own keeps its bit, and its
+ * START carries NoGameOver (0x40) when the story set it.
+ * A held battle can always be left: ffxu_request_battle_leave and _force_end, which a load and the title ask first, let
+ * it go by themselves. It is no shared battle from then on (an ABANDONED event says so), begins as the game's own, and
+ * the next ask ends it; its END is ABORTED. ffxu_request_devsave does the asking itself while the tap is armed: in a
+ * battle it waits until the battle is left. In game over, which only the player ends, it is refused at once
+ * ("err developer save refused: ..." in ffxu_request_results).
+ * _hold returns 1 when done, 0 while disarmed. _go returns 1 when taken, 0 for no such battle or a second _go. */
+#define FFXU_BATTLE_EVENT_READY 6u /* a held battle is loaded and waits */
+#define FFXU_BATTLE_EVENT_BEGAN 7u /* it begins: a = its seed's digest now, b = 1 restored, c = 1 before any _go */
+#define FFXU_BATTLE_EVENT_ABANDONED 10u /* this game asked to leave it while it was held: no shared battle any more */
+int32_t ffxu_battle_sync_hold(ffxu_game *g, int32_t on);
+int32_t ffxu_battle_sync_go(ffxu_game *g);
+
+/* The menu gate: who chooses for each of the 0x1C actor slots (party and aeons 0..=0x11, monsters 0x14..=0x1b).
+ * _seats sets them all, one owner byte each; count must be FFXU_BATTLE_SEATS. They count only in a shared battle (a
+ * driven one, or one of this game's own under _hold), may change at any time, stay for the next battle, and go when
+ * disarmed. When a turn of such a battle needs a command a POINT event says so. Its point counts how often that actor
+ * came to a menu point in that turn, from 1: a Switch out and in again makes a second one. For a REMOTE or HOST actor, and for a
+ * LOCAL monster, for which the game has no window, the turn then waits: no window opens. There is no time limit. If
+ * the turn is nobody else's any more (its seat became LOCAL or GAME, the tap was disarmed, or the battle is not a
+ * shared one now) it is handed back at the next update: the game's window opens for a party member or an aeon, and a
+ * monster gets the plain command (told as a COMMAND from HERE), never the window.
+ * A monster comes to its menu point only with a seat: without one (GAME) its own mind chooses, as ever. A plain command
+ * (_submit) for it leaves the choice to that mind too.
+ * Returns 1 when done, 0 (nothing changed) while disarmed, for another count or an unknown owner. */
+#define FFXU_BATTLE_SEATS 0x1Cu
+#define FFXU_BATTLE_OWNER_GAME 0u   /* as without a seat */
+#define FFXU_BATTLE_OWNER_LOCAL 1u  /* this game's player */
+#define FFXU_BATTLE_OWNER_REMOTE 2u /* another game's player */
+#define FFXU_BATTLE_OWNER_HOST 3u   /* nobody is left for it: the host decides */
+#define FFXU_BATTLE_EVENT_POINT 8u  /* a turn needs a command: a = the actor, b = its owner */
+int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t count);
+
+/* The commands. A COMMAND event tells each one the player chose in the menu, in every tapped battle, and each queued
+ * one given to the game: a = the actor, b = where from, c = 1 when the game took it. _command copies the bytes of the
+ * event seq (the newest 256 are kept): 1 when written, 0 when there are none.
+ *
+ * _submit queues a command for one menu point: the point-th (from 1, as in the POINT event) of actor in turn (the
+ * TURN event's number) of the running shared battle (its START's number). It may come early, up to 64 turns and 64
+ * menu points ahead. One is kept for each menu point. There a queued command wins over the seat's owner; one that comes
+ * while the turn waits, or while its window is open and nothing is chosen yet, is used at the next update, and the
+ * window closes. What was queued for a menu point goes when that is over. block is FFXU_BATTLE_COMMAND_BLOCK bytes with
+ * the actor in block[0] and at most 3 in block[3]. A null block is the plain command, which leaves the choice to the
+ * game, with no gil. It alone may also be queued behind another command for the same menu point, and is used only if
+ * that one is refused there: a game that is behind has the host's answer to a bad command before it met the command.
+ * Returns 0 when queued, else FFXU_BATTLE_COMMAND_*.
+ *
+ * The rest of the block is checked at the menu point, against the battle as it is then: only what the game's own menu
+ * could have given this actor now is used (its commands, items the party holds, targets the cursor offers, the gil
+ * there is), for a monster one of its own record's moves. The answer is the same in every game of the battle: no
+ * setting and no window of this game counts. The plain command always is one. For any other an UNFIT event tells why
+ * and nothing takes its place but a plain command queued behind it: the turn goes on waiting (or the window stays), and
+ * the menu point has room for another command. Who may command whom is not checked here. */
+#define FFXU_BATTLE_EVENT_COMMAND 9u
+#define FFXU_BATTLE_EVENT_UNFIT 11u /* a queued command was not used: a = the actor, b = why */
+#define FFXU_BATTLE_UNFIT_SHAPE 1u    /* bytes the menu never sets, another number of entries than the command has */
+#define FFXU_BATTLE_UNFIT_COMMAND 2u  /* not a command of this actor's now */
+#define FFXU_BATTLE_UNFIT_COST 3u     /* not enough MP or overdrive, or silenced */
+#define FFXU_BATTLE_UNFIT_ARGUMENT 4u /* the item, character, aeon or weapon is not to be had */
+#define FFXU_BATTLE_UNFIT_TARGET 5u   /* targets the command cannot be given now */
+#define FFXU_BATTLE_UNFIT_GIL 6u      /* gil for a command that takes none, or too much */
+#define FFXU_BATTLE_COMMAND_FROM_MENU 0u
+#define FFXU_BATTLE_COMMAND_FROM_QUEUE 1u
+#define FFXU_BATTLE_COMMAND_FROM_HERE 2u /* the plain one, for a monster's turn handed back */
+#define FFXU_BATTLE_COMMAND_BLOCK 0x48u
+#define FFXU_BATTLE_COMMAND_NO_BATTLE 1 /* no shared battle runs, or another one */
+#define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn or point 0, a wrong size */
+#define FFXU_BATTLE_COMMAND_LATE 3      /* its menu point is over */
+#define FFXU_BATTLE_COMMAND_FULL 4      /* 256 wait for turns to come already; never for the running turn */
+#define FFXU_BATTLE_COMMAND_DUPLICATE 5 /* one waits for this menu point already; never the plain one behind another */
+#define FFXU_BATTLE_COMMAND_FAR 6       /* more than 64 turns or menu points ahead */
+typedef struct ffxu_battle_command { /* 112 bytes */
+    uint64_t seq;
+    uint32_t battle;
+    uint32_t turn;
+    uint32_t point; /* its menu point's number; 0 in a battle that is not shared */
+    uint32_t actor;
+    int32_t gil;
+    uint32_t from;
+    uint32_t taken;
+    uint32_t reserved; /* 0 */
+    uint8_t block[FFXU_BATTLE_COMMAND_BLOCK];
+} ffxu_battle_command;
+int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, uint32_t actor, uint32_t point,
+                                const uint8_t *block, uint32_t block_len, int32_t gil);
+int32_t ffxu_battle_sync_command(ffxu_game *g, uint64_t seq, ffxu_battle_command *out);
 
 /* Lane B614 (mp-encounters): random battles as a mod may steer them. The game's own switch (g_BattleEnable) is
  * never written: a wish for none is a veto on the roll, so the game's word holds again the moment it goes,

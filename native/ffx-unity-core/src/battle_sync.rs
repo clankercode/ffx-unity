@@ -35,6 +35,17 @@
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
+mod allow; // lane B606 (mp-battle-drive): what another game may command
+mod commands; // lane B606: the commands of a battle, told and given
+mod drive; // lane B606: starting and playing a battle another game started
+mod gate; // lane B606: whose turn it is to choose
+use commands::EVENT_COMMAND;
+pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
+use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
+pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
+use gate::{EVENT_POINT, EVENT_UNFIT};
+pub use gate::{SEATS, seats};
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -119,7 +130,7 @@ pub struct Start {
     /// The encounter type's two bytes.
     pub encounter_a: u32,
     pub encounter_b: u32,
-    /// The rules byte the tap was armed with.
+    /// The rules byte the tap was armed with, and NoGameOver (0x40) for a battle the story lets be lost.
     pub rules: u32,
     /// FNV-1a 32 over the seed's [`SEED_BYTES`] and over the save block.
     pub seed_digest: u32,
@@ -225,6 +236,28 @@ fn live_hash(mem: &impl ffx_bridge::Mem, rules: u8) -> u32 {
     hash_tail(h, rules, tail)
 }
 
+/// The bytes [`live_hash`] goes over, for a recording (lane B606), so that two that split can say in which field: for
+/// each slot with an actor its number and its [`HASHED`] bytes, then `rand_fixed` and the cue count.
+fn live_state(mem: &impl ffx_bridge::Mem) -> Vec<u8> {
+    let top = CHR_TOP.get(mem);
+    let mut record = [0u8; RECORD];
+    let mut out = Vec::new();
+    for slot in 0..SLOTS {
+        mem.read_bytes(top.wrapping_add(slot * RECORD as u32), &mut record);
+        push_state(&mut out, slot as u8, &record);
+    }
+    out.extend(mem.read::<u16>(RAND_FIXED).to_le_bytes());
+    out.push(mem.read(COMMAND_CUES));
+    out
+}
+
+fn push_state(out: &mut Vec<u8>, slot: u8, record: &[u8]) {
+    if record[LIVE] != 0 {
+        out.push(slot);
+        HASHED.iter().for_each(|&(at, len)| out.extend(&record[at..at + len]));
+    }
+}
+
 /// Where the tap stands (`ffxu_battle_sync_status` in `native/include/ffx_unity_core.h`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -269,7 +302,8 @@ pub struct Event {
     pub a: u32,
     pub b: u32,
     pub c: u32,
-    pub reserved: u32,
+    /// Lane B606: a menu point's number, for the kinds that have one; else 0.
+    pub point: u32,
 }
 
 /// The C ABI's sizes, which `FfxGame.BattleSync.cs` declares again (`BattleSyncInteropTests`).
@@ -288,7 +322,7 @@ struct Ring {
 impl Ring {
     const fn new() -> Self {
         const NONE: Event =
-            Event { seq: 0, kind: 0, battle: 0, update: 0, turn: 0, a: 0, b: 0, c: 0, reserved: 0 };
+            Event { seq: 0, kind: 0, battle: 0, update: 0, turn: 0, a: 0, b: 0, c: 0, point: 0 };
         Self { rows: [NONE; EVENTS], last: 0 }
     }
 
@@ -368,6 +402,10 @@ fn recorder() -> MutexGuard<'static, Option<Recorder>> {
 struct Unsaved {
     event: Event,
     start: Option<Box<(Start, [u8; SAVE_BLOCK_LEN])>>,
+    /// A command's bytes.
+    command: Option<Command>,
+    /// What a turn's hash was made of ([`live_state`], lane B606).
+    state: Option<Vec<u8>>,
 }
 
 /// Writes the events kept for the recording, in their order.
@@ -407,8 +445,8 @@ impl Recorder {
         self.file.write_all(line.as_bytes()).map_err(|e| e.to_string())
     }
 
-    fn line(Unsaved { event, start }: &Unsaved) -> String {
-        let Event { battle, update, turn, a, b, c, .. } = *event;
+    fn line(Unsaved { event, start, command, state }: &Unsaved) -> String {
+        let Event { battle, update, turn, a, b, c, point, .. } = *event;
         let line = match (event.kind, start.as_deref()) {
             (EVENT_START, Some((start, block))) => {
                 let level = flate2::Compression::default();
@@ -426,10 +464,35 @@ impl Recorder {
             }
             (EVENT_TURN, _) => serde_json::json!({
                 "kind": "turn", "battle": battle, "update": update, "turn": turn, "actor": a,
-                "hash": format!("{b:08x}"),
+                "hash": format!("{b:08x}"), "state": state.as_deref().map(hex),
             }),
             (EVENT_MENU, _) => serde_json::json!({
                 "kind": "menu", "battle": battle, "update": update, "turn": turn, "actor": a,
+            }),
+            (EVENT_REFUSED, _) => serde_json::json!({
+                "kind": "refused", "battle": battle, "update": update, "turn": turn, "why": a,
+            }),
+            (EVENT_READY, _) => serde_json::json!({
+                "kind": "ready", "battle": battle, "update": update, "turn": turn,
+            }),
+            (EVENT_ABANDONED, _) => serde_json::json!({
+                "kind": "abandoned", "battle": battle, "update": update, "turn": turn,
+            }),
+            (EVENT_POINT, _) => serde_json::json!({
+                "kind": "point", "battle": battle, "update": update, "turn": turn, "actor": a, "owner": b,
+                "point": point,
+            }),
+            (EVENT_UNFIT, _) => serde_json::json!({
+                "kind": "unfit", "battle": battle, "update": update, "turn": turn, "actor": a, "why": b, "point": point,
+            }),
+            (EVENT_COMMAND, _) => serde_json::json!({
+                "kind": "command", "battle": battle, "update": update, "turn": turn, "actor": a,
+                "point": point, "from": (["menu", "queue", "here"][b.min(2) as usize]), "taken": c != 0,
+                "gil": command.map_or(0, |c| c.gil), "block": command.map(|c| hex(&c.block)),
+            }),
+            (EVENT_BEGAN, _) => serde_json::json!({
+                "kind": "began", "battle": battle, "update": update, "turn": turn, "seed_digest": format!("{a:08x}"),
+                "restored": b != 0, "before_go": c != 0,
             }),
             _ => serde_json::json!({
                 "kind": "end", "battle": battle, "update": update, "turn": turn, "result": a,
@@ -476,6 +539,8 @@ struct State {
     /// Its newest accepted turn: number, actor, hash, update.
     turn: Status,
     ring: Ring,
+    /// The bytes of the newest commands (lane B606).
+    commands: commands::Told,
     /// Events are kept in `unsaved` for [`write_recording`].
     recording: bool,
     unsaved: Vec<Unsaved>,
@@ -490,6 +555,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     generation: 0,
     abandoned: false,
     ring: Ring::new(),
+    commands: commands::Told::new(),
     recording: false,
     unsaved: Vec::new(),
     turn: Status { armed: 0, running: 0, battle: 0, turn: 0, actor: 0, hash: 0, update: 0 },
@@ -513,12 +579,30 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 
 impl State {
-    fn event(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3]) {
+    fn event(&mut self, kind: u32, update: u32, abc: [u32; 3]) {
+        self.event_at(kind, update, abc, 0);
+    }
+
+    /// An event of a turn's menu point (lane B606).
+    fn event_at(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3], point: u32) {
         let (battle, turn) = (self.start.battle, self.turn.turn);
-        let event = self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
+        let event = self.ring.push(Event { seq: 0, kind, battle, update, turn, a, b, c, point });
         if self.recording {
             let start = (kind == EVENT_START).then(|| Box::new((self.start, self.block)));
-            self.unsaved.push(Unsaved { event, start });
+            self.unsaved.push(Unsaved { event, start, command: None, state: None });
+        }
+    }
+
+    /// A command of the running tapped battle (lane B606); its event names it.
+    fn command(&mut self, update: u32, c: Command) {
+        if !self.running {
+            return;
+        }
+        self.event_at(EVENT_COMMAND, update, [c.actor, c.from, c.taken], c.point);
+        let c = Command { seq: self.ring.last, battle: self.start.battle, turn: self.turn.turn, ..c };
+        self.commands.keep(c);
+        if let Some(u) = self.unsaved.last_mut().filter(|u| u.event.seq == c.seq) {
+            u.command = Some(c);
         }
     }
 
@@ -571,13 +655,18 @@ pub fn disarm() {
         let update = s.turn.update.max(s.start.update);
         s.end(update, RESULT_UNKNOWN, 0, 0);
     });
+    drive::disarmed();
 }
 
 /// Runs `f`, a load's way out of a battle (`battle::leave_battle`, `battle::force_end_battle`), and notes
 /// whether it threw the battle away. Both end it through the game's own paths, with the end kinds of a
 /// flee, so only this note tells them apart. An `f` that changes no end kind (refused, asked too early,
 /// already ending) changes nothing here; one that takes its end back takes the note back.
-pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, f: impl FnOnce(&mut M) -> R) -> R {
+///
+/// Lane B606: a battle held at the load barrier is let go first ([`drive::let_go`]): of a held battle the hold is the only
+/// thing in the way of an end, and a leave has no argument that could be wrong. `update`: now.
+pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, update: u32, f: impl FnOnce(&mut M) -> R) -> R {
+    drive::let_go(update);
     let kinds = |mem: &M| (END_FORCED.get(mem), END_KIND.get(mem));
     let before = kinds(mem);
     let ret = f(mem);
@@ -588,9 +677,43 @@ pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, f: impl FnOnce(&mut M) -> R) 
     ret
 }
 
+/// What a developer save asked for now gets ([`leave_first`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveFirst {
+    /// Nothing is in its way.
+    Go,
+    /// A battle has to end first; it was asked to.
+    Wait,
+    /// The Game Over screen is up, or on its way: only the player ends that.
+    GameOver,
+}
+
+/// Lane B606: whether a developer save must wait because a battle runs while the tap is armed; it is asked to end, at
+/// every call. The developers' loader changes the room under a battle, whose motions can then hang the game (in any
+/// battle, tapped or not), so this does what the frontend does before each load. A battle that stays busy is ended by
+/// force once it has stood still for long enough (`battle::force_end_rule`). A battle in game over takes no leave: it
+/// ends when the player dismisses the screen, which may be never. A lost battle that is no game over ends by itself.
+pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> LeaveFirst {
+    let mut mem = ffx_host::arena::ArenaMem { arena: std::sync::Arc::clone(shared.arena()) };
+    if !ARMED.load(Ordering::Acquire) || STATUS.get(&mem) == 0 {
+        return LeaveFirst::Go;
+    }
+    if END_GAME_OVER.get(&mem) != 0 {
+        return LeaveFirst::GameOver;
+    }
+    let still = crate::summon_trace::still_updates();
+    let _ = leaving(&mut mem, shared.clock.frame(), |m| {
+        let left = crate::battle::leave_battle(m);
+        // refused while the battle is at work, or ends already
+        crate::battle::force_end_battle(m, still).or(left)
+    });
+    LeaveFirst::Wait
+}
+
 /// The game stopped: the next one in this process starts with the tap off.
 pub fn reset() {
     disarm();
+    drive::reset();
     lock().recording = false;
     *recorder() = None;
 }
@@ -622,6 +745,7 @@ pub fn register(table: &mut Table) {
     assert!(table.chain(SET_BTL_ACTIVE_CHR, Link::Rust(on_set_btl_active_chr)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
     assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
+    drive::register(table); // after the tap's, so before them
     if let Some(path) = record_path() {
         match record_to(&path, RECORDING_CAP) {
             Ok(()) => eprintln!("ffx battle tap: recording to {} (it holds a save)", path.display()),
@@ -634,6 +758,14 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ARMED.load(Ordering::Acquire) || !e.is_main() || args.arg(Conv::Cdecl, 0) != 0 {
         return next.call(e, args);
     }
+    #[cfg(test)]
+    tests::meanwhile(tests::Moment::Checked);
+    // both under the lock: a disarm from here on is seen as another generation below
+    let generation = {
+        let s = lock();
+        ARMED.load(Ordering::Acquire).then_some(s.generation)
+    };
+    let Some(generation) = generation else { return next.call(e, args) };
     let mut start = Start { block_len: SAVE_BLOCK_LEN as u32, ..Start::default() };
     let mut block = [0u8; SAVE_BLOCK_LEN];
     {
@@ -648,7 +780,8 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         start.encounter_b = u32::from(mem.read::<u8>(ENCOUNT_TYPE + 1));
         mem.read_bytes(SAVE_BLOCK, &mut block);
     }
-    let generation = lock().generation;
+    #[cfg(test)]
+    tests::meanwhile(tests::Moment::Copied);
     let ret = next.call(e, args);
     let mem = e.mem();
     // no file for the formation: nothing started
@@ -660,6 +793,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     start.first_strike = i32::from(mem.read::<i8>(FIRST_ATTACK_SET));
     start.seed_digest = fnv1a(FNV_OFFSET, &start.seed_bytes());
     start.block_digest = fnv1a(FNV_OFFSET, &block);
+    let own_rules = drive::own_rules(&mem);
     tell(|s| {
         // the game freed a battle still running to start this one
         s.end(start.update, RESULT_ABORTED, 0, 0);
@@ -669,7 +803,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         s.battles = s.battles.wrapping_add(1).max(1);
         start.battle = s.battles;
-        start.rules = u32::from(s.rules);
+        start.rules = u32::from(s.rules | own_rules);
         s.start = start;
         s.block = block;
         s.turn = Status::default();
@@ -694,6 +828,9 @@ fn on_regist_input_cue(e: &mut Exec, args: &Args, next: Next) -> Ret {
             s.turn.update = update;
             let Status { actor, hash, .. } = s.turn;
             s.event(EVENT_TURN, update, [actor, hash, 0]);
+            if s.recording && let Some(u) = s.unsaved.last_mut() {
+                u.state = Some(live_state(&e.mem()));
+            }
         }
     });
     ret
@@ -757,9 +894,9 @@ mod tests {
     use ffx_host::table::{Entry, Port};
 
     /// The tap's state is the process's: one test at a time, each from a fresh one.
-    fn fresh() -> MutexGuard<'static, ()> {
+    pub(super) fn fresh() -> MutexGuard<'static, ()> {
         let one = one_game();
-        disarm();
+        reset();
         let mut s = lock();
         s.rules = 0;
         s.battles = 0;
@@ -769,6 +906,7 @@ mod tests {
         s.running = false;
         s.abandoned = false;
         s.ring = Ring::new();
+        s.commands = commands::Told::new();
         s.recording = false;
         s.unsaved.clear();
         drop(s);
@@ -870,6 +1008,14 @@ mod tests {
         assert_eq!((lines[1]["turn"].as_u64(), lines[1]["actor"].as_u64()), (Some(1), Some(3)));
         assert_eq!(lines[1]["hash"], format!("{:08x}", first.hash));
         assert_eq!(lines[2]["hash"], format!("{:08x}", status().hash));
+        // the bytes the hash was made of, as they were then: three actors' and the tail (rand_fixed, the cues)
+        let state = lines[1]["state"].as_str().unwrap();
+        let state: Vec<u8> =
+            (0..state.len() / 2).map(|k| u8::from_str_radix(&state[2 * k..2 * k + 2], 16).unwrap()).collect();
+        let (actors, tail) = state.split_at(state.len() - 3);
+        assert_eq!(actors.chunks(51).map(|a| a[0]).collect::<Vec<_>>(), [0, 2, 30]);
+        let h = actors.chunks(51).fold(FNV_OFFSET, |h, a| fnv1a(h, &a[1..]));
+        assert_eq!(fnv1a(h, tail), first.hash);
         assert_eq!((lines[4]["result"].as_u64(), lines[4]["game_over"].as_bool()), (Some(2), Some(false)));
         // the game stopped: nothing is written any more, and the tap is off
         reset();
@@ -965,7 +1111,7 @@ mod tests {
     }
 
     /// The events after `after`, as (kind, battle, turn, a, b, c).
-    fn told(after: u64) -> Vec<(u32, u32, u32, [u32; 3])> {
+    pub(super) fn told(after: u64) -> Vec<(u32, u32, u32, [u32; 3])> {
         let mut out = vec![Event::default(); 64];
         let (n, lost) = events_into(after, &mut out);
         assert_eq!(lost, 0);
@@ -1182,7 +1328,7 @@ mod tests {
     }
 
     /// A spare mapped place in the image for the scene's records.
-    const FIELDS: u32 = 0x0200_0000;
+    pub(super) const FIELDS: u32 = 0x0200_0000;
     const GROUP: u32 = 0x0200_0100;
     /// And one for the actor records.
     const RECORDS: u32 = 0x0201_0000;
@@ -1218,7 +1364,7 @@ mod tests {
         Ret::eax(0x1234)
     }
 
-    fn game() -> Exec {
+    pub(super) fn game() -> Exec {
         let mut table = Table::new();
         table.register(
             BATTLE_EXE,
@@ -1235,6 +1381,8 @@ mod tests {
         ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });
         }
+        drive::tests::register_game(&mut table);
+        commands::tests::register_game(&mut table);
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();
@@ -1292,6 +1440,46 @@ mod tests {
         assert_eq!(start_into(None), None);
     }
 
+    /// Where another thread can come between in [`on_battle_exe`], before the game's own function.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Moment {
+        /// The tap was found armed.
+        Checked,
+        /// The seed and the save block are copied.
+        Copied,
+    }
+    type Act = (Moment, fn());
+    static MEANWHILE: Mutex<Option<Act>> = Mutex::new(None);
+
+    /// What the test has another thread do at `at`, once.
+    pub(super) fn meanwhile(at: Moment) {
+        let due = MEANWHILE.lock().unwrap().take_if(|m| m.0 == at);
+        if let Some((_, act)) = due {
+            std::thread::spawn(act).join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_disarm_before_the_games_own_start_leaves_that_battle_alone() {
+        let _one = fresh();
+        let mut e = game();
+        for at in [Moment::Checked, Moment::Copied] {
+            assert!(arm(0));
+            let seen = told(0).len();
+            *MEANWHILE.lock().unwrap() = Some((at, disarm as fn()));
+            assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap(), 0x1234);
+            assert!(MEANWHILE.lock().unwrap().is_none(), "{at:?}: never came to it");
+            assert_eq!((status().armed, status().running, told(0).len()), (0, 0, seen), "{at:?}: disarmed, and tapped");
+            // armed again in that battle: it is not taken up in the middle
+            assert!(arm(0));
+            e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+            assert_eq!((status().turn, told(0).len()), (0, seen), "{at:?}: taken up in the middle");
+        }
+        // the next one is tapped whole
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        assert_eq!(status().running, 1);
+    }
+
     #[test]
     fn a_battle_the_tap_was_disarmed_in_while_it_started_is_not_tapped() {
         let _one = fresh();
@@ -1334,7 +1522,7 @@ mod tests {
             e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
             STATUS.set(&mut e.mem(), 1);
         };
-        let leave = |e: &mut Exec| leaving(&mut e.mem(), leave_battle).unwrap();
+        let leave = |e: &mut Exec| leaving(&mut e.mem(), 0, leave_battle).unwrap();
         let end = |e: &mut Exec| {
             e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 0]).unwrap();
             let last = *told(0).last().unwrap();
@@ -1361,11 +1549,11 @@ mod tests {
         assert_eq!(end(&mut e), [RESULT_ESCAPE, 3, 0]);
         // a busy battle ended at once
         start(&mut e);
-        leaving(&mut e.mem(), |m| force_end_battle(m, FORCE_END_STILL_UPDATES)).unwrap();
+        leaving(&mut e.mem(), 0, |m| force_end_battle(m, FORCE_END_STILL_UPDATES)).unwrap();
         assert_eq!(end(&mut e), [RESULT_ABORTED, 5, 0]);
         // refused: the battle goes on
         start(&mut e);
-        assert!(leaving(&mut e.mem(), |m| force_end_battle(m, 0)).is_err());
+        assert!(leaving(&mut e.mem(), 0, |m| force_end_battle(m, 0)).is_err());
         END_FORCED.set(&mut e.mem(), 2);
         assert_eq!(end(&mut e), [RESULT_VICTORY, 2, 0]);
     }
