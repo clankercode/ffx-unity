@@ -65,15 +65,15 @@ FNV-1a 32 (offset basis 2166136261, prime 16777619) over these bytes in this ord
 2. `g_BtlRandFixed`, 2 bytes, little-endian.
 3. The count of queued commands, 1 byte at `0x0112bde1`. Left out when the rules byte has HashNoCues (`0x80`).
 4. The monsters' private random stream, 4 bytes, little-endian. Only when the rules have both ParityV1 (`0x01`) and
-   ParityV2 (`0x02`).
+   ParityV2 (`0x02`), see [ParityV2](#parityv2-the-monsters-private-stream).
 
 The moment matters as much as the bytes: the desktop mod hashes right after the cue is accepted, and so does the tap.
 Later in the same update hashed bytes can change. In the live test they do on every monster's turn: the monster's own
 command joins the queue, so the count of queued commands is one higher by the end of the update. The caller can also
 raise an overdrive gauge.
 
-FFXU has no private stream for monsters yet, so arming refuses ParityV2. It also refuses duel rules (`0x20`), whose hash
-covers more than the battle's state. Refusing is deliberate: the tap never reports a hash that is quietly wrong.
+Arming refuses duel rules (`0x20`), whose hash covers more than the battle's state, and ParityV2 without ParityV1.
+Refusing is deliberate: the tap never reports a hash that is quietly wrong.
 
 ## Reading it from C#
 
@@ -121,7 +121,8 @@ battle agree when their `turn` lines have equal `turn`, `actor` and `hash`:
 
 The first line that differs names the turn the two games split at. Its `state` says in which field: for each slot with an
 actor, in order, the slot's number (1 byte) and its 50 hashed bytes as the state hash lists them, then `rand_fixed` (2)
-and the command cue's count (1, there even when the rules leave it out of the hash).
+and the command cue's count (1, there even when the rules leave it out of the hash). In a battle with the monsters'
+private stream its word follows (4, little-endian).
 
 ## Tests
 
@@ -168,7 +169,7 @@ It answers 0 when accepted, else why not. An accepted start can still fail, and 
 | 1 | no game |
 | 2 | the tap is not armed |
 | 3 | a wrong size, or a value the game cannot take |
-| 4 | rules other than ParityV1, NoGameOver and HashNoCues |
+| 4 | rules other than ParityV1, ParityV2 (only with ParityV1), NoGameOver and HashNoCues |
 | 5 | a battle runs or is asked for |
 | 6 | the game takes no battle now (`0x0112ca2c` is 1) |
 | 7 | no field, a room change, a menu or a movie: try again later |
@@ -347,10 +348,65 @@ games made 18.6 to 24.5 updates a second instead of 30, and no two runs took the
 all 13 turn hashes were equal, so there was no split and no field to name.
 
 - This says that the time step did not reach the hashed state in this battle. It does not say so for others: moves that
-  draw at a moment set by an animation are the likely ones, and what ParityV2 is for.
+  draw at a moment set by an animation are the likely ones. For monsters that choose at random, see ParityV2 below.
 - `FFXU_BATTLE_DRIVE_REAL_CLOCK=1 tools/native.sh test linux --test battle_sync_drive -- --nocapture --test-threads=1
   a_battle_is_replayed_on_the_real_clock_under_load` runs it again (about 3 minutes). It prints both games turn by turn
   and, at the first split, the fields that differ. Without the variable it is skipped, since its answer is a measurement.
+
+### ParityV2: the monsters' private stream
+
+Most monsters that choose at random ask the script native `Native_Random16` `0x00857680`, which draws from `brnd[2]`. So
+do the scripts that play idle motions, move the camera and start banter, and how often those draw follows the picture.
+Two games that show the same battle a few frames apart then choose different monster moves. Under ParityV2 the monsters
+draw from a word of their own. Code: `native/ffx-unity-core/src/battle_sync/ai_stream.rs`.
+
+**What turns it on.** Rules bit `0x02`, only together with ParityV1 (`0x01`), and only for a battle held at the load
+barrier:
+
+- A driven battle has it when its start's rules say so.
+- A host arms with both bits **and** calls `ffxu_battle_sync_hold(g, 1)`. A battle that nobody holds has no restore, so
+  it gets no stream: its start is told without the rule, and its turns are hashed without it.
+
+**The rule.**
+
+- **Seed:** the start's `brnd[2]`, taken when ParityV1 writes the seed back, right before the battle begins.
+- **Step:** the game's own for that word: `x = s * 0x0ebb6bd7 ^ 0x2ba9`, then `s = (x >> 16, signed) + (x << 16)`. The
+  draw is `s & 0x7fffffff`, and a script sees its low 16 bits, or `Random(n)` scaled to `0..n`.
+- **Who draws there:** only the script worker that takes a monster's turn. Its byte `+0xae` is the file's block in the
+  high half and script manager 3 (monster files) in the low half. Its index `+0x2e` is the worker that file names for
+  signal `0x3D`, counted through all the files. Every other worker, those of the same file included, keeps `brnd[2]`.
+- The workers are looked up once, at the restore, because a monster that falls takes its file with it. Only the
+  monsters' slots count as files: the party keeps its weapons' data in the same field (`+0x48`).
+- **End:** the stream is part of the shared battle's state and goes with it on every way out: the game's end, a free,
+  another battle over it, a disarm, a leave at the barrier, the game stopping.
+- **Hash:** each turn's hash ends with the word. It moves only on the monsters' choices.
+
+The hooks sit on `Native_Random` and `Native_Random16`, which get the worker that asked as their first argument (carried
+patch `docs/upstream/ffx-rust-battle-hook-routes.patch`). Without a shared battle they read one atomic and go on.
+
+**Measured** (2026-12-24) on the real game with battle `kino01_00` (field 25, group 0, formation 0), where Lamashtu
+chooses at random. The host stands in developer save 60 and wins in 31 turns, in which Lamashtu's turns draw 8 times. The
+guest stands in save 109 with other random streams and plays the battle from the recording.
+
+| Guest | ParityV2: turns equal | ParityV1 alone: turns equal |
+|---|---|---|
+| virtual clock, the auto-battle plays the party | 31 of 31 | 6 of 31 |
+| the same, `brnd[2]` overwritten before every update | 31 of 31 | 31 of 31, by chance (see below) |
+| the same, and the party's commands come from the recording | 31 of 31 | not run |
+| the start has another `brnd[2]` | 6 of 31 (the battle's own bytes) | not run |
+| real clock, 4 hardware threads shared with 16 busy loops, 3 battles | 31 of 31 each time | 6, 6 and 31 of 31 |
+
+- The split after turn 6 is Lamashtu's first choice. So the monsters really choose at random, and they choose from the
+  start's word.
+- **Without the rule equal turns are luck.** Lamashtu chooses five times among few moves, so another word can still give
+  the same moves. The overwritten ParityV1 guest did that against the host, and split from the same guest left alone.
+- On the real clock the games made 2.4 to 3.8 updates a second instead of 30, since other work ran on the machine too.
+- One battle and one monster were tried. No desktop game has taken part.
+
+**Tests.** With `FFXU_MP_VECTORS` set, `tools/native.sh test linux --lib -- battle_sync::ai_stream` checks 148 published
+draws, 15 workers, 18 cases of who draws, and 10 battle hashes played as turns; without it they say "skipped" and why.
+The live test is `tools/native.sh test linux --test battle_sync_ai_stream -- --nocapture --test-threads=1`; its
+real-clock part runs only with `FFXU_AI_STREAM_REAL_CLOCK=<times>`.
 
 ### In C#
 
@@ -364,6 +420,6 @@ game.
 - **A live battle between two games.** Every test here replays a recording: nothing has gone over a network, and no
   player has sat at either side.
 - **The picture of a held battle or a waiting turn.** Not looked at in a real player.
-- **ParityV2's private stream.** Lane mp-ai-stream.
+- **Telling the other players that this game knows ParityV2.** The co-op plugin decides that.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
   game stay equal for a whole battle; equal hash definitions do not prove that.
