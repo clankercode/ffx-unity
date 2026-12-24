@@ -32,6 +32,9 @@ namespace FFXU.Tests
                 if (!Hold) { Started++; return; }
                 Now.Held++; Now.Label = label; Now.Left = 8;
             }
+            public string WarpRefusal;
+            public readonly List<(int, int)> Warps = new List<(int, int)>();
+            public string FieldWarp(int room, int entrance) { Warps.Add((room, entrance)); return WarpRefusal; }
             public FfxGame.EncounterZone Zone;
             public int Asked = -1;
             public FfxGame.EncounterZone EncounterZone(int room) { Asked = room; return Zone; }
@@ -440,6 +443,88 @@ namespace FFXU.Tests
             Load("say(pcall(ffxu.encounters.zone, '97')) say(pcall(ffxu.encounters.zone, {}))");
             Assert.That(_services.Logs.FindAll(l => l.StartsWith("false ")), Has.Count.EqualTo(2));
             Assert.That(_services.Asked, Is.EqualTo(-1));
+        }
+
+        // ---- warp ------------------------------------------------------------------------------------------------------
+
+        private void Warp(string args, string answer, string extra = Shared, int scene = 0)
+        {
+            _host.State.SceneBits = scene;
+            Load("say('warp', ffxu.field.warp(" + args + "))", 63, extra);
+            Assert.That(_services.Logs, Does.Contain("warp " + answer));
+        }
+
+        [Test]
+        public void AWarpGoesToTheRoomAndEntrance()
+        {
+            Warp("97, 2", "true");
+            Warp("98", "true");
+            Assert.That(_services.Warps, Is.EqualTo(new[] { (97, 2), (98, 0) }));
+        }
+
+        [Test]
+        public void TheGamesOwnRefusalIsTheAnswer()
+        {
+            _services.WarpRefusal = "room 97 has no entrance 9 (it has 3)";
+            Warp("97, 9", "false room 97 has no entrance 9 (it has 3)");
+        }
+
+        [Test]
+        public void AWarpNeedsThePermission()
+        {
+            Warp("97", "false " + ModHost.SharedNotAsked, "net = true\n");
+            _services.Allowed = false;
+            Warp("97", "false " + ModHost.NetOff);
+            Assert.That(_services.Warps, Is.Empty);
+        }
+
+        [TestCase(ModScene.Battle, "in a battle")]
+        [TestCase(ModScene.Menu, "a menu is open")]
+        [TestCase(ModScene.Cutscene, "in a cutscene")]
+        [TestCase(ModScene.Dialog, "somebody is talking")]
+        [TestCase(ModScene.Loading, "a room is loading")]
+        [TestCase(ModScene.NoPlayer, "there is no player character")]
+        [TestCase(ModScene.Cutscene | ModScene.Loading, "a room is loading")]
+        [TestCase(-1, "there is no player character")]
+        public void NoWarpWhileThePlayerIsInTheMiddleOfSomething(int scene, string why)
+        {
+            Warp("97", "false " + why, Shared, scene);
+            Assert.That(_services.Warps, Is.Empty, "the game is not even asked");
+        }
+
+        [Test]
+        public void NoWarpWhileTheGameIsPaused()
+        {
+            _host.State.Paused = true;
+            Warp("97", "false the game is paused");
+            Assert.That(_services.Warps, Is.Empty);
+        }
+
+        [TestCase("-1")]
+        [TestCase("1.5")]
+        [TestCase("1/0")]
+        [TestCase("0/0")]
+        [TestCase("4294967393")]
+        public void ARoomThatIsNoRoomNeverReachesTheGame(string room)
+        {
+            Warp(room, "false " + ModHost.NoSuchRoom);
+            Warp("97, " + room, "false there is no such entrance");
+            Assert.That(_services.Warps, Is.Empty);
+        }
+
+        [Test]
+        public void AWarpTakesNumbersOnly()
+        {
+            Load("say(pcall(ffxu.field.warp)) say(pcall(ffxu.field.warp, '97')) say(pcall(ffxu.field.warp, 97, '1'))");
+            Assert.That(_services.Logs.FindAll(l => l.StartsWith("false ")), Has.Count.EqualTo(3));
+            Assert.That(_services.Warps, Is.Empty);
+        }
+
+        [Test]
+        public void OlderModsSeeNoWarp()
+        {
+            Load("say('warp', ffxu.field.warp)", 62);
+            Assert.That(_services.Logs, Does.Contain("warp nil"));
         }
 
         // ---- the native side ---------------------------------------------------------------------------------------------
