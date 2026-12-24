@@ -78,3 +78,111 @@ after 25 s, over the test's 200; the steps stayed under the limit.
 - A member who sends far more on the battle channel than any game does is no longer heard there, and the host plays for them.
 - When the turn's time runs out, the others hear of it a tenth of a second later: only then is it known that the player did
   not choose in the same moment.
+
+## After Review 1
+
+Majors A1 to A5 and minors B1 to B5 are fixed. B6 (`README.md`) waits until ParityV2 is switched on. Where this section and the
+text above differ, this one counts: the figures above are those of `46cf732b6`. `mod.toml` is unchanged (`api = 60`,
+`enabled = false`), and nothing in `Runtime/`, `native/`, `Settings/`, `Packages/` or `lib/chat*.lua` was touched.
+
+### Commits
+
+| Commit | Finding | What changed |
+| --- | --- | --- |
+| `a7de3e877` | B2 | up to 4 announces a member and stay are let through, in every mode |
+| `04c021be4` | A4 | hashes are compared per player, so made-up ones do not use up the warning of a real split |
+| `fc239ab4d` | B3 | a guest whose battle ends without the others says so (Dropped 4) |
+| `daaf164e6` | found here | the menu of a seat that moved opens only when nothing was chosen for it before |
+| `a1a21c7a6` | A1 | the room's settings are parsed in the battle's own part of a frame, at a price |
+| `ff2fb69c2` | A2, A3 | the next battle's row keeps 8 messages of the host and 2 of another, read one by one; commands count up to 64 turns ahead of the host's last hash, 16 for each player and turn |
+| `4272c742a` | A4, A5, B1, B4 | floods are counted by the relay's clock, the same in every game; the host is never muted; long bodies are looked at once |
+| `04ae5c66f` | A4 | the player is told whole why a battle was let go |
+| `1b59a606b` | found here | our menu shuts in time while a pile of messages waits (Take Turns) |
+| `81bb22215` | B4 | the prices of what the link brings, as measured |
+
+The last two mend what this round itself had made worse up to `04ae5c66f`. Two prices that were too high had been lowered, and
+they had covered others that were too low: 8 cases in **Wander** rooms went over 18,000 steps (18,760 at most). And taking turns,
+an honest player could drop out while the messages of a late link came in.
+
+### Red, then green
+
+The final `MultiplayerCoopTests` (379 cases) on the mod as reviewed: 311 pass, **68 fail**. On `81bb22215`: 379 pass.
+
+| Finding | Test | Red of cases |
+| --- | --- | --- |
+| A1 | `SettingsOf4KiBAreReadAtTheirPriceWhenABattleBegins` | 6 of 6 |
+| A2 | `WhatComesForTheNextBattleCostsNoFrameMoreThanItMay` | 2 of 4 |
+| A3 | `CommandsForFarTurnsTakeNobodysPlace` | 12 of 24 |
+| A4 | `ALateLinkJudgesAFloodAsTheOthersDid` | 3 of 9 |
+| A4 | `AFloodOfCommandsIsCutAtTheSamePlaceInEveryGame` | 2 of 18 |
+| A4 | `WhoStoodStillNeverShutsTheHostOut` | 2 of 4 |
+| A4 | `AHostWhoFloods...`, `WhoWasTooLoud...`, `MadeUpHashes...` | 1 of 1 each |
+| A5 | `SettingsAtTheRelaysLimitsDoNotFillTheInboxInACoopRoom` | 9 of 24 |
+| B1 | `AWatchersLargeBodiesKeepNoStartFromTheGuests` | 8 of 8 |
+| B2 | `ASecondAnnounceThatComesWithTheChangeToCoopCounts` | 1 of 2 |
+| B3 | `AGuestWhoseBattleEndsFirstKeepsNobodyWaiting` | 4 of 4 |
+| B4 | `AFloodInACoopRoomWithoutABattleStaysInItsBudget` | 4 of 40 |
+| found here | `TheMenuOfASeatThatMovedOpensOnlyWhenNothingWasChosenForIt` | 1 of 1 |
+| found here | `OurMenuShutsWhenWeHaveChosenHoweverManyMessagesWait` | 11 of 22 |
+
+- That last test was written against a fault of this round: on `04ae5c66f` 5 of its 22 cases failed ("a turn was played here that
+  was not yours"). The 11 red on the reviewed mod are the other pile, of battle messages: there the battle never ended.
+- `AGuestManyTurnsBehindMissesNoCommand` (2 cases) passed on the reviewed mod as well: it guards, it proves no fix.
+
+### Worst frames
+
+In Unity, on `81bb22215`. The tests allow 18,000 steps; a call is never stopped under 20,000.
+
+| Load | Steps |
+| --- | --- |
+| a flood with poses, Wander room | 17,944 |
+| settings flood, Co-op room of 16, 10 fps, in a battle | 17,879 |
+| a room that goes through a door together | 17,829 |
+| the lobby's own floods | 17,783 |
+| floods on the battle channel, in a battle | 17,336 |
+| floods in a Co-op room without a battle | 17,192 |
+| after a stall | 17,131 |
+| large bodies from a watcher | 17,004 |
+| settings of 4 KiB when a battle begins | 16,441 |
+| the row behind the next battle | 12,704 |
+
+**The margin is 56 steps at worst.** Whatever is added to the frame handler needs its own price there.
+
+### Checks, all on `81bb22215`
+
+| Check | Result |
+| --- | --- |
+| `python3 -I tools/check-privacy.py` | exit 0, clean |
+| `python3 -I tools/check-test-filter.py --repo ... "<filter>"` | exit 0, all 3 test classes selected |
+| `tools/unity.sh check` | exit 0, `FFXU compile ok` |
+| `tools/tests/net_relay_tests.sh "<filter>"` | exit 0: 633 total, 633 passed, 0 failed, 0 skipped |
+| of these | Coop 379, Mod 146, Presence 77, the guards 31; `TestRelayBringsTwoLobbiesTogether` tcp and ws passed |
+| Coop tests over B611's built API, outside Unity | 377 passed, 0 failed, 2 skipped |
+| the reviewer's probes, outside Unity | 572 passed, 0 failed, his 400 random battles among them |
+
+- The relay ran on 127.0.0.1 only. The filter is the one under "Tests" above.
+- The probes for settings floods, idle floods and a real battle's pace were left out: the new tests cover the first two, and the
+  third was not run again.
+- In 1 of the 400 random battles (seed 276, two players) the guest dropped out: "Yuna does not answer: the host plays for them."
+  That is the rule for a silent player, and the mod as reviewed ends that battle the same way. Nothing split.
+
+### Changed in tests that were there
+
+- The fake relay writes its clock into each message, as the real one does. The floods' messages come from one helper.
+- `AfterAStallTheBattleCatchesUp` has two more lengths of a stall.
+- My own settings flood first asked for 20 turns in 55 s and now asks for 12. The worst flood (4 KiB, never the same, 16 members,
+  10 fps) lets the made-up game play a turn only every three or four seconds. **While a host floods like that, battles are slow.**
+
+### Still open
+
+- No battle between two real games has been played, and none over the real relay: those tests cover the lobby only.
+- A guest over 64 turns behind the host leaves the shared battle and plays on alone. That is new, and by design.
+- `git merge-tree` now finds conflicts with `lane/mp-plugin-chat` (`main.lua`) and `lane/mp-plugin-marks` (`main.lua`,
+  `lib/room.lua`); `lane/mp-plugin-host`, `lane/mp-battle-api` and `ffxu-dev` are clean. "No conflict with any of the three"
+  above no longer holds. Run the flood tests again after each merge.
+
+### Left in `.scratch/mp-plugin-coop/`
+
+`fix1/` has the logs behind these figures (`relay2.log`, `check3.log`, `all4.txt`, `red-all.txt`, `menu-red.txt`, `real4.txt`,
+`probes2.txt`) and the scripts that made them. `harness/` is the runner outside Unity; its `UnityEngine.CoreModule.dll` is a stub
+of mine. `review-r1/` keeps the review's probes and logs; its `overlay/` is removed.
