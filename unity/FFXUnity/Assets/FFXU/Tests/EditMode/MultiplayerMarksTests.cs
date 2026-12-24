@@ -710,6 +710,22 @@ namespace FFXU.Tests
             Assert.That(p.Marker("player-7").Field.x, Is.EqualTo(100f));
         }
 
+        /// <summary>The relay ends our stay with a RoomLeft; one that says it with a MemberLeft is at fault, and no reason to stop.</summary>
+        [Test]
+        public void OurKeysDoNothingWhenTheRelaySaysWeLeft()
+        {
+            using var p = new Player(_dir);
+            Press(p, "waypoint");
+            Assert.That((Marks(p).Count, p.Markers), Is.EqualTo((1, "waypoint-9")));
+            p.Say(FakeRelay.MemberLeft(9, 0));
+            p.Frame(3000);
+            Press(p, "ping"); Press(p, "waypoint");
+            Assert.That((p.Mod.Running, Marks(p).Count, p.Markers), Is.EqualTo((true, 0, "")), p.Mod.Error);
+            p.Say(FakeRelay.MemberJoined(new FakeRelay.Member(9, "Tidus")));
+            Press(p, "ping");
+            Assert.That((Marks(p).Count, p.Markers), Is.EqualTo((1, "ping-9")));
+        }
+
         /// <summary>
         /// While we are in a battle many come one after another, mark a spot and leave: the frames of the battle and the first one
         /// after it stay small, and those who are still there are seen at once (review 1: the mod was stopped, or never drew again).
