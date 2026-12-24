@@ -331,16 +331,16 @@ namespace FFXU.Tests
                 Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, row, true), Is.Not.Null, "row " + row);
             Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
 
-            var menu = new GameMenuState { Kind = GameMenuKind.AirshipList, Row = 0, Count = 3, Selectable = true };
+            var menu = new GameMenuState { Kind = GameMenuKind.AirshipList, Row = 0, Count = 3, Selectable = true, Triggerable = true };
             try
             {
                 AirshipMapSelection.Publish(2, 3, ids[2]);
                 AirshipMapBoardHost.OverlayMenu(flow, ref menu);
-                Assert.That((menu.Row, menu.Selectable), Is.EqualTo((2, true)), "the row the player sees");
+                Assert.That((menu.Row, menu.Selectable, menu.Triggerable), Is.EqualTo((2, true, true)), "the row the player sees");
                 Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, 1, true), Is.Null);
                 Assert.That((screen.Selected, flow.Phase, flow.TargetDest), Is.EqualTo((1, BoardPhase.Driving, (int)ids[1])));
                 AirshipMapBoardHost.OverlayMenu(flow, ref menu);
-                Assert.That(menu.Selectable, Is.False, "one pick at a time");
+                Assert.That((menu.Selectable, menu.Triggerable), Is.EqualTo((false, false)), "one pick at a time");
                 Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, 0, true), Does.Contain("busy"));
                 var top = new GameMenuState { Kind = GameMenuKind.AirshipMenu, Row = 1, Count = 3, Selectable = true };
                 AirshipMapBoardHost.OverlayMenu(flow, ref top);

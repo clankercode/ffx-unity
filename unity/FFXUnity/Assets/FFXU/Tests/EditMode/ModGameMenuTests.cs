@@ -1,6 +1,6 @@
 // FFXU (lane menu-instant-select): mod API 67 tests: ffxu.game_menu, the game's own menu that is up. What a mod reads,
 // that its first entry is 1 where the game's row is 0, what is refused before the game is asked, that reading allocates
-// nothing, and that the example in docs/modding.md runs.
+// nothing, and that the examples in docs/modding.md run. Lane menu-instant-select-lists: the engine's own menus too.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -36,7 +36,7 @@ namespace FFXU.Tests
 
         private static GameMenuState AirshipListAt(int row, int top = 0) => new GameMenuState
         {
-            Kind = GameMenuKind.AirshipList, Row = row, Count = 25, Top = top, Visible = 15, Picked = -1, Selectable = true,
+            Kind = GameMenuKind.AirshipList, Row = row, Count = 25, Top = top, Visible = 15, Picked = -1, Selectable = true, Triggerable = true,
         };
 
         private const string SayGameMenu = @"
@@ -132,7 +132,7 @@ namespace FFXU.Tests
                     Assert.That(GameMenuSays($"ffxu.game_menu.{call}({index})"), Is.EqualTo("false the menu has 25 entries"), call + index);
             Assert.That(GameMenuSays("ffxu.game_menu.trigger(1, { kind = 'airship_menu' })"),
                 Is.EqualTo("false the menu that is open is airship_list"));
-            svc.Menu.Selectable = false;
+            svc.Menu.Selectable = svc.Menu.Triggerable = false;
             Assert.That(GameMenuSays("ffxu.game_menu.trigger(1)"), Is.EqualTo("false the menu is busy"));
             svc.Menu = new GameMenuState { Kind = GameMenuKind.AirshipConfirm, Count = 2, Visible = 2 };
             Assert.That(GameMenuSays("ffxu.game_menu.trigger(1)"), Does.Contain("player's to answer"));
@@ -141,6 +141,158 @@ namespace FFXU.Tests
             Assert.That(svc.Asked, Is.Empty);
             _services = new Services();
             Assert.That(GameMenuSays("ffxu.game_menu.select(1)"), Does.StartWith("false no game menu"), "no game behind it");
+        }
+
+        private static IEnumerable<GameMenuKind> EveryGameMenu()
+        {
+            foreach (GameMenuKind kind in Enum.GetValues(typeof(GameMenuKind)))
+                if (kind != GameMenuKind.None) yield return kind;
+        }
+
+        private static string ModdingDoc()
+        {
+            for (var up = new DirectoryInfo(UnityEngine.Application.dataPath); up != null; up = up.Parent)
+            {
+                string at = Path.Combine(up.FullName, "docs", "modding.md");
+                if (File.Exists(at)) return File.ReadAllText(at).Replace("\r\n", "\n");
+            }
+            throw new AssertionException("docs/modding.md above the project");
+        }
+
+        /// <summary>The Lua blocks of the API 67 section, in order.</summary>
+        private static List<string> GameMenuExamples()
+        {
+            string text = ModdingDoc();
+            int from = text.IndexOf("\n## API version 67\n", StringComparison.Ordinal);
+            Assert.That(from, Is.GreaterThan(0));
+            int end = text.IndexOf("\n## ", from + 5, StringComparison.Ordinal);
+            var blocks = new List<string>();
+            for (int at = from; (at = text.IndexOf("```lua\n", at, StringComparison.Ordinal)) >= 0 && at < end;)
+            {
+                int close = text.IndexOf("```", at += 7, StringComparison.Ordinal);
+                blocks.Add(text.Substring(at, close - at));
+                at = close + 3;
+            }
+            return blocks;
+        }
+
+        [Test]
+        public void ModGameMenuNamesEveryMenuAndTheDocsListThem()
+        {
+            var svc = GameMenus();
+            string docs = ModdingDoc();
+            var names = new HashSet<string>();
+            foreach (var kind in EveryGameMenu())
+            {
+                string name = ModHost.GameMenuName(kind);
+                Assert.That(name, Does.Match("^[a-z]+(_[a-z]+)*$"), kind.ToString());
+                Assert.That(names.Add(name), Is.True, name + ": one menu's");
+                Assert.That(docs, Does.Contain("\n| `" + name + "` |"), "docs/modding.md has " + name);
+                svc.Menu = new GameMenuState { Kind = kind, Row = 4, Count = 9, Top = 2, Visible = 6, Picked = -1, Selectable = true };
+                Assert.That(GameMenuSays("(function() local s = ffxu.game_menu.state() return s.kind .. ' ' .. s.index .. '/' .. s.count .. ' '"
+                    + " .. s.first .. '+' .. s.visible, s.picked end)()"), Is.EqualTo(name + " 5/9 3+6 nil"));
+            }
+            Assert.That(names.Count, Is.EqualTo(22));
+        }
+
+        [Test]
+        public void ModGameMenuSaysWhatAConfirmMayDo()
+        {
+            var svc = GameMenus();
+            const string both = "(function() local s = ffxu.game_menu.state() return tostring(s.selectable), s.triggerable end)()";
+            foreach (var kind in EveryGameMenu())
+            {
+                if (kind == GameMenuKind.AirshipConfirm) continue;
+                string name = ModHost.GameMenuName(kind);
+                svc.Menu = new GameMenuState { Kind = kind, Count = 9, Visible = 9, Picked = -1, Selectable = true, Triggerable = true };
+                Assert.That(GameMenuSays(both), Is.EqualTo("true true"), name);
+                // the native side's word is the one that counts: a menu a Confirm does nothing in, or a dialog's answer
+                svc.Menu.Triggerable = false;
+                Assert.That(GameMenuSays(both), Is.EqualTo("true false"), name);
+                svc.Asked.Clear();
+                string refused = GameMenuSays("ffxu.game_menu.trigger(3)");
+                Assert.That(refused, Is.EqualTo(kind == GameMenuKind.DialogChoice
+                    ? "false the game's question is the player's to answer" : "false a Confirm does nothing in this menu"), name);
+                Assert.That(svc.Asked, Is.Empty, name + ": the game is not asked");
+                Assert.That(GameMenuSays("ffxu.game_menu.select(3, { kind = '" + name + "' })"), Is.EqualTo("true nil"));
+                Assert.That(svc.Asked, Is.EqualTo(new[] { kind + " 2 False" }));
+                svc.Menu.Selectable = false;
+                foreach (string call in new[] { "select", "trigger" })
+                    Assert.That(GameMenuSays("ffxu.game_menu." + call + "(3)"), Is.EqualTo("false the menu is busy"), name);
+            }
+        }
+
+        [Test]
+        public void ModGameMenuStateFollowsWhatTheMenuTakesAndASortsFirstPick()
+        {
+            var svc = GameMenus();
+            Write("can67", @"ffxu.on('update', function()
+                local s = ffxu.game_menu.state()
+                ffxu.log(tostring(s.selectable) .. ' ' .. tostring(s.triggerable) .. ' ' .. tostring(s.picked))
+            end)", Toml("can67", 67));
+            var host = Load();
+            string Said() { host.Fire(ModEvent.Update); return LastLine(_services, "can67"); }
+            svc.Menu = new GameMenuState { Kind = GameMenuKind.ItemSort, Count = 9, Visible = 9, Picked = -1, Selectable = true, Triggerable = true };
+            Assert.That(Said(), Is.EqualTo("true true nil"));
+            svc.Menu.Triggerable = false;
+            Assert.That(Said(), Is.EqualTo("true false nil"), "the kept table is not the old one");
+            svc.Menu.Selectable = false;
+            Assert.That(Said(), Is.EqualTo("false false nil"));
+            svc.Menu.Picked = 6;
+            Assert.That(Said(), Is.EqualTo("false false 7"), "the first of the two");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModGameMenuTheDocsOtherExamplesRun()
+        {
+            var svc = GameMenus();
+            var examples = GameMenuExamples();
+            Assert.That(examples.Count, Is.EqualTo(3));
+
+            // Home and End: the first and the last entry of whatever is open, confirming nothing
+            Write("ends", examples[1], Toml("ends", 67));
+            var host = Load();
+            host.BoundKey("ends", "last");
+            Assert.That(svc.Asked, Is.Empty, "nothing is open");
+            svc.Menu = new GameMenuState { Kind = GameMenuKind.Abilities, Row = 3, Count = 31, Visible = 16, Picked = -1, Selectable = true, Triggerable = true };
+            host.BoundKey("ends", "last");
+            host.BoundKey("ends", "first");
+            svc.Menu.Selectable = svc.Menu.Triggerable = false;
+            host.BoundKey("ends", "first");
+            Assert.That(svc.Asked, Is.EqualTo(new[] { "Abilities 30 False", "Abilities 0 False" }));
+            Assert.That(host.Find("ends").Running, Is.True, host.Find("ends").Error);
+            host.UnloadAll();
+            Directory.Delete(Path.Combine(_dir, "ends"), true);
+
+            // one key through three menus, each step once its menu is up
+            svc.Asked.Clear();
+            svc.Menu = default;
+            Write("steps", examples[2], Toml("steps", 67));
+            host = Load();
+            void Update(GameMenuKind kind, bool ready = true)
+            {
+                svc.Menu = new GameMenuState { Kind = kind, Count = 9, Visible = 9, Picked = -1, Selectable = ready, Triggerable = ready && kind != GameMenuKind.KeyItems };
+                host.Fire(ModEvent.Update);
+            }
+            Update(GameMenuKind.MainMenu);
+            Assert.That(svc.Asked, Is.Empty, "not before the key");
+            host.BoundKey("steps", "keys");
+            Update(GameMenuKind.MainMenu);
+            Update(GameMenuKind.MainMenu, ready: false);
+            Update(GameMenuKind.MenuTabs, ready: false);
+            Update(GameMenuKind.MenuTabs);
+            Update(GameMenuKind.KeyItems);
+            Update(GameMenuKind.KeyItems);
+            Assert.That(svc.Asked, Is.EqualTo(new[] { "MainMenu 0 True", "MenuTabs 3 True", "KeyItems 8 False" }));
+            // a menu that never comes: it gives up, and does nothing when it comes after all
+            svc.Asked.Clear();
+            host.BoundKey("steps", "keys");
+            for (int i = 0; i < 300; i++) Update(GameMenuKind.Equipment);
+            Update(GameMenuKind.MainMenu);
+            Assert.That(svc.Asked, Is.Empty);
+            Assert.That(host.Find("steps").Running, Is.True, host.Find("steps").Error);
+            host.UnloadAll();
         }
 
         [Test]
@@ -204,18 +356,7 @@ namespace FFXU.Tests
         public void ModGameMenuTheExampleInTheDocsRuns()
         {
             var svc = GameMenus();
-            string? docs = null;
-            for (var up = new DirectoryInfo(UnityEngine.Application.dataPath); up != null && docs == null; up = up.Parent)
-            {
-                string at = Path.Combine(up.FullName, "docs", "modding.md");
-                if (File.Exists(at)) docs = at;
-            }
-            Assert.That(docs, Is.Not.Null, "docs/modding.md above the project");
-            string text = File.ReadAllText(docs!).Replace("\r\n", "\n");
-            int from = text.IndexOf("\n## API version 67\n", StringComparison.Ordinal);
-            Assert.That(from, Is.GreaterThan(0));
-            from = text.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
-            Write("last", text.Substring(from, text.IndexOf("```", from, StringComparison.Ordinal) - from), Toml("last", 67));
+            Write("last", GameMenuExamples()[0], Toml("last", 67));
             var host = Load();
             host.BoundKey("last", "last");
             Assert.That(LastLine(_services, "last"), Does.Contain("no game menu"));

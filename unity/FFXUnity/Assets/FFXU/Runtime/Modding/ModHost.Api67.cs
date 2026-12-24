@@ -1,5 +1,6 @@
 // FFXU (lane menu-instant-select): mod API 67: the game's own menu that is up (ffxu.game_menu). A mod reads it, puts its
 // cursor on an entry in one step, or triggers the entry. Not ffxu.menu, which is the Esc › Mods page (API 2).
+// Lane menu-instant-select-lists: the Triangle menu, its lists, the shops and a dialog's choice besides the airship's.
 // The rules are the native side's (menu_select.rs) and the airship board's: a mod names an entry, never an address, and
 // a question the game asks the player is only read.
 #nullable enable
@@ -26,6 +27,7 @@ namespace FFXU.Modding
     {
         private const string GameMenuFn = "ffxu.game_menu";
         private const string NoGameMenu = "no game menu FFXU knows is open";
+        private const string PlayersAnswer = "the game's question is the player's to answer";
 
         public sealed partial class Mod
         {
@@ -57,6 +59,25 @@ namespace FFXU.Modding
             GameMenuKind.AirshipList => "airship_list",
             GameMenuKind.AirshipMenu => "airship_menu",
             GameMenuKind.AirshipConfirm => "airship_confirm",
+            GameMenuKind.MainMenu => "main_menu",
+            GameMenuKind.MenuTabs => "menu_tabs",
+            GameMenuKind.Items => "items",
+            GameMenuKind.ItemSort => "item_sort",
+            GameMenuKind.GearSort => "gear_sort",
+            GameMenuKind.KeyItems => "key_items",
+            GameMenuKind.Abilities => "abilities",
+            GameMenuKind.Equipment => "equipment",
+            GameMenuKind.Overdrives => "overdrives",
+            GameMenuKind.OverdriveModes => "overdrive_modes",
+            GameMenuKind.AeonGrowth => "aeon_growth",
+            GameMenuKind.AeonStats => "aeon_stats",
+            GameMenuKind.CustomizeGear => "customize_gear",
+            GameMenuKind.CustomizeAbilities => "customize_abilities",
+            GameMenuKind.GearShopBuy => "gear_shop_buy",
+            GameMenuKind.GearShopSell => "gear_shop_sell",
+            GameMenuKind.ItemShopBuy => "item_shop_buy",
+            GameMenuKind.ItemShopSell => "item_shop_sell",
+            GameMenuKind.DialogChoice => "dialog_choice",
             _ => "",
         };
 
@@ -69,7 +90,7 @@ namespace FFXU.Modding
 
         private static bool Same(in GameMenuState a, in GameMenuState b) =>
             a.Kind == b.Kind && a.Row == b.Row && a.Count == b.Count && a.Top == b.Top && a.Visible == b.Visible
-            && a.Picked == b.Picked && a.Selectable == b.Selectable;
+            && a.Picked == b.Picked && a.Selectable == b.Selectable && a.Triggerable == b.Triggerable;
 
         /// <summary><c>ffxu.game_menu.state()</c>. An unchanged menu makes nothing here; the interpreter's own call does.</summary>
         internal DynValue GameMenuStateCall(Mod m)
@@ -87,6 +108,7 @@ namespace FFXU.Modding
             t.Set("first", DynValue.NewNumber(menu.Top + 1));
             t.Set("visible", DynValue.NewNumber(menu.Visible));
             t.Set("selectable", DynValue.NewBoolean(menu.Selectable));
+            t.Set("triggerable", DynValue.NewBoolean(menu.Triggerable));
             if (menu.Picked >= 0) t.Set("picked", DynValue.NewNumber(menu.Picked + 1));
             return m.GameMenuValue = ReadOnly(m, t, GameMenuFn + ".state");
         }
@@ -101,9 +123,11 @@ namespace FFXU.Modding
             string? want = GameMenuWanted(a, name, fn);
             if (!TryGameMenu(out var service, out var menu)) return Answer(NoGameMenu);
             if (want != null && want != GameMenuName(menu.Kind)) return Answer("the menu that is open is " + GameMenuName(menu.Kind));
-            if (menu.Kind == GameMenuKind.AirshipConfirm) return Answer("the game's question is the player's to answer");
+            if (menu.Kind == GameMenuKind.AirshipConfirm) return Answer(PlayersAnswer);
             if (!menu.Selectable) return Answer("the menu is busy");
             if (index < 1 || index > menu.Count) return Answer($"the menu has {menu.Count} entries");
+            if (trigger && !menu.Triggerable)
+                return Answer(menu.Kind == GameMenuKind.DialogChoice ? PlayersAnswer : "a Confirm does nothing in this menu");
             return Answer(service!.SelectGameMenu(menu.Kind, (int)index - 1, trigger));
         }
 
