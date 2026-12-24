@@ -511,7 +511,8 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
  * A held battle can always be left: ffxu_request_battle_leave and _force_end, which a load and the title ask first, let
  * it go by themselves. It is no shared battle from then on (an ABANDONED event says so), begins as the game's own, and
  * the next ask ends it; its END is ABORTED. ffxu_request_devsave does the asking itself while the tap is armed: in a
- * battle it waits until the battle is left.
+ * battle it waits until the battle is left. In game over, which only the player ends, it is refused at once
+ * ("err developer save refused: ..." in ffxu_request_results).
  * _hold returns 1 when done, 0 while disarmed. _go returns 1 when taken, 0 for no such battle or a second _go. */
 #define FFXU_BATTLE_EVENT_READY 6u /* a held battle is loaded and waits */
 #define FFXU_BATTLE_EVENT_BEGAN 7u /* it begins: a = its seed's digest now, b = 1 restored, c = 1 before any _go */
@@ -549,14 +550,16 @@ int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t cou
  * while the turn waits, or while its window is open and nothing is chosen yet, is used at the next update, and the
  * window closes. What was queued for a menu point goes when that is over. block is FFXU_BATTLE_COMMAND_BLOCK bytes with
  * the actor in block[0] and at most 3 in block[3]. A null block is the plain command, which leaves the choice to the
- * game, with no gil. Returns 0 when queued, else FFXU_BATTLE_COMMAND_*.
+ * game, with no gil. It alone may also be queued behind another command for the same menu point, and is used only if
+ * that one is refused there: a game that is behind has the host's answer to a bad command before it met the command.
+ * Returns 0 when queued, else FFXU_BATTLE_COMMAND_*.
  *
  * The rest of the block is checked at the menu point, against the battle as it is then: only what the game's own menu
  * could have given this actor now is used (its commands, items the party holds, targets the cursor offers, the gil
  * there is), for a monster one of its own record's moves. The answer is the same in every game of the battle: no
  * setting and no window of this game counts. The plain command always is one. For any other an UNFIT event tells why
- * and nothing takes its place: the turn goes on waiting (or the window stays), and the menu point has room for another
- * command. Who may command whom is not checked here. */
+ * and nothing takes its place but a plain command queued behind it: the turn goes on waiting (or the window stays), and
+ * the menu point has room for another command. Who may command whom is not checked here. */
 #define FFXU_BATTLE_EVENT_COMMAND 9u
 #define FFXU_BATTLE_EVENT_UNFIT 11u /* a queued command was not used: a = the actor, b = why */
 #define FFXU_BATTLE_UNFIT_SHAPE 1u    /* bytes the menu never sets, another number of entries than the command has */
@@ -573,7 +576,7 @@ int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t cou
 #define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn or point 0, a wrong size */
 #define FFXU_BATTLE_COMMAND_LATE 3      /* its menu point is over */
 #define FFXU_BATTLE_COMMAND_FULL 4      /* 256 wait for turns to come already; never for the running turn */
-#define FFXU_BATTLE_COMMAND_DUPLICATE 5 /* one waits for this menu point already */
+#define FFXU_BATTLE_COMMAND_DUPLICATE 5 /* one waits for this menu point already; never the plain one behind another */
 #define FFXU_BATTLE_COMMAND_FAR 6       /* more than 64 turns or menu points ahead */
 typedef struct ffxu_battle_command { /* 112 bytes */
     uint64_t seq;
@@ -623,5 +626,44 @@ typedef struct ffxu_fiend_move { /* 132 bytes */
     uint32_t targets[FFXU_BATTLE_SEATS];
 } ffxu_fiend_move;
 int32_t ffxu_battle_sync_fiend_moves(ffxu_game *g, uint32_t actor, ffxu_fiend_move *out, uint32_t cap);
+
+/* Lane B614 (mp-encounters): random battles as a mod may steer them. The game's own switch (g_BattleEnable) is
+ * never written: a wish for none is a veto on the roll, so the game's word holds again the moment it goes,
+ * whatever a script did to it meanwhile. Story battles are never touched.
+ *
+ * A held battle is one a step's roll asked for: the game keeps asking, and the start waits for 8 s at most. Every way
+ * out of a hold is the game's own start.
+ *
+ * ffxu_encounters_want: flags 1 wants no random battles, 2 holds those that come, 0 is the game's own way; a call
+ * without 2 lets the one held now start. It holds for 10 s after it was last said: say it every frame while it is
+ * wanted. Always 1; g may be null. */
+int32_t ffxu_encounters_want(ffxu_game *g, uint32_t flags);
+typedef struct ffxu_encounters_state {
+    uint32_t game_on;  /* the game's own switches: g_BattleEnable, and those of the field's scripts */
+    uint32_t mode;     /* the player's booster: 0 none, 1 normal, 2 frequent */
+    uint32_t gear_on;  /* 0 while somebody wears No Encounters (it counts in mode 1 only) */
+    uint32_t off;      /* 1 while the wish for none holds */
+    uint32_t hold;     /* 1 while the wish to hold them does */
+    uint32_t held;     /* battles held so far in this process: another number, another battle */
+    uint32_t label;    /* the held battle: map << 16 | formation; 0 when it cannot be read */
+    uint32_t left_ms;  /* how long it is still held at most; 0 when none is */
+} ffxu_encounters_state;
+/* Returns 1, or 0 without a running game or for a null out. */
+int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
+/* Room `room`'s random battles as the game's own tables have them now, as JSON: {"ready":false} before they are read
+ * or without the archive, else "ready", "map" (the encounter map, 0 for a room without random battles) and "groups",
+ * each "map" (its battle map word), "rate", "level" and "formations" ("id", "weight": the one in use on the map the game
+ * rolls by now, else the shipped default). Returns the UTF-8 length, -1 on an error. */
+int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
+/* Whether the game's own tables have the battle `label` (map << 16 | formation): 1 yes, 0 no, -1 when nobody can tell
+ * (no running game, or its tables are not read yet). Ask it for every label another player sent, before a
+ * battle is started by it: the game's own MsBattleLabelExe takes an unknown one without a word. (Nothing here starts
+ * one yet: this is for the battle drive to come, lane B611.) */
+int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
+/* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title,
+ * opening or game over screen, none of the leftover rooms (0 to 2, 230, 240, 321, 352), not the dead end 365, and only an
+ * entrance the room's own event script has.
+ * 0 (empty text) when asked for, else the UTF-8 length of the reason why not, -1 on an error. */
+int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf, uint32_t cap);
 
 #endif

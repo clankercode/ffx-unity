@@ -1,8 +1,11 @@
 // FFXU (lane B463a, airship-world-map): when the 3D map stands in for the game's destination list on map 382
 // (METHOD.md step 3). Pure: the frame's facts (room, the game's list and confirm layers, the NavMap read) come
 // in; what to show, whether to hold the player's input from the game, and the one scan-code tap to send go out.
-// The game keeps its script: the board only moves the game's own list cursor (NavMapLockStep) and taps Confirm;
+// The game keeps its script: the board only puts the game's own list cursor on the picked row and confirms it there;
 // the game then asks its own "travel here?" question (L29), which the player answers with their own input.
+// Lane menu-instant-select: that is one selection in one of the game's updates, with no key and no cursor sound
+// (GameMenuJump). The walk with the Up/Down keys (NavMapLockStep) stays for when it cannot be had: a native library
+// without it, a list not read yet, or a selection the game refused.
 #nullable enable
 
 namespace FFXU.Runtime.AirshipMap
@@ -14,9 +17,9 @@ namespace FFXU.Runtime.AirshipMap
         Off,
         /// <summary>The list is up: the 3D map is shown over it and the player picks a place.</summary>
         Board,
-        /// <summary>A place was picked: the game's cursor is being tapped to its row.</summary>
+        /// <summary>A place was picked: the game is taking the selection, or its cursor is being tapped to the row.</summary>
         Driving,
-        /// <summary>Confirm was tapped on the row: the game's own question is up; the player answers it.</summary>
+        /// <summary>The row was confirmed: the game's own question is up; the player answers it.</summary>
         GameAsks,
     }
 
@@ -36,13 +39,19 @@ namespace FFXU.Runtime.AirshipMap
         /// </summary>
         public readonly byte[]? List;
         public readonly int ListCount;
+        /// <summary>Lane menu-instant-select: how a selection of the board's stands (<see cref="GameMenuJump.Poll"/>).</summary>
+        public readonly MenuJumpState Jump;
 
         public BoardFacts(bool onNavMap, bool listShown, bool askShown, NavMapRead read, bool keysFree = true,
-            byte[]? list = null, int listCount = 0)
+            byte[]? list = null, int listCount = 0, MenuJumpState jump = MenuJumpState.Unavailable)
         {
             OnNavMap = onNavMap; ListShown = listShown; AskShown = askShown; Read = read; KeysFree = keysFree;
-            List = list; ListCount = list == null ? 0 : listCount;
+            List = list; ListCount = list == null ? 0 : listCount; Jump = jump;
         }
+
+        /// <summary>The same facts with how the board's selection stands.</summary>
+        public BoardFacts With(MenuJumpState jump) =>
+            new BoardFacts(OnNavMap, ListShown, AskShown, Read, KeysFree, List, ListCount, jump);
     }
 
     /// <summary>What the host does this frame.</summary>
@@ -54,17 +63,22 @@ namespace FFXU.Runtime.AirshipMap
         public readonly bool HoldInput;
         /// <summary>The scan code to tap this frame, 0 for none.</summary>
         public readonly int TapScan;
+        /// <summary>1 + the row of the game's list to select and confirm this frame, 0 for none.</summary>
+        private readonly int _trigger;
+        /// <summary>The row of the game's list to select and confirm this frame (<see cref="GameMenuJump.Trigger"/>), -1
+        /// for none.</summary>
+        public int TriggerRow => _trigger - 1;
 
-        public BoardAction(bool showBoard, bool holdInput, int tapScan)
+        public BoardAction(bool showBoard, bool holdInput, int tapScan, int triggerRow = -1)
         {
-            ShowBoard = showBoard; HoldInput = holdInput; TapScan = tapScan;
+            ShowBoard = showBoard; HoldInput = holdInput; TapScan = tapScan; _trigger = triggerRow + 1;
         }
     }
 
     /// <summary>
     /// The board's state machine. Call <see cref="Tick"/> once a frame; <see cref="Choose"/> when the player confirms a
-    /// found place, <see cref="Cancel"/> when they back out. The game only ever gets Up/Down/Confirm/Cancel taps, the
-    /// same ones its list takes, so the selection it acts on is its own list's.
+    /// found place, <see cref="Cancel"/> when they back out. The game only ever gets a selection in its own list, or the
+    /// Up/Down/Confirm/Cancel taps that list takes, so what it acts on is its own list's row.
     /// </summary>
     internal sealed class NavMapBoardFlow
     {
@@ -92,6 +106,8 @@ namespace FFXU.Runtime.AirshipMap
         private readonly NavMapLockStep _step = new NavMapLockStep();
         private int _target;
         private bool _cancelPending, _askSeen;
+        /// <summary>Driving: a selection was asked for; one was refused, so this drive goes on with the keys.</summary>
+        private bool _jumping, _walk;
         private double _phaseAt;
         /// <summary>When GameAsks first waited for the list's own read after the question (NaN: not yet).</summary>
         private double _backAt = double.NaN;
@@ -152,12 +168,34 @@ namespace FFXU.Runtime.AirshipMap
                 case BoardPhase.Driving:
                 {
                     if (!f.ListShown) { Enter(BoardPhase.Off, now); return default; }
+                    if (_jumping)
+                    {
+                        // No limit of our own: the native side refuses a selection the game does not get to.
+                        if (f.Jump == MenuJumpState.Pending) return new BoardAction(true, true, 0);
+                        _jumping = false;
+                        if (f.Jump == MenuJumpState.Done)
+                        {
+                            // Backed out while the game was at it: its question is up by now, and Cancel is its No.
+                            int no = _cancelPending ? CancelScan : 0;
+                            Enter(BoardPhase.GameAsks, now);
+                            return new BoardAction(false, false, no);
+                        }
+                        _walk = true;
+                        _movedAt = now;
+                    }
                     if (_cancelPending)
                     {
                         _cancelPending = false;
                         _target = 0;
                         Enter(BoardPhase.Board, now);
                         return new BoardAction(true, true, CancelScan);
+                    }
+                    // A direction still on its way to the game would move the question's cursor: wait it out.
+                    if (f.Jump == MenuJumpState.Free && !_walk && f.KeysFree && _step.IsThisList(f.Read)
+                        && _step.RowOf(_target) is var row && row >= 0)
+                    {
+                        _jumping = true;
+                        return new BoardAction(true, true, 0, row);
                     }
                     var state = _step.Step(f.Read, _target, now, out int tap, f.KeysFree);
                     if (state == NavMapStepState.OnTarget)
@@ -248,6 +286,7 @@ namespace FFXU.Runtime.AirshipMap
             _askSeen = false;
             _backAt = double.NaN;
             _cancelPending = false;
+            _jumping = _walk = false;
             if (phase == BoardPhase.Off) { _target = 0; _step.Reset(); }
         }
     }

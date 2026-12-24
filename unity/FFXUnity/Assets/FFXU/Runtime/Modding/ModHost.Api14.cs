@@ -588,6 +588,8 @@ namespace FFXU.Modding
             var list = a.AsType(0, "settings", DataType.Table).Table;
             m.SettingDefs.Clear();
             int n = Math.Min(list.Length, MaxModSettings);
+            if (list.Length > n) // lane B610: a cap says what it left out
+                _services.Log(m.Id, "ffxu.ui.settings: " + CutNote(list.Length - n, "row", "a mod's card keeps its first " + MaxModSettings), true);
             for (int i = 1; i <= n; i++)
             {
                 var row = list.Get(i);

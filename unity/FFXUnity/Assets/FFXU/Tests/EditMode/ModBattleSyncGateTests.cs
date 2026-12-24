@@ -102,7 +102,7 @@ namespace FFXU.Tests
                 Assert.That(logs, Does.Contain("acquire false " + why));
                 Assert.That(host.BattleOwner, Is.Null);
             }
-            Refused(_services, _services.Logs, "net = true\n", ModHost.BattleNotAsked);
+            Refused(_services, _services.Logs, "net = true\n", ModHost.SharedNotAsked);
             var off = new ModBattleSyncServices { Allowed = false };
             Refused(off, off.Logs, Keys, ModHost.NetOff);
             var none = new ModNetServices();
@@ -123,7 +123,7 @@ namespace FFXU.Tests
             _services.Allowed = gate != "switch off";
             var host = Load();
             Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
-            string why = gate == "no key" ? ModHost.BattleNotAsked : gate == "switch off" ? ModHost.NetOff : ModHost.BattleNotHeld;
+            string why = gate == "no key" ? ModHost.SharedNotAsked : gate == "switch off" ? ModHost.NetOff : ModHost.BattleNotHeld;
             var said = _services.Said.Where(l => l != "acquire true nil").ToArray();
             Assert.That(said.Take(12), Is.EqualTo(new[]
             {

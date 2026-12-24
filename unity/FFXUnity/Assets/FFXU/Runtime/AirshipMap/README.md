@@ -25,8 +25,12 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
 - `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, the
   discoverable bit of each (the two password rows share map 21 and have a bit each), and where the
   list-route arrow stands for each row (`ArrowAnchor`, from the script's worker 9).
-- `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
-  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks). The game's Yes/No
+- `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: how the game's cursor gets to a
+  destination, and the board's phases (Off, Board, Driving, GameAsks). A pick is one selection in the
+  game's list (`Runtime/GameMenuJump.cs`, `ffxu_game_menu_select`, lane menu-instant-select): the cursor
+  on the row and the Confirm in one of the game's updates, with no direction key and no cursor sound, so
+  the question is up at once. Only when that cannot be done (an older native library, a row not known
+  yet, the game refused) does the board tap its way there as before, a key a row. The game's Yes/No
   question reuses the list's cursor variables (row 0..1 of last row 1), and its read changes a few
   frames before layer 29 shows: the lock-step only learns from and acts on reads of the list's own
   length, and after the question the board comes back only on the list's own read. Taps go at the
@@ -49,6 +53,7 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
   about that destination (each question answered No, so nothing travels).
 - `AirshipMapScreen.cs` — the board screen seam (lane B463b): `IAirshipMapScreen`, which
   `AirshipMapView` is, and `AirshipMapScreens.Factory`, where the design lane gives another screen.
+  `SelectPlace` is a mod's selection (`ffxu.game_menu`, API 67) made on our screen's own cursor.
   While the board's flow is not Off the host holds the game's own screen hidden through the core's
   seams: the 2D overlay (`MapLayers.SetUiOverlayHidden`; in GameAsks all but layer 29) and the HELP
   line (`MessageView.HideMessageWindow`, window 1). Both are owner-held: several owners, each releases
@@ -59,9 +64,11 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
 Spira's terrain is read only while the shown room is the NavMap (382); anywhere else the procedural
 fallback is used, so another room's meshes can never be taken for the world map.
 
-The game's script keeps running underneath: the board view (step 3, `NavMapBoard`/lock-step) drives
-the game's own list cursor with the same scan-code taps the list already takes, so the game always
-gets the selection its own list would give.
+The game's script keeps running underneath: the board view (step 3, `NavMapBoard`/lock-step) sets the
+game's own list cursor and gives the script the Confirm it waits for (or, as the fallback, the same
+scan-code taps the list already takes), so the game always gets the selection its own list would give.
+The live self-tests hold every pick to that (`AirshipCursorSteps.cs`): the row the game's question is
+about, 0 direction keys, and at most the one cursor sound the question itself makes as it opens.
 
 Every visual choice beyond the greybox belongs to the design lane (`Runtime/AirshipMap/Look/`),
 which supplies its own `AirshipMapLook` without touching the core files above.

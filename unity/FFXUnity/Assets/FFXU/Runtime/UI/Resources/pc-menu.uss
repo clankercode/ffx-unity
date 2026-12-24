@@ -75,6 +75,11 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-slider.pc-slider-dragging .pc-slider-knob-dot { background-color: #f3c787; border-color: #f1e9cd; }
 .pc-slider.pc-slider-dragging .pc-slider-track { border-color: #f3c787; }
 .pc-slider-entry { width: 110px; height: 28px; margin: 0; font-size: 14px; color: #f1e9cd; background-color: #143944; border-width: 1px; border-color: #f3c787; border-radius: 3px; }
+/* A row whose value is typed: the value, and in its place the field while it is open. */
+.pc-text-value { flex-grow: 1; flex-shrink: 1; flex-basis: 0; margin: 0; color: #f1e9cd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-right; }
+.pc-text-entry { flex-grow: 1; flex-shrink: 1; flex-basis: 0; height: 28px; margin: 0; font-size: 14px; color: #f1e9cd; background-color: #143944; border-width: 1px; border-color: #f3c787; border-radius: 3px; }
+/* Both fields' own box: Unity's is near white, like the menu's text, with room for 4 of a line's 17 px. */
+.pc-slider-entry .unity-base-text-field__input, .pc-text-entry .unity-base-text-field__input { margin: 0; padding: 0 8px; color: #f1e9cd; background-color: #143944; border-width: 0; border-radius: 3px; -unity-text-align: middle-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .pc-scale-reset { height: 30px; margin: 0 8px 0 0; padding: 0 10px; flex-shrink: 0; font-size: 14px; color: #ace0d4; background-color: #143944; border-width: 1px; border-color: #4c777a; border-radius: 3px; }
 .pc-scale-reset:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
 .pc-scale-reset:disabled { opacity: 0.4; }
@@ -102,6 +107,7 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-column-section { font-size: 15px; color: #87cec0; margin: 6px 0 1px 0; }
 .pc-binding { min-height: 32px; margin: 2px 0 2px 0; padding-left: 10px; font-size: 15px; }
 .pc-binding-fixed { color: #8fa9a8; background-color: #173640; }
+.pc-binding-fixed .pc-text-value { color: #8fa9a8; }
 .pc-binding-reset { margin-top: 6px; color: #f1e9cd; }
 .pc-binding-note { font-size: 13px; color: #8fa9a8; }
 

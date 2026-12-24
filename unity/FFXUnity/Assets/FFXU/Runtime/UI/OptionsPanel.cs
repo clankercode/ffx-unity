@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Interop;
+using FFXU.Modding.Net;
 using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -71,6 +72,7 @@ namespace FFXU.Runtime.UI
         private bool _choicesAnimating;
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
+        private PcMenuTextRow _relay; // the multiplayer relay's address
         // lane B517 (soundtrack-toggle): the save's soundtrack and its pending frame-boundary switch
         private SoundtrackToggle.State _soundtrackState = SoundtrackToggle.State.Unavailable("the game is not running");
         private string _soundtrackDescription = SoundtrackToggle.Describe(SoundtrackToggle.State.Unavailable("the game is not running"));
@@ -119,6 +121,7 @@ namespace FFXU.Runtime.UI
             internal PcMenuScaleRow Scale; // lane B273: the Interface scale slider
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
             internal PcMenuChoiceRow Choice; // lane B318 / B357: the button row (a button per choice)
+            internal PcMenuTextRow Entry; // a row whose value is typed
             internal Func<string> StatusText; // lane B357: disabled/override reason shown as note & returned by TryRowTextForTest
             internal Func<string> DescriptionWhen; // lane B517: live description text (updated in Refresh)
             internal PcMenuModCard ModCard; // lane B357: a Settings › Mods card (header or inner setting)
@@ -1223,6 +1226,7 @@ namespace FFXU.Runtime.UI
         {
             int index = _rows[page].IndexOf(row);
             if (index < 0) return;
+            if (row.Entry == null) _relay?.Cancel(); // a click on another row: the field is left without applying
             _page = page; _row = index; _inRows = true;
             Highlight();
         }
@@ -1230,6 +1234,7 @@ namespace FFXU.Runtime.UI
         {
             if (!RowAvailable(row)) return;
             row.Change(step);
+            if (row.Entry != null) { Refresh(_page, false); return; } // it only opened; saved when the text is taken
             if (_binding == null) Persist(row.Audio == null && row.Scale == null && row.SubtitleScale == null);
             if (_page == ModsPageIndex)
             {
@@ -1262,6 +1267,7 @@ namespace FFXU.Runtime.UI
         internal void Hide() { CancelEntry(); _open = false; Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
+            if (page != _page) CancelEntry(); // an open value field stays behind with its page
             Move(_stack, true);
             ShowPage(_page, false); _page = page; _row = FirstEnabled(page); _inRows = false; ShowPage(_page, true);
             if (page == AudioPage)
@@ -1458,7 +1464,8 @@ namespace FFXU.Runtime.UI
             {
                 for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) return true;
                 return (_scale != null && _scale.Slider.Editing)
-                    || (_subtitleScale != null && _subtitleScale.Slider.Editing);
+                    || (_subtitleScale != null && _subtitleScale.Slider.Editing)
+                    || (_relay != null && _relay.Editing);
             }
         }
         /// <summary>Enter in the open value field: the row parses, clamps, snaps and applies the typed text.</summary>
@@ -1466,15 +1473,21 @@ namespace FFXU.Runtime.UI
         {
             for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) { _audio[i].Slider.CommitEntry(); return; }
             if (_scale != null && _scale.Slider.Editing) { _scale.Slider.CommitEntry(); return; }
-            if (_subtitleScale != null && _subtitleScale.Slider.Editing) _subtitleScale.Slider.CommitEntry();
+            if (_subtitleScale != null && _subtitleScale.Slider.Editing) { _subtitleScale.Slider.CommitEntry(); return; }
+            if (_relay != null && _relay.Editing) { _relay.Commit(); Refresh(ModsPageIndex, false); }
         }
         /// <summary>Esc (or pad B) in the open value field: closes it and leaves the value as it was.</summary>
         internal void CancelEntry()
         {
             for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) { _audio[i].Slider.CancelEntry(); return; }
             if (_scale != null && _scale.Slider.Editing) { _scale.Slider.CancelEntry(); return; }
-            if (_subtitleScale != null && _subtitleScale.Slider.Editing) _subtitleScale.Slider.CancelEntry();
+            if (_subtitleScale != null && _subtitleScale.Slider.Editing) { _subtitleScale.Slider.CancelEntry(); return; }
+            if (_relay != null && _relay.Editing) { _relay.Cancel(); Refresh(ModsPageIndex, false); }
         }
+        /// <summary>The Multiplayer relay row, for the self-check.</summary>
+        internal PcMenuTextRow RelayRowForTest => _relay;
+        /// <summary>EditMode tests: the relay row's text, as typing it would leave it.</summary>
+        internal void SetEntryTextForTest(string text) => _relay.SetTextForTest(text);
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
         internal PcMenuChoiceRow SpeedRowForTest => _speed;
         /// <summary>Lane B359: the Menu repeat speed button row on Controls, for tests.</summary>
@@ -1529,7 +1542,7 @@ namespace FFXU.Runtime.UI
                             text = r.Choice.ValueText;
                         return true;
                     }
-                    text = r.Button?.text ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Text ?? "";
+                    text = r.Button?.text ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Entry?.ValueText ?? r.Text ?? "";
                     return true;
                 }
             text = null; return false;
@@ -1614,9 +1627,9 @@ namespace FFXU.Runtime.UI
             return list;
         }
 
-        /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), else a
-        /// step.</summary>
-        private void Confirm(Row row) => Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null ? 0 : 1);
+        /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), a typed row's field,
+        /// else a step.</summary>
+        private void Confirm(Row row) => Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null || row.Entry != null ? 0 : 1);
 
         /// <summary>EditMode tests: focus a row by name and confirm on it, as Enter does.</summary>
         internal bool ConfirmRowForTest(int page, string name)
@@ -1741,6 +1754,7 @@ namespace FFXU.Runtime.UI
                 else if (rows[i].Scale != null) rows[i].Scale.Select(selected);
                 else if (rows[i].SubtitleScale != null) rows[i].SubtitleScale.Select(selected);
                 else if (rows[i].Choice != null) rows[i].Choice.Select(selected); // lane B318
+                else if (rows[i].Entry != null) rows[i].Entry.Select(selected);
                 else if (rows[i].ModCard != null && rows[i].ModSetting == null) rows[i].ModCard.SelectHeader(selected);
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
@@ -2400,7 +2414,9 @@ namespace FFXU.Runtime.UI
                     () => (_prefs.AllowNetworkMods || GameSettings.Flag("allow-network-mods")) ? 1 : 0,
                     i => { if (GameSettings.Flag("allow-network-mods")) return; _prefs.AllowNetworkMods = i != 0; },
                     commandLine: GameSettings.Flag("allow-network-mods"),
-                    description: "Lets mods that ask for it connect to a multiplayer relay. Off, no mod can use the network.");
+                    description: "Lets mods that ask use a multiplayer relay, stop or hold random battles and move you to another room. Off, none can.");
+                _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
+                RelayRow(page);
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
 
                 _modCardsHost = new VisualElement { name = "mods-cards-host" };
@@ -2417,6 +2433,36 @@ namespace FFXU.Runtime.UI
             }
             ReconcileModsPage(animate: false, Now());
         }
+
+        private const string RelayDescription = "Where network mods connect: tcp://, ws:// or wss://. Empty is the public relay. Counts from the next connection on.";
+
+        /// <summary>The relay's address: shown as its host, typed whole (a path can hold a secret).</summary>
+        private void RelayRow(int page)
+        {
+            bool pinned = GameSettings.Arg("net-relay") != null || GameSettings.Flag("net-relay");
+            var row = new Row { Name = "Multiplayer relay", CommandLine = pinned };
+            row.Entry = _relay = new PcMenuTextRow(_pages[page], row.Name, NetAddress.MaxLength,
+                () => pinned ? RelayText(GameSettings.Arg("net-relay") ?? "") + FromCommandLine
+                    : string.IsNullOrWhiteSpace(_prefs.NetworkRelay) ? "Public relay (" + RelayText(NetAddress.PublicRelay) + ")" : RelayText(_prefs.NetworkRelay),
+                () => _prefs.NetworkRelay ?? "",
+                text =>
+                {
+                    text = text.Trim();
+                    if (text.Length > 0 && NetAddress.Parse(text, out string why) == null) return why;
+                    if (text == _prefs.NetworkRelay) return null;
+                    _prefs.NetworkRelay = text;
+                    Persist(true);
+                    return null;
+                }, pinned, () => FocusRow(page, row));
+            row.Element = row.Entry.Root;
+            row.Element.usageHints |= UsageHints.DynamicColor;
+            row.Change = d => { if (d == 0) row.Entry.Open(); };
+            row.DescriptionWhen = () => _relay.Refused is { } why ? "Not saved: " + why + "." : RelayDescription;
+            _rows[page].Add(row);
+            AttachDescription(page, row, RelayDescription);
+        }
+
+        private static string RelayText(string address) => NetAddress.Parse(address, out _)?.Display ?? "not a valid address";
 
         private void CaptureModsFocus(out string cardId, out string settingKey, out string rowName)
         {
@@ -2861,6 +2907,7 @@ namespace FFXU.Runtime.UI
             if (open) RefreshModKeys(); // lane B91
             if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280, B395: held drag applies on release only
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
+            if (open) _relay?.Tick();
             if (open) _subtitleScale?.Tick(); // lane B282
             else if (EntryEditing) CancelEntry(); // lane B505: a menu closed mid-entry leaves the value as it was
             if (_dirtySave && now >= _saveAt) FlushSave();

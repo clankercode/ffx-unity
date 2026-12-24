@@ -16,7 +16,7 @@ namespace FFXU.Tests
     /// </summary>
     public sealed class AeonsPageTests
     {
-        private sealed class Text : IExtraMenusText
+        internal sealed class Text : IExtraMenusText
         {
             public string Kernel(int id) => $"k{id:x4}";
             public string GearName(long record) => $"gear{record & 0xffff:x}";
