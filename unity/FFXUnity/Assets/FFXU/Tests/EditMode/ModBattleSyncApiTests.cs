@@ -300,6 +300,16 @@ namespace FFXU.Tests
         [Test]
         public void TheEscMenuHasNothingToLeaveWithoutABattle() => Assert.That(_host.LeaveBattle(), Is.False);
 
+        [Test]
+        public void AGameThatIsGoneIsNoneToLeave()
+        {
+            GuestRuns();
+            _services.NoGame = true; // it stopped, and no frame has passed since
+            Assert.That(_host.LeaveBattle(), Is.False);
+            _host.PollBattle();
+            Assert.That((_host.Battle.Shared, _host.Battle.Idle), Is.EqualTo((false, true)));
+        }
+
         // ---- what else would change the battle ----------------------------------------------------------------------
 
         [Test]

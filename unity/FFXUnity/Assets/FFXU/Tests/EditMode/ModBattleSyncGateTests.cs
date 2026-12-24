@@ -21,7 +21,8 @@ namespace FFXU.Tests
         /// <summary>How often the sharing was ended.</summary>
         public int Ended => Game.Calls.Count(c => c == "arm off");
         public string BattleChanger() => Changer;
-        public IBattleSyncGame BattleGame => Game;
+        public bool NoGame;
+        public IBattleSyncGame BattleGame => NoGame ? null : Game;
     }
 
     public sealed class ModBattleSyncGateTests
