@@ -69,6 +69,7 @@ function room.new(opts)
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
+  self.longest = room.ANNOUNCE_MOST -- no relay longer than this is read, on any channel
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
   self.ending = {} -- the players whose MemberLeft has come and was not read yet, by id
   self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
@@ -79,7 +80,16 @@ end
 -- send on, and to read with room:newest. Only bodies of this kind (the payload's first byte) and of `most` bytes at most
 -- are kept, one a member, and never decoded here: a flood costs a frame no more than one message of each.
 function room:open(channel, kind, most)
-  self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
+  self.opened[channel] = { channel = channel, kind = kind, most = most, any = false, at = 0 }
+  self.longest = math.max(self.longest, most)
+end
+
+-- What comes on an opened channel is to wait on two others instead (opened too, with numbers no message can name): on
+-- `aside` when the payload's second byte is `first`, else on `rest`. So neither kind takes the other's place, and it costs
+-- no second look at the message.
+function room:split(channel, first, aside, rest)
+  local open = self.opened[channel]
+  open.first, open.aside, open.rest = first, self.opened[aside], self.opened[rest]
 end
 
 -- May a message on an opened channel wait to be read?
@@ -234,7 +244,8 @@ end
 local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
 local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
 -- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
-local PAYLOAD = 28
+-- (and its second byte)
+local PAYLOAD, SECOND = 28, 29
 -- A MemberLeft's length: type u8, id u32, reason u8.
 local LEAVING = 6
 
@@ -246,18 +257,24 @@ local LEAVING = 6
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
-  local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
   if kind == RELAYED and channel ~= ANNOUNCE then
     local open = self.opened[channel]
-    if open and #body <= open.most and body:unicode(PAYLOAD) == open.kind then
-      local of = self.waiting[id]
-      if not of then of = {} self.waiting[id] = of end
-      of[channel], open.any = body, true
-      return true, kind, true
-    elseif DROPPED[channel] then self.dropped = self.dropped + 1
+    if open and #body <= open.most then
+      local payload, second = body:unicode(PAYLOAD, SECOND)
+      if payload == open.kind then
+        local id = a + b * 0x100 + c * 0x10000 + d * 0x1000000
+        local of = self.waiting[id]
+        if not of then of = {} self.waiting[id] = of end
+        if open.first then open = second == open.first and open.aside or open.rest end
+        of[open.channel], open.any = body, true
+        return true, kind, true
+      end
+    end
+    if DROPPED[channel] then self.dropped = self.dropped + 1
     else self.ignored = self.ignored + 1 end
     return true, kind
   end
+  local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
   if kind == RELAYED then
     if #body > room.ANNOUNCE_MOST or self.announced[id] then
       self.ignored = self.ignored + 1
