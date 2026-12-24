@@ -328,7 +328,9 @@ namespace FFXU.Modding
         private const int FormatLength = 32;
 
         /// <summary>Whether <paramref name="format"/> (as Lua's <c>string.format</c> takes it) shows one number and nothing
-        /// else: <c>"%d%%"</c>, <c>"%.1f s"</c>. Widths and precisions have two digits at most, as Lua's do.</summary>
+        /// else: <c>"%d%%"</c>, <c>"%.1f s"</c>. As Lua's: five flags at most, and two digits at most in a width and in a
+        /// precision. A point with no digit after it and a flag after a 0 are refused too: MoonSharp takes them and then
+        /// prints the format as it stands.</summary>
         public static bool NumberFormat(string format)
         {
             if (string.IsNullOrEmpty(format) || format.Length > FormatLength) return false;
@@ -337,17 +339,28 @@ namespace FFXU.Modding
             {
                 if (format[i] != '%') continue;
                 if (++i < format.Length && format[i] == '%') continue;
-                while (i < format.Length && "-+ #0".IndexOf(format[i]) >= 0) i++;
-                for (int d = 0; d < 2 && i < format.Length && char.IsDigit(format[i]); d++) i++;
+                int flags = i;
+                while (i < format.Length && "-+ #".IndexOf(format[i]) >= 0) i++;
+                while (i < format.Length && format[i] == '0') i++;
+                if (i - flags > 5) return false;
+                Digits(format, ref i);
                 if (i < format.Length && format[i] == '.')
                 {
                     i++;
-                    for (int d = 0; d < 2 && i < format.Length && char.IsDigit(format[i]); d++) i++;
+                    if (Digits(format, ref i) == 0) return false;
                 }
                 if (i >= format.Length || "difeEgG".IndexOf(format[i]) < 0) return false;
                 numbers++;
             }
             return numbers == 1;
+        }
+
+        /// <summary>Goes past two digits at most, and says how many there were. ASCII only: .NET counts an Arabic three too.</summary>
+        private static int Digits(string s, ref int i)
+        {
+            int n = 0;
+            for (; n < 2 && i < s.Length && s[i] >= '0' && s[i] <= '9'; n++) i++;
+            return n;
         }
     }
 
