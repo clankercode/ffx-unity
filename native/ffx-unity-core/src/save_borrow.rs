@@ -534,7 +534,7 @@ impl Held {
     }
 
     /// What the frontend asks for. An abort after the battle's end changes nothing: the block goes back by itself once
-    /// the results are closed, and what was won before the sharing ended is the player's (or, asked for before, is not).
+    /// the results are closed, with what was won while the battle was shared.
     fn ask(&mut self, asked: Asked) {
         if asked != Asked::Abort || self.ended.is_none() {
             self.asked = Some(asked);
