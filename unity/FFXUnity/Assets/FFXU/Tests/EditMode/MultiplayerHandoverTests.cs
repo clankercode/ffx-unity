@@ -1,0 +1,418 @@
+// FFXU (lane mp-plugin-host): the host's role changes hands. The multiplayer mod's lib/handover.lua against every case of the
+// relay's handover-vectors.json (read where the relay's checkout has it, never copied here), and against bytes written here.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FFXU.Modding;
+using FFXU.Modding.Net;
+using FFXU.Runtime.Field;
+using MoonSharp.Interpreter;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed class MultiplayerHandoverTests
+    {
+        private const string Id = "multiplayer";
+        private string _dir;
+
+        [SetUp]
+        public void MakeFolder()
+        {
+            _dir = Path.Combine(Path.GetTempPath(), "ffxu-host-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_dir);
+            RemoteFigures.ResetForTest();
+        }
+
+        [TearDown]
+        public void RemoveFolder()
+        {
+            RemoteFigures.ResetForTest();
+            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        }
+
+        private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
+
+        /// <summary>The bundled mod in a folder of its own, with another main.lua or one with more at its end.</summary>
+        private static string Copy(string dir, string main = null, string more = "")
+        {
+            string folder = Path.Combine(dir, "mods", Id);
+            Directory.CreateDirectory(Path.Combine(folder, "lib"));
+            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
+                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
+            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
+            File.WriteAllText(Path.Combine(folder, "main.lua"), main ?? File.ReadAllText(Path.Combine(Bundled, Id, "main.lua")) + "\n" + more);
+            return Path.Combine(dir, "mods");
+        }
+
+        // ---- lib/handover.lua over a fake link: the game's side of it (`game`) is the test's ---------------------------
+
+        private const string Main = @"
+proto = require('lib.proto')
+Room = require('lib.room')
+Handover = require('lib.handover')
+sent, said, refuse, able, up, hooks, fiends, held, now = {}, {}, nil, true, true, true, true, nil, 0
+function send(m)
+  local body = assert(proto.encode(m))
+  if refuse then return false, refuse end
+  sent[#sent + 1] = body
+  return true
+end
+function from_json(b) local text = ffxu.bytes.from_utf8(b) return text and ffxu.json.decode(text) end
+room = Room.new{ decode = from_json, encode = ffxu.json.encode, on = function(e, a) said[#said + 1] = e .. ' ' .. (type(a) == 'table' and a.id or tostring(a)) end }
+handover = Handover.new(room, send, {
+  able = function() return able end, link_up = function() return up end, battle_capable = function() return hooks end,
+  fiend_capable = function() return fiends end, in_battle = function() return held end, clock = function() return now end,
+})
+function feed(body)
+  local m = assert(proto.decode(body))
+  return handover:take(m) or room:take(m)
+end
+";
+
+        private Script Library()
+        {
+            var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
+            host.LoadAll(Copy(_dir, Main));
+            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            return host.Find(Id).Script;
+        }
+
+        private static void Feed(Script lua, params byte[][] bodies)
+        {
+            foreach (byte[] b in bodies) lua.Call(lua.Globals.Get("feed"), DynValue.NewString(FakeRelay.Text(b)));
+        }
+
+        private static string[] Sent(Script lua)
+        {
+            var list = lua.DoString("local s = sent sent = {} return s").Table;
+            return Enumerable.Range(1, list.Length).Select(i => FakeRelay.Hex(list.Get(i).String)).ToArray();
+        }
+
+        /// <summary>One pass of the game's loop, and what went out in it.</summary>
+        private static string[] Answer(Script lua) { lua.DoString("handover:answer()"); return Sent(lua); }
+        private static string Lua(Script lua, string expression) => lua.DoString("return tostring(" + expression + ")").String;
+
+        // the handover's messages as the relay's document has them (section 7.3), scope 0 unless said
+        private static byte[] Pending(uint epoch, byte reason, uint from = 7, uint to = 0, uint budget = 8000, ushort scope = 0) =>
+            FakeRelay.Body(0x9B, w => { w.Write(scope); w.Write(epoch); w.Write(reason); w.Write(from); w.Write(to); w.Write(budget); });
+        private static byte[] Offer(uint epoch, ushort offer, string ctx = "", ushort scope = 0) =>
+            FakeRelay.Body(0x9C, w => { w.Write(scope); w.Write(epoch); w.Write(offer); w.Write(3000u); FakeRelay.Blob(w, FakeRelay.FromHex(ctx)); });
+        private static byte[] Settled(uint epoch, byte outcome, uint host, byte why = 0, string ctx = "", ushort scope = 0) =>
+            FakeRelay.Body(0x9D, w => { w.Write(scope); w.Write(epoch); w.Write(outcome); w.Write(host); w.Write(why); FakeRelay.Blob(w, FakeRelay.FromHex(ctx)); });
+        private static byte[] Probe(uint nonce, ushort scope = 0) => FakeRelay.Body(0x9E, w => { w.Write(scope); w.Write(nonce); });
+
+        private static string Ctx(string ctx) => FakeRelay.Hex(FakeRelay.Body(0x17, w => { w.Write((ushort)0); FakeRelay.Blob(w, FakeRelay.FromHex(ctx)); }));
+        private static string Answered(uint epoch, ushort offer, byte answer, byte why, string ctx = "") => FakeRelay.Hex(FakeRelay.Body(0x18, w =>
+        { w.Write((ushort)0); w.Write(epoch); w.Write(offer); w.Write(answer); w.Write(why); FakeRelay.Blob(w, FakeRelay.FromHex(ctx)); }));
+        private static string Alive(uint nonce) => FakeRelay.Hex(FakeRelay.Body(0x19, w => { w.Write((ushort)0); w.Write(nonce); }));
+
+        private const byte Transfer = 1, Left = 2, Unresponsive = 3, NoHost = 6, Kept = 0, Handed = 1, Fallback = 2, State = 3;
+        private const byte Decline = 0, Accept = 1, NotYet = 2;
+        private const string Battle = "0103000700";
+        private const string Held = "{ id = 0x00070003, start_applied = true, phase = 'running', seats_replaced = false }";
+
+        /// <summary>A room of Yuna's (7) that this client (9) is in.</summary>
+        private static byte[][] InRoom(byte mode = 4, uint host = 7, string settings = "{}", bool replayed = true, bool watching = false, params FakeRelay.Member[] more)
+        {
+            var joined = FakeRelay.RoomJoined("BCDF", "Besaid", mode, 8, host, 9, settings,
+                new[] { new FakeRelay.Member(7, "Yuna"), new FakeRelay.Member(9, "Tidus", spectator: (byte)(watching ? 1 : 0)) }.Concat(more).ToArray());
+            return replayed ? new[] { joined, FakeRelay.ReplayDone(0), Settled(1, State, host) } : new[] { joined };
+        }
+
+        // ---- the relay's vectors ----------------------------------------------------------------------------------------
+
+        /// <summary>FFXU_TEST_HANDOVER_VECTORS, or beside the relay's other vectors, or the relay's checkout on this machine.</summary>
+        private static JObject Vectors()
+        {
+            string beside = Environment.GetEnvironmentVariable("FFXU_TEST_RELAY_VECTORS");
+            string[] places =
+            {
+                Environment.GetEnvironmentVariable("FFXU_TEST_HANDOVER_VECTORS"),
+                string.IsNullOrEmpty(beside) ? null : Path.Combine(Path.GetDirectoryName(beside), "handover-vectors.json"),
+                "<projects>/ff33-wt/mps-main/docs/handover-vectors.json",
+            };
+            string path = places.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
+            if (path == null) Assert.Ignore("no handover-vectors.json: name the relay's docs/handover-vectors.json in FFXU_TEST_HANDOVER_VECTORS");
+            var root = JObject.Parse(File.ReadAllText(path));
+            Assert.That((int)root["version"], Is.EqualTo(2), "another version of the judge");
+            Assert.That(root["cases"].Count(), Is.EqualTo(57));
+            return root;
+        }
+
+        private static byte Answer(JToken c) => (string)c["answer"] == "accept" ? Accept : (string)c["answer"] == "not_yet" ? NotYet : Decline;
+        private static byte Mode(JObject root, JToken c) => (byte)root["modes"].Single(m => (string)m["name"] == (string)c["facts"]["mode"])["value"];
+
+        private static string Literal(JToken v) => v.Type switch
+        {
+            JTokenType.Null => "nil",
+            JTokenType.String => "'" + (string)v + "'",
+            JTokenType.Object => "{ " + string.Join(", ", ((JObject)v).Properties().Select(p => p.Name + " = " + Literal(p.Value))) + " }",
+            _ => v.ToString().ToLowerInvariant(),
+        };
+
+        [Test]
+        public void TheJudgeAnswersEveryVectorCaseByItsRow()
+        {
+            var root = Vectors();
+            var lua = Library();
+            var rows = new HashSet<int>();
+            int passed = 0;
+            foreach (var c in root["cases"])
+            {
+                string name = (string)c["name"];
+                var facts = (JObject)c["facts"].DeepClone();
+                facts["mode"] = Mode(root, c);
+                lua.Globals["ctx"] = FakeRelay.Text(FakeRelay.FromHex((string)c["offer_ctx"]));
+                var got = lua.DoString("return Handover.judge(" + Literal(facts) + ", ctx)").Tuple;
+                Assert.That((got[0].Number, got[1].Number, FakeRelay.Hex(got[2].String), got[3].Number),
+                    Is.EqualTo(((double)Answer(c), (double)c["why"], (string)c["echo"], (double)c["row"])), name);
+                rows.Add((int)c["row"]);
+                passed++;
+            }
+            Assert.That(rows, Is.EquivalentTo(root["rows"].Select(r => (int)r["row"])), "every row decides a case");
+            TestContext.Out.WriteLine($"judge: {passed} of {root["cases"].Count()} vector cases");
+        }
+
+        /// <summary>The same cases from the room's own messages to the bytes of the answer: the facts are found, not given.</summary>
+        [Test]
+        public void EveryVectorCaseGoesThroughTheRoomToTheWire()
+        {
+            var root = Vectors();
+            int answered = 0, outside = 0;
+            var lua = Library();
+            foreach (var c in root["cases"])
+            {
+                var f = c["facts"];
+                string name = (string)c["name"];
+                bool Is_(string fact) => (bool)f[fact];
+                lua.DoString($"room:lost('next') handover:reset() able, up, hooks, fiends, held = {Literal(!Is_("safe_mode"))}, {Literal(f["link_up"])}, " +
+                    $"{Literal(f["battle_hooks"])}, {Literal(f["fiend_hook"])}, {Literal(f["battle"])}");
+                byte mode = Mode(root, c);
+                // Yuna plays or only watches; who watches is never counted
+                var others = Enumerable.Range(0, Math.Max(1, (int)f["other_players"])).Select(i =>
+                    new FakeRelay.Member(i == 0 ? 7u : 20u + (uint)i, "Yuna", spectator: (byte)((int)f["other_players"] == 0 ? 1 : 0)));
+                string settings = "{\"overworld_fiends\":" + Literal(mode == 3 ? false : f["fiends_on"]) + ",\"fiend_master\":" + (Is_("pinned_master") ? 9 : 7) + "}";
+                if (Is_("in_room"))
+                    Feed(lua, FakeRelay.RoomJoined("BCDF", "Besaid", mode, 8, 7, 9, settings,
+                        others.Append(new FakeRelay.Member(9, "Tidus", spectator: (byte)(Is_("spectator") ? 1 : 0))).ToArray()));
+                if (!Is_("replaying")) Feed(lua, FakeRelay.ReplayDone(0));
+                Feed(lua, Pending(3, Left), Offer(3, 1, (string)c["offer_ctx"]));
+                Assert.That(Sent(lua), Is.Empty, name + ": never where the message arrives");
+                if (Is_("in_room"))
+                {
+                    Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(3, 1, Answer(c), (byte)c["why"], (string)c["echo"]) }), name);
+                    answered++;
+                }
+                else
+                {
+                    Assert.That(Answer(lua), Is.Empty, name + ": the relay has nobody to ask");
+                    outside++;
+                }
+            }
+            TestContext.Out.WriteLine($"wire: {answered} vector cases answered, {outside} outside a room");
+            Assert.That((answered, outside), Is.EqualTo((51, 6)));
+        }
+
+        private static string Literal(bool v) => v ? "true" : "false";
+
+        // ---- which offers are answered, and when ------------------------------------------------------------------------
+
+        [Test]
+        public void WhoSaysNothingOfTheirGameCannotHost()
+        {
+            var lua = Library();
+            lua.DoString("handover = Handover.new(room, send)");
+            Feed(lua, InRoom());
+            Feed(lua, Pending(2, Left), Offer(2, 1));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(2, 1, Decline, 3) }));
+        }
+
+        [Test]
+        public void OnlyTheNewestOfferOfTheOpenHandoverIsAnsweredAndOnce()
+        {
+            var lua = Library();
+            Feed(lua, InRoom());
+            Feed(lua, Offer(2, 1), Pending(2, Left));
+            Assert.That(Answer(lua), Is.Empty, "an offer before its handover");
+            Feed(lua, Offer(2, 2), Offer(2, 1), Offer(1, 9), Offer(3, 9), Offer(2, 9, scope: 1));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(2, 2, Accept, 0) }), "not an older one, another epoch's or another scope's");
+            Feed(lua, Offer(2, 2));
+            Assert.That(Answer(lua), Is.Empty, "the same again");
+            Feed(lua, Pending(2, Left), Offer(2, 3));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(2, 3, Accept, 0) }), "the numbers go on when the same handover is told again");
+            Feed(lua, Offer(2, 4), Settled(2, Handed, 7), Offer(2, 5));
+            Assert.That(Answer(lua), Is.Empty, "settled meanwhile");
+            Feed(lua, Pending(3, Left), Offer(3, 1));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(3, 1, Accept, 0) }), "another handover counts from 1 again");
+        }
+
+        [Test]
+        public void ARefusedAnswerGoesOutLaterAsThingsAreThen()
+        {
+            var lua = Library();
+            Feed(lua, InRoom(mode: 1));
+            lua.DoString("refuse, held = 'rate', " + Held);
+            Feed(lua, Pending(2, Left), Offer(2, 1, Battle));
+            Assert.That(Answer(lua), Is.Empty);
+            lua.DoString("refuse, held = nil, nil"); // the battle ended meanwhile
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(2, 1, Decline, 1) }));
+            Assert.That(Answer(lua), Is.Empty);
+        }
+
+        [Test]
+        public void AnAnswerSaysWhatItTookSoThatTheFrameCanCountIt()
+        {
+            var lua = Library();
+            string settings = "{\"x\":\"" + new string('x', 4000) + "\"}";
+            Feed(lua, InRoom(settings: settings));
+            Assert.That(Lua(lua, "handover:answer()"), Is.EqualTo("0"));
+            Feed(lua, Pending(2, Left), Offer(2, 1));
+            Assert.That(Lua(lua, "handover:answer() - Handover.COST - Handover.COST_EACH * " + settings.Length), Is.EqualTo("0"), "the settings are read for it");
+            Assert.That(Sent(lua).Length, Is.EqualTo(1));
+            Feed(lua, Offer(2, 2));
+            Assert.That(Lua(lua, "handover:answer() - Handover.COST"), Is.EqualTo("0"), "and once");
+        }
+
+        [Test]
+        public void WhoeverPlaysTheBattlesHearsHowAHandoverEnded()
+        {
+            var lua = Library();
+            lua.DoString("ends = {} local on = room.on room.on = function(e, a) if e == 'settled' then ends[#ends + 1] = " +
+                "table.concat({ a.epoch, a.outcome, a.host, a.why, #a.ctx, tostring(a.reason), tostring(a.from) }, ' ') end on(e, a) end");
+            Feed(lua, InRoom(mode: 1));
+            Feed(lua, Pending(2, Left), Settled(2, Handed, 9, 0, Battle), Pending(3, Unresponsive, 9), Settled(3, Fallback, 0, 11));
+            Assert.That(Lua(lua, "table.concat(ends, ', ')"), Is.EqualTo("1 3 7 0 0 nil nil, 2 1 9 0 5 2 7, 3 2 0 11 0 3 9"));
+        }
+
+        // ---- the host's side: its context, its probes, handing the role on ----------------------------------------------
+
+        [Test]
+        public void TheNewHostSaysItsOwnBattleFirstAndEveryChangeOfIt()
+        {
+            var lua = Library();
+            Feed(lua, InRoom(mode: 1));
+            lua.DoString("held = " + Held);
+            Assert.That(Answer(lua), Is.Empty, "a guest says nothing");
+            Feed(lua, Pending(2, Left), Offer(2, 1, Battle));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(2, 1, Accept, 0, Battle) }));
+            // its battle ended between the accept and the settle, and the link refuses the first try
+            lua.DoString("held, refuse = nil, 'full'");
+            Feed(lua, Settled(2, Handed, 9, 0, Battle), Probe(5));
+            Assert.That(Sent(lua), Is.Empty);
+            lua.DoString("refuse = nil");
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Ctx(""), Alive(5) }), "its context now, before anything else");
+            Assert.That(Answer(lua), Is.Empty);
+            lua.DoString("held = " + Held);
+            Assert.That(Lua(lua, "handover:say_ctx()"), Is.EqualTo("true"), "what a Start is relayed after");
+            Assert.That(Sent(lua), Is.EqualTo(new[] { Ctx(Battle) }));
+            Feed(lua, Pending(3, Unresponsive, 9));
+            lua.DoString("held = nil");
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Ctx("") }), "a fact, told while a handover is open too");
+            Feed(lua, Settled(3, Handed, 7));
+            lua.DoString("held = " + Held);
+            Assert.That(Answer(lua), Is.Empty);
+            Assert.That(Lua(lua, "handover:say_ctx()"), Is.EqualTo("false"), "no host any more");
+        }
+
+        [Test]
+        public void ARoomOfOurOwnStartsWithTheContextTheRelayHas()
+        {
+            var lua = Library();
+            Feed(lua, InRoom(mode: 1, host: 9));
+            Assert.That(Answer(lua), Is.Empty, "both know that there is no battle");
+            lua.DoString("held = " + Held);
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Ctx(Battle) }));
+        }
+
+        [Test]
+        public void AProbeIsAnsweredFromTheLoopByWhoHostsNow()
+        {
+            var lua = Library();
+            Feed(lua, InRoom(host: 9));
+            Feed(lua, Probe(1), Probe(2), Probe(3, scope: 1));
+            Assert.That(Sent(lua), Is.Empty);
+            lua.DoString("refuse = 'rate'");
+            Assert.That(Answer(lua), Is.Empty);
+            lua.DoString("refuse = nil");
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Alive(2) }), "the newest, tried again when the link refuses it");
+            Assert.That(Answer(lua), Is.Empty);
+            Feed(lua, Pending(2, Unresponsive, 9), Probe(3));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Alive(3) }), "a host that is being replaced says that it is back");
+            Feed(lua, Probe(4), Settled(2, Handed, 7));
+            Assert.That(Answer(lua), Is.Empty, "no host any more");
+        }
+
+        [Test]
+        public void AHostThatHandsTheRoleOnStopsActingUntilItIsSettled()
+        {
+            var lua = Library();
+            string Acts() => Lua(lua, "handover:acts_as_host()");
+            Feed(lua, InRoom(host: 7));
+            Assert.That(Lua(lua, "handover:transfer(7)"), Is.EqualTo("false"), "not the host");
+            Feed(lua, InRoom(host: 9));
+            Answer(lua);
+            Assert.That(Acts(), Is.EqualTo("true"));
+            foreach (int nobody in new[] { 9, 12 }) Assert.That(Lua(lua, "handover:transfer(" + nobody + ")"), Is.EqualTo("false"));
+            lua.DoString("refuse = 'rate'");
+            Assert.That(Lua(lua, "handover:transfer(7)") + Acts(), Is.EqualTo("falsetrue"), "nothing went out");
+            lua.DoString("refuse = nil");
+            Assert.That(Lua(lua, "handover:transfer(7)") + Acts(), Is.EqualTo("truefalse"));
+            Assert.That(Sent(lua), Is.EqualTo(new[] { "0a07000000" }));
+            Assert.That(Lua(lua, "handover:transfer(7)"), Is.EqualTo("false"), "once");
+            // refused: busy
+            Feed(lua, Settled(0, Kept, 9, 10));
+            Assert.That(Acts(), Is.EqualTo("true"));
+            Assert.That(Lua(lua, "handover:news()"), Does.StartWith("Yuna did not take over: "));
+            // taken up, and declined by the other
+            lua.DoString("handover:transfer(7)");
+            Feed(lua, Pending(2, Transfer, 9, 7));
+            Assert.That(Acts() + Lua(lua, "room:is_host()"), Is.EqualTo("falsetrue"));
+            Feed(lua, Settled(2, Kept, 9, 1));
+            Assert.That(Acts() + Lua(lua, "handover:news()"), Is.EqualTo("trueYuna did not take over: not in this battle."));
+            // the relay dropped the request for its rate
+            lua.DoString("handover:transfer(7)");
+            Feed(lua, FakeRelay.Error(9, "slow down"));
+            Assert.That(Acts(), Is.EqualTo("true"));
+            // done
+            lua.DoString("handover:transfer(7)");
+            Feed(lua, Pending(3, Transfer, 9, 7), Settled(3, Handed, 7));
+            Assert.That(Acts() + Lua(lua, "room.host") + Lua(lua, "handover:news()"), Is.EqualTo("false7Yuna hosts the room now."));
+        }
+
+        [Test]
+        public void AGameThatStoodStillTakesNoHostsDecisionBeforeItsNextPass()
+        {
+            var lua = Library();
+            Feed(lua, InRoom(host: 9));
+            lua.DoString("now = 1000");
+            Answer(lua);
+            Assert.That(Lua(lua, "handover:acts_as_host()"), Is.EqualTo("true"));
+            lua.DoString("now = 5999");
+            Assert.That(Lua(lua, "handover:acts_as_host()"), Is.EqualTo("true"));
+            lua.DoString("now = 6000");
+            Assert.That(Lua(lua, "handover:acts_as_host()"), Is.EqualTo("false"));
+            Answer(lua);
+            Assert.That(Lua(lua, "handover:acts_as_host()"), Is.EqualTo("true"));
+        }
+
+        [Test]
+        public void AFallbackIsOfferedAgainToAnyoneAndTheRoomGoesOn()
+        {
+            var lua = Library();
+            Feed(lua, InRoom(mode: 1, settings: "{\"overworld_fiends\":true}"));
+            lua.DoString("fiends = false said = {}");
+            Feed(lua, Pending(2, Left), Offer(2, 1));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(2, 1, Decline, 3) }));
+            Feed(lua, Settled(2, Fallback, 0, 11), Pending(3, NoHost, 0, budget: 0), FakeRelay.RoomUpdated(1, "{}"), Offer(3, 1));
+            Assert.That(Lua(lua, "room.host .. tostring(handover:acts_as_host())"), Is.EqualTo("0false"));
+            Assert.That(Answer(lua), Is.EqualTo(new[] { Answered(3, 1, Accept, 0) }), "the settings as they are now");
+            Feed(lua, Settled(3, Handed, 9));
+            Assert.That(Sent(lua), Is.EqualTo(new[] { Ctx("") }));
+            Assert.That(Lua(lua, "handover:news()"), Is.EqualTo("You host the room now."));
+        }
+    }
+}
