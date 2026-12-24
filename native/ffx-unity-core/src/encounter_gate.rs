@@ -206,15 +206,15 @@ fn on_encount_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ACTIVE.load(Ordering::Acquire) || !e.is_main() {
         return next.call(e, args);
     }
-    if forced(e) {
-        return next.call(e, args);
-    }
     let now = now_ms();
     let (off, hold) = change(|g| {
         g.expire(now);
         g.asked = None; // the game rolls only while nothing is asked for: that battle is gone
         (g.off, g.hold)
     });
+    if forced(e) {
+        return next.call(e, args);
+    }
     if off {
         return Ret::eax(0);
     }
@@ -513,6 +513,13 @@ mod tests {
         FORCED_ON2.set(&mut e.mem(), 1);
         e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
         assert!(update(&mut e));
+        // nor right after a held battle of the same formation that a room change took back
+        let mut e = held();
+        EXE.set(&mut e.mem(), 0);
+        FORCED_ON.set(&mut e.mem(), 1);
+        FORCED_ON2.set(&mut e.mem(), 1);
+        e.call_cdecl(ENCOUNT_EXE, &[0x46, 0, 0]).unwrap();
+        assert!(update(&mut e), "the script's battle is not the one that was held");
     }
 
     #[test]
