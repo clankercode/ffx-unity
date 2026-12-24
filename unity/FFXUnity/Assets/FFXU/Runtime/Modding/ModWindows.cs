@@ -2554,6 +2554,7 @@ namespace FFXU.Modding
             _padL2Held = l2;
             _padR2Held = r2;
             if (overMenu) l2Edge = r2Edge = false;
+            if (DeveloperScreenHasPad) { ModWindowInput.SetPad(false, false, false); return; }
 
             var target = PadTarget(out var scroll);
             bool folds = target != null && target.Window.Collapsible && !overMenu;
@@ -2572,6 +2573,11 @@ namespace FFXU.Modding
                 ScrollCardsBy(scroll, -rsy * 360f * dt);
             }
         }
+
+        /// <summary>Lane B610: the Room graph and the ATEL view cover the windows, which are not hidden under them, and work with the
+        /// right stick and the triggers themselves. Not every screen that holds the game's input
+        /// (<see cref="GameHost.Captured"/>): the airship map does, and gives a window over it the pad.</summary>
+        private static bool DeveloperScreenHasPad => FFXU.Runtime.DebugTools.RoomGraphView.Open || FFXU.Runtime.DebugTools.AtelView.Open;
 
         /// <summary>The top-most shown window the pad works (null for none), and what of it scrolls: a cards list, a list or a
         /// chart with more than fits, or its body.</summary>

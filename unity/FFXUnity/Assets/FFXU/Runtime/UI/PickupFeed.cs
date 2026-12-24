@@ -164,6 +164,14 @@ namespace FFXU.Runtime.UI
                 move.x == 0f ? Length.Percent(-50) : new Length(move.x - at.width * 0.5f), RowHeight * 0.5f + move.y);
         }
 
+        /// <summary>Back to its own place (lane B610): no row shows, or no mods run whose windows it stood clear of.</summary>
+        internal void BackToPlace()
+        {
+            if (Moved == Vector2.zero) return;
+            Moved = Vector2.zero;
+            _root.style.translate = new Translate(Length.Percent(-50), RowHeight * 0.5f);
+        }
+
         /// <summary>The shortest move that takes <paramref name="own"/> clear of every window and keeps it on the screen: beside
         /// one window's edge along x, one's along y, or both. None when there is no such place (the windows fill the
         /// screen): then the feed stays where the player looks for it.</summary>

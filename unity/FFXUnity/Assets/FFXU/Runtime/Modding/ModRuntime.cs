@@ -732,10 +732,11 @@ namespace FFXU.Modding
         private readonly List<FFXU.Runtime.UI.HudKeepOut> _toastKeepOuts = new List<FFXU.Runtime.UI.HudKeepOut>(16);
 
         /// <summary>Lane B610: the pickup feed (toasts too) draws over the mods' windows, so while a row shows it stands clear
-        /// of them.</summary>
+        /// of them. With none it is back at its own place, where the next one shows.</summary>
         private void ToastsClearOfWindows()
         {
-            if (_feed == null || _feed.Count == 0) return;
+            if (_feed == null) return;
+            if (_feed.Count == 0) { _feed.BackToPlace(); return; }
             _toastKeepOuts.Clear();
             _windows?.CollectAnchoredKeepOuts(_feed.Layer, _toastKeepOuts);
             _feed.KeepClear(_toastKeepOuts);
@@ -1005,6 +1006,7 @@ namespace FFXU.Modding
             _panels = null;
             _windows?.Dispose();
             _windows = null;
+            _feed?.BackToPlace(); // lane B610: the game's own pickups still show there
             _hudView?.Dispose();
             _hudView = null;
             _hudViewForWords = false;
