@@ -191,8 +191,10 @@ end
 -- Is the player writing a line? For the others, who see it over our figure.
 function ui:typing(now) return self.writing and now - self.touched < IDLE_MS end
 
--- Opens the field and gives it the keys.
-function ui:write()
+-- Opens the field and gives it the keys. The key that does it is not typed: so when that is the slash a command begins with,
+-- it is put into an empty field (by_key), or "/block Yuna" would go out as "block Yuna", for everybody to read. A button
+-- types nothing, and takes a slash that stands alone away.
+function ui:write(by_key)
   if not self.talk.granted then return end
   self:follow()
   if self.away then return end
@@ -202,6 +204,7 @@ function ui:write()
   end
   self.touched, self.writing = ffxu.clock.ms(), true
   self:draw(self.touched)
+  if self.draft == "" or self.draft == "/" then self:put(by_key and self.key == "/" and "/" or "") end
   ffxu.ui.focus(WINDOW, "line")
 end
 function ui:stop()
@@ -257,7 +260,7 @@ end
 -- Says a tidied line, or does what it asks for. Nil when that is done, false when it is to stay in the field, else why not.
 function ui:finish(job)
   local line, why = job.tidy.line, job.tidy.why
-  if why == "empty" then
+  if why == "empty" or line and line:match("^/+$") then
     if self.draft == "" or self.draft == job.text then self.writing = false end
     return nil
   end
@@ -316,9 +319,9 @@ end
 
 -- A line that starts with a slash is never said. Nil when it was done, false when it is to stay in the field, else why not.
 function ui:command(line)
-  local word, rest = line:match("^/(%S*)%s*(.*)$")
+  local word, rest = line:match("^/+(%S*)%s*(.*)$") -- (the key's slash and one typed)
   local run = commands[word:lower()]
-  if not run then return "There are /who, /dm, /block and /unblock." end
+  if not run then return "There are /who, /dm, /block and /unblock. To say this, take the / away." end
   return run(self, rest)
 end
 
@@ -389,7 +392,7 @@ function ui:player(id, row)
     return self:draw(ffxu.clock.ms())
   end
   self.talk:write_to(row.id, row.handle)
-  local text = self.draft:match("^/[dD][mM]%s+%S+%s*(.*)$") -- what was to be said to a name nobody had yet
+  local text = self.draft:match("^/+[dD][mM]%s+%S+%s*(.*)$") -- what was to be said to a name nobody had yet
   self:pick(DM)
   if text then self:put(text) end
   self:write()

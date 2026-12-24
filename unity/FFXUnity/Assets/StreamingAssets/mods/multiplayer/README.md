@@ -63,7 +63,9 @@ is told that you hear nothing and take no direct messages, and the window and th
 again on the same connection, it goes on at once.
 
 - **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
-  names the key) or "Write" to write. Enter sends; an empty line closes the field. Enter does not open
+  names the key) or "Write" to write. The / you press stands in the field already, so `/block Yuna` can be typed right on: a
+  line that begins with a slash is a command and is never said to anybody. To say something, take the slash out, or open the
+  field with "Write". Enter sends; an empty line, or a slash alone, closes the field. Enter does not open
   it, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
   Multiplayer, "Show the chat window", hides it and brings it back. In battles, cutscenes and talks the window is away and
   the key does nothing; a line you had begun is there when you open the field again.
