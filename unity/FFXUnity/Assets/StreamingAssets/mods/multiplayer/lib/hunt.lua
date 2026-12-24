@@ -22,7 +22,7 @@ local STOREY = 24
 local CHECK_MS, CARRY_MS, PIN_MS = 50, 250, 2000
 local BATTLE, LOADING, NO_PLAYER = 1, 16, 32
 local HIDDEN = BATTLE + LOADING + NO_PLAYER
-local BY_ZONE = Fiends.BY_ZONE
+local BY_ZONE, OUT = Fiends.BY_ZONE, Fiends.OUT
 local abs = math.abs
 
 -- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them): any tick; to work out
@@ -49,9 +49,9 @@ end
 local function hide(self)
   local g = self.ghost
   if g then
-    if g.figure then g.figure:remove() end
-    if g.label then g.label:remove() end
     self.ghost = nil
+    Fiends.take_away(g.figure)
+    Fiends.take_away(g.label)
   end
   self.fiends.reserved = 0
 end
@@ -128,7 +128,8 @@ local function fits(self, price)
   return true
 end
 
--- Who hunts: the first who wants to, else whom the room has pinned, else the first who does not host; of those who play.
+-- Who hunts: the first who wants to, else whom the room has pinned, else the first who does not host; of those who play. A pin
+-- on the host counts for nothing (lib/follow.lua goes by the same rule): the pinned one may have got the room since.
 local function resolve(self)
   local room, pinned = self.room, self.fiends.rules.fiend_master
   local wants, first, pin, n = nil, nil, nil, 0
@@ -137,7 +138,7 @@ local function resolve(self)
     if not m.spectator then
       n = n + 1
       if m.role == hunt.WANTS then wants = wants or id end
-      if id == pinned then pin = id end
+      if id == pinned and id ~= room.host then pin = id end
       if id ~= room.host then first = first or id end
     end
   end
@@ -170,7 +171,7 @@ local function where(self, id)
   end
   local m = room.members[id]
   local p = m and not m.gone and self.pose(id)
-  return p and p.room == self.here and { id = id, x = p.x, y = p.y, z = p.z, facing = p.facing, out = p.state ~= 0 } or nil
+  return p and p.room == self.here and { id = id, x = p.x, y = p.y, z = p.z, facing = p.facing, out = bit32.band(p.state, OUT) ~= 0 } or nil
 end
 
 -- Looks at the distances: does the hunt arm, and is somebody caught?
@@ -198,6 +199,7 @@ local function check(self)
   if n > 0 and all then self.armed = true end
   local fiends = self.fiends
   if not (self.armed and caught) or h.out or not room:is_host() or room.pending or not fiends.field or not fiends.zone or fiends:busy() then return end
+  if fiends.field.still then return end -- the game or the player has no random battles here
   self.work = self.work + FIGHT
   local one = formation(self)
   if one and fiends:fight(fiends.zone.map * 0x10000 + one, strike(h, caught), nil, caught.id) then self.armed = false end
@@ -296,7 +298,7 @@ local function frame(self)
   end
   local hunter = self.hunter
   if not hunter then return end
-  if room:is_host() and not room.pending and not self.pinned and self.pin and now >= self.pin_ms and fits(self, SAY) then
+  if room:is_host() and hunter ~= room.me and not room.pending and not self.pinned and self.pin and now >= self.pin_ms and fits(self, SAY) then
     self.pin_ms = now + PIN_MS
     self.pin(hunter)
   end
