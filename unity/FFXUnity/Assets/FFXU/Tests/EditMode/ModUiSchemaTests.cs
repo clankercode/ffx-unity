@@ -80,7 +80,7 @@ namespace FFXU.Tests
         [TestCase("cards", "2:rows max_height on_select selected")]
         [TestCase("table", "2:columns 3:rows max_height on_select size")]
         [TestCase("flow", "2:graph")]
-        [TestCase("text_input", "2:label focus max on_change on_submit password placeholder value")]
+        [TestCase("text_input", "2:label focus max on_change on_submit password placeholder value width")]
         [TestCase("checkbox", "2:label on_change value")]
         [TestCase("choice", "2:label on_change options value")]
         [TestCase("number", "2:label format max min on_change slider step value")]
@@ -171,13 +171,22 @@ namespace FFXU.Tests
                 size = 14, max_height = 200, on_select = fn }");
             Good(@"{ 'flow', { width = 300, height = 100, on_click = fn, path = { 's', 'e' }, nodes = { { id = 's', label = 'Start', shape = 'start', color = 'gold',
                 muted = false, w = 100, h = 30 }, { id = 'e', shape = 'end' } }, edges = { { from = 's', to = 'e', label = 'yes', tone = 'good' } } }, id = 'f' }");
-            Good("{ 'text_input', 'Name', id = 't', value = 'x', placeholder = 'p', max = 9, password = true, focus = true, on_change = fn, on_submit = fn }");
+            Good("{ 'text_input', 'Name', id = 't', value = 'x', placeholder = 'p', max = 9, width = 120, password = true, focus = true, on_change = fn, on_submit = fn }");
             Good("{ 'choice', 'Side', id = 'c', options = { 'left', 'right' }, value = 'left', on_change = fn }");
             Assert.That(Window(@"{ title = 't', anchor = 'under_minimap', area = 'full', x = 1, y = -2, width = 300, height = 200, show = { 'field', 'pc_menu' }, follow = -1,
                 avoid_hud = true, style = 'blitz', collapsible = true, collapsed = false, draggable = true, drag_x = 3, drag_y = 4, max_height = 500, closable = true,
                 remember = true, close_setting = 'show', resizable = true, min_width = 100, min_height = 80, max_width = 600, size_w = 200, size_h = 150, layer = 'over',
                 preset = 'tool', keys = { Space = fn, F = fn, ['1'] = fn }, on_key = fn, on_move = fn, on_fold = fn, on_close = fn }"), Is.Null);
             Assert.That(_log, Is.Empty);
+        }
+
+        // docs/modding.md has it since API 58, and ModTextFields.Place uses it (review 1: the table had left it out)
+        [Test]
+        public void ATextFieldsWidthIsAFieldTheHostReads()
+        {
+            Good("{ 'text_input', id = 'a', width = 120, max = 9 }");
+            var width = ModUiSchema.Of(ModUiKind.TextInput).Fields.Named("width");
+            Assert.That((width.Type, width.Lo, width.Hi), Is.EqualTo((ModUiFieldType.Number, 0.0, 1024.0)), "as the host holds it");
         }
 
         [Test]
