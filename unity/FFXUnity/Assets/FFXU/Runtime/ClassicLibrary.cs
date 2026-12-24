@@ -121,6 +121,13 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// As <see cref="Load"/>, but a copy the library does not hold (lane mp-fiends-host): it is the caller's to dispose, and
+        /// no other view of the same model loses its meshes and textures then. Null while the file is being made, and when it failed.
+        /// </summary>
+        internal Task<Asset?>? LoadOwn(string kind, string name, bool quiet = false) =>
+            Path(kind, name, quiet) is { } path ? LoadFile(path, kind, name, _cancel.Token) : null;
+
+        /// <summary>
         /// Drops a loaded map's import (its meshes, textures and materials) once no instance of it
         /// is shown or kept (gd-ffx frees a map's scene with its resources when it is dropped). The
         /// characters' imports stay: their models are pooled across maps.

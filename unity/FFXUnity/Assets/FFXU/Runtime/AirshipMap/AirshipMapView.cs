@@ -316,6 +316,13 @@ namespace FFXU.Runtime.AirshipMap
             FocusActive(snap);
         }
 
+        public bool SelectPlace(int index)
+        {
+            if (!IsOpen || _world == null || (uint)index >= (uint)_world.Places.Length || !_world.Places[index].Found) return false;
+            SetActive(index, snap: true);
+            return true;
+        }
+
         internal void SetHoverForTest(int index) { _hover = index; SyncStates(); }
 
         /// <summary>Confirms the active place (marks it Selected and reports it).</summary>

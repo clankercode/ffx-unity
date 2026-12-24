@@ -117,7 +117,8 @@ The native side restores by itself; C# need not ask.
 An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
 write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
 queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
-free roam, or 600 updates at most.
+free roam, or 600 updates at most. These waits count the game's updates (30 a second at 1x). The hook that looks runs
+twice in each, in the update and before the draw; the second look can give the block back but counts nothing.
 
 What a shared battle earned lies in the game's reward record (`0x02310ea0`: who counts, AP, gil, items, gear) until
 the results pay it. Every exit after a battle empties that record, or the results would pay it into the player's own

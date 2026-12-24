@@ -131,6 +131,37 @@ namespace FFXU.Tests
             Assert.That(widest, Is.LessThan(MapMarkers.Radius(MarkerKind.Player) * 1.7f * 2.12f / 3), "under a third of the old ring");
         }
 
+        /// <summary>The room map draws the same ring as the minimap: beside the dot it belongs to, not across its neighbours.</summary>
+        [TestCase(1f)]
+        [TestCase(1.5f)]
+        [TestCase(3f)]
+        public void APingsRingIsAsSmallOnTheRoomMap(float size)
+        {
+            float dot = MapMarkers.Radius(MarkerKind.Ping) * size;
+            using var mesh = new MarkerMesh();
+            mesh.Clear();
+            MapMarkers.AddPingRing(mesh, Vector2.zero, dot, MapMarkers.ModColour(MarkerKind.Ping), 1, .5f);
+            mesh.Upload();
+            var data = new List<Vector4>();
+            mesh.Mesh.GetUVs(1, data);
+            Assert.That(mesh.Count, Is.EqualTo(1));
+            Assert.That(data[0].x, Is.EqualTo(MapMarkers.PulseShape));
+            Assert.That(data[0].y * 2.25f, Is.EqualTo((dot * 1.26f + 1) * 1.5f).Within(.001f), "1.5 times the dot as drawn");
+            Assert.That(data[0].z, Is.EqualTo(1), "the small ring's own line, from the dot's edge on");
+        }
+
+        /// <summary>A coral dot is a creature's in the legend; on the dark bar only a rim around it shows the ping's dark outline.</summary>
+        [Test]
+        public void ThePingsLegendIconIsNotACreaturesDot()
+        {
+            int ping = MapMarkers.LegendShape(MarkerKind.Ping);
+            foreach (var kind in MapView.LegendKinds)
+                if (kind != MarkerKind.Ping) Assert.That(MapMarkers.LegendShape(kind), Is.EqualTo(MapMarkers.Shape(kind)).And.Not.EqualTo(ping), kind.ToString());
+            Assert.That(ping, Is.Not.EqualTo(MapMarkers.RingShape));
+            string shader = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources/MapMarkers.shader"));
+            Assert.That(shader, Does.Contain($"shape == {ping})"), "the shader draws it");
+        }
+
         [Test]
         public void APingsRingMovesThirtyTimesASecond()
         {
@@ -266,6 +297,21 @@ namespace FFXU.Tests
             Assert.That(g.Colour, Is.EqualTo(MapMarkers.ModColour(MarkerKind.Ping)));
             Assert.That(g.Pulses, Is.False, "a ping that stays is a still dot");
             Assert.That(host.Markers.Find("m62", "s").Marker.Layer, Is.EqualTo(2), "the star as in API 37");
+            host.UnloadAll();
+        }
+
+        /// <summary>A coordinate can come from a peer: a number that is finite in Lua and none in a float is refused.</summary>
+        [Test]
+        public void ModWorldMarksRefuseACoordinateNoFloatCanHold()
+        {
+            Write("far", @"
+                local function try(k, v) local s = { room = 7, x = 1, y = 2, z = 3 }; s[k] = v
+                    local ok, why = pcall(ffxu.map_markers.set, 'a', s) return ok and 'taken' or (string.find(why, ""'"" .. k .. ""' must be a finite number"", 1, true) and 'refused' or why) end
+                ffxu.log(try('x', 1e39) .. ' ' .. try('y', -1e39) .. ' ' .. try('z', 1e308) .. ' ' .. #ffxu.map_markers.list() .. ' ' .. try('x', 3e38))
+            ", Toml("far", 37));
+            var host = Load();
+            Assert.That(host.Find("far").Running, Is.True, host.Find("far").Error);
+            Assert.That(LastLine(_services, "far"), Is.EqualTo("refused refused refused 0 taken"));
             host.UnloadAll();
         }
 

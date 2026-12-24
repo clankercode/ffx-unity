@@ -177,6 +177,7 @@ namespace FFXU.Runtime.UI
             _backBtn.EnableInClassList("field-back-classic", _classic);
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
+            _choices.GameMenu = FFXU.Interop.GameMenuKind.MainMenu;
         }
 
         internal void SyncLook()

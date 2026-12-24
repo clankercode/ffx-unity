@@ -3485,6 +3485,7 @@ namespace FFXU.Runtime.UI
                 Panel.Add(More);
                 Rows = ui.Menu(Panel, "choices");
                 Rows.RichText = true;
+                Rows.GameMenu = FFXU.Interop.GameMenuKind.DialogChoice;
                 // lane B29: the rows drive the game only while it holds this window open on its choice
                 // lane B154: and only until a click has confirmed it once (no second pick landing in the next window
                 // the game opens in the same place before this one is seen to close)

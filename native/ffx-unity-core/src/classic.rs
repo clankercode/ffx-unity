@@ -87,6 +87,8 @@ struct Open {
     recent: Mutex<RecentRing>,
     textures: Mutex<Vec<TextureDone>>,
     exits: Mutex<Exits>,
+    /// Lane B614: each room's entrances as asked for ([`Classic::room_entrances`]).
+    entrances: Mutex<HashMap<u16, Arc<Vec<u16>>>>,
     all_exits_json: OnceLock<String>,
     save_pictures: OnceLock<Option<save_picture::Pictures>>,
 }
@@ -405,6 +407,7 @@ impl Classic {
             recent: Mutex::default(),
             textures: Mutex::default(),
             exits: Mutex::default(),
+            entrances: Mutex::default(),
             all_exits_json: OnceLock::new(),
             save_pictures: OnceLock::new(),
         }));
@@ -1233,6 +1236,19 @@ impl Classic {
             lock(&open.exits).insert(map, Some(Arc::new(MapExits::default())));
         }
         None
+    }
+
+    /// Lane B614: the entrance table of room `room`'s event script, from the archive: each entrance's encounter map
+    /// (`ffx_import::maps::entrance_maps`). `None` without the archive; empty for a room without a script or a table.
+    /// Read once a room (a few milliseconds).
+    pub(crate) fn room_entrances(&self, room: u16) -> Option<Arc<Vec<u16>>> {
+        let open = lock(&self.open).clone()?;
+        if let Some(maps) = lock(&open.entrances).get(&room) {
+            return Some(Arc::clone(maps));
+        }
+        let maps = Arc::new(open.importer.room_entrances(room));
+        lock(&open.entrances).insert(room, Arc::clone(&maps));
+        Some(maps)
     }
 
     /// The imports finished since the last call.

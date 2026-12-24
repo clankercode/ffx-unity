@@ -200,6 +200,7 @@ namespace FFXU.Modding
 
         private void KeyDown(Field f, KeyDownEvent e)
         {
+            if (BugReportUp) return;
             if (!EndsALine(e)) _typedAt = Now;
             if (RepeatsAHeldKey()) { Swallow(e); return; }
             if (f.Input.Password && Copies(e)) { Swallow(e); return; }
@@ -262,7 +263,7 @@ namespace FFXU.Modding
         /// this very frame.)</summary>
         private void ReadHeldKeys()
         {
-            if (!RepeatsAHeldKey()) return;
+            if (BugReportUp || !RepeatsAHeldKey()) return;
             var k = Keyboard.current;
             for (int i = _heldBefore.Count - 1; i >= 0; i--) if (!k[_heldBefore[i]].isPressed) _heldBefore.RemoveAt(i);
         }
@@ -391,7 +392,7 @@ namespace FFXU.Modding
             var f = _asked;
             _asked = null;
             if (f == null || _focused != null || !view.Has(f.Window) || !f.Window.Inputs.Contains(f.Input)) return;
-            if (OnScreen(view, f.Window) && !f.Input.Off && !BugReports.Active) Enter(f);
+            if (OnScreen(view, f.Window) && !f.Input.Off && !BugReportUp) Enter(f);
         }
 
         /// <summary>Holds the player's input from the game while a field has the keys. The keys down when it lets go
@@ -464,12 +465,14 @@ namespace FFXU.Modding
 
         private static bool OnScreen(ModWindows view, ModWindow w) => view.IsShown(w) && !w.Collapsed;
 
+        private static bool BugReportUp => FfxuKeys.BugReportUpOverrideForTest != null ? FfxuKeys.BugReportUpOverrideForTest() : BugReports.Active;
+
         /// <summary>Nothing of FFXU's holds the player's input or types with it: no screen or dialog, not the Esc menu (a
         /// "pc_menu" window is on the screen over it), not the screen of a game that stopped.</summary>
         private bool InputFree()
         {
             var host = HostForTest != null ? HostForTest : GameHost.Instance;
-            return (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.TypingFree() && !FfxuKeys.BindingKey();
+            return !BugReportUp && (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.TypingFree() && !FfxuKeys.BindingKey();
         }
 
         // ---- the mouse and the pad -------------------------------------------------------------------------------------
@@ -569,7 +572,7 @@ namespace FFXU.Modding
             // (not from its FocusOut: a blur in the middle of a change of focus would undo the change)
             for (int i = 0; i < _fields.Count; i++)
                 if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
-            if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed || on.Input.Off)) Leave();
+            if (_focused is { } on && (BugReportUp || !HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed || on.Input.Off)) Leave();
             _kept = _focused;
             for (int i = 0; i < _fields.Count; i++) if (_fields[i].Window.Modern) Style66(_fields[i]);
         }

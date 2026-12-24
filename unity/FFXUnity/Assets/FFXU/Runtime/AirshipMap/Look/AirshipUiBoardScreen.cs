@@ -212,6 +212,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_open && _screen != null && !_locked && _screen.Take != _take) SwitchTake();
         }
 
+        public bool SelectPlace(int index)
+        {
+            if (!_open || _locked || _screen == null || !_screen.SelectRow(index)) return false; // a place is a row (WorldOf)
+            PublishSelection();
+            return true;
+        }
+
         public void Close()
         {
             _open = false;
@@ -248,7 +255,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_screen == null) { AirshipMapSelection.Clear(); return; }
             int row = _screen.Cursor.Index;
             var rows = _screen.Rows;
-            AirshipMapSelection.Publish(row, rows.Length, row >= 0 && row < rows.Length ? rows[row].DestId : 0);
+            AirshipMapSelection.Publish(row, rows.Length, row >= 0 && row < rows.Length ? rows[row].DestId : 0,
+                _screen.Cursor.Top, _screen.Cursor.Visible);
         }
 
         /// <summary>The board's phase and the room, each frame: a flight lands in the recent destinations.</summary>
