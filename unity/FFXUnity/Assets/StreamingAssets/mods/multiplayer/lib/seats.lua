@@ -140,7 +140,7 @@ end
 -- What the game is told for each seat: "local" (this player's menu opens; a monster's turn waits for their command),
 -- "remote" (the turn waits), "ai" or "host" (the turn waits, and is nobody's). Taking turns everything of the party waits,
 -- but for the menu point that is ours (`up`): then its menu opens. chosen: the monsters whose last player chose for them
--- before they were nobody's, { [slot] = true }: with "ai" such a turn would never ask for that choice.
+-- before they were nobody's, by slot: with "ai" such a turn would never ask for that choice.
 function seats:here(me, up, chosen)
   local out = {}
   for slot = 0, PARTY_LAST do

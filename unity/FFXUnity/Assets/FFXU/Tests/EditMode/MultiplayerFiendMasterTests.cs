@@ -39,9 +39,33 @@ namespace FFXU.Tests
 
         private static string Lua(Script lua, string expression) => lua.DoString("return tostring(" + expression + ")").String;
 
-        /// <summary>A Fiend Master room: Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15.</summary>
+        /// <summary>A Fiend Master room: Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15. A master who is not idle bites the second target.</summary>
         private Table_ Room(int count, string settings = "{}", bool join = true, Action<Player> before = null) =>
-            new Table_(_dir, count, settings, join, before: before, mode: FiendMode);
+            new Table_(_dir, count, settings, join, mode: FiendMode, before: p =>
+            {
+                foreach (var (slot, name) in new[] { (0, "Tidus"), (1, "Yuna"), (2, "Auron"), (0x14, "Sahagin A"), (0x15, "Sahagin B") })
+                    p.State.Battlers.Add(new ModBattler { Index = slot, Name = name, Letter = "", Enemy = slot >= 0x14 });
+                p.Acts = Bite;
+                before?.Invoke(p);
+            });
+
+        private static void Bite(Player p) { if (Picker(p) != null) { Move(p, "Bite"); p.Click("2. Yuna", Picker(p)); } }
+
+        /// <summary>The window a master chooses in, or null.</summary>
+        private static ModWindow Picker(Player p) => p.Mod.OpenWindows.FirstOrDefault(w => w.Id == "fiend");
+
+        private static ModItem Item(ModWindow w, string id) => w.Items.Take(w.Count).First(x => x.Id == id);
+
+        /// <summary>The player clicks a move in the picker.</summary>
+        private static void Move(Player p, string name)
+        {
+            var w = Picker(p);
+            int at = w.Items.FindIndex(x => x.Id == "moves");
+            p.Host.ClickCard(w, at, w.Items[at].Cards.FindIndex(c => c.Title == name) + 1);
+            Assert.That(p.Mod.Running, Is.True, p.Mod.Error);
+        }
+
+        private static string[] Buttons(ModWindow w) => w.Items.Take(w.Count).Where(x => x.Kind == ModItemKind.Button).Select(x => x.Text).ToArray();
 
         /// <summary>These players press the button that gives them the fiends.</summary>
         private static void Want(Table_ t, params string[] names)
@@ -394,7 +418,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         /// are nobody's: it has to play the same choice, and only then are they its own.
         /// </summary>
         [Test]
-        public void WhatAMasterChoseBeforeGoingIsPlayedInTheGamesBehindToo([Values(false, true)] bool takeTurns, [Values(-1, 3)] int twiceAt)
+        public void WhatAMasterChoseBeforeGoingIsPlayedInTheGamesBehindToo([Values(false, true)] bool takeTurns, [Values(-1, 3)] int twiceAt, [Values(false, true)] bool refused)
         {
             using var t = Room(3, "{\"turn_timeout_s\":0,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = twiceAt);
             Want(t, "Yuna");
@@ -410,6 +434,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That(t["Tidus"].Game.Played, Does.Contain("3:20:1"));
             Assert.That((t["Wakka"].Game.Turn, t["Wakka"].Game.Seats[0x14], t["Wakka"].Game.Seats[0x15]), Is.EqualTo((2, "host", "ai")));
             t["Wakka"].Game.TurnFrames = 0;
+            t["Wakka"].Game.NoPlain = refused ? 1 : 0;
             t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "the two play on to the end");
             t.Same("Tidus", "Wakka");
             Assert.That(t["Wakka"].Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(twiceAt == 3 ? new[] { "3:20:1", "3:20:instinct" } : new[] { "3:20:1" }));
@@ -451,6 +476,370 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That((t.Of(9).Single().From, U32(t.Of(9).Single().Payload, 5)), Is.EqualTo((7u, 9u)));
             Assert.That((t["Yuna"].Game.Borrowed, t["Yuna"].Game.InBattle), Is.EqualTo((false, false)));
             Assert.That(t["Yuna"].Log, Does.Contain("No shared battle: a player commands monsters."));
+        }
+
+        // ---- the picker: what a fiend does ------------------------------------------------------------------------------
+
+        /// <summary>A battle that stands at Yuna's fiend, in turn 3, with her window open.</summary>
+        private Table_ AtTheFiend(int count = 2, string settings = "{\"turn_timeout_s\":45}", Action<Player> before = null)
+        {
+            var t = Room(count, settings, before: before);
+            Want(t, "Yuna");
+            t["Yuna"].Idle = true;
+            t.Fight();
+            t.Until(() => Picker(t["Yuna"]) != null && t.Players.All(p => p.Game.Waits == 0x14), "her window opens", 200);
+            return t;
+        }
+
+        [Test]
+        public void ThePickerShowsTheFiendItsTimeAndItsMoves()
+        {
+            using var t = AtTheFiend();
+            t.Frames(20);
+            var w = Picker(t["Yuna"]);
+            Assert.That((Item(w, "fiend").Text, Item(w, "time").Value), Is.EqualTo(("Sahagin A", "45 s")));
+            Assert.That(Item(w, "moves").Cards.Select(c => c.Badge + " " + c.Title + (c.Muted ? " grey" : "") + ": " + string.Join(", ", c.Chips.Select(x => x.Text))), Is.EqualTo(new[]
+            {
+                "1 Bite: one target", "2 Fira: 8 MP, a whole side", "3 Guard: itself", "4 Roar: no target", "5 Drain grey: 99 MP, one target", "6 Breath: 4 MP, a group",
+            }));
+            Assert.That(Buttons(w), Is.EqualTo(new[] { "Act on instinct" }), "no target before there is a move");
+            Assert.That(Picker(t["Tidus"]), Is.Null, "nobody else has it");
+            Assert.That(Shown(t["Yuna"].Hud), Does.StartWith("Your turn: Sahagin A\n"));
+            Assert.That(Shown(t["Tidus"].Hud), Does.StartWith("Yuna's turn: Sahagin A\n").And.Contain("Yuna | the fiends\n"));
+            Assert.That((t["Yuna"].Hud.Title, t["Tidus"].Hud.Title), Is.EqualTo(("Fiend Master battle", "Fiend Master battle")));
+            t.Frames(37 * 1000 / 16);
+            Assert.That(int.Parse(Item(Picker(t["Yuna"]), "time").Value.Split(' ')[0]), Is.InRange(7, 8), "it counts down");
+            Assert.That(Item(Picker(t["Yuna"]), "time").Color, Is.Not.EqualTo(Item(Picker(t["Yuna"]), "fiend").Color));
+        }
+
+        [TestCase("Bite", "1. Tidus|2. Yuna|3. Auron")]
+        [TestCase("Fira", "1. The whole party")]
+        [TestCase("Guard", "1. Itself")]
+        [TestCase("Roar", "1. Use it")]
+        [TestCase("Drain", "")]
+        [TestCase("Breath", "1. Tidus, Yuna|2. Auron")]
+        public void AMoveShowsItsTargetsAtOnce(string move, string targets)
+        {
+            using var t = AtTheFiend();
+            Move(t["Yuna"], move); // no frame goes by
+            var w = Picker(t["Yuna"]);
+            Assert.That(string.Join("|", Buttons(w).Skip(1)), Is.EqualTo(targets));
+            Assert.That(Item(w, "prompt").Text, Is.EqualTo(move == "Drain" ? "Drain cannot be used now." : move == "Bite" || move == "Breath" ? move + ": on whom?" : move + ":"));
+            Assert.That(Item(w, "moves").Selected, Is.EqualTo(move == "Drain" ? 0 : Item(w, "moves").Cards.FindIndex(c => c.Title == move) + 1));
+            Assert.That(t.Of(4).Count(m => m.From == 7), Is.EqualTo(0), "nothing is chosen yet");
+        }
+
+        [TestCase("Bite", "3. Auron", 0x4001, 4u)]
+        [TestCase("Fira", "1. The whole party", 0x4002, 7u)]
+        [TestCase("Guard", "1. Itself", 0x6003, 1u << 0x14)]
+        [TestCase("Roar", "1. Use it", 0x4004, 0u)]
+        [TestCase("Breath", "1. Tidus, Yuna", 0x4006, 3u)]
+        public void AMoveAndItsTargetAreTheSameCommandInEveryGame(string move, string target, int id, uint hits)
+        {
+            using var t = AtTheFiend(3);
+            var yuna = t["Yuna"];
+            Move(yuna, move);
+            yuna.Click(target, Picker(yuna));
+            Assert.That(Picker(yuna), Is.Null, "the window goes with the click");
+            t.Frames(5);
+            byte[] block = FiendBlock(0x14, id, hits);
+            Assert.That(FakeRelay.Hex(t.Of(4).Single(m => m.From == 7).Payload), Is.EqualTo(FakeRelay.Hex(Cmd(First, 3, 0x14, block))), "86 bytes: turn 3, the fiend, its block, no gil");
+            foreach (var p in t.Players) Assert.That(p.Game.Played, Does.Contain("3:20:" + (id & 0xFF).ToString("x")), p.Name);
+            Assert.That(t.Players.Select(p => p.Game.Hashes[3]).Distinct().Count(), Is.EqualTo(1), "the hash of turn 4, with the fiend's move in it");
+            yuna.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
+            t.Same();
+        }
+
+        [Test]
+        public void KeysChooseTooWhileThePointerIsOverTheWindow()
+        {
+            using var t = AtTheFiend();
+            var yuna = t["Yuna"];
+            void Key(string key) { yuna.Host.WindowKey(Picker(yuna), key); Assert.That(yuna.Mod.Running, Is.True, yuna.Mod.Error); }
+            Key("Digit9");
+            Key("F3");
+            Assert.That(Item(Picker(yuna), "prompt").Text, Is.EqualTo("Pick a move."));
+            Key("Digit6");
+            Assert.That(Item(Picker(yuna), "prompt").Text, Is.EqualTo("Breath: on whom?"));
+            Key("Backspace");
+            Assert.That(Item(Picker(yuna), "prompt").Text, Is.EqualTo("Pick a move."));
+            Key("Numpad1");
+            Key("Digit4");
+            Assert.That(Picker(yuna), Is.Not.Null, "there is no fourth target");
+            Key("Digit3");
+            Assert.That(Picker(yuna), Is.Null);
+            t.Frames(5);
+            Assert.That(t["Tidus"].Game.Played, Does.Contain("3:20:1"));
+            Assert.That(U32(t.Of(4).Single(m => m.From == 7).Payload, 10 + 16), Is.EqualTo(4u), "Auron");
+        }
+
+        [Test]
+        public void TheMasterMayLeaveItToTheFiend()
+        {
+            using var t = AtTheFiend();
+            t["Yuna"].Click("Act on instinct", Picker(t["Yuna"]));
+            Assert.That(Picker(t["Yuna"]), Is.Null);
+            t.Frames(5);
+            Assert.That(FakeRelay.Hex(t.Of(4).Single(m => m.From == 7).Payload), Is.EqualTo(FakeRelay.Hex(Cmd(First, 3, 0x14))));
+            Assert.That(t.Players.All(p => p.Game.Played.Contains("3:20:instinct")), Is.True);
+            Assert.That(t["Yuna"].Said, Does.Not.Contain("time is up"));
+        }
+
+        /// <summary>The turn's five rules hold for a fiend: its time runs from the menu point, once, to one instinct that everybody hears.</summary>
+        [Test]
+        public void WhenTheTimeIsUpTheFiendActsOnInstinctOnce([Values(false, true)] bool takeTurns, [Values(false, true)] bool aMoveIsPicked)
+        {
+            using var t = AtTheFiend(3, "{\"turn_timeout_s\":10" + (takeTurns ? ",\"take_turns\":true}" : "}"));
+            var yuna = t["Yuna"];
+            if (aMoveIsPicked) Move(yuna, "Bite");
+            double opened = t.Now;
+            t.Until(() => t.Of(4).Any(m => m.From == 7), "her time runs out", 700);
+            Assert.That(t.Now - opened, Is.InRange(9500, 10200));
+            t.Frame();
+            Assert.That(Picker(yuna), Is.Null, "and her window goes");
+            Assert.That(yuna.Said, Does.Contain("Your time is up"));
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends", 3000);
+            t.Same();
+            Assert.That(t.Of(4).Where(m => m.From == 7).Select(m => U32(m.Payload, 5)), Is.EqualTo(new[] { 3u, 8u, 12u }), "one word for each of her turns");
+            Assert.That((t.Of(9).Count, t.Of(10).Count), Is.EqualTo((0, 0)), "she keeps the fiends");
+        }
+
+        /// <summary>The click comes in one of the last frames of the turn's time. Whichever was first, every game plays that one.</summary>
+        [Test]
+        public void AClickInTheLastMomentIsPlayedInEveryGameOrInNone([NUnit.Framework.Range(-3, 3)] int frame)
+        {
+            using var t = AtTheFiend(2, "{\"turn_timeout_s\":10}");
+            var yuna = t["Yuna"];
+            Move(yuna, "Bite");
+            // (the battle's clock began with her menu point: the frame of the instinct is found by a first run of the same room)
+            int due = 0;
+            while (t.Of(4).All(m => m.From != 7)) { t.Frame(); due++; }
+            Directory.CreateDirectory(Path.Combine(_dir, "again"));
+            using var again = new Table_(Path.Combine(_dir, "again"), 2, "{\"turn_timeout_s\":10}", mode: FiendMode);
+            Want(again, "Yuna");
+            again["Yuna"].Idle = true;
+            again.Fight();
+            again.Until(() => Picker(again["Yuna"]) != null && again.Players.All(p => p.Game.Waits == 0x14), "her window again", 200);
+            yuna = again["Yuna"];
+            Move(yuna, "Bite");
+            again.Frames(due + frame - 1);
+            // (in the frame after the instinct the window is still there: that click is too late)
+            Assert.That(Picker(yuna) != null, Is.EqualTo(frame < 2));
+            if (Picker(yuna) != null) yuna.Click("2. Yuna", Picker(yuna));
+            again.Frames(20);
+            string played = frame < 1 ? "3:20:1" : "3:20:instinct";
+            foreach (var p in again.Players) Assert.That(p.Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(new[] { played }), p.Name);
+            Assert.That(again.Of(4).Count(m => m.From == 7), Is.EqualTo(1));
+            Assert.That(again.Players.All(p => p.Game.Shared && !p.Log.Contains("DESYNC")), Is.True);
+        }
+
+        [TestCase("no moves")]
+        [TestCase("none usable")]
+        [TestCase("a usable one without a target")]
+        [TestCase("no such fiend")]
+        public void AFiendWithNothingToChooseFromActsOnInstinctAtOnce(string what)
+        {
+            using var t = Room(2, "{\"turn_timeout_s\":0}", before: p => p.Game.Moves = _ => what switch
+            {
+                "no moves" => new Game.Move[0],
+                "none usable" => new[] { new Game.Move { Id = 0x4001, Name = "Bite", Usable = false, Targets = new[] { 1u } } },
+                "no such fiend" => null,
+                _ => new[] { new Game.Move { Id = 0x4001, Name = "Bite", Targets = new uint[0] } },
+            });
+            Want(t, "Yuna");
+            t["Yuna"].Acts = p => Assert.That(Picker(p), Is.Null);
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends, with no limit to a turn", 400);
+            t.Same();
+            Assert.That(t["Tidus"].Game.Played.Count(x => x.EndsWith("instinct")), Is.EqualTo(3));
+            Assert.That(t.Of(4).Count(m => m.From == 7), Is.EqualTo(3));
+        }
+
+        [TestCase("the move is gone")]
+        [TestCase("the game takes no command")]
+        [TestCase("it refuses the instinct too, for a while")]
+        public void AMoveThatIsRefusedBecomesTheInstinct(string what)
+        {
+            using var t = AtTheFiend(2, "{\"turn_timeout_s\":0}");
+            var yuna = t["Yuna"];
+            Move(yuna, "Bite");
+            var moves = yuna.Game.Moves;
+            if (what == "the move is gone") yuna.Game.Moves = _ => new[] { new Game.Move { Id = 0x4009, Name = "Claw", Targets = new[] { 1u } } };
+            else yuna.Game.NoCommand = "the game refused the command";
+            if (what.StartsWith("it")) yuna.Game.NoPlain = 3;
+            yuna.Click("2. Yuna", Picker(yuna));
+            Assert.That(Picker(yuna), Is.Null);
+            t.Until(() => t.Players.All(p => p.Game.Played.Contains("3:20:instinct")), "it acts all the same", 100);
+            Assert.That(FakeRelay.Hex(t.Of(4).Single(m => m.From == 7).Payload), Is.EqualTo(FakeRelay.Hex(Cmd(First, 3, 0x14))));
+            (yuna.Game.NoCommand, yuna.Game.Moves) = (null, moves);
+            yuna.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
+            t.Same();
+        }
+
+        /// <summary>A game that takes no word at all for our fiend: nobody is left waiting, there or elsewhere.</summary>
+        [Test]
+        public void AFiendTheGameNeverTakesAWordForEndsTheSharingAndNotTheBattle()
+        {
+            using var t = AtTheFiend(2, "{\"turn_timeout_s\":0}");
+            var yuna = t["Yuna"];
+            yuna.Game.NoPlain = 1000;
+            yuna.Click("Act on instinct", Picker(yuna));
+            t.Until(() => !yuna.Game.Shared, "she is out of it", 1000);
+            Assert.That(yuna.Log, Does.Contain("You play on alone: your game does not take the fiend's turn."));
+            t.Until(() => t["Tidus"].Game.Over, "the host plays on to the end");
+        }
+
+        /// <summary>What the menu point's own look at the command refuses, FFXU turns into an instinct in every game.</summary>
+        [Test]
+        public void AMoveThatDoesNotFitAnyMoreIsAnInstinctInEveryGame()
+        {
+            using var t = AtTheFiend(2, "{\"turn_timeout_s\":0}");
+            Move(t["Yuna"], "Bite");
+            t["Yuna"].Click("3. Auron", Picker(t["Yuna"]));
+            foreach (var p in t.Players) p.Game.Moves = actor => new[] { new Game.Move { Id = 0x4001, Name = "Bite", Targets = new[] { 1u, 2u } } };
+            t.Frames(5);
+            foreach (var p in t.Players)
+            {
+                Assert.That(p.Game.Played, Does.Contain("3:20:instinct"), p.Name);
+                Assert.That(p.Log, Does.Contain("the command for turn 3 could not be played: the actor does not have it now"), p.Name);
+            }
+            t["Yuna"].Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
+            t.Same();
+            Assert.That(t.Of(4).Count(m => m.From == 7), Is.EqualTo(3), "nothing more is said of it");
+        }
+
+        [TestCase("the turn is played")]
+        [TestCase("the host takes the fiends")]
+        [TestCase("she leaves the battle")]
+        [TestCase("the host ends the battle")]
+        [TestCase("she leaves the room")]
+        [TestCase("the room is closed")]
+        [TestCase("the link is gone")]
+        [TestCase("the mod stops")]
+        public void ThePickerGoesWithItsTurn(string how)
+        {
+            using var t = AtTheFiend(3);
+            var yuna = t["Yuna"];
+            Move(yuna, "Bite");
+            var stale = Picker(yuna);
+            int button = stale.Items.FindIndex(x => x.Text == "2. Yuna");
+            switch (how)
+            {
+                case "the turn is played": yuna.Click("2. Yuna", stale); break;
+                case "the host takes the fiends": t.Relay(9, 0xFFFFFFFF, 3, Small(10, First, 7, 9)); break;
+                case "she leaves the battle": yuna.Click("Leave the shared battle", yuna.Hud); break;
+                case "the host ends the battle": t["Tidus"].Click("End the shared battle", t["Tidus"].Hud); break;
+                case "she leaves the room": yuna.Click("Leave the room"); break;
+                case "the room is closed": t.ToAll(FakeRelay.RoomLeft(4)); break;
+                case "the link is gone": yuna.Click("Disconnect"); break;
+                case "the mod stops": yuna.Host.UnloadAll(); break;
+            }
+            if (how != "the mod stops")
+            {
+                // (the others go on without her fiend, or without her)
+                t["Tidus"].Idle = t["Wakka"].Idle = true;
+                t.Until(() => Picker(yuna) == null, "it goes", 20);
+                t.Frames(5);
+                int told = t.Of(4).Count;
+                yuna.Host.Click(stale, button); // a click that was on its way
+                t.Frames(5);
+                Assert.That(t.Of(4).Count, Is.EqualTo(told), "and says nothing any more");
+            }
+            else Assert.That(yuna.Host.Windows.Any(w => w.Id == "fiend"), Is.False);
+        }
+
+        /// <summary>The most a monster can be asked: sixteen moves, each with every slot of both sides for a target.</summary>
+        private static Game.Move[] Most(int actor) => Enumerable.Range(0, 16).Select(i => new Game.Move
+        {
+            Id = 0x4001 + i, Name = "A move with a long name, number " + i, Mp = 10 + i,
+            Targets = Enumerable.Range(0, 28).Where(slot => slot < 18 || slot >= 20).Select(slot => 1u << slot).ToArray(),
+        }).ToArray();
+
+        /// <summary>Counts the steps of the mod's functions from now on: the most one call of each took.</summary>
+        private static Func<string, double> Count(Player p, string library, params string[] functions)
+        {
+            var lua = p.Mod.Script;
+            lua.Globals["STEPS"] = DynValue.NewCallback((c, a) => DynValue.NewNumber(p.Mod.Budget.Steps));
+            lua.DoString("COUNTED = COUNTED or {} local of = require('" + library + "') for _, name in ipairs{ '" + string.Join("', '", functions) + "' } do local run = of[name] COUNTED[name] = 0 " +
+                "of[name] = function(...) local before = STEPS() local out = table.pack(run(...)) COUNTED[name] = math.max(COUNTED[name], STEPS() - before) return table.unpack(out, 1, out.n) end end");
+            return name => lua.DoString("local most = COUNTED['" + name + "'] COUNTED['" + name + "'] = 0 return most").Number;
+        }
+
+        /// <summary>What a frame sets aside for the picker is what it takes, for the largest fiend there can be; and so is a click.</summary>
+        [Test]
+        public void ThePickerTakesNoMoreThanIsSetAsideForIt()
+        {
+            using var t = Room(3, "{\"turn_timeout_s\":20}", before: p => p.Game.Moves = Most);
+            Want(t, "Yuna");
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            foreach (int slot in Enumerable.Range(3, 15).Concat(Enumerable.Range(0x16, 6)))
+                yuna.State.Battlers.Add(new ModBattler { Index = slot, Name = "Somebody with a name " + slot, Letter = "", Enemy = slot >= 0x14 });
+            var took = Count(yuna, "lib.fiend_ui", "update", "due", "pick");
+            double Set(string name) => yuna.Mod.Script.DoString("return require('lib.fiend_ui').COSTS." + name).Number;
+            void Fits(string name, string what)
+            {
+                double real = took("update");
+                TestContext.Out.WriteLine($"{what}: {real} of {Set(name)}, looking {took("due")}");
+                Assert.That(real, Is.InRange(1, Set(name)), what);
+            }
+            t.Fight();
+            t.Until(() => Picker(yuna) != null, "her window", 200);
+            Fits("open", "to open it");
+            t.Frames(70);
+            Fits("tick", "a second");
+            Move(yuna, "A move with a long name, number 15");
+            double click = took("pick");
+            TestContext.Out.WriteLine($"a click: {click}");
+            Assert.That((Buttons(Picker(yuna)).Length, click < MostInAFrame / 2), Is.EqualTo((1 + 26, true)));
+            t.Until(() => Item(Picker(yuna), "time").Value == "10 s", "it hurries", 1000);
+            Fits("draw", "to draw it again with a move picked");
+            t.Until(() => Picker(yuna) == null, "it goes", 1000);
+            Fits("close", "to take it away");
+        }
+
+        /// <summary>
+        /// The master's last word and the host's Seat come in one frame. Whoever has the fiend now has not been asked yet when the
+        /// word is played, also when there is nothing to ask: else their game would go by an instinct, and all others by the word.
+        /// </summary>
+        [Test]
+        public void AWordFromBeforeTheSeatMovedComesBeforeTheNewMastersOwn([Values(false, true)] bool nothingToChoose, [Values(false, true)] bool takeTurns)
+        {
+            using var t = Room(4, "{\"turn_timeout_s\":0,\"take_turns\":" + (takeTurns ? "true}" : "false}"));
+            Want(t, "Yuna", "Wakka");
+            t.Fight();
+            t["Yuna"].Frozen = true;
+            string[] left = { "Tidus", "Wakka", "Lulu" };
+            t.Until(() => left.All(name => t[name].Game.Waits == 0x14), "all wait for her fiend");
+            t["Wakka"].Idle = true;
+            t["Wakka"].Game.Mum = nothingToChoose;
+            foreach (string name in left) t[name].Deaf = true;
+            t.Relay(7, 0, 3, Cmd(First, 3, 0x14, FiendBlock(0x14, 0x4001, 2)));
+            t.ToAll(FakeRelay.MemberLeft(7, 0), 7);
+            t.Relay(9, 0xFFFFFFFF, 3, Small(10, First, 7, 12));
+            foreach (string name in left) t[name].Deaf = false;
+            t.Frames(10);
+            foreach (string name in left) Assert.That(t[name].Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(new[] { "3:20:1" }), name);
+            Assert.That(t.Of(4).Any(m => m.From == 12 && U32(m.Payload, 5) == 3), Is.False, "and Wakka says nothing for it");
+            t["Wakka"].Idle = false;
+            t.Until(() => left.All(name => t[name].Game.Over), "the three play on to the end");
+            t.Same(left);
+        }
+
+        [Test]
+        public void TwoMastersEachChooseForTheirOwnFiends()
+        {
+            using var t = Room(3, "{\"turn_timeout_s\":0}");
+            Want(t, "Yuna", "Wakka");
+            t["Yuna"].Acts = p => { if (Picker(p) != null) { Move(p, "Roar"); p.Click("1. Use it", Picker(p)); } };
+            t.Fight();
+            Assert.That(Shown(t["Tidus"].Hud), Does.Contain("Yuna | Sahagin A\n").And.Contain("Wakka | Sahagin B\n"));
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
+            t.Same();
+            Assert.That(t["Tidus"].Game.Played.Where(x => x.Contains(":20:") || x.Contains(":21:")), Is.EqualTo(new[] { "3:20:4", "8:21:1", "12:20:4" }));
         }
     }
 }
