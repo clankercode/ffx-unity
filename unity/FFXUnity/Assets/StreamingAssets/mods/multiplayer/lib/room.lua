@@ -19,8 +19,8 @@ room.ANNOUNCE = 0xF0
 room.DROPPED = { [3] = true, [9] = true, [10] = true }
 -- The longest relay on that channel that is read, header and all: an announce takes some twenty bytes.
 room.ANNOUNCE_MOST = 512
--- One of a member and stay is read; so many where battles are shared, since a game may read its battle data only after its
--- player has connected, and says so then.
+-- So many of a member and stay are read: a game may read its battle data only after its player has connected, and says so
+-- then. (In every mode: the one that counts may come in one frame with the change to a mode that needs it.)
 room.ANNOUNCES = 4
 -- The channels it sends on, besides those main.lua opens (room:open).
 room.SENT = { [room.ANNOUNCE] = true }
@@ -251,7 +251,7 @@ local PAYLOAD = 28
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last (a third true
 -- says so, and that one on a channel somebody listens to was looked at). Of FFXU's own channel one short relay a member
--- and stay gets through (a few where battles are shared), whatever is in it. Else false, its type, and the u32 after it:
+-- and stay gets through, and a few more, whatever is in them. Else false, its type, and the u32 after it:
 -- the player's id in every message about one member (none for one on a channel read in order).
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
@@ -282,7 +282,7 @@ function room:skim(body)
   end
   if kind == RELAYED then
     local n = self.announced[id] or 0
-    if n >= room.ANNOUNCES or n > 0 and not next(self.ordered) or #body > room.ANNOUNCE_MOST then
+    if n >= room.ANNOUNCES or #body > room.ANNOUNCE_MOST then
       self.ignored = self.ignored + 1
       return true, kind, true -- (it costs what one that is kept does)
     end
