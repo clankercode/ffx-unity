@@ -130,7 +130,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (65) |
+| `ffxu.api` | 1 | the API version this FFXU runs (69) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.authors` | 40 | read-only array of the mod's author names, from `author` / `authors` in `mod.toml` (empty when none) |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
@@ -3954,6 +3954,110 @@ ffxu.on("key", function(name)
   if not menu then return ffxu.log(why) end
   local ok, refused = ffxu.game_menu.trigger(menu.count, { kind = "airship_list" })
   ffxu.log(ok and ("asked for entry " .. menu.count) or refused)
+end)
+```
+
+## API version 69
+
+`api = 69` in `mod.toml` (lane mp-scene-actors; 68 is another lane's). Everything before stays; a mod at `api = 68` or
+lower does not see these calls. No permission is needed: they change who is seen where in this room, for as long as the
+mod holds them. Nothing of it is written to a save, and the story goes on as it would.
+
+A mod may **borrow** characters of the room, **pose** them, and **hide the player's own character**: to show here what a
+friend's game shows (its people at their marks, playing their motions), or to walk about as somebody of the room.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.field.borrow_actor(slot, id)` | Borrows the character in `slot` whose model number is `id`: both as [`ffxu.field.actors()`](#api-version-59) gives them. `true`, or `false, why`. Costs 32. |
+| `ffxu.field.pose_actor(slot, pose)` | The pose it has from the game's next update on, until the next pose. `true`, or `false, why`: a refused pose changes nothing. Costs 24. |
+| `ffxu.field.release_actor(slot)` | Gives it back. `true`, or `false, why`. Costs 8. |
+| `ffxu.field.release_all_actors()` | Gives back all this mod borrowed; the leader stays as he is. Always `true`. Costs 8. |
+| `ffxu.field.set_leader_hidden(hidden)` | `true`: the player's own character, and what he carries, is not drawn. He still walks, and doors, talks and encounters find him. `false` shows him again and is never refused. `true`, or `false, why`. Costs 8. |
+| `ffxu.field.borrowed_actors()` | A new read-only array of what is borrowed now, by whichever mod (below). Costs 16, and 40 a row. |
+
+| Field of `pose` | What it is |
+| --- | --- |
+| `x`, `y`, `z`, `yaw` | Needed. Place and facing, in the coordinates and radians of `ffxu.state.leader`: at most 100,000 from 0 on each axis, and 4 pi. |
+| `motion` | The motion to play, `character * 65536 + number`, as `actors()` gives it. A motion this room has not loaded is not played: the character keeps the one it has, and `no_motion` says so. |
+| `gait` | 0 to 200, as `ffxu.state.leader.gait`: the character's own stand, walk or run for that speed, wherever `motion` is not given or not loaded. -1 is as if it was not given. |
+| `frame` | Where in the motion it is, in frames. Set once for each pose, and only when it lies inside the clip that plays; between poses the motion goes on by itself. |
+| `clip_start`, `clip_end` | Both or neither: the clip `frame` and `loops` are meant for (its end is one past the last frame). While another one plays they are left out. |
+| `loops` | Rounds left to play, 0 for ever, up to 32,767. |
+| `hidden` | `true` hides it, `false` shows it, also when its script hides it. Not given: as its script has it. |
+
+| Field of `borrowed_actors()` | What it is |
+| --- | --- |
+| `[i].slot`, `[i].id` | Who. |
+| `[i].held` | The game has handed it over. Until then (an update at most) it was only asked for. |
+| `[i].posed`, `[i].no_motion` | It was posed; the motion last asked for is not loaded here. |
+| `leader_hidden` | The player's own character is hidden. |
+| `mine` | This mod is the one that holds them. |
+| `ended` | Why everything last went back from this mod without being asked: `"room_change"`, `"battle"`, `"control"`, `"no_field"` or `"silence"`. `nil` while it holds something, and before. |
+
+**One mod at a time.** While a mod holds a character or hides the leader, the others are refused, with its name in the
+reason. At most 48 characters.
+
+**Who can be borrowed**: the party's models, people and monsters (`actors()` lists no others) that stand by themselves.
+Refused: a slot with somebody else in it than `id`, the player's own character, one that another carries, and one the game
+animates outside its motions. `true` means it was asked: if it went away in that very moment the row is gone from
+`borrowed_actors()` in the next update.
+
+**While it is borrowed** the character's script goes on, but it neither moves nor turns the character. Nobody bumps into
+it, it stands on no ground (`y` is taken as it is), and it cannot be talked to. A pose is not smoothed: send one each
+`update` for a smooth walk. A slot can be given to another character later: match on `slot` and `id`.
+
+**Giving back** puts the character where its script wants it by then, which is where it stood unless the script moved it.
+Its motion starts again from the beginning.
+
+**Everything goes back by itself**, and the leader is seen again:
+
+- when the mod stops: an error, a reload, switched off, unloaded, over its budget;
+- at a room change, and at a battle, before either begins;
+- when the player loses the control: a scene, a talk, a movie, and the game's own menus. Borrow again once
+  `ffxu.state.scene.free` is true;
+- after 10 seconds in which FFXU itself did not answer the game.
+
+A refusal while it cannot be done says why: no field room, a battle, a room change, no control.
+
+### Example: walk as somebody of the room
+
+```lua
+-- mod.toml: api = 69. A key that lets you walk as the nearest person of the room, and stop again.
+ffxu.keys.bind("walk_as", "Digit8", "Walk as somebody here")
+local slot
+
+local function stop()
+  ffxu.field.release_all_actors()
+  ffxu.field.set_leader_hidden(false)
+  slot = nil
+end
+
+local function nearest(me)
+  local best, best_d
+  for _, a in ipairs(ffxu.field.actors()) do
+    local d = (a.x - me.x) ^ 2 + (a.z - me.z) ^ 2
+    if not a.player and not a.hidden and d < 40 ^ 2 and (not best or d < best_d) then best, best_d = a, d end
+  end
+  return best
+end
+
+ffxu.on("key", function(name)
+  if name ~= "walk_as" then return end
+  if slot then return stop() end
+  local me = ffxu.state.leader
+  local who = me.x and nearest(me)
+  if not who then return ffxu.log("nobody is near") end
+  local ok, why = ffxu.field.borrow_actor(who.slot, who.id)
+  if not ok then return ffxu.log(why) end
+  slot = who.slot
+  ffxu.field.set_leader_hidden(true)
+end)
+
+ffxu.on("update", function()
+  local me = ffxu.state.leader
+  if not slot or not me.x then return end
+  local ok = ffxu.field.pose_actor(slot, { x = me.x, y = me.y, z = me.z, yaw = me.yaw, gait = me.gait })
+  if not ok then stop() end                -- a door, a battle or a talk took everything back
 end)
 ```
 
