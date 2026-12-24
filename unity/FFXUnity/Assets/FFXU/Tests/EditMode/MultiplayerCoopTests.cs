@@ -957,6 +957,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 if (channel == 3) Battle.Add((from, target, payload));
                 if (channel == 0xF0) _announce = payload;
                 byte[] body = FakeRelay.Relayed(from, channel, 0, ++_seq, payload);
+                BitConverter.GetBytes((ulong)Now).CopyTo(body, 15); // the relay's clock, the same for whoever hears it late
                 foreach (var p in Players)
                     if (target == 0 ? p.Id != from : target == 0xFFFFFFFF || target == p.Id) p.Coming.Enqueue(body);
             }
@@ -1640,6 +1641,20 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             "announces", "hashes", "commands", "commands for far turns", "Starts of 33 KiB", "Starts", "Ready, Go, End, Dropped and Seat", "another battle's", "bytes of a wrong length", "all kinds and SetState",
         };
 
+        /// <summary>The i-th message of such a flood; battle: the one that runs, or would.</summary>
+        private static byte[] Flood(string what, int i, uint battle) => what switch
+        {
+            "hashes" => Small(5, battle, (uint)(1 + i % 5000), (uint)i),
+            "commands" => Cmd(battle, (uint)(1 + i % 30), (byte)(i % 7), AttackBlock((byte)(i % 7))),
+            "commands for far turns" => Cmd(battle, (uint)(500 + i % 500), 1, AttackBlock(1)),
+            "Starts of 33 KiB" => Bytes(w => { w.Write((byte)1); w.Write(battle + 1 + (uint)i); w.Write(new byte[33000 - 5]); }),
+            "Starts" => Bytes(w => { w.Write((byte)1); w.Write(battle + 1 + (uint)i); w.Write(new byte[421]); }),
+            "Ready, Go, End, Dropped and Seat" => Small(new byte[] { 2, 3, 7, 9, 10 }[i % 5], battle, 1 + (uint)i % 10, 9),
+            "another battle's" => Small(5, battle + 77, (uint)(1 + i), 1),
+            "bytes of a wrong length" => new byte[1 + i % 290 == 13 || 1 + i % 290 == 86 ? 14 : 1 + i % 290],
+            _ => Small((byte)(i % 16), battle, (uint)(i % 20), (uint)(i % 20)),
+        };
+
         /// <summary>
         /// One member of a full room sends all that the relay lets it on the battle channel, while three games share a battle and
         /// the others walk about. No game does more in a frame than it may, no link's inbox grows, and nobody is caught in the battle.
@@ -1654,20 +1669,6 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             foreach (var p in t.Players) p.Game.TurnFrames = fps; // a turn a second: faster than any battle is played
             t.Fight();
             uint battle = (9u << 16) + 1;
-            var bad = new byte[33000];
-            bad[0] = 1;
-            byte[] One(int i) => what switch
-            {
-                "hashes" => Small(5, battle, (uint)(1 + i % 5000), (uint)i),
-                "commands" => Cmd(battle, (uint)(1 + i % 30), (byte)(i % 7), AttackBlock((byte)(i % 7))),
-                "commands for far turns" => Cmd(battle, (uint)(500 + i % 500), 1, AttackBlock(1)),
-                "Starts of 33 KiB" => Bytes(w => { w.Write((byte)1); w.Write(battle + 1 + (uint)i); w.Write(new byte[33000 - 5]); }),
-                "Starts" => Bytes(w => { w.Write((byte)1); w.Write(battle + 1 + (uint)i); w.Write(new byte[421]); }),
-                "Ready, Go, End, Dropped and Seat" => Small(new byte[] { 2, 3, 7, 9, 10 }[i % 5], battle, 1 + (uint)i % 10, 9),
-                "another battle's" => Small(5, battle + 77, (uint)(1 + i), 1),
-                "bytes of a wrong length" => new byte[1 + i % 290 == 13 || 1 + i % 290 == 86 ? 14 : 1 + i % 290],
-                _ => Small((byte)(i % 16), battle, (uint)(i % 20), (uint)(i % 20)),
-            };
             foreach (var p in t.Players) p.MostSteps = 0;
             double messages = 600, bytes = 2 << 20, poses = 0;
             int n = 0;
@@ -1675,7 +1676,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             {
                 for (; messages >= 1 && bytes > 40000; messages--, n++)
                 {
-                    byte[] one = One(n);
+                    byte[] one = Flood(what, n, battle);
                     bytes -= one.Length + 27;
                     if (what == "announces") t.Relay(from, 0, 0xF0, Announce_(n));
                     else if (what == "all kinds and SetState" && n % 2 == 0) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(from, "Player") { Ready = (byte)(n % 4) }), from);
@@ -1857,76 +1858,30 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 
         // ---- review 1: hostile, late and heavy traffic ----------------------------------------------------------------
 
-        /// <summary>
-        /// Yuna connected at the title; the room turns Co-op while Tidus's game stands still. Her second announce comes to him with
-        /// the change, in one frame (B2).
-        /// </summary>
-        [Test]
-        public void ASecondAnnounceThatComesWithTheChangeToCoopCounts([Values(false, true)] bool still)
+        /// <summary>What the relay lets one member send: 600 messages and 2 MiB at once, then 300 and 1 MiB a second.</summary>
+        private sealed class Allowance
         {
-            using var t = new Table_(_dir, 2, join: false, before: p => { if (p.Name == "Yuna") p.Game.DataHash = 0; });
-            t.Mode = 4;
-            t.Join();
-            t["Yuna"].Game.DataHash = t["Tidus"].Game.DataHash;
-            t["Tidus"].Frozen = still;
-            t.ToAll(FakeRelay.RoomUpdated(CoopMode, "{}"));
-            t.Frames(60);
-            t["Tidus"].Frozen = false;
-            t.Until(() => t.Players.All(p => p.Game.Role != null), "both are armed", 200);
-            t.Until(() => t["Tidus"].Text.Contains("Battles are shared."), "and he sees it", 60);
-        }
-
-        /// <summary>Made-up hashes use up no warning: when two honest games drift apart later, both say so (A4).</summary>
-        [Test]
-        public void MadeUpHashesDoNotHideARealSplit()
-        {
-            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => { p.Game.TurnFrames = 20; if (p.Name == "Wakka") p.Game.SplitAt = 7; });
-            t.Fight();
-            t.Until(() => t["Tidus"].Game.Turn == 3 && t["Wakka"].Game.Turn == 3, "the third turn");
-            t.Relay(7, 0, 3, Small(5, (9u << 16) + 1, 2, 0xBAD));
-            t.Until(() => t.Players.All(p => p.Game.Over), "it ends", 8000);
-            t.Frames(20);
-            foreach (string name in new[] { "Tidus", "Wakka" })
+            private double _messages = 600, _bytes = 2 << 20;
+            public bool Take(int size)
             {
-                Assert.That(t[name].Services.Toasts.Count(x => x.Contains("Out of step since turn 2")), Is.EqualTo(1), t[name].Said);
-                Assert.That(t[name].Services.Toasts.Count(x => x.Contains("Out of step since turn 7")), Is.EqualTo(1), name + ": " + t[name].Said);
+                if (_messages < 1 || _bytes < size) return false;
+                _messages--;
+                _bytes -= size;
+                return true;
             }
-            Assert.That(t["Tidus"].Log, Does.Contain("DESYNC at turn 7 with Wakka"));
-            Assert.That(t["Wakka"].Log, Does.Contain("DESYNC at turn 7 with Tidus"));
-        }
 
-        /// <summary>A guest's battle, another one already, ends before the others' does: she says so, and nobody waits for her (B3).</summary>
-        [Test]
-        public void AGuestWhoseBattleEndsFirstKeepsNobodyWaiting([Values(0, 45)] int limit, [Values(0, 40)] int turnFrames)
-        {
-            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":" + limit + "}", before: p =>
+            public void Pass(double seconds)
             {
-                (p.Game.Turns, p.Game.TurnFrames) = (20, turnFrames);
-                if (p.Name == "Yuna") (p.Game.SplitAt, p.Game.Turns) = (3, 9);
-            });
-            t.Fight();
-            t.Until(() => t["Yuna"].Game.Over, "hers ends");
-            double at = t.Now;
-            t.Until(() => t["Tidus"].Game.Turn >= 12 && t["Wakka"].Game.Turn >= 12, "the others are past the turn that was hers", 6000);
-            Assert.That(t.Now - at, Is.LessThan(5000), "and did not wait for it");
-            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "they play it to the end");
-            Assert.That(t["Wakka"].Game.Played, Is.EqualTo(t["Tidus"].Game.Played));
-            Assert.That(t.Of(9).Select(m => (m.From, U32(m.Payload, 5))), Is.EqualTo(new[] { (7u, 4u) }), "Dropped, once: she has lost the battle's end");
-            Assert.That(U32(t.Of(10).Single().Payload, 5), Is.EqualTo(7u));
+                _messages = Math.Min(600, _messages + 300 * seconds);
+                _bytes = Math.Min(2 << 20, _bytes + (1 << 20) * seconds);
+            }
         }
 
-        /// <summary>
-        /// A seat that was another player's opens its menu only when the battle has come to it and nothing was chosen for it
-        /// before: else the new player's menu could be quicker than the old one's command, in one game and not in the others.
-        /// </summary>
-        [Test]
-        public void TheMenuOfASeatThatMovedOpensOnlyWhenNothingWasChosenForIt()
+        /// <summary>The poses of a full room that walks about, fifteen a second each, for one frame.</summary>
+        private static void Walk(Table_ t, int members, int frame, double fps)
         {
-            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, false) a = text(s:here(9)) s:move(7, 9)");
-            Assert.That(Lua(lua, "a:sub(1, 26)"), Is.EqualTo("local remote local remote "), "Tidus and Auron are ours, Yuna and Kimahri hers");
-            Assert.That(Lua(lua, "text(s:here(9)):sub(1, 26)"), Is.EqualTo("local remote local remote "), "hers are ours now, and wait");
-            Assert.That(Lua(lua, "text(s:here(9, true)):sub(1, 24)"), Is.EqualTo("local local local local "), "until the battle asks");
-            Assert.That((Lua(lua, "s:asks(1)"), Lua(lua, "s:asks(0)")), Is.EqualTo(("true", "false")));
+            for (int i = (int)(frame * 15.0 * (members - 2) / fps); i < (int)((frame + 1) * 15.0 * (members - 2) / fps); i++)
+                t.Relay(31 + (uint)(i % (members - 4)), 0, 1, PoseOf(i));
         }
 
         private static void Quiet(Table_ t) { foreach (var p in t.Players) p.MostSteps = 0; }
@@ -1951,6 +1906,40 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         }
 
         private static bool Muted(Player p) => p.Log.Contains("too much");
+
+        /// <summary>Settings of the relay's full 4 KiB cost some thousand steps to read, whoever needs them (review 1, A1).</summary>
+        [Test]
+        public void SettingsOf4KiBAreReadAtTheirPriceWhenABattleBegins([Values("list", "keys", "nested")] string kind, [Values(5000, 8100)] int start)
+        {
+            string s = "{\"turn_timeout_s\":10";
+            if (kind == "keys") for (int i = 0; s.Length < 4070; i++) s += ",\"" + i.ToString("x") + "\":0";
+            else
+            {
+                s += ",\"a\":[0";
+                while (s.Length < (kind == "list" ? 4090 : 4084)) s += kind == "list" ? ",0" : ",[],{}";
+                s += "]";
+            }
+            s += "}";
+            Assert.That(s.Length, Is.InRange(4070, 4093));
+            using var t = new Table_(_dir, 4, s, before: p => p.Game.StartSize = start);
+            t.Fill(16);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            t.Frames(100);
+            Quiet(t);
+            for (int n = 0; n < 8; n++)
+            {
+                t["Tidus"].Game.Encounter();
+                for (int i = 0; i < 700 && !t.Players.All(p => p.Game.Over); i++)
+                {
+                    if (i == n) t.ToAll(FakeRelay.RoomUpdated(CoopMode, s + new string(' ', n % 4)));
+                    for (int k = 0; k < 3; k++) t.Relay(31 + (uint)(i + k) % 12, 0, 1, PoseOf(i));
+                    t.Frame();
+                }
+                t.Same();
+                Again(t);
+            }
+            InBudget(t, $"settings of 4 KiB ({kind}), a Start of {start}");
+        }
 
         /// <summary>The Start of the next battle comes while a guest is still in the last one, and hundreds of messages behind it (A2).</summary>
         [TestCase("one watcher", 1, 180)]
@@ -2026,6 +2015,312 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             Assert.That(wakka.Over || wakka.Aborted != null, Is.True);
             int same = wakka.Over ? wakka.Played.Count : Math.Max(0, wakka.Played.Count - 1);
             Assert.That(wakka.Played.Take(same), Is.EqualTo(t["Tidus"].Game.Played.Take(same)), t["Wakka"].Log);
+        }
+
+        /// <summary>
+        /// A player sends far more hashes than a game does, and then their command. Whose link is late gets it all at once, and
+        /// judges it as the others did: by the relay's order and clock, not by when it came (A4).
+        /// </summary>
+        [Test]
+        public void ALateLinkJudgesAFloodAsTheOthersDid([Values("Tidus", "Wakka", "nobody")] string late, [Values(100, 140, 400)] int count)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}");
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            t.Fight();
+            t.Until(() => t["Tidus"].Game.Waits == 1 && t["Wakka"].Game.Waits == 1, "all wait for Yuna");
+            yuna.Frozen = true; // her game is another program from here
+            uint battle = (9u << 16) + 1;
+            if (late != "nobody") t[late].Deaf = true;
+            for (int i = 0; i < count; i++) { t.Relay(7, 0, 3, Small(5, battle, 900, (uint)i)); t.Frames(3); }
+            byte[] block = AttackBlock(1);
+            block[8] = 0x3A;
+            t.Relay(7, 0, 3, Cmd(battle, 2, 1, block));
+            t.Frames(3);
+            foreach (var p in t.Players) p.Deaf = false;
+            t["Tidus"].Pick = t["Wakka"].Pick = 0x31;
+            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "the two play it to the end together", 8000);
+            t.Same("Tidus", "Wakka");
+            foreach (string name in new[] { "Tidus", "Wakka" }) Assert.That(t[name].Log, Does.Not.Contain("DESYNC"), name);
+            if (count == 140) Assert.That(t["Tidus"].Game.Played, Does.Contain("2:1:3a"), "in both games the command counts");
+            Assert.That(t.Of(10).Select(m => m.From), Is.All.EqualTo(9u), "the host alone moves a seat");
+        }
+
+        /// <summary>One player floods with commands and hashes for the turns that are due, while the honest games' links are late by turns.</summary>
+        [Test]
+        public void AFloodOfCommandsIsCutAtTheSamePlaceInEveryGame([Values("commands", "mixed")] string what, [Values(10, 30, 60)] int fps, [Values(1, 2, 3)] int seed)
+        {
+            var random = new System.Random(seed);
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => p.Game.Turns = 60);
+            t.Fight();
+            uint battle = (9u << 16) + 1;
+            for (int f = 0; f < 40 * fps; f++)
+            {
+                for (int k = 0; k < 6; k++)
+                {
+                    uint turn = (uint)(t["Tidus"].Game.Turn + random.Next(4));
+                    byte[] block = AttackBlock(1);
+                    block[8] = (byte)(0x30 + random.Next(16));
+                    t.Relay(7, 0, 3, what == "commands" || random.Next(2) == 0 ? Cmd(battle, Math.Max(1, turn), 1, block) : Small(5, battle, Math.Max(1, turn), 1));
+                }
+                foreach (string n in new[] { "Tidus", "Wakka" }) if (random.Next(20) == 0) t[n].Deaf = !t[n].Deaf;
+                t.Frame(1000.0 / fps);
+            }
+            foreach (var p in t.Players) p.Deaf = false;
+            t.Until(() => t.Players.All(p => !p.Game.Shared), "it ends", 8000);
+            var (a, b) = (t["Tidus"], t["Wakka"]);
+            Assert.That(a.Game.Over && b.Game.Over, Is.True, "the two who only play do so to the end: " + a.Game.Aborted + " / " + b.Game.Aborted);
+            Assert.That(string.Join(" ", b.Game.Played), Is.EqualTo(string.Join(" ", a.Game.Played)), a.Log + "\n----\n" + b.Log);
+            Assert.That((a.Log + b.Log).Contains("with Wakka") || b.Log.Contains("with Tidus"), Is.False);
+            InBudget(t, what + ", " + fps + " fps");
+        }
+
+        /// <summary>
+        /// A seat that was another player's opens its menu only when the battle has come to it and nothing was chosen for it
+        /// before: else the new player's menu could be quicker than the old one's command, in one game and not in the others.
+        /// </summary>
+        [Test]
+        public void TheMenuOfASeatThatMovedOpensOnlyWhenNothingWasChosenForIt()
+        {
+            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, false) a = text(s:here(9)) s:move(7, 9)");
+            Assert.That(Lua(lua, "a:sub(1, 26)"), Is.EqualTo("local remote local remote "), "Tidus and Auron are ours, Yuna and Kimahri hers");
+            Assert.That(Lua(lua, "text(s:here(9)):sub(1, 26)"), Is.EqualTo("local remote local remote "), "hers are ours now, and wait");
+            Assert.That(Lua(lua, "text(s:here(9, true)):sub(1, 24)"), Is.EqualTo("local local local local "), "until the battle asks");
+            Assert.That((Lua(lua, "s:asks(1)"), Lua(lua, "s:asks(0)")), Is.EqualTo(("true", "false")));
+        }
+
+        /// <summary>
+        /// A game that stood still for a hundred turns gets the host's messages of all that time at once. It may be too late for
+        /// that battle, and then says so; the host is heard all the same, and the next battle is shared (A4).
+        /// </summary>
+        [Test]
+        public void WhoStoodStillNeverShutsTheHostOut([Values(45, 100)] int turns, [Values(false, true)] bool takeTurns)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => { p.Game.Turns = 300; p.Game.TurnFrames = 60; });
+            t.Fight();
+            var yuna = t["Yuna"];
+            yuna.Frozen = true;
+            int from = t["Tidus"].Game.Turn;
+            t.Until(() => t["Tidus"].Game.Turn >= from + turns, "the others play on", 60000);
+            yuna.Frozen = false;
+            t.Frames(200);
+            Assert.That(yuna.Log, Does.Not.Contain("Tidus sends"), "an honest host is never taken for a flood");
+            if (turns == 100)
+            {
+                Assert.That(yuna.Game.Shared, Is.False, "a hundred turns are too many to catch up with");
+                Assert.That(yuna.Said, Does.Contain("too far behind"), "and she is told");
+            }
+            else Assert.That(yuna.Game.Shared, Is.True, yuna.Game.Aborted);
+            foreach (var p in t.Players) (p.Game.Turns, p.Game.TurnFrames) = (t["Tidus"].Game.Turn + 2, 0);
+            t.Until(() => t.Players.All(p => !p.Game.Shared), "it ends", 12000);
+            t.Same("Tidus", "Wakka");
+            Again(t);
+            t.Frames(60);
+            Assert.That(yuna.Text, Does.Contain("Battles are shared."));
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "the next one is everybody's");
+            t.Same();
+        }
+
+        /// <summary>The host's game sends more than any does. Nobody plays on beside it unheard: the guests are let go and told why, and the next battle is shared.</summary>
+        [Test]
+        public void AHostWhoFloodsEndsTheSharingAndIsHeardAgainInTheNextBattle()
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => { p.Game.Turns = 40; p.Game.TurnFrames = 30; });
+            t.Fight();
+            for (int i = 0; i < 400; i++) t.Relay(9, 0, 3, Small(2, (9u << 16) + 1));
+            t.Frames(120);
+            foreach (string name in new[] { "Yuna", "Wakka" })
+            {
+                Assert.That(t[name].Game.Shared, Is.False, name);
+                Assert.That(t[name].Said, Does.Contain("the host's game sends too much"), name + " is told why");
+            }
+            foreach (var p in t.Players) p.Game.TurnFrames = 0;
+            t.Until(() => t["Tidus"].Game.Over, "the host plays its battle to the end", 8000);
+            Again(t);
+            t.Frames(100, 100);
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "the next one is everybody's");
+            t.Same();
+        }
+
+        /// <summary>Who was too loud in one battle is heard in the next: nothing of it outlives the battle.</summary>
+        [Test]
+        public void WhoWasTooLoudInOneBattleIsHeardInTheNext()
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}");
+            foreach (var p in t.Players) p.Idle = true;
+            t.Fight();
+            for (int i = 0; i < 400; i++) t.Relay(7, 0, 3, Small(5, (9u << 16) + 1, 900, (uint)i));
+            t.Until(() => t.Of(10).Count > 0, "the host takes Yuna's characters", 200);
+            Assert.That(t["Tidus"].Log, Does.Contain("Yuna sends too much: the host plays for them."));
+            foreach (var p in t.Players) p.Idle = false;
+            t.Until(() => t.Players.All(p => !p.Game.Shared), "it ends", 8000);
+            t.Same("Tidus", "Wakka");
+            Again(t);
+            int seats = t.Of(10).Count, commands = t.Of(4).Count(m => m.From == 7);
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "the next one is everybody's");
+            t.Same();
+            Assert.That((t.Of(10).Count, t.Of(4).Count(m => m.From == 7) > commands), Is.EqualTo((seats, true)), "Yuna plays her own characters");
+        }
+
+        /// <summary>Made-up hashes use up no warning: when two honest games drift apart later, both say so (A4).</summary>
+        [Test]
+        public void MadeUpHashesDoNotHideARealSplit()
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => { p.Game.TurnFrames = 20; if (p.Name == "Wakka") p.Game.SplitAt = 7; });
+            t.Fight();
+            t.Until(() => t["Tidus"].Game.Turn == 3 && t["Wakka"].Game.Turn == 3, "the third turn");
+            t.Relay(7, 0, 3, Small(5, (9u << 16) + 1, 2, 0xBAD));
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends", 8000);
+            t.Frames(20);
+            foreach (string name in new[] { "Tidus", "Wakka" })
+            {
+                Assert.That(t[name].Services.Toasts.Count(x => x.Contains("Out of step since turn 2")), Is.EqualTo(1), t[name].Said);
+                Assert.That(t[name].Services.Toasts.Count(x => x.Contains("Out of step since turn 7")), Is.EqualTo(1), name + ": " + t[name].Said);
+            }
+            Assert.That(t["Tidus"].Log, Does.Contain("DESYNC at turn 7 with Wakka"));
+            Assert.That(t["Wakka"].Log, Does.Contain("DESYNC at turn 7 with Tidus"));
+        }
+
+        /// <summary>
+        /// The presence lane's settings flood, in a Co-op room: the host sends settings at the relay's limits while everybody walks
+        /// about, with a battle and without one. The link stays open and what waits does not grow (A5).
+        /// </summary>
+        [Test]
+        public void SettingsAtTheRelaysLimitsDoNotFillTheInboxInACoopRoom([Values("4 KiB", "4 KiB, never the same", "small")] string what, [Values(10, 30)] int fps,
+            [Values(8, 16)] int count, [Values(false, true)] bool fight)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => p.Game.Turns = 100000);
+            t.Fill(count);
+            foreach (var p in t.Players) p.Game.TurnFrames = fps;
+            if (fight) t.Fight();
+            Quiet(t);
+            var allowed = new Allowance();
+            int n = 0, early = 0, seconds = 55;
+            for (int f = 0; f < seconds * fps; f++)
+            {
+                for (; ; n++)
+                {
+                    string text = what == "small" ? "{\"turn_timeout_s\":" + (10 + n % 90) + "}" : "{\"x\":\"" + new string('x', 4080 - (what == "4 KiB" ? 0 : n * 7 % 1900)) + "\"}";
+                    byte[] one = FakeRelay.RoomUpdated(CoopMode, text);
+                    if (!allowed.Take(one.Length)) break;
+                    t.ToAll(one, 9);
+                }
+                allowed.Pass(1.0 / fps);
+                Walk(t, count, f, fps);
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, $"{p.Name}: the link closed after {f / fps} s, {n} messages");
+                if (f == 5 * fps) early = t.Players.Max(p => p.Link.Stats().Waiting);
+            }
+            int late = t.Players.Max(p => p.Link.Stats().Waiting);
+            InBudget(t, $"settings ({what}), {count} members, {fps} fps, battle {fight}: {n} messages, waiting {early} after 5 s, {late} at the end");
+            Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 60)), "what waits grows until the link closes");
+            if (!fight) return;
+            Assert.That(t.Players.Select(p => p.Game.Shared), Is.All.True, string.Join(", ", t.Players.Select(p => p.Game.Aborted)));
+            // (slower while it lasts: the made-up game plays a turn a second, and the worst of these floods lets one through in three or four)
+            Assert.That(t.Players.Min(p => p.Game.Turn), Is.GreaterThan(seconds / 5), "and the battle goes on");
+        }
+
+        /// <summary>Somebody who only watches sends large bodies, on this channel or on another: the host's large Start is heard all the same (B1).</summary>
+        [Test]
+        public void AWatchersLargeBodiesKeepNoStartFromTheGuests([Values((byte)3, (byte)4)] byte channel, [Values(9000, 33000)] int size, [Values(2, 1000)] int perSecond)
+        {
+            using var t = new Table_(_dir, 3, before: p => p.Game.StartSize = 33000);
+            t.Fill(16);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            var big = new byte[size];
+            big[0] = 1;
+            var allowed = new Allowance();
+            const int fps = 20;
+            int frame = 0;
+            void Step()
+            {
+                for (int k = 0; k < Math.Max(1, perSecond / fps) && (perSecond >= fps || frame % (fps / perSecond) == 0) && allowed.Take(size + 27); k++) t.Relay(30, 0, channel, big);
+                allowed.Pass(1.0 / fps);
+                Walk(t, 16, frame++, fps);
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, p.Name + ": the link closed");
+            }
+            for (int battle = 0; battle < 4; battle++)
+            {
+                for (int i = 0; i < 12 * fps; i++) Step();
+                if (battle == 0) Quiet(t);
+                t["Tidus"].Game.Encounter();
+                for (int i = 0; i < 20 * fps && !t.Players.All(p => p.Game.Over); i++) Step();
+                t.Same(); // (all three played it, from the start to the end)
+                Again(t);
+            }
+            InBudget(t, $"bodies of {size} on channel {channel}, {perSecond} a second at most");
+        }
+
+        /// <summary>
+        /// Yuna connected at the title; the room turns Co-op while Tidus's game stands still. Her second announce comes to him with
+        /// the change, in one frame (B2).
+        /// </summary>
+        [Test]
+        public void ASecondAnnounceThatComesWithTheChangeToCoopCounts([Values(false, true)] bool still)
+        {
+            using var t = new Table_(_dir, 2, join: false, before: p => { if (p.Name == "Yuna") p.Game.DataHash = 0; });
+            t.Mode = 4;
+            t.Join();
+            t["Yuna"].Game.DataHash = t["Tidus"].Game.DataHash;
+            t["Tidus"].Frozen = still;
+            t.ToAll(FakeRelay.RoomUpdated(CoopMode, "{}"));
+            t.Frames(60);
+            t["Tidus"].Frozen = false;
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "both are armed", 200);
+            t.Until(() => t["Tidus"].Text.Contains("Battles are shared."), "and he sees it", 60);
+        }
+
+        /// <summary>A guest's battle, another one already, ends before the others' does: she says so, and nobody waits for her (B3).</summary>
+        [Test]
+        public void AGuestWhoseBattleEndsFirstKeepsNobodyWaiting([Values(0, 45)] int limit, [Values(0, 40)] int turnFrames)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":" + limit + "}", before: p =>
+            {
+                (p.Game.Turns, p.Game.TurnFrames) = (20, turnFrames);
+                if (p.Name == "Yuna") (p.Game.SplitAt, p.Game.Turns) = (3, 9);
+            });
+            t.Fight();
+            t.Until(() => t["Yuna"].Game.Over, "hers ends");
+            double at = t.Now;
+            t.Until(() => t["Tidus"].Game.Turn >= 12 && t["Wakka"].Game.Turn >= 12, "the others are past the turn that was hers", 6000);
+            Assert.That(t.Now - at, Is.LessThan(5000), "and did not wait for it");
+            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "they play it to the end");
+            Assert.That(t["Wakka"].Game.Played, Is.EqualTo(t["Tidus"].Game.Played));
+            Assert.That(t.Of(9).Select(m => (m.From, U32(m.Payload, 5))), Is.EqualTo(new[] { (7u, 4u) }), "Dropped, once: she has lost the battle's end");
+            Assert.That(U32(t.Of(10).Single().Payload, 5), Is.EqualTo(7u));
+        }
+
+        /// <summary>The same floods with no battle running: a frame has more room to take messages then, and may do no more in all (B4).</summary>
+        [Test]
+        public void AFloodInACoopRoomWithoutABattleStaysInItsBudget([ValueSource(nameof(BattleFloods))] string what, [Values("watcher", "host")] string who, [Values(10, 30)] int fps)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}");
+            t.Fill(16);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed in a full room");
+            uint from = who == "watcher" ? 30u : 9u;
+            Quiet(t);
+            var allowed = new Allowance();
+            int n = 0;
+            for (int frame = 0; frame < 15 * fps; frame++)
+            {
+                for (; ; n++)
+                {
+                    byte[] one = Flood(what, n, (9u << 16) + 1);
+                    if (!allowed.Take(one.Length + 27)) break;
+                    if (what == "announces") t.Relay(from, 0, 0xF0, Announce_(n));
+                    else if (what == "all kinds and SetState" && n % 2 == 0) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(from, "Player") { Ready = (byte)(n % 4) }), from);
+                    else t.Relay(from, 0, 3, one);
+                }
+                allowed.Pass(1.0 / fps);
+                Walk(t, 16, frame, fps);
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, p.Name + ": the link closed in frame " + frame);
+            }
+            InBudget(t, $"no battle, {what} from the {who}, {fps} fps, {n} messages");
         }
     }
 }
