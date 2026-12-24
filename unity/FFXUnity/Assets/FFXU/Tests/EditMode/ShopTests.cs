@@ -12,7 +12,7 @@ namespace FFXU.Tests
     /// <summary>Lane B102 (shop): FXSH binary decoder, ShopModel, ShopDriver, and ShopView staging tests.</summary>
     public sealed class ShopTests
     {
-        private sealed class FakeText : IShopTextResolver
+        internal sealed class FakeText : IShopTextResolver
         {
             private static readonly string[] Members = { "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" };
             public readonly Dictionary<int, string> Kernels = new Dictionary<int, string>

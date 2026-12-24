@@ -46,10 +46,15 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Asks for a Confirm on <paramref name="row"/> (0-based) of menu <paramref name="kind"/>.</summary>
-        public void Trigger(FfxGame? game, GameMenuKind kind, int row)
+        public void Trigger(FfxGame? game, GameMenuKind kind, int row) => Ask(game, kind, row, true);
+
+        /// <summary>Asks for the cursor on <paramref name="row"/> alone.</summary>
+        public void Select(FfxGame? game, GameMenuKind kind, int row) => Ask(game, kind, row, false);
+
+        private void Ask(FfxGame? game, GameMenuKind kind, int row, bool trigger)
         {
             string why = "the game is not running";
-            _ticket = game?.SelectGameMenu(kind, row, true, out why) ?? 0;
+            _ticket = game?.SelectGameMenu(kind, row, trigger, out why) ?? 0;
             _refused = _ticket == 0;
             Why = _refused ? why : "";
         }

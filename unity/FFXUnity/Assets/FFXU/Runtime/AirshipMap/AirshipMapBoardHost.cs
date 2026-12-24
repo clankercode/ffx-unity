@@ -270,7 +270,7 @@ namespace FFXU.Runtime.AirshipMap
                 menu.Visible = Math.Clamp(menu.Visible, 1, Math.Max(1, menu.Count));
                 menu.Top = Math.Clamp(Math.Clamp(menu.Top, row - menu.Visible + 1, row), 0, Math.Max(0, menu.Count - menu.Visible));
             }
-            menu.Selectable = flow.Phase == BoardPhase.Board;
+            menu.Selectable = menu.Triggerable = flow.Phase == BoardPhase.Board;
         }
 
         /// <summary>
