@@ -463,9 +463,14 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
  * right before the battle begins; BEGAN tells that moment. At _go bit 9 of the game's battle end status (a lost
  * battle is no game over) is made what a driven START's rules say; a battle of this game's own keeps its bit, and its
  * START carries NoGameOver (0x40) when the story set it.
+ * A held battle can always be left: ffxu_request_battle_leave and _force_end, which a load and the title ask first, let
+ * it go by themselves. It is no shared battle from then on (an ABANDONED event says so), begins as the game's own, and
+ * the next ask ends it; its END is ABORTED. ffxu_request_devsave does the asking itself while the tap is armed: in a
+ * battle it waits until the battle is left.
  * _hold returns 1 when done, 0 while disarmed. _go returns 1 when taken, 0 for no such battle or a second _go. */
 #define FFXU_BATTLE_EVENT_READY 6u /* a held battle is loaded and waits */
 #define FFXU_BATTLE_EVENT_BEGAN 7u /* it begins: a = its seed's digest now, b = 1 restored, c = 1 before any _go */
+#define FFXU_BATTLE_EVENT_ABANDONED 10u /* this game asked to leave it while it was held: no shared battle any more */
 int32_t ffxu_battle_sync_hold(ffxu_game *g, int32_t on);
 int32_t ffxu_battle_sync_go(ffxu_game *g);
 

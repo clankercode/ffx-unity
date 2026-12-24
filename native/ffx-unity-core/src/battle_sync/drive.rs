@@ -78,6 +78,8 @@ pub const EVENT_READY: u32 = 6;
 /// An event: a held battle begins. `a`: FNV-1a 32 of the seed it begins with (the Start's `seed_digest` when it was
 /// restored), `b`: 1 when it was restored, `c`: 1 when it began before Go (something else dropped the hold).
 pub const EVENT_BEGAN: u32 = 7;
+/// An event: this game asked to leave a battle that was held here ([`let_go`]). It is no shared battle any more.
+pub const EVENT_ABANDONED: u32 = 10;
 
 /// Why a start was refused (`FFXU_BATTLE_REFUSED_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +200,25 @@ pub fn go() -> bool {
         None if d.asked || d.queued.is_some() => !std::mem::replace(&mut d.go, true),
         _ => false,
     })
+}
+
+/// This game asks to leave the battle it is in (before a load, the title or a developer save). One that is still held
+/// could not be left: the game ends no battle that has not begun, and nobody else may ever say Go. So it is let go: the
+/// sharing ends here, the hold drains, and the battle begins as the game's own, which the next ask then ends.
+pub(super) fn let_go(update: u32) {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
+    let held = change(|d| {
+        let held = d.battle.take_if(|b| !b.go && !b.began).is_some();
+        if held {
+            d.gate.end();
+        }
+        held
+    });
+    if held {
+        tell(|s| s.event(EVENT_ABANDONED, update, [0; 3]));
+    }
 }
 
 /// The rules a battle of this game's own has beyond the armed ones: the host's story may let it be lost, and then
@@ -965,6 +986,68 @@ pub(super) mod tests {
         e.mem().write(BRND + 4, 77u32);
         steps(&mut e, 3);
         assert_eq!((e.mem().read::<u32>(BRND + 4), kinds(0).len()), (77, 2));
+    }
+
+    #[test]
+    fn a_held_battle_is_let_go_when_it_is_to_be_left() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        let_go(9);
+        loading(&mut e, 0x01);
+        steps(&mut e, 100);
+        assert_eq!((STATUS.get(&e.mem()), kinds(0).len()), (0x16, 1));
+        let_go(10);
+        let_go(11);
+        steps(&mut e, 3);
+        assert_eq!(STATUS.get(&e.mem()), 1, "the hold came back");
+        assert_eq!(kinds(0), [(EVENT_READY, [0; 3]), (EVENT_ABANDONED, [0; 3])]);
+        assert!(!go(), "nothing is held");
+        assert_eq!(super::super::status().running, 1, "the tap goes on: it tells the end");
+        // while the load has not come to the barrier
+        end_battle(&mut e);
+        e.mem().write(CACHED, 0u8);
+        loading(&mut e, 0x01);
+        e.mem().write(CACHED, 0u8);
+        STATUS.set(&mut e.mem(), 0x0b);
+        steps(&mut e, 1);
+        let_go(20);
+        e.mem().write(CACHED, 1u8);
+        steps(&mut e, 3);
+        assert_eq!(STATUS.get(&e.mem()), 1);
+        // one that began is left as any battle is: nothing to do here
+        end_battle(&mut e);
+        driven(&mut e);
+        let n = kinds(0).len();
+        let_go(30);
+        assert!(drive().battle.is_some());
+        assert_eq!(kinds(0).len(), n);
+    }
+
+    #[test]
+    fn a_developer_save_waits_until_the_battle_is_left() {
+        use super::super::leave_first;
+        let _one = fresh();
+        let mut e = in_field();
+        let shared = std::sync::Arc::clone(e.shared());
+        assert!(arm(0) && !leave_first(&shared), "no battle");
+        loading(&mut e, 0x01);
+        steps(&mut e, 100);
+        assert_eq!(STATUS.get(&e.mem()), 0x16);
+        assert!(leave_first(&shared));
+        steps(&mut e, 3);
+        assert_eq!((STATUS.get(&e.mem()), kinds(0).last()), (1, Some(&(EVENT_ABANDONED, [0; 3]))));
+        // it runs now, and is asked to end as an escape
+        assert!(leave_first(&shared));
+        assert_eq!((STATUS.get(&e.mem()), ffx_battle::menu::bridge::END_FORCED.get(&e.mem())), (2, 3));
+        end_battle(&mut e);
+        STATUS.set(&mut e.mem(), 0);
+        assert!(!leave_first(&shared), "over");
+        // with the tap off nothing is changed
+        disarm();
+        STATUS.set(&mut e.mem(), 1);
+        assert!(!leave_first(&shared));
+        assert_eq!(STATUS.get(&e.mem()), 1);
     }
 
     #[test]

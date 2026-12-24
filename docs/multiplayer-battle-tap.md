@@ -105,6 +105,7 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `point` | `battle`, `update`, `turn`, `actor`, `owner` (a turn needs a command, see Drive) |
 | `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu`, `queue` or `here`), `taken`, `gil`, `block` (0x48 bytes, hex; see Drive) |
 | `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
+| `abandoned` | `battle`, `update`, `turn` (a held battle was left here, see Drive) |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
 Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
@@ -194,6 +195,22 @@ the battles this game starts itself wait too, which is what a host needs. A `REA
   rule (0x40) says. A battle of this game's own keeps its bit, and its start carries the rule when the story set it.
 - **There is no time limit here.** Whoever holds a battle must let it go. Disarming does too: the battle then begins by
   itself, with nothing restored.
+
+**A held battle can always be left.** The game ends no battle that has not begun, so a load used to wait at the barrier
+for a host who may be gone. Now an ask to leave (`ffxu_request_battle_leave`, `ffxu_request_battle_force_end`; a load and
+the title ask them first) lets the battle go by itself:
+
+- The sharing ends, the hold is not set again, and an `ABANDONED` event tells the mod. A mod should tell the other games.
+- The battle begins as the game's own, and the next ask ends it. Its `END` says aborted.
+- A developer save (`ffxu_request_devsave`) asked for in a battle waits until that battle is left, and asks for it
+  itself. This holds only while the tap is armed. With the tap off it still loads its room under the running battle, as
+  it always has, which can hang the game in any battle; the frontend leaves the battle first.
+- Stopping the game never waited for the barrier.
+- At a waiting menu point the battle has begun, so a leave ends it as any other: no `ABANDONED`, only the `END`.
+
+Tested on the real game, at the barrier and at a waiting menu point: a load of the player's own save, the title, a
+developer save, a forced end and a stop. The leave took 27 updates at the barrier and 12 at a menu point; by force alone
+136 and 61, since a forced end asks for a battle that has stood still.
 
 Tested on the real game: a host held for 20 updates and a guest held for 600 played all 13 turns with equal hashes
 (ParityV1). Without the restore on one of the two sides they split at turn 4, so the rule must be the same on both.

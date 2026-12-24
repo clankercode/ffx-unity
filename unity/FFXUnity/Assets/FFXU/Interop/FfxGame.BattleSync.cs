@@ -43,6 +43,9 @@ namespace FFXU.Interop
             /// <summary>Lane B606: a driven start that became no battle; the load barrier; a turn that needs a command;
             /// a command chosen here or given to the game.</summary>
             public const uint Refused = 5, Ready = 6, Began = 7, Point = 8, Command = 9;
+            /// <summary>Lane B606: this game asked to leave a battle while it was held at the load barrier, for a load say:
+            /// it is no shared battle any more.</summary>
+            public const uint Abandoned = 10;
             public const uint Unknown = 0, Victory = 1, Escape = 2, Defeat = 3, Aborted = 4;
 
             public ulong Seq;
