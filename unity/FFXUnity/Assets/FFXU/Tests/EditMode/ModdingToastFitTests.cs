@@ -730,7 +730,7 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(79), "the bundled toast texts this test reads (79 since lane B580's no-auto-life toast)");
+            Assert.That(texts, Is.EqualTo(80), "the bundled toast texts this test reads (80 since lane B611's no-auto-life toast for a shared battle)");
             Assert.That(problems, Is.Empty);
         }
 
