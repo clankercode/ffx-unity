@@ -1,93 +1,47 @@
-ready b16968541
+ready 2de4ac9c6
 
-# mp-plugin-fiends: visible fiends and Hunt
+# mp-plugin-fiends: visible fiends and Hunt, review 1 fixed
 
-Two Lua modules and their tests. Nothing loads them yet: `mp-plugin-integrate` wires them in. `mod.toml` and `main.lua` are untouched.
-**Nothing was run in a player or between two games.** The game's calls are made-up ones in the tests.
+Nothing loads the modules yet. **Not run in a player, between two games or against a desktop client.**
 
-| Commit | Item |
+| # | Fix |
 |---|---|
-| 159e43880 | 1. Channel 4 messages |
-| 3ba3bbee4 | 2. The fiends' rules, the host's and the guests' part |
-| df298ff79 | 3. Hunt |
-| d9b2d5a85 | 4. Floods |
-| cc68929e2 | Models and prices as the real API 68 has them |
-| a628be79c | Two more tests; **one of them failed in this commit** |
-| b16968541 | That test corrected |
+| 1 | The codec alone turns `facing` (`pi/2 - facing`, both ways) |
+| 2 | A fiend that caught a Wander guest stays until their Pose says Battle, 1,000 ms at most |
+| 3 | Without a floor to ask, fiends stand still |
+| 4 | Typing (64) no longer protects, from fiends or in a Hunt |
+| 5 | Where random battles are off, hunters and Wander guests start none |
+| 6 | An id leaves `fought` once a Set lacks it, also during our battle |
+| 7 | Random battles come back first; every removal is guarded |
+| 8 | Comment rewritten |
+| 9 | `host_zone` removed |
+| Pin | A pin on the host counts for nothing, as in `lib/follow.lua` |
 
-## Blocking the integration
-
-**`battle_sync.begin(label, first_strike)` exists in no lane** (seven searched). Without it `caps2()` is 0 and no fiend walks. The strike
-goes out as `"party"`, `"fiends"` or nil, the words API 61's events use.
-
-## Where the brief and the real thing differ
-
-- **Targeted Set (kind 6)** ends in one `u32` target for all its fiends, not one a fiend. The desktop mod's design says so, and all
-  251,830 channel 4 messages in the local recordings have the brief's other layouts and this one.
-- **`encounters.zone`** (API 63) gives `groups[].formations[]{ id, weight, label }` and no monsters. Both shapes are read. Groups with a
-  rate are merged, since it does not say which part of the room the player is in.
-- **So the first fiend of each kind is a label, not a figure.** The model is learned from `state.enemies` in a battle with that formation.
-  To show models at once, API 63 would have to name the monsters.
-- **`field.figure`** (API 68) takes the model's number, 1 to 999. A monster's id is `0x1000` plus that number.
-- There is no `fiends-vectors.json`. The bytes in the tests are written by hand, and one test reads a desktop recording.
-
-## Wiring
-
-- `fiends = Fiends.new{ room, send, pose, own }`, `hunt = Hunt.new{ room, send, pose, fiends, pin }`. `pose(id)` is `avatars.last[id]`,
-  `own()` our own `caps2`, `pin(id)` writes `fiend_master` into the settings.
-- Give both ticks **a frame handler of their own**, after `main.lua`'s: each handler has its own 20,000 steps, and `main.lua` is near its
-  limit. In it: `hunt:tick(now, state)`, then `fiends:tick(now, state)`.
-- Each Relayed on channel 4 goes to `fiends:offer(from, body)` as it is taken from the link. `room:skim` drops them today.
-- Room events go to `hunt:event(name, id)`, then `fiends:event(name, id)`; `battle_end`'s result to `fiends:battle_end(result)`.
-- **`encounters.set` needs one owner.** `mp-plugin-follow` switches random battles off for guests, asks once and remembers it. When the
-  fiends end, `Fiends` gives them back, and that guest has battles again. Pass both an `encounters` whose `set` keeps each one's wish and
-  tells the game "no" while either wants none. Give `Follow` `fiends_active = function() return fiends.on end`.
-- The Pose must claim `caps2` 0x20 (0x30 with fiend seats), or fiends stay off for all.
-- `hunt:hides(id)`: do not draw that member's avatar. `hunt:secret(id)`: no tag, arrow, place or follow for them.
-- `mod.toml` needs `api = 68` and `shared_battle = true`.
-- `hunt:carry(formation)` and `hunt:cycle(1 or -1)` have no key or button yet.
-
-## Tests
-
-At b16968541:
+Also: a Wander guest is not touched for 2.5 s after their battle. A Spawn's steps are counted.
 
 | Check | Result |
 |---|---|
-| `tools/unity.sh check` | "FFXU compile ok" |
-| `tools/unity.sh test EditMode` with the brief's filter | 318 tests: 315 passed, 0 failed, 3 skipped |
-| of those, `MultiplayerFiendsTests` | 141 passed, with a desktop recording given in `FFXU_TEST_FIENDS_RECORDING`; without it one is skipped |
-| `check-test-filter.py`, the brief's command | **exit 1**: it misses `MultiplayerPresenceTests` |
-| the same with `--base lane/mp-plugin-presence` | exit 0 |
-| `check-privacy.py` | clean before every commit |
+| New tests, old libraries (quick runner) | 144 passed, **35 failed** |
+| New tests, new libraries (quick runner) | **179 passed, 0 failed** |
+| 23 rules broken one at a time | all caught, one only after 2de4ac9c6 |
+| `unity.sh test EditMode`, the brief's filter and recording | 356: **353 passed, 0 failed**, 3 skipped (they need a relay program or its vectors) |
+| `unity.sh check` | "FFXU compile ok" at e099b09a0. Not run at 2de4ac9c6 (tests only), which the EditMode run compiled |
+| `check-test-filter.py`, base 8367fbdb4 | exit 0 |
+| `check-privacy.py` | clean |
 
-- The filter command compares with `ffxu-dev`, so it also wants the parent branch's test class. It was
-  **not run in Unity here**. In the quick runner 34 of its tests pass, 22 stop with `MissingMethodException` (no engine there) and 1 is
-  skipped. This lane only adds files, and neither `main.lua` nor that class names them.
-- The 3 skipped are in `MultiplayerModTests`: two need a relay program and one the relay's vectors.
-- 19 rules were broken one at a time in a copy. The tests caught 17; the other two got the tests in the last two commits.
+- Two simulated games, 20, 60 and 80 ms each way, guest running at 37 and 63 units/s: 24 of 24 battles each (at 20 ms before the
+  fix too).
+- A facing under a millionth of a radian may not come back to the byte.
+- 120 mixed messages in a frame take 11,131 steps; the first brief said 10,000.
 
-Each item's tests failed before its code (quick runner outside Unity): item 1 23 failed, item 2 50, Hunt 34, API 68 38. Then all passed.
+## For the integration
 
-## Steps in a frame (a call is never stopped under 20,000)
+- **`battle_sync.begin(label, first_strike)` was in no lane when searched.** Without it no fiend walks. It must refuse in a menu, talk or cutscene.
+- **`encounters.set` needs one owner**: `mp-plugin-follow` sets it too.
+- Both ticks in a frame handler of their own, the hunt's first; room events in the same order.
+- Channel 4: `fiends:offer(from, body)`. `battle_end`: `fiends:battle_end(result)`.
+- Pose `caps2`: 0x20 (0x30 with fiend seats). `mod.toml`: `api = 68`, `shared_battle = true`.
+- `hunt:hides(id)`: no avatar. `hunt:secret(id)`: no tag, arrow, place or follow. `hunt:carry`, `hunt:cycle`: no key yet.
+- A formation's first fiend is a label until a battle teaches its model.
 
-| Load | Most |
-|---|---|
-| 120 Sets of 32 fiends in one frame, both ticks | 9,640 |
-| 120 mixed messages with noise in one frame | 11,152 |
-| 30 a frame, what the relay lets one member send at 10 fps | 8,560 |
-| A tick without a flood | 6,672 |
-
-**The 120 mixed messages are over the brief's 10,000**; the test allows 12,000. The work a tick counts was at least the steps it took in 240
-seeded runs of 6,000 frames.
-
-A host tells of its fiends 10 times a second with 4 of them at 30 fps. With 12 it is 5 times at 30 fps and 1.6 times at 10 fps, since the
-work is shared out over frames. A flood does not change that.
-
-## Choices to know about
-
-- In a Wander room whoever touches a fiend fights alone, and only a formation that their own game has in that place.
-- A fault in either module ends the fiends or the hunt until the next room, gives random battles back and logs why.
-- No sound, no heartbeat on the map, and fiends use the `ping` icon there.
-- `git merge-tree` finds no conflict with the chat, marks, coop, fiendmaster, host and follow branches.
-
-Left in `.scratch/mp-plugin-fiends/` (not committed): the quick runner, its red and green logs, and the cost probes.
+Left in `.scratch/`: runner, logs, scripts.
