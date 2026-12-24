@@ -1,50 +1,52 @@
-ready 55ab404c0915b71567c75816bfaa92fd2afac868
+ready f6888935d3ecf94bd0a9ad37c2d872e123ab8ae3
 
-# mp-plugin-overdrive: `lib/overdrive.lua`
+# mp-plugin-overdrive: `lib/overdrive.lua`, fix round 1
 
-Only a character's player plays their Overdrive; every other game goes on with that result. Tested between made-up games.
-**No real game has run it**, and nothing calls it yet. `mod.toml` is untouched.
+Review 1's six findings are fixed. **No real game has run it**; nothing calls it yet. `mod.toml` is untouched.
 
-| Item | Commit | Failed first |
+| # | Fix | Tests red before |
 | --- | --- | --- |
-| 1. Limit and Reel | 6db0fff74 | 19 of 19 |
-| 2. controller, whose word counts | a1653828a | 43 written before it; 7 more came with it or after |
-| 3. rooms, handover, floods | ffcd3226b | floods 9 of 9, two ordering faults; the room tests had no red run |
-| 4. last results of a battle that ends | 55ab404c0 | 1 of 1 |
+| 1, 6 | actors worked out once a tick; 8 events a tick, not 16, when others' results came | 3 |
+| 2 | the eighth malformed result mutes, not the first | 1 |
+| 3 | a refused result takes no place; early reels are kept by their spins | 11 |
+| 4 | a host let go of asks again after 1, 2, 4 ... 256 ticks; a battle that began unheld answers `false` and sets `off` | 7 |
+| 5 | results lost to the cap are logged once a player and battle; they are still lost | 1 |
 
-## Checks, at 55ab404c0
+**Flood**, Take turns, 6 senders, 60 runs at the game's 2 ms (before: run outside Unity):
+
+| Messages | Before | Now | Bar |
+| --- | --- | --- | --- |
+| 24 | 26,371 steps, 28 stopped | 8,334, 0 stopped | 10,000 |
+| 200 | 32,179 steps, 53 stopped | 14,430, 0 stopped | 18,000 |
+
+With 32 events of our own as well: 17,840. Older floods: 9,976 at worst.
+
+## Checks, at f6888935d
 | Command | Result |
 | --- | --- |
-| `unity.sh test EditMode`, the brief's filter and `MultiplayerPresence` | 350: 346 passed, 0 failed, 4 skipped (they need a relay or its vectors); `MultiplayerOverdriveTests` 96 of 96 |
-| `check-test-filter.py`, the brief's filter | **exit 1**: it leaves out `MultiplayerPresenceTests`, which came with the parent branch |
-| the same with `MultiplayerPresence` | exit 0 |
-| `unity.sh check` | exit 0, compile ok |
+| `unity.sh check` | `FFXU compile ok`, exit 0 |
+| `check-test-filter.py --base 8367fbdb4` | exit 0 |
+| `unity.sh test EditMode`, the brief's filter | 374: 370 passed, 0 failed, 4 skipped (need a relay or its vectors); `MultiplayerOverdriveTests` 120 of 120 |
 | `check-privacy.py` | clean, exit 0 |
-| 26 planted faults (`mutate.py`) | all caught |
-| the tests over `lane/mp-overdrive`'s built API 64, outside Unity (`real64/run.sh`) | 96 passed |
+| planted faults (`mutate.py`) | 45 of 47 caught; the other 2 remove a doubled guard |
 
-The reference docs have no Limit or Reel vectors; the tests spell the bytes out.
-
-**Steps:** 200 hostile messages in a frame: 9,975 at worst, just under 10,000 (the test's own loop is 4,423). With 16 events of
-our own as well: 15,121; a mod is never stopped under 20,000.
+Outside Unity:
+- The tests over mp-overdrive's built API 64: 120 passed.
+- 600 random rooms: no split, none stuck. With false reels: no split, 3 stuck, each by a sender past its own cap.
 
 ## For `mp-plugin-integrate`
-- `api = 64`. `Overdrive.new{ send =, log =, say =, changed = }`.
-- **Host: `standby(true)` once its battles would be shared.** API 64 shares only battles that begin while armed, and a host's
-  begins before it has a number.
-- `on_battle_start(id, me, seats, take_turns, host)`: guest before `apply_start`, host at `starting`.
-- `on_seats_changed(seats, host)`: at each `Seat` and new host.
-- `on_turn(id)`: not in the brief; Take turns needs it at each party menu point.
-- `on_wire(from, payload)`: in the same row as `Seat`, or games judge differently. `room:listen` must admit 22 and 302 bytes.
-- `tick()` each frame after the messages; `on_battle_end()`; `reset()` out of the room.
-- HUD: `waiting_for_overdrive`, `off`.
-- A member whose game lacks API 64 plays its own mini-games, and the battles split. Nothing here checks for that.
+- **Host: `standby(true)` before its battles.** Without it `on_battle_start` now answers `false`. `standby` may answer
+  `false, why`; `tick()` goes on asking.
+- It now calls `overdrive_sync.status` too.
+- `on_battle_end()` with 32 events waiting: up to 15,017 steps.
+- Other wiring: this file at b093dcb6c.
+
+## For M4: differences from the desktop mod (found by review 1)
+- The host's result counts for a seat somebody holds. The desktop takes it only for an empty seat or the host's own.
+- Under Take turns anyone of the round may give the first result. The desktop also checks whose mini-game it is.
 
 ## Known limits
-- Reels follow the lead's new rule (each spin whole or not at all, one ran). `lane/mp-overdrive` has it only
-  uncommitted: at dd9c67b9d FFXU still refuses Attack, Status and Aurochs Reels.
-- The host's word counts for any character, as the brief has it, even while its player is there.
-- A timeout is each game's own miss and is not sent.
-- After 8 malformed results a player is not heard in that battle.
+- Within 256 ticks of a new hold, a host's battle may be called not shared if the mod hears of it before FFXU counts it.
+- Finding 3 rests on mp-overdrive's uncommitted refusal of other reels.
 
-Left in `.scratch/mp-plugin-overdrive/`: logs, `harness/`, `real64/`, `mutate.py`, `verify.sh`.
+Left in `.scratch/mp-plugin-overdrive/`: logs (`fix1-*`, `v-*`), `harness/`, `real64/`, `mutate.py`, `verify.sh`.
