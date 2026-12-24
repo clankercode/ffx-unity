@@ -2004,6 +2004,46 @@ namespace FFXU.Tests
             Assert.That(e[9].Say("#STARTS == 1 and STARTS[1].block ~= nil"), Is.EqualTo("true"));
         }
 
+        /// <summary>Our noes to a crowd come back to us too, and after a stall of the link many at once.</summary>
+        [Test]
+        public void TheEchoesOfOurOwnNoesPushOutNothingOfTheDuel([Values(8, 20)] int noes)
+        {
+            var d = new Duelists(_dir, more: 14);
+            d.Agree();
+            uint id = uint.Parse(d[9].Say(Duelists.Id));
+            void Echoes() { for (int i = 0; i < noes; i++) d[9].Give(9, Decline((20u + (uint)(i % 14)) << 16 | 1, 2)); }
+            Assert.That(d[9].Say("duels:pick(0)"), Is.EqualTo("true"));
+            Echoes();
+            d[9].Give(9, Pick(id, 0, 0));
+            d[9].Frame();
+            Assert.That(d[9].Say("duels.duel.draft.a"), Is.EqualTo("0"), "our pick counts behind them, as it does in the other game");
+        }
+
+        [Test]
+        public void AHollowStreamAmongTheEchoesOfOurNoesStaysUnderTheFramesBudget([Values(2, 8, 32)] int noes, [Values("pick", "ready")] string kind)
+        {
+            var d = new Duelists(_dir, more: 14, watching: 8);
+            d.Agree();
+            var me = d[7];
+            uint id = uint.Parse(me.Say(Duelists.Id));
+            byte seq = 0;
+            foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) me.Give(who, Pick(id, seq, seq++));
+            me.Frame();
+            me.Most = 0;
+            me.Give(9, Packed(id, 3, Hollow()));
+            for (int frame = 0; frame < 6; frame++)
+            {
+                for (int i = 0; i < noes; i++) me.Give(7, Decline((20u + (uint)(i % 14)) << 16 | 1, 2));
+                for (int i = frame == 0 ? 1 : 0; i < 2; i++) me.Give(9, kind == "pick" ? Pick(id, (byte)i, 3) : Ready(id));
+                for (int i = 0; i < 98 - noes; i++) { uint from = 20u + (uint)(i % 14); me.Give(from, Challenge((from << 16) + (uint)(frame * 200 + i + 1), 7)); }
+                me.Frame();
+            }
+            Assert.That(me.Most, Is.LessThan(FloodSteps));
+            me.Frame();
+            me.Frame();
+            Assert.That(me.Closed, Is.EqualTo("6 by 7 winner nil"), "and it is read in the end");
+        }
+
         private static void LongestTeams(Duelists d)
         {
             foreach (var c in d.All)
