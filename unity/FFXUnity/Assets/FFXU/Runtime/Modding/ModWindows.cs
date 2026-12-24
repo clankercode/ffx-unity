@@ -1002,11 +1002,9 @@ namespace FFXU.Modding
                             // dropped: where it meets the HUD's keep-out, it is moved clear from here in a smooth step
                             v.AvoidPlaced = true;
                             _host.WindowMoved(v.Window, pos.x, pos.y);
-                            KeepNameEntryKeys();
                         },
                         () =>
                         {
-                            KeepNameEntryKeys();
                             if (v.Window == null || !v.Window.Collapsible || !v.Window.Draggable) return;
                             _host.ToggleFold(v.Window);
                             ApplyFold(v);
@@ -1019,6 +1017,9 @@ namespace FFXU.Modding
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
                     root.RegisterCallback<PointerDownEvent>(_ => { if (v.Window != null) _texts.WindowPressed(v.Window); }, TrickleDown.TrickleDown);
                     root.RegisterCallback<PointerUpEvent>(_ => KeepNameEntryKeys());
+                    // lane B610: what takes the pointer for a press (the title, the grip, the [×], a scrollbar, a chart's node) keeps
+                    // its release from the root, which hears it let the pointer go
+                    root.RegisterCallback<PointerCaptureOutEvent>(_ => KeepNameEntryKeys(), TrickleDown.TrickleDown);
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
@@ -1453,7 +1454,7 @@ namespace FFXU.Modding
                     scroll.style.flexShrink = 1;
                     var w = v.Window;
                     int idx = index;
-                    var flow = new FlowView(nodeId => { _host.ClickNode(w, idx, nodeId); KeepNameEntryKeys(); });
+                    var flow = new FlowView(nodeId => _host.ClickNode(w, idx, nodeId));
                     v.FlowViews[idx] = flow; // Layout made its place
                     return scroll;
                 }

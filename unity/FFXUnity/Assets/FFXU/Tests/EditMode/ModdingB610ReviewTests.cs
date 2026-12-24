@@ -81,6 +81,10 @@ namespace FFXU.Tests
                   {'button', 'N', on_click = function() ffxu.log('next') end} } })");
             var create = typeof(VisualElement).Assembly.GetType("UnityEngine.UIElements.UIElementsUtility").GetMethods(B610Any)
                 .Where(m => m.Name == "CreateEvent").OrderBy(m => m.GetParameters().Length).First();
+            // the panel's record of the buttons down is one for all tests, and some leave a press without its release
+            var buttons = typeof(VisualElement).Assembly.GetType("UnityEngine.UIElements.PointerDeviceState");
+            TestContext.WriteLine("buttons left down by earlier tests: " + buttons.GetMethod("GetPressedButtons", B610Any).Invoke(null, new object[] { PointerId.mousePointerId }));
+            buttons.GetMethod("ReleaseAllButtons", B610Any).Invoke(null, new object[] { PointerId.mousePointerId });
             void Send(EventType type, int button, Vector2 at)
             {
                 using var e = (EventBase)create.Invoke(null, new object[] { new UnityEngine.Event { type = type, button = button, mousePosition = at } });
@@ -114,9 +118,9 @@ namespace FFXU.Tests
         /// <summary>Beside the airship's password screen a click on anything in a mod's window leaves the keys with the box.</summary>
         [Test]
         public void B610ReviewThePasswordBoxKeepsTheKeysAfterAClick(
-            [Values("button", "list", "section", "card", "tab", "flow", "title", "section let go elsewhere")] string which)
+            [Values("button", "list", "section", "card", "tab", "flow", "title", "close", "grip", "scrollbar", "section let go elsewhere")] string which)
         {
-            Write("air", "ffxu.ui.window('w', { title = 'Air', width = 320, collapsible = true, draggable = true, show = { 'field', 'password' }, items = {\n" +
+            Write("air", "ffxu.ui.window('w', { title = 'Air', width = 320, height = 160, resizable = true, closable = true, collapsible = true, draggable = true, show = { 'field', 'password' }, items = {\n" +
                 "  { 'button', 'Go', on_click = function() end }, { 'section', 'S', on_toggle = function() end },\n" +
                 "  { 'cards', { { title = 'A' } }, on_select = function() end }, { 'tabs', { { id = 'a', label = 'A' } }, on_click = function() end },\n" +
                 "  { 'list', { 'L' }, on_select = function() end }, { 'flow', { nodes = { { id = 'a' } }, on_click = function() end } } } })", Toml("air", 58));
@@ -147,6 +151,9 @@ namespace FFXU.Tests
                 "list" => items[4].Q<Button>(),
                 "flow" => root.Q("flow-node-a"),
                 "title" => root.Q<Label>(className: "ui-title"),
+                "close" => root.Q<Button>("mod-window-close"),
+                "grip" => root.Q("mod-window-resize"),
+                "scrollbar" => root.Q<ScrollView>(name: "mod-body-scroll").verticalScroller.slider.Q("unity-dragger"),
                 _ => items[1],
             };
             Vector2 at = which == "section let go elsewhere" ? new Vector2(900, 600) : e.worldBound.center;
