@@ -19,7 +19,8 @@
 //! hashed fields too: named in `FFXU_DESKTOP_REPLAY_TRACE`, its rows are used where they hash to what was sent.
 //!
 //! Cheats that were on in the desktop game are in no message. `FFXU_DESKTOP_REPLAY_CHEATS` names them, with commas:
-//! `party-invincible`, `always-crit`.
+//! `party-invincible`, `always-crit`, `damage-99999`. Each is on for the whole battle; or `name@A-B`, from the update
+//! turn A was accepted in (0: from the start) to the one turn B was (nothing after the dash: to the end).
 
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
@@ -529,6 +530,11 @@ impl Hashed {
         if no_cues { h } else { fnv1a(h, &[self.cues]) }
     }
 
+    /// The cue count that alone makes this state's hash `hash`, if one does: one in 2^24 by chance.
+    fn cues_for(&self, hash: u32) -> Option<u8> {
+        (0..=u8::MAX).find(|&cues| Self { cues, ..self.clone() }.hash(false) == hash)
+    }
+
     fn differs(&self, other: &Self) -> Vec<String> {
         let mut out = Vec::new();
         let slots: std::collections::BTreeSet<_> = self.actors.iter().chain(&other.actors).map(|a| a.0).collect();
@@ -561,6 +567,7 @@ impl Hashed {
 #[derive(Clone)]
 struct Traced {
     turn: u32,
+    actor: u32,
     hashed: Hashed,
     /// The random streams when it was hashed.
     brnd: Vec<u32>,
@@ -570,7 +577,9 @@ struct Traced {
 /// oldest logs and 0 in them.
 fn traced(line: &str) -> Option<Traced> {
     let rest = line.split_once("hash trace turn ")?.1;
-    let turn = rest.split(' ').next()?.parse().ok()?;
+    let mut head = rest.split([' ', ':']);
+    let turn = head.next()?.parse().ok()?;
+    let actor = head.nth(1)?.parse().ok()?;
     let (actors, tail) = rest.split_once("brnd= [")?;
     let (brnd, tail) = tail.split_once(']')?;
     let brnd = brnd.split_whitespace().map(|w| u32::from_str_radix(w, 16).ok()).collect::<Option<Vec<_>>>()?;
@@ -589,7 +598,7 @@ fn traced(line: &str) -> Option<Traced> {
             _ => {}
         }
     }
-    Some(Traced { turn, hashed, brnd })
+    Some(Traced { turn, actor, hashed, brnd })
 }
 
 #[test]
@@ -602,12 +611,14 @@ fn a_trace_row_is_what_was_hashed() {
     };
     let row = format!("x: hash trace turn 12 actor 20:  {}{}brnd= [0000000a ffffffff] cues=3", actor(0, 1), actor(0x15, 2));
     let t = traced(&row).unwrap();
-    assert_eq!((t.turn, &t.brnd, t.hashed.cues), (12, &vec![10, u32::MAX], 3));
+    assert_eq!((t.turn, t.actor, &t.brnd, t.hashed.cues), (12, 20, &vec![10, u32::MAX], 3));
     let bytes = [vec![1; FIELDS_LEN], vec![2; FIELDS_LEN], vec![0, 0]].concat();
     let h = fnv1a(2_166_136_261, &bytes);
     assert_eq!((t.hashed.hash(true), t.hashed.hash(false)), (h, fnv1a(h, &[3])));
     let tap = [vec![0], vec![1; FIELDS_LEN], vec![0x15], vec![2; FIELDS_LEN], vec![0, 0, 3]].concat();
     assert!(Hashed::of_tap(&tap) == t.hashed);
+    assert_eq!(t.hashed.cues_for(fnv1a(h, &[7])), Some(7));
+    assert_eq!(t.hashed.cues_for(h ^ 0x100), None);
     let mut other = t.hashed.clone();
     other.actors[1].1[2 + 8 + 2] = 9;
     other.cues = 4;
@@ -670,10 +681,10 @@ struct Event {
     c: u32,
     reserved: u32,
 }
-const TURN: u32 = 2;
 const REFUSED: u32 = 5;
 const READY: u32 = 6;
 const BEGAN: u32 = 7;
+const COMMAND_GIVEN: u32 = 9;
 /// A seat's owner: another game's player.
 const REMOTE: u8 = 2;
 
@@ -700,6 +711,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
+    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
 
@@ -709,6 +721,48 @@ const BRND: u32 = 0x0113_5ee0;
 /// The game's debug bytes: the party takes no damage; every hit is a critical one.
 const PARTY_INVINCIBLE: u32 = 0x0112_a8f9;
 const ALWAYS_CRIT: u32 = 0x0112_a90d;
+const DAMAGE_99999: u32 = 0x0112_a910;
+/// The stream the camera's and the motions' draws come from, whose number follows the frames. ParityV2 is for it.
+const COSMETIC: usize = 2;
+
+/// A cheat byte, and the turns it goes on and off at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cheat {
+    addr: u32,
+    on: u32,
+    off: Option<u32>,
+}
+
+impl Cheat {
+    fn read(list: &str) -> Vec<Self> {
+        let one = |cheat: &str| {
+            let (name, turns) = cheat.split_once('@').unwrap_or((cheat, "0-"));
+            let addr = match name {
+                "party-invincible" => PARTY_INVINCIBLE,
+                "always-crit" => ALWAYS_CRIT,
+                "damage-99999" => DAMAGE_99999,
+                _ => panic!("{CHEATS}: no cheat {name}"),
+            };
+            let (on, off) = turns.split_once('-').unwrap_or_else(|| panic!("{CHEATS}: {cheat}: name@A-B"));
+            let turn = |t: &str| t.parse().unwrap_or_else(|_| panic!("{CHEATS}: {cheat}: no turn {t:?}"));
+            Self { addr, on: turn(on), off: (!off.is_empty()).then(|| turn(off)) }
+        };
+        list.split(',').filter(|c| !c.is_empty()).map(one).collect()
+    }
+}
+
+#[test]
+fn cheats_are_read() {
+    assert_eq!(Cheat::read(""), []);
+    assert_eq!(
+        Cheat::read("party-invincible,damage-99999@3-,always-crit@0-77"),
+        [
+            Cheat { addr: PARTY_INVINCIBLE, on: 0, off: None },
+            Cheat { addr: DAMAGE_99999, on: 3, off: None },
+            Cheat { addr: ALWAYS_CRIT, on: 0, off: Some(77) }
+        ]
+    );
+}
 
 /// The game under test, parked.
 struct Play(*mut Game);
@@ -805,12 +859,22 @@ impl Play {
         p
     }
 
-    fn cheat(&self, addr: u32) {
-        assert_eq!(unsafe { ffxu_eval_write(self.0, addr, [1u8].as_ptr(), 1) }, 1);
-        self.step();
+    fn byte(&self, addr: u32) -> u8 {
         let mut now = [0u8];
         assert_eq!(unsafe { ffxu_eval_read(self.0, addr, now.as_mut_ptr(), 1) }, 1);
-        assert_eq!(now, [1], "the cheat at {addr:#x} did not take");
+        now[0]
+    }
+
+    /// Turns the cheats of turn `turn` on or off, before the next update.
+    fn cheat(&self, cheats: &[Cheat], turn: u32) {
+        for c in cheats {
+            for (at, value) in [(Some(c.on), 1u8), (c.off, 0)] {
+                if at == Some(turn) {
+                    assert_eq!(unsafe { ffxu_eval_write(self.0, c.addr, [value].as_ptr(), 1) }, 1);
+                    eprintln!("  cheat {:#x} is {value} from turn {turn} on", c.addr);
+                }
+            }
+        }
     }
 
     fn stop(self) {
@@ -851,8 +915,9 @@ fn streams(a: &[u32], b: &[u32]) -> Vec<usize> {
 }
 
 impl Play {
-    /// Drives `s` up to the battle's first update, with every party seat played elsewhere.
-    fn begin(&self, s: &DesktopStart) {
+    /// Drives the battle up to its first update, with every party seat played elsewhere and every command of the
+    /// recording waiting for its turn.
+    fn begin(&self, s: &DesktopStart, commands: &[DesktopCommand]) {
         assert_eq!(unsafe { ffxu_battle_sync_arm(self.0, 1, 0) }, 1);
         let mut seats = [0u8; 0x1c];
         seats[..0x12].fill(REMOTE);
@@ -875,13 +940,11 @@ impl Play {
         eprintln!("  driven: label {:08x}, first strike {}, block differs at {differ:x?}", now.scene, now.first_strike);
         self.step_until(3000, "the barrier", || !self.told(READY).is_empty());
         eprintln!("  streams the load moved here: {:?}", streams(&start.brnd, &self.brnd()));
-        for cheat in std::env::var(CHEATS).unwrap_or_default().split(',').filter(|c| !c.is_empty()) {
-            self.cheat(match cheat {
-                "party-invincible" => PARTY_INVINCIBLE,
-                "always-crit" => ALWAYS_CRIT,
-                _ => panic!("{CHEATS}: no cheat {cheat}"),
-            });
-            eprintln!("  cheat: {cheat}");
+        let battle = self.status().battle;
+        for c in commands {
+            let (block, len) = (c.block.as_ptr(), COMMAND as u32);
+            let said = unsafe { ffxu_battle_sync_submit(self.0, battle, c.turn, c.actor.into(), block, len, c.gil) };
+            assert_eq!(said, 0, "the command of turn {} actor {}", c.turn, c.actor);
         }
         assert_eq!(unsafe { ffxu_battle_sync_go(self.0) }, 1);
         self.step_until(600, "the battle after Go", || !self.told(BEGAN).is_empty());
@@ -915,24 +978,122 @@ fn host_hashes(id: u32, b: &Shared) -> &[(u32, u32)] {
     b.hashes.get(&(id >> 16)).or_else(|| b.hashes.values().next()).map_or(&[], Vec::as_slice)
 }
 
+/// A battle in which nothing is accepted for so many updates goes no further: it waits for a command the recording does
+/// not have, or shows its Game Over.
+const QUIET: u32 = 3000;
+
+impl Play {
+    /// Plays on until `turns` turns were accepted, the battle ends or nothing happens any more; why it stopped.
+    /// `streams` gets the random streams after each turn's update.
+    fn play_on(&self, turns: u32, cheats: &[Cheat], streams: &mut BTreeMap<u32, Vec<u32>>) -> &'static str {
+        let (mut last, mut quiet) = (0, 0);
+        self.cheat(cheats, 0);
+        loop {
+            let s = self.status();
+            for turn in last + 1..=s.turn {
+                self.cheat(cheats, turn);
+                streams.insert(turn, self.brnd());
+            }
+            if s.turn >= turns {
+                return "every recorded turn was played";
+            } else if s.running == 0 {
+                return "the battle ended here";
+            } else if quiet == QUIET {
+                return "no turn came any more";
+            }
+            quiet = if s.turn == last { quiet + 1 } else { 0 };
+            last = s.turn;
+            self.step();
+        }
+    }
+}
+
+/// One turn of both games.
+struct Pair<'a> {
+    turn: u32,
+    expected: Option<u32>,
+    here: Option<&'a (u32, u32, u32, Hashed)>,
+    desktop: Option<&'a Traced>,
+    /// The random streams that differ after its update.
+    streams: Option<Vec<usize>>,
+}
+
+impl Pair<'_> {
+    /// Equal; or equal but for the command cue count, with the desktop's.
+    fn verdict(&self) -> Result<Option<u8>, &'static str> {
+        let (Some(expected), Some((_, _, got, state))) = (self.expected, self.here) else { return Err("one side only") };
+        if expected == *got {
+            return Ok(None);
+        }
+        state.cues_for(expected).map(Some).ok_or("DIFFERS")
+    }
+
+    fn tell(&self) {
+        let or = |v: Option<String>| v.unwrap_or_else(|| "-".to_owned());
+        eprintln!(
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            self.turn,
+            or(self.desktop.map(|d| d.actor.to_string())),
+            or(self.here.map(|h| h.1.to_string())),
+            or(self.expected.map(|h| format!("{h:08x}"))),
+            or(self.here.map(|h| format!("{:08x}", h.2))),
+            match self.verdict() {
+                Ok(None) => "equal".to_owned(),
+                Ok(Some(n)) => format!("cue count only: {n}, here {}", self.here.unwrap().3.cues),
+                Err(why) => why.to_owned(),
+            },
+            or(self.streams.as_ref().map(|s| format!("{s:?}")))
+        );
+    }
+}
+
 /// The child: battle `id` of the recording.
 fn play(id: u32, folder: &Path) {
     let r = read_recording(&PathBuf::from(std::env::var_os(RECORDING).unwrap()));
     let b = &r.battles[&id];
+    let hashes = host_hashes(id, b);
     let p = Play::boot(folder);
-    p.begin(b.start.as_ref().unwrap());
-    p.step_until(3000, "the first turn", || !p.told(TURN).is_empty());
-    let brnd = p.brnd();
+    p.begin(b.start.as_ref().unwrap(), &b.commands);
+    let cheats = Cheat::read(&std::env::var(CHEATS).unwrap_or_default());
+    let mut brnd = BTreeMap::new();
+    let why = p.play_on(hashes.last().unwrap().0, &cheats, &mut brnd);
+    // a cheat that is on to the end took, and nothing of the game's put it out
+    assert!(cheats.iter().all(|c| p.byte(c.addr) == u8::from(c.off.is_none())), "a cheat did not take");
+    let given = p.told(COMMAND_GIVEN).iter().filter(|e| e.c == 1).count();
     p.stop();
     let own = tapped(Path::new(&std::env::var_os("FFXU_BATTLE_TAP_RECORD").unwrap()));
-    let (turn, actor, got, state) = &own[0];
-    let expected = host_hashes(id, b)[0];
-    assert_eq!((*turn, expected.0), (1, 1));
-    let same = if *got == expected.1 { "equal" } else { "DIFFERS" };
-    eprintln!("TURN 1 of {id:08x}: actor {actor}, expected {:08x}, got {got:08x}: {same}", expected.1);
-    if let Some(d) = desktop_state(&read_trace(), 1, expected.1) {
-        d.hashed.differs(state).iter().for_each(|d| eprintln!("  {d}"));
-        eprintln!("  streams that differ after turn 1's update: {:?}", streams(&d.brnd, &brnd));
+    let trace = read_trace();
+    let last = own.len().max(hashes.last().unwrap().0 as usize) as u32;
+    let pairs = (1..=last).map(|turn| {
+        let expected = hashes.iter().find(|h| h.0 == turn).map(|h| h.1);
+        let desktop = expected.and_then(|h| desktop_state(&trace, turn, h));
+        let streams = desktop.zip(brnd.get(&turn)).map(|(d, here)| streams(&d.brnd, here));
+        Pair { turn, expected, here: own.iter().find(|t| t.0 == turn), desktop, streams }
+    });
+    let pairs: Vec<_> = pairs.collect();
+    eprintln!("BATTLE {id:08x}: {why}; {given} of {} commands given", b.commands.len());
+    eprintln!("| turn | actor, desktop | actor, here | expected | got | | streams apart |\n|---|---|---|---|---|---|---|");
+    pairs.iter().for_each(Pair::tell);
+    let hashes_equal = pairs.iter().take_while(|p| p.verdict() == Ok(None)).count();
+    let states_equal = pairs.iter().take_while(|p| p.verdict().is_ok()).count();
+    eprintln!(
+        "VERDICT {id:08x}: {} recorded turns; the first {hashes_equal} hashes are equal, and the first {states_equal} \
+         turns but for the command cue count",
+        hashes.len()
+    );
+    // read after the turn's update here, at the hash there: what the rest of that update draws is apart for one turn
+    let apart = |p: &Pair| p.streams.as_ref().is_some_and(|s| s.iter().any(|&k| k != COSMETIC));
+    let seen = pairs[..states_equal].iter().filter(|p| p.streams.is_some()).count();
+    let turns: Vec<_> = pairs[..states_equal].iter().filter(|p| apart(p)).map(|p| p.turn).collect();
+    let twice = turns.windows(2).filter(|t| t[1] == t[0] + 1).count();
+    eprintln!(
+        "STREAMS: in {seen} equal turns with a trace, streams other than {COSMETIC} are apart in turns {turns:?}, \
+         {twice} times in two turns running"
+    );
+    let Some(split) = pairs.get(states_equal) else { return };
+    eprintln!("FIRST SPLIT: turn {}", split.turn);
+    if let (Some(d), Some(h)) = (split.desktop, split.here) {
+        d.hashed.differs(&h.3).iter().for_each(|d| eprintln!("  {d}"));
     }
 }
 
