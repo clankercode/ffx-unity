@@ -3971,14 +3971,26 @@ of [API 60](#api-version-60), and so is everything it says about poses, playout,
 - `f:set{ fiend = N }` makes it another fiend. A figure stays what it was made as: `f:set{ model = 1 }` on a fiend answers
   `false, "this figure is a fiend"`, and the other way round. Giving both `model` and `fiend` is an error, and so is a `fiend`
   that is not a number; a number that cannot be one is refused with `"fiend must be 1 to 999"`.
-- **Motion.** A fiend plays the motion it stands in, also while it moves: the game's files name no walk for them. The few
-  models without a stance that fits them (parts, props, `m248` to `m250`) keep their rest pose,
-  set on the ground.
-- **Flyers** beat their wings where their feet would be. To let one hover, pose it more than 4 units over the floor (a smaller
-  `y`); nearer than that a figure is set on the ground.
+- **Motion.** A fiend plays the motion it stands in, also while it moves, so it slides rather than steps. Only three models'
+  files name a walk and a run (`m112`, `m124`, `m250`), and those are not played yet. The few models without a stance that fits
+  them (parts, props, `m248` to `m250`) keep their rest pose.
+- **On the ground.** Pose a fiend at the floor's height and it stands on it. Many models have their origin in the middle of
+  the body, so the host looks for the lowest point of the whole stance (or of the rest pose) once and raises the model until that
+  rests on the ground. Do not add a height of your own for this. A model that is over the ground of itself is left there,
+  never pulled down.
+- **Flyers** are raised the same way, so a bird beats its wings with its feet or tail just over the ground. To let one hover, pose it
+  more than 4 units over the floor (a smaller `y`): its lowest point is then that far up. Nearer than that a figure is set on
+  the ground.
+- **Tags** hang over the highest point the stance reaches, with or without a skinned body.
 - **A number the game has no monster for**, or a model that cannot be made, is drawn as a ring on the ground where the fiend
   would be, with its tag. The call itself succeeds: the model is read later.
+- **Blank models.** `m143`, `m146`, `m149`, `m160`, `m161`, `m255` and `m272` to `m274` are placeholders in the game's own files,
+  a single triangle without a size: only the tag shows, and no ring.
 - **Limits:** 16 fiends a mod and 24 over all mods, beside the 8 and 16 party members (`"too many figures"`).
+- **Loading.** At most 4 different models are read at once and 32 kept in memory, over all mods; fiends of one number share theirs. The
+  others wait their turn, and a number changed again before its turn is never read. A model a figure shows is never
+  dropped; of the others the one unused for longest goes first and is read again when it is next asked for. Until its new model is
+  there a fiend keeps the old one, and a new fiend is not seen.
 - Both looks draw the same model, with that look's light and shadows.
 
 ```lua
@@ -4050,6 +4062,11 @@ end)
   switched parts, broken files) against a search of the whole mesh, with nothing allocated; the three calls' answers,
   refusals and errors; a room's floor read once and forgotten with the room; which numbers are fiends, their limits beside
   the party's, the stance named by every monster's file (with the game), its pose; the example above run as written.
+  `RemoteFigureFiendSeatTests`: a stance or rest pose that reaches into the ground is raised by its lowest point, one over it
+  is not lowered, parts without a skin count for the ground and the tag. `RemoteFigureFiendModelsTests`: going through every
+  monster reads 4 at once and keeps 32, a shown model stays, a dropped one's mesh, material and texture are destroyed.
+  `RemoteFigureFiendCensusTests` measures every monster over every frame of its stance; it needs the game and
+  `FFXU_HD_CENSUS_DIR`, an import cache's `chr` folder with the `mNNN.glb` files, and is skipped without them.
 - EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lane menu-instant-select): `ffxu.game_menu.state` for each
   menu, its first entry 1, `select`/`trigger` asking for the right row, every refusal before the game is asked, an
   unchanged menu read without making anything, and the example above run as written.
