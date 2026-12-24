@@ -60,6 +60,19 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.
   Fix: gate `classic()` singleton tests and `c_header_calls_the_library` with a lock/restore or test in a fresh process.
 
+## ui-api66-foundations (UI API 66 Step 1): LANDED fa319d532 (lane 7359491fb)
+Disjoint foundations for UI API 66 (`API-REQUIREMENTS.md`), in new files only (not yet wired into `ModHost`/`ModWindows`):
+`ModUiTheme.cs` (single Remastered + Classic colour/role/size table, 14-unit floor), `ModUiSchema.cs` (18-kind field table,
+whole-spec check, unknown-field log-once, ask rule, cut counts), `ModUiConfirm.cs` + `ModPlayerHandler.cs` (question box,
+keyboard/pad scroll, player-action guard), and `ModClipboardGate.cs` (player-only clipboard, 4 KiB UTF-8, budget-charged,
+1/press, strips invisible Unicode tags/fillers). Two Opus 5.6 xhigh review rounds: r1 2 majors + 10 minors (all 12 fixed),
+r2 pass at `26d53b48a` (0 blockers, 0 majors, 4 minors). Batch 279 POSTLAND OK: EditMode 342/342/0/0.
+Follow-ups for connecting lane (UI API 66 Steps 2+3, r2 minors N1–N4): (N1) skip `ModWindows.GamepadScroll` while
+`ModUiConfirm.HasKeys` (and audit all `ScreenKeyboard()`/`ScreenPad()` callers); (N2) pass `HasKeys` into `NameEntryView.Tick`
+as `blockedByPause` (or refuse `confirm` during name entry) so password field regains focus after close; (N3) `ModUiSchema.cs`
+`CheckPick` should recognise implicit numeric tab ids when a tab has no explicit `id`; (N4) `ModUiSchema.cs` `CheckNumber`
+should allow `min == max` (refuse only `min > max`). Also: add Classic gallery check and theme rows for cards/chips/tabs/stripes.
+
 ## B601 mp-save-borrow: LANDED fb28a8bf9 (lane 17c680486)
 Multiplayer stage 1, native + C# interop (`docs/multiplayer-save-borrow.md`): borrows the live save block for a guest
 during a shared battle, refuses every save/autosave/gear-mark/editor/booster/curator writer while active, and restores the
