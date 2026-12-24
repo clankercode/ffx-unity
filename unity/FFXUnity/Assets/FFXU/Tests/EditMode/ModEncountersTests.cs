@@ -527,6 +527,53 @@ namespace FFXU.Tests
             Assert.That(_services.Logs, Does.Contain("warp nil"));
         }
 
+        // ---- docs/modding.md ---------------------------------------------------------------------------------------------
+
+        [Test]
+        public void TheDocsExampleRuns()
+        {
+            // up from the project: a mirror of it (tools/unity.sh) lies deeper in the checkout than the project does
+            string docs = null;
+            for (var up = new DirectoryInfo(UnityEngine.Application.dataPath); up != null && docs == null; up = up.Parent)
+            {
+                string at = Path.Combine(up.FullName, "docs", "modding.md");
+                if (File.Exists(at)) docs = at;
+            }
+            Assert.That(docs, Is.Not.Null, "docs/modding.md above the project");
+            string text = File.ReadAllText(docs).Replace("\r\n", "\n");
+            const string open = "<!-- ModEncounters tests run this block: keep it whole. -->\n```lua\n";
+            int from = text.IndexOf(open, StringComparison.Ordinal);
+            Assert.That(from, Is.GreaterThan(text.IndexOf("\n## API version 63\n", StringComparison.Ordinal)).And.GreaterThan(0));
+            Assert.That(from, Is.LessThan(text.IndexOf("\n## API version 65\n", StringComparison.Ordinal)));
+            from += open.Length;
+            string lua = text.Substring(from, text.IndexOf("```", from, StringComparison.Ordinal) - from);
+
+            _host.State.SceneBits = 0;
+            Load(lua);
+            Assert.That(_services.Hold, Is.True);
+            string Key(string name)
+            {
+                _host.BoundKey("enc-mod", name);
+                Assert.That(_host.Find("enc-mod").Running, Is.True, _host.Find("enc-mod").Error);
+                return _services.Logs[_services.Logs.Count - 1];
+            }
+            Assert.That(Key("follow"), Is.EqualTo("following"));
+            Assert.That(Off(), Is.True);
+            Assert.That(Key("follow"), Is.EqualTo("on my own"));
+            Assert.That(Off(), Is.False);
+            Assert.That(Key("join"), Is.EqualTo("on the way"));
+            Assert.That(_services.Warps, Is.EqualTo(new[] { (97, 0) }));
+            _host.State.SceneBits = ModScene.Battle;
+            Assert.That(Key("join"), Is.EqualTo("cannot go: in a battle"));
+            _services.Roll();
+            _host.PollEncounters();
+            Assert.That(_services.Logs, Does.Contain("battle " + (70 << 16 | 9) + " waits 8 s at most"));
+            Assert.That((_services.Started, _services.Hold), Is.EqualTo((1, true)));
+            _services.Allowed = false;
+            _host.PollEncounters();
+            Assert.That(Key("follow"), Is.EqualTo("no: " + ModHost.NetOff));
+        }
+
         // ---- the native side ---------------------------------------------------------------------------------------------
 
         [Test]
