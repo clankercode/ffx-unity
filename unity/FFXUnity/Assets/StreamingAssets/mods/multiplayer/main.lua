@@ -414,7 +414,7 @@ end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 180, 187, 95, 260, 45, 1500, 7000
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 183, 195, 95, 260, 64, 1500, 7000
 -- A look at a body costs by its length from LONG on. So while settings come one after another a glance at their type is
 -- enough, and none when they are the same (SAME). When something else as long came between them there is no glance at the
 -- next NO_GLANCE of them.
@@ -430,11 +430,15 @@ local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
 local ASIDE, FIGHTING, WEIGHING, UNHEARD = 1150, 415, 330, 200
 -- (and to ask anew who is heard: at a Start, a Go, and when somebody is too loud)
 local ASKING = 450
+-- To ask the link for messages at all.
+local POLLING = 130
 local LOOKS = { [Room.KEPT] = KEEPING, [Room.HEARD] = UNHEARD, [Room.WEIGHED] = WEIGHING }
 -- To read that one takes so much less than READING says of what is relayed: an announce may be five times as long.
 local CHEAPER = 1450
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 420
+-- (and a MemberJoined, which starts anew what is kept of them)
+local COMING = 300
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
 local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 400, [SETTINGS] = 450 }
 -- (a table of pings: that, and for each byte of it)
@@ -445,6 +449,7 @@ local JAMS, JAMMED_DRAW_MS, JAMMED_FOR_MS, JAMMED_PATIENCE = 4, 4000, 500, 10
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
+  work = work + POLLING
   local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil -- settings: where they wait, once some came
   local longest = battle.open and Battle.LONGEST or most -- (a battle's Start may hold a large save block)
   while n < TAKE and work < most_work and not join_waits do
@@ -482,7 +487,7 @@ local function take_messages(work, most_work)
       if longer then work = work + ASKING end
       if drop then work = work + (LOOKS[id] or DROPPING)
       else
-        work = work + (kind == GONE and LETTING_GO or id and QUEUEING or FIGHTING)
+        work = work + (kind == GONE and LETTING_GO or kind == CAME and COMING or id and QUEUEING or FIGHTING)
         if kind == LIST then list_body = body
         else
           enqueue(body, kind, id)
