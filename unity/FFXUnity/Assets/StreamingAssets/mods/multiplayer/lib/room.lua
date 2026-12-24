@@ -61,7 +61,7 @@ end
 -- opts.decode(text), opts.encode(table): JSON. opts.on(event, ...): what changed, once each (all optional).
 -- Events: "joined", "ready" (the replay is over), "left" (why, and the name of a room that was closed), "member_joined"
 -- (member), "member_left" (member, why), "member" (member), "settings", "host" (id), "error" (code, text), "announce"
--- (member, payload), "pings".
+-- (member, payload), "battle" (member, payload: room:listen), "pings".
 function room.new(opts)
   local self = setmetatable({}, room)
   self.decode, self.encode = opts.decode, opts.encode
@@ -69,6 +69,7 @@ function room.new(opts)
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
+  self.ordered = {} -- the channels of room:listen, by number
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
   self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
   return self
@@ -80,6 +81,10 @@ end
 function room:open(channel, kind, most)
   self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
 end
+
+-- Opens one of the DROPPED channels, whose messages are all read, in the relay's order, with everything else of the room: to send on, and to
+-- hear by the event "battle". look(id, body) is asked as each comes: false drops it. Nil: it is dropped again, as before.
+function room:listen(channel, look) self.ordered[channel] = look end
 
 -- May a message on an opened channel wait to be read?
 function room:waits(channel) return self.opened[channel].any end
@@ -222,8 +227,12 @@ function take.RoomUpdated(self, m)
 end
 
 function take.Relayed(self, m)
-  if room.DROPPED[m.channel] then self.dropped = self.dropped + 1 return end
   local member = self.members[m.from]
+  if self.ordered[m.channel] then
+    if member then self.on("battle", member, m.payload) end
+    return
+  end
+  if room.DROPPED[m.channel] then self.dropped = self.dropped + 1 return end
   if m.channel == room.ANNOUNCE and member then self.on("announce", member, m.payload) return end
   self.ignored = self.ignored + 1
 end
@@ -237,7 +246,7 @@ local PAYLOAD = 28
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last (a third true
 -- says so). Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false, its type,
--- and the u32 after it: the player's id in every message about one member.
+-- and the u32 after it: the player's id in every message about one member (none for one on a channel read in order).
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
@@ -249,7 +258,12 @@ function room:skim(body)
       if not of then of = {} self.waiting[id] = of end
       of[channel], open.any = body, true
       return true, kind, true
-    elseif DROPPED[channel] then self.dropped = self.dropped + 1
+    elseif DROPPED[channel] then
+      -- (only these are ever listened to, so that no other channel's flood pays for the question)
+      local look = self.ordered[channel]
+      -- (without the id: a MemberLeft lets go of what waits of its member, and what they said in a battle still counts)
+      if look and id and look(id, body) then return false, kind end
+      self.dropped = self.dropped + 1
     else self.ignored = self.ignored + 1 end
     return true, kind
   end
@@ -289,10 +303,11 @@ function room:lost(why)
   self.on("left", why)
 end
 
--- A relay message to send, or nil and why: this version sends on its own channel and the opened ones alone.
+-- A relay message to send, or nil and why: this version sends on its own channel and the opened ones alone (room:open,
+-- room:listen).
 function room:relay(channel, target, flags, payload)
   if not self.code then return nil, "not in a room" end
-  if not room.SENT[channel] and not self.opened[channel] then return nil, "this version sends nothing on channel " .. channel end
+  if not (room.SENT[channel] or self.opened[channel] or self.ordered[channel]) then return nil, "this version sends nothing on channel " .. channel end
   return { type = "Relay", channel = channel, target = target, flags = flags, payload = payload }
 end
 
