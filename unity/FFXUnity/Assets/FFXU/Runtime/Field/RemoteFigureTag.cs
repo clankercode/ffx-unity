@@ -1,7 +1,9 @@
 // FFXU (lane B600, mp-figures): where the name tags of the figures go on the screen. Players stand together (at a save
 // sphere, at a door, behind the leader), so their tags would lie on one another: the nearest figure's tag keeps its
 // place over the head, the others move up over it, or down where the screen ends, past four tags at most: a tag further
-// from its head says little, so the rest fade. Pure rectangles, no allocation.
+// from its head says little, so the rest fade. Where tags cross (lane mp-figures-polish) the order they were stacked in is
+// kept until the figures are clearly the other way round, and a tag on its way to its place never lies on another: it is
+// held beside the one it meets, then goes over it, and its way back over the head is eased. Pure rectangles, no allocation.
 #nullable enable
 using System.Collections.Generic;
 using UnityEngine;
@@ -15,6 +17,12 @@ namespace FFXU.Runtime.Field
         public const float Pad = 4f, Gap = 2f;
         /// <summary>A figure must be this much nearer (world units) to take another's place: two side by side do not trade.</summary>
         public const float DepthSlack = 1f;
+        /// <summary>The same for two tags stacked by now: figures that cross in depth do not turn their tags over at once.</summary>
+        public const float SwapSlack = 6f;
+        /// <summary>A tag is held beside one it meets at most this far (pixels) from its head, then it goes over or under it.</summary>
+        public const float MaxAside = 48f;
+        /// <summary>A tag that has to move by more than this share of its height in one frame fades in at its new place.</summary>
+        private const float Hop = 0.75f;
         /// <summary>So many other tags a tag moves past; one that needs more has no place.</summary>
         public const int Levels = 4;
 
@@ -26,6 +34,10 @@ namespace FFXU.Runtime.Field
         public float Depth;
         /// <summary>The way up (negative) or down from <see cref="Wanted"/>, eased.</summary>
         public float Shift { get; private set; }
+        /// <summary>The way right or left (negative) from <see cref="Wanted"/>, eased back to none.</summary>
+        public float Aside { get; private set; }
+        /// <summary>Where it is drawn in this frame.</summary>
+        public Rect Drawn => new Rect(Wanted.x + Aside, Wanted.y + Shift, Wanted.width, Wanted.height);
         /// <summary>There was a free place for it.</summary>
         public bool Placed { get; private set; }
         /// <summary>How much of it is seen, eased: toward 1 with a place, toward 0 without one.</summary>
@@ -33,13 +45,96 @@ namespace FFXU.Runtime.Field
         /// <summary>Without a place and faded out: nothing of it is drawn.</summary>
         public bool Gone => !Placed && Alpha < 0.02f;
 
+        /// <summary>It has a place in the order by depth (<see cref="Arrange"/>).</summary>
+        private bool _ranked;
+        /// <summary>It was drawn in the last frame, and where.</summary>
+        private bool _was;
+        private Rect _last;
+        /// <summary><see cref="Shift"/> in the last frame.</summary>
+        private float _lastShift;
+        /// <summary>This frame's <see cref="Drawn"/> is clear of the tags settled before it.</summary>
+        private bool _settled;
+
+        /// <summary>It is no longer among the tags: when it comes back it is a new one.</summary>
+        public void Leave() => _ranked = _was = false;
+
         /// <summary>Moves toward the place found; a tag not seen before is there at once. One without a place fades where it is.</summary>
         public void Step(float dt, bool appears)
         {
             Alpha = RemoteFigures.Ease(Alpha, Placed ? 1f : 0f, dt);
+            _lastShift = Shift;
             if (!Placed) return;
             float to = Box.y - Wanted.y;
             Shift = appears ? to : RemoteFigures.Ease(Shift, to, dt);
+            Aside = appears ? 0f : RemoteFigures.Ease(Aside, 0f, dt);
+            if (appears) _was = false;
+        }
+
+        /// <summary>
+        /// After every tag's <see cref="Step"/>: takes each tag that would be drawn on one before it off that one. Two that were
+        /// side by side stay so while that is near the head; else the tag goes over the other, or under it, as they are
+        /// arranged. The list is <see cref="Arrange"/>'s, as it left it.
+        /// </summary>
+        public static void Settle(List<RemoteFigureTag> tags, List<Rect> taken, float w, float h)
+        {
+            for (int i = 0; i < tags.Count; i++)
+            {
+                var t = tags[i];
+                t._settled = false;
+                if (!t.Placed) continue;
+                var at = t.Drawn;
+                bool moved = false, clear = false;
+                for (int step = 0; step <= 2 * i; step++)
+                {
+                    var other = Under(tags, i, at);
+                    if (other == null) { clear = true; break; }
+                    var o = other.Drawn;
+                    if (!moved && t.Beside(other, at, o, taken, w, out float x)) { at.x = x; continue; }
+                    if (!moved) { moved = true; at.x = t.Wanted.x + t.Aside; }
+                    at.y = t.Over(other) ? o.yMin - Gap - at.height : o.yMax + Gap;
+                }
+                // squeezed between others: its arranged place, unseen until there is a way to it
+                if (!clear || at.y < 0f || at.yMax > h) { clear = false; at = t.Box; }
+                t.Aside = at.x - t.Wanted.x;
+                t.Shift = at.y - t.Wanted.y;
+                if (!clear || (moved && t._was && Mathf.Abs(t.Shift - t._lastShift) > Hop * at.height)) t.Alpha = 0f;
+                t._settled = clear;
+            }
+            // only now: each was compared with where the others were in the last frame
+            for (int i = 0; i < tags.Count; i++)
+            {
+                var t = tags[i];
+                t._was = t.Placed;
+                t._last = t.Drawn;
+            }
+        }
+
+        /// <summary>The first tag settled before <paramref name="count"/> that <paramref name="at"/> would lie on.</summary>
+        private static RemoteFigureTag? Under(List<RemoteFigureTag> tags, int count, in Rect at)
+        {
+            for (int i = 0; i < count; i++)
+                if (tags[i]._settled && Near(at, tags[i].Drawn, 0f)) return tags[i];
+            return null;
+        }
+
+        /// <summary>Whether it passes over another tag, not under it: as they are arranged where one is stacked on the other, else
+        /// (it is on its way back to its head) on the side it was on, so it does not drop through the other.</summary>
+        private bool Over(RemoteFigureTag other) => _was && other._was && !Stacked(this, other)
+            ? _last.yMin <= other._last.yMin : Box.y <= other.Box.y;
+
+        /// <summary>The place beside <paramref name="other"/>, on the side it was on in the last frame; false when they were not side
+        /// by side, and where that is too far from the head, off the screen or on something taken.</summary>
+        private bool Beside(RemoteFigureTag other, Rect at, in Rect o, List<Rect> taken, float w, out float x)
+        {
+            x = at.x;
+            if (!_was || !other._was) return false;
+            if (_last.xMin >= other._last.xMax - 0.01f) x = o.xMax;
+            else if (_last.xMax <= other._last.xMin + 0.01f) x = o.xMin - at.width;
+            else return false;
+            if (Mathf.Abs(x - Wanted.x) > MaxAside || x < 0f || x + at.width > w) return false;
+            at.x = x;
+            for (int i = 0; i < taken.Count; i++) if (Near(at, taken[i], 0f)) return false;
+            return true;
         }
 
         /// <summary>
@@ -52,9 +147,10 @@ namespace FFXU.Runtime.Field
             {
                 var t = tags[i];
                 int at = i;
-                while (at > 0 && tags[at - 1].Depth > t.Depth + DepthSlack) { tags[at] = tags[at - 1]; at--; }
+                while (at > 0 && tags[at - 1].Depth > t.Depth + Slack(tags[at - 1], t)) { tags[at] = tags[at - 1]; at--; }
                 tags[at] = t;
             }
+            for (int i = 0; i < tags.Count; i++) tags[i]._ranked = true;
             for (int i = 0; i < tags.Count; i++)
             {
                 var t = tags[i];
@@ -65,6 +161,14 @@ namespace FFXU.Runtime.Field
                 if (!t.Placed) t.Box = t.Wanted;
             }
         }
+
+        /// <summary>How much nearer one of two must be to take the other's place: more while their tags are stacked.</summary>
+        private static float Slack(RemoteFigureTag a, RemoteFigureTag b) =>
+            a._ranked && b._ranked && Stacked(a, b) ? SwapSlack : DepthSlack;
+
+        /// <summary>Whether one has to be over the other: over their heads they would share some of the screen's width.</summary>
+        private static bool Stacked(RemoteFigureTag a, RemoteFigureTag b) =>
+            a.Wanted.xMin < b.Wanted.xMax + Gap && b.Wanted.xMin < a.Wanted.xMax + Gap;
 
         public static Rect Clamp(Rect r, float w, float h)
         {
@@ -95,17 +199,18 @@ namespace FFXU.Runtime.Field
         {
             tag = true;
             for (int i = 0; i < count; i++)
-                if (tags[i].Placed && Near(box, tags[i].Box)) { other = tags[i].Box; return true; }
+                if (tags[i].Placed && Near(box, tags[i].Box, Gap)) { other = tags[i].Box; return true; }
             tag = false;
             for (int i = 0; i < taken.Count; i++)
-                if (Near(box, taken[i])) { other = taken[i]; return true; }
+                if (Near(box, taken[i], Gap)) { other = taken[i]; return true; }
             other = default;
             return false;
         }
 
-        private static bool Near(in Rect a, in Rect b)
+        /// <summary>Whether two are less than <paramref name="gap"/> apart.</summary>
+        private static bool Near(in Rect a, in Rect b, float gap)
         {
-            const float gap = Gap - 0.01f; // a tag put exactly a gap away is clear
+            gap -= 0.01f; // a tag put exactly a gap away is clear
             return a.xMin < b.xMax + gap && a.xMax > b.xMin - gap && a.yMin < b.yMax + gap && a.yMax > b.yMin - gap;
         }
     }
