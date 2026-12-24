@@ -69,10 +69,14 @@ Probed with `git merge-tree`, not merged or run:
 | --- | --- |
 | `mp-plugin-chat` 143a477af | no conflict |
 | `mp-plugin-host` 904e1cce9 | no conflict |
-| `mp-plugin-marks` 5580a52e0 | conflict in `main.lua`, **the co-op lane has the same one** |
+| `mp-plugin-marks` 5580a52e0 | 3 conflicts in `main.lua`, 2 in `lib/room.lua`. **The co-op lane alone conflicts in the same five places** |
 
-- **marks:** keep this lane's block of prices, and take marks' price for a MemberJoined (275) into it. In `take_messages`
-  the line becomes `(kind == GONE and LETTING_GO or kind == CAME and 275 or id and QUEUEING or FIGHTING)`.
+- **marks needs a merge by hand, best done by one of the two lanes** (it changed while this report was written):
+  - It drops every relay over `room.longest` (512 bytes) unread. **A battle's Start is longer**, so in a room that shares
+    battles Starts must still reach `battle:set_aside` (over 8 KiB) and `room:skim` (up to 8 KiB), or no battle is shared.
+  - In `room:skim` keep both: its two kinds on an opened channel, and `room:listen`'s look at channel 3.
+  - Of the prices keep this lane's block, and take its price for a MemberJoined (275) into it.
+  - In the frame handler keep the battle's part, and its `backlog` in the line after it (`local less = ...`).
 - `costs()` and `TAKE` are set by `battle.opened`, below the function chat changes. marks sets `TAKE` to 62 for Wander rooms;
   battle rooms keep 128.
 - **Measure the floods again after every merge:** each lane adds work to the same frame.
@@ -89,4 +93,5 @@ Probed with `git merge-tree`, not merged or run:
 - Real fiends: bosses with scripted turns, and a fiend with two menu points in one turn (only made up here).
 - At 10 frames a second under a flood a turn takes seconds, in Co-op too, and a player far behind can be taken for silent.
 
-Left in `.scratch/mp-plugin-fiendmaster/` (not in git): the quick runner, and the patches, scripts and logs behind the figures above.
+Left in `.scratch/mp-plugin-fiendmaster/` (not in git): the quick runner, and the patches, scripts and logs behind the
+figures above.
