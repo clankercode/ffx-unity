@@ -344,13 +344,44 @@ namespace FFXU.Tests
             int now = 4000;
             foreach (var (place, bits) in new (int?, int)[] { (26, 0), (26, Load), (25, Load), (0, Load), (null, Load), (26, Load) })
                 for (int i = 0; i < 90; i++) Assert.That(at(now += 30, place, bits), Is.EqualTo((false, 3)), "at " + now);
-            Assert.That(at(now += 30, 26, 0), Is.EqualTo((false, 3)), "the wait begins where the load ended");
-            Assert.That(at(now + 2999, 25, 0), Is.EqualTo((false, 3)), "25 is of the same region");
-            Assert.That(at(now + 3000, 26, 0), Is.EqualTo((true, 4)));
+            // it stood there for 2,670 ms before the load, which count; the load itself does not, and 25 is of the same region
+            Assert.That(at(now += 30, 26, 0), Is.EqualTo((false, 3)), "not where the load ends");
+            Assert.That(at(now + 329, 25, 0), Is.EqualTo((false, 3)));
+            Assert.That(at(now + 330, 26, 0), Is.EqualTo((true, 4)));
             // without the loading bit too, a place of none on the way is not sent
             now += 4000;
             foreach (int? place in new int?[] { 0, 20, null, 26 })
                 for (int i = 0; i < 90; i++) Assert.That(at(now += 30, place, 0), Is.EqualTo((false, 4)), place + " at " + now);
+        }
+
+        /// <summary>A battle or a load began the three seconds again, so with one every 2.9 s a region never counted.</summary>
+        [Test]
+        public void ShortStaysBetweenBattlesAndLoadsAddUp([Values(Fight, Load)] int away)
+        {
+            var at = Tracker();
+            at(0, 20, 0);
+            Assert.That(at(3000, 20, 0), Is.EqualTo((true, 3)));
+            // region 4 for 2.9 s, then 4 s away, and the rest of the three seconds after it
+            int now = 10000;
+            Assert.That(at(now, 26, 0), Is.EqualTo((false, 3)));
+            Assert.That(at(now += 2900, 26, 0), Is.EqualTo((false, 3)));
+            for (int i = 0; i < 40; i++) Assert.That(at(now += 100, 26, away), Is.EqualTo((false, 3)), "it does not count while away");
+            Assert.That(at(now += 100, 26, 0), Is.EqualTo((false, 3)));
+            Assert.That(at(now + 99, 27, 0), Is.EqualTo((false, 3)));
+            Assert.That(at(now + 100, 27, 0), Is.EqualTo((true, 4)));
+            // out of it into another region: that one starts from nothing
+            now += 10000;
+            at(now, 9, 0);
+            at(now += 2900, 9, 0);
+            at(now += 100, 9, away);
+            Assert.That(at(now += 100, 3, 0), Is.EqualTo((false, 4)));
+            Assert.That(at(now += 2999, 3, 0), Is.EqualTo((false, 4)), "another region");
+            // and back where we count: what was held of the other is forgotten
+            at(now += 100, 3, away);
+            Assert.That(at(now += 100, 26, 0), Is.EqualTo((false, 4)));
+            Assert.That(at(now += 100, 3, 0), Is.EqualTo((false, 4)));
+            Assert.That(at(now + 2999, 3, 0), Is.EqualTo((false, 4)));
+            Assert.That(at(now + 3000, 3, 0), Is.EqualTo((true, 1)));
         }
 
         [Test]
@@ -1126,6 +1157,32 @@ namespace FFXU.Tests
             p.Host.StepModSetting(Id, "chat_region", 1);
             p.Frames(30);
             Assert.That(p.Item("head").Text, Is.EqualTo("Region chat is off in Settings, Mods."));
+        }
+
+        /// <summary>A load every 2.9 s and battles right after a border: the relay hears of the region all the same.</summary>
+        [Test]
+        public void ARegionIsToldThoughLoadsAndBattlesComeEveryThreeSeconds()
+        {
+            using var p = new Player(_dir);
+            p.Place(20);
+            p.Frames(220);
+            p.Chat();
+            p.Place(30);
+            p.Frames(180);
+            p.Place(30, loading: true);
+            p.Frames(30);
+            Assert.That(p.Chat(), Is.Empty, "2.9 s");
+            p.Place(30);
+            p.Frames(180);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 4) }), "3 s of standing there in all");
+            p.Place(20);
+            p.Frames(170);
+            p.State.SceneBits = Fight;
+            p.Frames(2000);
+            Assert.That(p.Chat(), Is.Empty, "a battle keeps the region");
+            p.State.SceneBits = 0;
+            p.Frames(40);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 3) }));
         }
 
         [Test]
