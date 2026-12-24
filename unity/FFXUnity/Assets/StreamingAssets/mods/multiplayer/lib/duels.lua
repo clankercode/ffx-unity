@@ -575,7 +575,6 @@ end
 -- A member left the room.
 function duels:on_left(id)
   self.noes[id] = nil
-  if self.callers[id] then self.callers[id] = false end
   if self.duel and id == self.duel.other then out(self, id, duels.LEFT) end
 end
 
@@ -608,9 +607,8 @@ hear[duels.ACCEPT] = function(self, duel, from)
   enter(self, "draft")
 end
 
-hear[duels.DECLINE] = function(self, duel, from, m)
-  if from == duel.other then close(self, { reason = m.reason, by = from }) end
-end
+-- (Never our own: a no of ours has ended the duel before it comes back.)
+hear[duels.DECLINE] = function(self, _, from, m) close(self, { reason = m.reason, by = from }) end
 
 hear[duels.PICK] = function(self, duel, from, m)
   local draft = duel.draft

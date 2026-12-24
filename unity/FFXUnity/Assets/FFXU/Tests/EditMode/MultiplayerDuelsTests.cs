@@ -185,6 +185,14 @@ namespace FFXU.Tests
                 Refused(nobody, "duel 0 is no duel");
         }
 
+        /// <summary>A deflate stream of this many bytes that holds little: empty stored blocks, then one with the rest.</summary>
+        private static byte[] Stored(int length)
+        {
+            int empty = 400, rest = length - 5 * empty - 5;
+            return Join(Join(Enumerable.Repeat(new byte[] { 0, 0, 0, 0xFF, 0xFF }, empty).ToArray()),
+                new byte[] { 1, (byte)rest, (byte)(rest >> 8), (byte)~rest, (byte)(~rest >> 8) }, new byte[rest]);
+        }
+
         [Test]
         public void ABombOrABrokenStreamInRecordsIsRefusedForLittleWork()
         {
@@ -217,9 +225,10 @@ namespace FFXU.Tests
                          ("a length too long", Packed(Duel, 3, good, (uint)good.Length + 1)),
                          ("a length too short", Packed(Duel, 3, good, (uint)good.Length - 1)),
                          ("a length of 4 GiB", Packed(Duel, 3, good, uint.MaxValue)),
-                         ("a packed team over 4 KiB", Packed(Duel, 3, new byte[4097])),
+                         ("a good stream of 4,097 bytes", Packed(Duel, 3, Stored(4097))),
                      })
                 Assert.That(Take(payload).Refused, Is.True, what);
+            Assert.That(Take(Packed(Duel, 3, Stored(4096))).Refused, Is.False, "4,096 is the most");
             // the dearest stream that fits: empty blocks with the fixed codes, ten bits each
             var blocks = new List<bool>();
             while (blocks.Count + 10 <= 4096 * 8) blocks.AddRange(new[] { false, true, false, false, false, false, false, false, false, false });
@@ -786,10 +795,17 @@ namespace FFXU.Tests
             foreach (byte[] m in new[] { Accept(id), Pick(id), Records(Of(0, 1, 2), id), Ready(id), Rematch(id), Challenge(id, 7) }) d[7].Give(9, m);
             d.Frame();
             Assert.That((d[7].Phase, d.Kinds()), Is.EqualTo(("asked", "")));
+            // nor by an Accept in their own name that they never sent
+            d[7].Give(7, Accept(id));
+            d[7].Frame();
+            Assert.That(d[7].Phase, Is.EqualTo("asked"));
             Assert.That(d[9].Say("duels:accept(" + id + ")"), Does.StartWith("no: "), "the challenger can't answer for them");
             Assert.That(d[7].Say("duels:accept(" + (id + 1) + ")"), Does.StartWith("no: "), "another duel");
             Assert.That(d[7].Say("duels:pick(0)"), Does.StartWith("no: "));
             Assert.That(d[7].Say("duels:ready(" + id + ")"), Does.StartWith("no: "));
+            d[7].Do("BUSY = true");
+            Assert.That((d[7].Say("duels:accept(" + id + ")"), d[7].Sent().Count), Is.EqualTo(("no: Not in a battle, a scene or a menu.", 0)));
+            d[7].Do("BUSY = false");
             Assert.That(d[7].Say("duels:accept(" + id + ")"), Is.EqualTo("true"));
             Assert.That(d[7].Say("duels:accept(" + id + ")"), Does.StartWith("no: "), "once");
         }
@@ -872,6 +888,49 @@ namespace FFXU.Tests
             Assert.That(d[7].Say("duels:decline(" + id + ")"), Does.StartWith("no: "));
             d.Challenge(); // and there may be another
             Assert.That(d[7].Phase, Is.EqualTo("asked"));
+        }
+
+        [Test]
+        public void AChallengeTakenBackBeforeItWasReadIsNotAsked()
+        {
+            var d = new Duelists(_dir);
+            d[7].Give(9, Challenge(0x00090005, 7));
+            d[7].Give(9, Decline(0x00090005, 5));
+            d[7].Frame();
+            d[7].Frame();
+            Assert.That((d[7].Phase, d[7].Events, d[7].Sent().Count), Is.EqualTo(("nil", "", 0)));
+            d[7].Give(9, Challenge(0x00090006, 7));
+            d[7].Give(9, Decline(0x00090005, 5));
+            d[7].Frame();
+            Assert.That(d[7].Phase, Is.EqualTo("asked"), "another one's no");
+        }
+
+        [Test]
+        public void AYesInTheLastMomentIsGivenItsWayBack()
+        {
+            var d = new Duelists(_dir);
+            d.Challenge();
+            d[9].Do("TICK = false");
+            d.Frame(19900);
+            Assert.That(d[7].Say("duels:accept(" + Duelists.Id + ")"), Is.EqualTo("true"));
+            d[7].Do("NOW = NOW + 9000");
+            d[7].Frame(); // the relay is slow: their Accept is not back yet
+            Assert.That(d[7].Phase, Is.EqualTo("asked"));
+            d.Carry();
+            d.Frame(0);
+            d.Phase("draft");
+        }
+
+        [Test]
+        public void WhoAsksWithoutEndIsHeldInOnePlace()
+        {
+            var d = new Duelists(_dir, more: 5);
+            for (uint i = 0; i < 200; i++)
+            {
+                foreach (uint who in new uint[] { 20, 21, 22 }) for (uint n = 0; n < 2; n++) d[7].Give(who, Challenge(who << 16 | (i * 2 + n + 1), 7));
+                d[7].Frame();
+            }
+            Assert.That(int.Parse(d[7].Say("#duels.line")), Is.LessThanOrEqualTo(3), "one each, however long it goes on");
         }
 
         [Test]
@@ -1017,7 +1076,7 @@ namespace FFXU.Tests
             Assert.That(d[7].Phase, Is.EqualTo("asked"));
             Assert.That(d.Take(12, 9, raw: "'x'"), Is.EqualTo("drop 10"), "who is not in it sits its Start out");
             // an id that is not its sender's, a player who is not here, our own challenge come back
-            foreach (var (from, m) in new[] { (12u, Challenge(0x00090001, 12)), (33u, Challenge(0x00210001, 12)), (12u, Challenge(0x000C0001, 12)) }) d[12].Give(from, m);
+            foreach (var (from, m) in new[] { (9u, Challenge(0x00070001, 12)), (12u, Challenge(0x00090001, 12)), (33u, Challenge(0x00210001, 12)), (12u, Challenge(0x000C0001, 12)) }) d[12].Give(from, m);
             d[12].Frame();
             Assert.That((d[12].Phase, d[12].Sent().Count), Is.EqualTo(("nil", 0)));
         }
@@ -1133,9 +1192,29 @@ namespace FFXU.Tests
             d.Frames(6);
             Assert.That((d[9].Phase, d[9].Say("duels.duel.ready[7]")), Is.EqualTo(("preview", "true")));
             Assert.That(d[9].Say("duels:ready(" + id + ")"), Is.EqualTo("true"));
+            Assert.That(d[9].Say("duels:ready(" + id + ")"), Does.StartWith("no: "), "once");
             d.Carry();
             d.Frame();
             Assert.That(d[9].Phase, Is.EqualTo("armed"));
+        }
+
+        [Test]
+        public void RecordsThatNeverComeEndTheDuelOnEitherClock()
+        {
+            foreach (var (waits, ms, reason) in new[] { (9u, 15000, 6), (7u, 25000, 5) })
+            {
+                var d = new Duelists(Path.Combine(_dir, "w" + waits));
+                d.Agree();
+                uint id = uint.Parse(d[7].Say(Duelists.Id));
+                d[16 - waits].Do("TICK = false");
+                byte seq = 0;
+                foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) { foreach (var c in d.All) c.Give(who, Pick(id, seq, seq)); seq++; }
+                d.Frame();
+                d.Frame(ms - 1);
+                Assert.That(d[waits].Phase, Is.EqualTo("records"), "player " + waits);
+                d.Frame(1);
+                Assert.That(d[waits].Closed, Is.EqualTo($"{reason} by {waits} winner nil"), "the challenger calls the records bad, the other backs out later");
+            }
         }
 
         public static IEnumerable<string> BadRecords => new[] { "another character", "one too few", "n is not the team's", "no deflate", "a bomb", "another version" };
@@ -1320,7 +1399,11 @@ namespace FFXU.Tests
             d.Log.Clear();
             d[7].Do("room:take{ type = 'MemberLeft', id = 9, reason = 1 }");
             Assert.That((d[7].Phase, d[7].Closed, d[7].Say("duels:authority()")), Is.EqualTo(("nil", "3 by 9 winner " + (phase == "fighting" ? "7" : "nil"), "nil")));
-            // messages of theirs that were on the way find nothing
+            // a challenge of theirs not looked into yet, and messages that were on the way, find nothing
+            d[7].Give(9, Challenge(0x00090076, 7));
+            d[7].Do("TICK = false");
+            d[7].Frame();
+            d[7].Do("TICK = true");
             foreach (byte[] m in new[] { Pick(), Ready(), Accept(), Challenge(0x00090077, 7) }) d[7].Give(9, m);
             d[7].Frame();
             Assert.That((d[7].Phase, d[7].Sent().Count), Is.EqualTo(("nil", 0)));
