@@ -485,6 +485,9 @@ namespace FFXU.Tests
         [TestCase(ModScene.Loading, "a room is loading")]
         [TestCase(ModScene.NoPlayer, "there is no player character")]
         [TestCase(ModScene.Cutscene | ModScene.Loading, "a room is loading")]
+        [TestCase(ModScene.Battle | ModScene.NoPlayer, "in a battle")] // the field's leader is not there in a battle
+        [TestCase(ModScene.Loading | ModScene.NoPlayer, "a room is loading")]
+        [TestCase(ModScene.Menu | ModScene.NoPlayer, "a menu is open")]
         [TestCase(-1, "there is no player character")]
         public void NoWarpWhileThePlayerIsInTheMiddleOfSomething(int scene, string why)
         {
