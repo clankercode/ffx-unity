@@ -1650,6 +1650,7 @@ namespace FFXU.Tests
             var she = p[7];
             she.Do("REFUSE = true");
             Assert.That((she.Say("blitz:forfeit()"), she.Frozen), Is.EqualTo(("true", "false")));
+            she.Do("blitz:on_full_time(5, 0)"); // her game went on to its end, which is no part of a match she gave up
             she.Frame();
             if (when == "after the match") { she.Do("NOW = NOW + 10000"); she.Frame(); }
             if (when == "she leaves") she.Do("blitz:leave()");
@@ -1684,6 +1685,20 @@ namespace FFXU.Tests
             for (int i = 0; i < 5; i++) p[who].Frame();
             Assert.That((p[who].Say("LOADS"), p[who].Say("GAME.hold")), Is.EqualTo(("0", "nil")), "nothing is loaded for a match that is over");
             Assert.That(p[who].Phase, Is.EqualTo(end.Contains("invite") ? "offered" : "nil"), "nor is the next one touched");
+        }
+
+        [Test]
+        public void AGameThatEndsTheMatchAsItLoadsIsLetGo([Values("load_start", "hold_tick")] string call, [Values("true", "false")] string answer)
+        {
+            var p = new Players(_dir);
+            p.Arm();
+            var she = p[7];
+            she.Do("local was = deps." + call + " deps." + call + " = function(a) was(a) blitz:leave() return " + answer + " end");
+            p.Frame(3000);
+            for (int i = 0; i < 20 && she.Phase != "nil"; i++) p.Frame();
+            Assert.That((she.Phase, she.Closed), Is.EqualTo(("nil", "3 by 7 winner nil")));
+            for (int i = 0; i < 3; i++) she.Frame();
+            Assert.That(she.Say("GAME.hold"), Is.EqualTo("nil"));
         }
 
         [Test]
@@ -1734,6 +1749,54 @@ namespace FFXU.Tests
             Assert.That((she.Phase, she.Say("WROTE"), she.Frozen), Is.EqualTo(what == "his forfeit" ? ("nil", "", "false") : ("playing", "2:258=2", "false")));
         }
 
+        [Test]
+        public void HashesTakeNoRoomFromWhatElseHeSays()
+        {
+            var p = new Players(_dir);
+            p.Play("PLAN = { [200] = ROW(2, 258, 3, 1) }");
+            uint id = p.MatchId;
+            var she = p[7];
+            for (uint t = 1; t <= 6; t++) she.Give(9, HashOf(id, 30 * t, t));
+            for (uint t = 0; t < 36; t++) she.Give(9, Aim(id, t, (1, 1)));
+            she.Give(9, Decide(id, 200, (2, 258, 2)));
+            for (int i = 0; i < 100; i++) she.Frame();
+            Assert.That(she.Say("WROTE"), Is.EqualTo("2:258=2"));
+        }
+
+        [Test]
+        public void TheNewestHashIsOnlyComparedWhenItIsOne([Values("another match", "another kind")] string what)
+        {
+            var p = new Players(_dir);
+            p.To("playing");
+            uint id = p.MatchId;
+            var she = p[7];
+            she.Frame(); // what is on its way
+            for (uint t = 1; t <= 6; t++) she.Give(9, HashOf(id, 3000 + 30 * t, t));
+            byte[] odd = HashOf(what == "another match" ? id + 1 : id, 9000, 1);
+            if (what == "another kind") odd[0] = 8;
+            she.Give(9, odd);
+            she.Frame();
+            Assert.That((she.Phase, she.Say("blitz.match.last_hash.theirs")), Is.EqualTo(("playing", "3180")));
+        }
+
+        [Test]
+        public void AListenerMayEndTheMatchAsTheNewestHashSplits()
+        {
+            var p = new Players(_dir);
+            p.To("playing");
+            uint id = p.MatchId;
+            var she = p[7];
+            she.Do("local on = deps.on deps.on = function(e, a) on(e, a) if e == 'out_of_step' then blitz:leave() end end");
+            she.Do("deps.read_hash = function() return 9000, 2 end");
+            she.Frame();
+            for (uint t = 1; t <= 6; t++) she.Give(9, HashOf(id, 3000 + 30 * t, t));
+            she.Give(9, HashOf(id, 9000, 1));
+            she.Sent();
+            she.Frame();
+            Assert.That((she.Phase, she.Closed, she.Sent().Count), Is.EqualTo(("nil", "1 by 7 winner 9", 1)));
+            she.Frame();
+        }
+
         // The most a frame with work on a Start may take, whoever talks in it.
         private const long StartSteps = 18000;
 
@@ -1781,10 +1844,11 @@ namespace FFXU.Tests
 
         /// <summary>An ordinary one goes through whoever talks: all that main.lua takes in a frame, in every frame. With tick() in its
         /// own handler no Start waits at all.</summary>
-        [TestCase(64, 6000, false)]
-        [TestCase(128, 6000, false)]
-        [TestCase(128, 0x2800, true)]
-        public void ACrowdDoesNotKeepARealStartWaiting(int crowd, int size, bool apart)
+        [TestCase(64, 6100, 0, false)]
+        [TestCase(128, 6100, 0, false)]
+        [TestCase(128, 6100, 2, false)]
+        [TestCase(128, 0x2800, 2, true)]
+        public void ACrowdDoesNotKeepARealStartWaiting(int crowd, int size, int his, bool apart)
         {
             var p = new Players(_dir, more: 14);
             p.Arm();
@@ -1795,9 +1859,11 @@ namespace FFXU.Tests
             for (; she.Say("LOADS") == "0" && frames < 60; frames++)
             {
                 for (uint n = 0; n < crowd; n++) she.Give(20 + n % 14, Invite((20 + n % 14) << 16 | (n + 1), 7));
+                for (uint n = 0; n < his; n++) she.Give(9, Invite((9u << 16) + (uint)frames * 2 + n + 1, 7));
                 she.Frame();
             }
             Assert.That(frames, Is.LessThan(apart ? 5 : 20));
+            TestContext.Out.WriteLine($"a Start of {size} bytes in a crowd of {crowd} and {his} of his, apart {apart}: {frames} frames, most {she.Most} steps");
             Assert.That(she.Most, Is.LessThan(StartSteps));
         }
 
