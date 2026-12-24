@@ -79,8 +79,8 @@ again on the same connection, it goes on at once.
   room or anyone. Until you open them, somebody you write to cannot answer you with one.
 - **Who** lists the players; `/who yu` those whose names start so. Pick one to write to them or to block them.
   `/dm Name text` writes to somebody at once. A DM partner is shown as online, offline or reconnecting.
-- **Block** (or `/block Name`, `/unblock Name`) hides all that a name says and tells the relay to drop its DMs. It goes by the
-  whole name: "Yuna#2" is not "Yuna".
+- **Block** (or `/block Name`, `/unblock Name`) hides all that a name says, what it said before too, and tells the relay to
+  drop its DMs. It goes by the whole name: "Yuna#2" is not "Yuna".
 - **What is kept**: older lines come from the relay, which keeps some of World and Region; DMs have no history. FFXU keeps
   200 lines a scope while it runs and **writes no chat to disk, only the names you blocked**.
 

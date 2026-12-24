@@ -928,10 +928,11 @@ namespace FFXU.Tests
             {
                 p.Dialer.Say(p.Link, more.Select(m => PoseOf(m.Id, seq++)).Concat(Enumerable.Range(0, 3).Select(n => Said(i % 2 == 0 ? World : Party, seq, "a line of words", more[n].Id, more[n].Name, seq: seq++))).ToArray());
                 if (i % 25 == 0) { p.Type(LongLines[i / 25 % 6]); p.Enter(); }
+                if (i % 25 == 20) { p.Type((i % 50 == 20 ? "/block " : "/unblock ") + more[1].Name); p.Enter(); }
                 p.Frame(33);
             }
             p.Frames(60);
-            TestContext.Out.WriteLine($"long lines written in a flood: most {p.MostSteps} steps");
+            TestContext.Out.WriteLine($"long lines and blocks written in a flood: most {p.MostSteps} steps");
             Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             Assert.That(p.Chat().Count(h => h.StartsWith("12", StringComparison.Ordinal)), Is.EqualTo(16), "each of them went out");
         }
@@ -1441,6 +1442,64 @@ namespace FFXU.Tests
                 p.Say(Said(Party, 1, "at last"));
                 Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Yuna: at last" }));
             }
+        }
+
+        /// <summary>A block takes what the name said already too: from every scope, and from over the head.</summary>
+        [Test]
+        public void ABlockTakesAwayWhatWasSaid()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join("BCDF", new FakeRelay.Member(12, "Auron"));
+            p.Say(PoseOf(7, 1), PoseOf(12, 2, model: 3));
+            p.Say(Said(Party, 1, "nasty"), Said(Region, 2, "nasty", region: 1), Said(World, 3, "nasty", seq: 2), Said(3, 4, "nasty", to: 9));
+            p.Say(Said(Party, 5, "fine", from: 12, handle: "Auron"), Said(World, 6, "fine", from: 13, handle: "Yuna#2", seq: 3), Said(World, 7, "nasty", handle: "YUNA", seq: 4));
+            Assert.That(Tags(), Does.Contain("nasty"));
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            Submit(p, "/block yuna");
+            Assert.That(p.Kept(Party), Is.EqualTo(new[] { "Auron: fine", "* Blocked Yuna." }));
+            Assert.That(Tags(), Does.Not.Contain("nasty").And.Contain("Yuna"), "at once, not after its six seconds");
+            Assert.That(p.Text("chat"), Does.Not.Contain("nasty"));
+            p.Frames(4); // the scopes that are not on the screen, one a frame
+            Assert.That((p.Kept(Region).Length, p.Kept(3).Length), Is.EqualTo((0, 0)));
+            Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna#2: fine" }), "whole names, in either case");
+            // the lines of the relay's history that come again stay away, and an undo brings only what is said from then on
+            p.Say(Said(World, 3, "nasty", flags: 1, seq: 2));
+            Submit(p, "/unblock Yuna");
+            p.Say(Said(Party, 9, "sorry"));
+            Assert.That(p.Kept(Party).Last(), Is.EqualTo("Yuna: sorry"));
+        }
+
+        /// <summary>All four scopes full: what a block looks through is over 800 lines.</summary>
+        [Test]
+        public void ABlockWithAllScopesFullStaysUnderTheFreeSteps()
+        {
+            using var p = new Player(_dir);
+            p.Join("BCDF", Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray());
+            ulong mid = 1;
+            for (int i = 0; i < 50; i++)
+                foreach (byte scope in new byte[] { Party, Region, World, 3 })
+                {
+                    p.Say(Enumerable.Range(0, 4).Select(n => Said(scope, mid, "words", (uint)(20 + n % 2), "Player number " + (20 + n % 2), seq: mid++, to: scope == 3 ? 9u : 0u)).ToArray());
+                    p.Frame();
+                }
+            p.Frames(20);
+            p.Key();
+            foreach (int scope in new[] { 0, 1, 2, 3 }) Assert.That(p.Kept(scope).Length, Is.EqualTo(200));
+            p.Pick("scope", "0");
+            p.MostSteps = 0;
+            Submit(p, "/block Player number 20");
+            long enter = p.MostSteps;
+            Assert.That(p.Text("chat"), Does.Not.Contain("Player number 20\n"), "not on the screen in the meantime");
+            p.Pick("scope", "2");
+            Assert.That(p.Text("chat"), Does.Not.Contain("Player number 20\n").And.Contain("Player number 21"), "nor in another scope opened at once");
+            p.Frames(20);
+            TestContext.Out.WriteLine($"a block with 800 lines held: {enter} steps, the most in a handler or frame after it {p.MostSteps}");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            foreach (int scope in new[] { 0, 1, 2, 3 }) Assert.That(p.Kept(scope).Count(l => l.StartsWith("Player number 20", StringComparison.Ordinal)), Is.EqualTo(0));
+            Assert.That(p.Kept(World).Length, Is.EqualTo(100));
         }
 
         [Test]

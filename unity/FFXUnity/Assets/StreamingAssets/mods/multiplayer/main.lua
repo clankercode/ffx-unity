@@ -41,6 +41,8 @@ local DRAWING_CHAT = 6000
 local CHAT_ROWS, CHAT_LISTING = 8, 4500
 -- A step of a long line the player wrote: some more of it tidied, or the line sent.
 local WRITING = 4500
+-- To take what a blocked name said out of one scope, which may hold 200 lines.
+local SWEEPING = 6800
 -- With this many messages waiting to be read, or this long a queue with what a later one made idle, no more are taken.
 local WAITING, LONGEST = 64, 256
 -- The room list is one message however many rooms there are: it is read over several frames, and only so far.
@@ -533,9 +535,14 @@ ffxu.on("frame", function()
     behind = put_off + owed > 0 and behind + 1 or 0
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
-    if talk.granted and chat_ui.jobs[1] then
+    local unswept = next(talk.unswept)
+    if unswept then
+      work = SWEEPING
+      talk:sweep(talk.unswept[chat_ui.scope] and chat_ui.scope or unswept)
+    elseif talk.granted and chat_ui.jobs[1] then
       work = WRITING
       chat_ui:work()
+      chats = chats and not next(talk.unswept) -- the line blocked somebody: the next frame sweeps, then it is drawn
     elseif list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()

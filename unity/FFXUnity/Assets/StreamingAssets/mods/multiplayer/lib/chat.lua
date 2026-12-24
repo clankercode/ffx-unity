@@ -332,11 +332,12 @@ talk.__index = talk
 
 -- Our side of the chat. send(message): true when the link took it. changed(scope): there is something new to see.
 -- on: the player's setting; asked: this link was opened with chat asked for; able: and the relay gave it; granted: and it is on.
--- lines[scope]: { text, handle, color, from, to, mine, history } in the order they came; without a handle it is nobody's.
+-- lines[scope]: { text, handle, name, color, from, to, mine, history } in the order they came; without a handle it is nobody's.
+-- name: the handle in lower case, as blocks go by it.
 function chat.new(send, changed)
   chat.talk = setmetatable({ send = send, changed = changed or function() end, on = false, asked = false, able = false, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
-  chat.talk.blocked = {}
+  chat.talk.blocked, chat.talk.unswept = {}, {}
   for _, name in pairs(type(ffxu.store.chat_blocked) == "table" and ffxu.store.chat_blocked or {}) do
     if type(name) == "string" then chat.talk.blocked[name:lower()] = name end
   end
@@ -393,14 +394,14 @@ function talk:is_blocked(handle) return self.blocked[handle:lower()] ~= nil end
 -- Blocks a name or lifts its block, here and across restarts. Nil, or why not.
 function talk:block(handle, on)
   local name, kept = handle:lower(), {}
-  for _, h in pairs(self.blocked) do kept[#kept + 1] = h end
-  if on and not self.blocked[name] and #kept >= BLOCKS then return "Your block list is full." end
+  for n, h in pairs(self.blocked) do if n ~= name then kept[#kept + 1] = h end end
+  if on and #kept >= BLOCKS then return "Your block list is full." end
   if not on and not self.blocked[name] then return handle .. " is not blocked." end
+  if on then kept[#kept + 1] = handle end
   self.blocked[name] = on and handle or nil
-  kept = {}
-  for _, h in pairs(self.blocked) do kept[#kept + 1] = h end
   ffxu.store.chat_blocked = kept
   if on then
+    for scope in pairs(self.lines) do self.unswept[scope] = true end
     if self.known[name] then self:met(self.known[name].id, handle) end
     for i = #self.partners, 1, -1 do if self.partners[i].handle:lower() == name then table.remove(self.partners, i) end end
     if self.partner and self.partner.handle:lower() == name then self.partner = nil end
@@ -410,6 +411,22 @@ function talk:block(handle, on)
     end
   end
   self.changed()
+end
+
+-- Takes what blocked names said before out of a scope. The four hold 800 lines, too many for one handler: so a scope is swept
+-- when it is to be drawn, and the others one a frame.
+function talk:sweep(scope)
+  if not self.unswept[scope] then return end
+  self.unswept[scope] = nil
+  local blocked, kept, n = self.blocked, {}, 0
+  for _, line in ipairs(self.lines[scope]) do
+    if line.mine or not blocked[line.name] then
+      n = n + 1
+      kept[n] = line
+    end
+  end
+  self.lines[scope] = kept
+  self.changed(scope)
 end
 
 -- Asks who is there with a name that starts so; the answer comes as `found`, a WhoList. True when the link took it.
@@ -486,7 +503,7 @@ local function add(self, scope, line)
   self.changed(scope, line)
 end
 -- A line of our own making, for this player alone.
-function talk:note(scope, text) add(self, scope, { text = text }) end
+function talk:note(scope, text) add(self, scope, { text = text, name = "" }) end
 
 -- Did we see this line before? (Now we did.) One of a party we have left since does not count: its lines are gone.
 local function known(self, mid, scope)
@@ -519,7 +536,7 @@ function take.Said(self, m)
   if known(self, m.mid, m.scope) then return end
   self:met(m.from, m.handle)
   if m.from ~= self.me and self:is_blocked(m.handle) then return end
-  local line = { text = m.text, from = m.from, to = m.to, mine = m.from == self.me, history = history }
+  local line = { text = m.text, name = m.handle:lower(), from = m.from, to = m.to, mine = m.from == self.me, history = history }
   if m.from ~= 0 then line.handle, line.color = m.handle, m.color end
   if line.mine then
     local said = self.pending[m.cid]
