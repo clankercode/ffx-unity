@@ -157,11 +157,15 @@ namespace FFXU.Tests
 
         // ---- from Lua ---------------------------------------------------------------------------------------------------------
 
-        private string Lua(string code, bool pressed = true)
+        private int _calls;
+
+        private string Lua(string code, bool pressed = true, ModBudget budget = null)
         {
             var script = new Script(CoreModules.Preset_HardSandbox);
+            if (budget != null) script.AttachDebugger(budget);
             var clipboard = new Table(script);
-            clipboard.Set("set", DynValue.NewCallback((c, a) => _gate.Call("room", a), "set"));
+            _calls = 0;
+            clipboard.Set("set", DynValue.NewCallback((c, a) => { _calls++; return _gate.Call("room", a, budget); }, "set"));
             script.Globals.Set("clipboard", DynValue.NewTable(clipboard));
             DynValue answer;
             if (pressed) using (_player.Enter("room")) answer = script.DoString(code);
@@ -178,6 +182,69 @@ namespace FFXU.Tests
             Assert.That(Lua("return clipboard.set('ABCD')", pressed: false), Is.EqualTo("nil, " + NotNow));
             Assert.That(Lua("return clipboard.set('')"), Is.EqualTo("nil, there is no text to copy"));
             Assert.That(Lua("return clipboard.set(('x'):rep(4097))"), Is.EqualTo("nil, the text is over 4 KiB"));
+        }
+
+        // review 1: one handler made 2,022 copies of 4,000 characters in 141 ms, on a budget of 4
+        [Test]
+        public void ATightLoopCopiesOnce()
+        {
+            Assert.That(Lua("local n = 0 for i = 1, 2022 do if clipboard.set(('x'):rep(100) .. i) then n = n + 1 end end return n"), Is.EqualTo("1"));
+            Assert.That((_calls, _copied.Count), Is.EqualTo((2022, 1)));
+            Assert.That(_copied.Single(), Does.EndWith("x1"), "the first: what the player asked for");
+            Assert.That(Lua("return clipboard.set('a'), clipboard.set('b')"), Is.EqualTo("true, nil, one copy for each press, and this press has had it"));
+            Assert.That(Lua("return clipboard.set('c')"), Is.EqualTo("true"), "the next press has its own");
+            Assert.That(_copied.Skip(1), Is.EqualTo(new[] { "a", "c" }));
+        }
+
+        [Test]
+        public void ACallIsPaidForByTheLengthOfItsText()
+        {
+            var budget = new ModBudget();
+            long Steps(string text)
+            {
+                budget.Begin(1000);
+                using (_player.Enter("room")) _gate.Set("room", text, budget);
+                budget.End();
+                return budget.Steps;
+            }
+            Assert.That((Steps("x"), Steps(new string('x', 4096)), Steps(new string('x', 80_000))), Is.EqualTo((1L, 513L, 10_001L)), "as a text_input's words are");
+        }
+
+        // the clock has run out before the loop starts, so only the work counts, whatever the machine's load
+        [Test]
+        public void ALoopOfCopiesIsStoppedByItsBudget()
+        {
+            var budget = new ModBudget { HostCreditLimitMs = 0 };
+            budget.Begin(0);
+            Assert.Throws<ScriptRuntimeException>(() => Lua("local t = ('x'):rep(4000) while true do clipboard.set(t) end", budget: budget));
+            budget.End();
+            Assert.That((budget.Tripped, _copied.Count), Is.EqualTo((true, 1)));
+            Assert.That(_calls, Is.LessThan(50), "4,000 characters are 501 steps, and 20,000 are free");
+        }
+
+        [Test]
+        public void ARefusedTextDoesNotUseUpThePressButAFailedCopyDoes()
+        {
+            Assert.That(Lua("clipboard.set('') clipboard.set(('x'):rep(5000)) return clipboard.set('short')"), Is.EqualTo("true"));
+            int tried = 0;
+            var gate = new ModClipboardGate(_player, _ => { tried++; throw new InvalidOperationException("no display"); });
+            using (_player.Enter("room")) for (int i = 0; i < 5; i++) gate.Set("room", "x");
+            Assert.That(tried, Is.EqualTo(1), "a clipboard that hangs is not tried again and again in one press");
+        }
+
+        [Test]
+        public void AHandlerRunFromInsideAnotherSharesItsPress()
+        {
+            using (_player.Enter("room"))
+            {
+                Assert.That(_gate.Set("room", "first"), Is.Null);
+                using (_player.Enter("room")) Assert.That(_gate.Set("room", "nested"), Does.StartWith("one copy"));
+                using (_player.Enter("another")) Assert.That(_gate.Set("another", "nested"), Does.StartWith("one copy"));
+                using (_player.Enter(null)) { }
+                Assert.That(_gate.Set("room", "again"), Does.StartWith("one copy"));
+            }
+            Assert.That(Copy("next"), Is.Null);
+            Assert.That(_copied, Is.EqualTo(new[] { "first", "next" }));
         }
 
         [TestCase("clipboard.set()")]
