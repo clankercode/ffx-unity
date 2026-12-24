@@ -268,6 +268,11 @@ namespace FFXU.Tests
         [TestCase("{ keys = { Spcae = fn } }", "window 'w': 'keys': 'Spcae' is not a key name (H, F5, Numpad7, ...)")]
         [TestCase("{ keys = { fn } }", "window 'w': 'keys' must be a table like { Space = fn }")]
         [TestCase("{ keys = { Space = 'x' } }", "window 'w': 'keys': Space must be a function")]
+        [TestCase("{ keys = { Space = fn, space = fn } }", "window 'w': 'keys': 'Space' and 'space' are the same key")]
+        [TestCase("{ keys = { ['1'] = fn, Digit1 = fn } }", "window 'w': 'keys': '1' and 'Digit1' are the same key")]
+        [TestCase("{ keys = { F = fn, [' f '] = fn } }", "window 'w': 'keys': 'F' and ' f ' are the same key")]
+        [TestCase("{ keys = { Escape = fn } }", "window 'w': 'keys': Escape is the player's way out, so no window gets it")]
+        [TestCase("{ keys = { F = fn, escape = fn } }", "window 'w': 'keys': Escape is the player's way out, so no window gets it")]
         [TestCase("{ close_setting = 'show' }", "window 'w': 'close_setting' needs a [×]: a title and closable = true, on a window that is not bare")]
         [TestCase("{ title = 't', close_setting = 'show', preset = 'tool', bare = true }", "window 'w': 'close_setting' needs a [×]: a title and closable = true, on a window that is not bare")]
         [TestCase("{ resizable = true }", "window 'w': 'resizable' needs a title, on a window that is not bare and does not follow a battler")]
@@ -285,6 +290,16 @@ namespace FFXU.Tests
             Assert.That(Window("{ bare = true, items = { { 'section', 'Head' } } }"), Does.EndWith("it takes no section"));
             Assert.That(Window("{ title = 't', preset = 'tool', close_setting = 'show' }"), Is.Null);
             Assert.That(Window("{ title = 't', resizable = true, min_height = 300, max_height = 0 }"), Is.Null, "0 is no cap (API 28)");
+        }
+
+        [Test]
+        public void TheSameKeyInTwoWindowsIsNotTwice()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.That(Window("{ keys = { Space = fn, F = fn } }"), Is.Null);
+                Assert.That(Window("{ keys = { space = fn, ['1'] = fn, Numpad1 = fn } }"), Is.Null, "the number row's 1 is not the keypad's");
+            }
         }
 
         [Test]

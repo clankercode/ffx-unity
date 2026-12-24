@@ -433,8 +433,10 @@ namespace FFXU.Modding
         private readonly List<ModUiSpecItem> _items = new List<ModUiSpecItem>(ModUiSchema.MaxAllItems);
         private readonly Dictionary<string, int> _ids = new Dictionary<string, int>(ModUiSchema.MaxAllItems, StringComparer.Ordinal);
         private readonly HashSet<string> _elementIds = new HashSet<string>(StringComparer.Ordinal);
-        /// <summary>Key names seen to be good: finding one out makes garbage.</summary>
-        private readonly HashSet<string> _keyNames = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>The key each good name stands for: finding one out makes garbage.</summary>
+        private readonly Dictionary<string, int> _keyNames = new Dictionary<string, int>(StringComparer.Ordinal);
+        /// <summary>The name each key of the table being checked was given by.</summary>
+        private readonly Dictionary<int, string> _keysHere = new Dictionary<int, string>();
         private ModUiUnknownFields _unknown;
 
         // where the check is, for a message: the window, its item, an element of that, an element of the element
@@ -453,7 +455,7 @@ namespace FFXU.Modding
         public IReadOnlyList<ModUiSpecItem> Items => _items;
 
         /// <summary>Lets go of the mod's tables.</summary>
-        public void Clear() { _items.Clear(); _ids.Clear(); _elementIds.Clear(); }
+        public void Clear() { _items.Clear(); _ids.Clear(); _elementIds.Clear(); _keysHere.Clear(); }
 
         /// <summary>Checks <c>ui.window(id, spec)</c>. False: <see cref="Error"/> says why.</summary>
         public bool Check(string id, Table spec, ModUiUnknownFields unknown)
@@ -670,19 +672,25 @@ namespace FFXU.Modding
         private bool CheckKeys(ModUiField f, DynValue v)
         {
             if (v.Type != DataType.Table) return Fail(Called(f) + " must be a table like { Space = fn }");
+            _keysHere.Clear();
             long walked = 0;
             for (var pair = v.Table.NextKey(DynValue.Nil); pair is { } p && !p.Key.IsNil(); pair = v.Table.NextKey(p.Key))
             {
                 walked++;
                 if (p.Key.Type != DataType.String) return Fail(Called(f) + " must be a table like { Space = fn }");
                 string name = p.Key.String;
-                if (!_keyNames.Contains(name))
+                if (!_keyNames.TryGetValue(name, out int key))
                 {
-                    if (ModKeys.Parse(name) == UnityEngine.InputSystem.Key.None) return Fail($"{Called(f)}: '{Shown(name)}' is not a key name (H, F5, Numpad7, ...)");
+                    var parsed = ModKeys.Parse(name);
+                    if (parsed == UnityEngine.InputSystem.Key.None) return Fail($"{Called(f)}: '{Shown(name)}' is not a key name (H, F5, Numpad7, ...)");
+                    if (parsed == UnityEngine.InputSystem.Key.Escape) return Fail($"{Called(f)}: Escape is the player's way out, so no window gets it");
                     if (_keyNames.Count >= 256) _keyNames.Clear(); // the same key in many spellings
-                    _keyNames.Add(name);
+                    _keyNames.Add(name, key = (int)parsed);
                 }
-                if (!IsFunction(p.Value)) return Fail($"{Called(f)}: {name} must be a function");
+                // Lua sees two names, and one of the two handlers would never run
+                if (_keysHere.TryGetValue(key, out string other)) return Fail($"{Called(f)}: '{Shown(other)}' and '{Shown(name)}' are the same key");
+                _keysHere.Add(key, name);
+                if (!IsFunction(p.Value)) return Fail($"{Called(f)}: {Shown(name)} must be a function");
             }
             Budget?.Charge(walked);
             return true;
