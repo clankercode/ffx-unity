@@ -356,14 +356,14 @@ pub struct NavMap {
 }
 
 /// The running event's script block and variable table.
-struct Vars {
+pub(crate) struct Vars {
     block: u32,
     table: u32,
     storage0: u32,
 }
 
 impl Vars {
-    fn find<S: Source>(src: &S) -> Option<Self> {
+    pub(crate) fn find<S: Source>(src: &S) -> Option<Self> {
         let blk = rd_u32(src, CTRL_WORKS + ctrl::BLOCK)?;
         if blk == 0 || rd_u16(src, blk + block::WORKERS)? == 0 {
             return None;
@@ -391,10 +391,20 @@ impl Vars {
     }
 
     /// Variable `n`'s first element as `i32`.
-    fn get<S: Source>(&self, src: &S, n: u32) -> Option<i32> {
+    pub(crate) fn get<S: Source>(&self, src: &S, n: u32) -> Option<i32> {
         let (word, kind, storage) = self.descriptor(src, n)?;
         let at = self.base(src, storage)?.wrapping_add(var::offset(word));
         int_at(src, at, kind)
+    }
+
+    /// Where variable `n`'s first element is and its type, only for a variable of the event's own block (storage 6):
+    /// the save's variables (storage 0) are never handed out to a writer. Lane menu-instant-select.
+    pub(crate) fn own_location<S: Source>(&self, src: &S, n: u32) -> Option<(u32, u32)> {
+        let (word, kind, storage) = self.descriptor(src, n)?;
+        if storage != 6 {
+            return None;
+        }
+        Some((self.base(src, storage)?.wrapping_add(var::offset(word)), kind))
     }
 
     /// Element `index` of variable `n` as `i32`.
@@ -437,6 +447,13 @@ fn rd_u16<S: Source>(src: &S, addr: u32) -> Option<u16> {
 
 fn rd_u32<S: Source>(src: &S, addr: u32) -> Option<u32> {
     rd::<4, S>(src, addr).map(u32::from_le_bytes)
+}
+
+/// Whether the running event is `name` (its base name, e.g. `hiku2100` for `hi/hiku2100`).
+pub(crate) fn event_is<S: Source>(src: &S, want: &[u8]) -> bool {
+    let Some(name) = rd::<EVENT_NAME_BYTES, S>(src, EVENT_NAME) else { return false };
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    name[..end].rsplit(|&b| b == b'/').next().unwrap_or(&name[..end]) == want
 }
 
 /// Reads the NavMap's selected destination out of the running event's variables. Anything else than

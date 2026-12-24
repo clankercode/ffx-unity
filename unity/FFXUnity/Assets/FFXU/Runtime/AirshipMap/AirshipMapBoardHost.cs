@@ -1,7 +1,8 @@
 // FFXU (lane B463a, airship-world-map): the live host of the 3D board on the airship's NavMap (map 382, METHOD.md
 // step 3). Each frame it gathers the facts (room, the game's list layers 10-12, its travel question L29, the NavMap
 // read), runs NavMapBoardFlow, and carries out its action: open/close the board's screen, hold the player's input
-// from the game (GameHost.Capture) and claim Esc while the board is up, and send the one tap the flow asks for.
+// from the game (GameHost.Capture) and claim Esc while the board is up, and make the selection in the game's list
+// (GameMenuJump) or send the one tap the flow asks for.
 // The NavMap read comes through NavMapReader, by default ReadGame: B400's one native read (FfxGame.CompletionNavMap,
 // ffxu_completion_navmap) parsed by NavMapRead.Parse. No game, a shut NavMap or an older native library read inactive,
 // and then the board never shows, so the game's own list stays exactly as it is.
@@ -13,6 +14,7 @@
 #nullable enable
 using System;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime.UI;
 using UnityEngine;
 
@@ -72,6 +74,8 @@ namespace FFXU.Runtime.AirshipMap
         internal static AirshipMapBoardHost? Instance { get; private set; }
 
         private readonly NavMapBoardFlow _flow = new NavMapBoardFlow();
+        /// <summary>Lane menu-instant-select: the pick, made in the game's list in one step.</summary>
+        private readonly GameMenuJump _jump = new GameMenuJump();
         /// <summary>Made in Awake: a field initialiser cannot take the flow.</summary>
         private BoardScreenLink _link = null!;
         private bool _holding;
@@ -209,13 +213,20 @@ namespace FFXU.Runtime.AirshipMap
             // runs to its end first)
             BoardFacts facts = _flow.Phase != BoardPhase.Off || Wanted()
                 ? FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now),
-                    _flow.LockStep.AllRowsSeen ? null : NavMapListReader)
+                    _flow.LockStep.AllRowsSeen ? null : NavMapListReader).With(_jump.Poll(host.Game))
                 : default;
+            BoardPhase was = _flow.Phase;
             BoardAction a = _flow.Tick(facts, now);
+            if (facts.Jump == MenuJumpState.Refused)
+                Debug.Log("ffx airship-map board: the game did not take the selection (" + _jump.Why + "): the keys walk there");
+            if (a.TriggerRow >= 0) _jump.Trigger(host.Game, GameMenuKind.AirshipList, a.TriggerRow);
 
             _link.Step(Screen(), a);
             HoldGameUi(_flow.Phase);
             Hold(a.HoldInput);
+            // The question comes up within a frame or two of the pick, sooner than the key, button or click that made it is
+            // let go: held on, that press would be the question's answer.
+            if (was == BoardPhase.Driving && _flow.Phase == BoardPhase.GameAsks) GameInput.BlockHeldInput();
             // The flow asks for an Up/Down tap only when KeysFree said the input takes it, so this queues it (a refusal
             // now would mean the keys turned busy within the frame: the lock-step's retap window covers that).
             if (a.TapScan == NavMapLockStep.UpScan || a.TapScan == NavMapLockStep.DownScan)
@@ -236,6 +247,36 @@ namespace FFXU.Runtime.AirshipMap
                     + " row=" + facts.Read.Row + " last=" + facts.Read.LastRow + " overlay=" + OverlayState(_flow.Phase));
             }
         }
+
+        /// <summary>
+        /// Lane menu-instant-select (mod API 67): while the board stands for the game's list, the list's cursor is the one
+        /// on our screen, as <c>ffxu.progress.navmap()</c> has it (<see cref="AirshipMapSelection"/>); while a pick is on
+        /// its way no other can be made.
+        /// </summary>
+        internal static void OverlayMenu(NavMapBoardFlow flow, ref GameMenuState menu)
+        {
+            if (menu.Kind != GameMenuKind.AirshipList || flow.Phase is not (BoardPhase.Board or BoardPhase.Driving)) return;
+            int row = AirshipMapSelection.Active ? flow.LockStep.RowOf(AirshipMapSelection.DestId) : -1;
+            if (row >= 0) menu.Row = row;
+            menu.Selectable = flow.Phase == BoardPhase.Board;
+        }
+
+        /// <summary>
+        /// The board's half of a mod's selection: our screen's cursor on <paramref name="row"/> of the game's list, and with
+        /// <paramref name="trigger"/> the pick a player makes there. Null when done, else why not.
+        /// </summary>
+        internal static string? SelectMenuRow(NavMapBoardFlow flow, IAirshipMapScreen? screen, int row, bool trigger)
+        {
+            const string busy = "the airship's list is busy";
+            int dest = flow.LockStep.DestOf(row);
+            if (flow.Phase != BoardPhase.Board || dest <= 0 || screen?.World is not { } world) return busy;
+            int place = Array.FindIndex(world.Places, p => p.DestId == dest);
+            if (place < 0 || !screen.SelectPlace(place)) return busy;
+            return !trigger || flow.Choose(dest) ? null : busy;
+        }
+
+        /// <summary><see cref="SelectMenuRow(NavMapBoardFlow, IAirshipMapScreen, int, bool)"/> on the live board.</summary>
+        internal string? SelectMenuRow(int row, bool trigger) => SelectMenuRow(_flow, _link.Bound, row, trigger);
 
         private string _lastLogged = "";
         private bool _listLogged;

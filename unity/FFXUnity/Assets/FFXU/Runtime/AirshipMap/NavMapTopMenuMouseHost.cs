@@ -2,9 +2,10 @@
 // (map 382) it checks the game's top menu is the screen (its row layers 4-6 alone, then the script's cursor read), hit
 // tests the pointer against the rows, and sends the one tap the pure class asks for through the game's own input:
 // Up/Down to walk the cursor (its sound once a walk, B476), Confirm (0x1c) for a click on the cursor's row and Cancel
-// (0x2d, X) for a right click or the mouse's back button (PcMenuRouting.MouseBackPressed, the one rule). The menu's
-// state is never written. While the menu is up, the game does not see the left/right press (GameInput hook). On the
-// game's own screens under it (its list, Input, Search, its ask) the mouse's Back is the game's Cancel as well.
+// (0x2d, X) for a right click or the mouse's back button (PcMenuRouting.MouseBackPressed, the one rule); a click on
+// another row is one selection of the game's (GameMenuJump, lane menu-instant-select). While the menu is up, the game
+// does not see the left/right press (GameInput hook). On the game's own screens under it (its list, Input, Search, its
+// ask) the mouse's Back is the game's Cancel as well.
 // Over a panel sorted above the game (PanelSortOrder; B586's PointerOverHigherPanel) the mouse is that panel's.
 #nullable enable
 using System;
@@ -33,6 +34,7 @@ namespace FFXU.Runtime.AirshipMap
         }
 
         private readonly NavMapTopMenuMouse _menu = new NavMapTopMenuMouse();
+        private readonly GameMenuJump _jump = new GameMenuJump();
         private int _lastRowLogged = -2;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -103,7 +105,8 @@ namespace FFXU.Runtime.AirshipMap
             bool keysFree = AirshipMapBoardHost.KeysFree(host.Input, now)
                 && !host.Input.IsScanTapBusy(NavMapBoardFlow.ConfirmScan, now)
                 && !host.Input.IsScanTapBusy(NavMapBoardFlow.CancelScan, now);
-            var a = _menu.Tick(read.Row, keysFree, back, now);
+            var a = _menu.Tick(read.Row, keysFree, back, now, _jump.Poll(host.Game));
+            if (a.TriggerRow >= 0) _jump.Trigger(host.Game, FFXU.Interop.GameMenuKind.AirshipMenu, a.TriggerRow);
             if (a.TapScan == NavMapLockStep.UpScan || a.TapScan == NavMapLockStep.DownScan)
                 host.TapUpdatesIfIdle(a.TapScan, 2, a.Quiet);
             else if (a.TapScan != 0)

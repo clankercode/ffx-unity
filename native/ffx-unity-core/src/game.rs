@@ -757,6 +757,7 @@ impl Game {
         crate::abilities::reset();
         crate::extra_menus::reset();
         crate::cursor_sound::reset();
+        crate::menu_select::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
         crate::save_borrow::stopped(shared_before_stop.as_ref().map(|s| &**s.arena())); // lane B601: only once the game's thread is gone
@@ -1595,6 +1596,7 @@ fn run_game(
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("menu_select", &mut table, crate::menu_select::register); // lane menu-instant-select: after msg_skip, which then sees its Confirm as a press
     census.track("voice_cue", &mut table, crate::voice_cue::register); // lane B510: a voice line whose window closes before its start
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
