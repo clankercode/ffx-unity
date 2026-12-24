@@ -873,6 +873,85 @@ namespace FFXU.Tests
             Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), "a new stay starts with none");
         }
 
+        /// <summary>The mod in a host of its own over a real relay, in real time.</summary>
+        private sealed class OverARelay : IDisposable
+        {
+            public readonly ModState State = new ModState { Map = 7, Update = 1, SceneBits = 0, HasLeader = true, LeaderModel = "c001", LeaderKey = 1 };
+            public readonly ModHost Host;
+            private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+            public OverARelay(string dir, string relay, string name)
+            {
+                Host = new ModHost(new Services { Automated = true, Flag = relay }, State, id => id == Id, () => Now / 1000)
+                { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
+                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
+                Assert.That(Host.RunAction(Id, "window"), Is.Null);
+                Until("the window", () => Item("name") != null);
+                Type("name", name);
+                Click("Connect");
+                Until("connect", () => Text.Contains("Row Link Connected"));
+            }
+
+            private double Now => 1000 + _clock.Elapsed.TotalMilliseconds;
+            private ModWindow Window => Host.Find(Id).OpenWindows.FirstOrDefault();
+            private IEnumerable<ModItem> Items => Window == null ? Enumerable.Empty<ModItem>() : Window.Items.Take(Window.Count);
+            public string Text => string.Join("\n", Items.Select(x => x.Kind + " " + x.Text + " " + x.Value));
+            public ModItem Item(string id) => Items.FirstOrDefault(x => x.Id == id);
+            public void Type(string field, string text) => Host.InputChanged(Window, Item(field).Input, text);
+            public void Click(string button) => Host.Click(Window, Items.ToList().FindIndex(x => x.Kind == ModItemKind.Button && x.Text == button));
+            public string Markers => string.Join(" ", Host.Markers.Markers.Select(m => m.Id.Split('-')[0] + " " + m.Marker.Label).OrderBy(x => x, StringComparer.Ordinal));
+
+            public void Frame()
+            {
+                Host.BeginFrame();
+                Host.PollNet();
+                Host.Fire(ModEvent.Frame, 0.016);
+                Assert.That(Host.Find(Id).Running, Is.True, Host.Find(Id).Error);
+            }
+
+            public void Until(string what, Func<bool> done, params OverARelay[] others)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!done())
+                {
+                    if (clock.ElapsedMilliseconds > ModNetTestRelay.LimitMs) Assert.Fail($"{what}: '{Markers}' in\n{Text}");
+                    Frame();
+                    foreach (var other in others) other.Frame();
+                    System.Threading.Thread.Sleep(5);
+                }
+            }
+
+            public void Dispose() { Host.UnloadAll(); Host.WaitNetEnd(ModNetTestRelay.LimitMs); }
+        }
+
+        /// <summary>A waypoint waits in the relay for who joins later, a ping and a clear reach who is there (tools/tests/net_relay_tests.sh; skipped without it).</summary>
+        [Test]
+        public void TestRelayBringsMarksToWhoIsThereAndWhoComesLater()
+        {
+            string relay = "tcp://127.0.0.1:" + ModNetTestRelay.Address("tcp").Port;
+            using var yuna = new OverARelay(Path.Combine(_dir, "yuna"), relay, "Yuna");
+            yuna.Type("room_name", "Marks");
+            yuna.Click("Create");
+            yuna.Until("create", () => yuna.Item("members") != null && yuna.Item("members").Cards.Count == 1);
+            yuna.Until("her own waypoint", () =>
+            {
+                if (yuna.Markers.Length == 0) yuna.Host.BoundKey(Id, "waypoint"); // (nothing, while the join is replayed)
+                return yuna.Markers == "waypoint You";
+            });
+            using var tidus = new OverARelay(Path.Combine(_dir, "tidus"), relay, "Tidus");
+            int Row() => tidus.Item("rooms") == null ? 0 : tidus.Item("rooms").Cards.FindIndex(c => c.Title == "Marks") + 1;
+            tidus.Until("list", () => Row() > 0, yuna);
+            tidus.Host.ClickCard(tidus.Host.Find(Id).OpenWindows.First(), tidus.Host.Find(Id).OpenWindows.First().Items.FindIndex(x => x.Id == "rooms"), Row());
+            tidus.Until("the code", () => tidus.Item("code").Input.Text.Length == 4, yuna);
+            tidus.Click("Join");
+            tidus.Until("the waypoint set before he came", () => tidus.Markers.Contains("waypoint Yuna"), yuna);
+            yuna.Host.BoundKey(Id, "ping");
+            tidus.Until("her ping", () => tidus.Markers.Contains("ping Yuna"), yuna);
+            var since = System.Diagnostics.Stopwatch.StartNew();
+            yuna.Until("half a second", () => since.ElapsedMilliseconds > 600, tidus);
+            yuna.Host.BoundKey(Id, "waypoint"); // where it stands: cleared
+            tidus.Until("the clear", () => !tidus.Markers.Contains("waypoint"), yuna);
+        }
+
         [Test]
         public void TheKeysAreTakenInARoomOnlyAndGiveWay()
         {
