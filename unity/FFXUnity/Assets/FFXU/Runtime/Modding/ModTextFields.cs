@@ -94,6 +94,8 @@ namespace FFXU.Modding
                 place.Add(f.Box);
             }
             place.style.width = item.Width > 0 ? new StyleLength(item.Width) : new StyleLength(StyleKeyword.Auto);
+            // API 66: its place says how wide it is, and gives that up where there is less (ffxu.uss has a least width, which stood out of it)
+            if (w.Modern) f.Box.style.minWidth = 0f;
             var input = f.Input;
             if (f.Box.maxLength != input.Max) f.Box.maxLength = input.Max;
             if (f.Box.isPasswordField != input.Password) f.Box.isPasswordField = input.Password;

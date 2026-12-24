@@ -1237,6 +1237,13 @@ namespace FFXU.Modding
             // API 66: and so is one of a height of its own, which may be less than what it holds (an open choice makes it more); a bare
             // one, which has nothing to press, is cut as it was: it shows no scrollbar.
             bool capped = (w.MaxHeight > 0f || v.HasRoomCap || w.Modern && w.Height > 0f && !w.Bare) && !w.Resizable;
+            // One that is no longer resizable has its plain body back before the wrap: swapped after it, the body stood outside
+            // the scroll area it had just been put in, and what did not fit could not be reached.
+            if (v.BodyIsScroll && !w.Resizable)
+            {
+                if (!capped) ReleaseRoomItems(v);
+                SwapBody(v, false);
+            }
             if (capped && v.BodyScroll == null)
             {
                 v.BodyScroll = new ScrollView(ScrollViewMode.Vertical)
@@ -1289,7 +1296,7 @@ namespace FFXU.Modding
             if (_hover == v) SyncHover();
             // Lane B506 (API 50): a resizable window's body is a scroll view, so its content lays out to the size a
             // player drags it to (a list scrolls when it does not fit); the plain flow for the windows that were.
-            if (v.BodyIsScroll != w.Resizable) SwapBody(v, w.Resizable);
+            if (w.Resizable && !v.BodyIsScroll) SwapBody(v, true);
             if (w.Resizable)
             {
                 if (v.Grip == null) MakeGrip(v);
@@ -2755,13 +2762,15 @@ namespace FFXU.Modding
             else if (row.layout.yMax > bottom) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMax - scroll.contentViewport.layout.height);
         }
 
+        private const float ScrollbarGap = 4f;
+
         /// <summary>B464 review: a list (or cards) that scrolls keeps the last 4 px of its rows clear of its scrollbar; one
         /// that fits keeps the width it always had. Runs when the list's own boxes change, not each frame.</summary>
         private static void ListGeometry(GeometryChangedEvent e)
         {
             // (the scroll view is further up than the viewport's parent: a box for the viewport and the scrollbar is between)
             if (!(e.target is VisualElement target) || !(target.GetFirstAncestorOfType<ScrollView>() is { } scroll)) return;
-            float want = scroll.contentContainer.layout.height > scroll.contentViewport.layout.height + 0.5f ? 4f : 0f;
+            float want = scroll.contentContainer.layout.height > scroll.contentViewport.layout.height + 0.5f ? ScrollbarGap : 0f;
             if (Mathf.Abs(scroll.contentContainer.resolvedStyle.paddingRight - want) > 0.01f) scroll.contentContainer.style.paddingRight = want;
         }
 
