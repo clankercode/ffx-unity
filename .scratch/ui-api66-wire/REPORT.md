@@ -1,55 +1,44 @@
-ready c57ba5224
+ready 53b6f1876
 
-# ui-api66-wire, fix round 1
+# ui-api66-wire, fix round 2
 
-All 13 findings of review 1 are fixed, and three related faults I found on the way.
-
-| Commit | What |
-|---|---|
-| ac29f0e49 | Failing tests for the findings |
-| 8f009a1d5 | The 13 fixes, docs |
-| f9c8cad54 | M3's fault in `choice` too; sliders in many columns of a widthless window |
-| 9675eeab9 | Seen live: Down, pressed to walk, also scrolled a window by its scrollbar |
-| c57ba5224 | Docs: line wrap only |
+N1 to N6 of review 2 are fixed (`bb79e61c7`), and `ffxu-dev` `d71fcf605` is merged in (`53b6f1876`).
 
 ## Red to green
 
-Red on the code before each fix: 39 of 175, then 4 of 6, then 4 of 4. All 47 pass now.
+51 of 73 new cases failed on the old code. All pass now, with 15 added later that were not run on the old code.
 
-| Finding | Red | Now |
+| | Red | Fix |
 |---|---|---|
-| M1, M2 | 3, 2 | Nothing is squeezed; a window with a `height` scrolls |
-| M3 | 15 | The number goes under its label, then drops its track |
-| M4 | 2 | Columns ask for their own width |
-| m1 | 2 | The field has the keys again |
-| m2, m3 | 2, 1 | A resting mouse takes no key |
-| m4 | 3 | Label and value belong to the control |
-| m5 | 3 | Two units of slack, or one screen pixel if larger |
-| m6 | 1 | A box without `h` grows to its words |
-| m7, m8 | 1, 1 | Flush; told once |
-| m9 | 2 | Long tabs wrap |
+| N1 | 4 of 5 | A section's room is counted as if its scrollbar were always up |
+| N2 | 15 of 30 | A control in a line gives up width, at 190 to 400 wide |
+| N3 | 5 of 5 | The plain body is back before the scroll area goes round it |
+| N4 | 6 of 6 | The value gives up its padding; in the narrowest, `+` and `−` stand over and under it |
+| N5 | 2 of 3 | A button down counts as use of the mouse, and so does the wheel |
+| N6 | 19 of 24 | A label gets at most 45% of the widest its window can be, and wraps |
 
-One more red: a window with a `height` over the HUD's room jumped between two heights.
+Also fixed: a text field was never under 120 wide, so it stood out of narrow lines and columns.
 
-## Checks at c57ba5224
+Review 2's own probes, merged code: 0 of 1392 combinations flicker (81 before). Their one failure is the API 65 window over the HUD, which the review lists as not this lane's.
+
+## Merge
+
+- `CurrentApi` 68, both comments. `ModHost` loads and stops 63, 66 and 67.
+- `ModTextFields`: both rules in `InputFree` and `Settle`; `AfterQuestion` asks `BugReportUp`.
+- `docs/modding.md`: 66 before 67 and 68, all code fences close.
+
+## Checks at 53b6f1876
 
 - `tools/unity.sh check`: `FFXU compile ok`
 - `check-test-filter.py`: ok. `check-privacy.py`: clean
-- Brief's filter, widened: 1286 tests, 1285 passed, 0 failed, 1 skipped (needs the game)
-
-## Live (hidden, muted, x-boss, 1280x720)
-
-All 13 checked in Remastered; M1 to M4, m5 to m7 and m9 in Classic too. Five sessions, no exceptions or errors of ours.
-Pictures are from f9c8cad54, the scrollbar fix from 9675eeab9. One session lost its window focus at the start and heard no
-mouse; the other four did.
+- The brief's EditMode filter: 1474 tests, 1473 passed, 0 failed, 1 skipped (needs the game)
 
 ## Know before landing
 
-- Merge: the same four files conflict as in m10. In `AfterQuestion` use `ffxu-dev`'s `BugReportUp`.
-- `BugReportTests.EveryCapturingView...` passes now only because it looks for the text `BugReports.Active`. The fault it
-  named is fixed on `ffxu-dev`, not here.
-- A chart box with its own `h` can still be too small for its words.
+- In a section with a `max_height`, a control may go under its label up to 14 units early, even with no scrollbar showing.
+- This worktree's native plug-in predates the merge and lacks 14 functions the C# calls. Run `tools/native.sh build linux` and `install-unity linux` before a player build here.
+- `docs/modding.md` has two `## Live reload` sections, on `ffxu-dev` too.
 
-Not checked: pad live, other resolutions live, Windows, bundled mods' windows by eye.
+Not checked: anything live, so nobody has seen N4's stacked buttons; Windows, IL2CPP, the pad.
 
-Left in `.scratch/`: `unity-mirror`, `fix1/` and `fix1-*` (evidence).
+Left in `.scratch/`: `unity-mirror`, and `fix2-*` and `merge-dev.py` here (evidence).
