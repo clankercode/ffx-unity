@@ -44,6 +44,8 @@ local HEAD, SMALLEST_START = 27, 300
 local MOST_OUT, MOST_IN, MOST_HELD = 128, 512, 48
 -- A command goes to the game when its turn is this near; one further ahead waits here.
 local NEAR = 2
+-- A guest's battle is over, and the host's word of how it ended does not come: after this long the guest says so.
+local NO_END_MS = 15000
 -- What a frame takes here, measured as main.lua's costs are: in a room of battles, a look at it (and for each member), the
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
 local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 800, 120, 120, 550, 600
@@ -176,6 +178,8 @@ end
 -- Looks at the room: may battles be shared, and are we ready for them? What runs is never touched by it.
 function battle:look_around()
   self:still_armed()
+  local last = self.last
+  if last and not last.done and self.ms - last.ms > NO_END_MS then self:lost_the_end(last) end
   self.late = {}
   for id, m in pairs(self.room.members) do
     if id ~= self.room.me and not m.spectator then
@@ -675,7 +679,9 @@ function event.ended(self, b, e)
   elseif b.over and b.over_hash ~= 0 and hash ~= 0 and b.over_hash ~= hash and not next(b.told) then
     self:ended_apart(b.id)
   end
-  self.last = { id = b.id, host = b.host, hash = hash, result = result }
+  -- done: nobody has to hear of it any more, and nothing is to be heard
+  self.last = { id = b.id, host = b.host, hash = hash, turn = b.turn, ms = self.ms,
+    done = b.host == self.room.me or result == Proto.ABORTED or b.over ~= nil }
   self.now = nil
   self:follow()
   self.changed()
@@ -773,12 +779,23 @@ function hear.seat(self, b, from, m)
   self.changed()
 end
 
--- What still comes for a battle that is over here: the host's last word on how it left the save.
+-- What still comes for a battle that is over here: the host's last word on how it left the save. Or the others play on in
+-- it: then ours was another one, and they are not to wait for us.
 function battle:afterwards(from, m)
   local last = self.last
-  if not last or m.battle ~= last.id or from ~= last.host or m.kind ~= "end" then return end
-  if m.hash ~= 0 and last.hash ~= 0 and m.hash ~= last.hash then self:ended_apart(last.id) end
-  self.last = nil
+  if not last or last.done or m.battle ~= last.id or from ~= last.host then return end
+  if m.kind == "hash" and m.turn > last.turn then self:lost_the_end(last)
+  elseif m.kind == "end" then
+    last.done = true
+    if m.hash ~= 0 and last.hash ~= 0 and m.hash ~= last.hash then self:ended_apart(last.id) end
+  end
+end
+
+-- Our battle ended without the others': the host is told, once, and plays for us at once.
+function battle:lost_the_end(last)
+  if last.lost then return end
+  last.lost = true
+  self:tell(EVERYONE, { kind = "dropped", battle = last.id, reason = Proto.NO_END, detail = 0 })
 end
 
 -- ---- somebody is out -------------------------------------------------------------------------------------------------
