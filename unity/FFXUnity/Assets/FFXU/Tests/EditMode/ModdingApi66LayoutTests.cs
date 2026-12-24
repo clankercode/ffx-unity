@@ -425,7 +425,7 @@ namespace FFXU.Tests
         private static string Api66Faults(B610Stage s, string id, VisualElement within)
         {
             var root = Api66Drawn(s, id);
-            var parts = root.Query<VisualElement>().ToList().Where(e => Api66PartNames.Contains(e.name) && Api66Seen(e)).ToList();
+            var parts = root.Query<VisualElement>().ToList().Where(e => (Api66PartNames.Contains(e.name) || e is TextField) && Api66Seen(e)).ToList();
             Rect box = within.worldBound;
             foreach (var p in parts)
             {
@@ -446,7 +446,7 @@ namespace FFXU.Tests
 
         private static readonly HashSet<string> Api66PartNames = new HashSet<string>
         {
-            "mod-label", "mod-check-box", "mod-text-input", "mod-choice-prev", "mod-choice-box", "mod-choice-next",
+            "mod-label", "mod-check-box", "mod-choice-prev", "mod-choice-box", "mod-choice-next",
             "mod-number-minus", "mod-number-track", "mod-number-value", "mod-number-plus",
         };
 
@@ -475,10 +475,11 @@ namespace FFXU.Tests
 
         // Review 2, N2: in a line a number did not give up width, so its + went out of the window or under the next column.
         [Test]
-        public void Api66AControlInALineStaysInsideAtEveryWidth([Values("slider", "number", "choice", "checkbox", "text_input")] string kind,
-            [Values("", "N", "Size of the labels over fiends")] string label, [Values(false, true)] bool column)
+        public void Api66AControlInALineOrAColumnStaysInsideAtEveryWidth([Values("slider", "number", "choice", "checkbox", "text_input")] string kind,
+            [Values("", "N", "Size of the labels over fiends")] string label, [Values("a line", "a line in a column", "a column")] string where)
         {
-            string line = "{ 'line', items = { " + Api66Control(kind, label).Items + ", { 'button', 'Reset', id = 'z' } } }";
+            bool column = where != "a line";
+            string line = where == "a column" ? Api66Control(kind, label).Items : "{ 'line', items = { " + Api66Control(kind, label).Items + ", { 'button', 'Reset', id = 'z' } } }";
             string items = column ? "{ 'columns', items = { { 'section', 'L', id = 'l', items = { " + line + " } }, { 'section', 'R', id = 'r', items = { { 'button', 'Beside', id = 'b' } } } } }" : line;
             Api66EachTime("inline", 43, items, "width = 190 + 5 * n", (s, n) =>
             {
@@ -552,6 +553,7 @@ namespace FFXU.Tests
             using var s = Api66Items("long", items, "", "width = 0" + (where == "a blitz card" ? ", style = 'blitz'" : ""));
             Assert.That(Api66Restless(s), Is.Null);
             var part = Api66Part(s, "n", last);
+            if (kind == "text_input") part = part.Q<TextField>(); // (its place may be narrower than it)
             Rect at = part.worldBound, root = s.Root().worldBound;
             Assert.That(at.width > 8f && at.xMin >= root.xMin && at.xMax <= root.xMax, Is.True, $"{Api66Place(part)} in {Api66Place(s.Root())}, label {Api66Place(Api66Part(s, "n", "mod-label"))}");
             Assert.That(root.xMax, Is.LessThanOrEqualTo(1280f));
