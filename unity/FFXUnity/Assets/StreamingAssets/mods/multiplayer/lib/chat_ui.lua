@@ -110,12 +110,13 @@ end
 
 -- ---- over the heads --------------------------------------------------------------------------------------------------
 
+-- In quotation marks, both inside the letters a tag takes: it stands where the name does, and must not pass for one.
 local function tag_of(text)
-  if #text <= TAG then return text end
-  local cut = TAG - 1
+  if #text <= TAG - 2 then return '"' .. text .. '"' end
+  local cut = TAG - 3
   local unit = text:unicode(cut)
   if unit >= 0xD800 and unit < 0xDC00 then cut = cut - 1 end
-  return text:sub(1, cut) .. "\u{2026}"
+  return '"' .. text:sub(1, cut) .. '\u{2026}"'
 end
 
 -- The name is back over a head.

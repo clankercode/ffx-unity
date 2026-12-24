@@ -1302,17 +1302,38 @@ namespace FFXU.Tests
             p.Say(PoseOf(7, 1), PoseOf(12, 2, model: 3));
             Assert.That(Tags(), Is.EqualTo("Yuna | Auron"));
             p.Say(Said(Party, 1, "hello"));
-            Assert.That(Tags(), Is.EqualTo("hello | Auron"));
+            Assert.That(Tags(), Is.EqualTo("\"hello\" | Auron"));
             p.Frames(29, 100);
             p.Say(Said(Party, 2, "this one is longer than a tag can be"));
-            Assert.That(Tags(), Is.EqualTo("this one is longer than… | Auron"), "the newest wins");
+            Assert.That(Tags(), Is.EqualTo("\"this one is longer th…\" | Auron"), "the newest wins");
             p.Frames(58, 100);
-            Assert.That(Tags(), Does.StartWith("this one"), "with six seconds of its own");
+            Assert.That(Tags(), Does.StartWith("\"this one"), "with six seconds of its own");
             // a new model sets the name again: the line stays over it
             p.Say(PoseOf(7, 3, model: 5));
-            Assert.That(Tags(), Does.StartWith("this one"));
+            Assert.That(Tags(), Does.StartWith("\"this one"));
             p.Frames(3, 100);
             Assert.That(Tags(), Is.EqualTo("Yuna | Auron"), "then the name is back");
+        }
+
+        /// <summary>A line stands where the name does, in the name's colour: said as it is, "Auron" made another Auron of Yuna.</summary>
+        [Test]
+        public void WhatIsSaidCannotPassForAName()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join("BCDF", new FakeRelay.Member(12, "Auron"));
+            p.Say(PoseOf(7, 1), PoseOf(12, 2, model: 3));
+            ulong mid = 1;
+            foreach (var (said, tag) in new[]
+                     {
+                         ("Auron", "\"Auron\""), ("\"Auron", "\"\"Auron\""), ("a line of 22 letters..", "\"a line of 22 letters..\""),
+                         ("a line of 23 letters...", "\"a line of 23 letters.…\""), ("Auron                        x", "\"Auron                …\""),
+                     })
+            {
+                p.Say(Said(Party, mid++, said));
+                Assert.That(RemoteFigures.All.Select(f => f.Name), Is.EqualTo(new[] { tag, "Auron" }), said);
+                Assert.That(tag.Length, Is.LessThanOrEqualTo(RemoteFigures.MaxNameLetters), "both marks are there, however long the line");
+            }
         }
 
         [Test]
@@ -1326,7 +1347,7 @@ namespace FFXU.Tests
                 Said(Party, 5, "a stranger", from: 77, handle: "Seymour"));
             Assert.That(Tags(), Is.EqualTo("Yuna"));
             p.Say(Said(Party, 6, "\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600"));
-            Assert.That(Tags(), Is.EqualTo(string.Concat(Enumerable.Repeat("\U0001F600", 11)) + "…"), "no half of an emoji");
+            Assert.That(Tags(), Is.EqualTo("\"" + string.Concat(Enumerable.Repeat("\U0001F600", 10)) + "…\""), "no half of an emoji");
             p.Say(PoseOf(7, 2, state: 1)); // in a battle
             Assert.That((Tags(), RemoteFigures.All.Single().Visible), Is.EqualTo(("Yuna", false)), "it ends with the figure's hiding");
             p.Say(Said(Party, 7, "unseen"));
