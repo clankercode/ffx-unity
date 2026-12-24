@@ -262,6 +262,38 @@ public sealed class RemoteFigurePlayoutTests
         Assert.That(after.Position.x, Is.EqualTo(40f).Within(0.01f), "100 ms later it is where the player stopped");
     }
 
+    [TestCase(5000, false)]
+    [TestCase(10000, false)]
+    [TestCase(5000, true)]
+    public void AFigureNotDrawnForAWhileComesBackAtItsTruePlace(double pause, bool runs)
+    {
+        // last drawn carried on past its newest pose, at x = 47; then a menu, a battle or the mod hides it: no samples
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 15; i++) Push(p, At(i * Step, (float)(i * Step * 0.04), speed: 40f), i * Step);
+        double now = 14 * Step;
+        RemoteFigureState s = default;
+        for (; now < 14 * Step + 340; now += 10) s = Sample(p, now);
+        Assert.That(s.Extrapolated, Is.True);
+        Assert.That(s.Position.x, Is.GreaterThan(45f));
+
+        // the player is 57 units from there by now (no teleport), standing or running along z
+        now += pause;
+        double from = now - 6 * Step;
+        for (int i = 0; i <= 6; i++)
+        {
+            double t = from + i * Step;
+            Push(p, At(t, -10f, runs ? (float)((t - from) * 0.04) : 0f, gait: runs ? 30f : 0f, speed: runs ? 40f : 0f,
+                facing: runs ? Mathf.PI / 2f : 0f), t);
+        }
+        for (int i = 0; i < 10; i++, now += 10)
+        {
+            s = Sample(p, now);
+            Assert.That(s.Position.x, Is.EqualTo(-10f).Within(1e-3f), "sample " + i);
+            Assert.That(s.Position.z, Is.EqualTo(runs ? (float)((now - 100 - from) * 0.04) : 0f).Within(0.02f), "sample " + i);
+            Assert.That(s.Facing, Is.EqualTo(runs ? Mathf.PI / 2f : 0f).Within(1e-3f), "sample " + i);
+        }
+    }
+
     [Test]
     public void ATurnThatIsToldLateIsEasedInPlaceAndFacing()
     {
