@@ -633,6 +633,8 @@ namespace FFXU.Runtime
         }
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
+        /// <summary>A view other than <paramref name="who"/> holds the player's input too.</summary>
+        internal bool CapturedBesides(object who) => _captors.Count > (_captors.Contains(who) ? 1 : 0);
         /// <summary>The PC menu (Esc / Settings) holds the player's input.</summary>
         internal bool PcCaptured => _pcCaptured;
         /// <summary>True while FFXU's non-capturing hotkeys may fire (focused, uncaptured, and no UI Toolkit text field focused).</summary>

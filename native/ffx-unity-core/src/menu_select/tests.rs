@@ -13,7 +13,13 @@ use ffx_script::vm::{Classes, block, ctrl, level, worker, worker_offset};
 
 use super::*;
 
-const PAGE: u32 = 0x1000;
+pub(super) const PAGE: u32 = 0x1000;
+
+/// What this module put into the run's notes, of which only the first 400 are kept for a crash report.
+fn noted() -> Vec<String> {
+    ffx_host::log::notes().into_iter().filter(|line| line.starts_with("ffx game menu")).collect()
+}
+
 const EVENT_NAME: u32 = 0x023c_bc60;
 const BLOCK: u32 = 0x3000_0000;
 const WORKERS_AT: u32 = 0x3100_0000;
@@ -29,9 +35,9 @@ const RAW_CONFIRM: u16 = 1 << 3;
 
 /// The game's memory by pages: an address no page holds reads as unmapped to FFXU and as 0 to the VM.
 #[derive(Clone, Default)]
-struct World {
-    pages: HashMap<u32, Vec<u8>>,
-    sounds: Vec<u32>,
+pub(super) struct World {
+    pub(super) pages: HashMap<u32, Vec<u8>>,
+    pub(super) sounds: Vec<u32>,
     /// What the script put on screen: each map part's frame and place, and which are shown.
     frames: BTreeMap<u32, u32>,
     offsets: BTreeMap<u32, (u32, u32)>,
@@ -42,7 +48,7 @@ struct World {
 type Screen<'a> = (&'a BTreeMap<u32, u32>, &'a BTreeMap<u32, (u32, u32)>, &'a BTreeSet<u32>);
 
 impl World {
-    fn set(&mut self, at: u32, data: &[u8]) {
+    pub(super) fn set(&mut self, at: u32, data: &[u8]) {
         for (a, b) in (at..).zip(data) {
             self.pages.entry(a / PAGE).or_insert_with(|| vec![0; PAGE as usize])[(a % PAGE) as usize] = *b;
         }
@@ -280,7 +286,7 @@ fn on_list(test: &str) -> Option<(World, u32)> {
     h.sounds.clear();
     assert_eq!(
         state(&h),
-        Menu { kind: KIND_AIRSHIP_LIST, row: 0, count: 25, top: 0, visible: 15, picked: -1, selectable: 1 }
+        Menu { kind: KIND_AIRSHIP_LIST, row: 0, count: 25, top: 0, visible: 15, picked: -1, can: 3 }
     );
     Some((h, w))
 }
@@ -354,7 +360,7 @@ fn a_trigger_opens_the_games_question_on_the_row_in_the_same_pass() {
         let mut h = list.clone();
         assert_eq!(select(&mut h, w, trigger(row), 0, 0), Ok(()), "row {row}");
         let m = state(&h);
-        assert_eq!((m.kind, m.picked, m.row, m.count, m.selectable), (KIND_AIRSHIP_CONFIRM, row, 0, 2, 0));
+        assert_eq!((m.kind, m.picked, m.row, m.count, m.can), (KIND_AIRSHIP_CONFIRM, row, 0, 2, 0));
         assert!(h.shown.contains(&29), "the question is on screen");
         assert_eq!(h.sounds, [0u32; 0], "row {row}: no cursor sound on the way");
         // the question sounds once as it opens, as it does after a key's Confirm
@@ -389,7 +395,7 @@ fn a_held_direction_or_another_button_does_not_spoil_the_pass() {
 fn the_airships_first_menu_takes_the_same_jump() {
     let Some((menu, w)) = on_menu("menu_select::the_airships_first_menu_takes_the_same_jump") else { return };
     let mut h = menu.clone();
-    assert_eq!(state(&h), Menu { kind: KIND_AIRSHIP_MENU, row: 0, count: 3, top: 0, visible: 3, picked: -1, selectable: 1 });
+    assert_eq!(state(&h), Menu { kind: KIND_AIRSHIP_MENU, row: 0, count: 3, top: 0, visible: 3, picked: -1, can: 3 });
     assert_eq!(select(&mut h, w, to(2), 0, 0), Ok(()));
     assert_eq!((state(&h).row, h.frames[&4], h.frames[&6]), (2, 0, 1), "Search is lit, List is not");
     assert_eq!(h.sounds, [0u32; 0]);
@@ -497,6 +503,11 @@ mod hook {
         let mut table = Table::new();
         let port = Port::Exec(script);
         table.register(RUN_CTRL_WORKERS, Entry { name: "test_ctrl_workers", conv: Conv::Cdecl, words: 3, port });
+        // the engine's menus are hooked with it: none of them runs here
+        for form in super::super::engine::FORMS {
+            let port = Port::Exec(|_: &mut Exec, _: &Args| Ret::eax(0));
+            table.register(form.controller(), Entry { name: "test_controller", conv: Conv::Cdecl, words: 1, port });
+        }
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut m = e.mem();
@@ -566,12 +577,15 @@ mod hook {
         let t = ask_list(4, false).unwrap();
         run(&mut e, CTRL_WORK_0, 1);
         assert_eq!((outcome(t, 0), row(&e), seen()), (Some(Outcome::Done), 4, (0, 0x40)));
+        assert_eq!(super::noted(), [""; 0], "what worked takes none of the crash report's notes");
 
         // the menu went away between the ask and the pass
         let t = ask_list(5, true).unwrap();
         e.mem().write(at(29), 3i32);
         run(&mut e, CTRL_WORK_0, 1);
         assert!(matches!(outcome(t, 0), Some(Outcome::Refused(_))));
+        let refused = format!("ffx game menu: refused row 5 trigger true in update 0: {NO_MENU}");
+        assert_eq!(super::noted(), [refused], "a refusal is noted, with its reason");
         assert_eq!((row(&e), seen()), (4, (0x4000, 0x40)), "nothing touched");
 
         // the script sat the pass out
@@ -600,5 +614,129 @@ mod hook {
         run(&mut e, CTRL_WORK_0, 1);
         assert_eq!(outcome(t, 0), Some(Outcome::Refused(crate::save_borrow::NOT_WHILE_BORROWED.into())));
         assert_eq!(row(&e), 2);
+    }
+}
+
+// ---- the engine's menus under the hook, their controllers made up ------------------------------------------------------
+
+mod controllers {
+    use std::sync::atomic::AtomicU32;
+
+    use ffx_host::table::{Entry, Port};
+
+    use super::super::engine::{FORMS, Form, KIND_EQUIPMENT, KIND_MAIN_MENU};
+    use super::super::*;
+
+    const MASK: u32 = 0x0184_08ec;
+    const SLOT_1: u32 = 0x0184_0888 + 4;
+    const RECORD: u32 = 0x0184_1000;
+    const CURSOR: u32 = 0x0187_1548;
+    const TRIGGERED: u32 = 0x025d_09d4;
+
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    /// The pressed word the controller saw last.
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    static TAKES: AtomicBool = AtomicBool::new(true);
+
+    /// Stands in for the main menu's control: a Confirm goes on to the next step.
+    fn control(e: &mut Exec, _: &Args) -> Ret {
+        use ffx_bridge::Mem as _;
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        let mut m = e.mem();
+        let pressed: u16 = m.read(TRIGGERED);
+        SEEN.store(u32::from(pressed), Ordering::SeqCst);
+        if pressed & 0x20 != 0 && TAKES.load(Ordering::SeqCst) {
+            m.write(RECORD + 0x1c, 0x19u32);
+        }
+        Ret::eax(0x77)
+    }
+
+    fn nothing(_: &mut Exec, _: &Args) -> Ret {
+        Ret::eax(0)
+    }
+
+    fn exec() -> Exec {
+        use ffx_bridge::Mem as _;
+        let mut table = Table::new();
+        for form in FORMS {
+            let port = Port::Exec(control);
+            table.register(form.controller(), Entry { name: "test_controller", conv: Conv::Cdecl, words: 1, port });
+        }
+        // the option's id, its help text, the help line
+        for at in [0x008e_2270, 0x008d_df60, 0x008a_aeb0] {
+            table.register(at, Entry { name: "test_help", conv: Conv::Cdecl, words: 1, port: Port::Exec(nothing) });
+        }
+        register_controllers(&mut table);
+        let e = crate::test_support::test_exec(table);
+        let mut m = e.mem();
+        m.write(MASK, 2u32);
+        m.write(SLOT_1, RECORD);
+        m.write(RECORD + 0x1c, 5u32);
+        m.write(0x0187_1688, 10u32);
+        m.write(CURSOR, 2u32);
+        e
+    }
+
+    fn run(e: &mut Exec, form: Form, at: u32) {
+        assert_eq!(e.call_cdecl(form.controller(), &[at]).expect("the controller runs"), 0x77, "its answer");
+    }
+
+    #[test]
+    fn a_request_is_served_by_its_menus_own_controller() {
+        if !crate::test_support::alone("menu_select::tests::controllers::a_request_is_served_by_its_menus_own_controller") {
+            return;
+        }
+        use ffx_bridge::Mem as _;
+        let mut e = exec();
+        let row = |e: &Exec| e.mem().read::<i32>(CURSOR);
+        let main = |row, trigger| ask(Request { kind: KIND_MAIN_MENU, row, trigger }, 0).unwrap();
+        let seen = || SEEN.load(Ordering::SeqCst);
+
+        // the ask names the menu that is up, so the request is never for a later one
+        let named = check_request(e.shared().arena(), &Request { kind: KIND_NONE, row: 3, trigger: false }).unwrap();
+        assert_eq!((named.kind, named.row), (KIND_MAIN_MENU, 3));
+
+        let t = main(7, false);
+        run(&mut e, Form::List, RECORD); // another menu's
+        run(&mut e, Form::Main, RECORD + 0x100); // another record
+        assert_eq!((row(&e), outcome(t, 0)), (2, Some(Outcome::Pending)));
+        run(&mut e, Form::Main, RECORD);
+        assert_eq!((row(&e), outcome(t, 0), seen()), (7, Some(Outcome::Done), 0), "no button for a jump");
+
+        // the player presses something: their press is the game's, and the request waits an update
+        let t = main(4, true);
+        e.mem().write(TRIGGERED, 0x4000u16);
+        run(&mut e, Form::Main, RECORD);
+        assert_eq!((row(&e), outcome(t, 0), seen()), (7, Some(Outcome::Pending), 0x4000));
+        e.mem().write(TRIGGERED, 0u16);
+        run(&mut e, Form::Main, RECORD);
+        assert_eq!((row(&e), outcome(t, 0), seen()), (4, Some(Outcome::Done), 0x20));
+        assert_eq!(e.mem().read::<u16>(TRIGGERED), 0, "the pad is put back");
+        assert_eq!(super::noted(), [""; 0], "what worked takes none of the crash report's notes");
+
+        // refused by the game: as it was
+        e.mem().write(RECORD + 0x1c, 5u32);
+        TAKES.store(false, Ordering::SeqCst);
+        let t = main(9, true);
+        run(&mut e, Form::Main, RECORD);
+        assert_eq!((row(&e), outcome(t, 0)), (4, Some(Outcome::Refused("the game refused the entry".into()))));
+        let refused = "ffx game menu: refused row 9 trigger true in update 0: the game refused the entry".to_owned();
+        assert_eq!(super::noted(), [refused], "a refusal is noted, with its reason");
+
+        // another menu than the one asked for, a shared battle, no menu at all
+        let t = ask(Request { kind: KIND_EQUIPMENT, row: 1, trigger: true }, 0).unwrap();
+        run(&mut e, Form::Main, RECORD);
+        assert_eq!(outcome(t, 0), Some(Outcome::Refused("another game menu is open".into())));
+        let t = main(1, false);
+        crate::save_borrow::hold_for_self_check();
+        run(&mut e, Form::Main, RECORD);
+        assert_eq!(outcome(t, 0), Some(Outcome::Refused(crate::save_borrow::NOT_WHILE_BORROWED.into())));
+        assert_eq!(row(&e), 4);
+        e.mem().write(MASK, 0u32);
+        let t = main(1, false);
+        run(&mut e, Form::Main, RECORD);
+        assert!(matches!(outcome(t, 0), Some(Outcome::Refused(_))));
+        assert_eq!((row(&e), seen()), (4, 0));
+        assert_eq!(CALLS.load(Ordering::SeqCst), 9, "every call reached the game once");
     }
 }

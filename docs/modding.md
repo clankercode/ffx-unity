@@ -3984,7 +3984,7 @@ ffxu.on("place_changed", say)
 
 ## API version 67
 
-`api = 67` in `mod.toml` (lane menu-instant-select; 66 is another lane's). Everything before stays; a mod at `api = 65`
+`api = 67` in `mod.toml` (lanes menu-instant-select and menu-instant-select-lists; 66 is another lane's). Everything before stays; a mod at `api = 66`
 or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only do what the player's own keys can.
 
 `ffxu.game_menu` is **the game's own menu that is up**. It is not `ffxu.menu`, the mod's rows on the Esc › Mods page.
@@ -4001,32 +4001,60 @@ or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only 
 | `kind` | Which menu: see below. |
 | `index`, `count` | The entry under the cursor and how many there are. **The first entry is 1**, so `index` goes straight back into `select`. (`ffxu.progress.navmap().row` counts from 0.) |
 | `first`, `visible` | The first entry shown and how many are shown at once, for a list that scrolls. |
-| `selectable` | Whether `select` and `trigger` take it now. |
-| `picked` | `airship_confirm` only: the entry of the list the question is about. |
+| `selectable` | Whether `select` takes it now. `false` while the menu is busy: opening, scrolling, played by a tutorial. |
+| `triggerable` | Whether `trigger` does too. `false` with `selectable` `true`: the menu can only be moved in. |
+| `picked` | `airship_confirm`: the entry of the list the question is about. `item_sort` and `gear_sort`: the first of the two entries, once it is taken up. Not there otherwise. |
 
 | `kind` | The menu |
 | --- | --- |
 | `airship_list` | The airship's list of destinations. `ffxu.progress.navmap()` ([API 49](#api-version-49)) says which place is under its cursor. |
 | `airship_menu` | The airship's List / Input / Search. |
 | `airship_confirm` | The airship's "travel here?" question. Read only: these calls cannot answer it, so the flight stays the player's choice. |
+| `main_menu` | The Triangle menu itself. Which entries it has, and so their order, depends on the story: Items is first until the Sphere Grid opens (`ffxu.state.story` 67, `0x43`), then it is Sphere Grid, Items, Abilities, Overdrive, Equipment and the rest. Equipment joins at 210 (`0xd2`). `state()` gives the index and the count only, not which entry is which. |
+| `menu_tabs` | The bar along the top of Items, Aeons, Overdrive and the shops. Items opens in its Use list (`items`): its bar has the cursor after a Cancel, which no call here presses. |
+| `items` | Triangle › Items › Use. |
+| `item_sort` | Items › Sort › Manual. Two triggers make a swap: the entry to move, then where to. |
+| `gear_sort` | Items › Sort Equipment › Manual, the same way. |
+| `key_items` | Items › Key Items. Select only. |
+| `abilities` | Triangle › Abilities: the command list. |
+| `equipment` | Triangle › Equipment: the list of weapons or armour of the slot that is open. |
+| `overdrives` | Triangle › Overdrive › Overdrives. Select only. |
+| `overdrive_modes` | Triangle › Overdrive › Overdrive Modes. |
+| `aeon_growth` | Triangle › Aeons › Abilities: what the aeon can be taught. |
+| `aeon_stats` | Triangle › Aeons › Attributes. |
+| `customize_gear` | Triangle › Customize: the piece of gear. |
+| `customize_abilities` | Triangle › Customize: the ability to put on it. |
+| `gear_shop_buy` | A weapon shop's Buy list. |
+| `gear_shop_sell` | A weapon shop's Sell list. |
+| `item_shop_buy` | An item shop's Buy list. |
+| `item_shop_sell` | An item shop's Sell list. |
+| `dialog_choice` | A choice in a dialog window. Select only: the cursor goes to an answer, and the player gives it. |
 
-Later versions may add kinds. The Triangle menu's pages, shops, battle lists and the sphere grid are not among them.
+An entry is one of the game's own list, in the game's order: where an FFXU page shows it in another order (favourites
+first), `index` still counts the game's. In a list of two columns the entries count across: 1 and 2 are the first line.
+
+Later versions may add kinds. Not among them: yes/no questions, amounts, the choice of a party member or a target,
+Config, Formation, the save list, battle lists and the sphere grid.
 
 **One step.** The cursor goes straight to the entry in one of the game's updates: no keys are pressed for the entries
-between, and the game's cursor sound does not play. What a trigger opens makes its own sound.
+between, and the game's cursor sound does not play. A trigger is the game's own Confirm on the entry: it sounds as the
+player's does, and what the game refuses the player (a greyed item, gear that is worn) it refuses here, with its buzzer.
+FFXU's own pages use the same step for a click on a far entry.
 
 **`true` means it was asked.** The game does it in one of its next updates, so read `state()` in a later `update`. The
-game can still refuse then (it was busy just that moment); the menu is then as it was.
+game can still refuse then (it was busy just that moment, or the entry cannot be confirmed); the menu is then as it was.
+A key the player presses in that very update goes first, and the request waits for the next one.
 
 **`opts.kind`** names the menu the index is for: `select(3, { kind = "airship_list" })` is refused when another menu is
 up. Without it the index is for whichever menu is up.
 
 **Refusals** (`false, why`): no known menu is open; another one than `opts.kind`; an index past the entries; the menu
-is a question, or busy; another screen has the input (the Esc menu, a window that captures it); the game is paused; a
+is a question, or busy; a trigger where a Confirm does nothing (`triggerable` is `false`); another screen has the input (the Esc menu, a window that captures it); the game is paused; a
 shared multiplayer battle. An index that is not a whole number is an error, not a refusal.
 
 **FFXU's airship screen** (Settings › Interface › Airship map on Glass or Minimal) stands in front of the game's list.
-There `state()` gives its cursor, and `select` and `trigger` act on it, exactly as the player's own pick does.
+There `state()` gives its cursor and the entries it shows, and `select` and `trigger` act on it, exactly as the player's
+own pick does.
 
 `state()` is cheap: an unchanged menu gives back the very same table, and FFXU makes nothing new for it. What is left is
 what the interpreter takes for any call into FFXU (a few hundred bytes).
@@ -4040,6 +4068,44 @@ ffxu.on("key", function(name)
   if not menu then return ffxu.log(why) end
   local ok, refused = ffxu.game_menu.trigger(menu.count, { kind = "airship_list" })
   ffxu.log(ok and ("asked for entry " .. menu.count) or refused)
+end)
+```
+
+```lua
+-- mod.toml: api = 67. Two keys for any open list: its first and its last entry. Nothing is confirmed.
+ffxu.keys.bind("first", "Digit7", "First entry")
+ffxu.keys.bind("last", "Digit8", "Last entry")
+ffxu.on("key", function(name)
+  local menu = ffxu.game_menu.state()
+  if not menu or not menu.selectable then return end
+  if name == "first" then ffxu.game_menu.select(1, { kind = menu.kind }) end
+  if name == "last" then ffxu.game_menu.select(menu.count, { kind = menu.kind }) end
+end)
+```
+
+```lua
+-- mod.toml: api = 67. On the tab bar of Triangle › Items, one key goes to the last key item. Each step waits for its menu.
+local steps = {
+  { "menu_tabs", 4 }, -- Key Items. The other pages' bars have fewer entries, so they refuse it.
+}
+local at, waited = nil, 0
+ffxu.keys.bind("keys", "Digit0", "Last key item")
+ffxu.on("key", function(name)
+  if name == "keys" then at, waited = 1, 0 end
+end)
+ffxu.on("update", function()
+  if not at then return end
+  waited = waited + 1
+  if waited > 240 then at = nil return end -- the menu never came: give up
+  local menu = ffxu.game_menu.state()
+  if not menu or not menu.selectable then return end
+  local step = steps[at]
+  if step then
+    if menu.kind == step[1] and ffxu.game_menu.trigger(step[2], { kind = step[1] }) then at = at + 1 end
+  elseif menu.kind == "key_items" then
+    ffxu.game_menu.select(menu.count, { kind = "key_items" })
+    at = nil
+  end
 end)
 ```
 
@@ -4083,9 +4149,10 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lane menu-instant-select): `ffxu.game_menu.state` for each
-  menu, its first entry 1, `select`/`trigger` asking for the right row, every refusal before the game is asked, an
-  unchanged menu read without making anything, and the example above run as written.
+- EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lanes menu-instant-select and menu-instant-select-lists):
+  `ffxu.game_menu.state` for each menu, its first entry 1, every kind named here, `select`/`trigger` asking for the right
+  row, every refusal before the game is asked, an unchanged menu read without making anything, and the three examples
+  above run as written.
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
