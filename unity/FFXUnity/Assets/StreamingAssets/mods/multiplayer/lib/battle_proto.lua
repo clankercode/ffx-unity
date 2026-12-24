@@ -1,0 +1,132 @@
+-- The battle channel's messages (channel 3; the protocol notes' section 4) and who may share a battle. Plain reading and
+-- writing: what a message means for a battle that runs is lib/battle.lua's.
+--
+-- Payloads, little-endian. Most are 13 bytes: u8 kind, u32 battle, u32 A, u32 B. A command is 86: u8 4, u32 battle, u32
+-- turn, u8 actor, the 72 bytes the game's menu hands on, i32 gil. A Start is FFXU's own to read and write
+-- (ffxu.battle_sync): it holds a whole save block, and of it only the head is looked at here.
+local bytes = ffxu.bytes
+local proto = {}
+
+proto.CHANNEL = 3
+-- The longest Start there can be: its fields, and a save block packed to 32 KiB at most.
+proto.START_MOST = 34 * 1024
+-- The longest of all the others.
+proto.MOST = 86
+-- A command's block, and the actor slots: party and aeons, then the monsters.
+proto.BLOCK = 72
+proto.PARTY_LAST, proto.MONSTER_FIRST, proto.MONSTER_LAST = 0x11, 0x14, 0x1B
+-- Start flags and rules, those this version plays. A Start with any other is refused whole.
+proto.TAKE_TURNS = 32
+proto.FLAGS = 1 + 2 + 4 + 8 + 16 + proto.TAKE_TURNS
+proto.PARITY1, proto.PARITY2, proto.NO_GAME_OVER, proto.HASH_NO_CUES = 1, 2, 0x40, 0x80
+proto.RULES = proto.PARITY1 + proto.PARITY2 + proto.NO_GAME_OVER + proto.HASH_NO_CUES
+-- How a battle ended.
+proto.VICTORY, proto.ESCAPE, proto.DEFEAT, proto.ABORTED = 1, 2, 3, 4
+-- Why a game is out of a battle that the others go on with.
+proto.LEFT, proto.NO_FIELD, proto.LATE, proto.NO_END, proto.NO_LOAD, proto.NO_GO, proto.NO_SEAT, proto.REFUSED = 1, 2, 3, 4, 5, 6, 7, 9
+proto.WHY = { [1] = "left the battle", [2] = "was not in the field", [3] = "came too late", [4] = "lost the battle's end",
+  [5] = "could not load it", [6] = "heard no go", [7] = "waited too long for the host", [9] = "cannot play it" }
+
+-- kind = { name, what A is, what B is, the least and the most A may be }. A field nobody needs is 0.
+local SMALL = {
+  [2] = { "ready" }, [3] = { "go" }, [5] = { "hash", "turn", "hash", 1 }, [7] = { "end", "result", "hash", 1, 4 },
+  [9] = { "dropped", "reason", "detail", 1 }, [10] = { "seat", "from", "to", 1 },
+}
+local START, COMMAND = 1, 4
+local by_name = {}
+for id, t in pairs(SMALL) do by_name[t[1]] = id end
+
+local function actor_ok(a) return a <= proto.PARTY_LAST or a >= proto.MONSTER_FIRST and a <= proto.MONSTER_LAST end
+
+-- The block that leaves the choice to the game: nothing but the actor.
+local function instinct(actor) return string.char(actor) .. ("\0"):rep(proto.BLOCK - 1) end
+
+-- The message in a payload, or nil and why. It never raises. A kind of a later version is nil, "unknown".
+function proto.decode(payload)
+  local size = #payload
+  if size == 13 then
+    local r = bytes.reader(payload)
+    local t = SMALL[r:u8()]
+    if not t then return nil, "unknown" end
+    local m, a, b = { kind = t[1], battle = r:u32() }, r:u32(), r:u32()
+    if t[4] and (a < t[4] or t[5] and a > t[5]) then return nil, t[1] .. ": " .. t[2] .. " is " .. a end
+    if t[2] then m[t[2]], m[t[3]] = a, b end
+    return m
+  elseif size == proto.MOST then
+    local r = bytes.reader(payload)
+    if r:u8() ~= COMMAND then return nil, "unknown" end
+    local m = { kind = "command", battle = r:u32(), turn = r:u32(), actor = r:u8(), block = r:bytes(proto.BLOCK), gil = r:i32() }
+    if m.turn == 0 then return nil, "command: turn 0" end
+    if not actor_ok(m.actor) then return nil, "command: no actor " .. m.actor end
+    local first, _, _, groups = m.block:unicode(1, 4)
+    if first ~= m.actor then return nil, "command: another actor's" end
+    if groups > 3 then return nil, "command: " .. groups .. " groups" end
+    m.plain = m.gil == 0 and m.block == instinct(m.actor)
+    return m
+  elseif size >= 300 and size <= proto.START_MOST then
+    local r = bytes.reader(payload)
+    if r:u8() ~= START then return nil, "unknown" end
+    return { kind = "start", battle = r:u32(), label = r:u32(), flags = r:u8(), body = payload }
+  end
+  return nil, "unknown"
+end
+
+local function u32(v) return type(v) == "number" and v >= 0 and v <= 0xFFFFFFFF and v % 1 == 0 end
+
+-- The payload of a message { kind = "ready", battle = 7 }, or nil and why. A Start is not written here.
+function proto.encode(m)
+  if not u32(m.battle) then return nil, "battle is not a u32" end
+  if m.kind == "command" then
+    if not u32(m.turn) or m.turn == 0 then return nil, "turn is not one" end
+    if not u32(m.actor) or not actor_ok(m.actor) then return nil, "actor is not one" end
+    local block, gil = m.plain and instinct(m.actor) or m.block, m.plain and 0 or m.gil
+    if type(block) ~= "string" or #block ~= proto.BLOCK or block:unicode() ~= m.actor then return nil, "block is not the actor's" end
+    if type(gil) ~= "number" or gil % 1 ~= 0 or math.abs(gil) > 0x7FFFFFFF then return nil, "gil is not an i32" end
+    local w = bytes.writer():u8(COMMAND):u32(m.battle):u32(m.turn):u8(m.actor)
+    if not pcall(w.bytes, w, block) then return nil, "block is not bytes" end
+    return w:i32(gil):str()
+  end
+  local id = by_name[m.kind]
+  if not id then return nil, "no battle message " .. tostring(m.kind) end
+  local t = SMALL[id]
+  local a, b = t[2] and m[t[2]] or 0, 0
+  if t[3] then b = m[t[3]] end
+  if not u32(a) or not u32(b) then return nil, m.kind .. ": a field is not a u32" end
+  return bytes.writer():u8(id):u32(m.battle):u32(a):u32(b):str()
+end
+
+-- ---- who may share a battle ------------------------------------------------------------------------------------------
+
+-- What this game can do in a shared battle (ffxu.battle_sync.supported()), or nil and why not; nil alone when this FFXU
+-- has no shared battles at all (mod API 61). Both parity rules are needed: without them two games drift apart.
+function proto.able(sync)
+  if type(sync) ~= "table" or not sync.supported then return nil end
+  local ok, can, why = pcall(sync.supported)
+  if not ok then return nil, tostring(can) end
+  if not can then return nil, why or "shared battles are off" end
+  for _, rule in ipairs{ "parity1", "parity2" } do
+    if not can[rule] then return nil, "this FFXU cannot keep two games' battles equal yet (" .. rule .. ")" end
+  end
+  return can
+end
+
+-- What goes out on channel 0xF0 from now on (lib/ffxu_announce.lua). `can` is proto.able's; nil: nothing can be shared.
+-- The names of what this version does not play (fiend seats, overdrives, duels...) are never said, whatever FFXU can do.
+function proto.advertise(announce, can)
+  announce.FEATURES, announce.DATA_HASH = {}, ""
+  if not can then return end
+  announce.FEATURES = { "coop", "parity1", "parity2" }
+  if can.hash_no_cues then announce.FEATURES[4] = "hash_no_cues" end
+  announce.DATA_HASH = (can.data_hash or ""):sub(1, 255)
+end
+
+-- Why a member keeps the whole room from sharing battles, or nil. Everybody counts, who watches too.
+function proto.bars(can, member)
+  local said = member.ffxu
+  if not said then return member.name .. " does not play FFXU" end
+  local f = said.features
+  if not (f.coop and f.parity1 and f.parity2) then return member.name .. "'s FFXU cannot share battles" end
+  if said.data_hash ~= (can.data_hash or "") then return member.name .. "'s game data is not the same as yours" end
+end
+
+return proto
