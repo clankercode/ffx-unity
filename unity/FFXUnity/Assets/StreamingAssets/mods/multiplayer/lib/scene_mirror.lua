@@ -118,13 +118,22 @@ end
 
 -- ---- both sides ------------------------------------------------------------------------------------------------------
 
--- What a tick may do, in steps of the mod's budget; the figures below are what each thing was measured to take. A scene of
--- 48 is read or written over several ticks: it is still one moment of the scene, and what comes meanwhile waits, the newest
--- in place of the one before it.
-mirror.WORK = 4500
-local HEARING = 3 -- new messages looked at a tick: the first bytes, not the actors
-local READING, POSING, WRITING, LOOKING, LOOKING_EACH, FINDING, CHOOSING = 265, 130, 370, 60, 75, 32, 47
-local HEARD, BORROWING = 450, 70 -- one of the HEARING; to borrow somebody, besides POSING
+-- What a tick may do, in steps of the mod's budget. Each thing begins only when what it takes, as measured below, is still
+-- there: a scene of 48 is read, played or written over several ticks. It is still one moment of the scene, and what comes
+-- meanwhile waits, the newest in place of the one before it. So a tick takes no more than it is given; only a message heard
+-- and everybody given back wait for nothing: FLOOR at most. Given LEAST or more, all of it gets done in the end.
+mirror.WORK, mirror.LEAST, mirror.FLOOR = 6000, 5200, 5100
+-- Any tick; for each member of the room to look for their message, and to choose whose scene to watch.
+local TICKING, SEEKING, PICKING = 490, 50, 85
+local HEARING, HEARD = 3, 460 -- new messages looked at in a tick (their first bytes, not the actors), and one of them
+-- deps.actors(), and that for each of them; how many there are, up to LIST_MOST, is only known afterwards.
+local LISTING, LISTING_EACH, LIST_MOST = 45, 40, 64
+local LIST = LISTING + LISTING_EACH * LIST_MOST
+local CASTING, FINDING, CHOOSING = 36, 36, 50 -- to go through that list, for each of them
+local READING, WRITING, SENDING, PAYING = 270, 400, 1300, 620 -- an actor, an actor, a frame, an End
+-- API 69 charges 24 for a pose, 32 for a borrow and 8 for a release; the rest is ours and the adapter's.
+local POSING, BORROWING, GIVING, ENDING = 260, 170, 75, 750
+local BIGGEST = CHOOSING * LIST_MOST -- the most that is done in one piece
 
 -- room: a lib/room.lua room with the channel opened (CHANNEL, KIND, MOST). deps, the game's side (lane mp-scene-actors):
 --   actors(): who is in our room, rows as above (`player`: the player's own).
@@ -132,9 +141,11 @@ local HEARD, BORROWING = 450, 70 -- one of the HEARING; to borrow somebody, besi
 --     has them) or not in that slot now.
 --   pose(slot, row): what they are to look like at row.t (ms, the relay's clock): true, or false when they are not ours any
 --     more, because their own script took them, or they are gone. FFXU plays the rows out and moves them every frame.
---     row.loops: the rounds left, 0 for ever; 1 whenever row.held, so that the clip stands still where it ended.
---   release(slot): gives one of the scene's back, as they were; for somebody who is not borrowed: nothing. Every way out calls
---     it for each of them, while has(slot) still says so: nobody else needs a list, and lib/possess.lua keeps its people.
+--     row.loops: the rounds left, 0 for ever; 1 whenever row.held, so that the clip stands still where it ended. Another
+--     client may send any numbers. API 69 refuses a frame or a clip_end over 1,000,000 and a clip without a length or with
+--     negative loops, and a refusal looks like "not ours any more": cap the frame, and leave such a clip out.
+--   release(slot): gives one of the scene's back, as they were; for somebody who is not borrowed: nothing. Every way out
+--     calls it for each of them, while has(slot) still says so: nobody else needs a list, and lib/possess.lua keeps its own.
 --   lead(member id, row): the member's own character, which no person of ours plays: their figure does. nil: no more.
 --   clock_ms(), and send(message): true when the link took it.
 function mirror.new(room, deps)
@@ -164,7 +175,7 @@ local function pay(self, now)
   else self.owed_ms = now + AGAIN_MS end
 end
 
-local function finish(self, now)
+local function finish(self, now) -- (PAYING)
   if self.told then self.owed = self.scene end
   self.scene, self.told, self.film, self.shot_ms = nil, nil, nil, nil
   if self.owed then pay(self, now) end
@@ -199,52 +210,62 @@ local function choose(film)
   film.actors = out
 end
 
--- Our scene, when there is one. work: the steps there are for it.
+-- Our scene, when there is one. work: the steps there are for it; answers those left.
 local function send_scene(self, now, state, work)
   local bits, here = state.scene.bits, state.room.id
   if state.leader.model_id then self.me = state.leader.model_id end
-  if self.scene and (self.scene ~= here or band(bits, ELSEWHERE) ~= 0) then finish(self, now) end
-  if self.owed then pay(self, now) return end
-  if band(bits, ELSEWHERE) ~= 0 then return end
+  if self.scene and (self.scene ~= here or band(bits, ELSEWHERE) ~= 0) then
+    finish(self, now)
+    work = work - PAYING
+  end
+  if self.owed then
+    pay(self, now)
+    return work - PAYING
+  end
+  if band(bits, ELSEWHERE) ~= 0 then return work end
   local detached = band(bits, DETACHED) ~= 0
   if not self.scene then
-    if not detached or band(bits, Pose.MENU) ~= 0 then return end
+    if not detached or band(bits, Pose.MENU) ~= 0 then return work end
     self.scene = here
   end
   if detached or band(bits, Pose.DIALOG) ~= 0 then self.on_ms = now
-  elseif now - self.on_ms >= OVER_MS then finish(self, now) return end
-  if self.room:count() < 2 then self.told = nil return end -- (nobody is left who heard of it)
+  elseif now - self.on_ms >= OVER_MS then
+    finish(self, now)
+    return work - PAYING
+  end
+  if self.room:count() < 2 then self.told = nil return work end -- (nobody is left who heard of it)
   local film = self.film
   if not film then
-    if work <= 0 or self.shot_ms and now - self.shot_ms < mirror.STEP_MS then return end
+    if work < LIST or self.shot_ms and now - self.shot_ms < mirror.STEP_MS then return work end
     local actors = self.deps.actors()
-    self.shot_ms, work = now, work - LOOKING - LOOKING_EACH * #actors
-    if #actors == 0 then return end
+    self.shot_ms, work = now, work - LISTING - LISTING_EACH * #actors
+    if #actors == 0 then return work end
     film = { actors = actors, tick = now % 0x100000000, writer = bytes.writer(), by = {}, at = 0, n = 0 }
     self.film = film
   end
   if not film.looked then
-    if work <= 0 then return end
+    if work < FINDING * #film.actors then return work end
     work = work - FINDING * #film.actors
     find_lead(film, self.me)
   end
   if #film.actors > ACTORS then
-    if work <= 0 then return end
+    if work < CHOOSING * #film.actors then return work end
     work = work - CHOOSING * #film.actors
     choose(film)
   end
   local actors, w, lead = film.actors, film.writer, film.lead
   while film.at < #actors do
-    if work <= 0 then return end
+    if work < WRITING then return work end
     work, film.at = work - WRITING, film.at + 1
     local a = actors[film.at]
     if put(w, a, a == lead, film.by) then film.n = film.n + 1 end
   end
-  if self.sent_ms and now - self.sent_ms < mirror.STEP_MS then return end
+  if work < SENDING or self.sent_ms and now - self.sent_ms < mirror.STEP_MS then return work end
   self.film = nil
-  if film.n == 0 then return end
+  if film.n == 0 then return work end
   local message = self.room:relay(mirror.CHANNEL, 0, 0, payload(film.tick, here, false, film.n, w:str()))
   if message and self.deps.send(message) then self.told, self.sent_ms = true, now end
+  return work - SENDING
 end
 
 -- ---- a member's, in our room -----------------------------------------------------------------------------------------
@@ -253,7 +274,8 @@ mirror.STALE_MS = 2000
 -- One of our menus holds the scene as it is for this long; anything more of ours gives everybody back.
 local MENU_MS = 500
 -- Who was refused or taken back is asked again after LATER_MS, and who is not here is looked for again after MISSING_MS.
--- Nobody is asked by an older look at the room than FRESH_MS: they may be somebody else, or the player's, by now.
+-- Nobody is asked by an older look at the room than FRESH_MS (it may take a few ticks itself): they may be somebody else, or
+-- the player's, by now.
 local LATER_MS, MISSING_MS, FRESH_MS = 2000, 1000, 200
 
 local function give_back(self, slot)
@@ -261,12 +283,16 @@ local function give_back(self, slot)
   self.borrowed[slot] = nil
 end
 
--- Everybody goes back to their own scripts.
+-- Everybody goes back to their own scripts. Answers the steps it took.
 local function let_go(self)
-  local lead = self.lead
-  self.lead, self.from, self.frame = nil, nil, nil
+  local lead, steps = self.lead, 0
+  self.lead, self.from, self.frame, self.view = nil, nil, nil, nil
   if lead then self.deps.lead(lead, nil) end
-  for slot in pairs(self.borrowed) do give_back(self, slot) end
+  for slot in pairs(self.borrowed) do
+    give_back(self, slot)
+    steps = steps + GIVING
+  end
+  return steps
 end
 
 -- The newest message of a member on the channel: a whole Relayed. One that does not read changes nothing.
@@ -285,13 +311,14 @@ function mirror:heard(member, body)
   source.new = frame
 end
 
--- Whose scene we watch: the same one's while frames of it come that read, else the lowest player's who has a new one.
+-- Whose scene we watch: the same one's while frames of it come that read, else the lowest player's who has a new one. The
+-- third answer: did it have to choose?
 local function source_of(self, now)
   local members, sources, from = self.room.members, self.sources, self.from
   local source, member = sources[from or 0], members[from or 0]
   local heard = source and (source.good or self.frame and self.frame.at) -- (their first frame may take several ticks)
   if heard and now - heard <= mirror.STALE_MS and member and not member.gone and not member.spectator then
-    return from, source
+    return from, source, false
   end
   from = nil
   for id, s in pairs(sources) do
@@ -299,22 +326,31 @@ local function source_of(self, now)
     if s.new and now - s.new.at <= mirror.STALE_MS and now >= (s.bad or 0) and member and not member.gone
       and not member.spectator and (not from or id < from) then from = id end
   end
-  return from, sources[from or 0]
+  return from, sources[from or 0], true
 end
 
--- Who is in our room and may play a part, by slot.
-local function look(self, now)
-  local cast, actors = {}, self.deps.actors()
-  for i = 1, #actors do
+-- Looks who is in our room and may play a part, by slot (`cast`), over several ticks if it must be: until it is done, `view`
+-- is what there is of it. Answers the work left: when it is done, enough to borrow somebody, however slow the game runs.
+local function look(self, now, work)
+  local view = self.view
+  if not view or now - view.ms > LATER_MS then
+    self.view = nil
+    if work < LIST then return work end
+    view = { actors = self.deps.actors(), at = 0, cast = {}, ms = now }
+    self.view, self.cast, work = view, nil, work - LISTING - LISTING_EACH * #view.actors
+  end
+  local actors, cast, from = view.actors, view.cast, view.at
+  view.at = math.min(#actors, from + math.max(0, math.floor((work - BORROWING - POSING - GIVING) / CASTING)))
+  for i = from + 1, view.at do
     local a = actors[i]
     if not a.player then cast[a.slot] = a.id end
   end
-  self.cast, self.looked_ms = cast, now
-  return LOOKING + LOOKING_EACH * #actors
+  if view.at == #actors and work >= BORROWING + POSING + GIVING then self.cast, self.looked_ms, self.view = cast, now, nil end
+  return work - (view.at - from) * CASTING
 end
 
 -- One row of the scene, played by whoever is the same person in the same slot here, if anybody is. borrowed[slot] is
--- { id, frame: the last one they were in }.
+-- { id, frame: the last one they were in }. True when somebody went back to their own script.
 local function play(self, now, id, row, frame)
   local slot, deps, borrowed = row.slot, self.deps, self.borrowed
   -- A clip that is over comes with 0 loops, which is "for ever" to the game: with one round left it stops on its last frame.
@@ -337,61 +373,72 @@ local function play(self, now, id, row, frame)
   if not deps.pose(slot, row) then
     self.wait[slot] = now + LATER_MS
     give_back(self, slot)
+    return true
   end
 end
 
--- The scene of a member in our room, when there is one and we are free to watch.
+-- The scene of a member in our room, when there is one and we are free to watch. Answers the work left.
 local function show_scene(self, now, bits, work)
-  if self.scene then let_go(self) return end -- (our own scene may go on)
+  if self.scene then return work - let_go(self) end -- (our own scene may go on)
   if bits == 0 then self.menu_ms = nil
   elseif bits == Pose.MENU then
     self.menu_ms = self.menu_ms or now
-    if now - self.menu_ms > MENU_MS then let_go(self) return end
-  else let_go(self) return end
-  local id, source = source_of(self, now)
-  if not id then let_go(self) return end
+    if now - self.menu_ms > MENU_MS then return work - let_go(self) end
+  else return work - let_go(self) end
+  local id, source, chose = source_of(self, now)
+  if chose and next(self.sources) then work = work - PICKING * self.room:count() end
+  if not id then return work - let_go(self) end
   if id ~= self.from then
     if self.lead then self.deps.lead(self.lead, nil) self.lead = nil end
-    self.from, self.frame = id, nil
+    self.from, self.frame, self.view = id, nil, nil
   end
-  if self.menu_ms then return end
-  local frame, all = self.frame, work
+  if self.menu_ms then self.view = nil return work end
+  local frame = self.frame
   if not frame then
     frame, source.new = source.new, nil
-    if not frame then return end
+    if not frame then return work end
     self.frame, frame.shown = frame, 0
   end
   -- every actor is read before the first one moves
   local rows = frame.rows
   while #rows < frame.n do
-    if work <= 0 then return end
-    local n = math.min(math.ceil(work / READING), frame.n - #rows)
+    local n = math.min(math.floor(work / READING), frame.n - #rows)
+    if n < 1 then return work end
     work = work - n * READING
     if not read(frame, n) then
       self.frame, source.bad = nil, now + LATER_MS
-      return
+      return work
     end
   end
   while frame.shown < frame.n do
-    if work <= 0 then return end
-    local row = rows[frame.shown + 1]
+    local row, cost = rows[frame.shown + 1], POSING
     if not row.lead and not self.borrowed[row.slot] and now >= (self.wait[row.slot] or 0) then
-      if not self.cast or now - self.looked_ms > FRESH_MS then
-        if work < all * 2 / 3 then return end -- a look at a full room is most of a tick's work: it waits for the next one
-        work = work - look(self, now)
+      if self.view or not self.cast or now - self.looked_ms > FRESH_MS then
+        work = look(self, now, work)
+        if self.view or not self.cast then return work end
       end
-      work = work - BORROWING
+      cost = POSING + BORROWING
     end
-    work, frame.shown = work - POSING, frame.shown + 1
-    play(self, now, id, row, frame)
+    if work < cost + GIVING then return work end
+    work, frame.shown = work - cost, frame.shown + 1
+    if play(self, now, id, row, frame) then work = work - GIVING end
   end
   -- who is not in it has no part any more
-  for slot, who in pairs(self.borrowed) do if who.frame ~= frame then give_back(self, slot) end end
+  if work < ENDING then return work end
+  work = work - ENDING
+  for slot, who in pairs(self.borrowed) do
+    if who.frame ~= frame then
+      if work < GIVING then return work end
+      work = work - GIVING
+      give_back(self, slot)
+    end
+  end
   if self.lead and not frame.lead then
     self.deps.lead(self.lead, nil)
     self.lead = nil
   end
   self.frame, source.good = nil, frame.at
+  return work
 end
 
 -- ---- what main.lua calls ---------------------------------------------------------------------------------------------
@@ -410,19 +457,24 @@ function mirror:drop(id)
   if self.from == id then let_go(self) end
 end
 
--- Once a frame in a room, whatever the game does. state: ffxu.state. most: the steps to spare for a scene's actors (WORK at
--- most, also when it is not given); without any, everybody who must go back still does.
+-- Once a frame in a room, whatever the game does. state: ffxu.state. most: the steps there are for it (WORK at most, also
+-- when it is not given), all that deps charges included. It takes no more, or FLOOR if that is more: with nothing to spare it
+-- still hears a scene's end and gives back whoever must go. Answers the steps it counted.
 function mirror:tick(state, most)
-  if not self.room:joined() or self.room.replaying then let_go(self) return end
-  local now, here, work = self.deps.clock_ms(), state.room.id, math.min(most or mirror.WORK, mirror.WORK)
+  local now, here, room = self.deps.clock_ms(), state.room.id, self.room
+  if not room:joined() or room.replaying then return TICKING + let_go(self) end
+  most = math.min(most or mirror.WORK, mirror.WORK)
+  local work = most - TICKING
   if self.here ~= here then
-    let_go(self)
+    work = work - let_go(self)
     self.here, self.sources, self.cast, self.wait = here, {}, nil, {}
   end
   self.now = now
-  work = work - HEARD * self.room:newest(mirror.CHANNEL, self.hear, HEARING)
-  show_scene(self, now, state.scene.bits, work)
-  send_scene(self, now, state, work)
+  if room:waits(mirror.CHANNEL) then
+    work = work - SEEKING * room:count()
+    work = work - HEARD * room:newest(mirror.CHANNEL, self.hear, work >= HEARING * HEARD + BIGGEST and HEARING or 1)
+  end
+  return most - send_scene(self, now, state, show_scene(self, now, state.scene.bits, work))
 end
 
 -- Is this person of our room playing a part?

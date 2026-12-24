@@ -1065,32 +1065,79 @@ end
             return (most, all / frames);
         }
 
-        /// <summary>48 people and the player, as FFXU's own ffxu.field.actors() gives and charges them.</summary>
+        /// <summary>48 people (or more) and the player, as FFXU's own ffxu.field.actors() gives and charges them.</summary>
         private sealed class Crowded : ModNetServices, IModFieldActors
         {
+            public int People = 48;
             public void FieldActors(List<ModActor> into)
             {
-                for (int i = 0; i < 48; i++) into.Add(new ModActor { Slot = i, Id = 0x2001 + i, Model = "n001", X = i, Motion = 7 });
-                into.Add(new ModActor { Slot = 60, Id = 1, Model = "c001", Player = true });
+                for (int i = 0; i < People; i++) into.Add(new ModActor { Slot = i, Id = 0x2001 + i, Model = "n001", X = i, Motion = 7 });
+                into.Add(new ModActor { Slot = 100, Id = 1, Model = "c001", Player = true });
             }
         }
 
-        /// <summary>The rest of the game's side for nothing, so that only the library is counted.</summary>
-        private const string Free = @"
+        /// <summary>The game's side at its price: the adapter the libraries need for API 69 (REPORT.md, the table), over calls
+        /// that charge what API 69's own do, and a message sent as main.lua sends one. Each frame ticks one library with
+        /// `most`, or only reads the poses that came (`reading`).</summary>
+        private const string Priced = @"
+local actor = { -- ffxu.field's of API 69
+  borrow = function(slot, id) charge(32) return true end,
+  pose = function(slot, p) charge(24) return assert(p.x and p.yaw) and true end,
+  release = function(slot) charge(8) return true end,
+}
+deps.clock_ms = function() charge(2) return now end
 deps.actors = ffxu.field.actors
-deps.borrow = function(slot) borrowed[slot] = true return true end
-deps.pose = function() return true end
-deps.lead = function() end
-deps.send = function(m) sent[1] = m return true end
-ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
+deps.borrow = function(slot, key)
+  if possess and possess:has(slot) then return false end
+  if refuse and slot % refuse == 0 then return false end
+  borrowed[slot] = key
+  return actor.borrow(slot, key)
+end
+deps.pose = function(slot, row)
+  local p = { x = row.x, y = row.y, z = row.z, yaw = row.yaw, motion = row.motion, frame = math.min(row.frame, 1e6), hidden = row.hidden }
+  if row.clip and row.loops >= 0 and row.clip_end <= 1e6 then p.clip_start, p.clip_end, p.loops = row.clip_start, row.clip_end, row.loops end
+  if lost and slot % lost == 0 then return false end
+  return actor.pose(slot, p)
+end
+deps.release = function(slot) borrowed[slot] = nil return actor.release(slot) end
+deps.lead = function(id, row) if row then charge(4) lead_of = { room = 7, x = row.x, y = row.y, z = row.z, facing = row.yaw, speed = 0, gait = -1, t = row.t } end end
+deps.send = function(m) local body = proto.encode(m) charge(8 + #body / 16) sent[1] = m return true end
+deps.taken = function(slot) return mirror:has(slot) end
+deps.set_leader_hidden = function(on) charge(8) hidden = on return true end
+deps.borrow_npc = function(slot, key)
+  if refuse and slot % refuse == 0 then return false end
+  npc[slot] = key
+  return actor.borrow(slot, key)
+end
+deps.pose_npc = function(slot, p)
+  local gait = p.gait
+  if gait < 0 then gait = math.min(p.speed / 1.5, 200) end
+  if lost and slot % lost == 0 then return false end
+  return actor.pose(slot, { x = p.x, y = p.y, z = p.z, yaw = p.facing, gait = gait })
+end
+deps.release_npc = function(slot) npc[slot] = nil return actor.release(slot) end
+ffxu.on('frame', function()
+  now = now + 16
+  if reading then room:newest(Pose.CHANNEL, heard) elseif walking then counted = possess:tick(state, most) else counted = mirror:tick(state, most) end
+end)
 ";
+
+        private ModHost LoadPriced(string more = "", int people = 48)
+        {
+            ModHost host = null;
+            var services = new Crowded { People = people };
+            // (main.lua runs in Load: `charge` is there from its first line)
+            host = Load("function charge() end\n" + World + Npcs + Priced + more, services);
+            host.Find(Id).Script.Globals["charge"] = DynValue.NewCallback((c, a) => { host.Find(Id).Budget.Charge((long)a[0].Number); return DynValue.True; }, "charge");
+            return host;
+        }
 
         [Test]
         public void AHundredFramesAtOnceAreOneAndAFramesWorkIsBounded()
         {
-            var host = Load(World + Free, new Crowded());
+            var host = LoadPriced();
             var lua = host.Find(Id).Script;
-            uint[] all = { 7, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16 };
+            var all = Everybody;
             Join(lua, all.Skip(1).ToArray());
             var good = Crowd(48).Select(a => { a.Flags = 0; return a; }).ToArray();
             var nan = good.ToArray();
@@ -1105,31 +1152,108 @@ ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
                 ("everybody in another room", (i, k) => From(all[k % 15], Scene((uint)k, 8, 0, good))),
             };
             long over = 0;
+            bool played = false;
             foreach (var (name, body) in kinds)
             {
                 Steps(host, 2);
                 var (most, mean) = Steps(host, 40, i => Hear(lua, Enumerable.Range(0, 100).Select(k => body(i, k)).ToArray()));
                 TestContext.Out.WriteLine($"100 frames of {name}: most {most} steps in a tick, mean {mean}");
                 over = Math.Max(over, most);
+                played |= Get(lua, "whole(borrowed)") != "";
             }
-            Assert.That(over, Is.LessThan(6000), "a frame of the whole mod has 20,000");
-            Assert.That(Get(lua, "#whole(borrowed) > 0 or #calls > 0"), Is.EqualTo("true"), "somebody played");
+            Assert.That(over, Is.LessThanOrEqualTo(int.Parse(Get(lua, "Mirror.WORK"))), "a frame of the whole mod has 20,000");
+            Assert.That(played, Is.True, "somebody played");
         }
 
         [Test]
         public void SendingACrowdIsBoundedToo()
         {
-            var host = Load(World + Free, new Crowded());
+            var host = LoadPriced();
             var lua = host.Find(Id).Script;
             Join(lua);
             var (most, mean) = Steps(host, 100);
             TestContext.Out.WriteLine($"nothing going on: most {most} steps, mean {mean}");
-            Assert.That(most, Is.LessThan(400));
+            Assert.That(most, Is.LessThan(500));
             lua.DoString("state.scene.bits = 4");
             (most, mean) = Steps(host, 200);
             TestContext.Out.WriteLine($"sending 48 of 49 actors: most {most} steps, mean {mean}");
-            Assert.That(most, Is.LessThan(6000));
+            Assert.That(most, Is.LessThanOrEqualTo(int.Parse(Get(lua, "Mirror.WORK"))));
             Assert.That(Get(lua, "#sent[1].payload"), Is.EqualTo("1881"));
+        }
+
+        private static readonly uint[] Everybody = { 7, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16 };
+
+        /// <summary>What a tick was given is what it takes, API 69's charges and the adapter included, whatever the scene does.
+        /// Only giving everybody back is never put off: FLOOR.</summary>
+        [Test]
+        public void TheMirrorTakesNoMoreThanItIsGiven([Values(-1, 0, 1500, 3000, 5200)] int given, [Values(48, 63)] int people)
+        {
+            var host = LoadPriced(given < 0 ? "" : "most = " + given, people);
+            var lua = host.Find(Id).Script;
+            Join(lua, Everybody.Skip(1).ToArray());
+            int least = int.Parse(Get(lua, "Mirror.LEAST")), work = int.Parse(Get(lua, "Mirror.WORK")), floor = int.Parse(Get(lua, "Mirror.FLOOR"));
+            int most = given < 0 ? work : given;
+            Row Play(Row a, int i) { a.Flags = (byte)(a.Flags & ~4); return a; }
+            var cast = Crowd(48).Select(Play).ToArray();
+            var half = cast.Where((a, i) => i % 2 == 0).ToArray();
+            var other = cast.Select(a => { a.Slot += 1; a.Key += 1; return a; }).Where(a => a.Slot < 48).ToArray();
+            var led = cast.Select((a, i) => { if (i == 9) a.Flags |= 4; return a; }).ToArray();
+            long worst = 0;
+            void Ticks(string what, int n, Action<int> before)
+            {
+                long top = 0;
+                double spare = double.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    int held = Get(lua, "whole(borrowed)").Split(' ').Length;
+                    long steps = Steps(host, 1, _ => before(i)).Most;
+                    top = Math.Max(top, steps);
+                    double counted = lua.Globals.Get("counted").Number;
+                    spare = Math.Min(spare, counted - steps);
+                    Assert.That(steps, Is.LessThanOrEqualTo(counted), $"{what}, tick {i}: more than it counted, {held} held");
+                    Assert.That(steps, Is.LessThanOrEqualTo(Math.Max(lua.Globals.Get("most") is var now && now.IsNil() ? work : now.Number, floor)), $"{what}, tick {i}: given {most}, {held} held");
+                }
+                TestContext.Out.WriteLine($"{people} people, given {most}, {what}: most {top} steps in a tick, {spare} under its own count at least");
+                worst = Math.Max(worst, top);
+            }
+            Ticks("nobody plays", 10, i => { });
+            Assert.That(lua.Globals.Get("counted").Number, Is.LessThan(600), "and says so, for main.lua to go by");
+            Ticks("a scene of 48", 60, i => Hear(lua, From(7, Scene((uint)i, 7, 0, cast))));
+            int borrowed = Get(lua, "whole(borrowed)").Split(' ').Length;
+            Ticks("everybody sends", 60, i => Hear(lua, Everybody.Select(id => From(id, Scene((uint)i, 7, 0, led))).ToArray()));
+            Ticks("half of them go and come", 90, i => Hear(lua, From(7, Scene((uint)i, 7, 0, i / 30 % 2 == 0 ? half : cast))));
+            Ticks("the slots change hands", 90, i => Hear(lua, From(7, Scene((uint)i, 7, 0, i / 30 % 2 == 0 ? other : cast))));
+            Ticks("a scene starts and ends all the time", 120, i => Hear(lua, From(7, Scene((uint)i, 7, (byte)(i % 20 == 19 ? 1 : 0), i % 20 == 19 ? new Row[0] : cast))));
+            if (most >= least)
+            {
+                foreach (string way in new[] { "", "state.scene.bits = 1", "state.room.id = 8" })
+                {
+                    lua.DoString("most = " + (given < 0 ? "nil" : given.ToString()));
+                    Ticks("a scene of 48 again", 60, i => Hear(lua, From(7, Scene((uint)i, 7, 0, led))));
+                    Assert.That((Get(lua, "whole(borrowed)").Split(' ').Length, Get(lua, "mirror.lead")), Is.EqualTo((47, "7")));
+                    lua.DoString("most = 0");
+                    Ticks("nothing to spare all at once, and it is over: " + way, 1, i => { lua.DoString(way); Hear(lua, From(7, Scene(1, 7, (byte)(way == "" ? 1 : 0)))); });
+                    Assert.That(Get(lua, "whole(borrowed)"), Is.Empty, way);
+                    lua.DoString("state.scene.bits, state.room.id = 0, 7");
+                    Ticks("", 1, i => { });
+                }
+                lua.DoString("most = " + (given < 0 ? "nil" : given.ToString()));
+            }
+            lua.DoString("lost = 3");
+            Ticks("a third is taken back by their scripts", 200, i => Hear(lua, From(7, Scene((uint)i, 7, 0, cast))));
+            lua.DoString("lost, refuse = nil, 2");
+            Ticks("half of them are refused", 200, i => Hear(lua, From(7, Scene((uint)i, 7, 0, cast))));
+            lua.DoString("refuse = nil");
+            Ticks("a battle now and then", 120, i => { lua.DoString("state.scene.bits = " + (i % 40 == 39 ? 1 : 0)); Hear(lua, From(7, Scene((uint)i, 7, 0, cast))); });
+            Ticks("our own scene begins in the middle of theirs", 200, i => { lua.DoString("state.scene.bits = " + (i % 100 < 60 ? 0 : 4)); Hear(lua, From(7, Scene((uint)i, 7, 0, cast))); });
+            lua.DoString("state.scene.bits = 0");
+            Ticks("everybody at once, and then nobody", 200, i => { if (i < 60) Hear(lua, Everybody.Select(id => From(id, Scene((uint)i, 7, 0, led))).ToArray()); });
+            lua.DoString("state.scene.bits = 4 sent[1] = nil");
+            Ticks("our own scene", 200, i => { });
+            Assert.That(Get(lua, "sent[1] and #sent[1].payload"), Is.EqualTo(most >= least ? "1881" : "nil"), "it goes out whole from LEAST on");
+            Ticks("our own scene ends and begins", 200, i => lua.DoString("state.scene.bits = " + (i % 20 == 19 ? 1 : 4)));
+            Assert.That(borrowed, Is.EqualTo(most >= least ? 48 : 1), "and everybody plays from LEAST on (1: nobody)");
+            TestContext.Out.WriteLine($"{people} people, given {most}: most {worst} steps in a tick (LEAST {least}, WORK {work})");
         }
 
         /// <summary>One frame of 48, and nothing after it: read and played over several ticks, all of it.</summary>
@@ -1147,19 +1271,23 @@ ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
             Assert.That(Calls(lua), Is.Empty);
         }
 
-        /// <summary>However little is spared, a scene comes through in the end and everybody goes back at once.</summary>
+        /// <summary>With LEAST to spare a scene comes through, in several ticks; with less it waits. Everybody goes back at once in
+        /// any case, and an End is heard.</summary>
         [Test]
         public void WithNothingToSpareNobodyIsBorrowedAndEverybodyStillGoesBack()
         {
             var lua = Lua(People);
             Join(lua);
+            void Ticks(int n, string most) => lua.DoString($"for i = 1, {n} do now = now + 16 mirror:tick(state, {most}) end");
             Hear(lua, From(7, Scene(1, 7, 0, Three, Four)));
-            lua.DoString("for i = 1, 20 do now = now + 16 mirror:tick(state, 0) end");
+            Ticks(20, "0");
             Assert.That(Calls(lua), Is.Empty);
-            lua.DoString("for i = 1, 8 do now = now + 16 mirror:tick(state, 1) end");
-            Assert.That(Calls(lua), Is.EqualTo("b3, b4"), "a little each time");
+            Ticks(20, "-1000");
+            Assert.That(Calls(lua), Is.Empty);
+            Ticks(4, "Mirror.LEAST");
+            Assert.That(Calls(lua), Is.EqualTo("b3, b4"));
             Hear(lua, From(7, Scene(2, 7, 1)));
-            lua.DoString("now = now + 16 mirror:tick(state, 0)");
+            Ticks(1, "0");
             Assert.That(Calls(lua), Is.EqualTo("r3, r4"));
         }
 
@@ -1226,14 +1354,14 @@ end
         private static readonly (string, string, string) Ourselves = ("255 0", "false", "");
 
         /// <summary>A Pose of a member's, who walks as somebody unless <paramref name="slot"/> is 255.</summary>
-        private byte[] Pose(uint member, byte slot = 255, ushort key = 0, float x = 0, float z = 0, ushort room = 7, byte state = 0)
+        private byte[] Pose(uint member, byte slot = 255, ushort key = 0, float x = 0, float z = 0, ushort room = 7, byte state = 0, float gait = 16)
         {
             var stream = new MemoryStream();
             using (var w = new BinaryWriter(stream))
             {
                 w.Write((byte)1); w.Write(1u); w.Write(room);
                 foreach (float v in new[] { x, -1, z, 0.5f, 24 }) w.Write(v);
-                w.Write((byte)0); w.Write(state); w.Write((ushort)1); w.Write(16f); w.Write((byte)0); w.Write(slot); w.Write(key); w.Write((byte)0);
+                w.Write((byte)0); w.Write(state); w.Write((ushort)1); w.Write(gait); w.Write((byte)0); w.Write(slot); w.Write(key); w.Write((byte)0);
             }
             return FakeRelay.Relayed(member, 1, 1, _seq++, stream.ToArray());
         }
@@ -1616,6 +1744,27 @@ end
             Assert.That((Calls(lua), Get(lua, "npc_at[3].x"), Get(lua, "possess:plays(7)")), Is.EqualTo(("", "7", "3")));
         }
 
+        /// <summary>Slot 4 gets somebody else in our room while we hold the one who was there for a friend, and another friend
+        /// walks as the new one, who is not free or taken back at once. Whoever is looked at first, it is no error.</summary>
+        [Test]
+        public void ASlotThatChangesHandsWhileTwoWantItIsNoError([Values(5u, 7u)] uint holder, [Values("npc_busy[4] = true", "npc_script[4] = true", "")] string how)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            uint other = 12 - holder;
+            for (int i = 0; i < 10; i++) { Hear(lua, Pose(holder, 4, 0x2018, i)); Walk(lua, 100, 10); }
+            Assert.That(Calls(lua), Is.EqualTo("b4"));
+            lua.DoString("put(4, 0x2099) " + how);
+            for (int i = 0; i < 40; i++)
+            {
+                Hear(lua, Pose(holder, 4, 0x2018, i), Pose(other, 4, 0x2099, 90));
+                Walk(lua, 100, 10);
+                if (i == 10) lua.DoString("npc_busy = {}");
+            }
+            Assert.That((Get(lua, "npc[4]"), Get(lua, $"possess:plays({other})"), Get(lua, $"possess:plays({holder})"), Get(lua, "npc_at[4].x")),
+                Is.EqualTo((0x2099.ToString(), "4", "nil", "90")), "the new one, walked by who walks as them");
+        }
+
         /// <summary>A press comes between two ticks: the friend has let go, and we still hold the person for them.</summary>
         [Test]
         public void WhomAFriendHasJustLeftCanBeWalkedAsAtOnce()
@@ -1698,33 +1847,128 @@ end
         [Test]
         public void EverybodyAsSomebodyIsCheapAndSoIsAFloodOfChanges()
         {
-            var host = Load(World + Npcs + Free + @"
-deps.borrow_npc = function(slot) npc[slot] = true return true end
-deps.pose_npc = function() return true end
-deps.release_npc = function(slot) npc[slot] = nil end
-deps.set_leader_hidden = function() return true end
-mirror.tick = function() if reading then room:newest(Pose.CHANNEL, heard) else possess:tick(state) end end", new Crowded());
+            var host = LoadPriced();
             var lua = host.Find(Id).Script;
-            uint[] all = { 7, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16 };
+            var all = Everybody;
             Join(lua, all.Skip(1).ToArray());
+            lua.DoString("walking = true");
             var (most, mean) = Steps(host, 50);
             TestContext.Out.WriteLine($"nobody walks as anybody: most {most} steps, mean {mean}");
             Assert.That(most, Is.LessThan(300));
-            void Everybody(Func<int, byte> slot)
+            void Poses(Func<int, byte> slot)
             {
                 Hear(lua, all.Select((id, k) => Pose(id, slot(k), (ushort)(0x2001 + slot(k)), k)).ToArray());
                 lua.DoString("reading = true");
                 host.Fire(ModEvent.Frame, 0.016);
                 lua.DoString("reading = false");
             }
-            Steps(host, 1, i => Everybody(k => (byte)(k + 1)));
+            Steps(host, 60, i => Poses(k => (byte)(k + 1)));
             Assert.That(Get(lua, "whole(npc)").Split(' ').Length, Is.EqualTo(15));
-            (most, mean) = Steps(host, 100, i => Everybody(k => (byte)(k + 1)));
+            (most, mean) = Steps(host, 100, i => Poses(k => (byte)(k + 1)));
             TestContext.Out.WriteLine($"15 others as 15 people, all with new poses: most {most} steps, mean {mean}");
-            Assert.That(most, Is.LessThan(4000));
-            (most, mean) = Steps(host, 100, i => Everybody(k => (byte)((k + i) % 40)));
+            Assert.That(most, Is.LessThanOrEqualTo(int.Parse(Get(lua, "Possess.WORK"))));
+            (most, mean) = Steps(host, 100, i => Poses(k => (byte)((k + i) % 40)));
             TestContext.Out.WriteLine($"and each as another one every frame: most {most} steps, mean {mean}");
-            Assert.That(most, Is.LessThan(8000));
+            Assert.That(most, Is.LessThanOrEqualTo(int.Parse(Get(lua, "Possess.WORK"))));
+        }
+
+        /// <summary>As above for lib/possess.lua, whatever the others walk as.</summary>
+        [Test]
+        public void PossessTakesNoMoreThanItIsGiven([Values(-1, 0, 1500, 3000, 4200)] int given, [Values(7, 15)] int members)
+        {
+            const int people = 63;
+            int watchers = 15 - members; // a room has sixteen
+            var host = LoadPriced("walking = true" + (given < 0 ? "" : " most = " + given), people);
+            var lua = host.Find(Id).Script;
+            var watch = Enumerable.Range(20, watchers).Select(i => (uint)i).ToArray(); // (they send poses all the same)
+            var all = Everybody.Take(members).Concat(watch).ToArray();
+            Join(lua, all.Skip(1).ToArray());
+            foreach (uint id in watch) Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(id, "Watcher", spectator: 1)));
+            int least = int.Parse(Get(lua, "Possess.LEAST")), work = int.Parse(Get(lua, "Possess.WORK")), floor = int.Parse(Get(lua, "Possess.FLOOR"));
+            int most = given < 0 ? work : given;
+            long worst = 0;
+            void Ticks(string what, int n, Func<int, int, byte> slot, float gait = 16, Action<int> before = null)
+            {
+                long top = 0;
+                double spare = double.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    long steps = Steps(host, 1, _ =>
+                    {
+                        before?.Invoke(i);
+                        Hear(lua, all.Select((id, k) => Pose(id, slot(i, k), (ushort)(slot(i, k) == 255 ? 0 : 0x2001 + slot(i, k)), k, gait: gait)).ToArray());
+                        lua.DoString("room:newest(Pose.CHANNEL, heard)"); // (main.lua's work)
+                    }).Most;
+                    top = Math.Max(top, steps);
+                    double counted = lua.Globals.Get("counted").Number;
+                    spare = Math.Min(spare, counted - steps);
+                    Assert.That(steps, Is.LessThanOrEqualTo(counted), $"{what}, tick {i}: more than it counted");
+                    Assert.That(steps, Is.LessThanOrEqualTo(Math.Max(lua.Globals.Get("most") is var now && now.IsNil() ? work : now.Number, floor)), $"{what}, tick {i}: given {most}");
+                }
+                TestContext.Out.WriteLine($"{members} others and {watchers} watchers, given {most}, {what}: most {top} steps in a tick, {spare} under its own count at least");
+                worst = Math.Max(worst, top);
+            }
+            int Held() => Get(lua, "whole(npc)") is var held && held == "" ? 0 : held.Split(' ').Length;
+            Ticks("nobody walks as anybody", 10, (i, k) => 255);
+            Assert.That(lua.Globals.Get("counted").Number, Is.LessThan(320 + 170 * 16), "about what it takes, for main.lua to go by");
+            Ticks("each as somebody", 60, (i, k) => (byte)(k + 1));
+            bool enough = most >= (members == 7 ? least : work); // (a room has eight players)
+            if (enough) Assert.That(Held(), Is.EqualTo(members), "everybody who plays has their person");
+            if (most == 0) Assert.That(Held(), Is.EqualTo(0));
+            if (enough)
+            {
+                lua.DoString("most = 0");
+                Ticks("nothing to spare all at once", 10, (i, k) => 255);
+                Assert.That(Held(), Is.EqualTo(members), "they wait, also to go back");
+                Ticks("and a battle, while we walk too", 1, (i, k) => 255, before: i => lua.DoString("state.scene.bits = 1"));
+                Assert.That(Held(), Is.EqualTo(0), "but not for this");
+                lua.DoString("state.scene.bits, most = 0, " + (given < 0 ? "nil" : given.ToString()));
+            }
+            Ticks("whose gait nobody knows", 30, (i, k) => (byte)(k + 1), gait: -1);
+            Ticks("each as another one every frame", 200, (i, k) => (byte)((k + i) % 40));
+            Ticks("each as another one every 0.2 s", 200, (i, k) => (byte)((k + i / 12 * 15) % 47));
+            Ticks("all as the same one", 100, (i, k) => (byte)(i / 10 % 40));
+            Ticks("they come and go", 200, (i, k) => (byte)(i % 20 < 10 ? k + 1 : 255));
+            Ticks("as people who are not there", 200, (i, k) => (byte)(70 + k));
+            lua.DoString("refuse = 2");
+            Ticks("half of them refused", 200, (i, k) => (byte)((k + i / 10) % 40));
+            lua.DoString("refuse, lost = nil, 2");
+            Ticks("half of them taken back by their scripts", 200, (i, k) => (byte)((k + i / 10) % 40));
+            lua.DoString("lost = nil");
+            Ticks("a battle now and then", 200, (i, k) => (byte)(k + 1), before: i => lua.DoString("state.scene.bits = " + (i % 40 == 39 ? 1 : 0)));
+            Ticks("another room now and then", 200, (i, k) => (byte)(k + 1), before: i => lua.DoString("state.room.id = " + (i % 40 == 39 ? 8 : 7)));
+            Ticks("while we walk as one too", 100, (i, k) => (byte)((k + i) % 20), before: i => { if (i == 0) lua.DoString("state.scene.bits, state.room.id = 0, 7 assert(possess:step_in(state, 30))"); });
+            Assert.That(Get(lua, "possess:fields()"), Is.EqualTo("30"));
+            TestContext.Out.WriteLine($"{members} others and {watchers} watchers, given {most}: most {worst} steps in a tick (LEAST {least}, WORK {work})");
+        }
+
+        /// <summary>When there is not enough for all, each gets a turn: nobody who changes all the time keeps the others out.</summary>
+        [Test]
+        public void WhoFoundNoRoomInATickIsFirstInTheNext()
+        {
+            var lua = Village("for i = 6, 30 do put(i, 0x2017 + i) end posed_at = {} local pose_npc = deps.pose_npc deps.pose_npc = function(slot, p) posed_at[slot] = now return pose_npc(slot, p) end");
+            var all = Everybody.Take(7).ToArray();
+            Join(lua, all.Skip(1).ToArray());
+            void Tick(int i, string most)
+            {
+                Hear(lua, all.Select((id, k) => Pose(id, (byte)(k + 10), (ushort)(0x2017 + k + 10), i)).ToArray());
+                lua.DoString($"now = now + 16 room:newest(Pose.CHANNEL, heard) possess:tick(state, {most})");
+            }
+            for (int i = 0; i < 20; i++) Tick(i, "nil");
+            Assert.That(Get(lua, "whole(npc)"), Is.EqualTo("10 11 12 13 14 15 16"));
+            // so little that only a few of the seven can be moved in a tick
+            int least = int.Parse(Get(lua, "Possess.LEAST")), few = 0;
+            for (int most = 0; most < least; most += 50)
+            {
+                lua.DoString("posed_at = {}");
+                Tick(100, most.ToString());
+                int n = Get(lua, "whole(posed_at)").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                if (n >= 1 && n <= 3) { few = most; break; }
+            }
+            Assert.That(few, Is.GreaterThan(0));
+            lua.DoString("posed_at = {}");
+            for (int i = 0; i < 40; i++) Tick(200 + i, few.ToString());
+            Assert.That(Get(lua, "whole(posed_at)"), Is.EqualTo("10 11 12 13 14 15 16"), "all of them in the end");
         }
 
         // ---- together ------------------------------------------------------------------------------------------------
