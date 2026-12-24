@@ -119,7 +119,7 @@ end
 function room:clear()
   self.code, self.name, self.mode, self.max_players = nil, nil, nil, nil
   self.host, self.me, self.members, self.order = nil, nil, nil, nil
-  self.settings_text, self.settings_read = nil, nil
+  self.settings_text, self.settings_read, self.settings_last = nil, nil, nil
   self.replaying, self.handover, self.pending = nil, nil, nil
 end
 
@@ -128,8 +128,18 @@ end
 function room:settings()
   if not self.settings_read and self.settings_text then
     self.settings_read = room.read_settings(self.settings_text, self.decode)
+    self.settings_last = self.settings_read
   end
   return self.settings_read
+end
+
+-- The settings as they were read last, for who may not read them now: older than settings() while unread() is not nil.
+function room:known() return self.settings_last end
+
+-- What settings() would take, in steps of the mod's budget: nil when it has them. (Measured: 940 for none, up to 4,250 for
+-- 4 KiB, by what is in them. So they are read where that was set aside: lib/battle.lua.)
+function room:unread()
+  return not self.settings_read and self.settings_text and 950 + #self.settings_text * 0.85 or nil
 end
 
 -- In a room?

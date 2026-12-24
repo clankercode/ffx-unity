@@ -46,6 +46,9 @@ local MOST_OUT, MOST_IN, MOST_HELD = 128, 512, 48
 local NEAR = 2
 -- A guest's battle is over, and the host's word of how it ended does not come: after this long the guest says so.
 local NO_END_MS = 15000
+-- The room's settings are read again when they changed, at most this often: a host may change them hundreds of times a
+-- second. (When a battle begins the newest are read.)
+local SETTINGS_MS = 1000
 -- What a frame takes here, measured as main.lua's costs are: in a room of battles, a look at it (and for each member), the
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
 local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 800, 120, 120, 550, 600
@@ -88,6 +91,7 @@ function battle:reset()
   self.out, self.buckets, self.aside, self.asides, self.late, self.choked = {}, {}, {}, 0, {}, false
   self.inbox, self.events, self.event_at, self.big, self.big_ms = {}, {}, 1, BIG, 0
   self.deaf = {} -- the members who are not heard any more, by id
+  self.read_ms, self.settled = -SETTINGS_MS, false
   self.why_ms = nil
   self.alive, self.pulses, self.last = {}, {}, nil -- when somebody was last heard of, and by what
   self.clock, self.ms, self.look_ms = Turns.clock(), 0, 0
@@ -384,7 +388,7 @@ local function seat(self, b, seats)
     local m = self.room.members[id]
     b.names[id] = m and m.name or "Somebody"
   end
-  local limit = self.room:settings().values.turn_timeout_s * 1000
+  local limit = self.room:known().values.turn_timeout_s * 1000 -- (tick() has read the newest)
   b.timer, b.limit = Turns.timer(limit), limit
   b.silent = limit > 0 and math.max(2 * limit, SILENT_LEAST_MS) or SILENT_MS
 end
@@ -403,7 +407,7 @@ function battle:begins()
   if role ~= "host" then why = why or "we are not the host" end
   local players = self:players()
   if not why then
-    local owners, take_turns = nil, room:settings().values.take_turns
+    local owners, take_turns = nil, room:known().values.take_turns
     owners, why = Seats.plan(players, room.me)
     if owners then
       self.counter = self.counter % 0xFFFF + 1
@@ -438,7 +442,7 @@ function battle:invited(from, m)
   if self.next then self:refuse(self.next, Proto.LATE) end -- the host is a battle further
   local b = new_battle(self, m.battle, from)
   if not self.now and self.armed ~= "guest" then return self:refuse(b, Proto.REFUSED) end
-  b.body, b.whole = m.body, m.whole
+  b.body, b.whole, self.settled = m.body, m.whole, false
   if self.now then self.next = b else self.now = b end
   self.changed()
 end
@@ -458,7 +462,7 @@ function battle:read_start(b)
     r:skip(HEAD)
     body = r:bytes(r:left())
   end
-  b.whole, b.body = nil, body
+  b.whole, b.body, self.settled = nil, body, false
   local s, why = self.sync.read_start(body)
   local seats
   if s then
@@ -590,6 +594,7 @@ function event.starting(self, b, e)
     return
   end
   if self.now then self:alone("another battle began") end
+  self.settled = false
   self:begins()
 end
 
@@ -991,6 +996,15 @@ function battle:start_price(b)
   return READING + #(b.whole or b.body) * READING_BYTE
 end
 
+-- When a battle begins, the newest settings count; else they are read now and then. What it will cost when they are to be
+-- read now, or nil.
+function battle:unread(now)
+  local e, b = self.events[self.event_at], self.now
+  local begins = b and not b.seats or e and e.kind == "starting" and self.armed == "host"
+  self.settling = begins and not self.settled
+  return (self.settling or now - self.read_ms >= SETTINGS_MS) and self.room:unread() or nil
+end
+
 -- What a frame has to leave for tick(). It asks the game first what happened, so that nothing is set
 -- aside for an event that did not come.
 function battle:needs(now)
@@ -999,16 +1013,19 @@ function battle:needs(now)
     self.events, self.event_at = self.sync.poll(8), 1
   end
   local b, first, said, done = self.now, self.out[1], self.inbox[1], self.events[self.event_at]
-  local n = IDLE
+  local unread = self:unread(now)
+  local n = IDLE + (unread or 0)
   if now >= self.look_ms then n = n + LOOKING + LOOKING_EACH * self.room:count() end
   if b then
     n = n + DEADLINES
-    if not b.seats or not b.applied and self.ms >= (b.again or 0) then n = n + self:start_price(b) end
+    if not b.seats and not unread or b.seats and not b.applied and self.ms >= (b.again or 0) then
+      n = n + self:start_price(b)
+    end
     if b.near[1] then n = n + PLAYING end
   end
   if said then n = n + self:price(JUDGE, JUDGING, said[2].kind) end
   if self.held then n = n + POLLING end
-  if done then n = n + self:price(TAKE, TAKING, done.kind) end
+  if done and not (unread and self.settling) then n = n + self:price(TAKE, TAKING, done.kind) end
   if first then n = n + first.cost end
   return math.min(n, MOST)
 end
@@ -1041,8 +1058,15 @@ function battle:tick(now, work, most)
     local said = table.remove(self.inbox, 1)
     self:judge(said[1], said[2])
   end
-  local b = self.now
-  if b and (not b.seats or not b.applied and self.ms >= (b.again or 0)) then
+  local unread = self:unread(now)
+  if unread and work + unread <= most then
+    work = work + unread
+    room:settings()
+    self.read_ms, self.settled, unread = now, self.settling, nil
+    self.changed(true)
+  end
+  local b, waits = self.now, not self.settled and room:unread() ~= nil -- (a battle that begins, for the settings)
+  if b and (not b.seats and not waits or b.seats and not b.applied and self.ms >= (b.again or 0)) then
     local cost = self:start_price(b)
     if work + cost <= most then
       work = work + cost
@@ -1059,7 +1083,7 @@ function battle:tick(now, work, most)
   while self.events[self.event_at] do
     local e = self.events[self.event_at]
     local cost = self:price(TAKE, TAKING, e.kind)
-    if work + cost > most then break end
+    if work + cost > most or waits and e.kind == "starting" and self.armed == "host" then break end
     if e.kind == "menu" and self.now and self.now.near[1] then break end -- (is there a command for it?)
     work, self.event_at = work + cost, self.event_at + 1
     self:event(e)
