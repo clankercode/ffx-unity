@@ -791,6 +791,61 @@ namespace FFXU.Tests
             Assert.That(s.Window().Interactive, Is.True);
         }
 
+        [Test]
+        public void Api66AWindowSaysWhetherItIsOverTheBattlesHud()
+        {
+            Write("layers", Api66Lua + @"
+                local function open(id, layer, avoid, items) ffxu.ui.window(id, { title = id, show = 'always', layer = layer, avoid_hud = avoid, items = items }) end
+                open('over', 'over', true, { { 'text', 'no control' } })
+                open('under', 'under', false, { { 'button', 'B', on_click = print } })
+                open('works', nil, false, { { 'checkbox', 'C', id = 'c' } })
+                open('shows', nil, false, { { 'text', 'x' } })", Toml("layers", 66));
+            var host = Load();
+            var mod = host.Find("layers");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            var root = new VisualElement();
+            root.Add(new VisualElement { name = SafeArea.Name });
+            root.Add(new VisualElement { name = UiOrder.ScanLayerName });
+            var under = UiOrder.AddUnderGameUi(root, new VisualElement { name = "mod-windows-safe" });
+            var views = new ModWindows(host);
+            views.AttachForTest(under);
+            for (int i = 0; i < 4; i++) views.TickAnchored(new Snapshot(), hidden: false, battle: true, gameMenu: false, now: 1 + i / 60.0, paused: false);
+            var over = root.Q(UiOrder.OverHudLayerName);
+            foreach (var (id, on) in new[] { ("over", over), ("under", under), ("works", over), ("shows", under) })
+                Assert.That(views.RootOfForTest(mod.OpenWindows.First(w => w.Id == id)).parent, Is.SameAs(on), id);
+        }
+
+        [Test]
+        public void Api66AWindowThatOnlyFoldsRemembersItsFold()
+        {
+            using var s = Api66Items("remember", "{ 'text', 'a' }", "action('close', function() ffxu.ui.close('w') again() end)", "collapsible = true, remember = true,");
+            s.Host.ToggleFold(s.Window());
+            s.Run("close");
+            Assert.That(s.Window().Collapsed, Is.True);
+        }
+
+        [Test]
+        public void Api66AColumnsGrowSharesTheWidthTheOthersLeave()
+        {
+            using var s = Api66Items("grow", "{ 'table', { { label = 'A' }, { label = 'B', grow = 1 }, { label = 'C', grow = 3 } }, { { 'a', 'b', 'c' } }, id = 't' }");
+            Api66Frames(s, 4);
+            var row = Api66Part(s, "t", "mod-table-row");
+            float a = row[0].layout.width, b = row[1].layout.width, c = row[2].layout.width;
+            Assert.That(a, Is.LessThan(60f), "the first has only its own");
+            Assert.That(c, Is.GreaterThan(b + 80f));
+            Assert.That(a + b + c, Is.EqualTo(row.contentRect.width).Within(1.5f), "and the row is full");
+        }
+
+        [Test]
+        public void Api66TabsMayBeDrawnAsChips()
+        {
+            using var s = Api66Items("chips", "{ 'tabs', { { id = 'a', label = 'A' }, { id = 'b', label = 'B' } }, id = 'c', style = 'chips', selected = 'a' }, "
+                + "{ 'tabs', { { id = 'a', label = 'A' }, { id = 'b', label = 'B' } }, id = 't', selected = 'a' }");
+            Api66IsColour(Api66Drawn(s, "c")[1].resolvedStyle.backgroundColor, ModUiTheme.Current[ModUiColor.Chip], "a chip");
+            Assert.That(Api66Drawn(s, "c")[1].resolvedStyle.borderTopLeftRadius, Is.GreaterThan(Api66Drawn(s, "t")[1].resolvedStyle.borderTopLeftRadius));
+            Assert.That(Api66Drawn(s, "c")[1].layout.height, Is.LessThan(Api66Drawn(s, "t")[1].layout.height));
+        }
+
         // ---- both looks ---------------------------------------------------------------------------------------------------------------------
 
         private const string Api66EveryKind = @"
