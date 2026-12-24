@@ -62,5 +62,101 @@ namespace FFXU.Tests
             Assert.That((at[1].y - at[0].y, at[2].y - at[0].y), Is.EqualTo((40f, 80f)).Within(0.5f));
         }
 
+        // ---- m1, m2: presses -------------------------------------------------------------------------------------------
+
+        /// <summary>UI Toolkit sends PointerUp for the last button to go up only; the others' releases come as moves. Sent the
+        /// way the player's window sends them: made from the system's event, and given to what the panel picks.</summary>
+        [TestCase("section")]
+        [TestCase("card")]
+        [TestCase("button")]
+        [TestCase("list")]
+        public void B610ReviewASecondMouseButtonDuringAPress(string which)
+        {
+            using var s = B610("two", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', anchor = 'top_left', width = 300, items = {
+                  {'section', 'S', on_toggle = function() ffxu.log('section') end},
+                  {'cards', { { title = 'A' } }, on_select = function(i) ffxu.log('card') end},
+                  {'button', 'B', on_click = function() ffxu.log('button') end},
+                  {'list', { 'L' }, on_select = function() ffxu.log('list') end},
+                  {'button', 'N', on_click = function() ffxu.log('next') end} } })");
+            var create = typeof(VisualElement).Assembly.GetType("UnityEngine.UIElements.UIElementsUtility").GetMethods(B610Any)
+                .Where(m => m.Name == "CreateEvent").OrderBy(m => m.GetParameters().Length).First();
+            void Send(EventType type, int button, Vector2 at)
+            {
+                using var e = (EventBase)create.Invoke(null, new object[] { new UnityEngine.Event { type = type, button = button, mousePosition = at } });
+                s.Panel.Root.SendEvent(e);
+            }
+            var el = which == "section" ? s.Item(0) : which == "card" ? s.Item(1).Q("mod-card") : which == "button" ? s.Item(2) : s.Item(3).Q<Button>();
+            Vector2 on = el.worldBound.center, next = s.Item(4).worldBound.center, away = new Vector2(900, 600);
+            bool Held() => el.HasPointerCapture(PointerId.mousePointerId);
+
+            Send(EventType.MouseMove, 0, on);
+            Send(EventType.MouseDown, 0, on); Send(EventType.MouseDown, 1, on);
+            Assert.That(B610Said("two", which), Is.Zero, "not before the left button is up");
+            Send(EventType.MouseUp, 0, on);
+            if (which is "section" or "card") Assert.That(B610Said("two", which), Is.EqualTo(1), "the left button is up: it acts (UI Toolkit's own buttons wait for the last one)");
+            Send(EventType.MouseUp, 1, on);
+            Assert.That((B610Said("two", which), Held()), Is.EqualTo((1, false)), "once, and it keeps no hold of the mouse");
+            Send(EventType.MouseMove, 0, next); Send(EventType.MouseDown, 0, next); Send(EventType.MouseUp, 0, next);
+            Assert.That(B610Said("two", "next"), Is.EqualTo(1), "the next click, on another button, works");
+
+            Send(EventType.MouseMove, 0, on);
+            Send(EventType.MouseDown, 0, on); Send(EventType.MouseDown, 1, on); Send(EventType.MouseUp, 1, on);
+            Assert.That(B610Said("two", which), Is.EqualTo(1), "the other button's release is not its click");
+            Send(EventType.MouseUp, 0, on);
+            Assert.That((B610Said("two", which), Held()), Is.EqualTo((2, false)));
+
+            Send(EventType.MouseDown, 0, on); Send(EventType.MouseDown, 1, on);
+            Send(EventType.MouseDrag, 0, away); Send(EventType.MouseUp, 0, away); Send(EventType.MouseUp, 1, away);
+            Assert.That((B610Said("two", which), Held()), Is.EqualTo((2, false)), "let go elsewhere: nothing, and no hold");
+        }
+
+        /// <summary>Beside the airship's password screen a click on anything in a mod's window leaves the keys with the box.</summary>
+        [Test]
+        public void B610ReviewThePasswordBoxKeepsTheKeysAfterAClick(
+            [Values("button", "list", "section", "card", "tab", "flow", "title", "section let go elsewhere")] string which)
+        {
+            Write("air", "ffxu.ui.window('w', { title = 'Air', width = 320, collapsible = true, draggable = true, show = { 'field', 'password' }, items = {\n" +
+                "  { 'button', 'Go', on_click = function() end }, { 'section', 'S', on_toggle = function() end },\n" +
+                "  { 'cards', { { title = 'A' } }, on_select = function() end }, { 'tabs', { { id = 'a', label = 'A' } }, on_click = function() end },\n" +
+                "  { 'list', { 'L' }, on_select = function() end }, { 'flow', { nodes = { { id = 'a' } }, on_click = function() end } } } })", Toml("air", 58));
+            using var s = new TypeStage(Load());
+            var screen = new NameEntryView(s.Panel.Root);
+            screen.Layer.style.height = 200;
+            s.Layer.BringToFront();
+            s.Views.NameEntryForTest = screen;
+            screen.OpenForTest(new NameEntrySession
+            {
+                seq = 1, target = -1, max_chars = 10, max_bytes = 31, language = "us", prompt = "Please enter password.", default_name = "", current_name = "",
+                pages = new[] { new NameEntryPage { label = "ABC", chars = "ABCDEFGHIJ".Select(c => c.ToString()).ToArray() } },
+            });
+            FFXU.Tests.EditMode.FrameCall.Set(screen, "_openedFrame", -1);
+            s.Views.SetNameEntry(true, true);
+            s.Tick();
+            screen.RestoreFocusAfterOverlayClick();
+            s.Type("A");
+            Assert.That(screen.CurrentText, Is.EqualTo("A"), "it types to begin with");
+            var root = s.Views.RootOfForTest(s.Window("air"));
+            object view = ((System.Collections.IDictionary)typeof(ModWindows).GetField("_views", B610Any).GetValue(s.Views))[s.Window("air")];
+            var items = (List<VisualElement>)view.GetType().GetField("Items", B610Any).GetValue(view);
+            VisualElement e = which switch
+            {
+                "button" => items[0],
+                "card" => items[2].Q("mod-card"),
+                "tab" => items[3].Q<Button>(),
+                "list" => items[4].Q<Button>(),
+                "flow" => root.Q("flow-node-a"),
+                "title" => root.Q<Label>(className: "ui-title"),
+                _ => items[1],
+            };
+            Vector2 at = which == "section let go elsewhere" ? new Vector2(900, 600) : e.worldBound.center;
+            Pointer(e, EventType.MouseDown, e.worldBound.center);
+            Pointer(e, EventType.MouseUp, at);
+            s.MouseAt(at);
+            s.Tick();
+            s.Type("B");
+            Assert.That(screen.CurrentText, Is.EqualTo("AB"));
+        }
+
     }
 }
