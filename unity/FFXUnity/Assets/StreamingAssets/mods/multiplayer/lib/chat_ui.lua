@@ -1,6 +1,7 @@
 -- The chat window: what was said, a scope at a time, and the field to write in. It draws what lib/chat.lua's talk holds.
 -- There is no call to scroll a window's body, so it shows as many of the newest lines as fit, and "Earlier" turns back.
 local Chat = require("lib.chat")
+local Ink = require("lib.ink")
 local ui = {}
 ui.__index = ui
 
@@ -45,8 +46,6 @@ function ui.refusal(reason, retry_ms, scope)
   local words = REFUSED[reason] or "The relay did not take that line."
   return type(words) == "function" and words(retry_ms) or words
 end
-
-local function hex(color) return string.format("#%06x", math.floor(color / 0x100)) end
 
 -- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in,
 -- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member }.
@@ -292,7 +291,7 @@ local function plural(n) return n == 1 and "1 player" or n .. " players" end
 
 function ui:card(row)
   local flags = row.flags
-  return { badge_color = hex(row.color), title = row.handle, sub = self.regions[row.region] or "",
+  return { badge_color = Ink.hex(row.color), title = row.handle, sub = self.regions[row.region] or "",
     mark = row.id == self.talk.me and "you" or self.talk:is_blocked(row.handle) and "blocked"
       or flags >= Chat.RECONNECTING and "reconnecting" or bit32.band(flags, Chat.DM_OPEN) == 0 and "no DMs" or "" }
 end
@@ -419,7 +418,7 @@ function ui:line_items(items)
       before = nil
     else
       local name = name_of(line)
-      if name ~= before then items[#items + 1] = { "text", name, size = 12, bold = true, color = hex(line.color) } end
+      if name ~= before then items[#items + 1] = { "text", name, size = 12, bold = true, color = Ink.hex(line.color) } end
       before = name
       text_items(items, line.text)
     end
