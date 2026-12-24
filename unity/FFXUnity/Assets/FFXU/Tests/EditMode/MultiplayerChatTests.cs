@@ -418,7 +418,7 @@ namespace FFXU.Tests
         /// <summary>The bundled mod as it is, connected to a relay that is this test.</summary>
         private sealed class Player : IDisposable
         {
-            public readonly ModNetServices Services = new ModNetServices();
+            public readonly ModNetServices Services;
             public readonly ModNetFakeDialer Dialer = new ModNetFakeDialer();
             public readonly ModState State = new ModState { Map = 7, Update = 1 };
             public readonly ModHost Host;
@@ -429,8 +429,9 @@ namespace FFXU.Tests
             private long _linkMs = 1000, _heardMs;
             private int _read;
 
-            public Player(string dir, uint features = 7, ulong boot = 99, bool connect = true, bool chat = true)
+            public Player(string dir, uint features = 7, ulong boot = 99, bool connect = true, bool chat = true, ModNetServices services = null)
             {
+                Services = services ?? new ModNetServices();
                 RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
@@ -978,7 +979,7 @@ namespace FFXU.Tests
             p.Chat();
             Assert.That(p.Field, Is.Null, "no field before it is asked for");
             p.Host.BoundKey(Id, "chat");
-            Assert.That(p.Field, Is.EqualTo(""));
+            Assert.That(p.Field, Is.EqualTo("/"), "the key itself, for a command");
             p.Type("  hello   there ");
             p.Enter();
             Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(World, 1, "hello there") }));
@@ -995,6 +996,76 @@ namespace FFXU.Tests
             Assert.That(p.Chat(), Is.Empty);
             p.Host.WindowKey(p.Window("chat"), "Enter");
             Assert.That(p.Field, Is.Null, "Enter over the window does not open it: the game gets the same press as its Confirm");
+        }
+
+        /// <summary>The key that opens the field is not typed, so "/block yuna" went out as "block yuna", for everybody to read.</summary>
+        [Test]
+        public void TheSlashThatOpensTheFieldStandsInIt()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Frames(20);
+            p.Chat();
+            void TypeOn(string more) => p.Type(p.Field + more);
+            p.Key();
+            TypeOn("block yuna");
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Block(7, 1) }), "a command, and nothing said");
+            Assert.That((p.Kept(World).Last(), p.Field), Is.EqualTo(("* Blocked Yuna.", "")));
+            // the field is there without the keys (Esc, a click elsewhere)
+            p.Key();
+            Assert.That(p.Field, Is.EqualTo("/"));
+            p.Type("");
+            p.Key();
+            Assert.That(p.Field, Is.EqualTo("/"), "the player took it out before");
+            p.Frames(20);
+            Assert.That(p.Field, Is.EqualTo("/"));
+            // what is being written stays as it is
+            p.Type("half a li");
+            p.Key();
+            Assert.That(p.Field, Is.EqualTo("half a li"));
+            p.Type("/");
+            p.Key();
+            Assert.That(p.Field, Is.EqualTo("/"), "one is enough");
+            // alone it is an empty line
+            p.Enter();
+            Assert.That((p.Field, p.Chat().Count, p.Kept(World).Last()), Is.EqualTo(((string)null, 0, "* Blocked Yuna.")));
+            // a button types nothing, and what is written after one is a line
+            p.Pick("todo", "write");
+            Assert.That(p.Field, Is.EqualTo(""));
+            p.Key();
+            p.Pick("todo", "who");
+            p.Say(WhoList(1, (12, "Auron", 0, 2)));
+            p.Frames(20);
+            p.Card(1);
+            p.Pick("player", "dm");
+            Assert.That(p.Field, Is.EqualTo(""));
+            TypeOn("hello you");
+            p.Enter();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Who(""), SayHex(3, 1, "hello you", to: 12) }));
+            p.Pick("scope", "2");
+            // a line that is to be said and kept the slash is not lost, and the way out is named
+            p.Key();
+            TypeOn("hello there");
+            p.Enter();
+            Assert.That((p.Field, p.Chat().Count), Is.EqualTo(("/hello there", 0)));
+            Assert.That(p.Kept(World).Last(), Does.StartWith("* There are /who").And.Contain("take the / away"));
+        }
+
+        private sealed class SlashIsTaken : ModNetServices, IModServices
+        {
+            string IModServices.BindKey(string modId, string modName, string name, string key, string label) => key == "Slash" ? "Slash is held by another mod" : null;
+        }
+
+        /// <summary>With / in another mod's hands the field opens with L, which begins no command.</summary>
+        [Test]
+        public void AnotherKeyThatOpensTheFieldPutsNothingInIt()
+        {
+            using var p = new Player(_dir, services: new SlashIsTaken());
+            p.Frames(20);
+            Assert.That(p.Item("todo").Tabs[0].Label, Is.EqualTo("Write (L)"));
+            p.Key();
+            Assert.That(p.Field, Is.EqualTo(""));
         }
 
         private const string Sentence = "I am at the travel agency by the lake now, come over when you are done with the temple and bring the others along, "

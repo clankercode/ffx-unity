@@ -229,7 +229,7 @@ region = Regions.tracker()
 chat_ui = ChatUi.new(talk, { room = room, figures = function() return avatars.figures end, region = function() return region.region end,
   name_of = function(id) return (Regions.name(id)) end,
   region_name = function() return Regions.name(region.region) or "This region" end })
-ffxu.on("key", function(name) if name == "chat" then chat_ui:write() end end)
+ffxu.on("key", function(name) if name == "chat" then chat_ui:write(true) end end)
 ffxu.on("room_enter", function(id)
   whereabouts:enter(id)
   lobby:changed()
