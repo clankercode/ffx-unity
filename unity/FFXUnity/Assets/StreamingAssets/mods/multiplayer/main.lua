@@ -196,7 +196,8 @@ function on.pending(why) app.notice = why end
 function on.settled() app.notice = nil end
 
 function on.announce(member, payload)
-  if announce:heard(member, payload) then ffxu.log(member.name .. " plays FFXU") end
+  local known = member.ffxu
+  if announce:heard(member, payload) and not known then ffxu.log(member.name .. " plays FFXU") end
 end
 function on.host(id) battle:host(id) end
 function on.battle(member, payload)

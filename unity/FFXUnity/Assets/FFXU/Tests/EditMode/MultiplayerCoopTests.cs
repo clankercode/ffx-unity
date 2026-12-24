@@ -1854,5 +1854,26 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             foreach (var p in t.Players) Assert.That(p.Game.Borrowed, Is.False, p.Name);
             TestContext.Out.WriteLine($"seed {seed}: {together.Count} of {count} to the end");
         }
+
+        // ---- review 1: hostile, late and heavy traffic ----------------------------------------------------------------
+
+        /// <summary>
+        /// Yuna connected at the title; the room turns Co-op while Tidus's game stands still. Her second announce comes to him with
+        /// the change, in one frame (B2).
+        /// </summary>
+        [Test]
+        public void ASecondAnnounceThatComesWithTheChangeToCoopCounts([Values(false, true)] bool still)
+        {
+            using var t = new Table_(_dir, 2, join: false, before: p => { if (p.Name == "Yuna") p.Game.DataHash = 0; });
+            t.Mode = 4;
+            t.Join();
+            t["Yuna"].Game.DataHash = t["Tidus"].Game.DataHash;
+            t["Tidus"].Frozen = still;
+            t.ToAll(FakeRelay.RoomUpdated(CoopMode, "{}"));
+            t.Frames(60);
+            t["Tidus"].Frozen = false;
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "both are armed", 200);
+            t.Until(() => t["Tidus"].Text.Contains("Battles are shared."), "and he sees it", 60);
+        }
     }
 }
