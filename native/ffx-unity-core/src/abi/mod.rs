@@ -54,6 +54,7 @@ mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn b
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)
 mod overdrive; // lane B28 (battle-polish)
+mod overdrive_sync; // lane mp-overdrive (API 64)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)
 mod shop; // lane B102 (shop)
