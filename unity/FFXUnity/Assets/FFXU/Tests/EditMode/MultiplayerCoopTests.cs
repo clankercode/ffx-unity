@@ -86,6 +86,15 @@ namespace FFXU.Tests
             return b;
         }
 
+        /// <summary>A monster's move at the slots of <paramref name="targets"/>.</summary>
+        internal static byte[] FiendBlock(byte actor, int id, uint targets)
+        {
+            var b = PlainBlock(actor);
+            (b[3], b[8], b[9]) = (1, (byte)id, (byte)(id >> 8));
+            BitConverter.GetBytes(targets).CopyTo(b, 16);
+            return b;
+        }
+
         private static DynValue Call(Script lua, string function, params DynValue[] args) =>
             lua.Call(lua.DoString("return require('lib.battle_proto')." + function), args);
 
@@ -441,7 +450,7 @@ function game(players, host, take_turns) return assert(Seats.new(Seats.plan(play
         /// <summary>Puts a made-up ffxu.battle_sync under the mod: every call goes to the test's own SIM.</summary>
         private const string Prelude = @"
 local calls = {}
-for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'poll', 'status', 'abort' } do
+for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'fiend', 'fiend_command', 'poll', 'status', 'abort' } do
   calls[name] = function(...) return SIM(name, ...) end
 end
 ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
@@ -458,7 +467,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             private static readonly Dictionary<string, int> Costs = new Dictionary<string, int>
             {
                 ["supported"] = 16, ["acquire"] = 8, ["release"] = 8, ["arm"] = 32, ["set_seats"] = 32, ["start_message"] = 64, ["read_start"] = 64,
-                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["poll"] = 8, ["status"] = 32, ["abort"] = 16,
+                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["fiend"] = 64, ["fiend_command"] = 64, ["poll"] = 8, ["status"] = 32, ["abort"] = 16,
             };
             private const string NotHeld = "this mod does not hold the shared battle", None = "no shared battle runs";
             public Script Lua;
@@ -479,6 +488,26 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public int SplitAt = -1;
             /// <summary>This turn's actor comes to a second menu point in it, as after a Switch out and in again.</summary>
             public int TwiceAt = -1;
+
+            /// <summary>One move of a fiend: its choices are bits, one for every slot it would hit.</summary>
+            public sealed class Move
+            {
+                public int Id, Mp;
+                public string Name, Scope = "one";
+                public bool Usable = true;
+                public uint[] Targets;
+            }
+
+            /// <summary>What a fiend can do, by its slot; null: no monster fights there.</summary>
+            public Func<int, Move[]> Moves = actor => new[]
+            {
+                new Move { Id = 0x4001, Name = "Bite", Targets = new[] { 1u, 2u, 4u } },
+                new Move { Id = 0x4002, Name = "Fira", Mp = 8, Scope = "side", Targets = new[] { 7u } },
+                new Move { Id = 0x6003, Name = "Guard", Scope = "self", Targets = new[] { 1u << actor } },
+                new Move { Id = 0x4004, Name = "Roar", Scope = "none", Targets = new[] { 0u } },
+                new Move { Id = 0x4005, Name = "Drain", Mp = 99, Usable = false, Targets = new[] { 1u } },
+                new Move { Id = 0x4006, Name = "Breath", Mp = 4, Scope = "group", Targets = new[] { 3u, 4u } },
+            };
 
             public string Role, Aborted;
             public uint Rules;
@@ -540,6 +569,12 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                         if (Role != null) now["role"] = Role;
                         now["battle"] = (double)Battle; now["turn"] = (double)Turn; now["borrowed"] = Borrowed;
                         return DynValue.NewTable(now);
+                    // these two answer with a value: a refusal is nil
+                    case "fiend": case "fiend_command":
+                        if (!Allowed || !Held) return Nil(Allowed ? NotHeld : "network mods are off");
+                        int actor = (int)a[1].Number;
+                        var moves = IsFiend(actor) && InBattle ? Moves(actor) : null;
+                        return moves == null ? Nil("no monster fights in that slot") : name == "fiend" ? Fiend(actor, moves) : FiendCommand(actor, moves, (int)a[2].Number, a.Count > 3 ? a[3] : DynValue.Nil);
                     case "read_start": return Unreadable != null ? Nil(Unreadable) : Read(a[1].String);
                     case "poll":
                         var list = new Table(Lua);
@@ -568,7 +603,12 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                         return Yes;
                     case "set_seats":
                         if (Role == null) return No("nothing is armed");
-                        for (int i = 0; i < 31; i++) Seats[i] = a[1].Table.Get(Slot(i)) is { Type: DataType.String } word ? word.String : "ai";
+                        for (int i = 0; i < 31; i++) 
+                        {
+                            var word = a[1].Table.Get(Slot(i));
+                            if (!word.IsNil() && !Words.Contains(word.String)) throw new ScriptRuntimeException("ffxu.battle_sync.set_seats: a seat must be \"local\", \"remote\", \"ai\" or \"host\"");
+                            Seats[i] = word.IsNil() ? "ai" : word.String;
+                        }
                         return DynValue.NewBoolean(_seated = true);
                     case "start_message": return Start(Only(a[1], name, "battle", "flags", "seats"));
                     case "apply_start":
@@ -592,6 +632,61 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 }
                 throw new ScriptRuntimeException("no call " + name);
             }
+
+            private static readonly string[] Words = { "local", "remote", "ai", "host" };
+            private static bool IsFiend(int slot) => slot >= 0x14 && slot <= 0x1B;
+
+            private DynValue Slots(uint bits)
+            {
+                var t = new Table(Lua);
+                for (int i = 0, n = 0; i < 28; i++) if ((bits >> i & 1) != 0) { t.Set(++n, DynValue.NewNumber(i)); Budget.Charge(1); }
+                return DynValue.NewTable(t);
+            }
+
+            private DynValue Fiend(int actor, Move[] moves)
+            {
+                var list = new Table(Lua);
+                foreach (var move in moves)
+                {
+                    var choices = new Table(Lua);
+                    foreach (uint bits in move.Targets) choices.Append(Slots(bits));
+                    list.Append(DynValue.NewTable(new Table(Lua) { ["id"] = move.Id, ["name"] = move.Name, ["mp"] = move.Mp, ["usable"] = move.Usable, ["scope"] = move.Scope, ["targets"] = choices }));
+                }
+                var reach = Slots(moves.Where(x => x.Usable).SelectMany(x => x.Targets).Aggregate(0u, (all, bits) => all | bits));
+                return DynValue.NewTable(new Table(Lua) { ["actor"] = actor, ["moves"] = list, ["targets"] = reach });
+            }
+
+            private static DynValue FiendCommand(int actor, Move[] moves, int id, DynValue at)
+            {
+                uint targets = at.IsNil() ? 0 : at.Type == DataType.Number ? 1u << (int)at.Number : at.Table.Values.Aggregate(0u, (all, slot) => all | 1u << (int)slot.Number);
+                var move = moves.FirstOrDefault(x => x.Id == id);
+                if (move == null) return Nil("the monster has no move 0x" + id.ToString("x4"));
+                if (!move.Usable) return Nil("the move cannot be used now");
+                bool one = targets != 0 && (targets & (targets - 1)) == 0;
+                int found = Array.FindIndex(move.Targets, bits => bits == targets || one && (bits & targets) != 0 || targets == 0 && move.Targets.Length == 1);
+                if (found < 0) return Nil(targets == 0 ? "the move needs a target" : "the move cannot be given those targets");
+                return DynValue.NewString(FakeRelay.Text(FiendBlock((byte)actor, id, move.Targets[found])));
+            }
+
+            /// <summary>What a monster's command must look like, whoever sent it: refused at once.</summary>
+            private static string BadFiendCommand(string block)
+            {
+                if (block[3] > 3) return "the command has too many entries";
+                for (int k = 0, at = 8; k < block[3]; k++, at += 16)
+                {
+                    int id = block[at] | block[at + 1] << 8;
+                    if (!(id >= 0x3000 && id < 0x3140 || id >= 0x4000 && id < 0x412C || id >= 0x6000 && id < 0x60F7)) return "the actor has no command";
+                    if ((block[at + 2] | block[at + 3] << 8) is int picked && picked != 0 && picked != 0xFF) return "nobody can pick that";
+                    if ((Bits(block, at + 8) & ~0x0FF3FFFFu) != 0) return "a target is no actor";
+                }
+                return null;
+            }
+
+            private static uint Bits(string block, int at) => (uint)(block[at] | block[at + 1] << 8 | block[at + 2] << 16 | block[at + 3] << 24);
+
+            /// <summary>Is it one the monster could be given now? Looked at when its menu point comes, in every game alike.</summary>
+            private bool Fits(int actor, string block) => block.Skip(1).All(c => c == '\0')
+                || block[3] == 1 && Moves(actor)?.Any(x => x.Usable && x.Id == (block[8] | block[9] << 8) && x.Targets.Contains(Bits(block, 16))) == true;
 
             private void Fresh(bool shared, uint battle)
             {
@@ -648,6 +743,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 uint point = !options.IsNil() && options.Table.Get("point") is { Type: DataType.Number } p ? (uint)p.Number : 0;
                 if (!Shared) return No(None);
                 if (gil < 0) return No("the gil is out of range");
+                if (block != null && IsFiend(actor) && BadFiendCommand(block) is { } bad) return No(bad);
                 if (Seats[actor] == "ai") return No("the actor has no other player");
                 if (Seats[actor] == "local" != own) return No(own ? "the actor is not this player's" : "the actor is this player's");
                 if (turn == 0 || turn > Turn + 64) return No("the turn is too far ahead");
@@ -702,6 +798,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 InBattle = false;
                 if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "abort"), ("spoils", 0)); }
             }
+
+            private static string Instinct(int actor) => (char)actor + new string('\0', 71);
 
             private void Play(int actor, string block, int gil)
             {
@@ -782,7 +880,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     if (Turn == SplitAt) Hash ^= 1;
                     Hashes.Add(Hash);
                     Tell("turn", ("turn", (double)Turn), ("actor", (double)next), ("hash", (double)Hash));
-                    if (next >= 0x14) { Play(next, (char)next + new string('\0', 71), 0); return; }
+                    if (next >= 0x14 && Seats[next] == "ai") { Play(next, Instinct(next), 0); return; }
                     Point(next);
                 }
                 int at = _given.FindIndex(g => g.Turn == Turn && g.Actor == Waits && g.Point == _point);
@@ -790,8 +888,15 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 {
                     var g = _given[at];
                     _given.RemoveAt(at);
+                    if (IsFiend(Waits) && !Fits(Waits, g.Block))
+                    {
+                        Tell("unfit", ("turn", (double)Turn), ("actor", (double)Waits), ("point", (double)_point), ("why", "the actor does not have it now"));
+                        g.Block = Instinct(Waits);
+                    }
                     Play(g.Actor, g.Block, g.Gil);
                 }
+                // the game has no menu for a monster: it waits for its command, or handed back chooses by itself
+                else if (IsFiend(Waits)) { if (Seats[Waits] == "ai") Play(Waits, Instinct(Waits), 0); }
                 else Menu = Seats[Waits] == "local" || Seats[Waits] == "ai" ? Waits : -1;
             }
         }

@@ -217,6 +217,9 @@ battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = 
     if shares then lobby:changed() end
   end,
   renew = function() announce:say() end,
+  fiend = function(slot)
+    for _, e in ipairs(ffxu.state.enemies) do if e.index == slot then return e.name end end
+  end,
   say = function(text, told)
     say(text)
     ffxu.log(text)
