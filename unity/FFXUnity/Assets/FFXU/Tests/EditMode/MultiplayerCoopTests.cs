@@ -1957,12 +1957,9 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => yuna.Game.Menu >= 0, "her menu");
             uint next = (9u << 16) + 2;
             t["Tidus"].Frozen = true; // the host's game is another program from here
-            t.Relay(9, 0, 3, Bytes(w =>
-            {
-                w.Write((byte)1); w.Write(next); w.Write(50u); w.Write((byte)0); w.Write((byte)3);
-                for (int i = 0; i < 31; i++) w.Write(i < 0x12 ? i % 2 == 0 ? 9u : 7u : 0u);
-                w.Write(new byte[300]);
-            }));
+            byte[] start = t.Of(1).Single().Payload.ToArray();
+            BitConverter.GetBytes(next).CopyTo(start, 1);
+            t.Relay(9, 0, 3, start);
             t.Frames(10);
             Quiet(t);
             int sent = 0;
@@ -2108,7 +2105,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             if (turns == 100)
             {
                 Assert.That(yuna.Game.Shared, Is.False, "a hundred turns are too many to catch up with");
-                Assert.That(yuna.Said, Does.Contain("too far behind"), "and she is told");
+                Assert.That(yuna.Said, Does.Contain("Your game is too far behind the others."), "and she is told");
             }
             else Assert.That(yuna.Game.Shared, Is.True, yuna.Game.Aborted);
             foreach (var p in t.Players) (p.Game.Turns, p.Game.TurnFrames) = (t["Tidus"].Game.Turn + 2, 0);
@@ -2133,7 +2130,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             foreach (string name in new[] { "Yuna", "Wakka" })
             {
                 Assert.That(t[name].Game.Shared, Is.False, name);
-                Assert.That(t[name].Said, Does.Contain("the host's game sends too much"), name + " is told why");
+                Assert.That(t[name].Said, Does.Contain("The host's game sends too much."), name + " is told why");
             }
             foreach (var p in t.Players) p.Game.TurnFrames = 0;
             t.Until(() => t["Tidus"].Game.Over, "the host plays its battle to the end", 8000);
