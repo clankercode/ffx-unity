@@ -281,6 +281,26 @@ namespace FFXU.Tests
             Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu: Celestial Weapon"), "the weapon's row");
         }
 
+        /// <summary>Lane B610: every group open at once is 83 members; one item each was over a window's 48 and stopped the mod.</summary>
+        [Test]
+        public void CompletionistOpensEveryGroupAtOnce()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            for (int gi = 1; gi <= 11; gi++)
+            {
+                host.Click(mod.OpenWindows[0], FindItemById(mod.OpenWindows[0], "groups"), gi);
+                Assert.That(mod.Running, Is.True, "group " + gi + ": " + mod.Error);
+            }
+            var lines = new List<string>();
+            var win = mod.OpenWindows[0];
+            for (int i = 0; i < win.Count; i++)
+                foreach (var row in win.Items[i].Table) lines.Add(row.Cells[0].Text);
+            Assert.That(lines, Has.Count.EqualTo(83), "every member of every group");
+            Assert.That(lines, Does.Contain("✓ Primer I"), "the first group's members");
+            Assert.That(lines, Does.Contain("· Monster Arena: Every fiend at ten"), "and a late one's");
+        }
+
         /// <summary>Every group's line says what is left, on the number-only fixture (no game text at all): a plain
         /// word per class, not a bare number or a bare name. The owner met "· Tribus" under Zanarkand Ruins;
         /// the class fix gives every member a wording a player can act on without opening a guide.</summary>
@@ -291,8 +311,8 @@ namespace FFXU.Tests
             host.RunAction("completionist", "checklist");
             var win = mod.OpenWindows[0];
             int groups = FindItemById(win, "groups");
-            // Unfold one group at a time and fold it back: the host caps a window at 48 items, and all eleven
-            // unfolded at once (83 members) would stop the mod. The window object is reused across redraws.
+            // Unfold one group at a time and fold it back, so each member is a line of its own (with every group open they
+            // are tables: CompletionistOpensEveryGroupAtOnce). The window object is reused across redraws.
             var texts = "";
             for (int gi = 1; gi <= 11; gi++)
             {

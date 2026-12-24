@@ -4,7 +4,8 @@
 // mapped to the screen exactly as MapLayers draws them (UiOverlayViewX across, the layer window down). The game's own
 // cursor (the script's v7, read by ffxu_completion_navmap_cursor) is walked to the hovered row with the game's Up/Down
 // taps (its own cursor sound, once a walk, as B476), a left click picks through the game's Confirm once the cursor is on
-// the clicked row, and a right click is the game's Cancel. Nothing writes the menu's state.
+// the clicked row, and a right click is the game's Cancel. Lane menu-instant-select: a click the cursor has not reached
+// yet is one selection of the game's (GameMenuJump) instead of a walk and a Confirm.
 #nullable enable
 using System;
 using FFXU.Api;
@@ -38,10 +39,13 @@ namespace FFXU.Runtime.AirshipMap
     {
         public readonly int TapScan;
         public readonly bool Quiet;
+        private readonly int _trigger;
+        /// <summary>The row to select and confirm (<see cref="GameMenuJump.Trigger"/>), -1 for none.</summary>
+        public int TriggerRow => _trigger - 1;
 
-        public TopMenuAction(int tapScan, bool quiet)
+        public TopMenuAction(int tapScan, bool quiet, int triggerRow = -1)
         {
-            TapScan = tapScan; Quiet = quiet;
+            TapScan = tapScan; Quiet = quiet; _trigger = triggerRow + 1;
         }
     }
 
@@ -67,6 +71,8 @@ namespace FFXU.Runtime.AirshipMap
 
         private int _target = -1, _pendingPick = -1, _hovered = -1;
         private double _pickSince;
+        /// <summary>The selection for this click was refused: the cursor walks there.</summary>
+        private bool _walkPick;
         private Vector2 _lastPointer = NoPointer;
         private UI.CursorWalk _walk;
 
@@ -197,16 +203,20 @@ namespace FFXU.Runtime.AirshipMap
             Hover(row);
             if (_target != row) { _target = row; _walk.Begin(); }
             _pendingPick = row;
+            _walkPick = false;
             _pickSince = now;
         }
 
         /// <summary>
         /// One frame on the top menu: the cursor's <paramref name="row"/>, whether the input takes a tap now
         /// (<paramref name="keysFree"/>), and a right click (<paramref name="back"/>). Cancel wins, then a pick on the
-        /// clicked row, then one step of the walk to the hovered row.
+        /// clicked row, then one step of the walk to the hovered row. <paramref name="jump"/>: how a selection stands.
         /// </summary>
-        internal TopMenuAction Tick(int row, bool keysFree, bool back, double now)
+        internal TopMenuAction Tick(int row, bool keysFree, bool back, double now, MenuJumpState jump = MenuJumpState.Unavailable)
         {
+            if (jump == MenuJumpState.Pending) return default; // the game is at it: no key in between
+            if (jump == MenuJumpState.Done) { _pendingPick = -1; _target = -1; return default; }
+            if (jump == MenuJumpState.Refused) _walkPick = true; // this click goes on with the keys
             _walk.Observe(row);
             if (back)
             {
@@ -220,6 +230,10 @@ namespace FFXU.Runtime.AirshipMap
                 _pendingPick = -1;
                 _target = -1;
                 return new TopMenuAction(NavMapBoardFlow.ConfirmScan, false);
+            }
+            if (_pendingPick >= 0 && !_walkPick && jump == MenuJumpState.Free && keysFree)
+            {
+                return new TopMenuAction(0, false, _pendingPick);
             }
             if (_target < 0) return default;
             if (row == _target) { _target = -1; return default; } // there: the walk is done

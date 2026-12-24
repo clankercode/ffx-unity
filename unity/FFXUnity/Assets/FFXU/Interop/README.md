@@ -150,3 +150,11 @@ Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSe
 sound is counted in the native plug-in, and a walk FFXU makes of the game's cursor for the player keeps it
 for its first tap only (`CursorWalk`): every extra tap is fed quiet and asks for a quiet window of three
 game updates, which ends by itself.
+
+`ReadGameMenu`, `SelectGameMenu` and `GameMenuSelection` (`ffxu_game_menu_state`, `ffxu_game_menu_select`,
+`ffxu_game_menu_select_result`, `FfxGame.GameMenu.cs`, `native/include/ffx_unity_game_menu.h`, lane
+menu-instant-select): the game's own menu that is up, and its cursor put on a row (and confirmed) in one of
+the game's updates, with no key and no cursor sound. It knows the menus an event script runs itself, today
+the airship's (the `MENUS` table of `native/ffx-unity-core/src/menu_select.rs`: another script menu is another
+row there). Not the Triangle menu's, shops' and battle's lists, which are another engine and still walk. Use it
+through `Runtime/GameMenuJump.cs`, and keep the key walk for a refusal.

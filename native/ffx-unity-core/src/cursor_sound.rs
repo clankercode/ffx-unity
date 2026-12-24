@@ -20,10 +20,10 @@
 //! (`SndSepPlaySimple(0x80000001)`, `SndPlayClick(1)`; ffx-rust `ffx_menu::tk` and 278 more callers), which
 //! ends in `iSfxStart` -> `Fmod_PushCommand(mgr; 0x33, id, ..)` (`0x006fa300`, ffx-rust
 //! `docs/formats/sound.md`), the game's one queue into its FMOD thread. The hook here sees each queued SFX
-//! start (0x33 start, 0x34 force start, 0x35 delay start) and, inside a quiet window, answers the ones for
-//! SE 1 as the original does without queueing it (it returns 0 on every path). Nothing else is touched: the
-//! game's own idea of what is playing, other SE, music and voice, and every cursor sound the player's own key
-//! presses make.
+//! start (0x33 start, 0x34 force start, 0x35 delay start) and, inside a quiet window, answers the ones for SE
+//! 1, and for the airship list's own cursor SE ([`AIRSHIP_CURSOR_SE`]), as the original does without queueing
+//! it (it returns 0 on every path). Nothing else is touched: the game's own idea of what is playing, other
+//! SE, music and voice, and every cursor sound the player's own key presses make.
 //!
 //! Counters (`ffx_cursor_sound_stats`): cursor sounds started, dropped in a quiet window, and windows asked,
 //! for the frontend's self-check. `FFXU_CURSOR_SOUND_TRACE=1` (or the player's `--cursor-sound-trace`) logs
@@ -48,6 +48,14 @@ const SFX_STARTS: [u32; 3] = [0x33, 0x34, 0x35];
 /// The menu cursor's SE (`SndSepPlaySimple(0x80000001)`, `SndPlayClick(1)`): `SqsSePlay` passes the id on
 /// as the FMOD SFX id, whatever the block.
 pub const CURSOR_SE: u32 = 1;
+
+/// The airship NavMap's: its script (`hi/hiku2100`, map 382) sounds a cursor move with `SfxPlay(0x80000047)`. No other
+/// event script plays it, and FFX.exe never passes it to its sound calls as a constant (lane menu-instant-select).
+pub const AIRSHIP_CURSOR_SE: u32 = 0x47;
+
+fn is_cursor(id: u32) -> bool {
+    matches!(id, CURSOR_SE | AIRSHIP_CURSOR_SE)
+}
 
 /// How long a quiet window stays open, in game updates: the one the quiet tap is first held through, one
 /// more for the update that reads the key when the one being fed had already read its input, and one of
@@ -103,11 +111,11 @@ pub enum Decision {
     Drop,
 }
 
-/// The rule, apart from the game: only an SFX start for the cursor's SE is the cursor sound, and it is
+/// The rule, apart from the game: only an SFX start for a cursor's SE is the cursor sound, and it is
 /// dropped only inside the window.
 #[must_use]
 pub fn decide(cmd: u32, id: u32, window: &Window, frame: u32) -> Decision {
-    if !SFX_STARTS.contains(&cmd) || id != CURSOR_SE {
+    if !SFX_STARTS.contains(&cmd) || !is_cursor(id) {
         return Decision::Other;
     }
     if window.drops_at(frame) {
@@ -207,7 +215,7 @@ fn push(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return next.call(e, args);
     }
     let trace = trace_level();
-    if id != CURSOR_SE {
+    if !is_cursor(id) {
         if trace == 2 {
             note(format!(
                 "update {} cmd {cmd:#x} se {id}: not the cursor sound, the original's",
@@ -279,6 +287,20 @@ mod tests {
         }
         // a queue with no words: the original's
         assert_eq!(decide(0, 0, &w, 100), Decision::Other);
+    }
+
+    #[test]
+    fn the_airships_cursor_se_is_a_cursor_sound_too() {
+        // the NavMap's script (hiku2100) sounds its own SE for a cursor move (lane menu-instant-select)
+        let w = window(100);
+        for cmd in SFX_STARTS {
+            assert_eq!(decide(cmd, 0x47, &w, 100), Decision::Drop, "cmd {cmd:#x}");
+            assert_eq!(decide(cmd, 0x47, &w, 103), Decision::Play, "cmd {cmd:#x}");
+        }
+        for id in [0x46, 0x48, 0x8000_0047] {
+            assert_eq!(decide(0x33, id, &w, 100), Decision::Other, "se {id:#x}");
+        }
+        assert_eq!(decide(0x2d, 0x47, &w, 100), Decision::Other, "only a start");
     }
 
     #[test]
@@ -467,6 +489,14 @@ mod tests {
         let n = PASSED.lock().unwrap().len();
         assert_eq!(push(&mut exec, &[0x33, 1, 0x4000_0000, 0x80, 0]), (0x1234, n + 1));
         assert_eq!(stats().0, after.0 + 1);
+
+        // the airship's own cursor SE goes the same way: counted, and dropped in a window only
+        let n = PASSED.lock().unwrap().len();
+        assert_eq!(push(&mut exec, &[0x33, 0x47, 0x4000_0000, 0x80, 0]), (0x1234, n + 1));
+        assert_eq!(stats().0, after.0 + 2);
+        ask_quiet(0);
+        assert_eq!(push(&mut exec, &[0x33, 0x47, 0x4000_0000, 0x80, 0]), (0, n + 1));
+        assert_eq!(stats().1, after.1 + 1);
 
         // a call with no words at all: the original's, and the hook does not read past the stack
         let n = PASSED.lock().unwrap().len();

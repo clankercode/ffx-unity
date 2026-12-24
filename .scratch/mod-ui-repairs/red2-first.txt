@@ -1,0 +1,77 @@
+FFXU compile ok
+test exit 8
+unity-EditMode.LF5QggFR.xml {'result': 'Failed(Child)', 'total': '73', 'passed': '36', 'failed': '37', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.B610AChartDrawnWhereAnotherKindStoodIsDrawn 
+     VisualElement 160x58 RGBA(0.051, 0.141, 0.176, 1.000) Label 124x24 RGBA(0.000, 0.000, 0.000, 0.000) 'W' VisualElement 130x4 RGBA(0.000, 0.000, 0.000, 0.000) ScrollView mod-flow-scroll 130x0 RGBA(0.000, 0.000, 0.000, 0.000) VisualElement unity-content-and-vertical-scroll-container 130x0 RGBA(0.000, 0.000, 0.000, 0.000) VisualElement unity-content-viewport 130x0 RGBA(0.000, 0.000, 0.000, 0.000) VisualElement unity-cont
+FAIL FFXU.Tests.ModdingTests.B610ADisabledSectionDoesNotCallItsMod 
+     Expected: 0 But was: 1
+FAIL FFXU.Tests.ModdingTests.B610AKeyOverAWindowWithOnKeyIsHeardOnce 
+     off the window: the bound key Expected: (0, 1) But was: (0, 0)
+FAIL FFXU.Tests.ModdingTests.B610AWindowSaysWhatOfThePadItTakes 
+     more than fits, and it folds: said before the player touches the pad Expected: (True, True, True) But was: (False, False, False)
+FAIL FFXU.Tests.ModdingTests.B610AWindowThatOnlyResizesTakesThePointer 
+     Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610AWindowUnderTheMinimapStaysWhereThePlayerDropsIt 
+     Expected: (600, 306) +/- 0.5f But was: (900, 206)
+FAIL FFXU.Tests.ModdingTests.B610CardsEndWhereTheOtherItemsDo 
+     Expected: 1249.0f +/- 0.5f But was: 1245.0f
+FAIL FFXU.Tests.ModdingTests.B610EveryCapInAWindowSaysWhatItLeftOut 
+     item 1 Expected: String containing "3 more rows are not shown" But was: "ScrollView mod-list 870x1664 RGBA(0.000, 0.000, 0.000, 0.000) VisualElement unity-content-and-vertical-scroll-container 870x1664 RGBA(0.000, 0.000, 0.000, 0.000) VisualElement unity-content-viewport 870x1664 RGBA(0.000, 0.000, 0.000, 0.000) VisualElement unity-content-container 870x1664 RGBA(0.000, 0.000, 0.000, 0.000) Button 870x26 RGBA(0.000, 
+FAIL FFXU.Tests.ModdingTests.B610EveryLinkInsideTheDocsHasItsHeading 
+     Expected: <empty> But was: < "api-version-45", "api-version-45" >
+FAIL FFXU.Tests.ModdingTests.B610SectionsAndCardsActOnReleaseInside 
+     section: the press alone does nothing Expected: 0 But was: 1
+FAIL FFXU.Tests.ModdingTests.B610SetAnswersFalseForWhatTabsAndCardsCannotShow 
+     Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610SetOnAChartKeepsItsClickAndItsWidth 
+     Expected: null But was: "menu action 'go': setflow/main.lua:(4,67-107): Attempt to perform operations with a script private resource on a shared resource."
+FAIL FFXU.Tests.ModdingTests.B610TheBodysScrollbarLeavesTheContentWhereItWas("max_height = 200") 
+     Expected: (979, 270) +/- 0.5f But was: (979, 260)
+FAIL FFXU.Tests.ModdingTests.B610TheBodysScrollbarLeavesTheContentWhereItWas("height = 200, resizable = true") 
+     Expected: (979, 270) +/- 0.5f But was: (979, 260)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("top") 
+     the grip is where it was let go Expected: (820, 230) +/- 1.0f But was: (800, 230)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("top_right") 
+     the grip is where it was let go Expected: (1294, 230) +/- 1.0f But was: (1254, 230)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("left") 
+     the grip is where it was let go Expected: (346, 474) +/- 1.0f But was: (346, 462)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("center") 
+     the grip is where it was let go Expected: (820, 474) +/- 1.0f But was: (800, 462)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("right") 
+     the grip is where it was let go Expected: (1294, 474) +/- 1.0f But was: (1254, 462)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("bottom_left") 
+     the grip is where it was let go Expected: (346, 718) +/- 1.0f But was: (346, 694)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("bottom") 
+     the grip is where it was let go Expected: (820, 718) +/- 1.0f But was: (800, 694)
+FAIL FFXU.Tests.ModdingTests.B610TheGripStaysUnderThePointerOnEveryAnchor("bottom_right") 
+     the grip is where it was let go Expected: (1294, 718) +/- 1.0f But was: (1254, 694)
+FAIL FFXU.Tests.ModdingTests.B610ThePadScrollsAResizableWindowsBody 
+     Expected: greater than 0.0f But was: 0.0f
+FAIL FFXU.Tests.ModdingTests.B610TheResizableExampleInTheDocsRuns 
+     loading: docres/main.lua:(2,14-6,2): ffxu.ui.window: item 1: a list's second value must be a table of rows Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610WhatSetSaysItChangedIsOnTheScreenForEveryKind 
+     Expected: null But was: "menu action 'go': set16/main.lua:(3,48-124): Attempt to perform operations with a script private resource on a shared resource."
+FAIL FFXU.Tests.ModdingTests.B610WindowsPlacedSideBySideStayWhereTheModPutThem 
+     beside the first: not moved Expected: (316, 16) +/- 0.5f But was: (356, 56)
+FAIL FFXU.Tests.ModdingTests.CompletionistOpensEveryGroupAtOnce 
+     group 4: on_select: completionist/main.lua:(329,16-349,4): ffxu.ui.window: a window has 48 items at most Expected: True But was: False
+FAIL FFXU.Tests.ModWindowInputTests.TheGameGetsNeitherTheWheelNorThePadAWindowTakes 
+     the wheel is the window's Expected: 0 But was: 1
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("abilities",0) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("abilities",1) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("abilities",2) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("stats",0) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("stats",1) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("stats",2) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("overdrive",0) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("overdrive",1) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("overdrive",2) 
+     the press does what its card said Expected: 1 But was: 0

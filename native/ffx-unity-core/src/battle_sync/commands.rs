@@ -105,7 +105,7 @@ pub enum Reject {
     Late = 3,
     /// Too many wait for turns to come.
     Full = 4,
-    /// One waits for this menu point already.
+    /// One waits for this menu point already, and this is not the plain one behind another.
     Duplicate = 5,
     /// More than [`AHEAD`] turns, or menu points, ahead.
     Far = 6,
@@ -130,6 +130,10 @@ impl Given {
         Self { turn, actor, number, gil: 0, block: plain(actor) }
     }
 
+    fn is_plain(&self) -> bool {
+        self.gil == 0 && self.block == plain(self.actor)
+    }
+
     fn is_for(&self, p: &Point) -> bool {
         (self.turn, self.actor, self.number) == (p.turn, p.actor, p.number)
     }
@@ -140,13 +144,13 @@ pub(super) fn fit(mem: &mut impl ffx_bridge::Mem, c: &Given) -> Result<(), Unfit
     allow::check(mem, &c.block, c.gil)
 }
 
-/// The commands given for menu points to come, at most one for each.
+/// The commands given for menu points to come, in the order they came: for each at most one, and the plain one behind it.
 pub(super) struct Queue(VecDeque<Given>);
 
 impl Queue {
     pub(super) const NEW: Self = Self(VecDeque::new());
 
-    /// The one for this menu point. Those for turns that are over go.
+    /// The next one for this menu point. Those for turns that are over go.
     pub(super) fn take(&mut self, p: &Point) -> Option<Given> {
         self.0.retain(|c| c.turn >= p.turn);
         let k = self.0.iter().position(|c| c.is_for(p))?;
@@ -168,6 +172,10 @@ fn plain(actor: u8) -> [u8; BLOCK] {
 /// Queues a command for `actor`'s menu point `number` (from 1) in turn `turn` of the shared battle `battle`; no `block`:
 /// the plain one, with no gil. One is kept for each menu point, and it goes when that is over. A refused one
 /// ([`super::gate::EVENT_UNFIT`]) makes room for another.
+///
+/// The plain one may also come behind another, and is used if that one is refused. The host sends it for a command that
+/// was refused in the games ahead, and a game behind has both before it can say so itself. It never goes before the
+/// other: when that one is good, the games ahead have played it and refused the plain one as late.
 pub fn submit(
     battle: u32,
     turn: u32,
@@ -199,7 +207,8 @@ pub fn submit(
     let (block, gil) = block.map_or((plain(slot), 0), |b| (*b, gil));
     let c = Given { turn, actor: slot, number, gil, block };
     let queue = &mut d.gate.queue.0;
-    if queue.iter().any(|q| (q.turn, q.actor, q.number) == (turn, slot, number)) {
+    let mut waiting = queue.iter().filter(|q| (q.turn, q.actor, q.number) == (turn, slot, number));
+    if waiting.any(|q| q.is_plain() || !c.is_plain()) {
         return Err(Reject::Duplicate);
     }
     if turn > now && queue.iter().filter(|q| q.turn > now).count() >= WAITING {
@@ -409,11 +418,52 @@ pub(super) mod tests {
         let battle = status().battle;
         let (first, second) = (attack(3, 0x14), attack(3, 0x15));
         assert_eq!(submit(battle, 1, 3, 1, Some(&first), 0), Ok(()));
-        for block in [Some(&first), Some(&second), None] {
+        for block in [Some(&first), Some(&second)] {
             assert_eq!(submit(battle, 1, 3, 1, block, 0), Err(Reject::Duplicate));
         }
         turn(&mut e, 3);
         assert_eq!(given(&e), (1, first, 0, 0), "the first valid one");
+    }
+
+    /// Review 2: a game that is behind has a bad command and the host's plain one before its menu point. It must end up
+    /// where a game that was there in time did: the bad one refused, the plain one played.
+    #[test]
+    fn the_plain_command_waits_behind_another() {
+        let _one = fresh();
+        let mut e = remote();
+        let battle = status().battle;
+        let (bad, good) = (attack(3, 0x17), attack(4, 0x14));
+        assert_eq!(submit(battle, 1, 3, 1, Some(&bad), 0), Ok(()));
+        assert_eq!(submit(battle, 1, 3, 1, None, 0), Ok(()));
+        // behind the plain one nothing would ever be used
+        for block in [None, Some(&attack(3, 0x14)), Some(&plain(3))] {
+            assert_eq!(submit(battle, 1, 3, 1, block, 0), Err(Reject::Duplicate));
+        }
+        turn(&mut e, 3);
+        assert_eq!(given(&e), (1, plain(3), 0, 0), "at once: nobody is asked again");
+        assert_eq!((of(EVENT_UNFIT), of(EVENT_COMMAND)), (vec![[3, Unfit::Target as u32, 0]], vec![[3, 1, 1]]));
+        assert_eq!((window(&e), submit(battle, 1, 3, 1, None, 0)), (0, Err(Reject::Late)));
+        // behind a good one it is not used: a game that was there in time refused it as late
+        assert_eq!(submit(battle, 2, 4, 1, Some(&good), 0), Ok(()));
+        assert_eq!(submit(battle, 2, 4, 1, Some(&plain(4)), 0), Ok(()), "the same one, as bytes");
+        turn(&mut e, 4);
+        (0..5).for_each(|_| step(&mut e));
+        assert_eq!((given(&e), of(EVENT_UNFIT).len()), ((2, good, 0, 0), 1));
+        e.call_cdecl(super::super::SET_BTL_ACTIVE_CHR, &[4]).unwrap();
+        (0..5).for_each(|_| step(&mut e));
+        assert_eq!(given(&e).0, 2, "nor is it left for the next menu point");
+        // both come while the turn waits, before the next update
+        turn(&mut e, 5);
+        assert_eq!(submit(battle, 3, 5, 1, Some(&attack(5, 0x17)), 0), Ok(()));
+        assert_eq!(submit(battle, 3, 5, 1, None, 0), Ok(()));
+        step(&mut e);
+        assert_eq!((given(&e), of(EVENT_UNFIT).len()), ((3, plain(5), 0, 0), 2));
+        // the player's own window does not open for a turn that is resolved already
+        assert!(seats(&all(|_| Owner::Local)));
+        assert_eq!(submit(battle, 4, 3, 1, Some(&bad), 0), Ok(()));
+        assert_eq!(submit(battle, 4, 3, 1, None, 0), Ok(()));
+        turn(&mut e, 3);
+        assert_eq!((given(&e), window(&e), of(EVENT_MENU).len()), ((4, plain(3), 0, 0), 0, 0));
     }
 
     #[test]

@@ -1,0 +1,26 @@
+Mutant 1: the cascade tests a window's stepped place alone (m8 as asked)
+FFXU compile ok
+test exit 8
+unity-EditMode.BjTpJiPE.xml {'result': 'Failed(Child)', 'total': '36', 'passed': '35', 'failed': '1', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.B610ReviewLowWindowsOnOnePlaceStepPastEachOther 
+     Expected: (40, 80) +/- 0.5f But was: (40, 40)
+
+Mutant 2: f528aaaa5 without the window root's PointerCaptureOutEvent handler (m2). The test's window was then 160 px high,
+so some items were scrolled out of sight; the test now shows them all and checks that each click acted.
+FFXU compile ok
+test exit 8
+unity-EditMode.Wy26uyrJ.xml {'result': 'Failed(Child)', 'total': '63', 'passed': '56', 'failed': '7', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("list") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("tab") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("flow") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("title") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("close") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("grip") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("scrollbar") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^

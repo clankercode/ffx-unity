@@ -49,7 +49,7 @@ Shader "Hidden/FFXU/Map/Markers"
             float aa = px * .75;
             if (shape == 6)
             {
-                // a ring that spreads and fades; with variant 1 (a mod's ping on the minimap, lane B602) it starts at the
+                // a ring that spreads and fades; with variant 1 (a mod's ping, lane B602) it starts at the
                 // dot's edge, with a thicker line, and fades evenly: the small ring would not be seen otherwise
                 float ring = abs(length(p) - lerp(lerp(.7, 1.35, variant), 2.05, pulse)) - lerp(.07, .2, variant);
                 return float4(fill, saturate(.5 - ring / (2 * aa)) * lerp((1 - pulse) * (1 - pulse), 1 - pulse, variant) * i.colour.a);
@@ -105,6 +105,7 @@ Shader "Hidden/FFXU/Map/Markers"
                 detail = -saturate(1.5 - length(head) / .24);
             }
             else if (shape == 10) sd = abs(length(p) - .8) - .26; // another player without a heading: a ring (lane B602)
+            else if (shape == 11) sd = min(length(p) - .8, abs(length(p) - 1.28) - .1); // the legend's ping: a dot, its dark outline, a thin ring
             else sd = length(p) - 1;
             float outline = .26 + px;
             float body = saturate(.5 - sd / (2 * aa));

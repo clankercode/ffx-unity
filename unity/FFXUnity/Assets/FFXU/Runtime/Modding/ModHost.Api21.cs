@@ -183,6 +183,9 @@ namespace FFXU.Modding
                     bool hi = rt.Get("highlight").CastToBool();
                     _blitzCardRowScratch.Add(new BlitzCardRow(label, val, hi));
                 }
+                if (rowsVal.Table.Length > n) // lane B610: a cap says what it left out
+                    _blitzCardRowScratch.Add(new BlitzCardRow(
+                        CutNote(rowsVal.Table.Length - n, "row", "a section keeps its first " + BlitzCardSectionMaxRows), "", false));
             }
 
             m.BlitzCardSectionIds ??= new HashSet<string>(StringComparer.Ordinal);

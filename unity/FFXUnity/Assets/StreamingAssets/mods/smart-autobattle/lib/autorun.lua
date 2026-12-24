@@ -44,8 +44,8 @@ local GOAL_STEPS = { { id = "-10", label = "-10" }, { id = "-1", label = "-1" },
   { id = "+1", label = "+1" }, { id = "+10", label = "+10" } }
 
 -- Keys that mean a character of the search. A key's name is the Input System's (ModWindows.Keys):
--- letters arrive as "A".."Z", digits as "Digit1".."Digit0" or "Keypad0".."Keypad9".
-local KEY_CHARS = { Space = " ", Minus = "-", KeypadMinus = "-" }
+-- letters arrive as "A".."Z", digits as "Digit1".."Digit0" or "Numpad0".."Numpad9".
+local KEY_CHARS = { Space = " ", Minus = "-", NumpadMinus = "-" }
 
 function M.new(app)
   return setmetatable({
@@ -377,7 +377,7 @@ end
 -- Backspace/Delete take the last letter of the filter away. The keys still reach the game.
 function M.on_key(self, key)
   if condition(self) ~= ITEM or type(key) ~= "string" then return end
-  local digit = key:match("^Digit(%d)$") or key:match("^Keypad(%d)$")
+  local digit = key:match("^Digit(%d)$") or key:match("^Numpad(%d)$")
   if digit then return self:type_goal(digit) end
   if key == "Backspace" or key == "Delete" then
     self.query = self.query:sub(1, -2)
