@@ -3254,7 +3254,11 @@ in a string, or `""`), `session`, `resumed` and `why`. Player ids start at 1; be
 what the relay missed and gives the mod what it missed, each message once and in order; the mod sees `resuming`, then
 `up` with `info.resumed` true and the same `info.session`. When that fails, `net_state("connecting", why)` comes and then
 `up` with a **higher `info.session`**: the mod has a new player id and is in no room, and what was queued for the old
-session is dropped. So compare `info.session` at every `up`.
+session is dropped. So compare `info.session` at every `up`. An outage longer than those 30 s ends in `closed`: the mod
+has to `connect` again.
+
+A link that was up for 5 s is dialled again at once. A relay that takes the connection and closes it sooner is dialled
+after 250 ms, then 500 ms, 1 s and every 2 s from then on, until a link has held for 5 s again.
 
 **What `send` refuses.** `closed`; `offline` (no session yet); `type` (a message FFXU owns: Hello, Ping, ReportPing,
 Resume, Ack, Bye, ReportLink; also Admin, and any type the protocol does not have); `size` (over 1 MiB); `rate` (over 250
