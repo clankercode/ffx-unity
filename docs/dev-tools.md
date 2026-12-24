@@ -2896,6 +2896,12 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   is read every frame: 1 in the field, 0 with the Esc menu open, 0 through a room load and 1 again after it, 0 in a
   battle; the ping is read at 1.5 s (half faded) and 2.5 s (gone). `--world-marks-room=MAP` (default 17) and
   `--battle=F,G,N` (default 8,0,4) name the room and the battle. Each state logs an `ffx world-marks:` line.
+- `--selftest-encounters --devsave=64 --mods --allow-network-mods --assume-focus`: mod API 63 (lane B614). Two throwaway mods
+  walk the leader in a circle with the F3 booster at "ten times": no battle while one has them off, one again after that mod
+  is stopped; a held battle that starts by itself after 8 s; warps refused (while it waits, in the battle, rooms 23, 399,
+  393, 398, 0, 1, 2, 292, 365, 230, 240, 321 and 352, an entrance the room lacks) and one that arrives
+  (`--encounters-warp=ROOM,ENTRANCE`, default 136,1). First it reads the weights of the room's formations and of room 97's,
+  which it never enters: neither may be all 0. Each step logs an `ffx encounters:` line. `--selftest-timeout=S` (default 300).
 - `--selftest-mod-window-input --devsave=7 --mods --assume-focus`: who hears the wheel over a mod's window, and its resize
   grip (lane B610). A throwaway mod opens a window that scrolls and a resizable one anchored bottom right; a virtual mouse
   turns the wheel over the first and beside it with the game's camera, drags the grip out and back, then turns the wheel

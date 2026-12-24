@@ -47,6 +47,7 @@ entry = "main.lua"       # optional, main.lua by default: a .lua file inside the
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
 net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
+shared_battle = false    # optional (API 63): asks to steer battles and rooms for players together; needs net = true
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -97,6 +98,8 @@ Changed from plain Lua:
 out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
 network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
 owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
+A mod that also says `shared_battle = true` may switch random battles off, hold one for a moment and take the player to
+another room ([API 63](#api-version-63)), under the same switch.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -3851,6 +3854,89 @@ ffxu.on("room_enter", function(room)
 end)
 ```
 
+## API version 63
+
+`api = 63` in `mod.toml` (lane B614, mp-encounters). What players who walk together need of the game: a guest without
+random battles of their own, a random battle that waits until the others know of it, and a way to the host's room.
+Everything before stays; a mod at `api = 62` or lower sees none of it.
+
+**Who may.** Reading (`enabled`, `zone`) needs no permission. Every other call answers `false, why` unless `mod.toml` says
+`shared_battle = true` and the player turned on Settings › Mods › **Allow network mods**. `shared_battle` needs `net = true`
+beside it: without it the mod does not load. No relay is needed, so a mod whose link is down can still let go.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.encounters.enabled()` | `true` when random battles can come, else `false` and who says no: `"game"` (its own switch, or a script of the room that has them off now), `"player"` (the encounter booster), `"gear"` (somebody wears No Encounters) or the id of a mod. `nil, why` while no game runs. It does not say whether this place has any: that is `zone`. |
+| `ffxu.encounters.set(on)` | `false`: no random battles while this mod runs. `true`: the mod takes that back. |
+| `ffxu.encounters.hold(on)` | `true`: a random battle that comes waits, and `encounter_roll` tells this mod. `false`: the one that waits now starts, and later ones start as always. One mod at a time: `false, "<id> holds them"` for another. |
+| `ffxu.encounters.zone([room])` | The random battles of a room (`ffxu.state.map`'s number; the player's own room without one), from the game's own tables, or `nil, why`. Read-only: below. |
+| `ffxu.field.warp(room, entrance)` | Takes the player to an entrance of a room (0 without one). `true` when the game was asked, else `false, why`: below. |
+
+| Event | When |
+| --- | --- |
+| `encounter_roll(label, seconds)` | A random battle waits, for `seconds` more at most. Only the mod that holds is told, once a battle. `label` names it as `map * 65536 + formation` (`nil` if it cannot be read). |
+
+**Nothing stays behind.** FFXU never writes the game's own switch. While a mod says no, FFXU answers the game's roll with "no
+battle", and when the mod stops, fails, reloads or is switched off, or mods or the player's switch go off, the game's own
+word counts again at once: also when a script changed it meanwhile. After the player's switch went off and on again, a mod
+has to ask again.
+
+**A held battle always starts.** It waits 8 seconds at most, of real time, and then starts by itself. It starts at once when
+its mod lets go or stops, for whatever reason. While it waits, the player cannot open the field menu and no other battle
+comes; a room change drops it, as the game does with any battle that has not begun. `hold(false)` followed by `hold(true)`
+starts this one and holds the next.
+
+**Story battles are never touched**, by `set` or by `hold`: neither those a script starts nor a formation a script forces.
+
+**A zone** is `{ room, map, groups }`. `map` is the number the game's encounters go by, which is not the room's (`nil`, with
+no groups, for a room without random battles). Each group is a part of the room: `rate` (0: only scripts start its
+battles), `level` (the battle map) and `formations`, each `{ id, weight, label }`. A formation's chance is its `weight`
+against the group's sum; no battle comes while the sum is 0. Where the player is it is the weight now, which the room's
+script may have changed; for any other room it is the default, which the game sets when the room is entered. In a few rooms
+every default is 0 (86 to 88, 267, 268 and 335), and room 223's script moves its battles to other maps, which `zone` does
+not tell.
+
+**`warp` answers the player's choice and nothing else.** Call it from the mod's own key or button, never from a message or a
+timer: another player must not be able to move this one. It is refused in a battle, a menu, a cutscene, a talk, a room
+load or a pause, for the title and opening rooms (23, 348, 349), for the game over screen (292), for 399 (it resets the
+game), for the Eternal Calm scenes (393 to 398, which end the game here), for the leftover rooms 0, 1 and 2 (no way leads
+out of 0) and 230, 240, 321 and 352 (the game never leads there), for 365 (a scene on a snowmobile with no way out,
+which the autosave would load again), for rooms the game cannot load, and for an entrance the room does not have. A room
+it accepts can still be wrong for the story: the game's scripts run there as they would for anyone who walked in.
+
+<!-- ModEncounters tests run this block: keep it whole. -->
+```lua
+-- mod.toml: api = 63, net = true, shared_battle = true
+local enc = ffxu.encounters
+local host = { room = 97, entrance = 0 }          -- where the host is, as their last message said
+local following = false
+
+ffxu.keys.bind("follow", "H", "Follow the host")
+ffxu.keys.bind("join", "J", "Go to the host's room")
+
+ffxu.on("key", function(name)
+  if name == "follow" then                        -- a guest has no random battles of their own
+    local ok, why = enc.set(following)
+    if ok then following = not following end
+    ffxu.log(ok and (following and "following" or "on my own") or "no: " .. why)
+  elseif name == "join" then                      -- only ever on the player's own key
+    local ok, why = ffxu.field.warp(host.room, host.entrance)
+    ffxu.log(ok and "on the way" or "cannot go: " .. why)
+  end
+end)
+
+-- a host: each random battle waits until the guests know of it
+local ok, why = enc.hold(true)
+if not ok then ffxu.log("no: " .. why) end
+
+ffxu.on("encounter_roll", function(label, seconds)
+  ffxu.log("battle " .. tostring(label) .. " waits " .. seconds .. " s at most")
+  -- send the label to the guests here, and do this when they have answered:
+  enc.hold(false)                                 -- this one starts now
+  enc.hold(true)                                  -- the next one waits again
+end)
+```
+
 ## API version 65
 
 `api = 65` in `mod.toml` (lane B609, mp-place). Everything before stays; a mod at `api = 64` or lower sees neither
@@ -4005,6 +4091,12 @@ end)
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
   none, refused at API 64; a reloaded mod has the place and no event, and mods switched off forget it; the example
   above, read out of this file and run.
+- EditMode `ModEncountersTests` (API 63, lane B614): `shared_battle` in `mod.toml` and its refusal without `net`; who says
+  no to random battles; `set` and `hold` behind both keys; every way out, one test each (the mod itself, stop, error,
+  reload, folder gone, mod off, mods off, the player's switch), for the switch and for a held battle; `encounter_roll` once a
+  battle and to the holding mod only; a zone's shape; `warp`'s refusals; the example above, read out of this file and run.
+  The native side (`encounter_gate.rs`, `encounters.rs`, `map_jump.rs`): the veto and the hold on the game's own functions,
+  the 8 s limit, story battles and forced slots let through, labels and entrances against the game's tables.
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene

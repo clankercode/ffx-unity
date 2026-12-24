@@ -30,7 +30,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModEncounters,
         IModFieldActors, IModGameMenu
 {
         public static ModRuntime Instance { get; private set; }
@@ -582,6 +582,7 @@ namespace FFXU.Modding
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
+            _host.PollEncounters(); // lane B614: what the mods want of random battles, said again every frame
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -2552,6 +2553,32 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
         public Net.NetAddress NetRelay(out string why) =>
             Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, NetAutomated, out why);
+
+        /// <summary>API 63 (lane B614): the game's own switches for random battles, as they stand now.</summary>
+        public ModEncounterSwitches Encounters()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } || !game.TryEncounters(out var s)) return default;
+            return new ModEncounterSwitches
+            {
+                Valid = true, Game = s.GameOn != 0, Gear = s.GearOn != 0, Mode = (int)s.Mode,
+                Held = s.Held, Label = s.Label, Left = s.LeftMs / 1000.0,
+            };
+        }
+
+        /// <summary>API 63 (lane B614): a room's random battles, from the game's own tables.</summary>
+        public FfxGame.EncounterZone EncounterZone(int room, out string why)
+        {
+            why = null;
+            return GameHost.Instance is { Started: true, Game: { } game } ? game.EncounterZoneOf(room, out why) : null;
+        }
+
+        /// <summary>API 63 (lane B614): takes the player to a room, natively checked. Null when asked for, else why not.</summary>
+        public string FieldWarp(int room, int entrance) =>
+            GameHost.Instance is { Started: true, Game: { } game } ? game.FieldWarp(room, entrance) : "the game is not running";
+
+        /// <summary>API 63 (lane B614): what the running mods want of random battles, for the next frames.</summary>
+        public void WantEncounters(bool off, bool hold) =>
+            GameHost.Instance?.Game?.WantEncounters((off ? FfxGame.EncountersOff : 0) | (hold ? FfxGame.EncountersHold : 0));
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
