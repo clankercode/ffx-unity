@@ -98,8 +98,14 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `kind` | Fields |
 |---|---|
 | `start` | `version` (1), `battle`, `update`, `scene`, `first_strike`, `encounter` (two bytes), `rules`, `seed` (282 bytes, hex), `seed_digest`, `block` (raw deflate of the save block, hex), `block_len`, `block_digest` |
-| `turn` | `battle`, `update`, `turn`, `actor`, `hash` |
+| `turn` | `battle`, `update`, `turn`, `actor`, `hash`, `state` (the bytes that were hashed, hex) |
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
+| `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
+| `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
+| `point` | `battle`, `update`, `turn`, `actor`, `owner` (a turn needs a command, see Drive) |
+| `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu`, `queue` or `here`), `taken`, `gil`, `block` (0x48 bytes, hex; see Drive) |
+| `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
+| `abandoned` | `battle`, `update`, `turn` (a held battle was left here, see Drive) |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
 
 Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
@@ -110,7 +116,9 @@ battle agree when their `turn` lines have equal `turn`, `actor` and `hash`:
     jq -c 'select(.kind=="turn") | [.turn,.actor,.hash]' b.jsonl > b.turns
     cmp a.turns b.turns
 
-The first line that differs names the turn the two games split at.
+The first line that differs names the turn the two games split at. Its `state` says in which field: for each slot with an
+actor, in order, the slot's number (1 byte) and its 50 hashed bytes as the state hash lists them, then `rand_fixed` (2)
+and the command cue's count (1, there even when the rules leave it out of the hash).
 
 ## Tests
 
@@ -125,10 +133,195 @@ The first line that differs names the turn the two games split at.
 - `tools/native.sh test linux --test fast_paths_battle_ab -- --nocapture`: with the tap compiled in and disarmed, a
   battle plays the same events as before it existed.
 
+## Drive
+
+Driving is the other half: this game starts and plays a battle that another game started. It needs the tap armed, and
+nothing here acts until a start is asked for. Code: `native/ffx-unity-core/src/battle_sync/drive.rs`.
+
+### Starting a battle
+
+`ffxu_battle_sync_drive_start(g, start, block, block_len, keep)` takes a start as the tap reports it, and the save block
+to play it on. At the next frame boundary, in this order:
+
+1. The block is written over the live save block. `keep` names what stays the player's: the config word (1; its sphere
+   grid kind, bits 14 and 15, always follows the block) and the names (2). Without a block the live one is played on.
+2. `eiAbmParaGet` `0x00a54860` rebuilds what the game derives from a save, and the block is written again, since the
+   rebuild writes into it.
+3. The first strike is forced and `MsBattleLabelExe` `0x00781c90` asked for the battle. It answers -1 whether it took
+   it or not; `g_BtlExe` 2 says it did.
+4. When the game starts that battle (`MsBattleExe`), the start's seed is written before the game's function runs, and
+   before the tap reads it. That battle is hashed under the start's rules.
+5. The forced first strike as it was before is put back once the load has read ours, or when the start fails.
+
+Disarming cancels a start whose frame boundary has not come. If the tap is armed again and another battle is asked for
+before that boundary, only the newer one is played: the cancelled one writes nothing and no `REFUSED` is told for it.
+
+**The player's own save block is not kept here.** That is the save borrow's business.
+
+It answers 0 when accepted, else why not. An accepted start can still fail, and then a `REFUSED` event says why:
+
+| Code | Why |
+|---|---|
+| 1 | no game |
+| 2 | the tap is not armed |
+| 3 | a wrong size, or a value the game cannot take |
+| 4 | rules other than ParityV1, NoGameOver and HashNoCues |
+| 5 | a battle runs or is asked for |
+| 6 | the game takes no battle now (`0x0112ca2c` is 1) |
+| 7 | no field, a room change, a menu or a movie: try again later |
+| 8 | another driven start waits |
+| 9 | the game did not take the battle |
+| 10 | the game cancelled it (a room change), or started another battle instead |
+
+Up to code 9 from the label call the live block and the first strike are as they were. After the game took the request
+(9 from `MsBattleExe`, and 10) the block stays: the save borrow puts the player's own back.
+
+**Go/no-go 1: go** (2026-12-23). A recorded battle (developer save 7, battle 6, 13 turns) was started from its recording
+alone by a game on developer save 109, whose save differs in 5116 bytes, with other random streams. All 13 turn hashes
+were equal, on the virtual clock. Test: `tools/native.sh test linux --test battle_sync_drive -- --nocapture`.
+
+### The load barrier
+
+A driven battle always waits, loaded and not begun, until `ffxu_battle_sync_go(g)`. After `ffxu_battle_sync_hold(g, 1)`
+the battles this game starts itself wait too, which is what a host needs. A `READY` event says that one waits.
+
+- The wait is the game's own: a load leaves status 0x16 only when `g_BtlReadHold` `0x0112ca64` is 0, and it is set again
+  before every step of the load (`MsBtlReadManage` `0x00783020`).
+- Go may come early, from an accepted start on. Under ParityV1 a load that has not come to 0x16 by then still stops
+  there, so that it cannot run past the next step.
+- Under ParityV1 the start's seed is written back right before the step that begins the battle. Whatever the load drew,
+  in 20 updates or 600, is undone. The game's other reasons to wait there (the debug wait, the message window, a sound
+  transfer, an actor still loading) are read, never called: the game's own check writes.
+- `BEGAN` tells that moment: the digest of the seed the battle begins with, whether it was restored, and whether it
+  began before Go, which means that something else dropped the hold.
+- At Go the game's "a lost battle is no game over" bit (0x200 at `0x01326b48`) is made what a driven start's NoGameOver
+  rule (0x40) says. A battle of this game's own keeps its bit, and its start carries the rule when the story set it.
+- **There is no time limit here.** Whoever holds a battle must let it go. Disarming does too: the battle then begins by
+  itself, with nothing restored.
+
+**A held battle can always be left.** The game ends no battle that has not begun, so a load used to wait at the barrier
+for a host who may be gone. Now an ask to leave (`ffxu_request_battle_leave`, `ffxu_request_battle_force_end`; a load and
+the title ask them first) lets the battle go by itself:
+
+- The sharing ends, the hold is not set again, and an `ABANDONED` event tells the mod. A mod should tell the other games.
+- The battle begins as the game's own, and the next ask ends it. Its `END` says aborted.
+- A developer save (`ffxu_request_devsave`) asked for in a battle waits until that battle is left, and asks for it
+  itself. This holds only while the tap is armed. With the tap off it still loads its room under the running battle, as
+  it always has, which can hang the game in any battle; the frontend leaves the battle first.
+- Stopping the game never waited for the barrier.
+- At a waiting menu point the battle has begun, so a leave ends it as any other: no `ABANDONED`, only the `END`.
+
+Tested on the real game, at the barrier and at a waiting menu point: a load of the player's own save, the title, a
+developer save, a forced end and a stop. The leave took 27 updates at the barrier and 12 at a menu point; by force alone
+136 and 61, since a forced end asks for a battle that has stood still.
+
+Tested on the real game: a host held for 20 updates and a guest held for 600 played all 13 turns with equal hashes
+(ParityV1). Without the restore on one of the two sides they split at turn 4, so the rule must be the same on both.
+
+### The menu gate
+
+`ffxu_battle_sync_seats(g, owners, 0x1C)` says who chooses for each actor slot. Seats count only in a shared battle: a
+driven one, or one of this game's own that is held. They may change at any time.
+
+| Owner | Party and aeons (0 to 0x11) | Monsters (0x14 to 0x1B) |
+|---|---|---|
+| 0 game | the player's menu | their own mind |
+| 1 local | the player's menu | the turn waits for a command |
+| 2 remote | the turn waits | the turn waits |
+| 3 host | the turn waits | the turn waits |
+
+- When a turn needs a command, the game calls `TOSetBtlActiveChr` `0x0089bb10` once. A `POINT` event tells the turn, the
+  actor and the owner. If the turn waits, the game's call goes no further, so no window opens.
+- The game never asks again. A waiting turn is looked at anew in every input step (`MsBattleProcess_InputCue`
+  `0x00792a90`). When nobody else has it any more, because its seat became local or the game's, the tap was disarmed, or
+  the battle is not a shared one now (disarmed and armed again), it is handed back:
+  - a party member's or an aeon's turn opens the player's window;
+  - a monster's turn gets the plain command, so its own mind chooses. The window never opens for a monster. (With a local
+    seat a monster's turn goes on waiting: this player commands it, from their own menu.)
+- There is no time limit here either.
+- Tested on the real game: a turn waited 1800 updates (60 s of game time), then its seat came to this player and all 13
+  turns had the recording's hashes. While it waited no turn was counted, no window opened, and of the random streams
+  only `brnd[2]` moved, which the idle camera and motions draw from (what ParityV2 is for).
+- **The battle view while a turn waits** (`ffxu_battle_view`): no acting actor, and "list open" (byte 52) stays 1 though
+  no window is open, since the game leaves its list level as it was. FFXU's command panel also asks for the window flag
+  `0x023cc08c`, so it stays shut. The mods' `BattleMenu` flag (`ModRuntime.cs`) takes "list open" alone as enough, so a
+  mod must not read it as "the player can choose now"; use the events.
+- Doom, berserk, provoke and confusion never come to the menu point. The game commands those turns itself, and does the
+  same in every game of the battle.
+
+### Commands
+
+**Out.** The menu hands its choice to `MsSetBtlCommand(block, gil, flag)` `0x00792d60` in its own record `0x023cc040`.
+In every tapped battle such a call becomes a `COMMAND` event, and `ffxu_battle_sync_command(g, seq, &out)` copies its
+0x48 bytes and gil (the newest 256 are kept). Commands the game makes itself come in other blocks and are not told.
+
+**In.** `ffxu_battle_sync_submit(g, battle, turn, actor, block, 0x48, gil)` queues a command for the actor's menu point
+in that turn. A null block is the plain command: the actor, no entry, no gil, which leaves the choice to the game.
+
+1. At the menu point a queued command wins, whoever has the seat. No window opens.
+2. One that comes while the turn waits is given at the next input step.
+3. One that comes while the player's window is open, with nothing chosen yet (their time is up), is given too, and the
+   window closes with the calls the game's own skip command makes.
+4. Once the player has chosen, a late command for that menu point is not used. It goes with its turn.
+
+- Refused at once: no shared battle or another battle's number, a turn that is over, a block that is not the actor's or
+  has more than 3 entries, more than 256 waiting. Everything else in the block is the sender's word.
+- **Two commands for one (turn, actor) are both kept**, and used one at each menu point: a Switch can bring an actor to
+  a second menu point in the same turn. The protocol's "the first valid one wins" and who may command whom need the
+  relay's order and the seats, so the caller checks them before it submits.
+- Tested on the real game: a battle recorded under ParityV1 was started again from another save, with every party seat
+  remote. Its 9 commands came from the recording, half of them long before their turns. All 13 turn hashes and all 9
+  commands were equal, with no menu opened and the auto-battle off.
+
+### Fiend seats
+
+The game hands a monster's turn to its own mind when `MsCheckAutoInput(i, actor)` `0x00792120` says so. For a monster
+with a seat (1, 2 or 3) in a shared battle the answer is now no, so its turn comes to the menu point as a party member's
+does: a `POINT` event, no window, and it waits for a command. The byte the game keeps for this (`+0xdf3`) is not
+written, so a later turn of a monster whose seat went back to 0 is its own mind's again. A turn that already waits is
+handed back with the plain command, told as a `COMMAND` event from `here`.
+
+- The game's menu has nothing for a monster. Whoever plays it needs their own menu.
+- **A fiend whose master left** gets seat 3, not 0. It then still comes to its menu point in every game, and the host's
+  plain command lets the game choose for it.
+- Tested on the real game, all monsters seated:
+  - Each fiend turn waited (the first for 120 updates) and then got the plain command. All 13 turn hashes were those of
+    the battle recorded with the fiends left to themselves, so the detour through the menu point draws nothing.
+  - A fiend's own move, read from the command cue in turn 3, was sent back as its command for turn 6 at another actor.
+    It hit that actor in turn 6 and the battle went on to its end.
+  - A waiting fiend's turn and a waiting party member's, each handed back by a seat of 0 and later by a disarm, or a
+    disarm and an arm between two updates, with the auto-battle on and off: every battle went on to its end, and no
+    monster ever got the window.
+- Not tried: a monster with more than one menu point in a turn, bosses with scripted turns, and moves on the whole party.
+
+### The real clock
+
+Everything above was tested on the virtual clock, where each update is one frame of game time. A player's game runs on
+the real clock, whose time step follows the host, and lane B222 saw battles come out differently there under load.
+
+**Go/no-go 2: go** (2026-12-23), for the one battle tried. The replay by commands (ParityV1, save 7, battle 6) was run
+six times with both games on the real clock and running freely, on 4 hardware threads shared with 16 busy loops. The
+games made 18.6 to 24.5 updates a second instead of 30, and no two runs took the same number of updates. In all six runs
+all 13 turn hashes were equal, so there was no split and no field to name.
+
+- This says that the time step did not reach the hashed state in this battle. It does not say so for others: moves that
+  draw at a moment set by an animation are the likely ones, and what ParityV2 is for.
+- `FFXU_BATTLE_DRIVE_REAL_CLOCK=1 tools/native.sh test linux --test battle_sync_drive -- --nocapture --test-threads=1
+  a_battle_is_replayed_on_the_real_clock_under_load` runs it again (about 3 minutes). It prints both games turn by turn
+  and, at the first split, the fields that differ. Without the variable it is skipped, since its answer is a measurement.
+
+### In C#
+
+`FfxGame` (`Interop/FfxGame.BattleSync.cs`) wraps each export: `DriveBattle`, `HoldBattleSync`, `GoBattleSync`,
+`SeatBattleSync`, `SubmitBattleSync` and `TryBattleSyncCommand`. With an older native library they answer as without a
+game.
+
 ## Not done here
 
-- **Driving a battle:** injecting commands, holding a menu, the turn barrier. Lane mp-battle-drive.
-- **ParityV1's seed restore** at the start. The tap reads the seed and never writes it. Lane mp-battle-drive.
+- **Lua.** Lane mp-battle-api gives these to mods.
+- **A live battle between two games.** Every test here replays a recording: nothing has gone over a network, and no
+  player has sat at either side.
+- **The picture of a held battle or a waiting turn.** Not looked at in a real player.
 - **ParityV2's private stream.** Lane mp-ai-stream.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
   game stay equal for a whole battle; equal hash definitions do not prove that.

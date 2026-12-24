@@ -359,7 +359,8 @@ pub unsafe extern "C" fn ffxu_request_battle_force_end(g: *mut Game) -> i32 {
         with_game(g, |g| {
             i32::from(g.enqueue_boundary_job(|exec| {
                 let still = crate::summon_trace::still_updates();
-                crate::battle_sync::leaving(&mut exec.mem(), |m| crate::battle::force_end_battle(m, still))
+                let now = exec.shared().clock.frame();
+                crate::battle_sync::leaving(&mut exec.mem(), now, |m| crate::battle::force_end_battle(m, still))
             }))
         })
     }

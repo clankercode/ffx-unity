@@ -1361,13 +1361,21 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .extend(later);
         }
-        for job in jobs {
+        let mut jobs = jobs.into_iter();
+        while let Some(job) = jobs.next() {
             // Lane B601: asked for before the borrow.
             if job.refused() {
                 if let Ok(mut v) = results.lock() {
                     v.push(format!("err {}", crate::save_borrow::NOT_WHILE_BORROWED));
                 }
                 continue;
+            }
+            // lane B606: a developer save asked for in a battle waits until it is left (the tap armed), and what was
+            // asked for after it waits with it
+            if matches!(job, Job::Request(Request::DevSave(_))) && crate::battle_sync::leave_first(&shared) {
+                let mut inbox = inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                inbox.splice(0..0, std::iter::once(job).chain(jobs));
+                break;
             }
             match job {
                 Job::FullGauge(actor, tries) => {
@@ -1500,7 +1508,8 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle_sync::leaving(&mut mem, crate::battle::leave_battle) {
+                    let now = shared.clock.frame();
+                    let line = match crate::battle_sync::leaving(&mut mem, now, crate::battle::leave_battle) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };
