@@ -150,4 +150,103 @@ function rally.decode_plan(block)
   return { front = front, late = late, line = starters(front, late) }
 end
 
+-- ---- the walk-ins ----------------------------------------------------------------------------------------------------
+
+-- Who of a battle's plan is still on the way. Every game has one of these and has to walk the same characters in at the same
+-- place of the battle: so nothing here hangs on when a message came, only on the plan and on what all games' battles do.
+local arrivals = {}
+arrivals.__index = arrivals
+rally.arrivals = arrivals
+
+-- deps.bring_in(slot, chr): the battle puts the character into that slot of the line; false, or an error, when it does not.
+-- deps.log(text), optional.
+function arrivals.new(deps)
+  local self = setmetatable({ bring_in = deps.bring_in, log = deps.log or function() end }, arrivals)
+  self:reset()
+  return self
+end
+
+-- The battle is over, let go before it began, or we are out of the room: nobody is on the way.
+function arrivals:reset() self.late, self.turn, self.aeon, self.alone = {}, 0, false, false end
+
+-- A battle begins. plan: rally.plan's or rally.decode_plan's, nil for none. seats: who has each character at the Start.
+function arrivals:begin(plan, seats)
+  self:reset()
+  local owners = seats.owners or seats
+  for i, m in ipairs(plan and plan.late or {}) do
+    self.late[i] = { slot = m.slot, chr = m.chr, arrive_turn = m.arrive, arrived = false, owner = owners[m.chr] or 0 }
+  end
+end
+
+-- Walks in who is due, in the plan's order; `all`: everybody. Answers who came, as { slot, chr }.
+local function walk_in(self, all)
+  local came = {}
+  if self.aeon then return came end -- (they would vanish with it: they come when the party is back)
+  for _, m in ipairs(self.late) do
+    if not m.arrived and (all or self.alone or self.turn >= m.arrive_turn) then
+      m.arrived = true -- (first, so that nothing the battle does meanwhile brings them twice)
+      local ok, taken, why = pcall(self.bring_in, m.slot, m.chr)
+      if ok and taken ~= false then came[#came + 1] = { slot = m.slot, chr = m.chr }
+      else self.log("character " .. m.chr .. " could not walk in: " .. tostring(why or taken)) end
+    end
+  end
+  return came
+end
+
+-- The party's turn-th menu of this battle is about to open (1 is the first; an aeon's count too, the fiends' do not).
+-- Whoever the player switched in by then has to be told first (on_switched_in).
+function arrivals:on_turn(turn)
+  if turn > self.turn then self.turn = turn end
+  return walk_in(self)
+end
+
+-- An aeon takes the party's place, or has left it.
+function arrivals:on_aeon(out)
+  self.aeon = out
+  return walk_in(self)
+end
+
+-- A player's own Switch brought them in: they do not walk in any more. True when they were on the way.
+function arrivals:on_switched_in(chr)
+  for _, m in ipairs(self.late) do
+    if m.chr == chr and not m.arrived then m.arrived = true return true end
+  end
+  return false
+end
+
+-- The host gave a player's seats to another: who left is on the way no more, their characters are. They come all the same,
+-- at the same turn, and are the other's. The games hear of it at different turns, so one that called a walk-in off for it
+-- would have another battle than the rest.
+function arrivals:on_seat(from, to)
+  for _, m in ipairs(self.late) do if m.owner == from then m.owner = to end end
+end
+
+-- Who is still on the way: { slot, chr, arrive_turn, owner }.
+function arrivals:pending()
+  local out = {}
+  for _, m in ipairs(self.late) do
+    if not m.arrived then out[#out + 1] = { slot = m.slot, chr = m.chr, arrive_turn = m.arrive_turn, owner = m.owner } end
+  end
+  return out
+end
+
+-- The party has fallen: is the battle not lost yet? When so, rescue() has to follow at once, in the same step of the battle:
+-- no menu opens for a party that lies on the ground, so waiting for a turn would never end. While an aeon is out this is
+-- false, since the game itself brings the party back when it falls.
+function arrivals:should_veto_wipe()
+  if self.aeon then return false end
+  for _, m in ipairs(self.late) do if not m.arrived then return true end end
+  return false
+end
+
+-- The party has fallen: everybody on the way arrives now.
+function arrivals:rescue() return walk_in(self, true) end
+
+-- The battle goes on, but not together with the others any more: nobody counts on the plan, so everybody comes now, or as
+-- soon as an aeon that is out has gone.
+function arrivals:go_alone()
+  self.alone = true
+  return walk_in(self)
+end
+
 return rally
