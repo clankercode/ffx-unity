@@ -917,6 +917,25 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AYesInTheLastMomentIsNotLostOnTheWay([Values(60, 1000, 1900)] int travel)
+        {
+            var d = new Duelists(_dir);
+            d.Now = 0;
+            Assert.That(d[9].Say("duels:challenge(7)"), Does.Match("^[0-9]+$"));
+            void At(double ms) { d.Now = ms; foreach (var c in d.All) { c.Lua.Globals.Set("NOW", DynValue.NewNumber(ms)); c.Frame(); } }
+            At(travel / 2); // half the way there, half the way back
+            d.Carry();
+            At(travel / 2);
+            Assert.That(d[7].Phase, Is.EqualTo("asked"));
+            At(travel / 2 + 19990);
+            Assert.That(d[7].Say("duels:accept(" + Duelists.Id + ")"), Is.EqualTo("true"));
+            At(travel + 19990);
+            d.Carry();
+            At(travel + 19990);
+            d.Phase("draft");
+        }
+
+        [Test]
         public void WhoAsksWithoutEndIsHeldInOnePlace()
         {
             var d = new Duelists(_dir, more: 5);
@@ -939,7 +958,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AnUnansweredChallengeEndsAfterTwentySecondsOnEitherClock()
+        public void AnUnansweredChallengeEndsAfterTwentySecondsAndTheChallengerWaitsTwoMore()
         {
             // the asked side's clock alone
             var d = new Duelists(_dir);
@@ -957,8 +976,8 @@ namespace FFXU.Tests
             d.Challenge();
             d.Log.Clear();
             d[7].Do("TICK = false");
-            d.Frame(19983);
-            Assert.That(d[9].Phase, Is.EqualTo("offered"), "19,999 ms");
+            d.Frame(21983);
+            Assert.That(d[9].Phase, Is.EqualTo("offered"), "21,999 ms: two seconds more than the other has, for a last yes on its way");
             d.Frame(1);
             Assert.That((d[9].Phase, d[9].Closed, Hex(d.Log.Single().Payload.Skip(5).ToArray())), Is.EqualTo(("nil", "1 by 9 winner nil", "05")), "withdrawn");
             d.Frame();
@@ -1005,6 +1024,8 @@ namespace FFXU.Tests
         [TestCase("CAPS[7] = 0", "one who can't")]
         [TestCase("CAPS[7] = 0x40", "one without the parity rules")]
         [TestCase("CAPS[7] = 0x02", "one without duels")]
+        [TestCase("CAPS[9] = 0x40", "our own game without the parity rules")]
+        [TestCase("CAPS[9] = nil", "our own Pose not out yet")]
         [TestCase("CAPS[7] = 0xC2", "one who takes none")]
         [TestCase("room.mode = 1", "a room of shared battles")]
         [TestCase("BUSY = true", "a battle of ours")]
@@ -1239,13 +1260,73 @@ namespace FFXU.Tests
 
         [Test]
         public void ATeamTheGameCannotMakeCallsTheDuelOff([Values("TEAM = function() end", "TEAM = function() return { records = {} } end",
-            "local make = TEAM TEAM = function() return make{ 6 } end")] string broken)
+            "local make = TEAM TEAM = function() return make{ 6 } end", "local make = TEAM TEAM = function(c) return make{ c[2], c[1], c[3] } end",
+            "local make = TEAM TEAM = function(c) local t = make(c) t.records[2].ply_save = t.records[2].ply_save:sub(1, 0x2D) .. '\\255' .. t.records[2].ply_save:sub(0x2F) return t end")] string broken)
         {
             var d = new Duelists(_dir);
             d[7].Do(broken);
             d.Agree();
             d.Draft();
             Assert.That((d[7].Closed, d[9].Closed), Is.EqualTo(("5 by 7 winner nil", "5 by 7 winner nil")));
+        }
+
+        [Test]
+        public void TheirRecordsMayComeInAnyOrder()
+        {
+            var d = new Duelists(_dir);
+            uint id = WaitingForRecords(d);
+            d[9].Give(7, Records(Of(5, 1, 2), id));
+            d.Frames(6);
+            Assert.That(d[9].Phase, Is.EqualTo("preview"));
+        }
+
+        /// <summary>Both are to send their records, and Yuna's game (7) stands still.</summary>
+        private static uint WaitingForRecords(Duelists d)
+        {
+            d.Agree();
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            d[7].Do("TICK = false");
+            byte seq = 0;
+            foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) { foreach (var c in d.All) c.Give(who, Pick(id, seq, seq)); seq++; }
+            d.Frame();
+            Assert.That(d[9].Phase, Is.EqualTo("records"));
+            return id;
+        }
+
+        // 6: gear the game could not load: none worn, a slot past the 200 there are, an empty record
+        [TestCase(0x11, 0x12, true, true)]
+        [TestCase(199, 199, true, true)]
+        [TestCase(0x11, 0xFF, true, true)]
+        [TestCase(0xFF, 0x12, true, false)]
+        [TestCase(0xFE, 0x12, true, false)]
+        [TestCase(200, 0x12, true, false)]
+        [TestCase(0x11, 0xFE, true, false)]
+        [TestCase(0x11, 200, true, false)]
+        [TestCase(0x11, 0x12, false, false)]
+        public void ATeamTheGameCouldNotLoadReadsButFightsNoDuel(int wears, int bears, bool there, bool fights)
+        {
+            byte[] weapon = there ? null : new byte[Gear];
+            byte[] second = Record(2, wears: (byte)wears, bears: (byte)bears, weapon: weapon);
+            if (!there) Array.Copy(weapon, 0, second, second.Length - 1 - 3 * Gear, Gear); // the first owned is the one worn
+            byte[] team = Team(Record(1), second, Record(5));
+            Assert.That(Read(Libraries(), "decode_team", team).Got.IsNil(), Is.False, "the layout is right: the desktop mod's vectors have such a team");
+            var d = new Duelists(_dir);
+            d[9].Give(7, Records(team, WaitingForRecords(d)));
+            d.Frames(6);
+            Assert.That((d[9].Phase, d[9].Closed), Is.EqualTo(fights ? ("preview", "nil") : ("nil", "6 by 9 winner nil")));
+        }
+
+        [Test]
+        public void TheFirstRecordsTheySendCount()
+        {
+            var d = new Duelists(_dir);
+            uint id = WaitingForRecords(d);
+            d[9].Give(7, Records(Of(1, 2, 5), id));
+            d[9].Give(7, Records(Of(1, 2, 6), id));
+            d.Frame();
+            d[9].Give(7, Records(Of(0, 1), id));
+            d.Frames(6);
+            Assert.That(d[9].Phase, Is.EqualTo("preview"), "what came behind them changes nothing");
         }
 
         [Test]
@@ -1279,6 +1360,7 @@ namespace FFXU.Tests
             var d = new Duelists(_dir, ids: new uint[] { 7, 9, 12 });
             d.Arm();
             Assert.That(d.Take(9, 7, raw: "'x'"), Is.EqualTo("drop 10"), "the challenger takes none");
+            Assert.That(d.Take(9, 9, raw: "'x'"), Is.EqualTo("drop 10"), "not even their own");
             Assert.That(d.Take(7, 12, raw: "'x'"), Is.EqualTo("drop 10"), "nor from anybody else");
             d.Phase("armed");
             d.Frame(3000);
@@ -1290,14 +1372,18 @@ namespace FFXU.Tests
         }
 
         [TestCase("0x27", "RAW", "10")]
-        [TestCase("0x28", "RAW", "10")]
-        [TestCase("0x30", "RAW", "10")]
-        [TestCase("0x20", "RAW .. '\\0\\0'", "10")]
-        [TestCase("0x20", "RAW:sub(1, -2)", "10")]
-        [TestCase("0x20", "'\\0' .. string.char(30) .. RAW:sub(3)", "10")]
-        [TestCase("0x20", "RAW:sub(1, 2) .. '\\9' .. RAW:sub(4)", "10")]
-        [TestCase("0x20", "RAW:sub(1, 7) .. '\\6' .. RAW:sub(9)", "10")]
-        [TestCase("0x20", "(function() BUSY = true return RAW end)()", "9")]
+        [TestCase("0x29", "RAW", "10")]
+        [TestCase("0x31", "RAW", "10")]
+        [TestCase("0x20", "RAW", "10")]
+        [TestCase("0x22", "RAW", "10")]
+        [TestCase("0x21", "(function() SHARED = true return RAW end)()", "9")]
+        [TestCase("0x21", "nil", "10")]
+        [TestCase("0x21", "RAW .. '\\0\\0'", "10")]
+        [TestCase("0x21", "RAW:sub(1, -2)", "10")]
+        [TestCase("0x21", "'\\0' .. string.char(30) .. RAW:sub(3)", "10")]
+        [TestCase("0x21", "RAW:sub(1, 2) .. '\\9' .. RAW:sub(4)", "10")]
+        [TestCase("0x21", "RAW:sub(1, 7) .. '\\6' .. RAW:sub(9)", "10")]
+        [TestCase("0x21", "(function() BUSY = true return RAW end)()", "9")]
         public void AStartThatIsNotWhatWasAgreedEndsTheDuel(string rules, string raw, string drop)
         {
             var d = new Duelists(_dir);
@@ -1308,6 +1394,30 @@ namespace FFXU.Tests
             // that Dropped is the challenger's to read
             d[9].Do("duels:on_dropped(7, " + drop + ")");
             Assert.That((d[9].Phase, d[9].Closed), Is.EqualTo(("nil", "nil by 7 winner nil")), "called off: nobody won");
+        }
+
+        [TestCase("0x46", "0x46", "35")]
+        [TestCase("0x46", "0x42", "33")]
+        [TestCase("0x42", "0x46", "33")]
+        public void TheStartHasTheParityRulesThatBothAdvertise(string challenger, string accepter, string rules)
+        {
+            var d = new Duelists(_dir);
+            foreach (var c in d.All) c.Do("CAPS[9], CAPS[7] = " + challenger + ", " + accepter);
+            d.Arm();
+            d.Frame(3000);
+            Assert.That(d[9].Say("STARTS[1].rules"), Is.EqualTo(rules));
+            Assert.That(d.Take(7, 9, rules), Does.StartWith("took "));
+        }
+
+        [Test]
+        public void NoStartGoesOutOnceTheParityRulesAreGone([Values(7, 9)] int whose)
+        {
+            var d = new Duelists(_dir);
+            d.Arm();
+            d[9].Do("CAPS[" + whose + "] = 0x40");
+            d.Frame(3000);
+            d.Frames(2);
+            Assert.That((d[9].Say("#STARTS"), d[9].Closed, d[7].Closed), Is.EqualTo(("0", "5 by 9 winner nil", "5 by 9 winner nil")));
         }
 
         [Test]
@@ -1441,6 +1551,103 @@ namespace FFXU.Tests
             var lua = d[7].Lua;
             foreach (var (seconds, ms) in new[] { (45, 90000), (5, 20000), (10, 20000), (11, 22000), (600, 1200000), (0, 90000) })
                 Assert.That(lua.DoString("return require('lib.duels').silence_ms(" + seconds + ")").Number, Is.EqualTo(ms), seconds + " s a turn");
+        }
+
+        [Test]
+        public void OnlyTheOpponentsOwnMessagesShowThatTheyAreThere()
+        {
+            var d = new Duelists(_dir, ids: new uint[] { 7, 9, 12 });
+            d.Load();
+            foreach (var c in d.All) c.Do("duels:on_go(9)");
+            for (int i = 0; i < 91; i++) { d[7].Do("duels:heard(12) duels:heard(7)"); d.Frame(1000); }
+            Assert.That(d[7].Say("DROPS"), Is.EqualTo("11"), "a stranger's are not theirs, nor are ours");
+        }
+
+        [Test]
+        public void ADroppedOfOurOwnFromBeforeEndsNoDuelThatWaitsForItsStart()
+        {
+            var d = new Duelists(_dir);
+            d.Arm();
+            foreach (var c in d.All) c.Do("duels:on_dropped(" + c.Me + ", 1)");
+            d.Phase("armed");
+        }
+
+        [Test]
+        public void APreviewLastsThirtySecondsAndTheAccepterWaitsThirtyThreeForTheStart()
+        {
+            var d = new Duelists(_dir);
+            d.Agree();
+            d.Draft();
+            d[7].Do("TICK = false");
+            double since = double.Parse(d[9].Say("duels.duel.since"));
+            d.Frame(since + 29999 - d.Now);
+            Assert.That(d[9].Phase, Is.EqualTo("preview"), "29,999 ms");
+            d.Frame(1);
+            Assert.That(d[9].Closed, Is.EqualTo("5 by 9 winner nil"));
+
+            foreach (var (waits, ms) in new[] { (9u, 30000), (7u, 33000) })
+            {
+                d = new Duelists(Path.Combine(_dir, "w" + waits));
+                d.Arm();
+                d[9].Do("BUSY = true"); // no Start
+                d[16 - waits].Do("TICK = false");
+                since = double.Parse(d[waits].Say("duels.duel.since"));
+                d.Frame(since + ms - 1 - d.Now);
+                Assert.That(d[waits].Phase, Is.EqualTo("armed"), "player " + waits + ", a millisecond early");
+                d.Frame(1);
+                Assert.That(d[waits].Closed, Is.EqualTo($"5 by {waits} winner nil"), "player " + waits);
+            }
+        }
+
+        [Test]
+        public void OnlyAFightIsFinished([Values("nil", "asked", "draft", "preview", "armed", "loading")] string phase)
+        {
+            var d = new Duelists(_dir);
+            switch (phase)
+            {
+                case "asked": d.Challenge(); break;
+                case "draft": d.Agree(); break;
+                case "preview": d.Agree(); d.Draft(); break;
+                case "armed": d.Arm(); break;
+                case "loading": d.Load(); break;
+            }
+            Assert.That((d[7].Say("duels:finish(7)"), d[7].Phase), Is.EqualTo(("false", phase)));
+        }
+
+        [Test]
+        public void EachReadyIsShown()
+        {
+            var d = new Duelists(_dir);
+            d.Agree();
+            d.Draft();
+            foreach (var c in d.All) Assert.That(c.Events, Does.EndWith("preview"));
+            d[7].Say("duels:ready(" + Duelists.Id + ")");
+            d.Carry();
+            d.Frame();
+            foreach (var c in d.All) Assert.That((c.Events, c.Say("duels.duel.ready[7]")), Is.EqualTo(("preview", "true")), "so that a card can say who waits");
+            d[9].Give(7, Ready(uint.Parse(d[9].Say(Duelists.Id))));
+            d[9].Frame();
+            Assert.That(d[9].Events, Is.EqualTo(""), "said again it is nothing new");
+        }
+
+        [Test]
+        public void NothingOfAMemberOrARoomStaysBehind([Values("MemberLeft", "lost")] string how)
+        {
+            var d = new Duelists(_dir, ids: new uint[] { 7, 9, 12 });
+            d[7].Do("REFUSE, BUSY = true, true");
+            d[7].Give(12, Challenge(0x000C0001, 7));
+            d[7].Frame();
+            Assert.That(d[7].Say("duels.noes[12] ~= nil"), Is.EqualTo("true"), "a no that the link did not take");
+            d[7].Do("TICK = false");
+            d[7].Give(12, Challenge(0x000C0002, 7));
+            d[7].Frame();
+            Assert.That(d[7].Say("#duels.line"), Is.EqualTo("1"), "and a challenge not looked into");
+            d[7].Do(how == "lost" ? "room:lost('gone')" : "room:take{ type = 'MemberLeft', id = 12, reason = 1 }");
+            d[7].Do("REFUSE, BUSY, TICK = false, false, true");
+            if (how == "lost") d[7].Do("JOIN(7, 7, 4, { { id = 7, name = 'P7' }, { id = 12, name = 'P12' } })"); // another room, where 12 is somebody else
+            for (int i = 0; i < 5; i++) d[7].Frame();
+            Assert.That((d[7].Phase, d[7].Events, d[7].Sent().Count), Is.EqualTo(("nil", "", 0)));
+            Assert.That(d[7].Say("(function() local n = 0 for _, t in ipairs{ duels.callers, duels.line, duels.noes } do for _ in pairs(t) do n = n + 1 end end return n end)()"), Is.EqualTo("0"));
         }
 
         [Test]
