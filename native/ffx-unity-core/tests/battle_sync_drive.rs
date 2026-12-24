@@ -1549,6 +1549,58 @@ fn play_behind(folder: &Path, bad: bool) {
     p.stop();
 }
 
+/// How the battle ends once that is decided (u8, 1: the party fell), and whether that is a game over (u8).
+const END_FORCED: u32 = 0x0112_c9f1;
+const GAME_OVER: u32 = 0x0112_c9f4;
+
+/// The Game Over screen of a lost battle, which waits for the player: a developer save asked for there is refused with
+/// the reason, and what was asked after it is answered. Once the screen is dismissed one is taken as ever.
+fn play_game_over(folder: &Path) {
+    let r = recording();
+    assert_eq!(r.start.rules & 0x40, 0, "a lost battle is a game over");
+    let p = Play::guest(folder, &r, seated(REMOTE, 0));
+    p.through_the_barrier(0);
+    p.step_until(3000, "a party turn", || p.told(POINT).is_some());
+    // the party falls by the game's own end of a battle, at a turn that waits: no command is on its way
+    assert_eq!(p.memory(STATUS, 1), [1]);
+    for (at, value) in [(END_FORCED, 1u8), (STATUS, 2)] {
+        assert_eq!(unsafe { ffxu_eval_write(p.g, at, &value, 1) }, 1);
+    }
+    p.step_until(1800, "the Game Over screen", || p.memory(STATUS, 1) == [0x1e] && p.memory(GAME_OVER, 1) != [0]);
+    (0..120).for_each(|_| p.step());
+    assert_eq!(unsafe { ffxu_load_availability(p.g) }, 11);
+    p.results();
+    assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle_leave(p.g) }, 1);
+    let mut said = String::new();
+    p.step_until(30, "an answer to a developer save asked for in game over", || {
+        said += &p.results();
+        said.contains("battle leave refused")
+    });
+    eprintln!("GAME OVER: {said}");
+    assert!(said.contains("err developer save refused: "), "{said}");
+    assert_eq!((p.memory(STATUS, 1), p.status().running), (vec![0x1e], 1), "the screen stays");
+    // it does not come back later either
+    (0..120).for_each(|_| p.step());
+    assert_eq!((p.memory(STATUS, 1), p.results().contains("developer save")), (vec![0x1e], false));
+    for _ in 0..10 {
+        if p.memory(STATUS, 1) == [0] {
+            break;
+        }
+        p.press(CONFIRM);
+        (0..60).for_each(|_| p.step());
+    }
+    assert_eq!(p.memory(STATUS, 1), [0], "the player dismissed it");
+    assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1);
+    let mut said = String::new();
+    p.step_until(1800, "the developer save", || {
+        said += &p.results();
+        said.contains("developer save 7 map 70")
+    });
+    (0..120).for_each(|_| p.step());
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     // named by both: tests run side by side, and two that record alike must not share a file
@@ -1573,6 +1625,7 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "commanded-early-7" => play_commanded(&folder, 7, false, true),
         Some((k, folder)) if k.starts_with("menu-") => play_menu(&folder, tour(&k), if k == SISTERS.0 { 20 } else { 6 }),
         Some((k, folder)) if k.starts_with("behind") => play_behind(&folder, k.contains("bad")),
+        Some((k, folder)) if k == "game-over" => play_game_over(&folder),
         Some((k, folder)) if k == "unfit" => play_unfit(&folder),
         Some((k, folder)) if k == "wild" => play_wild(&folder),
         Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
@@ -1719,6 +1772,11 @@ fn the_sisters_own_commands_are_accepted() {
 #[test]
 fn a_plain_command_behind_a_queued_one_is_used_only_when_that_is_unfit() {
     run_all("a_plain_command_behind_a_queued_one_is_used_only_when_that_is_unfit", &["behind-bad", "behind-good"]);
+}
+
+#[test]
+fn a_developer_save_asked_for_in_game_over_is_refused_at_once() {
+    run_test("a_developer_save_asked_for_in_game_over_is_refused_at_once", "record-v1", "game-over");
 }
 
 #[test]

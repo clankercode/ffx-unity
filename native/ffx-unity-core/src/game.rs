@@ -1339,6 +1339,9 @@ fn ended_report(outcome: &str, notes: &[String]) -> String {
 }
 const ENDED_NOTES: usize = 6;
 
+/// Lane B606: the answer to a developer save asked for in game over while the battle tap is armed.
+const DEVSAVE_IN_GAME_OVER: &str = "developer save refused: the battle is in game over; dismiss its screen first";
+
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
@@ -1371,11 +1374,24 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                 continue;
             }
             // lane B606: a developer save asked for in a battle waits until it is left (the tap armed), and what was
-            // asked for after it waits with it
-            if matches!(job, Job::Request(Request::DevSave(_))) && crate::battle_sync::leave_first(&shared) {
-                let mut inbox = inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                inbox.splice(0..0, std::iter::once(job).chain(jobs));
-                break;
+            // asked for after it waits with it; in game over it is refused, since nothing here ends that
+            if matches!(job, Job::Request(Request::DevSave(_))) {
+                use crate::battle_sync::LeaveFirst;
+                match crate::battle_sync::leave_first(&shared) {
+                    LeaveFirst::Go => {}
+                    LeaveFirst::Wait => {
+                        let mut inbox = inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        inbox.splice(0..0, std::iter::once(job).chain(jobs));
+                        break;
+                    }
+                    LeaveFirst::GameOver => {
+                        eprintln!("ffx: {DEVSAVE_IN_GAME_OVER}");
+                        if let Ok(mut v) = results.lock() {
+                            v.push(format!("err {DEVSAVE_IN_GAME_OVER}"));
+                        }
+                        continue;
+                    }
+                }
             }
             match job {
                 Job::FullGauge(actor, tries) => {
