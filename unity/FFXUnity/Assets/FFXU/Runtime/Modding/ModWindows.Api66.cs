@@ -1025,6 +1025,8 @@ namespace FFXU.Modding
         private Action<GameHost> _readKeys;
         /// <summary>EditMode tests: whether the mouse is in use.</summary>
         internal bool? PointerInUseForTest;
+        /// <summary>EditMode tests: the clock the mouse's rest is counted on.</summary>
+        internal double? NowForTest;
 
         /// <summary>
         /// Before the game's input goes out. The windows have no pad cursor, so the pointer says which control the keys are for, as
@@ -1036,7 +1038,7 @@ namespace FFXU.Modding
         {
             bool free = host.Focused && !host.Captured && !host.PcCaptured && !_nameEntryOpen && !_pcOpen && FfxuKeys.ScreenInputFree();
             var (k, p) = free ? (FfxuKeys.ScreenKeyboard(), FfxuKeys.ScreenPad()) : (null, null);
-            double now = Time.realtimeSinceStartupAsDouble;
+            double now = NowForTest ?? Time.realtimeSinceStartupAsDouble;
             if (_stepping != null)
             {
                 bool held = _steppingWay < 0 ? k?.leftArrowKey.isPressed == true || p?.dpad.left.isPressed == true
