@@ -16,10 +16,12 @@ battle.__index = battle
 
 battle.COOP = 1 -- the room mode
 local OTHERS, EVERYONE = 0, 0xFFFFFFFF
--- How long, in the battle's own time (lib/turns.lua): the host waits for the others to load; a guest tries to begin, loads,
--- and waits for the host's word; anybody waits for the host to give a gone player's seats to somebody
--- (in a room whose relay settles who hosts next that takes longer).
+-- How long, in the battle's own time (lib/turns.lua): the host waits for the others to load; a guest tries to begin (FFXU
+-- gives up by itself after that time and says why: it has FFXU_MS more for it), loads, and waits for the host's word;
+-- anybody waits for the host to give a gone player's seats to somebody (in a room whose relay settles who hosts next that
+-- takes longer).
 local BARRIER_MS, APPLY_MS, LOAD_MS, GO_MS, SEAT_MS, SEAT_HANDOVER_MS = 12000, 12000, 30000, 30000, 10000, 30000
+local FFXU_MS = 3000
 -- A player whose turn does not come for twice its limit, but this at least, has their seats taken by the host. Without a
 -- limit they may think as long as they like: only a game that says nothing at all for this long (not even where its player
 -- is) has stopped. After the host's own battle is over nobody has long to wait.
@@ -41,19 +43,19 @@ local MOST_OUT, MOST_IN, MOST_HELD = 128, 512, 48
 local NEAR = 2
 -- What a frame takes here, measured as main.lua's costs are: in a room of battles, a look at it (and for each member), the
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
-local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 700, 110, 120, 550, 600
+local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 800, 120, 120, 550, 600
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
 local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 700 }
 local TAKING, TAKE = 1900, { starting = 8800 }
--- To hand the game a command whose turn is near, and one for a character that has become ours.
-local PLAYING, PLAYING_OURS = 700, 2000
+-- To hand the game a command whose turn is near.
+local PLAYING = 700
 -- Either may look through the commands that wait for their turn, each.
 local HELD_EACH = 24
 -- To read a Start, or to hand it to the game, besides its bytes.
 local APPLYING, READING = 1500, 4600
--- What a game event is called: the contract names them and leaves the field open.
-local function event_kind(e) return e.kind or e.type or e[1] end
+-- With a command for a character the game knows as ours: it takes no other player's word for one.
+local OWN = { own = true }
 -- Who sits in the party's slots, as the window names them.
 local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku", "Seymour", "Valefor", "Ifrit", "Ixion",
   "Shiva", "Bahamut", "Anima", "Yojimbo", "Cindy", "Sandy", "Mindy" }
@@ -63,21 +65,23 @@ local TELL_MS = 5000
 local MOST = 12000
 
 -- o.room: a lib/room.lua room. o.sync: ffxu.battle_sync, or nil. o.send(message): true when the link took it. o.clock():
--- milliseconds that only go up. o.up(): is the relay heard, now? o.say(text): tells the player. o.log(text).
+-- milliseconds that only go up. o.up(): is the relay heard, now? o.say(text, told): tells the player; `told`: FFXU has done
+-- it already, over the game. o.log(text). o.renew(): what this game can share is another now, and the room is to hear it.
 -- o.pulse(id): any value that is another whenever something new came of a member. o.changed(room): something the battle's
 -- window shows is another now; `room`: whether the room shares battles at all.
 function battle.new(o)
   local self = setmetatable({ room = o.room, sync = o.sync, send = o.send, now_ms = o.clock, up = o.up, say = o.say, log = o.log,
-    pulse = o.pulse or function() end, changed = o.changed or function() end, counter = 0 }, battle)
+    pulse = o.pulse or function() end, changed = o.changed or function() end, renew = o.renew or function() end,
+    counter = 0 }, battle)
   self.look = function(id, body) return self:lets_in(id, body) end
   self:reset()
   return self
 end
 
 function battle:reset()
-  self.open, self.now, self.next, self.armed, self.why = false, nil, nil, nil, nil
+  self.open, self.now, self.next, self.armed, self.rules, self.why = false, nil, nil, nil, 0, nil
   self.out, self.buckets, self.aside, self.asides, self.late, self.choked = {}, {}, {}, 0, {}, false
-  self.inbox, self.events, self.event_at, self.lost, self.big, self.big_ms = {}, {}, 1, false, BIG, 0
+  self.inbox, self.events, self.event_at, self.big, self.big_ms = {}, {}, 1, BIG, 0
   self.deaf = {} -- the members who are not heard any more, by id
   self.why_ms = nil
   self.alive, self.pulses, self.last = {}, {}, nil -- when somebody was last heard of, and by what
@@ -87,7 +91,7 @@ end
 -- Can this game share battles, and tell the others so? Asked anew before each connection, since it hangs on the player's
 -- own switches. Answers why not, or nil.
 function battle:check(announce)
-  self.can, self.cannot = Proto.able(self.sync)
+  self.announce, self.can, self.cannot = announce, Proto.able(self.sync)
   Proto.advertise(announce, self.can)
   return self.cannot
 end
@@ -140,20 +144,35 @@ function battle:role()
   if room.replaying then return nil end
   if room.pending then return nil, "The host is changing." end
   if room.host == 0 then return nil, "The room has no host: battles are not shared." end
+  local cues = self.can.hash_no_cues
   for _, id in ipairs(room.order) do
     if id ~= room.me then
-      local bar = Proto.bars(self.can, room.members[id])
+      local m = room.members[id]
+      local bar = Proto.bars(self.can, m)
       if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
+      cues = cues and m.ffxu.features.hash_no_cues
     end
   end
+  self.no_cues = cues == true -- every game here can leave the cues out of its hash
   local mine = room.members[room.me]
   if not mine or mine.spectator then return nil end
   if #self:players() < 2 then return nil, "Battles are shared once somebody else is here." end
   return room.host == room.me and "host" or "guest"
 end
 
+-- FFXU ends the sharing by itself when what it hangs on is gone: the player's switch, the link, the game. An event tells of
+-- it only while a battle is shared and we still hold it.
+function battle:still_armed()
+  if not self.armed or self.events[self.event_at] then return end
+  local status = self.sync.status()
+  if status.role == self.armed then return end
+  self.armed, self.held = nil, status.owner == ffxu.id
+  if self.now then self:quit(self.now, Proto.LEFT, "FFXU shares no battles any more") end
+end
+
 -- Looks at the room: may battles be shared, and are we ready for them? What runs is never touched by it.
 function battle:look_around()
+  self:still_armed()
   self.late = {}
   for id, m in pairs(self.room.members) do
     if id ~= self.room.me and not m.spectator then
@@ -162,26 +181,34 @@ function battle:look_around()
       if pulse ~= self.pulses[id] then self.pulses[id], self.alive[id] = pulse, self.ms end
     end
   end
-  if self.now or self.next then return end
+  if self.now or self.next or self.events[self.event_at] then return end
+  if self.can and not self.can.data_hash then -- (connected at the title, say: the game had not read its data)
+    local can = Proto.able(self.sync)
+    if can and can.data_hash then
+      self:check(self.announce)
+      return self.renew()
+    end
+  end
   if self.room.mode ~= battle.COOP then -- (what is still to go out goes first)
     if not self.out[1] then self:close() end
     return
   end
   local role, why, barred = self:role()
-  if role ~= self.armed then
+  local rules = role == "host" and Proto.PARITY1 + Proto.PARITY2 + (self.no_cues and Proto.HASH_NO_CUES or 0) or 0
+  if role ~= self.armed or rules ~= self.rules then
     local ok, no = true, nil
     if role and not self.held then
       ok, no = self.sync.acquire()
       self.held = ok == true
     end
-    if ok and self.held then ok, no = self.sync.arm(role) end
+    if ok and self.held then ok, no = self.sync.arm(role, rules) end
     if ok then
-      self.armed = role
-      self.changed(true)
+      if role ~= self.armed then self.changed(true) end
+      self.armed, self.rules = role, rules
     else
-      why = "Battles are not shared: " .. tostring(no) .. "."
+      why, barred = "Battles are not shared: " .. tostring(no) .. ".", true
       if self.held then self.sync.release() end
-      self.held, self.armed = false, nil
+      self.held, self.armed, self.rules = false, nil, 0
     end
   end
   if why ~= self.why then
@@ -358,7 +385,8 @@ end
 -- Who chooses for whom, for the game.
 function battle:seat_game(b, up)
   b.up = up == true
-  self.sync.set_seats(b.seats:here(self.room.me, b.up))
+  b.here = b.seats:here(self.room.me, b.up)
+  self.sync.set_seats(b.here)
 end
 
 -- Our own game, the host's, has begun a battle and holds it: the others are told all they need to play the same one.
@@ -373,36 +401,25 @@ function battle:begins()
     if owners then
       self.counter = self.counter % 0xFFFF + 1
       id = room.me % 0x10000 * 0x10000 + self.counter
-      local rules = Proto.PARITY1 + Proto.PARITY2 + (self:all_say("hash_no_cues") and Proto.HASH_NO_CUES or 0)
       seats = assert(Seats.new(owners, take_turns))
-      local flags = take_turns and Proto.TAKE_TURNS or 0
-      body, why = self.sync.start_message{ battle = id, seats = owners, flags = flags, rules = rules }
+      body, why = self.sync.start_message{ battle = id, seats = owners, flags = take_turns and Proto.TAKE_TURNS or 0 }
     end
   end
   if not body then
     self.sync.abort(why)
-    return self.say("This battle is yours alone: " .. tostring(why))
+    return self.say("This battle is yours alone: " .. tostring(why) .. ".", true)
   end
   local b = new_battle(self, id, room.me)
   seat(self, b, seats)
   local others = {}
   for _, p in ipairs(players) do if p ~= room.me then others[#others + 1] = p end end
-  b.barrier, b.applied = Turns.barrier(others), true
+  b.barrier, b.applied, b.taken = Turns.barrier(others), true, true
   self.now = b
   self:seat_game(b)
   self:context(id)
   self:post(room:relay(Proto.CHANNEL, OTHERS, 0, body), #body)
   self.log(string.format("battle %08x: shared with %d", id, #others))
   self.changed()
-end
-
--- Does every other game say it has a feature, and ours?
-function battle:all_say(feature)
-  if not self.can[feature] then return false end
-  for id, m in pairs(self.room.members) do
-    if id ~= self.room.me and not (m.ffxu and m.ffxu.features[feature]) then return false end
-  end
-  return true
 end
 
 -- The host's battle, for us to play too.
@@ -440,6 +457,7 @@ function battle:read_start(b)
   if s then
     local flags, rules = s.flags or 0, s.rules or 0
     if s.battle ~= b.id then why = "it is another battle's"
+    elseif s.playable == false then why = s.why or "this game does not play by its rules"
     elseif bit32.band(flags, bit32.bnot(Proto.FLAGS)) ~= 0 then why = "it has rules this version does not play"
     elseif bit32.band(rules, bit32.bnot(Proto.RULES)) ~= 0 then why = "it has rules this version does not play"
     elseif bit32.band(rules, Proto.PARITY1 + Proto.PARITY2) ~= Proto.PARITY1 + Proto.PARITY2 then
@@ -461,14 +479,15 @@ function battle:read_start(b)
   end
 end
 
--- The Start goes to the game: it takes it when it stands in the field with nothing open, so it is asked again for a while.
+-- The Start goes to the game, which begins it when it stands in the field with nothing open: then a `starting` tells, or a
+-- `fault` why not. What it refuses at once is asked again for a while: the last battle may not be over there.
 function battle:apply(b)
   b.again = self.ms + AGAIN_MS
   self:seat_game(b) -- the game asks for them first
   local ok, why = self.sync.apply_start(b.body)
   b.busy = not ok and tostring(why) or nil
   if not ok then return end
-  b.applied, b.body, b.applied_ms = true, nil, self.ms
+  b.applied, b.body = true, nil
   if b.go then self.sync.go(b.id) end
   self.changed()
 end
@@ -493,24 +512,16 @@ function battle:give(b, m, places)
   b.held[#b.held + 1] = m
 end
 
-function battle:became_ours(b, m) return not b.seats.take_turns and b.seats.owners[m.actor] == self.room.me end
-
 -- Gives the game a command: another player's, or with `own` the instinct for ours. True when it was taken.
 function battle:play(b, m, own)
   local ok, why
-  if own then ok, why = self.sync.plain(m.turn, m.actor)
+  if own then
+    -- (for the menu that is open now: when our player chose in this very moment it has its command, and theirs counts)
+    ok, why = self.sync.plain(m.turn, m.actor, { own = true, point = b.wait and b.wait.point })
   else
-    -- (the game takes no other player's word for a character it knows as ours: taking turns that may be all of them, and
-    -- else one whose player chose before the seat became ours)
     if b.up then self:seat_game(b) end
-    local ours = self:became_ours(b, m)
-    if ours then -- (that one seat alone: a menu of ours may be open for another)
-      local here = b.seats:here(self.room.me)
-      here[m.actor] = "remote"
-      self.sync.set_seats(here)
-    end
-    ok, why = self.sync.command(m.turn, m.actor, m.block, m.gil)
-    if ours then self:seat_game(b) end
+    -- (a character is ours whose last player chose before the seat came to us)
+    ok, why = self.sync.command(m.turn, m.actor, m.block, m.gil, b.here[m.actor] == "local" and OWN or nil)
   end
   if not ok then
     self.log("a command for turn " .. m.turn .. " was not taken: " .. tostring(why))
@@ -548,9 +559,9 @@ local function kept(b, turn, actor)
   end
 end
 
--- The menu point the battle stands at is `who`'s to answer.
-function battle:turn_of(b, turn, actor, who)
-  b.wait = { turn = turn, actor = actor, who = who, since = self.ms }
+-- The menu point the battle stands at is `who`'s to answer. point: which of the actor's in this turn.
+function battle:turn_of(b, turn, actor, who, point)
+  b.wait = { turn = turn, actor = actor, who = who, point = point, since = self.ms }
   if who == self.room.me then
     if b.seats.take_turns and not b.up then self:seat_game(b, true) end
     b.timer:open(turn, actor, self.ms)
@@ -563,8 +574,14 @@ end
 local RESULTS = { victory = Proto.VICTORY, escape = Proto.ESCAPE, defeat = Proto.DEFEAT, aborted = Proto.ABORTED }
 local event = {}
 
-function event.starting(self)
-  if self.armed ~= "host" then return end
+function event.starting(self, b, e)
+  if self.armed ~= "host" then
+    if b and b.applied and e.battle == b.id then
+      b.taken, b.taken_ms = true, self.ms
+      self.changed()
+    end
+    return
+  end
   if self.now then self:alone("another battle began") end
   self:begins()
 end
@@ -591,7 +608,7 @@ function event.menu(self, b, e)
       return
     end
   end
-  self:turn_of(b, e.turn, e.actor, who)
+  self:turn_of(b, e.turn, e.actor, who, e.point)
 end
 
 -- Our player has chosen.
@@ -633,6 +650,10 @@ function event.ended(self, b, e)
   if b.host == self.room.me then
     self:tell(OTHERS, { kind = "end", battle = b.id, result = result, hash = result == Proto.DEFEAT and 0 or hash })
     self:context(nil)
+  elseif result == Proto.ABORTED then
+    -- (a save was loaded here, or the title: the others play on, and how theirs ends is nothing to compare with)
+    self:tell(EVERYONE, { kind = "dropped", battle = b.id, reason = Proto.LEFT, detail = 0 })
+    hash = 0
   elseif b.over and b.over_hash ~= 0 and hash ~= 0 and b.over_hash ~= hash then self:split(b, true) end
   self.last = { id = b.id, host = b.host, hash = hash, result = result }
   self.now = nil
@@ -648,11 +669,11 @@ end
 
 function event.fault(self, b, e)
   if not b or not b.applied then return end
-  self:quit(b, b.loaded and Proto.LEFT or Proto.NO_LOAD, tostring(e.why))
+  self:quit(b, b.loaded and Proto.LEFT or b.taken and Proto.NO_LOAD or Proto.LATE, tostring(e.why))
 end
 
 function battle:event(e)
-  local kind = event_kind(e)
+  local kind = e.kind
   local f, b = event[kind], self.now
   if not f then return end
   -- what is still told of a battle that is no more ours (a fault follows every abort)
@@ -700,7 +721,7 @@ function hear.dropped(self, b, from, m)
   if m.reason == 8 then
     -- somebody's time to begin is over, unless the host's word came before this did
     if b.go then return end
-    if from == self.room.me then return self:alone("too late: it " .. (Proto.WHY[m.detail] or "?")) end
+    if from == self.room.me then return self:alone(b.busy or "too late: it " .. (Proto.WHY[m.detail] or "?")) end
   elseif from == self.room.me then return end
   self:departed(b, from, Proto.WHY[m.reason == 8 and m.detail or m.reason])
 end
@@ -724,7 +745,7 @@ function hear.seat(self, b, from, m)
     local who = b.seats:whose(wait.actor)
     if who ~= wait.who then
       if wait.who == me then b.timer:stop() end
-      self:turn_of(b, wait.turn, wait.actor, who)
+      self:turn_of(b, wait.turn, wait.actor, who, wait.point)
     end
   end
   self:seat_game(b, b.up and b.wait ~= nil and b.wait.who == me)
@@ -766,14 +787,14 @@ function battle:split(b, after)
 end
 
 -- The shared battle is over for this game; FFXU plays it to its end with every seat ours, and a guest gets its save back.
--- (What the player has to know comes first: a toast shows some forty letters.)
+-- (It tells the player so by itself, and why.)
 function battle:alone(why)
   local b = self.now
   if b and b.host == self.room.me then self:context(nil) end
   if self.next and self.room:joined() then self:refuse(self.next, Proto.LATE) end
   self.now, self.next = nil, nil
   if b and b.applied then self.sync.abort(why) end
-  self.say((b and b.applied and "You play on alone: " or "No shared battle: ") .. why .. ".")
+  self.say((b and b.taken and "You play on alone: " or "No shared battle: ") .. why .. ".", b ~= nil and b.applied == true)
   self.changed()
 end
 
@@ -840,7 +861,7 @@ function battle:view()
     v.players = b.rows
   end
   local wait, split = b.wait, b.ledger.split
-  if not b.applied then v.text = "Joining the battle..."
+  if not b.taken then v.text = "Joining the battle..."
   elseif not b.loaded then v.text = "Loading the battle..."
   elseif not b.go then
     local first = b.barrier and b.barrier.missing[1]
@@ -898,10 +919,10 @@ end
 
 function battle:guest_deadlines(b)
   local ms = self.ms
-  if not b.applied then
-    if ms - (b.go_ms or b.since) > APPLY_MS then too_late(self, b, Proto.LATE) end
+  if not b.taken then
+    if ms - (b.go_ms or b.since) > APPLY_MS + (b.applied and FFXU_MS or 0) then too_late(self, b, Proto.LATE) end
   elseif not b.loaded then
-    if ms - b.applied_ms > LOAD_MS then too_late(self, b, Proto.NO_LOAD) end
+    if ms - b.taken_ms > LOAD_MS then too_late(self, b, Proto.NO_LOAD) end
   elseif not b.go then
     if ms - b.loaded_ms > GO_MS then too_late(self, b, Proto.NO_GO) end
   else
@@ -921,15 +942,12 @@ function battle:start_price(b)
   return READING + #(b.whole or b.body) * READING_BYTE
 end
 
-function battle:play_price(b) return self:became_ours(b, b.near[1]) and PLAYING_OURS or PLAYING end
-
 -- What a frame has to leave for tick(). It asks the game first what happened, so that nothing is set
 -- aside for an event that did not come.
 function battle:needs(now)
   if not self.open then return 0 end
   if self.held and not self.events[self.event_at] then
     self.events, self.event_at = self.sync.poll(8), 1
-    if not self.events then self.events, self.lost = {}, true end
   end
   local b, first, said, done = self.now, self.out[1], self.inbox[1], self.events[self.event_at]
   local n = IDLE
@@ -937,11 +955,11 @@ function battle:needs(now)
   if b then
     n = n + DEADLINES
     if not b.seats or not b.applied and self.ms >= (b.again or 0) then n = n + self:start_price(b) end
-    if b.near[1] then n = n + self:play_price(b) end
+    if b.near[1] then n = n + PLAYING end
   end
   if said then n = n + self:price(JUDGE, JUDGING, said[2].kind) end
   if self.held then n = n + POLLING end
-  if done then n = n + self:price(TAKE, TAKING, event_kind(done)) end
+  if done then n = n + self:price(TAKE, TAKING, done.kind) end
   if first then n = n + first.cost end
   return math.min(n, MOST)
 end
@@ -981,20 +999,15 @@ function battle:tick(now, work, most)
     end
   end
   while b and b == self.now and b.near[1] do
-    local cost = self:play_price(b)
-    if work + cost > most then break end
-    work = work + cost
+    if work + PLAYING > most then break end
+    work = work + PLAYING
     local m = table.remove(b.near, 1)
     if m.turn >= b.turn then self:play(b, m) end
   end
   if self.held then work = work + POLLING end
-  if self.lost then -- the player's switch, say: FFXU has let go of the battle already
-    self.lost, self.held, self.armed = false, false, nil
-    if self.now then self:quit(self.now, Proto.LEFT, "FFXU shares no battles any more") end
-  end
   while self.events[self.event_at] do
     local e = self.events[self.event_at]
-    local cost = self:price(TAKE, TAKING, event_kind(e))
+    local cost = self:price(TAKE, TAKING, e.kind)
     if work + cost > most then break end
     work, self.event_at = work + cost, self.event_at + 1
     self:event(e)
