@@ -111,7 +111,7 @@ write_fields = function(w, fields, from)
 end
 
 -- The frame body of a chat message { type = "Say", ... }, or nil and why. A line's text goes out as it is: it comes from
--- chat.normalize.
+-- chat.tidy.
 function chat.encode(message)
   local entry = TYPES[message.type]
   if not entry then return nil, "no chat message " .. tostring(message.type) end
@@ -203,7 +203,6 @@ local PICTURES = {
   0x1F947, 0x1FAFF, 0x1FC00, 0x1FFFD,
 }
 local function picture(c)
-  if c < 0xA9 or c >= 0x3300 and c < 0x1F000 then return false end
   local low, high = 1, #PICTURES / 2
   while low <= high do
     local mid = math.floor((low + high) / 2)
@@ -235,68 +234,87 @@ local function kind_of(c)
 end
 
 -- The text as the relay will pass it on (its document, 6.2), so that what the player sees counted is what counts: no
--- control or invisible characters, two accents on a letter at most, one space between words. Nil and "empty" or "too_long".
-function chat.normalize(text)
-  if not text:find("[^\33-\126]") then -- one plain word, as most of the work would find out one by one
-    if text == "" then return nil, "empty" end
-    if #text > chat.TEXT_MOST then return nil, "too_long" end
-    return text
+-- control or invisible characters, two accents on a letter at most, one space between words. A long line takes more work than
+-- one handler may do, so it is tidied in steps; then `line` is it, or `why` is "empty" or "too_long".
+local tidy = {}
+tidy.__index = tidy
+
+function chat.tidy(text)
+  local self = setmetatable({ text = text }, tidy)
+  if #bytes.to_utf8(text) == #text then -- plain ASCII: patterns do it at once (they see the low byte of any other character)
+    local line = text:gsub("[\t\r\n]", " "):gsub("%c", ""):gsub(" +", " "):gsub("^ ", ""):gsub(" $", "")
+    self:finish(line, #line)
+  else
+    self.units, self.at = { text:unicode(1, #text) }, 1
+    self.out, self.letters, self.marks, self.owed, self.emoji, self.joiner = {}, 0, 0, false, false, false
   end
-  local units = { text:unicode(1, #text) }
-  local n, codes, at = 0, {}, {}
-  local i = 1
-  while i <= #units do
-    local c = units[i]
-    n = n + 1
-    at[n] = i
-    if c >= 0xD800 and c < 0xDC00 and units[i + 1] then
-      c = 0x10000 + (c - 0xD800) * 0x400 + units[i + 1] - 0xDC00
+  return self
+end
+
+function tidy:finish(line, letters)
+  self.done = true
+  if letters == 0 then self.why = "empty"
+  elseif letters > chat.TEXT_MOST or #bytes.to_utf8(line) > chat.TEXT_BYTES then self.why = "too_long"
+  else self.line = line end
+end
+
+-- Goes on for `most` more characters, fewer where an emoji may be, which takes a search; true once all of the text is tidied.
+local SEARCH = 3
+function tidy:step(most)
+  if self.done then return true end
+  local text, units, out, i = self.text, self.units, self.out, self.at
+  -- Runs of characters that stay are cut out of the text whole: from the unit `start` on. A space is owed until something
+  -- follows it, and a joiner after an emoji until it is known whether another emoji does.
+  local letters, marks, owed, emoji, joiner, start = self.letters, self.marks, self.owed, self.emoji, self.joiner, nil
+  while most > 0 do
+    local c, from = units[i], i
+    if not c then break end
+    most, i = most - 1, i + 1
+    if c >= 0xD800 and c < 0xDC00 and units[i] then
+      c = 0x10000 + (c - 0xD800) * 0x400 + units[i] - 0xDC00
       i = i + 1
     end
-    codes[n] = c
-    i = i + 1
-  end
-  at[n + 1] = #units + 1
-  -- Runs of characters that stay are cut out of the text whole: from the character `start` on. A space is owed until
-  -- something follows it.
-  local out, letters, start, owed, marks, emoji = {}, 0, nil, false, 0, false
-  for k = 1, n do
-    local c = codes[k]
     local kind = kind_of(c)
     local keep = kind == nil or kind == TINT
-    if kind == nil then marks, emoji = 0, picture(c)
+    if kind == nil then
+      marks, emoji = 0, false
+      if c >= 0xA9 and (c < 0x3300 or c >= 0x1F000) then most, emoji = most - SEARCH, picture(c) end
+      if joiner and emoji then
+        out[#out + 1] = "\u{200D}"
+        letters = letters + 1
+      end
     elseif kind == TINT then marks = 0
     elseif kind == MARK then
       marks, emoji = marks + 1, false
       keep = marks <= 2
-    elseif kind == SPACE then marks, emoji = 0, false
-    elseif kind == JOINER then
-      if emoji then
-        local next_one = k + 1
-        while codes[next_one] and (kind_of(codes[next_one]) == DROP or kind_of(codes[next_one]) == JOINER) do next_one = next_one + 1 end
-        keep = codes[next_one] ~= nil and picture(codes[next_one])
-        if keep then marks = 0 end
-      end
-      emoji = false
-    end
+    elseif kind == SPACE then marks, emoji = 0, false end
+    if kind == JOINER then joiner, emoji = joiner or emoji, false elseif kind ~= DROP then joiner = false end
     if keep then
       if owed and letters > 0 then
         out[#out + 1] = " "
         letters = letters + 1
       end
       owed, letters = false, letters + 1
-      start = start or k
+      start = start or from
     elseif start then
-      out[#out + 1] = text:sub(at[start], at[k] - 1)
+      out[#out + 1] = text:sub(start, from - 1)
       start = nil
     end
     if kind == SPACE then owed = true end
   end
-  if start then out[#out + 1] = text:sub(at[start]) end
-  if letters == 0 then return nil, "empty" end
-  local line = table.concat(out)
-  if letters > chat.TEXT_MOST or #bytes.to_utf8(line) > chat.TEXT_BYTES then return nil, "too_long" end
-  return line
+  if start then out[#out + 1] = text:sub(start, i - 1) end
+  self.at, self.letters, self.marks, self.owed, self.emoji, self.joiner = i, letters, marks, owed, emoji, joiner
+  if units[i] then return false end
+  self:finish(table.concat(out), letters)
+  return true
+end
+
+-- All of it at once, for a text known to be short: the line, or nil and why.
+function chat.normalize(text)
+  local t = chat.tidy(text)
+  while not t:step(chat.TEXT_BYTES) do end
+  if t.line then return t.line end
+  return nil, t.why
 end
 
 -- ---- what was said --------------------------------------------------------------------------------------------------
@@ -352,6 +370,7 @@ function talk:find(text)
   local at = 0
   repeat
     at = text:find(" ", at + 1, true)
+    if at and at > chat.HANDLE_BYTES + 1 then return best, rest end -- no handle is that long
     local one = self.known[text:sub(1, at and at - 1 or #text):lower()]
     if one then best, rest = one, at and text:sub(at + 1) or "" end
   until not at
@@ -416,11 +435,13 @@ end
 -- World has one numbering of its lines, and so has each region.
 local function key(scope, region) return scope == WORLD and "world" or region end
 
--- What was sent and not answered: nobody will say now whether it arrived. refused(said, reason, retry_ms): the window's.
+-- The session is over. What was sent and not answered: nobody will say now whether it arrived. The window's: over(), and
+-- refused(said, reason, retry_ms).
 local function give_up(self)
   local pending = self.pending
   self.pending = {}
   if self.refused then for _, said in pairs(pending) do self.refused(said, 0, 0) end end
+  if self.over then self.over() end
 end
 
 -- A new session: nothing is subscribed. info: the link's.
@@ -573,10 +594,10 @@ function talk:take(body)
   if take[message.type] then take[message.type](self, message) end
 end
 
--- Says a line (from chat.normalize); a DM goes to `partner`. True when the link took it: the relay answers with the line
--- itself, or why not.
-function talk:say(scope, text)
-  local to = scope == DM and self.partner or nil
+-- Says a line (a tidy one); a DM goes to `partner`. True when the link took it: the relay answers with the line itself, or
+-- why not.
+function talk:say(scope, text, partner)
+  local to = scope == DM and partner or nil
   local cid = self.cid % 0xFFFFFFFF + 1
   if not self.send({ type = "Say", scope = scope, to = to and to.id or 0, cid = cid, flags = 0, text = text }) then return false end
   self.cid, self.pending[cid] = cid, { scope = scope, text = text, to = to and to.id or 0, to_handle = to and to.handle }
