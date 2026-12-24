@@ -49,6 +49,11 @@ local queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
 -- those; 0 for nothing. After `behind` of PATIENCE such frames in a row the next one takes that much less from the link.
 local put_off, owed, behind = 0, 0, 0
 local PATIENCE = 3
+-- Did the last frame leave something in the link? Then reading it goes first, since a link whose inbox is full closes: what
+-- found no room waits PATIENCE_BEHIND frames, and the marks ask for none at all. They get what is left of a frame, in turns
+-- with the poses (`marks_turn`), and may show late.
+local PATIENCE_BEHIND = 8
+local backlog, marks_turn = false, false
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local marks -- the others' arrows on the map, and everybody's pings and waypoints
@@ -81,7 +86,7 @@ end
 
 local function forget_messages()
   queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
-  polled, next_polled, list_body, list, put_off, owed, behind = {}, 1, nil, nil, 0, 0, 0
+  polled, next_polled, list_body, list, put_off, owed, behind, backlog = {}, 1, nil, nil, 0, 0, 0, false
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
@@ -379,9 +384,8 @@ end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
--- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
-local LONG = 1024
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 185, 95, 245, 45, 1500, 7000
+-- (a look costs by the length, so a body longer than any relay that is read, room.longest, gets one at its type first)
 -- (a MemberLeft lets go of what waits of its member, and after it a MemberJoined starts anew)
 local QUEUEING_THIS = { [GONE] = 420, [CAME] = 275 }
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
@@ -389,42 +393,42 @@ local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS]
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
-  local n, most, settings, inbox = 0, room:joined() and ROOM_BODY or LIST_BODY, nil, marks.inbox
+  local n, settings, most, longest = 0, nil, LIST_BODY, LIST_BODY
+  if room:joined() then most, longest = ROOM_BODY, room.longest end
+  backlog = true
   while n < TAKE and work < most_work and not join_waits do
     local body = polled[next_polled]
     if not body then
       polled, next_polled = link:poll(TAKE - n), 1
       body = polled[1]
-      if not body then break end
+      if not body then backlog = false break end
     end
-    next_polled = next_polled + 1
-    n = n + 1
-    local size = #body
-    local glance = settings and size > LONG
-    if glance and size <= most and body:unicode() == SETTINGS then
-      queue[settings] = body -- newer than the ones that wait
-      work = work + REPLACING + size / 16
-    elseif size > most then
-      room.ignored = room.ignored + 1
-      work = work + DROPPING
-    else
-      if glance then settings, work = nil, work + size / 16 end
-      local drop, kind, id = room:skim(body)
-      if drop then
-        if id then
-          work = work + KEEPING + size / 16
-          if inbox.any then
-            marks:sort(body)
-            work = work + marks.SORTING
+    next_polled, n = next_polled + 1, n + 1
+    local size, long = #body, nil
+    if size > longest then
+      if size > most then
+        long, room.ignored, work = RELAYED, room.ignored + 1, work + DROPPING
+      else
+        long, work = body:unicode(), work + REPLACING + size / 16
+        if long == SETTINGS then
+          if settings then queue[settings] = body -- newer than the ones that wait
+          else
+            enqueue(body, SETTINGS)
+            settings, work = places[0][SETTINGS], work + QUEUEING
           end
-        else work = work + DROPPING + size / 16 end
+        elseif long == RELAYED then room.ignored = room.ignored + 1 -- (on whatever channel)
+        else long = nil end
+      end
+    end
+    if not long then
+      local drop, kind, id = room:skim(body)
+      if drop then work = work + (id and KEEPING or DROPPING) + size / 16
       else
         work = work + (QUEUEING_THIS[kind] or QUEUEING) + size / 16
         if kind == LIST then list_body = body
         else
           enqueue(body, kind, id)
           join_waits = kind == JOINED
-          if kind == SETTINGS and size > LONG then settings = places[0][SETTINGS] end
         end
       end
     end
@@ -486,6 +490,10 @@ local function presence(now, work, most_work)
   local at = ffxu.state.room
   -- the poses leave the marks their part; in a frame that is full already the marks do not even look
   local marking = work < most_work and marks:cost(now) or 0
+  if backlog then -- (only when all of it fits into what is left)
+    marks_turn = not marks_turn and marking > 0 and work + marking <= most_work and marks:waits(now)
+    if not marks_turn then marking = 0 end
+  end
   most_work = most_work - marking
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
@@ -502,7 +510,10 @@ local function presence(now, work, most_work)
   end
   local n = room:waits(Place.CHANNEL) and work + seeking + PLACE <= most_work and 1 or 0
   work = work + (seeking + PLACE) * n
-  if marking > 0 then
+  if backlog then
+    if marks_turn then owed = 0 end -- (the poses would ask for room in place of the marks: their turn comes)
+    if work + marks.TICK <= most_work + marking then work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking) end
+  elseif marking > 0 then
     work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking)
     owed = owed + marks.owed
   elseif marks:waits(now) then owed = owed + marks:cost(now) end
@@ -525,13 +536,13 @@ ffxu.on("frame", function()
     window, fixed = costs()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
-    local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
+    local less = behind >= (backlog and PATIENCE_BEHIND or PATIENCE) and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     if list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
     end
-    if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) end
+    if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) else backlog = true end
     work = read_messages(work, WORK - spare - less, MOST_WORK - spare - fixed)
     handover:answer()
     announce:tick()

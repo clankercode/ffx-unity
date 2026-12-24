@@ -53,11 +53,11 @@ end
 -- ---- on the map and in the field -------------------------------------------------------------------------------------
 
 -- What a frame's marks take in steps, measured in EditMode (a test holds every tick to them). TICK: any tick. LOOKING: who
--- is to be seen, and that for each arrow there is or comes. ARROW: one moved. SORTING: a message as it comes. HEARING: one
--- read, and SEEKING it, a member. CHECKING: a look at the pings and waypoints, for each and one more. DRAWING: one of them.
--- TAKING: a mark or an arrow taken away.
+-- is to be seen, and that for each arrow there is or comes. ARROW: one moved. HEARING: one read, and SEEKING it, a member.
+-- CHECKING: a look at the pings and waypoints, for each and one more. DRAWING: one of them. TAKING: a mark or an arrow taken
+-- away.
 marks.TICK, marks.LOOKING, marks.LOOKING_EACH, marks.ARROW = 530, 280, 50, 290
-marks.SORTING, marks.HEARING, marks.SEEKING, marks.CHECKING, marks.DRAWING, marks.TAKING = 110, 560, 42, 110, 330, 150
+marks.HEARING, marks.SEEKING, marks.CHECKING, marks.DRAWING, marks.TAKING = 560, 42, 110, 330, 150
 -- So many arrows move a frame, in turn: with all seven others in sight each still moves on every second frame.
 marks.ARROWS = 4
 -- A member has a ping and a waypoint at most. With so many more standing, which are then of members who left, no mark is
@@ -79,7 +79,7 @@ local AHEAD, NEAR = 30, 20
 local AGAIN_MS = 1000
 local STICKY, DANGER = 1, 1
 -- The room keeps the newest message of a member and channel, and a ping must not push out a waypoint nobody has read. So as
--- they come (marks:sort) the two kinds go to channels of their own in there, which no message from the relay can name.
+-- they come (room:split) the two kinds go to channels of their own in there, which no message from the relay can name.
 local PINGS, POINTS = 0x106, 0x206
 
 -- room: a lib/room.lua room. avatars: lib/avatars.lua, which knows who is to be seen from where we are, and where.
@@ -88,11 +88,12 @@ function marks.new(room, avatars, send, relay_ms)
   room:open(marks.CHANNEL, marks.KIND, marks.MOST)
   room:open(PINGS, marks.KIND, marks.MOST)
   room:open(POINTS, marks.KIND, marks.MOST)
+  room:split(marks.CHANNEL, marks.PING, PINGS, POINTS)
   local self = setmetatable({ room = room, avatars = avatars, send = send, relay_ms = relay_ms, arrows = {}, list = {}, turn = 0,
     -- the pings and waypoints that stand, by marker id and in a list, wherever they are. `wake`: when to look at them all
     -- again (0: something changed). `left` of them are still to look at, from the one at `at` down and round.
     spots = {}, standing = {}, wake = math.huge, left = 0, at = 0, owed = 0, seq = 0, ping_ms = 0, point_ms = 0,
-    inbox = room.opened[marks.CHANNEL], pings = room.opened[PINGS], points = room.opened[POINTS] }, marks)
+    pings = room.opened[PINGS], points = room.opened[POINTS] }, marks)
   self.hear = function(member, body) self:heard(member, body) end
   self:reset()
   return self
@@ -161,15 +162,6 @@ local function stand(self, id, icon, m, ends)
   local spec = spot.spec
   spec.room, spec.x, spec.y, spec.z = m.room, m.x, m.y, m.z
   spot.member, spot.danger, spot.ends, spot.changed, self.wake = self.room.members[id], m.style == DANGER, ends, true, 0
-end
-
--- A body on our channel has just come in: it goes where its kind waits.
-function marks:sort(body)
-  local a, b, c, d = body:unicode(2, 5)
-  local op, of = body:unicode(29), self.room.waiting[a + b * 0x100 + c * 0x10000 + d * 0x1000000]
-  if op == marks.PING then of[PINGS], self.pings.any = body, true
-  else of[POINTS], self.points.any = body, true end
-  of[marks.CHANNEL], self.inbox.any = nil, false
 end
 
 -- The newest ping or waypoint message of a member: a whole Relayed. One that does not read changes nothing, and who only

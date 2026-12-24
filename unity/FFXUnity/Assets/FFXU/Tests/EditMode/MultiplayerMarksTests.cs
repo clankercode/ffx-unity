@@ -997,7 +997,7 @@ function goes(id)
   marks:drop(id)
   avatars.figures[id], avatars.last[id], avatars.seen = nil, nil, room.version
 end
-function hear(body) if room:skim(body) and marks.inbox.any then marks:sort(body) end end
+function hear(body) room:skim(body) end
 ffxu.on('frame', function()
   local cost = marks:cost(clock)
   counted = marks:tick(clock, here, bits, 0, most)
@@ -1148,6 +1148,58 @@ end)
             List<int> outside = Flooded(false, fps, offset, 70), inside = Flooded(true, fps, offset, 70);
             Assert.That(inside[inside.Count - 1], Is.LessThanOrEqualTo(Math.Max(inside[0], 60)), "what waits does not grow");
             for (int i = 0; i < inside.Count; i++) Assert.That(inside[i], Is.LessThanOrEqualTo(outside[i] + 30), "no more waits than outside of a battle, look " + i);
+        }
+
+        /// <summary>
+        /// One member mixes marks into a flood, within what the relay lets one connection send (300 messages and 1 MiB a second, two
+        /// seconds of burst, their own poses among them), while a full room walks and our window is minimised (10 frames a second).
+        /// The marks may not take anything from the reading of the link: what waits there drains, and the link never closes (review 2:
+        /// it closed after 29 to 142 s). Settings come from the host; "junk", relays on a channel nobody reads, from anybody. Once the
+        /// flood is over the marks are right.
+        /// </summary>
+        [Test]
+        public void MarksInAFloodAtTheRelaysLimitsDoNotFillTheInbox([Values("settings", "junk")] string with, [Values(5, 10)] int share)
+        {
+            const int fps = 10, seconds = 180;
+            using var p = new Player(_dir, join: false);
+            p.Join(Everybody.Skip(1).Select(id => Of(id)).ToArray());
+            uint who = with == "junk" ? 20u : 7u; // 7 is the host
+            byte[] flood = with == "junk" ? p.From(who, 3, new byte[3400]) : FakeRelay.RoomUpdated(4, "{\"x\":\"" + new string('x', 4080) + "\"}");
+            double messages = 600, bytes = 2 << 20, poses = 0;
+            var waiting = new List<int>();
+            int k = 0, n = 0, spot = 0;
+            void One(byte[] body) { messages--; bytes -= body.Length; p.Dialer.Say(p.Link, body); }
+            p.MostSteps = 0;
+            for (int i = 0; i < seconds * fps; i++)
+            {
+                for (poses += 15.0 / fps; poses >= 1; poses--)
+                {
+                    n++;
+                    p.Dialer.Say(p.Link, Everybody.Where(id => id != who).Select(id => p.Walk(id, n, 0, 1)).ToArray());
+                    One(p.Walk(who, n, 0, 1));
+                }
+                while (messages >= 1)
+                {
+                    bool mark = ++k % share == 0;
+                    byte[] one = mark ? p.From(who, 6, Mark(Set, (ushort)(k / share), x: k % 400)) : flood;
+                    if (bytes < one.Length) break;
+                    if (mark) spot = k % 400;
+                    One(one);
+                }
+                p.Leader(i * 0.5f);
+                p.Frame(1000.0 / fps);
+                Assert.That(p.Link.Over, Is.False, $"the link closed after {i / fps} s; waiting before: {string.Join(" ", waiting)}");
+                messages = Math.Min(600, messages + 300.0 / fps);
+                bytes = Math.Min(2 << 20, bytes + (double)(1 << 20) / fps);
+                if (i % (30 * fps) == 5 * fps) waiting.Add(p.Link.Stats().Waiting);
+            }
+            waiting.Add(p.Link.Stats().Waiting);
+            TestContext.Out.WriteLine($"{with} at the limits, 1 in {share} a mark, {fps} fps: most {p.MostSteps} steps, waiting {string.Join(" ", waiting)}");
+            Assert.That(waiting[waiting.Count - 1], Is.LessThanOrEqualTo(60), "what waited is read: " + string.Join(" ", waiting));
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            p.Frames(30, 1000.0 / fps);
+            Assert.That(p.Marker("waypoint-" + who)?.Field.x, Is.EqualTo((float)spot), "the newest waypoint, once there is time for it");
+            Assert.That(p.Markers.Split(' ').Count(m => m.StartsWith("player-")), Is.EqualTo(7), "and everybody who plays");
         }
 
         /// <summary>
