@@ -798,6 +798,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(e.ListBoxes[i].parent!, on);
                 if (!on) continue;
                 bool found = i < n && rows![i].Found;
+                e.ListBoxes[i].style.visibility = i < n ? Visibility.Visible : Visibility.Hidden; // the note is no entry (lane B610)
                 e.ListBoxes[i].EnableInClassList("pc-mod-list-box-on", found);
                 e.ListBoxes[i].style.backgroundColor = found ? new UnityEngine.Color(1f, 1f, 1f, 0.85f) : UnityEngine.Color.clear;
                 e.ListTexts[i].EnableInClassList("pc-mod-list-missing", !found);

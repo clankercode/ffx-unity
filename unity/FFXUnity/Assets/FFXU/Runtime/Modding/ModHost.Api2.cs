@@ -599,7 +599,7 @@ namespace FFXU.Modding
 
         /// <summary>Updates one element by id without allocating on unchanged values (also called directly by allocation tests).
         /// False when there is no such element, or when the value is none the element can show (lane B610: tabs and cards
-        /// answered true to anything and changed nothing).</summary>
+        /// answered true to anything and changed nothing; a word for a list, a table or a chart stopped the mod).</summary>
         public bool SetItemValue(Mod m, string windowId, string itemId, DynValue value)
         {
             var w = Find(m, windowId);
@@ -632,6 +632,7 @@ namespace FFXU.Modding
                             int sel = (int)Clamp(value.Number, 0, MaxListRows);
                             changed = sel != item.Selected; item.Selected = sel;
                         }
+                        else if (value.Type != DataType.Table) return false;
                         else changed = Rows(m, item, value, where);
                         break;
                     case ModItemKind.Image:
@@ -640,11 +641,15 @@ namespace FFXU.Modding
                         if (file != item.Text) { item.ImagePath = ImagePath(m, file, where); item.Text = file; changed = true; }
                         break;
                     }
-                    case ModItemKind.Table: changed = ReadTableRows(m, item, value, where, item.Columns.Count); break;
+                    case ModItemKind.Table:
+                        if (value.Type != DataType.Table) return false;
+                        changed = ReadTableRows(m, item, value, where, item.Columns.Count);
+                        break;
                     case ModItemKind.Flow:
                     {
                         // API 48 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
                         // (the holder is the script's own: a table of no script refuses a script's table, so every call threw)
+                        if (value.Type != DataType.Table) return false;
                         var holder = new Table(m.Script);
                         holder.Set(2, value);
                         changed = ReadFlowItem(m, item, holder, where, set: true);
