@@ -36,7 +36,8 @@ namespace FFXU.Modding
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
         // 63 B614 (mp-encounters: shared_battle in mod.toml, ffxu.encounters, encounter_roll, ffxu.field.warp).
         // 66 reserved (ui-api66-foundations: ffxu.ui), 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
-        public const int CurrentApi = 67;
+        // 68 mp-fiends-host (ffxu.field.floor, floor_nearest, floor_step; fiends for ffxu.field.figure).
+        public const int CurrentApi = 68;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
