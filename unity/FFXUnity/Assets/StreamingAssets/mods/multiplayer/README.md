@@ -37,9 +37,9 @@ What is sent, in a Wander room only and while the link is up:
 
 - **No capability is advertised**: both capability bytes of every Pose are 0. Its tail about the Possess mode claims
   nothing: slot 0xFF, key 0.
-- What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
-  a character, or in another room, is hidden, and so is one whose link is lost or who is away: their card says which, and
-  not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
+- What is shown: a member in our room, as a figure with their name and colour (a dark colour is raised until the name can be
+  read, there and in the chat). One who is in a battle, loading or without a character, or in another room, is hidden, and
+  so is one whose link is lost or who is away: their card says which, and not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
   resumed nobody is drawn.
 - The members' cards show the name of each one's place, cut to 60 letters, and "here" for those in our room. Of somebody
   who was in the relay's room before us and stands elsewhere, the name is known only once they change rooms: "Elsewhere"
@@ -122,7 +122,7 @@ or changing a room's settings as its host.
 `main.lua` joins the parts and pumps the link; `lib/proto.lua` the messages, `lib/room.lua` the room, `lib/handover.lua`
 who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/pose.lua` where a player is, `lib/avatars.lua` the figures,
 `lib/place.lua` the places' names, `lib/lobby.lua` the window; `lib/chat.lua` the chat's messages and what was said,
-`lib/chat_ui.lua` its window, `lib/regions.lua` the regions of Spira. Tests: EditMode `MultiplayerModTests`,
+`lib/chat_ui.lua` its window, `lib/ink.lua` colours one can read, `lib/regions.lua` the regions of Spira. Tests: EditMode `MultiplayerModTests`,
 `MultiplayerPresenceTests` and `MultiplayerChatTests` (`FFXU_TEST_CHAT_VECTORS` names the relay's `docs/chat-vectors.json`;
 `tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
 `FFXU_TEST_PRESENCE_VECTORS` names the relay's `docs/presence-vectors.json`).

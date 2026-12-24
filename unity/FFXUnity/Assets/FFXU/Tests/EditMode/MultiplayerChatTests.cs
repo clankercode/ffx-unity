@@ -1416,6 +1416,84 @@ namespace FFXU.Tests
             Assert.That(RemoteFigures.All, Is.Empty);
         }
 
+        // ---- the colours players pick --------------------------------------------------------------------------------
+
+        /// <summary>Relative luminance as WCAG has it, of an RRGGBBAA number; and its contrast on the window's ground (ModWindows.BackOpaque).</summary>
+        private static double Luminance(uint rgba)
+        {
+            double Linear(uint v) => v / 255.0 <= 0.04045 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+            return 0.2126 * Linear(rgba >> 24) + 0.7152 * Linear(rgba >> 16 & 255) + 0.0722 * Linear(rgba >> 8 & 255);
+        }
+        private static double OnTheWindow(uint rgba) => (Luminance(rgba) + 0.05) / (Luminance(0x0D242DFF) + 0.05);
+        private static uint Rgba(Color32 c) => (uint)(c.r << 24 | c.g << 16 | c.b << 8 | c.a);
+
+        private static readonly uint[] DarkColours = { 0x101010FF, 0x3A2A6AFF, 0x000000FF, 0x0000FFFF, 0x800000FF, 0x10101000 };
+        private static readonly uint[] Palette = { 0x4FC3F7FF, 0xFFB74DFF, 0xBA68C8FF, 0x81C784FF, 0xF06292FF, 0xFFF176FF, 0x4DB6ACFF, 0xE57373FF };
+
+        /// <summary>A name in near black or deep purple could not be read, in the window or over a head at night.</summary>
+        [Test]
+        public void ANameCanBeReadWhateverColourItsOwnerPicked()
+        {
+            foreach (uint color in DarkColours.Concat(Palette))
+            {
+                using var p = new Player(_dir);
+                p.Stand();
+                p.Join("BCDF", new FakeRelay.Member(12, "Auron", color));
+                p.Say(PoseOf(12, 1, model: 3));
+                p.Say(Said(World, 1, "hello", from: 12, handle: "Auron", color: color));
+                p.Frames(20);
+                uint name = p.Window("chat").Items.First(i => i.Text == "Auron").Color;
+                uint tag = Rgba(RemoteFigures.All.Single().Color);
+                p.Key();
+                Submit(p, "/who");
+                p.Say(FakeRelay.Body(0x97, w => { w.Write((ushort)1); w.Write((byte)1); w.Write(12u); FakeRelay.Str(w, "Auron"); w.Write(color); w.Write((byte)0); w.Write((byte)3); }));
+                p.Frames(20);
+                uint badge = p.Item("players").Cards[0].BadgeColor;
+                foreach (var (where, shown) in new[] { ("the window", name), ("over the head", tag), ("in Who's list", badge) })
+                {
+                    string what = $"{color:x8} {where}: {shown:x8}";
+                    if (Palette.Contains(color)) Assert.That(shown, Is.EqualTo(color), what + ", a colour of the relay's own stays as it is");
+                    Assert.That(OnTheWindow(shown), Is.GreaterThanOrEqualTo(4.5), what);
+                    Assert.That(shown & 255, Is.EqualTo(255u), what + ", not see-through");
+                }
+                Assert.That((tag, badge), Is.EqualTo((name, name)), "the same everywhere");
+                if (color == 0x0000FFFF) Assert.That(name >> 8 & 255, Is.GreaterThan(name >> 24), "still a blue");
+            }
+        }
+
+        /// <summary>Sixteen in the room with a dark colour of their own each, new ones at each join, all walking, talking and in Who's list.</summary>
+        [Test]
+        public void ARoomOfNewDarkColoursStaysUnderTheFreeSteps()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Frames(20);
+            p.Key();
+            uint next = 0x01010100;
+            ulong mid = 1, seq = 1;
+            for (int round = 0; round < 30; round++)
+            {
+                var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i, next += 0x00010100)).ToArray();
+                p.Say(FakeRelay.RoomLeft(0));
+                p.Pick("scope", "0");
+                p.Dialer.Say(p.Link, new[] { Player.Room(round % 2 == 0 ? "BCDG" : "BCDF", more), FakeRelay.ReplayDone(0) }
+                    .Concat(more.Select(m => PoseOf(m.Id, seq++))).Concat(more.Select(m => Said(Party, mid++, "a line", m.Id, m.Name, color: m.Color ^ 0x02000000, seq: seq++)))
+                    .Concat(Enumerable.Range(0, round)
+                        .Select(n => PoseOf(more[n % 14].Id, seq++))).ToArray());
+                p.Frame(round % 3 == 0 ? 250 : 16);
+                p.Frames(30);
+                Submit(p, "/who");
+                p.Say(FakeRelay.Body(0x97, w =>
+                {
+                    w.Write((ushort)50); w.Write((byte)50);
+                    for (uint i = 0; i < 50; i++) { w.Write(100 + i); FakeRelay.Str(w, "Somebody " + i); w.Write(next += 0x00010100); w.Write((byte)0); w.Write((byte)3); }
+                }));
+                p.Frames(20);
+            }
+            TestContext.Out.WriteLine($"new dark colours, 16 in the room: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
         // ---- who is there, blocks, DMs -------------------------------------------------------------------------------
 
         private static string Who(string prefix) => FakeRelay.Hex(FakeRelay.Body(0x14, w => { FakeRelay.Str(w, prefix); w.Write((byte)0); }));

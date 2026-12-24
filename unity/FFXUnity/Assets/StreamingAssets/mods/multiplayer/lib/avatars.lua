@@ -6,6 +6,7 @@
 -- so that everybody sees the same: the place among those who play, in join order, round the seven. So when somebody leaves,
 -- each player after them moves up one, once; to keep the old one here would show another figure than all others see.
 local Pose = require("lib.pose")
+local Ink = require("lib.ink")
 local avatars = {}
 avatars.__index = avatars
 
@@ -71,12 +72,12 @@ function avatars:show(member, p, new)
   local visible = p.room == self.here and bit32.band(p.state, AWAY) == 0 and not member.gone
   if not f then
     if not new then return end -- with the next pose
-    f = { model = model, name = member.name, color = member.color, visible = visible }
+    f = { model = model, name = member.name, picked = member.color, color = Ink.of(member.color), visible = visible }
     f.handle = self.make(f)
     if not f.handle then return end -- refused: the next pose asks again
     self.figures[id] = f
-  elseif f.model ~= model or f.visible ~= visible or f.name ~= member.name or f.color ~= member.color then
-    f.model, f.name, f.color, f.visible = model, member.name, member.color, visible
+  elseif f.model ~= model or f.visible ~= visible or f.name ~= member.name or f.picked ~= member.color then
+    f.model, f.name, f.picked, f.color, f.visible = model, member.name, member.color, Ink.of(member.color), visible
     f.handle:set(f)
   end
   if new then f.handle:pose(p) end
