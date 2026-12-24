@@ -1,4 +1,4 @@
-ready 79d962d0099d421f2654ae1c52c8d2368666f30d (review 1 fixed; see "After Review 1")
+ready c7af2f56dd79f368adaf2d057231cb3d0b552216 (reviews 1 and 2 fixed; see "After Review 2")
 
 # B614 mp-encounters: mod API 63
 
@@ -24,7 +24,7 @@ ready 79d962d0099d421f2654ae1c52c8d2368666f30d (review 1 fixed; see "After Revie
 - **If the C# side goes silent for 10 s**, the native side lets go of both by itself.
 - **Story battles and formations a script forces** are neither stopped nor held.
 - **Room, entrance and label are checked natively** against the game's own tables. Rooms 23, 348, 349 and 399 are
-  refused (since review 1 also 0 to 2, 292 and 393 to 398).
+  refused (since review 1 also 0 to 2, 292 and 393 to 398; since review 2 also 365, 230, 240, 321 and 352).
 
 ## Checks
 
@@ -113,7 +113,7 @@ live check.
   title's and three test events do. Rooms use native 0x00aa, bit 0 of ctrl work 0's `+0x210`, in 58 events. `enabled()`
   reads both.
 - **Finding 4 on the C# side:** a -1 used to throw, which would have stopped the mod. The mod now gets `false` and the reason.
-  That catch has no test of its own.
+  (Since review 2 that catch has its tests.)
 
 ### Weights in the shipped table
 
@@ -178,3 +178,88 @@ probe asked before the field was up and showed nothing; this is the second.
 
 `fix1-*` in `.scratch/mp-encounters/` (check logs, the scripts and the probe), and the logs of three runs in `.scratch/xleft/`
 (`20261224-2151` to `2153`). The run folders on x-left are emptied; the player there stays for the next review.
+
+## After Review 2
+
+All four findings are fixed. The last code commit is c7af2f56d.
+
+| # | Commit | What changed |
+| --- | --- | --- |
+| 8 Major | c7af2f56d | No mod warps to room 365: "room 365 is a scene with no way out" |
+| 9 Minor | c7af2f56d | No mod warps to rooms 230, 240, 321 and 352: "room 230 is a leftover the game never leads to" |
+| 10 Minor | 1cf784316 | The reading of a warp's answer takes the native call as an argument, so a test can answer -1 |
+| 11 Minor | 1cf784316 | `zone` gives `nil, why` after a native fault, and the mod runs on |
+
+- **No list to forget:** a new test reads the script of every room a warp accepts from the player's archive. Each must have a
+  map change to another room a mod may name. Before the fix it named 365, and 240 as well: that script has no map change
+  either.
+- **What that test cannot see:** whether the player reaches the exit. The scripts of 230 and 352 have exits, and review 2
+  got no control there. Those two and 321 are refused by number.
+- **The player's own room graph still goes to all five rooms.** Only what a mod names is refused.
+- **`docs/modding.md`** names the five rooms. The live self-check now asks for them, and wants each refusal to be about the
+  room ("room N ..."), not about the moment.
+
+### Red, then green
+
+| Tests | Before | After |
+| --- | --- | --- |
+| `a_mod_goes_to_no_leftover_room_and_to_no_dead_end` | failed: `Ok((230, 0))` | ok |
+| `every_room_a_mod_may_name_has_a_way_out_in_its_script` | failed: `[(240, "mmmc0000"), (365, "maca0500")]`, 322 rooms accepted | ok |
+| `AFaultInANativeZoneIsAReasonAndDoesNotStopTheMod`, the two cases with -1 | failed: `update: InvalidOperationException: panic in native plugin` | passed |
+| `AFaultInANativeWarpIsAReasonAndDoesNotStopTheMod`, the two cases with -1 | failed the same way | passed |
+
+- The first test stopped at its first room, 230. Its lines for 240, 321, 352 and 365 were not seen failing one by one.
+- The warp's catch was there before this round. For the failing run I left it out of the new method, to show that the test
+  notices.
+
+### Checks
+
+At c7af2f56d, unless a row says otherwise.
+
+| Check | Result |
+| --- | --- |
+| `tools/native.sh test linux -p ffx-unity-core --lib -- encounter map_jump`, before the fix | 34 passed, 2 failed |
+| The same after it | 36 passed, 0 failed, 0 ignored; 0 game-gated tests skipped |
+| `tools/native.sh clippy` | exit 0, no warnings |
+| `tools/native.sh build linux`, `install-unity linux` | ok |
+| `ffxu_` exports after `sort -u`: Linux at c7af2f56d, Windows as last built at 79d962d00 | 362 each, the same names; no export line changed in between |
+| `tools/native.sh build windows` | not run: stopped after 22 minutes in the build queue |
+| `tools/unity.sh check` (started before the last commit, with the same C# files) | ok |
+| `tools/check-test-filter.py` with the brief's filter | ok, selects the 1 new class |
+| EditMode `ModEncountersTests`, before the fix | 75 passed, 4 failed |
+| EditMode, the brief's filter | 741 passed, 0 failed, 1 skipped (`Api41EveryField...`, needs `FFX_GAME_DIR`) |
+| of those, `ModEncountersTests` | 79 passed |
+| `tools/check-privacy.py` | clean |
+| Player linux64, built on x-left | ok, with this lane's plug-in |
+| `--selftest-encounters`, developer save 64, hidden and muted on x-left | PASS on the first run; the log scan finds 0 error lines |
+
+From the live run (`20261224-231516-1997112.log`):
+
+```
+ffx encounters: in the field: warp 365 0 false room 365 is a scene with no way out
+ffx encounters: in the field: warp 230 0 false room 230 is a leftover the game never leads to
+ffx encounters: in the field: warp 240 0 false room 240 is a leftover the game never leads to
+ffx encounters: in the field: warp 321 0 false room 321 is a leftover the game never leads to
+ffx encounters: in the field: warp 352 0 false room 352 is a leftover the game never leads to
+ffx encounters: warp 136 1 true: in room 136, entrance 1, /map/bika/bika01/
+ffx selftest: PASS (selftest-encounters: off for a walk and back with the mod's stop, a held battle by itself, warps refused and taken)
+```
+
+### Not verified
+
+- The full native suite was not run again, only the filter above.
+- **The Windows library was not rebuilt this round.** The one in `.build/native/windows` is from 79d962d00, so it still accepts the
+  five rooms. A Windows package needs `tools/native.sh build windows` first.
+- No real panic was seen. The tests answer -1 in the native side's place.
+- The accepted rooms were checked by their scripts, not by going there.
+
+### For the lead
+
+- `IModEncounters.EncounterZone` has a second argument now, `out string why`. Another class that implements the interface has
+  to follow.
+- `git merge-tree` with `ffxu-dev` (f47c7f904) names the same four files as after review 1. I did not merge.
+
+### Left in `.scratch/`
+
+`fix2-*` in `.scratch/mp-encounters/` (logs, scripts and the tests' diff before the fixes) and the live run's log in
+`.scratch/xleft/`. The run folders on x-left are emptied; the player there stays for the next review.
