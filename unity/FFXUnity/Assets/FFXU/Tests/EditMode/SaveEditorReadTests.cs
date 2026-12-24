@@ -93,6 +93,56 @@ namespace FFXU.Tests
             Assert.That(SaveEditorRead.None, Is.Empty, "and nothing means nothing");
         }
 
+        // An `abilities:N` answer cut off anywhere on its way to a whole one (release 244 and 245 met the first two).
+        private static readonly string[] HalfBuilt =
+        {
+            "{}", "{\"tabs\":null}", "{\"tabs\":[]}", "{\"tabs\":[null]}", "{\"tabs\":[{}]}", "{\"tabs\":[{\"abilities\":null}]}",
+            "{\"tabs\":[{\"abilities\":[null]}]}", "{\"tabs\":[{\"abilities\":[{}]}]}", "{\"tabs\":[{\"abilities\":[{\"cmd\":null}]}]}",
+            "{\"tabs\":[{\"abilities\":[{\"cmd\":12311}]}]}",
+        };
+
+        [Test, TestCaseSource(nameof(HalfBuilt))]
+        public void AnAbilityIsNotThereYetInAHalfBuiltRead(string json)
+        {
+            Assert.That(SaveEditorRead.Ability(JObject.Parse(json), 0x3017), Is.Null, json);
+        }
+
+        [Test]
+        public void AnAbilityIsFoundOnWhicheverPageHoldsIt()
+        {
+            Assert.That(SaveEditorRead.Ability(null, 0x3017), Is.Null, "no read at all is not yet either");
+            var whole = JObject.Parse("{\"tabs\":[{\"abilities\":[{\"cmd\":1,\"learned\":true}]},"
+                + "{\"abilities\":[{\"cmd\":2,\"learned\":true},{\"cmd\":3,\"learned\":false}]}]}");
+            Assert.That((bool?)SaveEditorRead.Ability(whole, 1)["learned"], Is.True);
+            Assert.That((bool?)SaveEditorRead.Ability(whole, 3)["learned"], Is.False);
+            Assert.That(SaveEditorRead.Ability(whole, 4), Is.Null, "an ability on none of the pages");
+        }
+
+        [Test]
+        public void AHalfBuiltAbilitiesReadIsAskedAgainUntilTheRowIsThere()
+        {
+            // release 244: `Learned` read the section right after the "forget" edit
+            var answers = new System.Collections.Generic.Queue<JObject>();
+            answers.Enqueue(null);
+            foreach (string json in HalfBuilt) answers.Enqueue(JObject.Parse(json));
+            answers.Enqueue(JObject.Parse("{\"tabs\":[{\"abilities\":[{\"cmd\":12311,\"learned\":false}]}]}"));
+            int notYet = answers.Count - 1;
+            JObject row = null;
+            IEnumerator reading = SaveEditorRead.ReadingAbility(() => answers.Dequeue(), 12311, () => 0.0, 3.0, json => row = json);
+            Assert.That(Frames(reading, () => 0.0), Is.EqualTo(notYet), "a frame for each read that is not whole");
+            Assert.That((bool?)row["learned"], Is.False, "the row of the read that was");
+        }
+
+        [Test, TestCaseSource(nameof(HalfBuilt))]
+        public void AnAbilitiesReadThatStaysHalfBuiltGivesUpAtItsBound(string json)
+        {
+            double now = 0.0;
+            JObject row = new JObject();
+            IEnumerator reading = SaveEditorRead.ReadingAbility(() => JObject.Parse(json), 12311, () => now += 0.25, 3.0, got => row = got);
+            Assert.That(Frames(reading, () => now), Is.EqualTo(11), "asked until the three seconds were used up");
+            Assert.That(row, Is.Null, "the step then ends in its FAIL line");
+        }
+
         [Test]
         public void WithoutAGameThereIsNoReadAndNothingToSay()
         {

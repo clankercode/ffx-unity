@@ -64,7 +64,8 @@ struct Event {
     a: u32,
     b: u32,
     c: u32,
-    reserved: u32,
+    /// A menu point's number (lane B606).
+    point: u32,
 }
 const START: u32 = 1;
 const TURN: u32 = 2;
@@ -302,7 +303,7 @@ fn has_game(test: &str) -> bool {
 fn play_capture(folder: &Path) {
     let p = Play::boot(folder);
     assert!(p.start().is_none(), "nothing tapped before a battle");
-    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x02) }, 0, "ParityV2 is refused");
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x02) }, 0, "ParityV2 alone is refused");
     assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
     assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
     // the game's own memory as it stood before the update the battle started in
@@ -396,7 +397,7 @@ fn play_turns(folder: &Path) {
     let end = events[events.len() - 1];
     eprintln!("menu points: {menus:?}; end {end:?}");
     assert_eq!(events.iter().filter(|e| e.kind == END).count(), 1, "one end");
-    assert_eq!((end.kind, end.turn, end.reserved), (END, told.len() as u32, 0));
+    assert_eq!((end.kind, end.turn, end.point), (END, told.len() as u32, 0));
     assert!((1..=3).contains(&end.a), "won, fled or fell, as the game told it: {end:?}");
     p.stop();
 }

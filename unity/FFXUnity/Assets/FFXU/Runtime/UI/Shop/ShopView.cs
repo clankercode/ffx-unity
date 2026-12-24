@@ -1285,7 +1285,7 @@ namespace FFXU.Runtime.UI.Shop
                     return;
                 }
             }
-            _driver.ClickRow(gameIndex, allowConfirm, _state, Time.realtimeSinceStartupAsDouble);
+            _driver.ClickRow(gameIndex, allowConfirm, _state, Time.realtimeSinceStartupAsDouble, jump: true);
         }
 
         private void OnActionClick()
