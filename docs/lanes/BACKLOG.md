@@ -60,6 +60,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.
   Fix: gate `classic()` singleton tests and `c_header_calls_the_library` with a lock/restore or test in a fresh process.
 
+## B610 mod-ui-repairs: LANDED 138e3a63d (lane 8d55b9bdc)
+Fixes all 14 plugin UI review faults (R1–R14: blank chart redraws, `ui.set` on tabs/cards/charts, disabled sections, mouse
+wheel & pad input leaks to cameras/game, `on_key` double-fire, keypad digits in Auto-run search, drag under minimap, resize
+grip corner, window cascade, pad scrolling, cap notices, press-vs-release), card width & body scrollbar, toast avoidance,
+6 doc errors, Completionist all-groups open past 48 items, Save Editor stale rapid presses, and B597 text-field follow-ups
+(a) & (b). Two Opus 5.6 xhigh review rounds: r1 2 majors + 11 minors (all fixed), r2 pass at `49b3b48d3` (0 blockers, 0
+majors, 4 minors). Batch 280 POSTLAND OK: EditMode 1534/1533/0/1.
+Follow-ups (minor, r2): (N1) Character Rename opened by mouse no longer selects the old name (now matches Enter/pad;
+optional select-all in `OpenManual` if missed); (N2) `docs/modding.md` cascade wording; (N3) older `WindowDrag`/`WindowResize`
+`OnPointerMove` multi-button release; (N4) past 16 windows on one spot.
+
 ## ui-api66-foundations (UI API 66 Step 1): LANDED fa319d532 (lane 7359491fb)
 Disjoint foundations for UI API 66 (`API-REQUIREMENTS.md`), in new files only (not yet wired into `ModHost`/`ModWindows`):
 `ModUiTheme.cs` (single Remastered + Classic colour/role/size table, 14-unit floor), `ModUiSchema.cs` (18-kind field table,
@@ -126,11 +137,8 @@ Multiplayer stage 1. Window item `text_input` and `ffxu.ui.focus(window [, id])`
 reaches the game, FFXU's shortcuts, open screens or a mod's bind. Three Opus 5.6 high review rounds: r1 3 majors + 7 minors
 (open FFXU screens still acted on typed keys; a mod could hold the player in a field; a `pc_menu` window took the Esc menu's
 keys), r2 1 major + 3 minors (the airship password screen), r3 pass. Batch 277 (B597, B609, B602 and B603 together) POSTLAND OK: EditMode 1431/1417/0/14, native 1213/0/4.
-Follow-ups (minor, r3): (a) `ModTextFields.cs` LeaveStopped/KeyDown: after the game stops only printable keys count as
-typing, so a field can let go during a held Backspace and the next key presses the recovery screen; count every key-down
-but Esc, Enter and Tab. (b) A field opened from a mod's bound key has no guard for that key, so a held T may start the line
-with "ttt" (by reading): drop characters until the keys held at the focus are up. The chat plugin opens its field this way.
-(c) Owner check once a bundled mod has a field: a real keyboard, dead keys, an input method. No bundled mod uses one yet.
+Follow-ups (minor, r3): (a)–(b) DONE in B610 `mod-ui-repairs` (LANDED `138e3a63d`, batch 280). Remaining: (c) Owner check
+once a bundled mod has a field: a real keyboard, dead keys, an input method. No bundled mod uses one yet.
 
 ## B603 mp-battle-tap: LANDED d401445e7 (lane ce30c85b1)
 Multiplayer stage 1, native, read-only: arm/disarm, the battle's start (seed and block) before it draws, a turn count, the
@@ -152,7 +160,6 @@ multiplayer mod is in a build: the Esc menu over figures, and F7 live. (g) The c
 x-left (round 1: about +1.8 ms main-thread work for 7 figures on x-boss).
 
 ## Multiplayer: smaller notes from the reviews, not yet a lane
-- `ModWindows.cs`: cards stop about 5 px short of buttons and fields (goes to B610 mod-ui-repairs).
 - mp-net: a read-only relay-address API (host[:port]), so the lobby's Server row can name the relay; and an Options row for
   the relay, which today is set by a flag or by hand.
 
