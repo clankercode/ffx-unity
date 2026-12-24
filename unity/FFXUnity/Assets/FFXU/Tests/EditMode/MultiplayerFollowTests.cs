@@ -1001,13 +1001,19 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
                      })
             {
                 Assert.That(settings.Length, Is.InRange(4090, 4096), what);
-                host = Crowd("if again then room:take(again) end follow:tick()", settings);
-                Assert.That(Get(host.Find(Id).Script, "ffxu.json.decode(room.settings_text) ~= nil"), Is.EqualTo("true"), what + " is JSON");
-                host.Find(Id).Script.Globals["body"] = FakeRelay.Text(FakeRelay.RoomUpdated(Hunt, settings));
-                host.Find(Id).Script.DoString("again = proto.decode(body)");
+                host = Crowd("if again then room:take(again) end if busy then room.version = room.version + 1 follow:on_host_pose(7, 97) end follow:tick()", settings);
+                var lua = host.Find(Id).Script;
+                Assert.That(Get(lua, "ffxu.json.decode(room.settings_text) ~= nil"), Is.EqualTo("true"), what + " is JSON");
+                lua.Globals["body"] = FakeRelay.Text(FakeRelay.RoomUpdated(Hunt, settings));
+                lua.DoString("again = proto.decode(body)");
                 (most, mean) = Steps(host, 300);
                 TestContext.Out.WriteLine($"4 KiB of settings a frame, {what}: most {most} steps, mean {mean}");
                 Assert.That(most, Is.LessThan(5000), what);
+                // and all at once: they are read for on_room_updated(), and then the host is elsewhere and the members are others
+                lua.DoString("busy = true");
+                (most, mean) = Steps(host, 300);
+                TestContext.Out.WriteLine($"the same with the host elsewhere and other members: most {most} steps, mean {mean}");
+                Assert.That(most, Is.LessThan(6500), what);
             }
 
             // the members' records change all the time: who hunts is found again each frame
