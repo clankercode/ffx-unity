@@ -245,10 +245,10 @@ local MOST_EARLY, MOST_WAITING = 8, 64
 -- The most a Start's block may have packed for us to unpack it (a real one has 3 to 9 KB). The wire allows 32 KiB, but that
 -- many bytes can hold nothing but the work of reading them, more than a frame may do.
 local MOST_UNPACKED = 0x2800
--- The steps there are for the work on a Start. Where one handler does it behind the frame's messages, those come off: READ for each
--- of the other player's, and CROWD in a frame that did not read a crowd, for how many it sent nobody counted (it holds for 128 of
--- them, twice what main.lua takes). A block with no room beside them waits for a frame without.
-local MOST_STEPS, READ, CROWD = 17500, 220, 5120
+-- The steps there are for the work on a Start. Where one handler does it behind the frame's messages, CROWD comes off in a frame
+-- that did not read a crowd, for how many it sent nobody counted (it holds for 128 of them, twice what main.lua takes). A block
+-- with no room beside that waits for a frame without.
+local MOST_STEPS, CROWD = 17500, 5120
 -- What the frame that unpacks a block of that many bytes takes at most. (Measured in EditMode: a step for every 4 bytes of the
 -- save block, for every 16 that are read, and for each block of the stream, the shortest of which has ten bits.)
 local function unpacking(size) return 7100 + math.ceil(size * 0.8625) end
@@ -988,7 +988,7 @@ end
 function blitz:tick(apart)
   local heard, strange, newest = self.heard, self.strange, self.newest
   local spare = apart and MOST_STEPS
-    or heard <= CALM and strange == 0 and MOST_STEPS - heard * READ - (next(self.deaf) and CROWD or 0)
+    or heard <= CALM and strange == 0 and MOST_STEPS - (next(self.deaf) and CROWD or 0)
   -- (nobody stays unread for longer than the frame that was for)
   if heard > 0 or strange > 0 or next(self.deaf) then self:count_anew() end
   local match = self.match
