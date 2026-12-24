@@ -60,11 +60,13 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ChartIsAnotherNameForFlow()
+        public void AKindHasOneNameAndItIsExact()
         {
-            Assert.That(ModUiSchema.TryKind("chart", out var chart), Is.True);
-            Assert.That(chart, Is.SameAs(ModUiSchema.Of(ModUiKind.Flow)));
-            Assert.That(ModUiSchema.TryKind("Text", out _), Is.False, "names are exact");
+            Assert.That(ModUiSchema.TryKind("flow", out var flow), Is.True);
+            Assert.That(flow, Is.SameAs(ModUiSchema.Of(ModUiKind.Flow)));
+            Assert.That(ModUiSchema.TryKind("chart", out _), Is.False, "the requirements have no such kind");
+            Assert.That(Items("{ 'chart', { nodes = {} } }"), Does.StartWith("window 'w', item #1: there is no kind 'chart' (text, row, "));
+            Assert.That(ModUiSchema.TryKind("Text", out _), Is.False);
         }
 
         // API-REQUIREMENTS 6.3. Positions are written as "2:label"; id, disabled and help are every kind's.
