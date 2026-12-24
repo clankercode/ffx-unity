@@ -106,3 +106,75 @@ fn the_stream_agrees_with_the_published_vectors() {
     eprintln!("published private stream draws: {checked} equal");
     assert_eq!(checked, 8 * 16 + 14 + 6);
 }
+
+fn actors(v: &Value) -> Vec<Actor> {
+    let one = |f: &Value| Actor {
+        file: f["file"].as_bool().unwrap(),
+        // -1: it has no such handler
+        action: u8::try_from(f["action"].as_i64().unwrap()).ok(),
+        workers: i8::try_from(f["base"].as_i64().unwrap()).unwrap(),
+    };
+    list(v, "files").iter().map(one).collect()
+}
+
+const fn monster(action: Option<u8>, workers: i8) -> Actor {
+    Actor { file: true, action, workers }
+}
+
+const NOBODY: Actor = Actor { file: false, action: None, workers: 0 };
+const BOTH: u32 = 3;
+
+#[test]
+fn a_files_blocks_and_workers_are_numbered_as_the_game_does() {
+    let none = [None; MONSTERS as usize];
+    assert_eq!(action_workers(&[]), none);
+    assert_eq!(action_workers(&[NOBODY; 20]), none);
+    // blocks go by files, workers by every actor before
+    let some = [NOBODY, monster(Some(2), 5), NOBODY, monster(None, 3), Actor { workers: 4, ..NOBODY }, monster(Some(1), 2)];
+    assert_eq!(action_workers(&some)[..4], [Some(2), None, Some(13), None]);
+    // all eight monsters
+    let full = [monster(Some(1), 4); MONSTERS as usize];
+    assert_eq!(action_workers(&full), std::array::from_fn(|k| Some(4 * k as u32 + 1)));
+    // the game reads the count signed
+    assert_eq!(action_workers(&[monster(Some(0), 9), Actor { workers: -2, ..NOBODY }, monster(Some(3), 1)])[1], Some(10));
+}
+
+#[test]
+fn only_the_worker_of_a_monsters_turn_draws_privately() {
+    let actors = [NOBODY, monster(Some(1), 4), monster(None, 2), monster(Some(2), 3)];
+    let ai = AiStream::new(BOTH, 0, &actors).unwrap();
+    let private: Vec<(u8, u16)> =
+        (0..=0xff).flat_map(|ae| (0..64).map(move |index| (ae, index))).filter(|&(ae, index)| ai.draws(ae, index)).collect();
+    assert_eq!(private, [(0x03, 1), (0x23, 8)], "one worker of each file that takes turns, of manager 3");
+}
+
+#[test]
+fn the_stream_needs_both_parity_rules() {
+    let with = |rules| AiStream::new(rules, 7, &[]).is_some();
+    assert_eq!([0, 1, 2, 3, 0x81, 0x82, 0x83, 0xc3].map(with), [false, false, false, true, false, false, true, true]);
+}
+
+#[test]
+fn who_draws_agrees_with_the_published_vectors() {
+    let Some(doc) = vectors("who draws from the private stream") else { return };
+    let (mut blocks, mut draws) = (0, 0);
+    for case in list(&doc, "actionWorkers") {
+        let found = action_workers(&actors(case));
+        for (block, want) in case["workers"].as_object().unwrap() {
+            let want = u32::try_from(want.as_i64().unwrap()).ok();
+            assert_eq!(found[block.parse::<usize>().unwrap()], want, "{}: block {block}", case["name"]);
+            blocks += 1;
+        }
+    }
+    for case in list(&doc, "drawTest") {
+        let on = |key: &str| case[key].as_bool().unwrap();
+        let rules = if on("v2") { BOTH } else { u32::from(RULE_PARITY_V1) };
+        // before the restore and after the end there is no stream
+        let ai = on("open").then(|| AiStream::new(rules, 0, &actors(case))).flatten();
+        let (ae, index) = (word(&case["ae"]) as u8, number(&case["index"]) as u16);
+        assert_eq!(ai.is_some_and(|ai| ai.draws(ae, index)), on("private"), "{}", case["name"]);
+        draws += 1;
+    }
+    eprintln!("published workers: {blocks} blocks and {draws} draws equal");
+    assert_eq!((blocks, draws), (15, 18));
+}
