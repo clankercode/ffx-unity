@@ -192,6 +192,8 @@ namespace FFXU.Modding
         public int WindowsShown => _windows?.Shown ?? 0;
         /// <summary>Lane B320 (API 14): retained HUD groups / bars / plates shown now (for the self-test).</summary>
         internal ModHudView HudView => _hudView;
+        /// <summary>For the self-tests: the mods' windows as drawn (null while no mod has one).</summary>
+        internal ModWindows WindowsView => _windows;
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
         internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
@@ -723,7 +725,21 @@ namespace FFXU.Modding
                 _hudViewForWords = false;
             }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
+            ToastsClearOfWindows();
             WorldLabels62(s, baseHidden || nameEntryOpen || _sphereOpen); // lane B602
+        }
+
+        private readonly List<FFXU.Runtime.UI.HudKeepOut> _toastKeepOuts = new List<FFXU.Runtime.UI.HudKeepOut>(16);
+
+        /// <summary>Lane B610: the pickup feed (toasts too) draws over the mods' windows, so while a row shows it stands clear
+        /// of them. With none it is back at its own place, where the next one shows.</summary>
+        private void ToastsClearOfWindows()
+        {
+            if (_feed == null) return;
+            if (_feed.Count == 0) { _feed.BackToPlace(); return; }
+            _toastKeepOuts.Clear();
+            _windows?.CollectAnchoredKeepOuts(_feed.Layer, _toastKeepOuts);
+            _feed.KeepClear(_toastKeepOuts);
         }
 
         /// <summary>Lane B602 (API 62): the labels mods stand in the field; the view is there only while a mod holds one.</summary>
@@ -990,6 +1006,7 @@ namespace FFXU.Modding
             _panels = null;
             _windows?.Dispose();
             _windows = null;
+            _feed?.BackToPlace(); // lane B610: the game's own pickups still show there
             _hudView?.Dispose();
             _hudView = null;
             _hudViewForWords = false;
@@ -1771,6 +1788,9 @@ namespace FFXU.Modding
                 var e = keys[i];
                 if ((int)e.Key < 1 || (int)e.Key > k.allKeys.Count) continue;
                 if (!k[e.Key].wasPressedThisFrame || FfxuKeys.IsKeyBlocked(k, e.Key)) continue;
+                // lane B610: over a window of the same mod with on_key the press goes there, once (Smarter Autobattle's panel
+                // paused in both and so in neither)
+                if (_windows != null && _windows.TakesKeysOf(e.ModId)) continue;
                 _host.BoundKey(e.ModId, e.Name);
                 if (keys.Count <= i || keys[i] != e) break; // the handler reloaded or released keys
             }

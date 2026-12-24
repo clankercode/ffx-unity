@@ -457,7 +457,7 @@ namespace FFXU.Runtime.AirshipMap
                 if (pad.buttonSouth.wasPressedThisFrame) Confirm();
                 if (pad.buttonEast.wasPressedThisFrame) Back();
                 if (pad.buttonNorth.wasPressedThisFrame) ShowOverview(snap: false);
-                float zoom = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+                float zoom = (ModWindowInput.RightTrigger ? 0f : pad.rightTrigger.ReadValue()) - (ModWindowInput.LeftTrigger ? 0f : pad.leftTrigger.ReadValue());
                 if (Mathf.Abs(zoom) > 0.05f) Zoom(1f - zoom * Time.unscaledDeltaTime);
             }
             if (dir != Vector2.zero && (uint)_active < (uint)_screenPts.Length)
@@ -481,7 +481,7 @@ namespace FFXU.Runtime.AirshipMap
                     Confirm();
                 }
                 if (UI.PcMenuRouting.MouseBackPressed(mouse)) Back(); // lane B587: right click too, the one rule
-                Vector2 scroll = mouse.scroll.ReadValue();
+                Vector2 scroll = ModWindowInput.Wheel ? Vector2.zero : mouse.scroll.ReadValue(); // lane B610: over a mod window it is the window's
                 if (Mathf.Abs(scroll.y) > 0.01f) Zoom(scroll.y > 0f ? 0.9f : 1.1f);
             }
         }
