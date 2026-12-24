@@ -1484,6 +1484,8 @@ namespace FFXU.Runtime.UI
             if (_subtitleScale != null && _subtitleScale.Slider.Editing) { _subtitleScale.Slider.CancelEntry(); return; }
             if (_relay != null && _relay.Editing) { _relay.Cancel(); Refresh(ModsPageIndex, false); }
         }
+        /// <summary>The Multiplayer relay row, for the self-check.</summary>
+        internal PcMenuTextRow RelayRowForTest => _relay;
         /// <summary>EditMode tests: the relay row's text, as typing it would leave it.</summary>
         internal void SetEntryTextForTest(string text) => _relay.SetTextForTest(text);
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
