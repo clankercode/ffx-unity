@@ -265,14 +265,14 @@ rest and scrolls (mouse wheel, scrollbar, gamepad Right Stick Y), and brings a n
 follows the list is shown whole while it asks for no more than 55% of that screen; a taller rest is cut there, the
 window's body scrolls for it, and the list keeps its share (45%). The pad's stick scrolls a list that has at least as
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
-gives a list that room; in one whose body scrolls (`max_height`, a resizable window, from API 66 a `height` too) the host does, against the
-window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
-fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537), and in a window
-of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at every size the
-player drags the window to (`max_height`, where a mod gives one, stays its cap), and what follows it never takes the
-room of three of its cards. The words of a row wrap inside the list, at its spaces (a word too
-long for the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's
-edge. A button's own label wraps the same way inside the button.
+gives a list that room; in one whose body scrolls (`max_height`, a resizable window, from API 66 a `height` too) the
+host does, against the window's `max_height` rather than the window as it stands, so a list grows back when the layer
+grows. A list that fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537),
+and in a window of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at
+every size the player drags the window to (`max_height`, where a mod gives one, stays its cap), and what follows it
+never takes the room of three of its cards. The words of a row wrap inside the list, at its spaces (a word too long for
+the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's edge. A
+button's own label wraps the same way inside the button.
 
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
@@ -3932,11 +3932,12 @@ of it.
   buttons.
 - **Narrow windows and columns.** A choice or a number with too little room beside its label stands under it. With less
   still a number's track goes (its buttons and value stay), and so do a choice's `‹` and `›` (its box still opens).
-- **Keyboard and pad.** While the mouse is in use and the pointer is on a control, the player's Confirm presses it
-  (a checkbox, a choice, an open choice's option) and Left and Right step it (a choice, a number; held, a number
-  repeats). Its label and its value are parts of it. A mouse that has lain still for 2.5 s is not in use. Neither the game nor FFXU gets that press. The control has a gold frame meanwhile. Over the Esc menu and
-  beside the password screen the keys stay that screen's, and the mouse alone works a control. There is no cursor that
-  walks from item to item yet, so a control is always reached with the pointer.
+- **Keyboard and pad.** While the mouse is in use and the pointer is on a control, the player's Confirm presses it (a
+  checkbox, a choice, an open choice's option) and Left and Right step it (a choice, a number; held, a number repeats).
+  Its label and its value are parts of it. A mouse that has lain still for 2.5 s is not in use. Neither the game nor
+  FFXU gets that press. The control has a gold frame meanwhile. Over the Esc menu and beside the password screen the
+  keys stay that screen's, and the mouse alone works a control. There is no cursor that walks from item to item yet, so
+  a control is always reached with the pointer.
 
 ### Items that hold items
 
@@ -3996,10 +3997,10 @@ items. `items` cannot be set: draw the window again.
 ### `ffxu.ui.confirm(spec)`: a question
 
 `{ title =, text =, ok =, cancel =, danger =, on_ok =, on_cancel = }`; `title` and `on_ok` are needed. FFXU draws the
-box over everything of the mods', holds the game's input, and starts on Cancel. It opens only inside a handler the player
-caused (a click, a change, a key, a menu row), one at a time, and not from an `on_cancel`: else it returns nil and why.
-It goes without an answer when its mod stops or something covers the screen. A text field the player was typing in has the
-keys again after it, unless the handler gives them to another (`ffxu.ui.focus`).
+box over everything of the mods', holds the game's input, and starts on Cancel. It opens only inside a handler the
+player caused (a click, a change, a key, a menu row), one at a time, and not from an `on_cancel`: else it returns nil
+and why. It goes without an answer when its mod stops or something covers the screen. A text field the player was
+typing in has the keys again after it, unless the handler gives them to another (`ffxu.ui.focus`).
 
 ### `ffxu.clipboard.set(text)`: copy
 
