@@ -1,5 +1,6 @@
 -- Chat with the others over the relay (its protocol document, section 6): the messages, and the rules for a line's text.
 -- Chat is the relay's own service, not a room channel: a line goes to the relay, which hands it to whoever may hear it.
+local Ink = require("lib.ink")
 local bytes = ffxu.bytes
 local chat = {}
 
@@ -333,6 +334,7 @@ talk.__index = talk
 -- Our side of the chat. send(message): true when the link took it. changed(scope): there is something new to see.
 -- on: the player's setting; asked: this link was opened with chat asked for; able: and the relay gave it; granted: and it is on.
 -- lines[scope]: { text, handle, name, color, from, to, mine, history } in the order they came; without a handle it is nobody's.
+-- color: "#rrggbb", as it is drawn.
 -- name: the handle in lower case, as blocks go by it.
 function chat.new(send, changed)
   chat.talk = setmetatable({ send = send, changed = changed or function() end, on = false, asked = false, able = false, granted = false, listen = 0, cid = 0, pending = {},
@@ -537,7 +539,7 @@ function take.Said(self, m)
   self:met(m.from, m.handle)
   if m.from ~= self.me and self:is_blocked(m.handle) then return end
   local line = { text = m.text, name = m.handle:lower(), from = m.from, to = m.to, mine = m.from == self.me, history = history }
-  if m.from ~= 0 then line.handle, line.color = m.handle, m.color end
+  if m.from ~= 0 then line.handle, line.color = m.handle, Ink.hex(m.color) end
   if line.mine then
     local said = self.pending[m.cid]
     self.pending[m.cid] = nil

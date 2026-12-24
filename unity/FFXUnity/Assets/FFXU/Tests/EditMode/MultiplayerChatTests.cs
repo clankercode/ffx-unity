@@ -755,6 +755,19 @@ namespace FFXU.Tests
         private static byte[] Refused(uint cid, byte reason, uint retry = 0) =>
             FakeRelay.Body(0x96, w => { w.Write(cid); w.Write(reason); w.Write(retry); });
 
+        /// <summary>Loading has 100 ms, and past the free steps a busy machine alone can stop the mod there. What can wait is worked out at its first use.</summary>
+        [Test]
+        public void LoadingTheModStaysUnderTheFreeSteps()
+        {
+            var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0) { StoreFolder = Path.Combine(_dir, "stores") };
+            host.LoadAll(Path.Combine(_dir, "mods"), Bundled);
+            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            long steps = host.Find(Id).Budget.Steps;
+            host.UnloadAll();
+            TestContext.Out.WriteLine($"the mod loads in {steps} steps");
+            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
         [Test]
         public void ChatIsAskedForOnlyWhenThePlayerTurnedItOn()
         {
@@ -1532,6 +1545,32 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>Colours all over the cube and those next to the least brightness, where next to no white is mixed in.</summary>
+        [Test]
+        public void EveryColourIsLiftedJustEnough()
+        {
+            var of = Libraries().DoString("return function(list) local ink, out = require('lib.ink'), {} for i, c in ipairs(list) do out[i] = ink.of(c) end return out end").Function;
+            var colours = new List<uint>();
+            for (uint r = 0; r < 256; r += 15)
+                for (uint g = 0; g < 256; g += 15)
+                    for (uint b = 0; b < 256; b += 51) colours.Add(r << 24 | g << 16 | b << 8 | 0xFF);
+            for (uint r = 0; r < 256; r++) // the last green for this red that is under the floor
+                for (uint g = 255; g > 0; g--)
+                    if (OnTheWindow(r << 24 | g << 16 | 0xFF) < 4.5) { colours.Add(r << 24 | g << 16 | 0xFF); break; }
+            var list = new Table(of.OwnerScript);
+            foreach (uint c in colours) list.Append(DynValue.NewNumber(c));
+            var got = of.Call(DynValue.NewTable(list)).Table;
+            for (int i = 0; i < colours.Count; i++)
+            {
+                uint color = colours[i], lifted = (uint)got.Get(i + 1).Number;
+                string what = $"{color:x8} to {lifted:x8}";
+                Assert.That(OnTheWindow(lifted), Is.GreaterThanOrEqualTo(4.5), what);
+                if (OnTheWindow(color) >= 4.51) Assert.That(lifted, Is.EqualTo(color), what);
+                else Assert.That(OnTheWindow(lifted), Is.LessThan(4.62), what + ", no more than it takes");
+                for (int shift = 8; shift < 32; shift += 8) Assert.That(lifted >> shift & 255, Is.GreaterThanOrEqualTo(color >> shift & 255), what);
+            }
+        }
+
         /// <summary>Sixteen in the room with a dark colour of their own each, new ones at each join, all walking, talking and in Who's list.</summary>
         [Test]
         public void ARoomOfNewDarkColoursStaysUnderTheFreeSteps()
@@ -1572,7 +1611,8 @@ namespace FFXU.Tests
         private static byte[] WhoList(int total, params (uint Id, string Handle, byte Region, byte Flags)[] rows) => FakeRelay.Body(0x97, w =>
         {
             w.Write((ushort)total); w.Write((byte)rows.Length);
-            foreach (var r in rows) { w.Write(r.Id); FakeRelay.Str(w, r.Handle); w.Write(0xBA68C8FFu); w.Write(r.Region); w.Write(r.Flags); }
+            // (over 100: a dark colour of their own each, which takes work to make readable)
+            foreach (var r in rows) { w.Write(r.Id); FakeRelay.Str(w, r.Handle); w.Write(r.Id < 100 ? 0xBA68C8FFu : r.Id << 9 | 0xFF); w.Write(r.Region); w.Write(r.Flags); }
         });
         private static byte[] Contact(uint id, byte state) => FakeRelay.Body(0x98, w => { w.Write(id); w.Write(state); });
         private static void Submit(Player p, string text) { p.Type(text); p.Enter(); }
