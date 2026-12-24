@@ -339,11 +339,12 @@ namespace FFXU.Tests
         /// <summary>
         /// The mod API 64 of one game, and the game behind it, by their documentation (docs/modding.md) and what the native
         /// side does: a battle is shared when the sync was armed as it started; a mini-game of a character not played here
-        /// waits for its result, a timeout or the end of the sharing; results may come four mini-games early.
+        /// waits for its result, a timeout or the end of the sharing; results may come four mini-games early. Reels take only a
+        /// result with their own spin: another is refused while they are up, and dropped as they begin when it came early.
         /// </summary>
         private sealed class Native
         {
-            private sealed class Window { public int Seq; public bool Remote; public double Since; public float Limit; public byte[] Given; public string Lost; }
+            private sealed class Window { public int Seq; public bool Remote; public double Since; public float Limit; public int Reel; public byte[] Given; public string Lost; }
             private sealed class Event { public bool Result; public uint Battle; public int Chr, Seq; public bool Remote; public string From; public Func<uint, byte[]> Body; public byte[] Raw; }
 
             public readonly List<string> Calls = new List<string>();
@@ -392,14 +393,17 @@ namespace FFXU.Tests
                 for (int i = 0; i < 7; i++) (_count[i], _windows[i]) = (0, null);
             }
 
-            /// <summary>A mini-game opens: whether another player plays it.</summary>
-            public bool Open(int chr, float limit = 4)
+            /// <summary>Whether a result is one of these reels': 0 Element, 1 Attack, 2 Status, 3 Aurochs; -1: any is.</summary>
+            private static bool Shows(byte[] body, int reel) => reel < 0 || body[10 + 3 * reel] != 0xFF;
+
+            /// <summary>A mini-game opens: whether another player plays it. <paramref name="reel"/>: which of Wakka's.</summary>
+            public bool Open(int chr, float limit = 4, int reel = -1)
             {
                 if (!Running) return false;
                 int seq = ++_count[chr];
                 bool remote = !Plays(chr);
-                int at = _queue.FindIndex(q => q.Chr == chr && q.Seq == seq);
-                _windows[chr] = new Window { Seq = seq, Remote = remote, Since = Now, Limit = limit, Given = remote && at >= 0 ? _queue[at].Body : null };
+                int at = _queue.FindIndex(q => q.Chr == chr && q.Seq == seq && Shows(q.Body, reel));
+                _windows[chr] = new Window { Seq = seq, Remote = remote, Since = Now, Limit = limit, Reel = reel, Given = remote && at >= 0 ? _queue[at].Body : null };
                 _queue.RemoveAll(q => q.Chr == chr && q.Seq <= seq);
                 _events.Add(new Event { Battle = Battles, Chr = chr, Seq = seq, Remote = remote });
                 return remote;
@@ -445,12 +449,15 @@ namespace FFXU.Tests
                         if (chr == 4) w.Remote = false; else w.Lost = "handover";
             }
 
+            public const string OtherReels = "no overdrive gives that, or it is for other reels than the ones here";
+
             private string Inject(byte[] body)
             {
                 int chr = body[5], seq = BitConverter.ToInt32(body, 6);
                 if (_windows[chr] is { Remote: true } w && w.Seq == seq)
                 {
                     if (w.Given != null || w.Lost != null) return "that overdrive has its result";
+                    if (!Shows(body, w.Reel)) return OtherReels;
                     w.Given = body;
                     return null;
                 }
@@ -499,6 +506,13 @@ namespace FFXU.Tests
                     Applied.Add((FakeRelay.Hex(body), why));
                     return Answer(why);
                 });
+                Call("status", 16, a =>
+                {
+                    var t = new Table(lua);
+                    t.Set("armed", DynValue.NewBoolean(Armed));
+                    if (Running && Held && Room(Battles) is { } battle) t.Set("battle", DynValue.NewNumber(battle));
+                    return DynValue.NewTable(t);
+                });
                 Call("poll", 8, a =>
                 {
                     if (!a[0].IsNil() && !(a[0].Number >= 1)) throw new ScriptRuntimeException("max must be 1 or more");
@@ -523,7 +537,7 @@ namespace FFXU.Tests
                 var battle = t.Get("battle");
                 Calls.Add("arm " + string.Join(" ", t.Get("actors").Table.Values.Select(v => v.Number)) + " in " + (battle.IsNil() ? "any" : battle.Number.ToString("F0")) + " for " + t.Get("timeout").Number);
                 if (Refuses != null) return Refuses;
-                if (!Held) _seen = _events.Count;
+                if (!Held) (_seen, _lost) = (_events.Count, null);
                 (Held, Armed, _mask, _timeout) = (true, true, mask, 1000 * t.Get("timeout").Number);
                 Reseat();
                 if (battle.IsNil()) return null;
@@ -624,6 +638,14 @@ namespace FFXU.Tests
 
             public (bool Ok, string Why) Start(uint[] owners, uint host, bool turns = false, uint battle = Battle) =>
                 Answer(Call("on_battle_start", DynValue.NewNumber(battle), DynValue.NewNumber(Id), Seats(owners), DynValue.NewBoolean(turns), DynValue.NewNumber(host)));
+            /// <summary>A battle begins, as the mod says it: a guest before its game begins it, a host that stood by after.</summary>
+            public (bool Ok, string Why) Begin(uint[] owners, uint host, bool turns = false, uint battle = Battle)
+            {
+                if (Id == host) { Standby(); Native.Battle(); return Start(owners, host, turns, battle); }
+                var said = Start(owners, host, turns, battle);
+                Native.Battle();
+                return said;
+            }
             public void Reseat(uint[] owners, uint host) => Call("on_seats_changed", Seats(owners), DynValue.NewNumber(host));
             public void Turn(uint who) => Call("on_turn", DynValue.NewNumber(who));
             public (bool Ok, string Why) Standby(bool on = true) => Answer(Call("standby", DynValue.NewBoolean(on)));
@@ -633,13 +655,16 @@ namespace FFXU.Tests
             public void Hear(uint from, byte[] body) => Lua.Call(Lua.Globals.Get("hear"), DynValue.NewString(FakeRelay.Text(FakeRelay.Relayed(from, 3, 0, 1, body))));
 
             /// <summary>A frame: the game goes on, then the mod reads what came and ticks, under the mod's budget.</summary>
-            public void Frame(double ms = 16)
+            public void Frame(double ms = 16) => Assert.That(Goes(ms), Is.True, Mod.Error);
+
+            /// <summary>The same; false when FFXU stopped the mod in it.</summary>
+            public bool Goes(double ms = 16)
             {
                 Native.Step(ms);
                 _host.BeginFrame();
                 _host.Fire(ModEvent.Frame, 0.016);
                 MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                return Mod.Running;
             }
 
             /// <summary>What the window would show: the character, who plays, whether elsewhere; or "nil".</summary>
@@ -682,8 +707,8 @@ namespace FFXU.Tests
         public void EachGamePlaysTheCharactersOfItsSeats(uint id, string characters)
         {
             var g = new Game(_dir, id);
-            Assert.That(g.Start(Seats(), Host).Ok, Is.True);
-            Assert.That(g.Arms, Is.EqualTo(new[] { "arm " + characters + " in " + Battle + " for 60" }));
+            Assert.That(g.Begin(Seats(), Host).Ok, Is.True);
+            Assert.That(g.Arms.Last(), Is.EqualTo("arm " + characters + " in " + Battle + " for 60"));
             // the seats as lib/seats.lua keeps them
             g.Run("c:on_seats_changed({ owners = { [0] = " + id + ", 1, 1, 1, 1, 1, " + id + ", " + id + " } }, " + Host + ")");
             Assert.That(g.Arms.Last(), Is.EqualTo("arm 0 6 in " + Battle + " for 60"), "Seymour and the aeons have none");
@@ -696,7 +721,7 @@ namespace FFXU.Tests
             foreach (var (id, characters) in new[] { (Host, "1 2 5"), (Ours, "6"), (Seven, "0 3") })
             {
                 var g = new Game(_dir, id);
-                g.Start(seats, Host);
+                g.Begin(seats, Host);
                 Assert.That(g.Native.Mask, Is.EqualTo(characters), "player " + id);
             }
         }
@@ -781,7 +806,7 @@ namespace FFXU.Tests
             // the host's game begins a battle, and only then does the mod give it a number: armed by then, or it is not shared
             var late = new Game(_dir, Host);
             late.Native.Battle();
-            late.Start(Seats(), Host);
+            Assert.That(late.Start(Seats(), Host).Ok, Is.False, "and it says so");
             Assert.That((late.Native.Running, late.Native.Open(0)), Is.EqualTo((false, false)), "too late: Tidus's window opens here too");
 
             var g = new Game(_dir, Host + 100);
@@ -815,6 +840,133 @@ namespace FFXU.Tests
             Assert.That(g.Native.Held, Is.False);
             g.End();
             Assert.That(g.Native.Held, Is.False);
+        }
+
+        /// <summary>The host, standing by.</summary>
+        private Game StandingBy(string name = "host")
+        {
+            var g = new Game(Path.Combine(_dir, name), Host);
+            Assert.That(g.Standby().Ok, Is.True);
+            g.Frame();
+            return g;
+        }
+
+        /// <summary>The host's next battle is shared: held in its game, and said so.</summary>
+        private static void IsShared(Game g, uint battle)
+        {
+            g.Native.Battle();
+            g.Frame();
+            Assert.That(g.Start(Seats(), Host, battle: battle), Is.EqualTo((true, (string)null)));
+            Assert.That((g.Native.Running, g.Native.Open(0), g.Say("c.off")), Is.EqualTo((true, true, "nil")));
+        }
+
+        [Test]
+        public void AHostThatStandsByDoesSoAgainWhenFfxuLetsGo()
+        {
+            var g = StandingBy();
+            for (uint n = 1; n <= 3; n++)
+            {
+                g.Native.Stop("a save was loaded");
+                for (int i = 0; i < 10; i++) g.Frame();
+                Assert.That((g.Native.Armed, g.Arms.Last(), g.Say("c.off")), Is.EqualTo((true, "arm 0 1 2 3 4 5 6 in any for 60", "nil")));
+                IsShared(g, Battle + n);
+                g.Native.Over();
+                g.End();
+            }
+            Assert.That(g.List("toasts"), Is.Empty, "no battle of the player's was the worse for it");
+            // who stands by no more is left alone
+            g.Standby(false);
+            int said = g.Arms.Length;
+            for (int i = 0; i < 10; i++) g.Frame();
+            Assert.That((g.Native.Held, g.Arms.Length), Is.EqualTo((false, said)));
+        }
+
+        [TestCase(0, TestName = "It began before the mod heard of it")]
+        [TestCase(1, TestName = "It began before they were held again")]
+        public void ABattleThatBeganWhileFfxuHeldNothingIsNotCalledShared(int frames)
+        {
+            var g = StandingBy();
+            g.Native.Stop("a save was loaded");
+            g.Native.Battle();
+            for (int i = 0; i < frames; i++) g.Frame(); // (they are held again by now, for the battle after this one)
+            var (ok, why) = g.Start(Seats(), Host);
+            Assert.That((ok, string.IsNullOrEmpty(why)), Is.EqualTo((false, false)));
+            Assert.That((g.Say("c.off"), g.Native.Held, g.List("toasts").Length), Is.EqualTo((why, false, 1)));
+            Assert.That((g.Native.Open(0), g.Wire(Seven, Limit(0)).Ok), Is.EqualTo((false, false)), "all is played here");
+            int said = g.Arms.Length;
+            for (int i = 0; i < 300; i++) g.Frame();
+            g.Reseat(Seats(s => s[0] = Host), Host);
+            Assert.That((g.Arms.Length, g.Say("c.off")), Is.EqualTo((said, why)), "armed now, it would be for another battle");
+            g.Native.Over();
+            g.End();
+            IsShared(g, Battle + 1);
+        }
+
+        [Test]
+        public void TheModMayHearOfABattleBeforeItsOverdrivesAreShared()
+        {
+            // FFXU tells that the host's battle starts a moment before it counts as one with shared Overdrives
+            var g = StandingBy();
+            for (int i = 0; i < 300; i++) g.Frame();
+            Assert.That(g.Start(Seats(), Host), Is.EqualTo((true, (string)null)));
+            g.Native.Battle();
+            g.Frame();
+            Assert.That((g.Native.Open(0), g.Say("c.off")), Is.EqualTo((true, "nil")));
+            g.Frame();
+            Assert.That((g.Waiting, g.Wire(Seven, Limit(0)).Ok), Is.EqualTo(("0 7 true", true)));
+        }
+
+        [Test]
+        public void AHostThatStandsByTooLateSaysSo()
+        {
+            var g = new Game(_dir, Host);
+            g.Native.Battle();
+            Assert.That(g.Standby().Ok, Is.True, "for the next one");
+            Assert.That(g.Start(Seats(), Host).Ok, Is.False);
+            g.Native.Over();
+            g.End();
+            IsShared(g, Battle + 1);
+        }
+
+        [Test]
+        public void WhoStoodByAndIsAGuestNowSharesTheHostsBattle()
+        {
+            // a guest says so before its game begins the battle, and at each try: nothing runs yet, and that is well
+            var g = StandingBy();
+            for (int i = 0; i < 3; i++) { Assert.That(g.Start(Seats(), Seven), Is.EqualTo((true, (string)null))); g.Frame(); }
+            g.Native.Battle();
+            Assert.That((g.Native.Open(0), g.Say("c.off"), g.List("toasts").Length), Is.EqualTo((true, "nil", 0)));
+        }
+
+        [Test]
+        public void ABattleThatIsNotSharedIsSaidOnceHoweverOftenItIsAskedFor()
+        {
+            var g = StandingBy();
+            g.Native.Stop("a save was loaded");
+            g.Native.Battle();
+            for (int i = 0; i < 5; i++) { Assert.That(g.Start(Seats(), Host).Ok, Is.False); g.Frame(); }
+            Assert.That((g.List("toasts").Length, g.Native.Held), Is.EqualTo((1, false)));
+        }
+
+        [Test]
+        public void AHostThatMayNotStandByAsksMoreAndMoreSeldom()
+        {
+            var g = StandingBy();
+            g.Native.Refuses = "network mods are off";
+            g.Native.Stop("the player turned network mods off");
+            int said = g.Arms.Length;
+            for (int i = 0; i < 2000; i++) { g.Frame(); if (i % 100 == 0) Assert.That(g.Standby().Ok, Is.False, "said again, it changes nothing"); }
+            Assert.That(g.Arms.Length - said, Is.InRange(8, 20));
+            Assert.That(g.List("logs").Length, Is.EqualTo(2), "each reason once: " + string.Join("\n", g.List("logs")));
+            g.Native.Battle();
+            Assert.That(g.Start(Seats(), Host), Is.EqualTo((false, "network mods are off")));
+            Assert.That(g.Say("c.off"), Is.EqualTo("network mods are off"));
+            g.Native.Over();
+            g.End();
+            g.Native.Refuses = null;
+            for (int i = 0; i < 260; i++) g.Frame();
+            Assert.That(g.Native.Armed, Is.True, "some seconds after it may");
+            IsShared(g, Battle + 1);
         }
 
         [Test]
@@ -975,8 +1127,7 @@ namespace FFXU.Tests
         {
             // in one frame: Auron's result, Tidus's, and the word that Tidus is the host's (us) now
             var g = new Game(_dir, Host);
-            g.Start(Seats(), Host);
-            g.Native.Battle();
+            g.Begin(Seats(), Host);
             g.Native.Open(0);
             g.Frame();
             byte[] theirs = Limit(0, count: 1, x: good ? 2 : float.NaN);
@@ -1027,8 +1178,7 @@ namespace FFXU.Tests
             var games = new[] { new Game(_dir, Ours), new Game(_dir, Host) };
             foreach (var g in games)
             {
-                g.Start(Seats(), Host, turns: true);
-                g.Native.Battle();
+                g.Begin(Seats(), Host, turns: true);
                 g.Turn(Seven);
                 g.Native.Open(5);
                 g.Frame();
@@ -1040,6 +1190,137 @@ namespace FFXU.Tests
             }
             Assert.That((games[0].Waiting, games[0].Sent.Count, games[0].Native.Dealt.Count), Is.EqualTo(("5 9 true", 0, 0)));
             Assert.That((games[1].Waiting, games[1].Native.Dealt.Single().From, games[1].Sent.Count), Is.EqualTo(("nil", "handover", 1)));
+        }
+
+        // ---- reels take only a result with their own spin
+
+        [TestCase(false, false, TestName = "Both while the reels are up")]
+        [TestCase(true, false, TestName = "The one for other reels came early")]
+        [TestCase(true, true, TestName = "Both came early")]
+        public void AResultForOtherReelsTakesNoPlaceFromTheRightOne(bool wrongEarly, bool rightEarly)
+        {
+            var g = InBattle();
+            byte[] wrong = Reel(symbols: Spin(0)), right = Reel(symbols: Spin(1, 3, 4, 5));
+            void Up() { Assert.That(g.Native.Open(4, reel: 1), Is.True); g.Frame(); }
+            if (!wrongEarly) Up();
+            Assert.That(g.Wire(Twelve, wrong).Ok, Is.EqualTo(wrongEarly), "early, nobody knows which reels will come");
+            g.Frame();
+            if (wrongEarly && !rightEarly) Up();
+            Assert.That(g.Wire(Twelve, wrong).Ok, Is.False, "said again");
+            Assert.That(g.Native.Dealt, Is.Empty);
+            g.Frame();
+            Assert.That(g.Wire(Twelve, right).Ok, Is.True);
+            if (rightEarly) { g.Frame(); Up(); }
+            Assert.That(g.Wire(Host, Reel(symbols: Spin(1))).Ok, Is.False, "the first of the right ones counts");
+            for (int i = 0; i < 3; i++) g.Frame();
+            Assert.That(g.Native.Dealt, Is.EqualTo(new[] { (4, 1, "owner", FakeRelay.Hex(right.Skip(10).ToArray())) }));
+            // the next is as good as any
+            g.Native.Open(4, reel: 2);
+            g.Frame();
+            Assert.That(g.Wire(Twelve, Reel(2, Spin(2))).Ok, Is.True);
+        }
+
+        [TestCase("up", TestName = "Refused, then its player leaves")]
+        [TestCase("waits", TestName = "It still waits to be checked when its player leaves")]
+        [TestCase("early", TestName = "It came early, then its player leaves")]
+        [TestCase("before", TestName = "Its player leaves before the reels come")]
+        [TestCase("twice", TestName = "Said twice, and both still wait when its player leaves")]
+        public void AResultForOtherReelsDoesNotKeepThemFromTheHost(string when)
+        {
+            var g = new Game(_dir, Host);
+            g.Begin(Seats(), Host);
+            byte[] wrong = Reel(symbols: Spin(0)), ours = Reel(symbols: Spin(1, 7, 7, 7));
+            void Leaves() => g.Reseat(Seats(s => (s[2], s[4]) = (Host, Host)), Host);
+            void Up() { Assert.That(g.Native.Open(4, reel: 1), Is.True); g.Frame(); }
+            bool waits = when == "waits" || when == "twice";
+            if (when == "up" || waits) Up();
+            if (waits) g.Wire(Seven, Limit(0));
+            g.Wire(Twelve, wrong);
+            if (when == "twice") g.Wire(Twelve, wrong);
+            if (!waits) g.Frame();
+            if (when == "early") Up();
+            Leaves();
+            if (when == "before") Up();
+            for (int i = 0; i < 4; i++) g.Frame();
+            Assert.That((g.Native.Waits(4), g.Native.Mask, g.Waiting), Is.EqualTo((false, "1 2 4", "4 9 false")), "the host's to stop");
+            g.Native.Play(4, ours);
+            g.Frame();
+            Assert.That(g.Sent.Select(m => FakeRelay.Hex(m.Skip(11).ToArray())), Is.EqualTo(new[] { FakeRelay.Hex(ours) }), "nobody has a result for these yet");
+        }
+
+        [Test]
+        public void AResultForOtherReelsWhileOursAreUpKeepsNothingFromTheOthers()
+        {
+            var g = InBattle(Seats(s => s[4] = Ours));
+            Assert.That(g.Native.Open(4, reel: 1), Is.False);
+            g.Frame();
+            g.Wire(Host, Reel(symbols: Spin(0)));
+            g.Frame();
+            g.Native.Play(4, Reel(symbols: Spin(1)));
+            g.Frame();
+            Assert.That(g.Sent.Select(m => FakeRelay.Hex(m.Skip(11).ToArray())), Is.EqualTo(new[] { FakeRelay.Hex(Reel(symbols: Spin(1))) }), "no other game could use the host's");
+            Assert.That((g.Native.Mask, g.Native.Open(4)), Is.EqualTo(("4 5 6", false)), "and the next are ours too");
+            // for the very reels that are up it is the first in all other games
+            var h = InBattle(Seats(s => s[4] = Ours));
+            h.Native.Open(4, reel: 1);
+            h.Frame();
+            h.Wire(Host, Reel(symbols: Spin(0)));
+            h.Frame();
+            h.Wire(Host, Reel(symbols: Spin(1)));
+            h.Native.Play(4, Reel(symbols: Spin(1)));
+            h.Frame();
+            Assert.That((h.Sent.Count, h.Native.Mask), Is.EqualTo((0, "4 5 6")));
+        }
+
+        [Test]
+        public void OfSeveralEarlyReelsTheFirstThatFitsCountsWhateverFfxuKept()
+        {
+            // six ahead FFXU keeps none, and by the time the second comes it does: still the first is every game's
+            var both = Spin(0, 1, 1, 1);
+            Spin(1, 2, 2, 2).Skip(3).Take(3).ToArray().CopyTo(both, 3);
+            byte[] first = Reel(6, Spin(0, 9, 9, 9)), second = Reel(6, both), third = Reel(6, Spin(2));
+            foreach (var (reel, wins) in new[] { (0, first), (1, second), (2, third), (3, null) })
+            {
+                var g = InBattle();
+                Assert.That(g.Wire(Twelve, first).Ok, Is.True);
+                g.Frame();
+                for (int i = 0; i < 5; i++)
+                {
+                    g.Native.Open(4);
+                    g.Frame();
+                    g.Wire(Twelve, Reel(i + 1));
+                    g.Frame();
+                    if (i == 2) Assert.That(g.Wire(Twelve, second).Ok, Is.True);
+                    if (i == 3) Assert.That(g.Wire(Host, third).Ok, Is.True);
+                    g.Frame();
+                }
+                Assert.That(g.Wire(Host, Reel(6, both, time: 3)).Ok, Is.False, "nothing new");
+                g.Native.Open(4, reel: reel);
+                g.Frame();
+                g.Frame();
+                Assert.That(g.Native.Dealt.Skip(5).Select(d => d.Result), Is.EqualTo(wins == null ? new string[0] : new[] { FakeRelay.Hex(wins.Skip(10).ToArray()) }), "reels " + reel);
+            }
+        }
+
+        [Test]
+        public void TakingTurnsNobodyTakesReelsFromTheirPlayerWithAResultForOthers()
+        {
+            // 7 tells of Element Reels in 12's turn; they are Attack Reels. All go on with what 12 stops, whenever they come to it
+            var room = Three(turns: true);
+            foreach (var g in room.Games) g.Turn(Twelve);
+            foreach (var g in room.Games.Where(x => x.Id != Seven)) Assert.That(g.Wire(Seven, Reel(symbols: Spin(0))).Ok, Is.True);
+            room.Frame();
+            room.Late.Add(Host);
+            foreach (var g in room.Games.Where(x => x.Id != Ours)) g.Native.Open(4, reel: 1);
+            room.Frames(3);
+            byte[] theirs = Reel(symbols: Spin(1, 1, 2, 3));
+            room[Twelve].Native.Play(4, theirs);
+            room.Frames(3);
+            room.Late.Clear();
+            room.Frames(3);
+            room[Ours].Native.Open(4, reel: 1);
+            room.Frames(3);
+            Assert.That(room.Games.Select(g => g.Native.Dealt.Single().Result).Distinct().Single(), Is.EqualTo(FakeRelay.Hex(theirs.Skip(10).ToArray())));
         }
 
         [Test]
@@ -1244,8 +1525,7 @@ namespace FFXU.Tests
                 foreach (var g in Games)
                 {
                     (_read[g.Id], _given[g.Id]) = (0, 0);
-                    Assert.That(g.Start(seats, host, turns).Ok, Is.True);
-                    g.Native.Battle();
+                    Assert.That(g.Begin(seats, host, turns).Ok, Is.True);
                 }
             }
 
@@ -1511,6 +1791,133 @@ namespace FFXU.Tests
             Assert.That(g.Wire(Seven, Limit(0, battle: Battle + 1)).Ok, Is.True, "but in the next");
         }
 
+        /// <summary>Two players: all is the host's but Rikku, who is us.</summary>
+        private static uint[] Two() => Seats(s => { for (int i = 0; i < 6; i++) s[i] = Host; });
+
+        [Test]
+        public void OnlyTheEighthMalformedResultEndsIt()
+        {
+            byte[] Bad(int seq) => Limit(2, seq, y: float.NaN);
+            // a good one and a bad one in a frame, nobody else to send anything
+            var g = InBattle(Two());
+            Assert.That((g.Wire(Host, Limit(0)).Ok, g.Wire(Host, Bad(1)).Ok), Is.EqualTo((true, true)), "the second waits to be checked");
+            for (int i = 0; i < 3; i++) g.Frame();
+            Assert.That(g.Wire(Host, Limit(2)), Is.EqualTo((true, (string)null)));
+            g.Native.Open(2);
+            g.Frame();
+            g.Frame();
+            Assert.That(g.Native.Dealt.Single().From, Is.EqualTo("owner"));
+            // the other way round, and by both ways a result is looked at, up to the seventh
+            for (int n = 2; n <= 7; n++)
+            {
+                if (n % 2 == 0) Assert.That(g.Wire(Host, Bad(n)).Ok, Is.False);
+                Assert.That(g.Wire(Host, Limit(0, n)).Ok, Is.True, "with " + n);
+                if (n % 2 != 0) Assert.That(g.Wire(Host, Bad(n)).Ok, Is.True, "it waits");
+                for (int i = 0; i < 3; i++) g.Frame();
+                g.Native.Open(0);
+                g.Frame();
+                g.Frame();
+            }
+            Assert.That(g.Wire(Host, Bad(8)).Ok, Is.False);
+            for (int i = 0; i < 3; i++) g.Frame();
+            Assert.That(g.Wire(Host, Limit(2, 2)).Ok, Is.False, "the eighth was one too many");
+        }
+
+        [Test]
+        public void WhatIsLostWhenTooMuchComesAtOnceIsSaidOnce()
+        {
+            // a game that stood still, and one player with four characters who is ahead: six honest results in a frame
+            var g = InBattle(Seats(s => (s[0], s[2], s[4], s[5]) = (Seven, Seven, Seven, Seven)));
+            var all = new[] { Limit(0), Limit(2), Reel(), Limit(5), Limit(0, 2), Limit(2, 2) };
+            foreach (byte[] body in all) g.Hear(Seven, body);
+            for (int i = 0; i < 10; i++) g.Frame();
+            Assert.That(g.Native.Applied.Select(a => a.Body), Is.EqualTo(all.Take(4).Select(b => FakeRelay.Hex(b))));
+            Assert.That(g.List("logs").Single(), Does.Contain("player 7").And.Contain("4"));
+            // over and over: not a line for each. One who still waits to be looked at counts too, who has no say never does
+            for (int i = 0; i < 100; i++)
+            {
+                foreach (uint from in new[] { Seven, Host, Stranger, Spectator }) for (int n = 0; n < 10; n++) g.Hear(from, all[n % 6]);
+                g.Frame();
+            }
+            Assert.That(g.List("logs").Length, Is.EqualTo(2), string.Join("\n", g.List("logs")));
+            Assert.That(g.List("logs").Last(), Does.Contain("player 9"));
+            // four at once are nothing to tell of; four more while those wait are
+            var h = InBattle();
+            for (int seq = 1; seq <= 4; seq++) h.Hear(Seven, Limit(0, seq));
+            h.Frame();
+            Assert.That(h.List("logs"), Is.Empty);
+            for (int seq = 5; seq <= 8; seq++) h.Hear(Seven, Limit(0, seq));
+            h.Frame();
+            Assert.That(h.List("logs").Length, Is.EqualTo(1));
+            // the next battle tells of its own
+            h.Native.Over();
+            h.End();
+            h.Start(Seats(), Host, battle: Battle + 1);
+            for (int seq = 1; seq <= 5; seq++) h.Hear(Seven, Limit(0, seq, battle: Battle + 1));
+            h.Frame();
+            Assert.That(h.List("logs").Length, Is.EqualTo(2));
+        }
+
+        // ---- the worst there is: our turn, so all characters are ours, and everybody of a full round sends for each
+
+        private static readonly uint[] Round = { Seven, Host, Twelve, 30, 31, 32 };
+
+        /// <summary>Results for all four characters in turn, up to eight ahead; some bad at the very end.</summary>
+        private static byte[] Ahead(int n, bool bad)
+        {
+            int seq = 1 + n / 4 % 8;
+            float f = bad ? float.NaN : 1 + n;
+            return (n % 4) switch { 0 => Limit(0, seq, y: f), 1 => Limit(2, seq, y: f), 2 => Reel(seq, start: f), _ => Limit(5, seq, y: f) };
+        }
+
+        /// <summary>Our turn in a round of seven.</summary>
+        private Game OurTurnOfSeven(int run)
+        {
+            var g = new Game(Path.Combine(_dir, "run" + run), Ours);
+            g.Start(Seats(s => new uint[] { Seven, Host, Twelve, 30, 31, Ours, 32 }.CopyTo(s, 0)), Host, turns: true);
+            g.Native.Battle();
+            for (int i = 0; i < 2 * ModHost.WarmUpCalls; i++) g.Frame(); // (the first calls may take longer)
+            g.Turn(Ours);
+            Assert.That(g.Native.Mask, Is.EqualTo("0 1 2 3 4 5 6"));
+            return g;
+        }
+
+        [TestCase(24, 10000)]
+        [TestCase(200, 18000)]
+        public void TakingTurnsAFloodFromAllTheRoundStopsNoMod(int messages, int bar)
+        {
+            Assert.That(ModHost.FrameBudgetMs, Is.EqualTo(2), "the game's own");
+            long most = 0;
+            int stopped = 0;
+            for (int run = 0; run < 60; run++)
+            {
+                var g = OurTurnOfSeven(run);
+                for (int i = 0; i < messages; i++) g.Hear(Round[i % 6], Ahead(i, bad: run % 3 == 2 && i % 3 == 0));
+                if (!g.Goes()) stopped++;
+                most = Math.Max(most, g.Mod.Budget.Steps);
+            }
+            TestContext.WriteLine($"taking turns, 6 senders, {messages} messages: {most} steps in a frame, stopped {stopped} of 60");
+            Assert.That((stopped, most < bar), Is.EqualTo((0, true)), $"{most} steps");
+        }
+
+        [Test]
+        public void TakingTurnsAFloodThatGoesOnLosesNoneOfWhatWasFirst()
+        {
+            var g = OurTurnOfSeven(0);
+            for (int i = 0; i < 24; i++) g.Hear(Round[i % 6], Ahead(i, bad: false));
+            g.Frame();
+            Assert.That(g.Native.Mask, Is.EqualTo("1 3 6"), "the others have a result");
+            long most = 0;
+            for (int frame = 0; frame < 60; frame++)
+            {
+                for (int i = 0; i < 200; i++) g.Hear(Round[i % 6], Ahead(frame * 7 + i, bad: i % 3 != 0));
+                g.Frame();
+                most = Math.Max(most, g.Mod.Budget.Steps);
+            }
+            Assert.That(most, Is.LessThan(18000));
+            Assert.That(g.Native.Applied.Take(24).Select(a => a.Body), Is.EqualTo(Enumerable.Range(0, 24).Select(i => FakeRelay.Hex(Ahead(i, false)))));
+        }
+
         [Test]
         public void AFrameThatHasMuchToTellStaysSmallToo()
         {
@@ -1530,6 +1937,15 @@ namespace FFXU.Tests
             g.Frame();
             TestContext.WriteLine($"idle {idle}, 16 events {own}, with a flood {g.Mod.Budget.Steps}");
             Assert.That(g.Mod.Budget.Steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            // the same in our turn of a full round
+            g = OurTurnOfSeven(0);
+            Burst();
+            for (int i = 0; i < 200; i++) g.Hear(Round[i % 6], Ahead(i, bad: false));
+            g.Frame();
+            TestContext.WriteLine($"taking turns, 32 events and 200 messages of 6 senders: {g.Mod.Budget.Steps}");
+            Assert.That(g.Mod.Budget.Steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            for (int i = 0; i < 40; i++) g.Frame();
+            Assert.That(g.Native.Applied.Count, Is.EqualTo(18), "of the 24 that are looked at all but the six for Lulu, whose are over");
         }
     }
 }

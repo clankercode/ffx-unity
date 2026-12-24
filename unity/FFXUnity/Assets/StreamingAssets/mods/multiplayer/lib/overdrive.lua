@@ -37,10 +37,10 @@ local function spins(symbols)
   if not ran then return "no reel was spun" end
 end
 
--- Whose result a body is: its kind, battle, chr and seq; or nil and why no player's game makes it. All of it is checked, and
--- it never raises, whatever a stranger sent. (The bytes are looked at as characters, since a call for every field takes four
--- times the work. A float whose exponent is all ones, its last byte 0x7F or 0xFF and the top bit of the one before, is
--- infinite or no number.)
+-- Whose result a body is: its kind, battle, chr and seq, and a Reel's symbols; or nil and why no player's game makes it. All
+-- of it is checked, and it never raises, whatever a stranger sent. (The bytes are looked at as characters, since a call for
+-- every field takes four times the work. A float whose exponent is all ones, its last byte 0x7F or 0xFF and the top bit of
+-- the one before, is infinite or no number.)
 local function check(body)
   if type(body) ~= "string" then return nil, "it is no message" end
   local size = #body
@@ -50,7 +50,7 @@ local function check(body)
   if kind ~= (size == LIMIT_BYTES and LIMIT or REEL) then return nil, "it is of kind " .. kind end
   local seq = s0 + s1 * 0x100 + s2 * 0x10000 + s3 * 0x1000000 -- (one below 0 is over 2^31 here)
   if seq < 1 or seq > MOST_SEQ then return nil, "its seq is " .. seq end
-  local x2, x3, y2, y3, _
+  local x2, x3, y2, y3, _, b
   if kind == LIMIT then
     local most, c0, c1, c2, c3 = COUNTS[chr], nil, nil, nil, nil
     if not most then return nil, "character " .. chr .. " has no window" end
@@ -58,13 +58,13 @@ local function check(body)
     if c0 > most or c1 + c2 + c3 > 0 then return nil, "its count is not 0 to " .. most end
   else
     if chr ~= WAKKA then return nil, "character " .. chr .. " has no reels" end
-    local b = { body:unicode(11, 30) }
+    b = { body:unicode(11, 30) }
     local why = spins(b)
     if why then return nil, why end
     x2, x3, y2, y3 = b[15], b[16], b[19], b[20]
   end
   if x2 > 127 and x3 % 128 == 127 or y2 > 127 and y3 % 128 == 127 then return nil, "its times are no numbers" end
-  return kind, b0 + b1 * 0x100 + b2 * 0x10000 + b3 * 0x1000000, chr, seq
+  return kind, b0 + b1 * 0x100 + b2 * 0x10000 + b3 * 0x1000000, chr, seq, b
 end
 
 -- What a body says of itself, { kind, battle, chr, seq }, or nil and why it is no Limit and no Reel.
@@ -158,8 +158,11 @@ local AHEAD = 8
 -- their own. A player's game sends one in some seconds. Of all players together one result a tick is checked whole and handed
 -- on, the others wait in their order. After so many that no game makes a player is not heard any more in this battle.
 local LOOKS, FLAWS = 4, 8
--- The most events taken, and messages sent, a tick; all the events FFXU keeps; and the most messages that wait for the link.
-local EVENTS, SENDS, ALL_EVENTS, MOST_OUT = 16, 2, 32, 32
+-- A host that stands by and is let go of asks again: at once, then after twice as many ticks each time, up to so many.
+local MOST_WAIT = 256
+-- The most events taken a tick, and in one with others' results to look at; the most messages sent a tick; all the events
+-- FFXU keeps; and the most messages that wait for the link.
+local EVENTS, FEWER, SENDS, ALL_EVENTS, MOST_OUT = 16, 8, 2, 32, 32
 local EVERYBODY = { 0, 1, 2, 3, 4, 5, 6 }
 
 -- deps.send(message): a relay message (lib/proto.lua's) goes out; false when it was not taken: then it is given again at
@@ -167,7 +170,7 @@ local EVERYBODY = { 0, 1, 2, 3, 4, 5, 6 }
 -- deps.log(text). deps.say(text): tells the player. deps.changed(): what the battle's window shows is another now.
 --
 -- To be read: waiting_for_overdrive, { chr, owner_id, remote } while a mini-game is up (remote: it is played in another
--- game); off: why FFXU let go of the Overdrives in this battle, or nil.
+-- game); off: why the Overdrives of this battle are not shared, or nil.
 function overdrive.new(deps)
   local sync = deps.overdrive_sync
   if sync == nil then sync = ffxu.overdrive_sync end
@@ -182,12 +185,19 @@ function overdrive:forget()
   self.battle, self.owners, self.rotation, self.turn, self.off, self.waiting_for_overdrive = nil, nil, nil, nil, nil, nil
   self.mark = nil -- the battle's number as a message has it
   self.players = {} -- the ids of those who have a say, as a list
-  self.looks, self.spent = {}, false -- [player id]: how many of their messages are still looked at before the next tick
+  -- [player id]: how many of their messages are still looked at before the next tick; 0: one more is lost, and that is said
+  self.looks, self.spent, self.told = {}, false, {} -- told: [player id], whether it was said in this battle
   self.row, self.judged = {}, false -- results that wait to be checked; was one, since the last tick?
   self.flaws = {} -- [player id]: how many of theirs no game makes
   -- by character: the last mini-game that opened here, and the last that is over
   self.opened, self.done = { [0] = 0, [2] = 0, [4] = 0, [5] = 0 }, { [0] = 0, [2] = 0, [4] = 0, [5] = 0 }
   self.results = { [0] = {}, [2] = {}, [4] = {}, [5] = {} } -- [chr][seq] = { body, taken }: another player's, not used yet
+  -- Reels take only a result with their own spin, and which reels come is not known before they do. So several are kept for
+  -- them, each (`next` of the one before) with a spin none before it has. [seq][1 to 4]: was a result with that spin here?
+  self.spun = {}
+  self.stale = false -- are other characters played here now, perhaps? tick() asks, once for all that came
+  -- standing by: how many ticks the next wait has, and how many are left of this one, or until a hold is an old one
+  self.wait, self.left = 1, 0
 end
 
 -- Whose a character is to play: a player's id. Taking turns that is whoever's turn it is, once on_turn() has said so; and a
@@ -225,8 +235,13 @@ local function ask(self, actors, battle)
   if not self.sync then return self:refused("this FFXU cannot share them") end
   local ok, armed, why = pcall(self.sync.arm, { actors = actors, battle = battle, timeout = TIMEOUT })
   if ok and armed then
-    self.held, self.said = true, nil
-    self.key = table.concat(actors, " ")
+    self.held, self.said, self.key, self.ours = true, nil, table.concat(actors, " "), {}
+    for i = 1, #actors do self.ours[actors[i]] = true end
+    local up = self.waiting_for_overdrive
+    if up and up.remote and self.ours[up.chr] then -- it was another's until now
+      up.remote = false
+      self.changed()
+    end
     return true
   end
   why = tostring(why or armed)
@@ -244,30 +259,51 @@ end
 
 -- Tells FFXU which characters are played here, when they are others than before.
 function overdrive:arm()
+  self.stale = false
   if not self.held or not self.battle then return end
   local actors = self:local_actors()
   if table.concat(actors, " ") ~= self.key then ask(self, actors, self.battle) end
 end
 
--- FFXU holds the Overdrives no more: the rest of this battle's are played in each game for itself.
+local function later(self) self.left, self.wait = self.wait, math.min(2 * self.wait, MOST_WAIT) end
+
+-- FFXU holds the Overdrives no more: the rest of this battle's are played in each game for itself. Between battles, a host
+-- that stands by asks for them again.
 function overdrive:let_go(why)
-  self.held, self.off, self.waiting_for_overdrive = false, why, nil
+  self.held, self.waiting_for_overdrive = false, nil
   self.players, self.looks, self.row = {}, {}, {}
   self:refused(why)
-  if self.battle then self.say("Overdrives are not shared any more: " .. why .. ".") end
+  if self.battle then
+    self.off = why
+    self.say("Overdrives are not shared in this battle: " .. why .. ".")
+  else later(self) end
   self.changed()
   return false, why
 end
 
+-- Holds the Overdrives for a battle to come, whichever it is; or tries again later.
+local function hold(self)
+  local ok, why = ask(self, EVERYBODY)
+  if ok then self.left = MOST_WAIT else later(self) end
+  return ok, why
+end
+
+-- A tick of a wait: then FFXU is asked again, or the hold is an old one, and the next wait may be a short one.
+local function stand(self)
+  self.left = self.left - 1
+  if self.left > 0 then return end
+  if self.held then self.wait = 1 else hold(self) end
+end
+
 -- How much of each player is looked at until the next tick.
 local function allow(self)
-  local looks = {}
-  for _, id in ipairs(self.players) do if (self.flaws[id] or 0) < FLAWS then looks[id] = LOOKS end end
-  for _, m in ipairs(self.row) do
-    local n = looks[m.from]
-    if n then looks[m.from] = n > 1 and n - 1 or nil end
+  local looks, players, row = {}, self.players, self.row
+  for i = 1, #players do if (self.flaws[players[i]] or 0) < FLAWS then looks[players[i]] = LOOKS end end
+  for i = 1, #row do
+    local from = row[i].from
+    if looks[from] then looks[from] = looks[from] - 1 end
   end
-  self.looks, self.spent = looks, self.row[1] ~= nil
+  self.looks, self.spent = looks, row[1] ~= nil
 end
 
 -- seats: the player's id of each actor slot from 0, or a lib/seats.lua table. Nobody's (0) are the host's.
@@ -275,11 +311,16 @@ local function seat(self, seats, host)
   host = host or 0
   local owners, before = seats.owners or seats, self.owners
   self.owners, self.rotation, self.host = {}, {}, host
+  -- Whose word counts for every character, not only for their own. All games have to say the same here, or they go on with
+  -- different results: so it hangs only on the seats at this place of the relay's order. The host decides for who is gone.
+  -- Taking turns anyone of the round may have been the one: it can come before this game knows whose turn that was.
+  self.any = { [host] = true }
   local players = { [host] = true }
   for chr = 0, CHARACTERS_LAST do
     local id = owners[chr] or 0
     self.owners[chr] = id
     if id ~= 0 then self.rotation[id], players[id] = true, true end
+    if self.take_turns then self.any[id] = true end
   end
   players[0], players[self.me] = nil, nil -- nobody, and ourselves: what this game told is no news to it
   self.players = {}
@@ -297,18 +338,19 @@ local function seat(self, seats, host)
   self.turn = heir(self.turn)
   if up then
     if self.turn then up.owner_id = heir(up.owner_id) else up.owner_id = self:player_of(up.chr) end
-    if up.owner_id == self.me then up.remote = false end
   end
 end
 
 -- FFXU shares the Overdrives of battles that begin while they are held, and of no other. A guest's game begins after
 -- on_battle_start(); but the host's has begun before the mod can give the battle its number. So a host stands by, from when
 -- its next battle would be shared: then all is played here until on_battle_start() says otherwise. It may be said again at
--- any time. Answers true, or false and why.
+-- any time. Answers true, or false and why not now: then tick() goes on asking.
 function overdrive:standby(on)
+  local before = self.standing
   self.standing = on
-  if self.battle then return true end
-  if on then return self.held or ask(self, EVERYBODY) end
+  if self.battle or on and self.held then return true end
+  if on and before then return false, self.said end
+  if on then return hold(self) end
   disarm(self)
   return true
 end
@@ -317,15 +359,26 @@ end
 -- id. A guest says so before its game begins the battle (again at each try), a host as soon as it has begun. Answers true,
 -- or false and why the Overdrives are not shared; the battle may go on all the same.
 function overdrive:on_battle_start(battle, me, seats, take_turns, host)
+  local held, new = true, false -- were they held before this? Only since a moment ago?
   if self.battle ~= battle then
     self:drain(ALL_EVENTS)
+    held, new = self.held, self.left > 0
     self:forget()
-  end
+  elseif self.off and host == me then return false, self.off end -- (it runs already: too late for this one)
   self.battle, self.me, self.take_turns, self.off = battle, me, take_turns == true, nil
   self.mark = bytes.writer():u32(battle):str()
   seat(self, seats, host)
   local ok, why = ask(self, self:local_actors(), battle)
-  if not ok then self.players, self.looks = {}, {} end
+  if ok and host == me and (new or not held) then
+    -- A host's battle runs already. Were they not held as it began, FFXU has just given its number to the next one. (Not
+    -- asked of an old hold: the mod may hear of the battle a moment before FFXU says that its Overdrives are shared.)
+    local read, now = pcall(self.sync.status)
+    if not held or not read or type(now) ~= "table" or now.battle ~= battle then
+      pcall(self.sync.disarm)
+      ok, why = self:let_go("FFXU did not hold them when the battle began")
+    end
+  end
+  if not ok then self.off, self.players, self.looks, self.row = why, {}, {}, {} end
   return ok, why
 end
 
@@ -354,7 +407,7 @@ function overdrive:on_battle_end()
   self:drain(ALL_EVENTS)
   self:forget()
   disarm(self)
-  if self.standing then ask(self, EVERYBODY) end
+  if self.standing then hold(self) end
   self.changed()
 end
 
@@ -367,33 +420,58 @@ end
 
 -- ---- another player's result -----------------------------------------------------------------------------------------
 
--- May this player's word for a character count? Every game has to say the same here, or they go on with different results:
--- so it hangs only on the seats at this place of the relay's order. Taking turns anyone of the round may have been the one:
--- it can come before this game knows whose turn that was. The host decides for who is gone.
-function overdrive:may(from, chr)
-  return from == self.host or self.owners[chr] == from or self.take_turns and self.rotation[from] == true
+local function give(self, m)
+  local ok, taken = pcall(self.sync.apply_result, m.body)
+  m.taken = ok and taken == true
+  return m.taken
 end
 
-local function give(self, result)
-  local ok, taken = pcall(self.sync.apply_result, result.body)
-  result.taken = ok and taken == true
+-- Has a result for these reels nothing new? Was one here with each of its spins, then whichever reels they are, it is not the
+-- first or does not fit. (The first symbol of a spin says whether it ran.)
+local function seen(spun, body)
+  local a, _, _, b, _, _, c, _, _, d = body:unicode(11, 20)
+  return (a == NO_SYMBOL or spun[1]) and (b == NO_SYMBOL or spun[2]) and (c == NO_SYMBOL or spun[3])
+    and (d == NO_SYMBOL or spun[4])
 end
 
--- Checks a result whole; when it is one it has its mini-game, and FFXU gets it. True, or false and why not.
+-- Checks a result whole; when it is one it has its mini-game, and FFXU gets it. But one that FFXU refuses while that very
+-- mini-game waits is no result of it, and takes nobody's place. True, or false and why not.
 local function judge(self, m)
-  local of, ours = self.results[m.chr], self:player_of(m.chr) == self.me
-  if of[m.seq] or m.seq <= self.done[m.chr] then return false, "that Overdrive has its result" end
-  local kind, why = check(m.body)
+  local chr, seq, body = m.chr, m.seq, m.body
+  local of, spun = self.results[chr], chr == WAKKA and self.spun[seq]
+  local last = of[seq]
+  if self:player_of(chr) == self.me then self.stale = true end
+  if seq <= self.done[chr] or last and not spun or spun and seen(spun, body) then
+    return false, "that Overdrive has its result"
+  end
+  local kind, why, _, _, symbols = check(body)
   if not kind then
-    self.looks[m.from], self.flaws[m.from] = nil, (self.flaws[m.from] or 0) + 1
-    if ours then self:arm() end
+    local flaws = (self.flaws[m.from] or 0) + 1
+    self.flaws[m.from], self.spent = flaws, true
+    if flaws >= FLAWS then self.looks[m.from] = nil end
     return false, why
   end
-  of[m.seq] = m
-  if ours then self:arm() end
-  if self.held then give(self, m) end
+  if symbols then
+    spun = spun or {}
+    self.spun[seq] = spun
+    for i = 1, 4 do if symbols[3 * i] ~= NO_SYMBOL then spun[i] = true end end
+  end
+  local up = self.waiting_for_overdrive
+  if up and up.remote and up.chr == chr and self.opened[chr] == seq then
+    if not give(self, m) then return false, "it is not for the mini-game that is up" end
+    of[seq] = m
+  elseif last then -- (FFXU gets it only if none before it fits)
+    while last.next do last = last.next end
+    last.next = m
+  else
+    of[seq] = m
+    if self.stale then self:arm() end -- (FFXU takes none for a character that is played here)
+    if self.held then give(self, m) end
+  end
   return true
 end
+
+local TOO_MANY = " sent more than " .. LOOKS .. " Overdrive results at once: some are lost"
 
 -- A Limit or a Reel of the battle channel, `from` as the relay says it: to be given in the relay's order. True when it
 -- counts (or, when many came at once, may count: it waits for the next tick), or false and why not. The first one for a
@@ -402,15 +480,23 @@ end
 function overdrive:on_wire(from, body)
   local looks = self.looks[from]
   if not looks then return false, "they are not heard" end
-  self.looks[from], self.spent = looks > 1 and looks - 1 or nil, true
+  if looks < 1 then -- it is lost, and that is said once a player and battle
+    if not self.told[from] then self.log("player " .. from .. TOO_MANY) end
+    self.looks[from], self.told[from] = nil, true
+    return false, "they sent too many at once"
+  end
+  self.looks[from], self.spent = looks - 1, true
   local size = type(body) == "string" and #body
   if size ~= LIMIT_BYTES and size ~= REEL_BYTES then return false, "it is no result" end
   if body:sub(2, 5) ~= self.mark then return false, "it is another battle's" end
   local chr, s0, s1, s2, s3 = body:unicode(6, 10)
   local of, seq = self.results[chr], s0 + s1 * 0x100 + (s2 + s3) * 0x10000 -- (over 0xFFFF is too far ahead in any case)
   if not of then return false, "that character has no mini-game" end
-  if not self:may(from, chr) then return false, "that character is not theirs" end
-  if of[seq] or seq <= self.done[chr] then return false, "that Overdrive has its result" end
+  if not self.any[from] and self.owners[chr] ~= from then return false, "that character is not theirs" end
+  local first, spun = of[seq], chr == WAKKA and self.spun[seq]
+  if seq <= self.done[chr] or first and (not spun or first.body == body) or spun and seen(spun, body) then
+    return false, "that Overdrive has its result"
+  end
   if seq > self.opened[chr] + AHEAD then return false, "that Overdrive is too far ahead" end
   local m = { from = from, body = body, chr = chr, seq = seq }
   if not self.judged and not self.row[1] then
@@ -418,7 +504,7 @@ function overdrive:on_wire(from, body)
     return judge(self, m)
   end
   self.row[#self.row + 1] = m
-  if self:player_of(chr) == self.me then self:arm() end
+  if self.ours[chr] then self.stale = true end
   return true
 end
 
@@ -426,14 +512,26 @@ end
 
 local event = {}
 
+-- Can two Reels be for the same reels? (Our own shows which they were.)
+local function alike(a, b)
+  if type(b) ~= "string" or #b ~= REEL_BYTES then return true end
+  for i = 11, 20, 3 do if a:byte(i) ~= NO_SYMBOL and b:byte(i) ~= NO_SYMBOL then return true end end
+  return false
+end
+
 function event.overdrive_open(self, e)
   local chr, seq = e.chr, e.seq
   self.opened[chr] = math.max(self.opened[chr], seq)
   self.waiting_for_overdrive = nil -- (player_of() asks it)
   self.waiting_for_overdrive = { chr = chr, owner_id = self:player_of(chr), remote = e.remote == true }
-  -- it may have come when the game could not take it yet
-  local result = self.results[chr][seq]
-  if result and not result.taken and e.remote then give(self, result) end
+  -- It may have come when the game could not take it yet. Early reels are given again in any case: FFXU drops those for
+  -- other reels without a word. When it takes none, it has the first already or none fits.
+  local of = self.results[chr]
+  local m = of[seq]
+  if m and e.remote and (chr == WAKKA or not m.taken) then
+    while m and not give(self, m) do m = m.next end
+    of[seq], self.stale = m, true
+  end
   self.changed()
 end
 
@@ -441,7 +539,9 @@ function event.overdrive_result(self, e)
   local chr, seq, of = e.chr, e.seq, self.results[e.chr]
   if seq <= self.done[chr] then return end -- said twice
   local theirs = of[seq]
+  while chr == WAKKA and e.send and theirs and not alike(theirs.body, e.body) do theirs = theirs.next end
   for n in pairs(of) do if n <= seq then of[n] = nil end end
+  if chr == WAKKA then for n in pairs(self.spun) do if n <= seq then self.spun[n] = nil end end end
   self.done[chr], self.opened[chr] = seq, math.max(self.opened[chr], seq)
   self.waiting_for_overdrive = nil
   if e.from == "timeout" then self.log("no result came for an Overdrive of character " .. chr .. ": a miss") end
@@ -455,7 +555,7 @@ function event.overdrive_result(self, e)
     elseif #self.out >= MOST_OUT then self.log("our result for an Overdrive is not sent: too much waits")
     else self.out[#self.out + 1] = e.body end
   end
-  if theirs or of[seq + 1] or self.take_turns then self.stale = true end -- (it may be ours to play again)
+  self.stale = true -- (it may be ours to play again)
   self.changed()
 end
 
@@ -470,21 +570,17 @@ function overdrive:drain(most)
     -- (one without a number is a battle's that is not shared)
     elseif event[e.kind] and self.battle and e.battle == self.battle and self.results[e.chr] then event[e.kind](self, e) end
   end
-  if self.stale then
-    self.stale = false
-    self:arm()
-  end
 end
 
--- Once a frame, after its messages were read. most: how many events are taken at most (nil: 16), for a frame that is short of
--- time; the others are told in the next.
+-- Once a frame, after its messages were read. most: how many events are taken at most (nil: 16, or 8 in a frame with results
+-- of others), for a frame that is short of time; the others are told in the next.
 function overdrive:tick(most)
-  self:drain(most)
-  local m = not self.judged and self.row[1]
-  if m then table.remove(self.row, 1) end
-  if self.spent then allow(self) end
-  if m then judge(self, m) end
+  self:drain(most or self.spent and FEWER or EVENTS)
+  if not self.judged and self.row[1] then judge(self, table.remove(self.row, 1)) end
   self.judged = false
+  if self.stale then self:arm() end
+  if self.spent then allow(self) end
+  if self.left > 0 and self.standing and not self.battle then stand(self) end
   local out = self.out
   for _ = 1, SENDS do
     if not out[1] then return end
