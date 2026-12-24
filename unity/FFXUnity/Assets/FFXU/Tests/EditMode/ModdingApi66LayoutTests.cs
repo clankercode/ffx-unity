@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime.UI;
@@ -364,6 +365,194 @@ namespace FFXU.Tests
             const string flow = "{ 'flow', { width = 300, nodes = { { id = 'own', label = 'Attack the weakest', h = 30 }, { id = 'none', label = 'Attack the weakest' } } }, id = 'f' }";
             using (var s = Api66Items("own66", flow)) Assert.That(Api66Item(s, "f").Flow.Node("own").H, Is.EqualTo(30));
             using (var s = Api66Items("own65", flow, api: 65)) Assert.That((Api66Item(s, "f").Flow.Node("own").H, Api66Item(s, "f").Flow.Node("none").H), Is.EqualTo((30, 26)));
+        }
+
+        // ---- fix round 2: every width, and a scrollbar that comes and goes ----------------------------------------------------------------
+
+        private static string Api66Places(VisualElement root)
+        {
+            var b = new StringBuilder();
+            void Walk(VisualElement e)
+            {
+                if (e.resolvedStyle.display == DisplayStyle.None) return;
+                b.Append($"{e.worldBound.x:0.#},{e.worldBound.y:0.#},{e.worldBound.width:0.#},{e.worldBound.height:0.#};");
+                for (int i = 0; i < e.hierarchy.childCount; i++) Walk(e.hierarchy[i]);
+            }
+            Walk(root);
+            return b.ToString();
+        }
+
+        /// <summary>Null when nothing in the window moves from one frame to the next, else the heights it goes through.</summary>
+        private static string Api66Restless(B610Stage s, int settle = 10, int watch = 6)
+        {
+            Api66Frames(s, settle);
+            var places = new HashSet<string>();
+            var heights = new List<string>();
+            for (int i = 0; i < watch; i++)
+            {
+                Api66Frames(s, 1);
+                places.Add(Api66Places(s.Root()));
+                heights.Add($"{s.Root().layout.height:0.#}");
+            }
+            return places.Count == 1 ? null : $"{places.Count} layouts in {watch} frames, heights {string.Join(" ", heights)}";
+        }
+
+        /// <summary>One window drawn again and again, <c>n</c> counting from 0: what is wrong with any of them.</summary>
+        private void Api66EachTime(string id, int times, string items, string window, Func<B610Stage, int, string> fault)
+        {
+            using var s = Api66Items(id, "{ 'text', 'start' }", "n = -1\naction('next', function() n = n + 1; draw({ " + items + " }, { " + window + " }) end)");
+            var bad = new List<string>();
+            for (int n = 0; n < times; n++)
+            {
+                s.Run("next");
+                if (fault(s, n) is { } why) bad.Add(why);
+            }
+            Assert.That(bad.Count, Is.Zero, $"{bad.Count} of {times}:\n" + string.Join("\n", bad.Take(12)));
+        }
+
+        /// <summary>A control of each kind, and the part of it that goes first when there is no room.</summary>
+        private static (string Items, string Last) Api66Control(string kind, string label) => kind switch
+        {
+            "checkbox" => ($"{{ 'checkbox', '{label}', id = 'n' }}", "mod-check-box"),
+            "choice" => ($"{{ 'choice', '{label}', id = 'n', options = {{ 'a', 'b' }}, value = 'a' }}", "mod-choice-next"),
+            "text_input" => ($"{{ 'text_input', '{label}', id = 'n' }}", "mod-text-input"),
+            _ => ($"{{ 'number', '{label}', id = 'n', value = 100, min = 50, max = 200, step = 5, slider = {(kind == "slider" ? "true" : "false")}, format = '%d%%' }}", "mod-number-plus"),
+        };
+
+        /// <summary>What is wrong with a control's parts: past <paramref name="within"/>, one over another, not the one a press at its middle goes to.</summary>
+        private static string Api66Faults(B610Stage s, string id, VisualElement within)
+        {
+            var root = Api66Drawn(s, id);
+            var parts = root.Query<VisualElement>().ToList().Where(e => Api66PartNames.Contains(e.name) && Api66Seen(e)).ToList();
+            Rect box = within.worldBound;
+            foreach (var p in parts)
+            {
+                Rect at = p.worldBound;
+                if (at.xMin < box.xMin - 0.6f || at.xMax > box.xMax + 0.6f || at.yMax > s.Root().worldBound.yMax + 0.6f) return $"{Api66Place(p)} is not in {Api66Place(within)}";
+                foreach (var other in parts)
+                {
+                    Rect o = other.worldBound;
+                    if (other != p && Mathf.Min(at.xMax, o.xMax) - Mathf.Max(at.xMin, o.xMin) > 0.6f && Mathf.Min(at.yMax, o.yMax) - Mathf.Max(at.yMin, o.yMin) > 0.6f)
+                        return $"{Api66Place(p)} is over {Api66Place(other)}";
+                }
+                if (!(p is Button)) continue;
+                var hit = s.Panel.Root.panel.Pick(at.center);
+                if (hit == null || hit != p && !p.Contains(hit)) return $"a press on {Api66Place(p)} goes to {(hit == null ? "nothing" : Api66Place(hit))}";
+            }
+            return parts.Count == 0 ? "nothing of it shows" : null;
+        }
+
+        private static readonly HashSet<string> Api66PartNames = new HashSet<string>
+        {
+            "mod-label", "mod-check-box", "mod-text-input", "mod-choice-prev", "mod-choice-box", "mod-choice-next",
+            "mod-number-minus", "mod-number-track", "mod-number-value", "mod-number-plus",
+        };
+
+        // Review 2, N1: the scrollbar's room decided how the controls stand, and that decided whether there is a scrollbar.
+        private static string Api66InAScrollingColumn(string what, string cap) => "{ 'columns', items = { { 'section', 'Left', id = 'l', max_height = " + cap + ", items = many("
+            + (what == "choice" ? "3, function(i) return { 'choice', 'Side', id = 'n' .. i, value = 'a', options = { 'a', 'b' } } end"
+                : what == "slider" ? "4, function(i) return { 'number', 'Size', id = 'n' .. i, value = 1, min = 0, max = 9, slider = true } end"
+                : "6, function(i) return { 'line', items = { { 'number', 'N', id = 'n' .. i, value = 1, min = 0, max = 9, slider = true } } } end")
+            + ") }, { 'section', 'Right', id = 'r', items = { { 'text', 'x' } } } } }";
+
+        [TestCase("choice", 320, 120), TestCase("line", 380, 240)]
+        public void Api66ASectionWithAMaxHeightDoesNotGoBetweenTwoHeights(string what, int width, int cap)
+        {
+            using var s = Api66Items("still", Api66InAScrollingColumn(what, cap.ToString()), "", "width = " + width);
+            Assert.That(Api66Restless(s, 14, 12), Is.Null);
+        }
+
+        [Test]
+        public void Api66NoWidthOrMaxHeightMakesASectionFlicker([Values("choice", "line", "slider")] string what)
+        {
+            const int widths = 29;
+            int[] caps = { 100, 120, 140, 200, 260 };
+            Api66EachTime("sweep", widths * caps.Length, Api66InAScrollingColumn(what, "({ " + string.Join(", ", caps) + $" }})[math.floor(n / {widths}) + 1]"), $"width = 280 + 5 * (n % {widths})",
+                (s, n) => Api66Restless(s, 8, 4) is { } r ? $"{280 + 5 * (n % widths)} wide, max_height {caps[n / widths]}: {r}" : null);
+        }
+
+        // Review 2, N2: in a line a number did not give up width, so its + went out of the window or under the next column.
+        [Test]
+        public void Api66AControlInALineStaysInsideAtEveryWidth([Values("slider", "number", "choice", "checkbox", "text_input")] string kind,
+            [Values("", "N", "Size of the labels over fiends")] string label, [Values(false, true)] bool column)
+        {
+            string line = "{ 'line', items = { " + Api66Control(kind, label).Items + ", { 'button', 'Reset', id = 'z' } } }";
+            string items = column ? "{ 'columns', items = { { 'section', 'L', id = 'l', items = { " + line + " } }, { 'section', 'R', id = 'r', items = { { 'button', 'Beside', id = 'b' } } } } }" : line;
+            Api66EachTime("inline", 43, items, "width = 190 + 5 * n", (s, n) =>
+            {
+                Api66Frames(s, 6);
+                return Api66Faults(s, "n", column ? Api66Drawn(s, "l") : s.Root()) is { } why ? $"{190 + 5 * n} wide: {why}" : null;
+            });
+        }
+
+        // Review 2, N3: the wrap went round the old body, which the swap then took out of it.
+        [TestCase("height = 190", 66), TestCase("max_height = 190", 66), TestCase("width = 300", 66), TestCase("max_height = 190", 65), TestCase("width = 300", 65)]
+        public void Api66AWindowThatIsNoLongerResizableIsAsOneThatNeverWas(string size, int api)
+        {
+            string items = "{ 'list', many(12, function(i) return 'row ' .. i end) }, " + string.Join(", ", Enumerable.Range(1, 12).Select(i => $"{{ 'text', 'line {i}' }}")) + ", { 'button', 'After' }";
+            using var fresh = Api66Items("never", items, "", size, api);
+            using var s = Api66Items("once", items, "action('on', function() draw({ " + items + " }, { " + size + ", height = 260, resizable = true }) end)", size, api);
+            for (int turn = 0; turn < 2; turn++)
+            {
+                s.Run("on");
+                Api66Frames(s, 6);
+                Assert.That(s.Root().Query<ScrollView>("mod-body-scroll").ToList().Count, Is.EqualTo(1), "resizable");
+                s.Run("draw");
+                Api66Frames(s, 6);
+                Api66Frames(fresh, 6);
+                Assert.That(Api66Places(s.Root()), Is.EqualTo(Api66Places(fresh.Root())), $"{s.Root().layout.height:0.#} high, not {fresh.Root().layout.height:0.#}");
+                var last = s.Item(s.Window().Count - 1);
+                Api66BringIntoView(s, last);
+                Api66IsInside(last, s.Root(), "the last item can be brought into view");
+                last.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(s.Item(0));
+            }
+        }
+
+        // Review 2, N4: the value was squeezed below its words, which were then drawn over the buttons beside it.
+        [Test]
+        public void Api66ANumbersValueIsNeverOverItsButtons([Values(2, 3)] int columns, [Values("slider", "number", "fixed")] string kind)
+        {
+            // the words themselves have no room below these
+            int from = columns == 2 ? 160 : 220;
+            string number = kind == "fixed" ? "value = 100, min = 100, max = 100" : "value = 100, min = 50, max = 200, slider = " + (kind == "slider" ? "true" : "false");
+            Api66EachTime("value", (480 - from) / 10 + 1, $"{{ 'columns', items = many({columns}, function(i) return {{ 'section', 'S', id = 's' .. i, items = {{ {{ 'number', 'Size', id = 'n' .. i, {number}, format = '%d%%' }} }} }} end) }}",
+                $"width = {from} + 10 * n", (s, n) =>
+                {
+                    Api66Frames(s, 8);
+                    for (int i = 1; i <= columns; i++)
+                    {
+                        if (Api66Faults(s, "n" + i, Api66Drawn(s, "s" + i)) is { } why) return $"{from + 10 * n} wide, number {i}: {why}";
+                        var value = (TextElement)Api66Part(s, "n" + i, "mod-number-value");
+                        float need = value.MeasureTextSize(value.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
+                        if (need > value.contentRect.width + 0.6f) return $"{from + 10 * n} wide, number {i}: '{value.text}' needs {need:0.#} and has {value.contentRect.width:0.#}";
+                    }
+                    return null;
+                });
+        }
+
+        // Review 2, N6: nothing said how wide the label of a window as wide as what it holds may be.
+        [Test]
+        public void Api66ALongLabelLeavesItsControlInAWindowWithoutAWidth([Values("checkbox", "slider", "choice", "text_input")] string kind,
+            [Values("the window", "a section", "a section that scrolls", "a line", "columns", "a blitz card")] string where)
+        {
+            string label = string.Join(" ", Enumerable.Repeat("words", 34)).Substring(0, 200);
+            var (control, last) = Api66Control(kind, label);
+            string items = where switch
+            {
+                "a section" => "{ 'section', 'Head', id = 's', items = { " + control + " } }",
+                "a section that scrolls" => "{ 'section', 'Head', id = 's', max_height = 60, items = { " + control + ", { 'text', 'a' }, { 'text', 'b' }, { 'text', 'c' } } }",
+                "a line" => "{ 'line', items = { " + control + ", { 'button', 'Reset', id = 'z' } } }",
+                "columns" => "{ 'columns', items = { { 'section', 'L', id = 'l', items = { " + control + " } }, { 'section', 'R', id = 'r', items = { { 'button', 'Beside', id = 'b' } } } } }",
+                _ => control,
+            };
+            using var s = Api66Items("long", items, "", "width = 0" + (where == "a blitz card" ? ", style = 'blitz'" : ""));
+            Assert.That(Api66Restless(s), Is.Null);
+            var part = Api66Part(s, "n", last);
+            Rect at = part.worldBound, root = s.Root().worldBound;
+            Assert.That(at.width > 8f && at.xMin >= root.xMin && at.xMax <= root.xMax, Is.True, $"{Api66Place(part)} in {Api66Place(s.Root())}, label {Api66Place(Api66Part(s, "n", "mod-label"))}");
+            Assert.That(root.xMax, Is.LessThanOrEqualTo(1280f));
+            Api66WordsFit((Label)Api66Part(s, "n", "mod-label"), "the label");
+            if (where != "a section that scrolls") Api66IsInside(Api66Drawn(s, "n"), s.Root(), "and all of it is in the window's height");
         }
 
         // ---- a table's cells ----------------------------------------------------------------------------------------------------------------

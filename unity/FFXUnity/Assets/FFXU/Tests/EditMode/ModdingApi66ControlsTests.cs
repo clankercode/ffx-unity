@@ -279,6 +279,38 @@ namespace FFXU.Tests
             finally { InputSystem.RemoveDevice(mouse); }
         }
 
+        // Review 2, N5: the cursor shows again at a press and at the wheel too (CursorPolicy).
+        [TestCase("a press"), TestCase("the wheel"), TestCase("nothing")]
+        public void Api66AMouseThatIsUsedWithoutBeingMovedIsInUse(string use)
+        {
+            using var s = Api66Keys("click66", "{ 'choice', 'O', id = 'o', options = { 'x', 'y', 'z' }, value = 'x', on_change = said('o') }");
+            var mouse = InputSystem.AddDevice<Mouse>("Api66Mouse");
+            try
+            {
+                void At(double t, MouseState now)
+                {
+                    now.position = new Vector2(300, 300);
+                    InputSystem.QueueStateEvent(mouse, now);
+                    s.On.Views.NowForTest = t;
+                    s.Frame();
+                }
+                mouse.MakeCurrent();
+                s.On.Views.PointerInUseForTest = null;
+                s.Over(s.Part("mod-choice-box"));
+                At(1000, default);
+                At(1004, use == "a press" ? new MouseState().WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left) : use == "the wheel" ? new MouseState { scroll = new Vector2(0, 120) } : default);
+                At(1004.1, default);
+                s.On.Views.NowForTest = 1004.3;
+                s.Frame(default, Key.RightArrow);
+                Assert.That((s.On.GameHas(Key.RightArrow), s.Item("o").Selected), Is.EqualTo(use == "nothing" ? (true, 1) : (false, 2)));
+                s.Frame();
+                At(1008, default);
+                s.Frame(default, Key.RightArrow);
+                Assert.That(s.On.GameHas(Key.RightArrow), Is.True, "and left alone again, it is not");
+            }
+            finally { InputSystem.RemoveDevice(mouse); }
+        }
+
         // The element under the pointer is asked of the panel here, as the game's pointer finds it.
         [TestCase("mod-choice", "mod-label")]
         [TestCase("mod-number", "mod-label")]
