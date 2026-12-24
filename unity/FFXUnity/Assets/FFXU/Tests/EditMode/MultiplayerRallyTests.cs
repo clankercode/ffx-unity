@@ -363,5 +363,156 @@ namespace FFXU.Tests
             foreach (string block in new[] { "nil", "7", "{}", "'\\u{100}\\3\\4\\0'" })
                 Assert.That(Answer(lua($"return rally.decode_plan({block})")), Does.StartWith("nil: "), block);
         }
+
+        // ---- who walks in, and when ---------------------------------------------------------------------------------------
+
+        /// <summary>One game's latecomers, <c>a</c>: Lulu (slot 0) and Kimahri (slot 1) are 7's and come at the 2nd and the 4th
+        /// menu, Wakka (slot 2) is the host's and starts. <c>came</c> has who was brought in.</summary>
+        private Func<string, DynValue> Arrivals(string late = "{ slot = 0, chr = 5, arrive = 2 }, { slot = 1, chr = 3, arrive = 4 }", string bring = "")
+        {
+            var lua = Module();
+            lua($@"came, logs = {{}}, {{}}
+                a = rally.arrivals.new{{ log = function(text) logs[#logs + 1] = text end, bring_in = function(slot, chr) came[#came + 1] = slot .. ':' .. chr {bring} end }}
+                plan = {{ front = {{ 5, 3, 4 }}, late = {{ {late} }} }}
+                seats = {{ [0] = 9, 7, 9, 7, 9, 7, 9 }}
+                function run(list) local out = {{}} for i, m in ipairs(list) do out[i] = m.slot .. ':' .. m.chr end return table.concat(out, ' ') end
+                function all() return table.concat(came, ' ') end
+                a:begin(plan, seats)");
+            return lua;
+        }
+
+        private static string Say(Func<string, DynValue> lua, string expression) => lua("return tostring(" + expression + ")").String;
+
+        [Test]
+        public void EachWalksInOnceAtTheirMenu()
+        {
+            var lua = Arrivals();
+            var came = Enumerable.Range(1, 6).Select(turn => Say(lua, $"run(a:on_turn({turn}))")).ToArray();
+            Assert.That(came, Is.EqualTo(new[] { "", "0:5", "", "1:3", "", "" }));
+            Assert.That(Say(lua, "all()"), Is.EqualTo("0:5 1:3"), "the battle was told the same");
+        }
+
+        [Test]
+        public void ASecondMenuInOneTurnBringsNobodyAgainAndAMenuMissedNobodyLess()
+        {
+            var lua = Arrivals();
+            Assert.That(Say(lua, "run(a:on_turn(2)) .. '|' .. run(a:on_turn(2)) .. '|' .. run(a:on_turn(1)) .. '|' .. run(a:on_turn(6))"), Is.EqualTo("0:5|||1:3"));
+            Assert.That(Say(Arrivals(), "run(a:on_turn(9))"), Is.EqualTo("0:5 1:3"), "both at once, by slot");
+        }
+
+        [Test]
+        public void ALostFightWaitsForWhoIsOnTheWay()
+        {
+            var lua = Arrivals();
+            var waits = Enumerable.Range(1, 5).Select(turn => { lua($"a:on_turn({turn})"); return Say(lua, "a:should_veto_wipe()"); }).ToArray();
+            Assert.That(waits, Is.EqualTo(new[] { "true", "true", "true", "false", "false" }));
+            Assert.That(Say(Arrivals(""), "a:should_veto_wipe()"), Is.EqualTo("false"), "nobody comes late");
+        }
+
+        [Test]
+        public void WhenThePartyFallsAllWhoAreOnTheWayComeAtOnce()
+        {
+            // no menu opens for a party that lies on the ground, so no turn would ever bring them
+            var lua = Arrivals();
+            Assert.That(Say(lua, "run(a:on_turn(1)) .. '|' .. run(a:rescue()) .. '|' .. tostring(a:should_veto_wipe()) .. '|' .. run(a:rescue())"), Is.EqualTo("|0:5 1:3|false|"));
+            Assert.That(Say(lua, "run(a:on_turn(4)) .. all()"), Is.EqualTo("0:5 1:3"), "and not again at their turns");
+        }
+
+        [Test]
+        public void NobodyWalksInBesideAnAeon()
+        {
+            var lua = Arrivals();
+            Assert.That(Say(lua, "run(a:on_aeon(true)) .. run(a:on_turn(2)) .. run(a:on_turn(3))"), Is.EqualTo(""));
+            Assert.That(Say(lua, "a:should_veto_wipe()"), Is.EqualTo("false"), "an aeon that falls is the game's own affair");
+            Assert.That(Say(lua, "run(a:rescue())"), Is.EqualTo(""));
+            Assert.That(Say(lua, "run(a:on_aeon(false))"), Is.EqualTo("0:5"), "the party is back: who is due comes, the other does not yet");
+            Assert.That(Say(lua, "a:should_veto_wipe()"), Is.EqualTo("true"));
+        }
+
+        [Test]
+        public void WhoWasSwitchedInBeforeTheirTurnDoesNotWalkInToo()
+        {
+            var lua = Arrivals();
+            Assert.That(Say(lua, "tostring(a:on_switched_in(5)) .. tostring(a:on_switched_in(5)) .. tostring(a:on_switched_in(4))"), Is.EqualTo("truefalsefalse"));
+            Assert.That(Say(lua, "run(a:on_turn(5))"), Is.EqualTo("1:3"));
+            Assert.That(Say(lua, "a:should_veto_wipe()"), Is.EqualTo("false"));
+        }
+
+        [Test]
+        public void WhoseOwnerLeftStillComesAtTheSameTurnForWhoHasTheSeatNow()
+        {
+            // the games hear of it at different turns: were the walk-in called off for it, one would have it and another not
+            var lua = Arrivals();
+            string Owners() => Say(lua, "(function() local out = {} for _, m in ipairs(a:pending()) do out[#out + 1] = m.chr .. '=' .. m.owner end return table.concat(out, ' ') end)()");
+            Assert.That(Owners(), Is.EqualTo("5=7 3=7"));
+            lua("a:on_seat(8, 9)");
+            Assert.That(Owners(), Is.EqualTo("5=7 3=7"), "another player's seats");
+            lua("a:on_seat(7, 9)");
+            Assert.That(Owners(), Is.EqualTo("5=9 3=9"));
+            Assert.That(Say(lua, "a:should_veto_wipe()"), Is.EqualTo("true"));
+            Assert.That(Say(lua, "run(a:on_turn(2)) .. ' ' .. run(a:on_turn(4)) .. ' ' .. tostring(a:should_veto_wipe())"), Is.EqualTo("0:5 1:3 false"));
+        }
+
+        [Test]
+        public void ALatecomerWhomNobodyPlaysComesTooAndHoldsNoLostFightUp()
+        {
+            var lua = Arrivals();
+            lua("a:on_seat(7, 0)");
+            Assert.That(Say(lua, "run(a:on_turn(2)) .. '|' .. tostring(a:should_veto_wipe()) .. '|' .. run(a:rescue()) .. '|' .. tostring(a:should_veto_wipe())"), Is.EqualTo("0:5|true|1:3|false"));
+        }
+
+        [Test]
+        public void ABattleNobodySharesAnyMoreHasThemAllAtOnce()
+        {
+            Assert.That(Say(Arrivals(), "run(a:go_alone()) .. '|' .. tostring(a:should_veto_wipe())"), Is.EqualTo("0:5 1:3|false"));
+            var lua = Arrivals();
+            Assert.That(Say(lua, "run(a:on_aeon(true)) .. run(a:go_alone()) .. '|' .. run(a:on_aeon(false))"), Is.EqualTo("|0:5 1:3"), "after the aeon");
+        }
+
+        [Test]
+        public void TheEndOfABattleForgetsThem()
+        {
+            var lua = Arrivals();
+            lua("a:on_aeon(true) a:on_turn(3) a:reset()");
+            Assert.That(Say(lua, "tostring(a:should_veto_wipe()) .. #a:pending() .. run(a:on_turn(6)) .. run(a:rescue()) .. all()"), Is.EqualTo("false0"));
+            // the next battle counts from its own first menu, and no aeon is out in it
+            Assert.That(Say(lua, "(function() a:begin(plan, seats) return run(a:on_turn(1)) .. '|' .. run(a:on_turn(2)) end)()"), Is.EqualTo("|0:5"));
+            Assert.That(Say(lua, "(function() a:begin(nil, seats) return tostring(a:should_veto_wipe()) .. run(a:on_turn(6)) end)()"), Is.EqualTo("false"), "a battle without a plan");
+        }
+
+        [TestCase("error('no such place')")]
+        [TestCase("return false, 'no such place'")]
+        public void WhomTheGameDoesNotTakeIsNotWaitedForAndStopsNobodyElse(string refuses)
+        {
+            var lua = Arrivals(bring: "if chr == 5 then " + refuses + " end");
+            Assert.That(Say(lua, "run(a:rescue()) .. '|' .. all() .. '|' .. tostring(a:should_veto_wipe())"), Is.EqualTo("1:3|0:5 1:3|false"));
+            Assert.That(Say(lua, "#logs .. logs[1]"), Does.StartWith("1").And.Contain("no such place"));
+        }
+
+        [Test]
+        public void ACallbackThatAsksAgainFindsThemComeAlready()
+        {
+            var lua = Arrivals(bring: "a:on_turn(9) a:rescue()");
+            Assert.That(Say(lua, "run(a:on_turn(4)) .. '|' .. all()"), Does.EndWith("|0:5 1:3"), "each once");
+        }
+
+        [TestCase(9)]
+        [TestCase(0)]
+        public void EveryGameHasTheSameWalkInsHoweverLateItHearsOfTheSeats(int to)
+        {
+            // the games play the same turns; the host's Seat reaches each of them before another one
+            var logs = Enumerable.Range(0, 7).Select(at =>
+            {
+                var lua = Arrivals();
+                var log = new List<string>();
+                for (int turn = 1; turn <= 6; turn++)
+                {
+                    if (turn == at) lua($"a:on_seat(7, {to})");
+                    log.Add(turn + " " + Say(lua, $"run(a:on_turn({turn}))") + " " + Say(lua, "a:should_veto_wipe()"));
+                }
+                return string.Join(", ", log);
+            }).Distinct().ToArray();
+            Assert.That(logs, Is.EqualTo(new[] { "1  true, 2 0:5 true, 3  true, 4 1:3 false, 5  false, 6  false" }));
+        }
     }
 }
