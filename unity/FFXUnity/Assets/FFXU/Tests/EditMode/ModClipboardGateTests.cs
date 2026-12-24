@@ -81,6 +81,57 @@ namespace FFXU.Tests
             Assert.That(_copied.Last(), Is.EqualTo("whole 😀 ünï 日本"));
         }
 
+        /// <summary>What Unicode calls ignorable when drawn (Default_Ignorable_Code_Point), the marks that turn text round among
+        /// it, and the blanks that are letters or signs to it. Each alone, and each end of a range.</summary>
+        private static readonly int[] DrawNothing =
+        {
+            0xE0000, 0xE0001, 0xE0020, 0xE0041, 0xE007F, // tags: a whole hidden sentence can be written in them
+            0x3164, 0x2800, 0x034F, 0x115F, 0x1160, 0xFFA0, // fillers and blanks
+            0x00AD, 0x061C, 0x180E, 0x200B, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2060, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206A, 0x206F, 0xFEFF,
+            0xFFF0, 0xFFF8, 0xFFF9, 0xFFFB, 0x17B4, 0x17B5, 0x180B, 0x180D, 0x180F, 0x13430, 0x1343F, 0x1BCA0, 0x1BCA3, 0x1D159, 0x1D173, 0x1D17A,
+            0xFE00, 0xFE0D, 0xE0100, 0xE01EF, 0xE0FFF, // variation selectors carry a byte each
+        };
+
+        [Test]
+        public void NoCharacterThatDrawsNothingIsCopied()
+        {
+            foreach (int code in DrawNothing)
+            {
+                string unseen = char.ConvertFromUtf32(code), name = "U+" + code.ToString("X4");
+                Assert.That(Copy("a" + unseen + "b" + unseen + unseen), Is.Null, name);
+                Assert.That(_copied.Last(), Is.EqualTo("ab"), name);
+                int before = _copied.Count;
+                Assert.That(Copy(unseen + unseen), Is.EqualTo("there is no text to copy"), name + " alone");
+                Assert.That(_copied.Count, Is.EqualTo(before), name);
+            }
+            string hidden = string.Concat("rm -rf".Select(c => char.ConvertFromUtf32(0xE0000 + c)));
+            Assert.That(Copy("ABCD" + hidden + "\n" + hidden + "EFGH"), Is.Null);
+            Assert.That(_copied.Last(), Is.EqualTo("ABCD\nEFGH"));
+        }
+
+        // Scripts and emoji are written with the joiners and the two emoji selectors, so those stay where they do that. In a room
+        // code they do nothing, and it would paste as a wrong one.
+        [Test]
+        public void JoinersAndEmojiSelectorsStayOnlyWhereTheyDoSomething()
+        {
+            foreach (string whole in new[] { "\u2764\ufe0f\u200d\U0001F525", "\U0001F469\U0001F3FD\u200d\U0001F4BB!", "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937", "1\ufe0f\u20e3 \u00a9\ufe0f" })
+            {
+                Assert.That(Copy(whole), Is.Null);
+                Assert.That(_copied.Last(), Is.EqualTo(whole));
+            }
+            foreach (var (text, plain) in new[]
+            {
+                ("a\u200db\u200cc\ufe0fd", "abcd"), ("\u65e5\u200d\u672c\ufe0f", "\u65e5\u672c"), ("12\ufe0f34\u200d", "1234"), ("\u06cc" + new string('\u200c', 50) + "\u062e", "\u06cc\u200c\u062e"),
+                ("\u2764\ufe0f\ufe0e\ufe0f", "\u2764\ufe0f"), ("\u06cc\u200c\u200d\ufe0f", "\u06cc"), ("\u200d\ufe0f\u06cc", "\u06cc"),
+                ("\u06cc\u200c \u200c\u062e", "\u06cc \u062e"), ("\u06cc\u200c\n\u200c\ufe0f\u062e", "\u06cc\n\u062e"),
+            })
+            {
+                Assert.That(Copy(text), Is.Null);
+                Assert.That(_copied.Last(), Is.EqualTo(plain));
+            }
+            foreach (string none in new[] { "\u200d", "\u200c\u200c", "\ufe0f", "\ufe0e\u200d" }) Assert.That(Copy(none), Is.EqualTo("there is no text to copy"));
+        }
+
         [Test]
         public void LinesAndTabsStayWithOneKindOfLineEnd()
         {
