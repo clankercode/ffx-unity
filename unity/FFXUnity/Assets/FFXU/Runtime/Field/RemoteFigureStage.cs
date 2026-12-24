@@ -18,7 +18,9 @@ using Camera = UnityEngine.Camera;
 
 namespace FFXU.Runtime.Field
 {
-    [DefaultExecutionOrder(130)] // after StateView3D (100) and the camera modes (120), before the mods (150) and the shadows (150, 160)
+    // after StateView3D (100), the camera modes (120) and the mods (150): a pose a mod passes on is drawn in the same frame,
+    // so in a new room the figures come with the room and not a frame behind it (lane mp-figures-polish)
+    [DefaultExecutionOrder(152)]
     internal sealed class RemoteFigureStage : MonoBehaviour
     {
         internal static RemoteFigureStage? Instance { get; private set; }
@@ -58,23 +60,13 @@ namespace FFXU.Runtime.Field
             /// <summary>The HD model that could not be made for this figure: the standard one is drawn instead.</summary>
             public string Broken = "";
             public bool WasShown;
-            public Label? Tag;
-            public string TagText = "";
-            public Color32 TagColor;
-            public bool TagOn;
-            /// <summary>The opacity the tag and its line were last given.</summary>
-            public float Alpha = -1f;
+            /// <summary>The name tag, made and laid out before the figure is first shown.</summary>
+            public RemoteFigureLabel? Tag;
             public readonly RemoteFigureTag Place = new RemoteFigureTag();
             /// <summary><see cref="Place"/> is among the tags arranged on the screen.</summary>
             public bool Arranged;
             /// <summary>Just over the hair on the screen, where the tag hangs unmoved and the line from a moved one ends.</summary>
             public Vector2 Over;
-            public VisualElement? Line;
-            public bool LineOn;
-            /// <summary>What the tag and its line were last given: a style is written only when it changes.</summary>
-            public bool TagSeen;
-            public Vector2 TagAt, LineAt;
-            public float LineLength;
             public View(RemoteFigure figure, Transform parent)
             {
                 Figure = figure;
@@ -138,6 +130,7 @@ namespace FFXU.Runtime.Field
             var world = StateView3D.Instance;
             if (host == null || !host.Started || world == null || world.Library is not { Open: true } library || host.View.Current is not { } s)
             {
+                _gate.Reset(); // no game: the next one starts over
                 for (int i = 0; i < _views.Count; i++) Hide(_views[i]);
                 return;
             }
@@ -183,11 +176,29 @@ namespace FFXU.Runtime.Field
                 FieldRoom = SceneHold.FieldRoom(w.Level) && world.MapLevel == w.Level,
                 Loading = w.MapLoading || w.SceneLoading || w.MapChange,
                 Battle = battle,
-                Playing = _gate.Step(SceneHold.PlayerControl(w), battle, w.MapChange, w.Level, host.View.Cut, w.Fading, s.Update, 0u),
+                Playing = Playing(_gate, w, battle, host.View.Cut, s.Update),
                 Covered = Media.MovieView.Instance is { IsActive: true } || (s.Menus.MainMask != 0 && !s.Menus.EscMenu)
                     || s.SphereGrid.Open || host.Game?.SaveScreen > 0 || nameEntry,
                 Overlaid = pcMenu || s.Menus.EscMenu || RoomMap.MapView.Active || StateOverlay.FullOpen,
             };
+        }
+
+        /// <summary>
+        /// Whether the field is the player's (<see cref="WalkModel.Gate"/>). A save load starts its room over, as for the
+        /// leader (StateView3D.DecideWalk): from the moment the game took the load until its cover goes, nothing of the gate
+        /// is kept and only the player's control counts, or a save made in a scene would show the figures standing in it. A
+        /// load only asked for may still be refused and leaves the room as it is. The gate is not stepped under the cover, so
+        /// the first look after it is a fresh one, also within the same game update.
+        /// </summary>
+        internal static bool Playing(WalkModel.Gate gate, World w, bool battle, bool cut, uint update)
+        {
+            bool control = SceneHold.PlayerControl(w);
+            if (Saves.LoadCover.Rule is { Active: true, Asked: false })
+            {
+                gate.Reset();
+                return control && !battle && !w.MapChange;
+            }
+            return gate.Step(control, battle, w.MapChange, w.Level, cut, w.Fading, update, 0u);
         }
 
         private void SyncViews()
@@ -427,36 +438,44 @@ namespace FFXU.Runtime.Field
             if (v.Root != null && v.Root.activeSelf) v.Root.SetActive(false);
             v.WasShown = false;
             v.Drawn?.Pose.Drop();
-            ShowTag(v, false);
+            v.Tag?.See(false);
         }
 
         // ---- the name tags -----------------------------------------------------------------------------------------
 
-        private bool _tagsCovered;
+        /// <summary>The opacity the tags' layer was last given.</summary>
+        private float _tagsSeen = 1f;
 
         /// <summary>
-        /// Takes every tag off the picture while a Remastered room is held black until its plants are ready. The figures
-        /// stay posed: the black lies over them, and they come with the room in the frame it lifts.
+        /// Dims every tag by as much as the picture under it is covered (<paramref name="cover"/>, 0 to 1), and takes them off
+        /// under a full cover. The figures stay posed: the cover lies over them, and they come with the room as it lifts.
         /// </summary>
-        internal static void CoverTags(VisualElement? tags, ref bool covered)
+        internal static void CoverTags(VisualElement? tags, float cover, ref float seen)
         {
-            bool black = Effects.ScreenFilterView.HoldBlack;
-            if (tags == null || black == covered) return;
-            covered = black;
-            tags.style.opacity = black ? 0f : 1f; // not visibility: a tag's own would show it all the same
+            float now = 1f - Mathf.Clamp01(cover);
+            if (tags == null || now == seen) return;
+            seen = now;
+            tags.style.opacity = now; // not visibility: a tag's own would show it all the same
         }
 
-        /// <summary>Called by <see cref="RemoteFigureTagCover"/>, when the frame's hold is decided.</summary>
-        internal void CoverTags() => CoverTags(_tags, ref _tagsCovered);
+        /// <summary>Called by <see cref="RemoteFigureTagCover"/>, when the frame's covers are decided.</summary>
+        internal void CoverTags(float cover) => CoverTags(_tags, cover, ref _tagsSeen);
 
         /// <summary>From the top of the hair to the tag (world units): room for the step's bob.</summary>
         private const float TagGap = 1f;
 
         private void PlaceTags(in RemoteFigures.Scene scene, GameHost host, Camera? camera, float dt)
         {
-            if (camera == null || !AttachTags())
+            bool attached = AttachTags();
+            // laid out from now on, seen or not, so a tag's size is known in the frame its figure comes
+            for (int i = 0; attached && i < _views.Count; i++)
             {
-                for (int i = 0; i < _views.Count; i++) { Unarrange(_views[i]); ShowTag(_views[i], false); }
+                var v = _views[i];
+                if (v.Figure.Name.Length > 0) (v.Tag ??= new RemoteFigureLabel(_tags!)).Look(v.Figure.Name, v.Figure.Color);
+            }
+            if (camera == null || !attached)
+            {
+                for (int i = 0; i < _views.Count; i++) { Unarrange(_views[i]); _views[i].Tag?.See(false); }
                 return;
             }
             float w = _tags!.layout.width, h = _tags.layout.height;
@@ -468,7 +487,7 @@ namespace FFXU.Runtime.Field
                 if (!v.WasShown || !(w > 0f) || !(h > 0f) || !RemoteFigures.TagShown(v.Figure, scene) || !WantTag(v, camera, w, h))
                 {
                     Unarrange(v);
-                    ShowTag(v, false);
+                    v.Tag?.See(false);
                 }
             }
             if (_arranged.Count == 0) return;
@@ -478,37 +497,22 @@ namespace FFXU.Runtime.Field
             if (LeaderHead(host, camera, w, h, out var head)) _taken.Add(head);
             RemoteFigureTag.Arrange(_arranged, _taken, w, h);
             for (int i = 0; i < _views.Count; i++)
+                if (_views[i] is { Arranged: true, Tag: { } own } v) v.Place.Step(dt, !own.Seen);
+            RemoteFigureTag.Settle(_arranged, _taken, w, h);
+            for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
-                if (!v.Arranged) continue;
+                if (!v.Arranged || v.Tag is not { } tag) continue;
                 var place = v.Place;
-                place.Step(dt, !v.TagOn || !v.TagSeen);
-                if (place.Gone)
-                {
-                    // laid out but unseen: without display it would lose the size it is arranged by
-                    SeeTag(v, false);
-                    ShowLine(v, false);
-                    continue;
-                }
-                if (place.Alpha != v.Alpha)
-                {
-                    v.Alpha = place.Alpha > 0.995f ? 1f : place.Alpha;
-                    v.Tag!.style.opacity = v.Line!.style.opacity = v.Alpha;
-                }
-                float y = place.Wanted.y + place.Shift;
-                SeeTag(v, true);
-                var spot = new Vector2(place.Box.x, y);
-                if (spot != v.TagAt) { v.TagAt = spot; v.Tag!.style.translate = new Translate(spot.x, spot.y); }
-                ShowTag(v, true);
-                float from = y + place.Box.height, length = v.Over.y - from;
-                bool line = place.Shift < -LineFrom && length > 1f;
-                if (line)
-                {
-                    spot = new Vector2(Mathf.Clamp(v.Over.x, place.Box.xMin + 4f, place.Box.xMax - 4f), from);
-                    if (spot != v.LineAt) { v.LineAt = spot; v.Line!.style.translate = new Translate(spot.x, spot.y); }
-                    if (length != v.LineLength) { v.LineLength = length; v.Line!.style.scale = new Scale(new Vector3(1f, length, 1f)); }
-                }
-                ShowLine(v, line);
+                if (place.Gone) { tag.See(false); continue; }
+                tag.Fade(place.Alpha);
+                var at = place.Drawn;
+                tag.Place(at.position);
+                tag.See(true);
+                float length = v.Over.y - at.yMax;
+                if (place.Shift < -LineFrom && length > 1f)
+                    tag.ShowLine(new Vector2(Mathf.Clamp(v.Over.x, at.xMin + 4f, at.xMax - 4f), at.yMax), length);
+                else tag.HideLine();
             }
         }
 
@@ -522,17 +526,9 @@ namespace FFXU.Runtime.Field
             if (!TagPlace(camera.WorldToViewportPoint(top), w, h, out _)) return false;
             var over = camera.WorldToViewportPoint(top + Vector3.up * TagGap);
             v.Over = new Vector2(over.x * w, (1f - over.y) * h);
-            var tag = TagOf(v);
-            float width = tag.layout.width, height = tag.layout.height;
-            if (!(width > 0f) || !(height > 0f))
-            {
-                // display None has no size: the first frame lays the label out unseen
-                SeeTag(v, false);
-                Unarrange(v);
-                ShowTag(v, true);
-                return true;
-            }
-            var box = RemoteFigureTag.Clamp(TagBox(v.Over, width, height), w, h);
+            var size = v.Tag != null ? v.Tag.Size : default;
+            if (!(size.x > 0f) || !(size.y > 0f)) return false; // made in this frame: laid out by the next
+            var box = RemoteFigureTag.Clamp(TagBox(v.Over, size.x, size.y), w, h);
             if (Covered(box, _keepOuts)) return false;
             v.Place.Wanted = box;
             v.Place.Depth = over.z;
@@ -544,6 +540,7 @@ namespace FFXU.Runtime.Field
         {
             if (!v.Arranged) return;
             v.Arranged = false;
+            v.Place.Leave();
             _arranged.Remove(v.Place);
         }
 
@@ -598,84 +595,14 @@ namespace FFXU.Runtime.Field
             _tags.style.position = Position.Absolute;
             _tags.style.left = _tags.style.top = _tags.style.right = _tags.style.bottom = 0;
             root.Insert(0, _tags);
-            _tagsCovered = false;
+            _tagsSeen = 1f;
             for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
                 Unarrange(v);
-                v.Tag = null; v.TagOn = false;
-                v.Line = null; v.LineOn = false;
+                v.Tag = null;
             }
             return true;
-        }
-
-        private Label TagOf(View v)
-        {
-            if (v.Tag == null)
-            {
-                // rich text off: a name is another player's text and is drawn letter by letter
-                v.Tag = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
-                var st = v.Tag.style;
-                st.position = Position.Absolute;
-                st.left = 0; st.top = 0;
-                st.fontSize = 18;
-                st.whiteSpace = WhiteSpace.NoWrap;
-                st.marginLeft = st.marginRight = st.marginTop = st.marginBottom = 0;
-                st.paddingLeft = st.paddingRight = 7; st.paddingTop = st.paddingBottom = 1;
-                // a dark plate: a pale name on sand or sky could not be read by its outline alone
-                // the panel blends in linear light: at 0.72 red on sunlit sand had a contrast of 1.3, at 0.94 one of 3.6
-                st.backgroundColor = new Color(0.02f, 0.04f, 0.08f, 0.94f);
-                st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 4;
-                st.display = DisplayStyle.None;
-                _tags!.Add(v.Tag);
-                // under every plate: it passes behind the tags between its own and the head
-                v.Line = new VisualElement { pickingMode = PickingMode.Ignore };
-                var ln = v.Line.style;
-                ln.position = Position.Absolute;
-                ln.left = 0; ln.top = 0; ln.width = 1; ln.height = 1;
-                ln.transformOrigin = new TransformOrigin(0, 0, 0);
-                ln.display = DisplayStyle.None;
-                _tags.Insert(0, v.Line);
-                v.LineOn = false;
-                v.TagText = "";
-                v.Alpha = -1f;
-                v.TagColor = default;
-                v.TagOn = false;
-                v.TagSeen = true; // a new element is
-                v.TagAt = v.LineAt = new Vector2(float.NaN, 0f);
-                v.LineLength = -1f;
-            }
-            if (!string.Equals(v.TagText, v.Figure.Name, StringComparison.Ordinal)) v.Tag.text = v.TagText = v.Figure.Name;
-            var c = v.Figure.Color;
-            if (c.r != v.TagColor.r || c.g != v.TagColor.g || c.b != v.TagColor.b || c.a != v.TagColor.a)
-            {
-                v.TagColor = c;
-                v.Tag.style.color = (Color)c;
-                v.Line!.style.backgroundColor = (Color)c;
-            }
-            return v.Tag;
-        }
-
-        private static void ShowTag(View v, bool on)
-        {
-            if (!on) ShowLine(v, false);
-            if (v.Tag == null || v.TagOn == on) return;
-            v.TagOn = on;
-            v.Tag.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
-        }
-
-        private static void SeeTag(View v, bool seen)
-        {
-            if (v.Tag == null || v.TagSeen == seen) return;
-            v.TagSeen = seen;
-            v.Tag.style.visibility = seen ? Visibility.Visible : Visibility.Hidden;
-        }
-
-        private static void ShowLine(View v, bool on)
-        {
-            if (v.Line == null || v.LineOn == on) return;
-            v.LineOn = on;
-            v.Line.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         private static void Destroy(View v)
@@ -683,10 +610,8 @@ namespace FFXU.Runtime.Field
             if (v.Drawn != null) Drop(v.Drawn);
             if (v.Next != null) Drop(v.Next);
             v.Drawn = v.Next = null;
-            v.Tag?.RemoveFromHierarchy();
+            v.Tag?.Remove();
             v.Tag = null;
-            v.Line?.RemoveFromHierarchy();
-            v.Line = null;
             DestroyObject(v.Root);
         }
 

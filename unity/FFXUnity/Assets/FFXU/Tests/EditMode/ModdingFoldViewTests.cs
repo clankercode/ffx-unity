@@ -717,9 +717,9 @@ namespace FFXU.Tests
                 float room = 720f - root.layout.y - 8f;
                 float tall = Math.Min(420f + 300f, room);
                 Pointer(grip, EventType.MouseDown, g);
-                Pointer(grip, EventType.MouseDrag, g + new Vector2(40, 300));
+                Pointer(grip, EventType.MouseDrag, g + new Vector2(-40, 300));
                 Assert.That(win.Collapsed, Is.False, "the grip's drag unfolds it");
-                Pointer(grip, EventType.MouseUp, g + new Vector2(40, 300));
+                Pointer(grip, EventType.MouseUp, g + new Vector2(-40, 300));
                 Assert.That(win.HasSize, Is.True);
                 Assert.That((win.SizeW, win.SizeH), Is.EqualTo((300f, tall)).Within(1f), "sized from the height it had by the drag");
                 Tick();
@@ -807,8 +807,8 @@ namespace FFXU.Tests
                 var grip = root.Q("mod-window-resize");
                 Vector2 g = grip.worldBound.center;
                 Pointer(grip, EventType.MouseDown, g);
-                Pointer(grip, EventType.MouseDrag, g + new Vector2(6, 6));
-                Pointer(grip, EventType.MouseUp, g + new Vector2(6, 6));
+                Pointer(grip, EventType.MouseDrag, g + new Vector2(-6, 6));
+                Pointer(grip, EventType.MouseUp, g + new Vector2(-6, 6));
                 Assert.That(win.Collapsed, Is.False, kind + ": the grip's drag unfolds it");
                 float kept = kind == "auto" ? Math.Max(bar + 6f, 260f) : h0 + 6f;
                 Assert.That((win.SizeW, win.SizeH), Is.EqualTo((w0 + 6f, kept)).Within(1f),

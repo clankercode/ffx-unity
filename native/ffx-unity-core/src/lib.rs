@@ -42,6 +42,7 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod cursor_sound; // lane B476 (menu-cursor-sound): the game's cursor sound, one per move the player makes
+mod menu_select; // lane menu-instant-select: a game menu's cursor put on a row in one step
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top scorers
@@ -69,6 +70,7 @@ mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stal
 mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
+mod save_borrow; // lane B601 (mp-save-borrow): the guest's own save during a shared battle, and the writer guard
 mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
 mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original music switch
 mod map_jump; // lane B66 (room-warp)

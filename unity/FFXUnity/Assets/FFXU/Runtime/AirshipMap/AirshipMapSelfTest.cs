@@ -388,6 +388,7 @@ namespace FFXU.Runtime.AirshipMap
                 }
                 view.SetActive(i, snap: true);
                 double picked = Now;
+                var steps = AirshipCursorSteps.Now(host.Game);
                 if (!view.Confirm()) { Finish(false, "the view refused to confirm " + place.Id); yield break; }
                 if (flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks)
                 {
@@ -395,40 +396,24 @@ namespace FFXU.Runtime.AirshipMap
                     yield break;
                 }
                 // The game's question about the picked row, or the flow's refusal (cursor never got there / not in the list).
-                // The list's own cursor is read on every frame before the question shows: while the game asks, the
-                // script's cursor variables hold its two answers, so the last list read is the row Confirm acted on.
+                // The row Confirm went in on is the one the question is about (the game's own variable).
                 // The flow ends a stalled drive itself (DriveStallSeconds); this bound only catches a flow that never does.
                 double limit = Now + NavMapBoardFlow.DriveBoundSeconds(first.LastRow) + NavMapBoardFlow.AskWaitSeconds + 3.0;
-                NavMapRead listRead = AirshipMapBoardHost.ReadGame();
                 while (Now < limit && !(flow.Phase == BoardPhase.GameAsks && Facts().AskShown)
                        && !(flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks))
-                {
                     yield return null;
-                    if (!Facts().AskShown && AirshipMapBoardHost.ReadGame() is { Active: true } r && r.LastRow == first.LastRow)
-                        listRead = r;
-                }
-                var askRead = AirshipMapBoardHost.ReadGame();
                 if (!(flow.Phase == BoardPhase.GameAsks && Facts().AskShown))
                 {
                     Finish(false, $"{place.Id} (dest {place.DestId}): the game never asked; phase={flow.Phase} "
-                        + $"refusal='{flow.LastRefusal}' list row={listRead.Row} dest={listRead.DestId} shown=[{ShownLayers(Cur())}]");
+                        + $"refusal='{flow.LastRefusal}' shown=[{ShownLayers(Cur())}]");
                     yield break;
                 }
-                Say(string.Format(CultureInfo.InvariantCulture,
-                    "lockstep: {0} dest={1} asked after {2:F2}s: list cursor row={3} last={4} dest={5}; "
-                    + "while asking the read is row={6} last={7} (the answers)",
-                    place.Id, place.DestId, Now - picked, listRead.Row, listRead.LastRow, listRead.DestId,
-                    askRead.Row, askRead.LastRow));
-                if (!listRead.Active || listRead.DestId != place.DestId)
-                {
-                    Finish(false, $"{place.Id}: Confirm went in on destination {listRead.DestId}, the board picked {place.DestId}");
-                    yield break;
-                }
-                if (flow.LockStep.RowOf(place.DestId) != listRead.Row)
-                {
-                    Finish(false, $"{place.Id}: the lock-step forgot row {listRead.Row} while the game asked");
-                    yield break;
-                }
+                double took = Now - picked;
+                int row = flow.LockStep.RowOf(place.DestId);
+                string wrong = steps.Wrong(host.Game, row, out string counted);
+                if (wrong.Length > 0) { Finish(false, $"{place.Id} (dest {place.DestId}): {wrong}"); yield break; }
+                Say(string.Format(CultureInfo.InvariantCulture, "lockstep: {0} dest={1} row={2} asked after {3:F2}s; {4}",
+                    place.Id, place.DestId, row, took, counted));
                 asked++;
                 if (!shotAsk) { shotAsk = true; yield return Shot(shots, "airship-map-asks.png"); }
 

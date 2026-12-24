@@ -156,6 +156,11 @@ namespace FFXU.Runtime.EquipmentMarks
         /// </summary>
         public AutoSaleStep Step(ulong stamp, bool quiet, bool saving)
         {
+            if (_store.Held)
+            {
+                Reset();
+                return AutoSaleStep.Off;
+            }
             if (!Enabled || _store.RememberedCount == 0)
             {
                 _state = AutoSaleState.Off;
@@ -207,6 +212,11 @@ namespace FFXU.Runtime.EquipmentMarks
         /// </summary>
         public int Apply(byte[] table, ulong stamp, bool exchange = false)
         {
+            if (_store.Held)
+            {
+                Reset(); // lane B601: the table may be another player's
+                return 0;
+            }
             _stamp = stamp;
             if (table == null || table.Length < TableBytes) return 0;
             if (!exchange)

@@ -64,8 +64,9 @@ impl Mailbox {
     }
 }
 
+/// Lane B601: a borrowed save block counts at once, [`ENABLED`] is as old as the last boundary.
 pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Acquire)
+    ENABLED.load(Ordering::Acquire) && !crate::save_borrow::borrowed()
 }
 pub fn close() {
     CLOSE.store(true, Ordering::Release);
@@ -116,7 +117,9 @@ pub fn drain_requests(e: &mut Exec, paused: bool) -> bool {
     let Some(action) = action else {
         return false;
     };
-    let result = if available {
+    // Lane B601: also a request from before the borrow.
+    let refused = crate::save_borrow::refuses(crate::save_borrow::Writer::Boosters);
+    let result = if available && !refused {
         apply(e, action).unwrap_or(-1)
     } else {
         -1
@@ -151,7 +154,8 @@ fn parameters_enabled(e: &mut Exec) -> bool {
         let mem = e.mem();
         (mem.read::<u32>(MOVIE_FADING), mem.read::<u32>(CURRENT_MAP))
     };
-    fading == 0
+    !crate::save_borrow::borrowed()
+        && fading == 0
         && e.call_cdecl(SCENARIO_FLAG, &[]).unwrap_or(0) & 0xffff != 0
         && e.call_cdecl(IS_ETERNAL_CALM, &[map]).unwrap_or(1) == 0
 }
@@ -194,7 +198,43 @@ fn close_unexpected(e: &mut Exec) {
 
 #[cfg(test)]
 mod tests {
-    use super::Mailbox;
+    use super::*;
+    use ffx_host::table::{Entry, Port};
+
+    const GIL: u32 = 0x0113_07d8;
+
+    /// A request that passed before the borrow is refused where it is served. In a process of its own: the guard and
+    /// the mailbox are the whole library's.
+    #[test]
+    fn a_request_from_before_a_borrow_is_refused_at_the_boundary() {
+        if !crate::test_support::alone("esc::tests::a_request_from_before_a_borrow_is_refused_at_the_boundary") {
+            return;
+        }
+        // The game's part: a game is loaded, not Eternal Calm, and the most gil.
+        let mut table = Table::new();
+        for (addr, port) in [
+            (SCENARIO_FLAG, (|_, _| Ret::eax(1)) as fn(&mut Exec, &Args) -> Ret),
+            (IS_ETERNAL_CALM, |_, _| Ret::eax(0)),
+            (READ_GIL, |_, _| Ret::eax(999_999_999)),
+            (FULL_GIL, |e, _| {
+                e.mem().write(GIL, 999_999_999u32);
+                Ret::eax(0)
+            }),
+        ] {
+            table.register(addr, Entry { name: "test", conv: Conv::Cdecl, words: 0, port: Port::Exec(port) });
+        }
+        let mut exec = crate::test_support::test_exec(table);
+        drain_requests(&mut exec, false);
+        assert!(enabled());
+        let ticket = request(2);
+        assert!(ticket > 0);
+        crate::save_borrow::hold_for_self_check();
+        assert!(!enabled(), "grey at once, not an update later");
+        assert!(!drain_requests(&mut exec, true));
+        assert_eq!(result(ticket), -1);
+        assert_eq!(exec.mem().read::<u32>(GIL), 0, "the borrowed block is as it was");
+        assert_eq!(request(2), 0);
+    }
     #[test]
     fn mailbox_has_one_outstanding_request_and_rejects_stale_tickets() {
         let mut mailbox = Mailbox::new();

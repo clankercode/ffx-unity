@@ -194,6 +194,27 @@ enum Job {
     FullSummons,
 }
 
+impl Job {
+    /// Lane B601: whether it changes the save block (`g_SaveData`): refused while that is another player's, when it is
+    /// asked for and again when it is served. No wildcard, so that a new job has to say. A developer save replaces
+    /// the whole block and ends the borrow instead (`crate::save_borrow::replaced`).
+    fn writes_save(&self) -> bool {
+        match self {
+            Self::Party(_)
+            | Self::UnlockWakkaReels
+            | Self::Firestrike(_)
+            | Self::SeedArena(_)
+            | Self::Capture(_)
+            | Self::FullSummons => true,
+            Self::Request(_) | Self::FullGauge(..) | Self::WinBattle | Self::LoseBattle | Self::LeaveBattle => false,
+        }
+    }
+
+    fn refused(&self) -> bool {
+        self.writes_save() && crate::save_borrow::refuses(crate::save_borrow::Writer::GameEdit)
+    }
+}
+
 type Inbox = Arc<Mutex<Vec<Job>>>;
 type Results = Arc<Mutex<Vec<String>>>;
 
@@ -736,8 +757,10 @@ impl Game {
         crate::abilities::reset();
         crate::extra_menus::reset();
         crate::cursor_sound::reset();
+        crate::menu_select::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
+        crate::save_borrow::stopped(shared_before_stop.as_ref().map(|s| &**s.arena())); // lane B601: only once the game's thread is gone
         crate::battle_sync::reset();
         crate::encounter_gate::reset();
         crate::host_cost::set_telemetry_enabled(false);
@@ -1000,6 +1023,9 @@ impl Game {
     }
 
     fn enqueue(&mut self, job: Job) -> bool {
+        if job.refused() {
+            return self.fail(crate::save_borrow::NOT_WHILE_BORROWED);
+        }
         if self.shared().is_none() || !self.running() {
             return self.fail(self.not_running_reason());
         }
@@ -1358,6 +1384,13 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                 .extend(later);
         }
         for job in jobs {
+            // Lane B601: asked for before the borrow.
+            if job.refused() {
+                if let Ok(mut v) = results.lock() {
+                    v.push(format!("err {}", crate::save_borrow::NOT_WHILE_BORROWED));
+                }
+                continue;
+            }
             match job {
                 Job::FullGauge(actor, tries) => {
                     let mut mem = ffx_host::arena::ArenaMem {
@@ -1514,6 +1547,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                         Box::new(move |r| {
                             if r.is_ok() && let Some(n) = devsave {
                                 crate::devboot::loaded(n);
+                                crate::save_borrow::replaced(); // lane B601
                             }
                             if let Ok(mut v) = results.lock() {
                                 v.push(r.unwrap_or_else(|e| format!("err {e}")));
@@ -1584,6 +1618,7 @@ fn run_game(
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("menu_select", &mut table, crate::menu_select::register); // lane menu-instant-select: after msg_skip, which then sees its Confirm as a press
     census.track("voice_cue", &mut table, crate::voice_cue::register); // lane B510: a voice line whose window closes before its start
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
@@ -1749,6 +1784,36 @@ fn run_game(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Lane B601: in a process of its own, the guard is the whole library's.
+    #[test]
+    fn a_job_that_writes_the_save_is_refused_while_it_is_borrowed() {
+        if !crate::test_support::alone("game::tests::a_job_that_writes_the_save_is_refused_while_it_is_borrowed") {
+            return;
+        }
+        let jobs = || {
+            [
+                (Job::Party([0xff; 8]), true),
+                (Job::UnlockWakkaReels, true),
+                (Job::Firestrike(vec![0]), true),
+                (Job::SeedArena(true), true),
+                (Job::Capture(vec![0]), true),
+                (Job::FullSummons, true),
+                (Job::WinBattle, false),
+                (Job::LeaveBattle, false),
+            ]
+        };
+        let mut g = unstarted_game();
+        for (job, _) in jobs() {
+            assert!(!g.enqueue(job));
+            assert_ne!(g.error, crate::save_borrow::NOT_WHILE_BORROWED);
+        }
+        crate::save_borrow::hold_for_self_check();
+        for (i, (job, writes)) in jobs().into_iter().enumerate() {
+            assert!(!g.enqueue(job));
+            assert_eq!(g.error == crate::save_borrow::NOT_WHILE_BORROWED, writes, "job {i}: {}", g.error);
+        }
+    }
 
     /// A game without a host (nothing started): `set_speed` then only stores the request and publishes it to a movie's
     /// cap and the mix's stretch.

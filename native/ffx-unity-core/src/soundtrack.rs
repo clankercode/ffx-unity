@@ -68,7 +68,8 @@ fn movie_playing(src: &impl Source) -> bool {
 
 /// Why the switch cannot run now, or `None`.
 ///
-/// Refuses: not running, no game loaded (map 0, opening, attract), the title screen, the loading screen, a movie.
+/// Refuses: not running, no game loaded (map 0, opening, attract), the title screen, a borrowed save block (the
+/// switch is a byte of it), the loading screen, a movie.
 /// Battle, menus (Esc) and pause all allow it: the game's own switch works there.
 pub fn gate(src: &impl Source) -> Option<&'static str> {
     let Some(map) = read_u32(src, CURRENT_MAP) else {
@@ -79,6 +80,9 @@ pub fn gate(src: &impl Source) -> Option<&'static str> {
     }
     if map == 0 || map == OPENING_MAP || map == ATTRACT_MAP {
         return Some("no game is loaded");
+    }
+    if crate::save_borrow::borrowed() {
+        return Some(crate::save_borrow::NOT_WHILE_BORROWED);
     }
     if loading(src) {
         return Some("a loading screen is showing");

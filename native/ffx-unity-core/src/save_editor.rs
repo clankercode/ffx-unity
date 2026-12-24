@@ -421,6 +421,9 @@ pub fn gate(src: &impl Source) -> Option<&'static str> {
     if no_game_map(map) {
         return Some("no game is loaded");
     }
+    if crate::save_borrow::borrowed() {
+        return Some(crate::save_borrow::NOT_WHILE_BORROWED);
+    }
     if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
         return Some("not in battle");
     }

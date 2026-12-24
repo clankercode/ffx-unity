@@ -5,6 +5,22 @@
 
 pub use ffx_import::test_support::{game_dir, skipped};
 
+/// Whether this process runs the unit test `name` (its full path) alone. If not, runs it in a process of its own and
+/// asserts that it passed. For tests that change what the whole library shares.
+pub fn alone(name: &str) -> bool {
+    const CHILD: &str = "FFXU_UNIT_TEST_ALONE";
+    if std::env::var(CHILD).is_ok_and(|v| v == name) {
+        return true;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, name)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name}: {status}");
+    false
+}
+
 /// Builds a minimal in-process `ffx_host::exec::Exec` over a synthetic PE32
 /// image (`0x0040_0000..0x0277_d000` zeroed in the arena) with `table`, without
 /// needing `FFX.exe` on disk. Used by hook unit tests to exercise real
