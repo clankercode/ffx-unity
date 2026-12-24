@@ -18,7 +18,7 @@ use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 use ffx_script::vm::bridge::atel_pop_stack_integer;
 
-use super::drive::{ACTIVE, drive};
+use super::drive::{ACTIVE, drive, holds};
 use super::{RULE_PARITY_V1, RULE_PARITY_V2};
 use crate::battle_routes::{NATIVE_RANDOM, NATIVE_RANDOM16};
 
@@ -154,8 +154,7 @@ pub(super) fn word() -> Option<u32> {
 /// The rule that a battle starting now cannot keep, whatever the tap was armed with: without a hold at the load
 /// barrier there is no restore, so no stream. The tap leaves it out of the battle's Start.
 pub(super) fn rule_without_stream() -> u8 {
-    let d = drive();
-    if d.battle.is_some() || d.hold { 0 } else { RULE_PARITY_V2 }
+    if holds() { 0 } else { RULE_PARITY_V2 }
 }
 
 /// Registered with the drive's hooks.

@@ -145,7 +145,7 @@ impl Battle {
 
 pub(super) struct Drive {
     /// This game's own battles are held too.
-    pub(super) hold: bool,
+    hold: bool,
     /// A start was accepted and its boundary job has not run yet.
     asked: bool,
     queued: Option<Queued>,
@@ -229,6 +229,12 @@ pub(super) fn let_go(update: u32) {
 pub(super) fn own_rules(mem: &impl ffx_bridge::Mem) -> u8 {
     let driven = drive().battle.as_ref().is_some_and(|b| b.driven);
     if !driven && mem.read::<u32>(END_STATUS) & NO_GAME_OVER != 0 { RULE_NO_GAME_OVER } else { 0 }
+}
+
+/// Whether a battle that starts now waits at the load barrier (lane B612).
+pub(super) fn holds() -> bool {
+    let d = drive();
+    d.battle.is_some() || d.hold
 }
 
 /// The tap was disarmed: nothing is driven or held any more. A forced first strike is still put back, the game's
