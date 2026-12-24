@@ -41,6 +41,8 @@ namespace FFXU.Modding
         private double _mouseUsed = double.NegativeInfinity;
         /// <summary>The field that had the keys at the end of the last frame, unless the player or its mod let them go.</summary>
         private Field _kept;
+        /// <summary>The field a mod's question (<c>ffxu.ui.confirm</c>) took the keys from: it has them again when that is over.</summary>
+        private Field _asked;
 
         /// <summary>How long a mod must have asked for nothing before its asks are heard again, once the player left its field.</summary>
         internal const double QuietSeconds = 1;
@@ -376,7 +378,18 @@ namespace FFXU.Modding
             if (f.Box.value != f.Input.Text) Show(f, f.Input.Text.Length); // half a character typed
             if (_focused != f) return;
             _focused = null;
+            if (ModKeys.QuestionHasKeys) _asked = f;
             Hold();
+        }
+
+        /// <summary>The question is over and the player types on where they were, unless its handler gave the keys to another field
+        /// or took them away, or the field is gone, off or out of sight.</summary>
+        private void AfterQuestion(ModWindows view)
+        {
+            var f = _asked;
+            _asked = null;
+            if (f == null || _focused != null || !view.Has(f.Window) || !f.Window.Inputs.Contains(f.Input)) return;
+            if (OnScreen(view, f.Window) && !f.Input.Off && !BugReports.Active) Enter(f);
         }
 
         /// <summary>Holds the player's input from the game while a field has the keys. The keys down when it lets go
@@ -385,7 +398,8 @@ namespace FFXU.Modding
         {
             bool on = _focused != null;
             ModKeys.SetTextInput(on);
-            var host = on ? HostForTest != null ? HostForTest : GameHost.Instance : null;
+            // (under a question too: between its end and the field's next frame the game would hear a key)
+            var host = on || _asked != null && ModKeys.QuestionHasKeys ? HostForTest != null ? HostForTest : GameHost.Instance : null;
             if (ReferenceEquals(_held, host)) return;
             if (_held != null) { _held.Capture(this, false); GameInput.BlockHeldInput(); }
             _held = host;
@@ -420,7 +434,12 @@ namespace FFXU.Modding
         {
             var w = ask.Window;
             m.FocusWaiting = default;
-            if (ask.Input == null) { if (_focused?.Window == w) Leave(); return; }
+            if (ask.Input == null)
+            {
+                if (_asked?.Window == w) _asked = null;
+                if (_focused?.Window == w) Leave();
+                return;
+            }
             if (m.FocusShut)
             {
                 bool quiet = Now - m.FocusShutAt >= QuietSeconds;
@@ -532,7 +551,10 @@ namespace FFXU.Modding
             // a movie or the Esc menu took the window away: with focus = true it has the keys again when it is back
             if (_kept is { } kept && kept.Input.WantsKeys && view.Has(kept.Window) && !view.IsShown(kept.Window)
                 && _host.Find(kept.Window.ModId) is { } mod) mod.FocusWaiting = new ModHost.FocusAsk { Window = kept.Window, Input = kept.Input, Waits = true };
+            bool over = _asked != null && !ModKeys.QuestionHasKeys;
+            if (over) Hold(); // the question's end lets go first: its handler may have given the keys to another field
             Answer(view); // before the fields that are gone let go: a window may hand its keys to the next one
+            if (over) AfterQuestion(view);
             for (int i = _fields.Count - 1; i >= 0; i--)
             {
                 var f = _fields[i];
@@ -562,6 +584,8 @@ namespace FFXU.Modding
         internal void Dispose()
         {
             Leave();
+            _asked = null;
+            Hold();
             foreach (var f in _fields) f.Box.RemoveFromHierarchy();
             _fields.Clear();
             ModKeys.TextInputPad = null;

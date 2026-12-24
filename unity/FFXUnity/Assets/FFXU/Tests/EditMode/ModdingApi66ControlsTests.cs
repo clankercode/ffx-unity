@@ -254,11 +254,38 @@ namespace FFXU.Tests
             Assert.That(Api66Log("walk66"), Is.EqualTo(new[] { "W(W)" }));
         }
 
-        // The element under the pointer is asked of the panel here, as the game's pointer finds it.
         [Test]
-        public void Api66AnyPartOfAControlUnderThePointerIsTheControl([Values("mod-choice", "mod-number", "mod-check")] string control, [Values("mod-label", "mod-number-value")] string part)
+        public void Api66AKeyAWindowNamesKeepsTheMouseInUse()
         {
-            if (control != "mod-number" && part == "mod-number-value") Assert.Ignore("a number's part");
+            using var s = Api66Keys("often66", "{ 'text', 'words', id = 't' }", "keys = { J = said('J') }");
+            var mouse = InputSystem.AddDevice<Mouse>("Api66Mouse");
+            try
+            {
+                double now = 1000;
+                void At(double t) { s.On.Views.NowForTest = now = t; s.Frame(); }
+                mouse.MakeCurrent();
+                s.On.Views.PointerInUseForTest = null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(300, 300) });
+                At(1000);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(310, 300) });
+                At(1001);
+                s.Over(s.On.Views.RootOfForTest(s.On.Window("often66")).Q<Label>(className: "ui-title"));
+                foreach (double t in new[] { 1003d, 1005d, 1007d }) { At(t); s.Press(Key.J); }
+                Assert.That(Api66Log("often66").Length, Is.EqualTo(3), "pressed every two seconds, the mouse still");
+                At(1010);
+                s.Frame(default, Key.J);
+                Assert.That((Api66Log("often66").Length, s.On.GameHas(Key.J)), Is.EqualTo((3, true)), "three seconds after the last it is the game's");
+            }
+            finally { InputSystem.RemoveDevice(mouse); }
+        }
+
+        // The element under the pointer is asked of the panel here, as the game's pointer finds it.
+        [TestCase("mod-choice", "mod-label")]
+        [TestCase("mod-number", "mod-label")]
+        [TestCase("mod-number", "mod-number-value")]
+        [TestCase("mod-check", "mod-label")]
+        public void Api66AnyPartOfAControlUnderThePointerIsTheControl(string control, string part)
+        {
             using var s = Api66Keys("any66", Api66Controls);
             var on = s.Part(control).Q(part);
             var hit = s.On.Panel.Root.panel.Pick(on.worldBound.center);

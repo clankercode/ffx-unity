@@ -110,6 +110,8 @@ namespace FFXU.Modding
             internal int Pass;
             /// <summary>For how many frames more the label columns are measured.</summary>
             internal int MeasureLabels;
+            /// <summary>API 66: the width of the layer it was last laid out in as wide as what it holds; 0 for a window of a width.</summary>
+            internal float FreeRoom;
             /// <summary>The lists whose picked row is new, and the frames until they are laid out.</summary>
             internal readonly List<Part> Reveals = new List<Part>();
             internal int RevealIn;
@@ -888,6 +890,7 @@ namespace FFXU.Modding
             var w = v.Window;
             if (w == null) return 0f;
             if (w.HasSize) return w.SizeH;
+            if (w.Modern && w.Height > 0f && !w.Collapsed) return w.MaxHeight > 0f ? Mathf.Min(w.Height, w.MaxHeight) : w.Height; // whatever it holds: its body scrolls
             float height = v.Root.layout.height;
             var body = BodyScrollOf(v);
             if (body == null || float.IsNaN(height)) return height;
@@ -1231,7 +1234,9 @@ namespace FFXU.Modding
             // this wrap is for the capped windows that are not resizable. Wrapped first, that swap took the wrap out
             // of the tree and the view kept a dead scroll view, which the pad's stick chose over a cards list.
             // B523 review: a window capped to the room the HUD leaves it (View.RoomCap) is capped the same way.
-            bool capped = (w.MaxHeight > 0f || v.HasRoomCap) && !w.Resizable;
+            // API 66: and so is one of a height of its own, which may be less than what it holds (an open choice makes it more); a bare
+            // one, which has nothing to press, is cut as it was: it shows no scrollbar.
+            bool capped = (w.MaxHeight > 0f || v.HasRoomCap || w.Modern && w.Height > 0f && !w.Bare) && !w.Resizable;
             if (capped && v.BodyScroll == null)
             {
                 v.BodyScroll = new ScrollView(ScrollViewMode.Vertical)
@@ -3055,9 +3060,9 @@ namespace FFXU.Modding
 
         /// <summary>Lane B610: a key pressed now goes to a window of <paramref name="modId"/> (its <c>on_key</c>), so the
         /// mod's own bound key is not raised for it as well.</summary>
-        /// <remarks>API 66: a window that only names keys (<c>keys</c>) takes those and leaves the mod's others.</remarks>
+        /// <remarks>API 66: a window that only names keys (<c>keys</c>) takes those, while the mouse is in use, and leaves the mod's others.</remarks>
         internal bool TakesKeysOf(string modId, Key key) => HoverHearsKeys && string.Equals(_hover.Window.ModId, modId, StringComparison.Ordinal)
-            && (_hover.Window.OnKey != null || _hover.Window.NamedKeys.ContainsKey(key));
+            && (_hover.Window.NamedKeys.ContainsKey(key) ? PointerInUse(Now66) : _hover.Window.OnKey != null);
 
         private void Keys()
         {

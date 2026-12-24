@@ -265,7 +265,7 @@ rest and scrolls (mouse wheel, scrollbar, gamepad Right Stick Y), and brings a n
 follows the list is shown whole while it asks for no more than 55% of that screen; a taller rest is cut there, the
 window's body scrolls for it, and the list keeps its share (45%). The pad's stick scrolls a list that has at least as
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
-gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
+gives a list that room; in one whose body scrolls (`max_height`, a resizable window, from API 66 a `height` too) the host does, against the
 window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
 fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537), and in a window
 of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at every size the
@@ -3929,10 +3929,11 @@ of it.
 - **Number.** `−` and `+` step, and repeat while held at the menus' own speed. `slider = true` adds a track and needs
   `min` and `max`. `on_change` comes once, when the player lets go, and not when the number is what it was. `format` is
   Lua's own for one number, as `"%d%%"` or `"%.1f s"`. With `min` equal to `max` the number is shown without its
-  buttons.
+  buttons. Where a window or a column is too narrow for all of it beside the label it stands under the label, and
+  under about 160 units of room the track goes; the buttons and the value always show.
 - **Keyboard and pad.** While the mouse is in use and the pointer is on a control, the player's Confirm presses it
   (a checkbox, a choice, an open choice's option) and Left and Right step it (a choice, a number; held, a number
-  repeats). Neither the game nor FFXU gets that press. The control has a gold frame meanwhile. Over the Esc menu and
+  repeats). Its label and its value are parts of it. A mouse that has lain still for 2.5 s is not in use. Neither the game nor FFXU gets that press. The control has a gold frame meanwhile. Over the Esc menu and
   beside the password screen the keys stay that screen's, and the mouse alone works a control. There is no cursor that
   walks from item to item yet, so a control is always reached with the pointer.
 
@@ -3964,11 +3965,13 @@ any item is a short text shown beside it while the pointer is on it, disabled or
 - **Text**: up to 1,000 characters; `role` is `"heading"`, `"note"`, `"good"`, `"warn"` or `"muted"`; `wrap = false`
   keeps it on one line that ends in an ellipsis.
 - **Button**: `role` is `"primary"` or `"danger"`. **Text field**: a label as its second value.
-- **Table**: `on_select`; a column's `grow` is its share of the width the others leave.
+- **Table**: `on_select`; a column's `grow` is its share of the width the others leave. Cells past the columns are told
+  once in the log.
+- **Chart**: a node without an `h` is as tall as its words need in its `w` (26 at the least).
 - **Window**: `preset = "tool"` turns on `draggable`, `collapsible`, `closable` and `remember`, each of which the spec may
   still set to false; `layer = "under"` or `"over"` puts it under or over the battle's HUD; `remember` no longer needs
-  `draggable`; `keys = { J = fn }` names keys that are the window's while the pointer is on it: the game does not get
-  them, and `on_key` gets the others.
+  `draggable`; `keys = { J = fn }` names keys that are the window's while the pointer is on it and the mouse is in use:
+  the game does not get them, and `on_key` gets the others. A window with a `height` scrolls what does not fit in it.
 
 ### Both looks
 
@@ -3994,7 +3997,8 @@ items. `items` cannot be set: draw the window again.
 `{ title =, text =, ok =, cancel =, danger =, on_ok =, on_cancel = }`; `title` and `on_ok` are needed. FFXU draws the
 box over everything of the mods', holds the game's input, and starts on Cancel. It opens only inside a handler the player
 caused (a click, a change, a key, a menu row), one at a time, and not from an `on_cancel`: else it returns nil and why.
-It goes without an answer when its mod stops or something covers the screen.
+It goes without an answer when its mod stops or something covers the screen. A text field the player was typing in has the
+keys again after it, unless the handler gives them to another (`ffxu.ui.focus`).
 
 ### `ffxu.clipboard.set(text)`: copy
 

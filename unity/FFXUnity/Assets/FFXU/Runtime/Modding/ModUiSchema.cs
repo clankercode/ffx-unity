@@ -497,6 +497,8 @@ namespace FFXU.Modding
         // the rows of the item being checked: the field that holds them, how many the host reads, and how many it does not
         private ModUiField _rows;
         private int _read, _cut;
+        /// <summary>How many columns the table being checked has: what of a row is past them is not drawn.</summary>
+        private int _columns;
 
         /// <summary>The mod's budget, which pays for the work: a spec can name one large table many times over. Null: free.</summary>
         public ModBudget Budget;
@@ -555,6 +557,10 @@ namespace FFXU.Modding
             var kind = ModUiSchema.Of((ModUiKind)item.Kind);
             _rows = kind.Rows;
             _read = _cut = 0;
+            _columns = item.Columns.Count;
+            // (a patch may name its rows before its columns)
+            if (kind.Kind == ModUiKind.Table && v.Type == DataType.Table && v.Table.Get("columns") is { Type: DataType.Table } columns)
+                _columns = Math.Min(columns.Table.Length, ModUiSchema.Column.Most);
             bool good = Form(kind, v, out given) && CheckGiven(kind, item, given);
             _elementIds.Clear();
             return good;
@@ -910,6 +916,7 @@ namespace FFXU.Modding
             var each = f.Each;
             if (each.OwnIds) _elementIds.Clear();
             int total = rows.Length, n = Math.Min(total, each.Most);
+            if (each == ModUiSchema.Column) _columns = n; // they come before the rows
             if (f == _rows) { _read = n; _cut = total - n; }
             if (total > n && FirstCut(each)) _unknown.Tell($"{Where()}: {Called(f)} has {total}, and only the first {n} are read");
             // an edge of a graph that was cut to the host's cap may name a node that is gone
@@ -944,8 +951,9 @@ namespace FFXU.Modding
             if (each.Cells != null)
             {
                 if (!CheckPlaces(t, each.Fields, null) || !CheckNamed(t, each.Fields)) return false;
-                int cells = Math.Min(t.Length, each.Cells.Most);
-                if (t.Length > cells && FirstCut(each.Cells)) _unknown.Tell($"{Where()}: has {t.Length} {each.Cells.Word}s, and only the first {cells} are read");
+                int cells = Math.Min(t.Length, each.Cells.Most), drawn = Math.Min(cells, _columns);
+                if (t.Length > drawn && drawn > 0 && FirstCut(each.Cells))
+                    _unknown.Tell($"{Where()}: has {t.Length} {each.Cells.Word}s, and only the first {(drawn == 1 ? "is" : drawn + " are")} read");
                 for (int i = 1; i <= cells; i++)
                 {
                     Enter(each.Cells.Word, i);
