@@ -14,13 +14,15 @@ namespace FFXU.Tests
 {
     public sealed class StartCodecTests
     {
-        private const string VectorsFolder = "<projects>/ff33-wt/mp-main/docs";
+        private const string FolderVariable = "FFXU_MP_VECTORS";
 
-        private static JObject Vectors()
+        /// <summary>The published vectors in <paramref name="folder"/>, or null when none is named. A folder without them is a
+        /// wrong setting: that fails, or a run that checked nothing would look like one that did.</summary>
+        private static JObject Vectors(string folder)
         {
-            string folder = Environment.GetEnvironmentVariable("FFXU_MP_VECTORS");
-            string path = Path.Combine(string.IsNullOrEmpty(folder) ? VectorsFolder : folder, "start-vectors.json");
-            if (!File.Exists(path)) Assert.Ignore("the multiplayer project's start-vectors.json is not here: set FFXU_MP_VECTORS to its docs folder");
+            if (string.IsNullOrEmpty(folder)) return null;
+            string path = Path.Combine(folder, "start-vectors.json");
+            Assert.That(File.Exists(path), Is.True, FolderVariable + " is set, and its folder has no start-vectors.json");
             return JObject.Parse(File.ReadAllText(path));
         }
 
@@ -63,9 +65,19 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AFolderWithoutTheVectorsFails()
+        {
+            Assert.That(Vectors(null), Is.Null);
+            Assert.That(Vectors(""), Is.Null);
+            string empty = Path.Combine(Path.GetTempPath(), "ffxu-b611-" + Guid.NewGuid().ToString("N"));
+            Assert.Throws<AssertionException>(() => Vectors(empty));
+        }
+
+        [Test]
         public void EveryVectorReadsAndIsWrittenBackByteForByte()
         {
-            var root = Vectors();
+            var root = Vectors(Environment.GetEnvironmentVariable(FolderVariable));
+            if (root == null) Assert.Ignore("the published vectors were not checked: set " + FolderVariable + " to the multiplayer project's docs folder");
             var cases = (JArray)root["cases"];
             Assert.That(cases.Count, Is.GreaterThanOrEqualTo(3));
             foreach (var c in cases)
