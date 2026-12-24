@@ -220,23 +220,25 @@ end
 -- ---- from an invite to full time -----------------------------------------------------------------------------------------
 
 -- How long, in milliseconds: an answer; both "Play"s; from those to the Start (the way through the menus and the time a
--- message may take on top); the load; the owner's time for a decision; and what nobody waits longer for: a decision to come
--- back, and a sign of the other player.
+-- message may take on top); the load; the owner's time for a decision; and what nobody waits longer for: a decision, once its
+-- owner's game is there; that game to get there (one in the background runs slowly); and a sign of the other player.
 blitz.INVITE_MS, blitz.PREVIEW_MS, blitz.COUNTDOWN_MS, blitz.STALL_MS = 20000, 30000, 3000, 10000
 blitz.START_MS, blitz.LOAD_MS = blitz.COUNTDOWN_MS + 240000 + 20000, 60000
-blitz.DECIDE_MS, blitz.HOLD_MS, blitz.SILENCE_MS = 20000, 30000, 30000
+blitz.DECIDE_MS, blitz.HOLD_MS, blitz.LAG_MS, blitz.SILENCE_MS = 20000, 30000, 90000, 30000
 
--- What a frame reads at most: HEARD messages of a player of our match, WORDS of the other's that are no hashes (after a link that
--- stood still, half a minute of hashes comes at once; ours are never too many, and a flood must not cost us one); STRANGER of
--- anybody else (an invite, taken back, and another) and STRANGERS of all of those together. The rest of a flood is lost unread.
--- One invite a frame is looked into, and none in a frame that worked on a Start; after more than CALM messages of the other
--- player that work waits too.
-local HEARD, WORDS, STRANGER, STRANGERS, CALM = 40, 12, 3, 8, 6
--- Decisions kept that our game has not come to yet, hashes that wait for the other side's, and hashes sent in a frame.
-local MOST_EARLY, MOST_WAITING, MOST_SENT = 8, 64, 3
--- The most a Start's block may have packed for us to unpack it (a real one has 5 to 9 KiB). The wire allows 32 KiB, but that
+-- What a frame reads at most of the other player of our match: HEARD messages (after a link that stood still, half a minute of
+-- hashes comes at once, with a decision behind them), of which HASHES hashes are compared and WORDS others are read. Of anybody
+-- else: STRANGER each (an invite, taken back, and another) and STRANGERS of all together. The rest of a flood is lost unread. Our
+-- own come back as we sent them, and none of those is lost for what others send.
+-- One invite a frame is looked into, and none in a frame that worked on a Start. That work takes most of what a frame may do, so
+-- it waits for one with CALM messages of the other player at most and none of a stranger; who talk on without end are not read in
+-- the frame after PATIENCE such ones, and it is done then.
+local HEARD, HASHES, WORDS, STRANGER, STRANGERS, CALM, PATIENCE = 40, 6, 8, 3, 8, 2, 3
+-- Decisions kept that our game has not come to yet, and hashes that wait for the other side's.
+local MOST_EARLY, MOST_WAITING = 8, 64
+-- The most a Start's block may have packed for us to unpack it (a real one has 3 to 9 KB). The wire allows 32 KiB, but that
 -- many bytes can hold nothing but the work of reading them, more than a frame may do.
-local MOST_UNPACKED = 0x3000
+local MOST_UNPACKED = 0x2800
 -- The time between two noes to the same player, one no a frame. (Only the last invite of a player is answered.)
 local AGAIN_MS = 500
 
@@ -286,10 +288,15 @@ function blitz.new(deps)
   -- the last invite of each member that is not looked into yet (false: taken back), and the members in the order they came
   self.callers, self.line = {}, {}
   self.noes = {} -- by player: the no they are owed ({ id, reason, after }), `after` the time it may go out
-  -- since the last tick: the messages read, by player; those of strangers; whose are not read any more; words of the match
-  self.counts, self.strange, self.deaf, self.words = {}, 0, {}, 0
+  self:count_anew()
   self.seq = math.floor(deps.clock_ms()) % 0xFFFF
   return self
+end
+
+-- Since the last tick: the messages of the other player, those of them compared and read, those of strangers together and by
+-- player, and whose are not read any more.
+function blitz:count_anew()
+  self.heard, self.hashes, self.words, self.strange, self.counts, self.deaf = 0, 0, 0, 0, {}, {}
 end
 
 -- The capabilities to put in our Pose's second byte.
@@ -571,7 +578,7 @@ local hear, WHEN = {}, {
   [blitz.ACCEPT] = { offered = true, asked = true }, [blitz.CONFIRM] = PREVIEW,
   -- (a back-out may cross the Go: whoever sent it is out of the match, so it ends one that plays too)
   [blitz.DECLINE] = { offered = true, asked = true, preview = true, armed = true, loading = true, playing = true },
-  [blitz.READY] = { armed = true, loading = true }, [blitz.GO] = { loading = true }, [blitz.HASH] = { playing = true },
+  [blitz.READY] = { armed = true, loading = true }, [blitz.GO] = { loading = true },
   [blitz.END] = { armed = true, loading = true, playing = true },
 }
 
@@ -631,10 +638,6 @@ local function compare(self, match, side, tick, h)
   waiting[waiting.last] = { tick, h }
 end
 
-hear[blitz.HASH] = function(self, match, from, m)
-  if from == match.other then compare(self, match, "theirs", m.tick, m.h) end
-end
-
 hear[blitz.END] = function(self, match, from, m)
   local how = { kind = blitz.END, reason = m.reason, by = from }
   if m.reason == blitz.FULL_TIME then
@@ -649,12 +652,11 @@ end
 
 open = function(self, id, challenger, accepter, levels)
   local tag, heads = bytes.writer():u32(id):str(), {}
-  for kind in pairs(hear) do heads[string.char(kind) .. tag] = kind end
-  heads[string.char(blitz.DECIDE) .. tag] = blitz.DECIDE
+  for kind = blitz.ACCEPT, blitz.CONFIRM do heads[string.char(kind) .. tag] = kind end
   local me = self.room.me
   self.match = {
     id = id, challenger = challenger, accepter = accepter, me = me, other = me == accepter and challenger or accepter,
-    levels = levels, heads = heads, play = {}, ready = {},
+    levels = levels, heads = heads, play = {}, ready = {}, crowded = 0,
     -- decisions ahead of our game by tick, how many, and the last tick decided; hashes nobody compared yet
     early = {}, waiting = 0, done = -1, hashes = { first = 1, last = 0 }, last_hash = { ours = -1, theirs = -1 },
   }
@@ -675,49 +677,61 @@ local function hear_decide(self, match, from, payload)
   end
 end
 
+-- A message that is none of our match's: an invite, or one taken back.
+local function hear_invite(self, from, payload)
+  local kind = payload:unicode()
+  if kind == blitz.INVITE then
+    if from == self.room.me or not self.room.members or not self.room.members[from] then return end
+    if self.callers[from] == nil then self.line[#self.line + 1] = from end
+    self.callers[from] = payload
+  elseif kind == blitz.DECLINE and self.callers[from] and self.callers[from]:sub(2, 5) == payload:sub(2, 5) then
+    self.callers[from] = false
+  end
+end
+
 -- One relay of channel 10, in the order they came and our own too. A flood ends in the first line. (Nothing long is even glanced
 -- at unless it is the Start we wait for: a look at a string costs by its length.)
 function blitz:on_wire(from, payload)
   if self.deaf[from] or self.deps.blitz_supported ~= true then return end
-  local match, count = self.match, (self.counts[from] or 0) + 1
-  self.counts[from] = count
-  local one_of_two = match and (from == match.other or from == match.me)
-  if one_of_two then self.deaf[from] = count == HEARD or nil
-  else
-    self.strange = self.strange + 1
+  local match = self.match
+  local theirs = match and from == match.other
+  if theirs then
+    self.heard = self.heard + 1
+    if self.heard == HEARD then self.deaf[from] = true end
+  elseif not match or from ~= match.me then
+    local count = (self.counts[from] or 0) + 1
+    self.counts[from], self.strange = count, self.strange + 1
     if count == STRANGER or self.strange >= STRANGERS then self.deaf[from] = true end
-    if self.strange > STRANGERS then return end
+    if self.strange <= STRANGERS and #payload <= SHORT then hear_invite(self, from, payload) end
+    return
   end
   if #payload > SHORT then
-    if one_of_two and match.phase == "armed" and from == match.challenger and (from == match.other or match.sent_start) then
+    if match.phase == "armed" and from == match.challenger and (theirs or match.sent_start) then
       match.arrived = match.arrived or payload
     end
     return
   end
-  local kind = match and match.heads[payload:sub(1, 5)]
-  if not kind then
-    kind = payload:unicode()
-    if kind == blitz.INVITE then
-      if from == self.room.me or not self.room.members or not self.room.members[from] then return end
-      if self.callers[from] == nil then self.line[#self.line + 1] = from end
-      self.callers[from] = payload
-    elseif kind == blitz.DECLINE and self.callers[from] and self.callers[from]:sub(2, 5) == payload:sub(2, 5) then
-      self.callers[from] = false
+  local kind = match.heads[payload:sub(1, 5)]
+  if kind == blitz.HASH then
+    if theirs and self.hashes < HASHES and match.phase == "playing" and #payload == SIZES[kind] then
+      self.hashes = self.hashes + 1
+      local a, b, c, d, e, f, g, h = payload:unicode(6, 13)
+      compare(self, match, "theirs", u32(a, b, c, d), u32(e, f, g, h))
     end
     return
   end
-  if not one_of_two then return end
-  if from == match.other then
-    match.heard = self.deps.clock_ms()
-    if kind ~= blitz.HASH then self.words = self.words + 1 end
-    if self.words > WORDS and kind ~= blitz.HASH then return end
+  if kind == blitz.AIM then return end
+  if theirs then
+    self.words = self.words + 1
+    if self.words == WORDS then self.deaf[from] = true end
   end
+  if not kind then return hear_invite(self, from, payload) end
   if kind == blitz.DECIDE then
     if match.phase == "playing" then hear_decide(self, match, from, payload) end
     return
   end
-  if not WHEN[kind][match.phase] then return end
-  local m = blitz.decode(payload)
+  local when = WHEN[kind]
+  local m = when and when[match.phase] and blitz.decode(payload)
   if m then hear[kind](self, match, from, m) end
 end
 
@@ -758,8 +772,8 @@ end
 
 -- ---- what time does ----------------------------------------------------------------------------------------------------------
 
--- run[phase](self, match, now, waited, calm): `waited` milliseconds in this phase; `calm`: the other player sent few messages in
--- this frame. True for a frame that worked on a Start.
+-- run[phase](self, match, now, waited, calm): `waited` milliseconds in this phase; `calm`: a frame with room for the work on a
+-- Start. True for one that did some.
 local run = {}
 
 function run.offered(self, _, _, waited)
@@ -838,29 +852,27 @@ function run.loading(self, match, _, waited)
   end
 end
 
--- Our records, to the other player and to compare. One the link does not take now waits, and the ones after it with it.
-local function send_hashes(self, match)
-  for _ = 1, MOST_SENT do
-    if not match.record then
-      local tick, h = self.deps.read_hash()
-      if not tick then return end
-      if tick > match.last_hash.ours then
-        match.record = { kind = blitz.HASH, id = match.id, tick = tick, h = h }
-        compare(self, match, "ours", tick, h)
-      end
-    end
-    if match.record then
-      if not say(self, match.record) then return end
-      match.record = nil
-    end
+-- Our next record, to the other player and to compare: one a frame, and there is one a second. One the link does not take now
+-- waits, and the ones after it with it.
+local function send_hash(self, match)
+  if not match.record then
+    local tick, h = self.deps.read_hash()
+    if not tick or tick <= match.last_hash.ours then return end
+    match.record = { kind = blitz.HASH, id = match.id, tick = tick, h = h }
+    compare(self, match, "ours", tick, h)
   end
+  if say(self, match.record) then match.record = nil end
 end
 
 function run.playing(self, match, now)
   local held = match.hold
   if held then
     local waited = now - held.since
-    if waited >= blitz.HOLD_MS then return over(self, held.mine and blitz.FORFEIT or blitz.GONE) end
+    -- (their game's hash of this tick comes as it gets here)
+    if not held.there and (held.mine or match.last_hash.theirs >= held.tick) then held.there = now end
+    if waited >= blitz.LAG_MS or held.there and now - held.there >= blitz.HOLD_MS then
+      return over(self, held.mine and blitz.FORFEIT or blitz.GONE)
+    end
     if held.mine and not held.sent and waited >= blitz.DECIDE_MS then
       -- the game's own pick; an odd one goes out as -1, which is legal nowhere: both games then keep their own
       local choices = choices_of(held.d, {})
@@ -872,7 +884,7 @@ function run.playing(self, match, now)
     end
   end
   if now - match.heard >= blitz.SILENCE_MS then return over(self, blitz.GONE) end
-  send_hashes(self, match)
+  send_hash(self, match)
   if match.full and match.me == match.challenger and not match.said_end then
     match.said_end = say(self, {
       kind = blitz.END, id = match.id, score_a = match.full[1], score_b = match.full[2], reason = blitz.FULL_TIME,
@@ -889,10 +901,24 @@ local function stands(self, match)
   return true
 end
 
+-- The steps the next tick() may take for a Start beyond what any other takes, or 0: the caller leaves that much of the frame.
+-- (Measured in EditMode: the challenger's block looked at, packed or written; the other's unpacked, by its length and the most
+-- it can hide; and what it takes to read or load one, which may come in any frame of this phase.)
+function blitz:due()
+  local match = self.match
+  if not match or match.phase ~= "armed" then return 0 end
+  if match.me == match.challenger then
+    local early = self.deps.clock_ms() - match.since < blitz.COUNTDOWN_MS - 1000
+    return early and 0 or match.sent_start and 4000 or 10000
+  end
+  local packed = match.start and match.start.packed
+  return packed and 7500 + math.ceil(#packed * 0.95) or 4000
+end
+
 -- Once a frame, after the frame's messages.
 function blitz:tick()
-  local counts = self.counts
-  if next(counts) then self.counts, self.strange, self.deaf, self.words = {}, 0, {}, 0 end
+  local heard, strange = self.heard, self.strange
+  if heard > 0 or strange > 0 then self:count_anew() end
   local match = self.match
   -- a release the game did not take is asked for again
   if self.holding and not (match and (match.hold or match.phase == "loading")) then release(self) end
@@ -900,7 +926,13 @@ function blitz:tick()
   if self.deps.blitz_supported ~= true then return self:leave() end
   local now, worked = self.deps.clock_ms(), false
   if match and stands(self, match) then
-    worked = run[match.phase](self, match, now, now - match.since, (counts[match.other] or 0) <= CALM)
+    if heard > 0 then match.heard = now end
+    match.crowded = strange > 0 and match.phase == "armed" and match.crowded + 1 or 0
+    if match.crowded == PATIENCE then
+      match.crowded = 0
+      for id in pairs(self.room.members) do self.deaf[id] = id ~= match.other and id ~= match.me or nil end
+    end
+    worked = run[match.phase](self, match, now, now - match.since, heard <= CALM and strange == 0)
   end
   if worked then return end
   if self.owed and say(self, self.owed) then self.owed = nil end
