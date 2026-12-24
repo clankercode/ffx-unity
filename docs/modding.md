@@ -3828,6 +3828,67 @@ say()
 ffxu.on("place_changed", say)
 ```
 
+## API version 67
+
+`api = 67` in `mod.toml` (lane menu-instant-select; 66 is another lane's). Everything before stays; a mod at `api = 65`
+or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only do what the player's own keys can.
+
+`ffxu.game_menu` is **the game's own menu that is up**. It is not `ffxu.menu`, the mod's rows on the Esc › Mods page.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.game_menu.state()` | The menu that is up as a read-only table, or `nil, why` when none FFXU knows is. |
+| `ffxu.game_menu.select(index [, opts])` | Puts the menu's cursor on entry `index`. `true`, or `false, why`. |
+| `ffxu.game_menu.trigger(index [, opts])` | The same, and confirms the entry. `true`, or `false, why`. |
+
+| Field of `state()` | What it is |
+| --- | --- |
+| `open` | `true` |
+| `kind` | Which menu: see below. |
+| `index`, `count` | The entry under the cursor and how many there are. **The first entry is 1**, so `index` goes straight back into `select`. (`ffxu.progress.navmap().row` counts from 0.) |
+| `first`, `visible` | The first entry shown and how many are shown at once, for a list that scrolls. |
+| `selectable` | Whether `select` and `trigger` take it now. |
+| `picked` | `airship_confirm` only: the entry of the list the question is about. |
+
+| `kind` | The menu |
+| --- | --- |
+| `airship_list` | The airship's list of destinations. `ffxu.progress.navmap()` ([API 49](#api-version-49)) says which place is under its cursor. |
+| `airship_menu` | The airship's List / Input / Search. |
+| `airship_confirm` | The airship's "travel here?" question. Read only: these calls cannot answer it, so the flight stays the player's choice. |
+
+Later versions may add kinds. The Triangle menu's pages, shops, battle lists and the sphere grid are not among them.
+
+**One step.** The cursor goes straight to the entry in one of the game's updates: no keys are pressed for the entries
+between, and the game's cursor sound does not play. What a trigger opens makes its own sound.
+
+**`true` means it was asked.** The game does it in one of its next updates, so read `state()` in a later `update`. The
+game can still refuse then (it was busy just that moment); the menu is then as it was.
+
+**`opts.kind`** names the menu the index is for: `select(3, { kind = "airship_list" })` is refused when another menu is
+up. Without it the index is for whichever menu is up.
+
+**Refusals** (`false, why`): no known menu is open; another one than `opts.kind`; an index past the entries; the menu
+is a question, or busy; another screen has the input (the Esc menu, a window that captures it); the game is paused; a
+shared multiplayer battle. An index that is not a whole number is an error, not a refusal.
+
+**FFXU's airship screen** (Settings › Interface › Airship map on Glass or Minimal) stands in front of the game's list.
+There `state()` gives its cursor, and `select` and `trigger` act on it, exactly as the player's own pick does.
+
+`state()` is cheap: an unchanged menu gives back the very same table, and FFXU makes nothing new for it. What is left is
+what the interpreter takes for any call into FFXU (a few hundred bytes).
+
+```lua
+-- mod.toml: api = 67. A key that opens the question for the last entry of the airship's list.
+ffxu.keys.bind("last", "Digit9", "Last destination")
+ffxu.on("key", function(name)
+  if name ~= "last" then return end
+  local menu, why = ffxu.game_menu.state()
+  if not menu then return ffxu.log(why) end
+  local ok, refused = ffxu.game_menu.trigger(menu.count, { kind = "airship_list" })
+  ffxu.log(ok and ("asked for entry " .. menu.count) or refused)
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -3868,6 +3929,9 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lane menu-instant-select): `ffxu.game_menu.state` for each
+  menu, its first entry 1, `select`/`trigger` asking for the right row, every refusal before the game is asked, an
+  unchanged menu read without making anything, and the example above run as written.
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
