@@ -3924,8 +3924,8 @@ or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only 
 | `airship_list` | The airship's list of destinations. `ffxu.progress.navmap()` ([API 49](#api-version-49)) says which place is under its cursor. |
 | `airship_menu` | The airship's List / Input / Search. |
 | `airship_confirm` | The airship's "travel here?" question. Read only: these calls cannot answer it, so the flight stays the player's choice. |
-| `main_menu` | The Triangle menu itself: Items first, then Abilities, Equipment and what else the story has opened. |
-| `menu_tabs` | The bar along the top of Items, Aeons, Overdrive and the shops. |
+| `main_menu` | The Triangle menu itself. Which entries it has, and so their order, depends on the story: Items is first until the Sphere Grid opens (`ffxu.state.story` 67, `0x43`), then it is Sphere Grid, Items, Abilities, Overdrive, Equipment and the rest. Equipment joins at 210 (`0xd2`). `state()` gives the index and the count only, not which entry is which. |
+| `menu_tabs` | The bar along the top of Items, Aeons, Overdrive and the shops. Items opens in its Use list (`items`): its bar has the cursor after a Cancel, which no call here presses. |
 | `items` | Triangle › Items › Use. |
 | `item_sort` | Items › Sort › Manual. Two triggers make a swap: the entry to move, then where to. |
 | `gear_sort` | Items › Sort Equipment › Manual, the same way. |
@@ -3998,10 +3998,9 @@ end)
 ```
 
 ```lua
--- mod.toml: api = 67. With the Triangle menu open, one key goes to the last key item. Each step waits for its menu.
+-- mod.toml: api = 67. On the tab bar of Triangle › Items, one key goes to the last key item. Each step waits for its menu.
 local steps = {
-  { "main_menu", 1 }, -- Items
-  { "menu_tabs", 4 }, -- Key Items
+  { "menu_tabs", 4 }, -- Key Items. The other pages' bars have fewer entries, so they refuse it.
 }
 local at, waited = nil, 0
 ffxu.keys.bind("keys", "Digit0", "Last key item")
