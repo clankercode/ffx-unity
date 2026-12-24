@@ -283,6 +283,9 @@ the game sees it. It is a list of what may be, taken from the menu's own steps; 
   opens its window), with the MP and the overdrive it takes. An item the party holds, a character in reserve, an aeon
   that can come, a weapon or armor of the actor's own. Gil only for the commands that ask for it, up to what the party
   has (Bribe up to 100,000, as its window).
+- What stands in the actor's first list, the first 20 u16 of its 0x478 bytes in `g_BtlItemMem2` (the pointer at
+  `0x02310cd8`), unless the battle took it away. A battle's script can write that list itself (natives `0x70f1` and
+  `0x70f2`), with commands the actor has not learned. The Magus Sisters' menus are made so, before each of their turns.
 - A monster: one entry with a move of its own record (its 16 moves, or the one it makes when berserk).
 - Targets: what the target cursor offers for that command, whole groups or sides where it takes them. So only slots that
   are in the battle.
@@ -311,6 +314,8 @@ Tested on the real game:
   in every turn: attack (also on a friend), item, Switch, summon, an aeon's attack, spell, shield, overdrive and
   leaving, Kimahri's and Rikku's overdrives, Yuna's with a summon, two spells, gil, weapon, armor, the skip command,
   escape.
+- The Magus Sisters, summoned and each commanded once in her own window, then replayed from another save: once with half
+  of the commands sent early, once with all of them. No command was refused and every turn was equal.
 - Review 1's five blocks that ended or hung the game are refused, and the battle then comes out as recorded.
 - 2,690 random blocks and 2,690 of the menu's with one field changed, over 44 menu points of two battles (party, aeon
   and monsters). None of the random ones was used, 40 of the changed ones were. Both battles went on to their end.
