@@ -61,13 +61,14 @@ function room.write_settings(settings, changes, encode)
   return encode(out)
 end
 
--- opts.decode(text), opts.encode(table): JSON. opts.on(event, ...): what changed, once each (all optional).
+-- opts.decode(text), opts.encode(table): JSON. opts.unpack(body): the settings in a RoomUpdated that was not decoded (take a
+-- message with `body` for `settings`). opts.on(event, ...): what changed, once each (all optional).
 -- Events: "joined", "ready" (the replay is over), "left" (why, and the name of a room that was closed), "member_joined"
 -- (member), "member_left" (member, why), "member" (member), "settings", "host" (id), "error" (code, text), "announce"
 -- (member, payload), "battle" (member, payload: room:listen), "pings".
 function room.new(opts)
   local self = setmetatable({}, room)
-  self.decode, self.encode = opts.decode, opts.encode
+  self.decode, self.encode, self.unpack = opts.decode, opts.encode, opts.unpack
   self.on = opts.on or function() end
   self.dropped, self.ignored = 0, 0 -- relays on the dropped channels, and on ones nothing here reads yet
   self.announced = {} -- how many announces of each member's stay have been let through, by id
@@ -86,9 +87,9 @@ function room:open(channel, kind, most)
 end
 
 -- Opens one of the DROPPED channels, whose messages are all read, in the relay's order, with everything else of the room:
--- to send on, and to hear by the event "battle". by = { look, sizes, long, deaf }: a body whose length is in `sizes` or at
--- least `long`, of a member who is not in `deaf`, is shown to look(id, body) as it comes, and false drops it; all others
--- are dropped at little cost. Nil: everything is dropped again, as before.
+-- to send on, and to hear by the event "battle". by = { look, ids, sizes, long }: a body of a member in `ids` (nil: anybody)
+-- whose length is in `sizes` or at least `long` is shown to look(id, body) as it comes, and false drops it (a second true:
+-- it took longer); all others are dropped at little cost. Nil: everything is dropped again, as before.
 function room:listen(channel, by) self.ordered[channel] = by end
 
 -- May a message on an opened channel wait to be read?
@@ -119,13 +120,14 @@ end
 function room:clear()
   self.code, self.name, self.mode, self.max_players = nil, nil, nil, nil
   self.host, self.me, self.members, self.order = nil, nil, nil, nil
-  self.settings_text, self.settings_read, self.settings_last = nil, nil, nil
+  self.settings_text, self.settings_body, self.settings_read, self.settings_last = nil, nil, nil, nil
   self.replaying, self.handover, self.pending = nil, nil, nil
 end
 
 -- The room's settings, read when somebody asks: a host may send 4 KiB of them hundreds of times a second, and only the
 -- last count. Nil outside a room.
 function room:settings()
+  if self.settings_body then self.settings_text, self.settings_body = self.unpack(self.settings_body) or "", nil end
   if not self.settings_read and self.settings_text then
     self.settings_read = room.read_settings(self.settings_text, self.decode)
     self.settings_last = self.settings_read
@@ -137,9 +139,11 @@ end
 function room:known() return self.settings_last end
 
 -- What settings() would take, in steps of the mod's budget: nil when it has them. (Measured: 940 for none, up to 4,250 for
--- 4 KiB, by what is in them. So they are read where that was set aside: lib/battle.lua.)
+-- 4 KiB, by what is in them, and up to 1,100 to unpack those. So they are read where that was set aside: lib/battle.lua.)
 function room:unread()
-  return not self.settings_read and self.settings_text and 950 + #self.settings_text * 0.85 or nil
+  if self.settings_read or not self.code then return nil end
+  local body = self.settings_body
+  return body and 1300 + #body or 950 + #self.settings_text * 0.85
 end
 
 -- In a room?
@@ -237,7 +241,7 @@ function take.HostChanged(self, m)
 end
 
 function take.RoomUpdated(self, m)
-  self.mode, self.settings_text, self.settings_read = m.mode, m.settings, nil
+  self.mode, self.settings_text, self.settings_body, self.settings_read = m.mode, m.settings, m.body, nil
   self.on("settings")
 end
 
@@ -256,16 +260,19 @@ local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
 local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
 -- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
 local PAYLOAD = 28
+room.KEPT, room.HEARD, room.WEIGHED = 1, 2, 3
+local KEPT, HEARD, WEIGHED = room.KEPT, room.HEARD, room.WEIGHED
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
--- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last (a third true
--- says so, and that one on a channel somebody listens to was looked at). Of FFXU's own channel one short relay a member
--- and stay gets through, and a few more, whatever is in them. Else false, its type, and the u32 after it:
--- the player's id in every message about one member (none for one on a channel read in order).
-function room:skim(body)
+-- what it likes; a third value says what it took to find out (KEPT, HEARD, WEIGHED; nil: the least). A body on an opened
+-- channel waits for room:newest instead, in place of its sender's last. Of FFXU's own channel a few short relays a member
+-- and stay get through, whatever is in them. Else false, its type, and the u32 after it: the player's id in every message
+-- about one member (none for one on a channel read in order). Fourth: look()'s second value.
+-- The rest: its first six bytes, from who has them already, since every look at a long body costs by its length.
+function room:skim(body, kind, a, b, c, d, channel)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
-  local kind, a, b, c, d, channel = body:unicode(1, 6)
+  if not kind then kind, a, b, c, d, channel = body:unicode(1, 6) end
   local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
   if kind == RELAYED and channel ~= ANNOUNCE then
     local open = self.opened[channel]
@@ -273,19 +280,21 @@ function room:skim(body)
       local of = self.waiting[id]
       if not of then of = {} self.waiting[id] = of end
       of[channel], open.any = body, true
-      return true, kind, true
+      return true, kind, KEPT
     elseif DROPPED[channel] then
       -- (only these are ever listened to, so that no other channel's flood pays for the question)
       local by = self.ordered[channel]
       self.dropped = self.dropped + 1
       if by then
+        local ids = by.ids
+        if ids and not ids[id] then return true, kind, HEARD end
         local size = #body
-        if id and not by.deaf[id] and (by.sizes[size] or size >= by.long) and by.look(id, body) then
-          self.dropped = self.dropped - 1
-          -- (without the id: a MemberLeft lets go of what waits of its member, and what they said in a battle still counts)
-          return false, kind
-        end
-        return true, kind, true
+        if size < by.long and not by.sizes[size] then return true, kind, HEARD end
+        local good, longer = by.look(id, body)
+        if not good then return true, kind, WEIGHED, longer end
+        self.dropped = self.dropped - 1
+        -- (without the id: a MemberLeft lets go of what waits of its member, and what they said in a battle still counts)
+        return false, kind, nil, longer
       end
     else self.ignored = self.ignored + 1 end
     return true, kind
@@ -294,7 +303,7 @@ function room:skim(body)
     local n = self.announced[id] or 0
     if n >= room.ANNOUNCES or #body > room.ANNOUNCE_MOST then
       self.ignored = self.ignored + 1
-      return true, kind, true -- (it costs what one that is kept does)
+      return true, kind, KEPT -- (it costs what one that is kept does)
     end
     self.announced[id] = n + 1
   elseif kind == MEMBER_LEFT and id then

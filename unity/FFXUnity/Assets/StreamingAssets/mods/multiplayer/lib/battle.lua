@@ -3,8 +3,9 @@
 -- what happens when somebody is late, silent or gone. The battle itself is FFXU's (`sync`: ffxu.battle_sync, mod API 61),
 -- which also keeps a guest's own save and gives it back whatever happens here.
 --
--- Everything is judged in the order the relay brings it, the same for all. The host alone decides, and does what it
--- decided only when its own message comes back: so all games change a seat, or begin, at the same place in that order.
+-- Everything is judged in the order the relay brings it, the same for all, and by nothing else: not by when it came here,
+-- nor by how far our own game is. The host alone decides, and does what it decided only when its own message comes back: so
+-- all games change a seat, or begin, at the same place in that order.
 --
 -- Whoever drops out plays the battle to its end alone, with every character, and nobody is ever left waiting for good.
 local Proto = require("lib.battle_proto")
@@ -31,31 +32,35 @@ local HEAR_MS = 100
 local SILENT_LEAST_MS, SILENT_MS, OVER_MS = 20000, 90000, 10000
 -- How often the room is looked at (who may share battles, whose link is late), and a start tried again.
 local LOOK_MS, AGAIN_MS = 250, 250
--- What one member may send on the battle channel: a player's game says two or three things a turn. BURST at once (what
--- piled up while this game stood still), PER_S a second after that, and a Start counts for START of them. Who sends more is
--- not heard any more in this room.
-local BURST, PER_S, START = 128, 4, 32
--- A message over the room's usual size costs by its length only to see whose it is. So many are looked at at once, and one
--- more every BIG_MS, whoever sends them: no host starts battles faster.
-local BIG, BIG_MS = 4, 2000
--- A message whole, as the relay hands it on: 27 bytes, then the payload; and the least a Start has.
-local HEAD, SMALLEST_START = 27, 300
+-- While more comes than can be taken (battle.jammed, main.lua's) the room and the deadlines are looked at this often only.
+local JAMMED_LOOK_MS, JAMMED_DEADLINES_MS = 1000, 400
+-- What one member may send on the battle channel: a player's game says two or three things a turn. In each eight seconds of
+-- the relay's clock, which is on every message, SAID are heard, and a Start counts for START of them. After one more nothing
+-- of theirs is heard, until the host's next Start or Go, where all counts begin anew. So every game leaves out the same
+-- ones, however late its link is and however long it stood still. What follows from it is the host's to decide, like all
+-- else: it takes the seats of a player who sends more. A host who does has no guests any more, and is heard again after
+-- DEAF_MS.
+local SAID, START, DEAF_MS = 160, 32, 8000
+-- A message whole, as the relay hands it on: 27 bytes, then the payload; the least a Start has. The relay's clock is a u64 of
+-- milliseconds from the 16th byte on: its second to fourth are looked at.
+local HEAD, CLOCK, SMALLEST_START = 27, 17, 300
 -- At most this many messages wait to go out, or to be judged; commands of one player for one turn (every Switch in it is one
 -- more); and for the battle behind the one we are in, of the host and of another player.
-local MOST_OUT, MOST_IN, MOST_A_TURN, MOST_ROW_HOST, MOST_ROW = 128, 512, 16, 8, 2
+local MOST_OUT, MOST_IN, MOST_A_TURN, MOST_ROW_HOST, MOST_ROW = 128, 1024, 16, 8, 2
 -- A command goes to the game when its turn is this near; one further ahead waits here.
 local NEAR = 2
 -- A guest's battle is over, and the host's word of how it ended does not come: after this long the guest says so.
 local NO_END_MS = 15000
--- The room's settings are read again when they changed, at most this often: a host may change them hundreds of times a
--- second. (When a battle begins the newest are read.)
+-- The room's settings are read again when they changed, at most this often, and not while more comes than can be taken: a
+-- host may change them hundreds of times a second. (When a battle begins the newest are read, whatever comes.)
 local SETTINGS_MS = 1000
 -- What a frame takes here, measured as main.lua's costs are: in a room of battles, a look at it (and for each member), the
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
-local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 800, 120, 120, 550, 600
+local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 550, 1100, 120, 120, 550, 600
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
-local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 750 }
+local JUDGING, JUDGE = 500, { seat = 4100, start = 4200, go = 1000, left = 1100, flood = 1300, host = 1100, dropped = 1100,
+  ["end"] = 1100, command = 750 }
 local TAKING, TAKE = 1900, { starting = 8800 }
 -- To hand the game a command whose turn is near.
 local PLAYING = 700
@@ -89,14 +94,15 @@ end
 
 function battle:reset()
   self.open, self.now, self.next, self.armed, self.rules, self.why = false, nil, nil, nil, 0, nil
-  self.out, self.buckets, self.aside, self.asides, self.late, self.choked = {}, {}, {}, 0, {}, false
+  self.said, self.deaf = {}, {} -- what each member has said of late; who is not heard any more, and since when
+  self.out, self.aside, self.asides, self.late, self.choked = {}, {}, 0, {}, false
   self.inbox, self.in_first, self.in_last, self.events, self.event_at = {}, 1, 0, {}, 1
-  self.big, self.big_ms = BIG, 0
-  self.deaf = {} -- the members who are not heard any more, by id
+  self.starts = 0 -- how many Starts were let in and are not judged yet
+  self.ear, self.host_waits = nil, 0 -- how lib/room.lua listens for us; how many words on who hosts are not read yet
   self.read_ms, self.settled = -SETTINGS_MS, false
   self.why_ms = nil
   self.alive, self.pulses, self.last = {}, {}, nil -- when somebody was last heard of, and by what
-  self.clock, self.ms, self.look_ms = Turns.clock(), 0, 0
+  self.clock, self.ms, self.look_ms, self.deadlines_ms = Turns.clock(), 0, 0, 0
 end
 
 -- Can this game share battles, and tell the others so? Asked anew before each connection, since it hangs on the player's
@@ -116,8 +122,9 @@ function battle:enter()
   if open then
     self:reset()
     self.open = true
-    self.room:listen(Proto.CHANNEL, { look = self.look, deaf = self.deaf, long = HEAD + SMALLEST_START,
-      sizes = { [HEAD + 13] = true, [HEAD + Proto.MOST] = true } })
+    self.ear = { look = self.look, long = HEAD + SMALLEST_START }
+    self.room:listen(Proto.CHANNEL, self.ear)
+    self:listen()
   else self.look_ms = 0 end -- the look closes it, once a battle that runs is over and all is said
 end
 
@@ -186,6 +193,11 @@ function battle:look_around()
   self:still_armed()
   local last = self.last
   if last and not last.done and self.ms - last.ms > NO_END_MS then self:lost_the_end(last) end
+  local since = self.deaf[self.room.host]
+  if since and self.now_ms() - since >= DEAF_MS then
+    self.deaf[self.room.host] = nil
+    self:listen()
+  end
   self.late = {}
   for id, m in pairs(self.room.members) do
     if id ~= self.room.me and not m.spectator then
@@ -258,48 +270,98 @@ end
 
 -- ---- what comes in ---------------------------------------------------------------------------------------------------
 
+-- Whose word can mean anything now? The host's, always; while there is no battle only a Start. In a battle that has begun
+-- that of who holds a seat, too. (Nobody but the host is ever given one: who holds none when a message comes holds none when
+-- it is judged.) While a battle is on its way that of everybody who plays: we may not know yet who takes part. While another
+-- host is on the way, anybody's. But of nobody who was too loud.
+local SHORT, NONE = { [HEAD + 13] = true, [HEAD + Proto.MOST] = true }, {}
+function battle:listen()
+  local room, b, last = self.room, self.now, self.last
+  if not self.ear or not room.members then return end
+  self.ear.sizes = (b or self.next or self.starts > 0 or last and not last.done) and SHORT or NONE
+  if self.host_waits > 0 then self.ear.ids = nil return end
+  local ids = {}
+  if self.starts > 0 or self.next or b and not b.go then
+    for id, m in pairs(room.members) do if not m.spectator then ids[id] = true end end
+  elseif b then for id in pairs(b.holds) do ids[id] = true end
+  elseif last then ids[last.host] = true end
+  ids[room.host] = true
+  for id in pairs(self.deaf) do ids[id] = nil end
+  self.ear.ids = ids
+end
+
+-- n = 1: a word on who hosts has come and is not read yet, and a Start of another host may come right behind it. -1: it is
+-- read.
+function battle:expect_host(n)
+  self.host_waits = math.max(0, self.host_waits + n)
+  self:listen()
+end
+
+-- Everybody is heard again, and what they said so far is forgotten (but for the host's count): nothing of it outlives a
+-- battle.
+function battle:count_anew(said)
+  self.said, self.deaf = said and { [self.room.host] = said } or {}, {}
+  self:listen()
+end
+
 -- Looks at a message of the battle channel as it comes (lib/room.lua's listen(), which has looked at its length and at who
--- is heard at all): true when it may wait to be read.
-function battle:lets_in(id, body)
-  local price = #body >= HEAD + SMALLEST_START and START or 1
-  local b, now = self.buckets[id], self.now_ms()
-  if not b then
-    b = { left = BURST, at = now }
-    self.buckets[id] = b
+-- may say something): true when it may wait to be read; then also whether it was asked anew who is heard. a, b, c: the bytes
+-- of the relay's clock, from who has them.
+function battle:lets_in(id, body, a, b, c)
+  if id == self.room.me then -- (our own word comes back: we act on it only then, and count anew where the others do)
+    local go = id == self.room.host and #body == HEAD + 13 and body:unicode(HEAD + 1) == 3
+    if go then self:count_anew() end
+    return true, go
   end
-  b.left, b.at = math.min(BURST, b.left + (now - b.at) * PER_S / 1000) - price, now
-  if b.left >= 0 then return true end
-  self:flooded(id)
-  return false
+  local said, start = self.said[id], #body >= HEAD + SMALLEST_START
+  if not a then a, b, c = body:unicode(CLOCK, CLOCK + 2) end
+  local window = a - a % 32 + b * 0x100 + c * 0x10000
+  if not said or said.window ~= window then
+    said = { window = window, n = 0 }
+    self.said[id] = said
+  end
+  said.n = said.n + (start and START or 1)
+  if said.n > SAID then
+    self.deaf[id] = self.now_ms()
+    self:listen()
+    if self.now or self.next or self.starts > 0 then self:put(id, { kind = "flood" }) end
+    return false, true
+  end
+  if start then self.starts = self.starts + 1 end
+  if start or id == self.room.host and #body == HEAD + 13 and body:unicode(HEAD + 1) == 3 then
+    if id == self.room.host then self:count_anew(said) else self:listen() end
+    return true, true
+  end
+  return true
 end
 
 -- A whole message over the room's usual size: a Start with a large save block, or something to be dropped. The Start stays
 -- aside, and what waits in its place in the queue is this short one of our own, which no peer's can be taken for. Nil when
--- it is none; then also whether its length was paid for.
+-- it is none; then also whether it was weighed. (Whose it is, is asked of every one: were only so many looked at, who sends
+-- many would keep the host's from being heard.)
+battle.LONGEST = HEAD + Proto.START_MOST
 function battle:set_aside(body)
-  if #body > HEAD + Proto.START_MOST then return nil end
-  local now = self.now_ms()
-  local more = math.floor((now - self.big_ms) / BIG_MS)
-  if more > 0 then self.big, self.big_ms = math.min(BIG, self.big + more), now end
-  if self.big < 1 then return nil end
-  self.big = self.big - 1
   local h = { body:unicode(1, HEAD + 10) }
-  if h[1] ~= 0x89 or h[6] ~= Proto.CHANNEL or h[HEAD + 1] ~= 1 then return nil, true end
+  if h[1] ~= 0x89 or h[6] ~= Proto.CHANNEL or h[HEAD + 1] ~= 1 then return nil end
   local function u32(at) return h[at] + h[at + 1] * 0x100 + h[at + 2] * 0x10000 + h[at + 3] * 0x1000000 end
   local from = u32(2)
-  if self.deaf[from] or not self:lets_in(from, body) then return nil, true end
+  if self.ear.ids and not self.ear.ids[from] then return nil end
+  if not self:lets_in(from, body, h[CLOCK], h[CLOCK + 1], h[CLOCK + 2]) then return nil, true end
   self.asides = self.asides + 1
   self.aside[self.asides] = body
   return bytes.writer():u8(0x89):u32(from):u8(Proto.CHANNEL):u8(0):u64("0"):u64("0"):u32(14)
     :u8(1):u32(u32(HEAD + 2)):u32(u32(HEAD + 6)):u8(h[HEAD + 10]):u32(self.asides):str(), true
 end
 
--- Somebody sends more than any game does. They are out of the battle for us, after what they said before; the host, who sees
--- the same, takes their seats.
+-- Somebody sends more than any game does. The host takes a player's seats for it, and after that nothing of theirs matters
+-- any more; the others wait for the host's word. Without a host to be believed there is no shared battle. All of it is over
+-- with the battle: in the next one everybody is heard as before.
 function battle:flooded(id)
-  if self.deaf[id] then return end
-  self.deaf[id] = true
-  self:put(id, { kind = "left", flood = true })
+  local b, who = self.now, self.room.members[id]
+  self.log((who and who.name or id) .. " sends too much on the battle channel: the rest is left out")
+  if not b then return end
+  if b.host == self.room.me then self:departed(b, id, "sends too much")
+  elseif b.host == id then self:quit(b, Proto.LEFT, "the host's game sends too much") end
 end
 
 -- The battle a message is for.
@@ -346,10 +408,11 @@ function battle:heard(member, payload)
     r:skip(1)
     local n = r:u32()
     m.whole, self.aside[n] = self.aside[n], nil
-    if not m.whole then return end
-  else
-    m = Proto.decode(payload)
-    if not m then return end
+    if not m.whole then m = nil end
+  else m = Proto.decode(payload) end
+  if not m then
+    if #payload == 14 or #payload >= SMALLEST_START then self:start_done() end
+    return
   end
   self.alive[member.id] = self.ms
   self:put(member.id, m)
@@ -357,13 +420,14 @@ end
 
 -- A member is gone from the room.
 function battle:gone(id)
-  self.buckets[id] = nil
+  self.said[id] = nil
   if self.open then self:put(id, { kind = "left" }) end
 end
 
 -- Another host, or none (0): nobody else can take a battle over in this version, so it ends as a shared one.
 function battle:host(id)
   self.look_ms = 0
+  self:listen()
   if self.open then self:put(id, { kind = "host" }) end
 end
 
@@ -374,11 +438,8 @@ function battle:judge(from, m)
   if m.kind == "host" then
     if now and now.host ~= from or next and next.host ~= from then self:alone("the host is gone") end
   elseif m.kind == "left" then
-    if m.flood then
-      local who = self.room.members[from]
-      self.log((who and who.name or from) .. " sends too much on the battle channel and is not heard there any more")
-    end
     if now then self:departed(now, from) end -- (of the next battle's players read_start() asks who is still here)
+  elseif m.kind == "flood" then self:flooded(from)
   else
     local b = self:of(m.battle)
     if not b then self:afterwards(from, m)
@@ -393,7 +454,7 @@ end
 function battle:behind(b, from, m)
   local kind, host = m.kind, from == b.host
   if host and kind == "go" then return self:refuse(b, Proto.LATE) end
-  if host and kind == "end" then self.next = nil return end
+  if host and kind == "end" then self.next = nil return self:listen() end
   if kind ~= "dropped" and not (host and kind == "seat") then return end
   local n = (b.row_of[from] or 0) + 1
   if n > (host and MOST_ROW_HOST or MOST_ROW) then
@@ -421,18 +482,18 @@ local function new_battle(self, id, host)
   -- it are over; heard: the turn the host's game was at when it last spoke
   -- row[row_at...]: what waits for it behind the last one, row_of[player]: how many of theirs; told: which splits were said
   return { id = id, host = host, turn = 0, since = self.ms, gone = {}, names = {}, given = {}, held = {}, counts = {},
-    sifted = 0, near = {}, row = {}, row_at = 1, row_of = {}, watching = {}, heard = 0, told = {},
+    sifted = 0, near = {}, row = {}, row_at = 1, row_of = {}, watching = {}, holds = {}, heard = 0, told = {},
     ledger = Turns.ledger() }
 end
 
 -- The seats are known: who takes part, and the turn's limit.
 local function seat(self, b, seats)
   b.seats = seats
-  b.players = { [b.host] = true }
+  b.players, b.holds[b.host] = { [b.host] = true }, true
   for slot = 0, Seats.COUNT - 1 do if seats.owners[slot] ~= 0 then b.players[seats.owners[slot]] = true end end
   for id in pairs(b.players) do
     local m = self.room.members[id]
-    b.names[id] = m and m.name or "Somebody"
+    b.names[id], b.holds[id] = m and m.name or "Somebody", true
   end
   local limit = self.room:known().values.turn_timeout_s * 1000 -- (tick() has read the newest)
   b.timer, b.limit = Turns.timer(limit), limit
@@ -457,6 +518,7 @@ function battle:begins()
     owners, why = Seats.plan(players, room.me)
     if owners then
       self.counter = self.counter % 0xFFFF + 1
+      self:count_anew() -- (as the others do when they have our Start)
       id = room.me % 0x10000 * 0x10000 + self.counter
       seats = assert(Seats.new(owners, take_turns))
       body, why = self.sync.start_message{ battle = id, seats = owners, flags = take_turns and Proto.TAKE_TURNS or 0 }
@@ -472,6 +534,7 @@ function battle:begins()
   for _, p in ipairs(players) do if p ~= room.me then others[#others + 1] = p end end
   b.barrier, b.applied, b.taken = Turns.barrier(others), true, true
   self.now = b
+  self:listen()
   self:seat_game(b)
   self:context(id)
   self:post(room:relay(Proto.CHANNEL, OTHERS, 0, body), #body)
@@ -479,8 +542,15 @@ function battle:begins()
   self.changed()
 end
 
+-- One of the Starts that were let in is dealt with.
+function battle:start_done()
+  self.starts = math.max(0, self.starts - 1)
+  self:listen()
+end
+
 -- The host's battle, for us to play too.
 function battle:invited(from, m)
+  self:start_done()
   if from ~= self.room.host or from == self.room.me then return end
   if self:of(m.battle) or self.last and self.last.id == m.battle then return end -- said twice
   self:look_around()
@@ -490,6 +560,7 @@ function battle:invited(from, m)
   if not self.now and self.armed ~= "guest" then return self:refuse(b, Proto.REFUSED) end
   b.body, b.whole, self.settled = m.body, m.whole, false
   if self.now then self.next = b else self.now = b end
+  self:listen()
   self.changed()
 end
 
@@ -497,6 +568,7 @@ end
 function battle:refuse(b, reason)
   self:tell(EVERYONE, { kind = "dropped", battle = b.id, reason = reason, detail = 0 })
   if self.next == b then self.next = nil elseif self.now == b then self.now = nil self:follow() end
+  self:listen()
 end
 
 -- Reads the Start that waits. Everything about it is a stranger's word: FFXU has checked its form, and here it is asked
@@ -527,9 +599,9 @@ function battle:read_start(b)
     return self.say("No shared battle: " .. tostring(why) .. ".")
   end
   seat(self, b, seats)
-  -- (a player who is not here, or not heard any more, went while the Start was on its way)
+  -- (a player who is not here went while the Start was on its way)
   for id in pairs(b.players) do
-    if not self.room.members[id] or self.deaf[id] then self:departed(b, id) end
+    if not self.room.members[id] then self:departed(b, id) end
   end
 end
 
@@ -736,6 +808,7 @@ function event.ended(self, b, e)
     done = b.host == self.room.me or result == Proto.ABORTED or b.over ~= nil }
   self.now = nil
   self:follow()
+  self:listen()
   self.changed()
 end
 
@@ -769,6 +842,7 @@ end
 function hear.go(self, b, from)
   if from ~= b.host or b.go then return end
   b.go, b.go_ms = true, self.ms
+  self:listen()
   if b.applied then self.sync.go(b.id) end
   self.changed()
 end
@@ -828,8 +902,9 @@ function hear.seat(self, b, from, m)
   -- (who only watches compares with the others; what their own game shows is no trouble of the battle's)
   b.watching[m.from], b.watching[m.to] = true, nil
   local n = b.seats:move(m.from, m.to)
-  b.gone[m.from], b.rows = nil, nil
+  b.gone[m.from], b.holds[m.from], b.rows = nil, nil, nil
   if m.from ~= me then b.ledger:forget(m.from) end
+  self:listen()
   if n == 0 then return end
   self.log(string.format("battle %08x: %s plays for %s", b.id, b.names[m.to], b.names[m.from] or m.from))
   if m.from == me then self.say("You were too late: the host plays for you, and you watch.") end
@@ -853,6 +928,7 @@ function battle:afterwards(from, m)
   if m.kind == "hash" and m.turn > last.turn then self:lost_the_end(last)
   elseif m.kind == "end" then
     last.done = true
+    self:listen()
     if m.hash ~= 0 and last.hash ~= 0 and m.hash ~= last.hash then self:ended_apart(last.id) end
   end
 end
@@ -908,6 +984,7 @@ function battle:alone(why)
   if b and b.host == self.room.me then self:context(nil) end
   if self.next and self.room:joined() then self:refuse(self.next, Proto.LATE) end
   self.now, self.next = nil, nil
+  self:listen()
   if b and b.applied then self.sync.abort(why) end
   self.say((b and b.taken and "You play on alone: " or "No shared battle: ") .. why .. ".", b ~= nil and b.applied == true)
   self.changed()
@@ -1063,8 +1140,10 @@ function battle:unread(now)
   local e, b = self.events[self.event_at], self.now
   local begins = b and not b.seats or e and e.kind == "starting" and self.armed == "host"
   self.settling = begins and not self.settled
-  return (self.settling or now - self.read_ms >= SETTINGS_MS) and self.room:unread() or nil
+  return (self.settling or not self.jammed and now - self.read_ms >= SETTINGS_MS) and self.room:unread() or nil
 end
+
+function battle:looks_at_deadlines(now) return not self.jammed or now >= self.deadlines_ms end
 
 -- What a frame has to leave for tick(). It asks the game first what happened, so that nothing is set
 -- aside for an event that did not come.
@@ -1078,7 +1157,7 @@ function battle:needs(now)
   local n = IDLE + (unread or 0)
   if now >= self.look_ms then n = n + LOOKING + LOOKING_EACH * self.room:count() end
   if b then
-    n = n + DEADLINES
+    if self:looks_at_deadlines(now) then n = n + DEADLINES end
     if not b.seats and not unread or b.seats and not b.applied and self.ms >= (b.again or 0) then
       n = n + self:start_price(b)
     end
@@ -1098,14 +1177,15 @@ function battle:tick(now, work, most)
   work = work + IDLE
   self.ms = self.clock:tick(now, room.pending ~= nil or not self.up(), self.late)
   if now >= self.look_ms and work + LOOKING + LOOKING_EACH * room:count() <= most then
-    self.look_ms = now + LOOK_MS
+    self.look_ms = now + (self.jammed and JAMMED_LOOK_MS or LOOK_MS)
     work = work + LOOKING + LOOKING_EACH * room:count()
     self:look_around()
     if not self.open then return work end
   end
   if self.choked then
     self.choked, self.out = false, {}
-    self.inbox, self.in_first, self.in_last = {}, 1, 0
+    self.inbox, self.in_first, self.in_last, self.starts = {}, 1, 0, 0
+    self:listen()
     local why = "too much waits to be sent or read"
     if self.now then self:quit(self.now, Proto.LEFT, why) elseif self.next then self:alone(why) end
   end
@@ -1151,8 +1231,8 @@ function battle:tick(now, work, most)
   end
   b = self.now
   if self.next and self.ms - self.next.since > APPLY_MS then self:refuse(self.next, Proto.LATE) end -- nobody waits longer
-  if b and b.seats and not self:first() and work + DEADLINES <= most then
-    work = work + DEADLINES
+  if b and b.seats and not self:first() and work + DEADLINES <= most and self:looks_at_deadlines(now) then
+    work, self.deadlines_ms = work + DEADLINES, now + JAMMED_DEADLINES_MS
     local turn, actor = b.timer:due(self.ms)
     local point = b.wait and b.wait.point -- (which play() is done with)
     if turn and self:play(b, { turn = turn, actor = actor }, true) then

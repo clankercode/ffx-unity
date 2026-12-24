@@ -52,6 +52,8 @@ local put_off, owed, behind = 0, 0, 0
 local PATIENCE = 3
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
+-- When the link last brought more than could be taken, and in how many frames in a row it does (from JAMS on it counts).
+local jam_ms, jams = nil, 0
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
@@ -82,7 +84,7 @@ end
 
 local function forget_messages()
   queue, first, last, live, places, join_waits = {}, 1, 0, 0, {}, false
-  polled, next_polled, list_body, list, put_off, owed, behind = {}, 1, nil, nil, 0, 0, 0
+  polled, next_polled, list_body, list, put_off, owed, behind, jam_ms, jams = {}, 1, nil, nil, 0, 0, 0, nil, 0
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
@@ -205,7 +207,10 @@ function on.battle(member, payload)
   return false -- it says itself what the window shows of it
 end
 
-room = Room.new{ decode = from_json, encode = to_json, on = function(event, a, b)
+room = Room.new{ decode = from_json, encode = to_json, unpack = function(body)
+  local message = proto.decode(body)
+  return message and message.settings
+end, on = function(event, a, b)
   if not on[event] or on[event](a, b) ~= false then lobby:changed() end
 end }
 handover = Handover.new(room, send)
@@ -376,12 +381,14 @@ local RELAYED, SETTINGS = proto.id("Relayed"), proto.id("RoomUpdated")
 
 -- Each says all there is to say, so a newer one takes the place of the older one that waits.
 -- (The relay sends a table every 2 s, and the link takes them while the game stands still.)
+local NEW_HOST = { [proto.id("HostChanged")] = true, [proto.id("HostPending")] = true, [proto.id("HostSettled")] = true }
 local REPLACES = { [UPDATED] = true, [LINK] = true, [SETTINGS] = true, [TABLE] = true }
 
 -- Queues a body, and lets go of what it makes idle: what REPLACES says, and with a MemberLeft all that waits of its
--- member. So however much one member sends, at most five messages of it wait: left, joined, announce, update, link.
+-- member. So however much one member sends, few messages of it wait: left, joined, update, link, and Room.ANNOUNCES announces.
 local function enqueue(body, kind, id)
   if kind == SETTINGS or kind == TABLE then id = 0 end -- no player's id
+  if NEW_HOST[kind] then battle:expect_host(1) end
   if kind == JOINED or kind == OUT then places = {} -- what waits is another room's: nothing takes its place
   elseif not id then kind = nil -- cut short: it will not read
   elseif REPLACES[kind] then
@@ -407,26 +414,39 @@ end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
--- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
-local LONG = 1024
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 180, 187, 95, 260, 45, 1500, 7000
+-- A look at a body costs by its length from LONG on. So while settings come one after another a glance at their type is
+-- enough, and none when they are the same (SAME). When something else as long came between them there is no glance at the
+-- next NO_GLANCE of them.
+local LONG, LOOKING_LONG, SAME, NO_GLANCE, GLANCING = 256, 15, 65, 8, 20
+local glances = 0
 -- To draw the battle's window, in a frame that does not draw the other one.
 local DRAWING_BATTLE = 2600
 -- A room of shared battles brings more messages than TAKE a frame when the game runs slowly (a minimized window's 10 frames a
 -- second, everybody walking about and one who floods); what they cost is counted all the same. The frame handler sets TAKE.
 local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
--- In a room of shared battles: a body over ROOM_BODY, one that is looked at besides, and a battle message that is queued.
-local BIG, ASIDE, FIGHTING = 60, 700, 375
+-- In a room of shared battles: a Start that is set aside, a battle message that is queued, one that is weighed and left out,
+-- and one of somebody who has no say now (LOOKS: what room:skim answers).
+local ASIDE, FIGHTING, WEIGHING, UNHEARD = 1150, 415, 330, 200
+-- (and to ask anew who is heard: at a Start, a Go, and when somebody is too loud)
+local ASKING = 450
+local LOOKS = { [Room.KEPT] = KEEPING, [Room.HEARD] = UNHEARD, [Room.WEIGHED] = WEIGHING }
 -- To read that one takes so much less than READING says of what is relayed: an announce may be five times as long.
 local CHEAPER = 1450
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 420
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
-local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900 }
+local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 400, [SETTINGS] = 450 }
+-- (a table of pings: that, and for each byte of it)
+local TABLE_BYTE = 52
+-- While the link brings more than can be taken, and JAMMED_FOR_MS after that, everything else waits longer: the windows for
+-- their next drawing, and what finds no room in a frame for one that takes less (PATIENCE).
+local JAMS, JAMMED_DRAW_MS, JAMMED_FOR_MS, JAMMED_PATIENCE = 4, 4000, 500, 10
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
-  local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil
+  local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil -- settings: where they wait, once some came
+  local longest = battle.open and Battle.LONGEST or most -- (a battle's Start may hold a large save block)
   while n < TAKE and work < most_work and not join_waits do
     local body = polled[next_polled]
     if not body then
@@ -434,33 +454,43 @@ local function take_messages(work, most_work)
       body = polled[1]
       if not body then break end
     end
-    next_polled = next_polled + 1
-    n = n + 1
     local size = #body
-    local glance = settings and size > LONG
-    if glance and size <= most and body:unicode() == SETTINGS then
+    -- (a large one waits for a frame with room for a look at it: there is one soon)
+    if size > most and size <= longest and work + size / 16 > most_work then break end
+    next_polled, n = next_polled + 1, n + 1
+    if settings and body == queue[settings] then work = work + SAME
+    elseif settings and size >= LONG and size <= most and body:unicode() == SETTINGS then
       queue[settings] = body -- newer than the ones that wait
       work = work + REPLACING + size / 16
     elseif size > most then
-      -- a battle's Start may hold a large save block: lib/battle.lua keeps it, and a short message waits in its place
-      local start, looked
-      if battle.open then
-        start, looked = battle:set_aside(body)
-        work = work + BIG + (looked and ASIDE + size / 16 or 0)
+      -- lib/battle.lua keeps a battle's Start, and a short message waits in its place
+      local start, weighed
+      if size <= longest then
+        start, weighed = battle:set_aside(body)
+        work = work + size / 16
       end
       if start then enqueue(start, RELAYED) else room.ignored = room.ignored + 1 end
-      work = work + DROPPING
+      work = work + DROPPING + (start and ASIDE or weighed and WEIGHING or 0)
     else
-      if glance then settings, work = nil, work + size / 16 end
-      local drop, kind, id = room:skim(body)
-      if drop then work = work + (id and KEEPING or DROPPING) + size / 16
+      if size >= LONG then
+        work = work + LOOKING_LONG + size / 16
+        if settings then -- something else between them: a second look at it, and not again soon
+          work, settings, glances = work + size / 16, nil, -NO_GLANCE
+        end
+      end
+      local drop, kind, id, longer = room:skim(body)
+      if longer then work = work + ASKING end
+      if drop then work = work + (LOOKS[id] or DROPPING)
       else
-        work = work + (kind == GONE and LETTING_GO or id and QUEUEING or FIGHTING) + size / 16
+        work = work + (kind == GONE and LETTING_GO or id and QUEUEING or FIGHTING)
         if kind == LIST then list_body = body
         else
           enqueue(body, kind, id)
           join_waits = kind == JOINED
-          if kind == SETTINGS and size > LONG then settings = places[0][SETTINGS] end
+          if kind == SETTINGS then
+            work, glances = work + GLANCING, glances + 1
+            settings = glances > 0 and places[0][SETTINGS] or nil
+          end
         end
       end
     end
@@ -468,7 +498,10 @@ local function take_messages(work, most_work)
   return work
 end
 
-local function read(body)
+-- kind, second: its first two bytes. Of long settings only the mode is read, and all else when somebody wants it: a host may
+-- send them hundreds of times a second.
+local function read(body, kind, second)
+  if kind == SETTINGS and #body >= LONG then return room:take({ type = "RoomUpdated", mode = second, body = body }) end
   local message, why = proto.decode(body)
   if not message then
     if why ~= "unknown" then ffxu.log("a message that does not read: " .. why) end
@@ -482,10 +515,11 @@ end
 local function read_messages(work, most_work, all_work)
   local n = 0
   while first <= last and n < READ do
-    local body = queue[first]
+    local body, kind, second = queue[first], nil, nil
     if body then
-      local kind = body:unicode()
-      local cost = (READING[kind] or READING_ANY) + #body / 8
+      kind, second = body:unicode(1, 2)
+      local cost = (READING[kind] or READING_ANY)
+        + (kind == TABLE and #body * TABLE_BYTE or #body / (kind == SETTINGS and #body >= LONG and 16 or 8))
       work = work + cost
       if battle.open and kind == RELAYED and body:unicode(6) ~= Room.ANNOUNCE then
         work, cost = work - CHEAPER, cost - CHEAPER
@@ -502,7 +536,10 @@ local function read_messages(work, most_work, all_work)
     end
     queue[first] = nil
     first = first + 1
-    if body then read(body) end
+    if body then
+      read(body, kind, second)
+      if NEW_HOST[kind] then battle:expect_host(-1) end
+    end
   end
   if first > last and next(places) then places = {} end
   return work
@@ -546,7 +583,9 @@ end
 
 ffxu.on("frame", function()
   local now, work, window = ffxu.clock.ms(), 0, 0
-  local draws = lobby:due(now, busy)
+  local jammed = jam_ms and now - jam_ms < JAMMED_FOR_MS or false
+  local draws = lobby:due(now, busy) and (not jammed or now - lobby.drawn_ms >= JAMMED_DRAW_MS)
+  battle.jammed = jammed
   if link then
     local fixed
     window, fixed = costs()
@@ -556,15 +595,18 @@ ffxu.on("frame", function()
     TAKE = battle.open and TAKE_BATTLE or TAKE_ELSE
     if battle.open then -- (a room without shared battles pays for none of it)
       fight, shown = battle:needs(now), not draws and battle_hud:due(now, busy)
+        and (not jammed or now - battle_hud.drawn_ms >= JAMMED_DRAW_MS / 2)
       spare = spare + fight + (shown and DRAWING_BATTLE or 0)
     end
-    local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
+    local less = behind >= (jammed and JAMMED_PATIENCE or PATIENCE) and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     if list_body or list then
       work = LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
     end
     if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) end
+    jams = polled[next_polled] and jams + 1 or 0
+    if jams >= JAMS then jam_ms = now end
     work = read_messages(work, WORK - spare - less, MOST_WORK - spare - fixed)
     handover:answer()
     announce:tick()
@@ -583,5 +625,5 @@ ffxu.on("frame", function()
     if window > counted and work + window > MOST_WORK then draws = false end
   else busy = false end
   -- (what came just now is drawn at once when that fits, and else as soon as a frame has set the work aside for it)
-  if draws or not busy and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now) end
+  if draws or not busy and not jammed and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now) end
 end)
