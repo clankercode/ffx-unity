@@ -1173,9 +1173,10 @@ namespace FFXU.Tests
         /// <summary>
         /// A /dm that takes frames to tidy, to somebody met, drew the window in the step that finished it, which nothing
         /// counted: 20,170 steps in a full room, and the mod was stopped. <paramref name="extra"/>: poses one member sends a frame besides.
+        /// <paramref name="lines"/>: so many written one after another, each to somebody else (18,528 steps before taking held the chat's part back).
         /// </summary>
         [Test]
-        public void ALongDmWrittenInAFullRoomsBurstsStaysUnderTheFreeSteps([Values(0, 9)] int extra, [Values(16, 33, 66)] int ms)
+        public void ALongDmWrittenInAFullRoomsBurstsStaysUnderTheFreeSteps([Values(1, 2, 3)] int lines, [Values(0, 9)] int extra, [Values(16, 33, 66, 100)] int ms)
         {
             using var p = new Player(_dir);
             p.Stand();
@@ -1198,22 +1199,207 @@ namespace FFXU.Tests
                 bodies.AddRange(Enumerable.Range(0, extra).Select(_ => PoseOf(more[0].Id, seq++)));
                 if (i % 40 == 0) bodies.AddRange(Burst(more, ref seq));
                 int round = i / 40;
-                if (i % 40 == 1 + round % 8)
+                if (i % 40 == 1 + round % 8) p.Pick("scope", "0");
+                for (int n = 0; i % 40 == 1 + round % 8 && n < lines; n++)
                 {
-                    var to = more[round % 6];
+                    var to = more[(round + n) % 6];
                     string text = string.Concat(Enumerable.Repeat("\u00e9 ", 30 + 2 * round));
-                    p.Pick("scope", "0");
                     p.Type("/dm " + to.Name + " " + text);
                     p.Enter();
-                    sent.Add(SayHex(3, (uint)round + 1, text.TrimEnd(), to.Id));
+                    sent.Add(SayHex(3, (uint)sent.Count + 1, text.TrimEnd(), to.Id));
                 }
                 p.Dialer.Say(p.Link, bodies.ToArray());
                 p.Frame(ms);
             }
             p.Frames(60);
-            TestContext.Out.WriteLine($"long /dm lines in bursts, 16 in the room, {extra} poses more, {ms} ms: most {p.MostSteps} steps");
+            TestContext.Out.WriteLine($"long /dm lines in bursts, {lines} at once, 16 in the room, {extra} poses more, {ms} ms: most {p.MostSteps} steps");
             Assert.That(p.Chat().Where(h => h.StartsWith("12", StringComparison.Ordinal)), Is.EqualTo(sent), "each went out, to the one it names");
-            Assert.That(p.Item("head").Text, Does.StartWith("With " + more[15 % 6].Name), "and the DM page is open");
+            Assert.That(p.Item("head").Text, Does.StartWith("With " + more[(15 + lines - 1) % 6].Name), "and the DM page is open");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
+        /// <summary>A bucket of the relay's: it refills at a rate and holds its burst.</summary>
+        private sealed class Bucket
+        {
+            private readonly double _rate, _most;
+            private double _has;
+            public Bucket(double rate, double most) { _rate = rate; _most = _has = most; }
+            public void Pass(double seconds) => _has = Math.Min(_most, _has + _rate * seconds);
+            public bool Has(double n = 1) => _has >= n;
+            public bool Take(double n = 1) { if (_has < n) return false; _has -= n; return true; }
+        }
+
+        /// <summary>What a room may say, by the relay's chat buckets (its document, 6.6): party, region and World a member, and World's own.</summary>
+        private sealed class Talkers
+        {
+            private readonly FakeRelay.Member[] _who;
+            private readonly Bucket[] _party, _region, _world;
+            private readonly Bucket _all = new Bucket(5, 10);
+            private int _said;
+            public Talkers(FakeRelay.Member[] who)
+            {
+                _who = who;
+                Bucket[] Each(double rate, double most) => who.Select(_ => new Bucket(rate, most)).ToArray();
+                (_party, _region, _world) = (Each(2, 5), Each(1, 3), Each(1 / 3.0, 2));
+            }
+            public void Pass(double seconds) { foreach (var b in _party.Concat(_region).Concat(_world).Append(_all)) b.Pass(seconds); }
+            /// <summary>All that they may say now, every line another one.</summary>
+            public IEnumerable<byte[]> All(ulong seq)
+            {
+                byte[] Line(byte scope, int k) => Said(scope, seq, "a line of words " + ++_said, _who[k].Id, _who[k].Name, region: scope == Region ? (byte)3 : (byte)0, seq: seq++);
+                for (int k = 0; k < _who.Length; k++)
+                {
+                    while (_party[k].Take()) yield return Line(Party, k);
+                    while (_region[k].Take()) yield return Line(Region, k);
+                    while (_all.Has() && _world[k].Take()) { _all.Take(); yield return Line(World, k); }
+                }
+            }
+        }
+
+        /// <summary>
+        /// The same as MultiplayerModTests' OneSenderAtTheRelaysLimitsNeitherStopsTheModNorClosesTheLink with chat, everybody walking and
+        /// saying all the relay lets them, at once every <paramref name="pause"/> seconds or as soon as they may. Taking messages came
+        /// to 17,600 steps where 15,775 were counted, the chat's own part of the frame came on top, and at 20,000 the mod was stopped (review 3).
+        /// </summary>
+        [Test]
+        public void OneSenderAtTheRelaysLimitsWithChatNeitherStopsTheModNorClosesTheLink(
+            [Values("relays of 3,000 bytes", "SetState", "small relays and one of 64 KiB", "leaving and joining")] string what,
+            [Values(10, 30)] int fps, [Values(8, 16)] int count, [Values(0, 3)] int pause)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            var more = Enumerable.Range(20, count - 2).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            p.Join("BCDF", more);
+            p.Place(20);
+            p.Frames(220);
+            p.Key();
+            p.Pick("scope", "0");
+            p.Chat();
+            var flooder = more[0];
+            ulong seq = 1;
+            byte[] State(int i) => FakeRelay.MemberUpdated(new FakeRelay.Member(flooder.Id, flooder.Name) { Ready = (byte)(i % 2) });
+            byte[] Of(int bytes) => FakeRelay.Relayed(flooder.Id, 1, 0, seq++, new byte[bytes]);
+            byte[] One(int i) => what switch
+            {
+                "relays of 3,000 bytes" => Of(3000),
+                "SetState" => State(i),
+                "leaving and joining" => (i % 3) switch
+                {
+                    0 => FakeRelay.MemberLeft(flooder.Id, 0),
+                    1 => FakeRelay.MemberJoined(flooder),
+                    _ => FakeRelay.Relayed(flooder.Id, 0xF0, 1, seq++, new byte[20]),
+                },
+                _ => i % 40 == 0 ? Of(65000) : i % 2 == 0 ? State(i) : Of(2700),
+            };
+            Bucket messages = new Bucket(300, 600), bytes = new Bucket(1 << 20, 2 << 20);
+            var talkers = new Talkers(more);
+            // at 10 frames a second the first burst takes its time: long enough to see that what waits goes down
+            int next = 0, early = 0, own = 0, seconds = fps == 10 ? 55 : 25;
+            double walked = 0;
+            byte[] waiting = One(0);
+            p.MostSteps = 0;
+            for (int frame = 0; frame < seconds * fps; frame++)
+            {
+                var bodies = new List<byte[]>();
+                while (bytes.Has(waiting.Length) && messages.Take())
+                {
+                    bytes.Take(waiting.Length);
+                    bodies.Add(waiting);
+                    waiting = One(++next);
+                }
+                for (walked += 15.0 / fps; walked >= 1; walked--) bodies.AddRange(more.Skip(1).Select(m => PoseOf(m.Id, seq++)));
+                if (pause == 0 || frame % (pause * fps) == 0) { var said = talkers.All(seq).ToArray(); seq += (ulong)said.Length; bodies.AddRange(said); }
+                if (frame % (5 * fps) == 2 * fps) bodies.Add(Said(Party, seq, "our own line " + ++own, 9, "Tidus", seq: seq++));
+                messages.Pass(1.0 / fps);
+                bytes.Pass(1.0 / fps);
+                talkers.Pass(1.0 / fps);
+                p.Dialer.Say(p.Link, bodies.ToArray());
+                p.Frame(1000.0 / fps);
+                Assert.That(p.Link.Over, Is.False, "frame " + frame + ": the link closed (" + p.Link.Why + "), most " + p.MostSteps + " steps");
+                if (frame == 5 * fps) early = p.Link.Stats().Waiting;
+            }
+            int late = p.Link.Stats().Waiting;
+            TestContext.Out.WriteLine($"{what} and chat, all of it every {pause} s, {fps} fps, room of {count}: {next} messages, most {p.MostSteps} steps, waiting {early} after 5 s, {late} after {seconds} s");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 100)), "what waits grows until the link closes");
+            // the flood over, all that is said is read again
+            p.Frames(300, 33);
+            p.Say(Enumerable.Range(1, 20).Select(n => Said(Party, seq, "after it " + n, more[1].Id, more[1].Name, seq: seq++)).ToArray());
+            p.Frames(20, 33);
+            Assert.That(p.Kept(Party).Reverse().Take(20).Reverse(), Is.EqualTo(Enumerable.Range(1, 20).Select(n => more[1].Name + ": after it " + n)));
+            Assert.That(p.Kept(Party).Where(l => l.StartsWith("Tidus", StringComparison.Ordinal)), Is.Not.Empty.And.EqualTo(
+                Enumerable.Range(1, own).Select(n => "Tidus: our own line " + n).Reverse().Take(p.Kept(Party).Count(l => l.StartsWith("Tidus", StringComparison.Ordinal))).Reverse()), "none of ours was let go");
+        }
+
+        /// <summary>Without a flood nothing is let go: a full room that says all it may, at once every 3 s or as soon as it may, and nobody misses a line.</summary>
+        [Test]
+        public void AFullRoomThatSaysAllItMayIsReadWhole([Values(30, 60)] int fps, [Values(0, 3)] int pause)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            p.Join("BCDF", more);
+            p.Place(20);
+            p.Frames(220);
+            var talkers = new Talkers(more);
+            ulong seq = 1, first = 1;
+            double walked = 0;
+            p.MostSteps = 0;
+            for (int frame = 0; frame < 20 * fps; frame++)
+            {
+                var bodies = new List<byte[]>();
+                for (walked += 15.0 / fps; walked >= 1; walked--) bodies.AddRange(more.Select(m => PoseOf(m.Id, seq++)));
+                if (pause == 0 || frame % (pause * fps) == 0) { var said = talkers.All(seq).ToArray(); seq += (ulong)said.Length; bodies.AddRange(said); first += (ulong)said.Length; }
+                talkers.Pass(1.0 / fps);
+                p.Dialer.Say(p.Link, bodies.ToArray());
+                p.Frame(1000.0 / fps);
+            }
+            p.Frames(60);
+            Assert.That(first, Is.GreaterThan(600), "they talk");
+            foreach (int scope in new[] { Party, Region, World }) Assert.That(p.Kept(scope), Has.None.EqualTo(Missed));
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
+        /// <summary>
+        /// More lines at once than are let wait (a game that stood still): those that find no room are let go, their scope says so once
+        /// where they are missing, and what is said later is read. Our own line is never let go: the field waits for it.
+        /// </summary>
+        [Test]
+        public void LinesThatFindNoRoomAreLetGoAndTheWindowSaysSo()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            Submit(p, "is this seen");
+            Assert.That(p.Kept(Party), Is.Empty);
+            p.MostSteps = 0;
+            var all = Enumerable.Range(1, 600).Select(n => Said(n % 3 == 0 ? World : Party, (ulong)n, "line " + n, seq: (ulong)n)).ToList();
+            all.Insert(590, Said(Party, 1000, "is this seen", from: 9, handle: "Tidus", cid: 1, seq: 1000));
+            p.Dialer.Say(p.Link, all.ToArray());
+            p.Frames(400, 33);
+            p.Say(Said(Party, 1001, "line 601", seq: 1001), Said(World, 1002, "line 602", seq: 1002));
+            p.Frames(5);
+            foreach (byte scope in new[] { Party, World })
+            {
+                var kept = p.Kept(scope);
+                int step = scope == World ? 3 : 1, last = 0;
+                bool missed = false;
+                foreach (string line in kept.Where(l => !l.StartsWith("Tidus", StringComparison.Ordinal)))
+                {
+                    if (line == Missed) { Assert.That(missed, Is.False, "once for all that go together"); missed = true; continue; }
+                    int n = int.Parse(line.Substring("Yuna: line ".Length));
+                    int next = last == 0 || n > 600 ? n : scope == World ? last + step : last % 3 == 1 ? last + 1 : last + 2;
+                    Assert.That(n, Is.GreaterThan(last));
+                    if (n <= 600) Assert.That(missed, Is.EqualTo(n != next), "said where lines are missing, and only there: " + n);
+                    (last, missed) = (n, false);
+                }
+                Assert.That(kept, Has.Some.EqualTo(Missed));
+                Assert.That(kept.Last(), Is.EqualTo("Yuna: line " + (scope == World ? 602 : 601)));
+            }
+            Assert.That(p.Kept(Party).Count(l => l == "Tidus: is this seen"), Is.EqualTo(1));
+            Assert.That(p.Mod.Script.DoString("return next(require('lib.chat').talk.pending) == nil").Boolean, Is.True, "answered");
             Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
         }
 
