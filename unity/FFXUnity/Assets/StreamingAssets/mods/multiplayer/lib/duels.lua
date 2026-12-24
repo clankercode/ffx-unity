@@ -116,15 +116,16 @@ function duels.encode(m) return written(build_message, duels.decode, m) end
 -- Everything but the numbers named here stays the raw bytes it is, the owned pieces of a kind as one string: they are the
 -- game's own.
 duels.TEAM_VERSION = 2
--- The stage every duel is fought on: map << 16 | formation.
+-- Where duels take place, as the game labels a battle: its map in the upper half, its formation in the lower.
 duels.STAGE_LABEL = 0x01A90005
 
 local PIECE, MOST_PIECES, SHARED, BAG_IDS, BAG_COUNTS = 0x16, 16, 0x20, 0xE0, 0x70
 local PARTS = { { "ply_save", 0x94 }, { "weapon", PIECE }, { "armour", PIECE }, { "abi_map", 12 }, { "name", 0x14 } }
 -- The game keeps the sums' HP and MP as signed numbers, never below 0.
 local MOST_SUM = 0x7FFFFFFF
--- Where a ply_save names the weapon and the armour worn, a character of the string each, and what it says for none.
-local WORN, NOTHING_WORN = 0x2D + 1, 0xFF
+-- Where a ply_save names the weapon and the armour worn, a character of the string each: a slot of the 200 a save has, or none.
+local WORN, NOTHING_WORN, SLOTS = 0x2D + 1, 0xFF, 200
+local EMPTY_PIECE = ("\0"):rep(PIECE)
 local MOST_BLOCK = MOST_TEAM + 11 + 16 * MOST_IN_TEAM
 
 local function read_sums(r, into)
@@ -208,10 +209,10 @@ end
 function duels.encode_team(team) return written(build_team, duels.decode_team, team) end
 
 -- The opponent block of a Start whose rules have the duel bit: { mode, bracket, id, chars, flags, sums, team }, or nil and why
--- it is no duel. `chars` are the challenger's characters in the order they were picked, `sums` theirs (their records are the
--- Start's own save block), `team` the other player's. On the wire: mode u8 (0, party against party; the others are
--- reserved), bracket u8, id u32, u8 n, n chr u8, flags u8 (0; bit 0 is kept for aeons), n sums, the team. `raw` is the block
--- alone: the Start goes on with the two bytes of its encounter, which its own reader takes off the end.
+-- it is no duel. `chars`: whom the challenger picked, first pick first. `sums`: what the grid gives each of those; the rest of
+-- them comes earlier in the Start, inside its save. `team`: all of the accepter's side. On the wire: mode u8 (0, party against
+-- party; the others are reserved), bracket u8, id u32, u8 n, n chr u8, flags u8 (0; bit 0 is kept for aeons), n sums, the
+-- team. `raw` is the block alone: the Start goes on with the two bytes of its encounter, which its own reader takes off the end.
 function duels.decode_block(raw)
   if #raw > MOST_BLOCK then return nil, "the block is too long" end
   local r = bytes.reader(raw)
@@ -293,6 +294,8 @@ end
 -- A Pose's capabilities: this game plays duels; and its player takes none now (which counts only beside the first).
 duels.CAPS_PVP, duels.CAPS_DUELS_OFF = 0x40, 0x80
 local CAPS_PARITY, CAPS_PARITY2 = 0x02, 0x04
+-- The bits of a Start's rules that those two stand for. The first is a must: without it the two games' random numbers part.
+local RULE_PARITY, RULE_PARITY2 = 1, 2
 -- The bit of a Start's rules for a duel. With a rally call, pursuers or a full party beside it the Start is an error.
 duels.RULE = 0x20
 function duels.is_duel(rules) return bit32.band(rules, 0x3C) == duels.RULE end
@@ -306,9 +309,11 @@ duels.BRACKETS = { [0] = true, [30] = true, [50] = true, [70] = true, [100] = tr
 duels.DROP_LEFT, duels.DROP_NO_LOAD, duels.DROP_NO_GO, duels.DROP_PROPOSED = 1, 5, 6, 8
 duels.DROP_BUSY, duels.DROP_REFUSED, duels.DROP_SILENT = 9, 10, 11
 
--- How long, in milliseconds: an answer; a pick; the records; both Readies; from those to the Start, and until the challenger
+-- How long, in milliseconds: an answer, and the challenger's wait for it (longer, for a yes of the last moment is still on its
+-- way, and the other clock began later too); a pick; the records; both Readies; from those to the Start, and until the challenger
 -- gives it up, and the other player; the load. A message of the other player's may come STALL_MS past its time.
-duels.CHALLENGE_MS, duels.PICK_MS, duels.RECORDS_MS, duels.PREVIEW_MS, duels.STALL_MS = 20000, 15000, 15000, 30000, 10000
+duels.CHALLENGE_MS, duels.OFFER_MS = 20000, 22000
+duels.PICK_MS, duels.RECORDS_MS, duels.PREVIEW_MS, duels.STALL_MS = 15000, 15000, 30000, 10000
 duels.COUNTDOWN_MS, duels.START_MS, duels.NO_START_MS, duels.LOAD_MS = 3000, 30000, 33000, 120000
 
 -- How long an opponent may say nothing in the fight: twice the room's time for a turn (`seconds`, 0 for none).
@@ -332,11 +337,14 @@ local EVERYONE = 0xFFFFFFFF
 --   duels_supported    true once the game can fight a duel. Until then nothing is claimed, and nothing on the channel read,
 --                      sent or answered.
 --   relay(channel, target, flags, payload)   true, or false and why
---   caps(id)           the capabilities in a member's last Pose, nil without one; ours for our own id
+--   caps(id)           the capabilities in a member's last Pose, nil without one; ours for our own id. A duel needs the parity
+--                      rules (0x02) of both, so our Pose has to claim them too.
 --   busy()             in a battle, a scene or a menu
 --   shared_save()      the party is a host's, from a shared battle
 --   party()            { pool, front }, as auto_pick() has it
---   team(chars, bracket)   our team's records for the characters picked, cut to the bracket: a table as decode_team() gives
+--   team(chars, bracket)   our team's records for the characters picked, cut to the bracket: a table as decode_team() gives. The
+--                      records are in the order of `chars` (the order of the picks, not the party's), and each wears a weapon.
+--                      Any other team, or nil, calls the duel off.
 --   start(start)       the challenger's game enters the stage and sends the Start; true, or false and why. start: id, label,
 --                      rules (the duel's bit and the parity bits both advertise), challenger, accepter, seats (a player's id
 --                      for each character), block (the opponent block's bytes)
@@ -352,6 +360,17 @@ local EVERYONE = 0xFFFFFFFF
 --   draft      picks in turn                      records    each side's go to the other
 --   preview    both teams are there to look at    armed      both said Ready: the countdown, then the Start
 --   loading    the Start is out                   fighting   after the challenger's Go
+--
+-- What the battle layer checks itself. In a Start, before takes_start(), which sees nothing of it but its rules and the block:
+--   label              STAGE_LABEL
+--   flags              Scripted (2) alone
+--   seats              the challenger's id at each of draft.a, the accepter's at each of draft.b, 0 at every other actor
+--   encounter bytes    both 0, the two behind the block
+--   save block         a deflate stream of exactly 0x68C0 bytes, unpacked
+--   the team in it     for each of teams.a.records the same ply_save, and the gear it names: the team of the preview, no other
+-- Where one of them is wrong it calls takes_start(from, rules, nil): that ends the duel, and gives the reason to drop out with.
+-- And in both teams, before a load: each piece's own fields (in use, whose, weapon or armour, model). Here a team is refused
+-- only when somebody wears no weapon, or a slot that no save has.
 --
 -- A step counts when the relay brings its message back, to both games in one order: so neither is ever a step ahead for long,
 -- and messages that cross mean the same to both. Only a no counts at once.
@@ -419,7 +438,10 @@ function duels:challenge(to, opts)
   if deps.duels_supported ~= true then return false, "This version can't duel yet." end
   if not member or room.replaying or to == room.me then return false, "They are not in the room." end
   if not plays(room, member) then return false, "Duels are for the players of a Wander room." end
-  if bit32.band(caps, duels.CAPS_PVP) == 0 or bit32.band(caps, CAPS_PARITY) == 0 then return false, member.name .. " can't duel." end
+  if bit32.band(deps.caps(room.me) or 0, CAPS_PARITY) == 0 then return false, "This game can't duel right now." end
+  if bit32.band(caps, duels.CAPS_PVP) == 0 or bit32.band(caps, CAPS_PARITY) == 0 then
+    return false, member.name .. " can't duel."
+  end
   if bit32.band(caps, duels.CAPS_DUELS_OFF) ~= 0 then return false, member.name .. " isn't taking duels right now." end
   if member.gone then return false, member.name .. " is away." end
   if self.duel then return false, "You are in a duel already." end
@@ -524,8 +546,9 @@ end
 
 local function make_block(_, duel) agreed(duel) end
 
--- A Start came whose rules have the duel's bit. Its opponent block when we are to play it (raw: the block's bytes alone), else
--- nil and the reason to drop out with. A Start without that bit is none of a duel's: nil alone.
+-- A Start came whose rules have the duel's bit. Its opponent block when we are to play it, else nil and the reason to drop out
+-- with. raw: the block's bytes alone, nil when the rest of the Start is not the duel's. A Start without that bit is none of a
+-- duel's: nil alone.
 function duels:takes_start(from, rules, raw)
   if bit32.band(rules, duels.RULE) == 0 then return nil end
   local duel = self.duel
@@ -533,7 +556,7 @@ function duels:takes_start(from, rules, raw)
     return nil, duels.DROP_REFUSED
   end
   local busy = self.deps.busy() or self.deps.shared_save()
-  if busy or not duels.is_duel(rules) or raw ~= agreed(duel) then
+  if busy or not duels.is_duel(rules) or bit32.band(rules, RULE_PARITY) == 0 or raw ~= agreed(duel) then
     close(self, { by = self.room.me })
     return nil, busy and duels.DROP_BUSY or duels.DROP_REFUSED
   end
@@ -638,12 +661,24 @@ hear[duels.READY] = function(self, duel, from)
   elseif duel.phase == "preview" then self.deps.on("preview", duel) end
 end
 
--- Are these the characters picked, in whatever order?
-local function are(records, chars)
+-- Are these the characters picked? In whatever order, or (`ours`) in the order of the picks: the desktop mod takes no other.
+local function are(records, chars, ours)
   local want = {}
-  for _, chr in ipairs(chars) do want[chr] = true end
-  for _, record in ipairs(records) do if not want[record.chr] then return false end end
+  for i, chr in ipairs(chars) do want[chr] = i end
+  for i, record in ipairs(records) do
+    if not want[record.chr] or ours and want[record.chr] ~= i then return false end
+  end
   return #records == #chars
+end
+
+-- Can the game load them? Everybody wears a weapon that is there (the original's load crashes without one), and an armour or
+-- none. A team that can't is still a team to decode_team(): the layout allows it.
+local function playable(records)
+  for _, record in ipairs(records) do
+    local weapon, armour = record.ply_save:unicode(WORN, WORN + 1)
+    if weapon >= SLOTS or record.weapon == EMPTY_PIECE or armour >= SLOTS and armour ~= NOTHING_WORN then return false end
+  end
+  return true
 end
 
 -- The other player's records: the first they sent, or the first long message, and it must be those of their picks. Unpacked in
@@ -657,7 +692,9 @@ local function take_records(self, duel)
     return
   end
   local team = duels.decode_team(m.team)
-  if not team or m.n ~= #team.records or not are(team.records, duel.draft[duel.theirs]) then return call_off(self, duels.BAD_RECORDS) end
+  if not team or m.n ~= #team.records or not are(team.records, duel.draft[duel.theirs]) or not playable(team.records) then
+    return call_off(self, duels.BAD_RECORDS)
+  end
   duel.arrived, duel.unpacked, duel.teams[duel.theirs] = nil, nil, team
   if duel.teams[duel.mine] then enter(self, "preview") end
 end
@@ -753,7 +790,7 @@ end
 local run = {}
 
 function run.offered(self, _, _, waited)
-  if waited >= duels.CHALLENGE_MS then call_off(self, duels.WITHDRAWN, duels.TIMEOUT) end
+  if waited >= duels.OFFER_MS then call_off(self, duels.WITHDRAWN, duels.TIMEOUT) end
 end
 
 function run.asked(self, duel, _, waited)
@@ -790,11 +827,12 @@ function run.armed(self, duel, _, waited)
   if waited >= (duel.mine == "a" and duels.START_MS or duels.NO_START_MS) then return call_off(self, duels.WITHDRAWN) end
   if duel.mine == "b" or not duel.block or waited < duels.COUNTDOWN_MS or deps.busy() then return end
   local seats, both = {}, bit32.band(deps.caps(duel.challenger) or 0, deps.caps(duel.accepter) or 0)
+  if bit32.band(both, CAPS_PARITY) == 0 then return call_off(self, duels.WITHDRAWN) end
   for _, chr in ipairs(duel.draft.a) do seats[chr] = duel.challenger end
   for _, chr in ipairs(duel.draft.b) do seats[chr] = duel.accepter end
   local ok = deps.start({
     id = duel.id, label = duels.STAGE_LABEL, challenger = duel.challenger, accepter = duel.accepter, seats = seats, block = duel.block,
-    rules = duels.RULE + (bit32.band(both, CAPS_PARITY) ~= 0 and 1 or 0) + (bit32.band(both, CAPS_PARITY2) ~= 0 and 2 or 0),
+    rules = duels.RULE + RULE_PARITY + (bit32.band(both, CAPS_PARITY2) ~= 0 and RULE_PARITY2 or 0),
   })
   if ok then enter(self, "loading") else call_off(self, duels.WITHDRAWN) end
 end
@@ -822,7 +860,7 @@ local function make_records(self, duel)
   elseif step == "raw" then duel.raw = built(build_team, duel.team)
   elseif step == "checked" then
     local team = duels.decode_team(duel.raw)
-    duel.checked = team and are(team.records, chars) and team or nil
+    duel.checked = team and are(team.records, chars, true) and playable(team.records) and team or nil
   else duel.packed = duels.encode({ kind = duels.RECORDS, id = duel.id, n = #chars, team = duel.raw }) end
   if not duel[step] then return call_off(self, duels.WITHDRAWN) end
   send_records(self, duel)
