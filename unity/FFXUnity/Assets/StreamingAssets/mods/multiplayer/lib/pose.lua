@@ -13,7 +13,8 @@ pose.BATTLE, pose.MENU, pose.CUTSCENE, pose.DIALOG, pose.LOADING, pose.NO_PLAYER
 -- The longest relay on the channel that is read, its 27 bytes of header and tails of later versions included.
 pose.MOST = 256
 pose.NOBODY = 0xFF -- the possess slot of a player who walks as themselves
--- What the last byte of our own poses (caps2) claims: nothing, or this game's fiend seats, as main.lua has found them.
+-- What the last byte of our own poses (caps2) claims: nothing, or this game's fiend seats, as main.lua says for the room we
+-- are in now.
 pose.FIEND_MASTER = 0x10
 pose.CLAIMS = 0
 
@@ -74,7 +75,7 @@ sender.__index = sender
 function pose.sender(room, send) return setmetatable({ room = room, send = send }, sender) end
 
 -- A new room: its members have seen nothing of us.
-function sender:reset() self.sent, self.sent_ms, self.next_ms = nil, nil, nil end
+function sender:reset() self.sent, self.sent_ms, self.next_ms, self.claimed = nil, nil, nil, nil end
 
 -- Our pose now, or nil before there was a player to speak of. s: ffxu.state.
 function sender:read(s, typing, model)
@@ -102,13 +103,13 @@ function sender:tick(now, s, typing, model)
   if self.next_ms and now < self.next_ms then return end
   local p = self:read(s, typing, model)
   if not p or not pose.valid(p) then return end
-  if self.sent and now - self.sent_ms < pose.KEEP_MS and not changed(p, self.sent) then return end
+  if self.sent and now - self.sent_ms < pose.KEEP_MS and self.claimed == pose.CLAIMS and not changed(p, self.sent) then return end
   -- a frame rarely falls on the 15th of a second: a late turn does not delay the ones after it
   local late = self.next_ms and now - self.next_ms or STEP_MS
   self.next_ms = now + STEP_MS - (late < STEP_MS and late or 0)
   p.tick = now % 0x100000000
   local message = self.room:relay(pose.CHANNEL, 0, STICKY, pose.encode(p))
-  if message and self.send(message) then self.sent, self.sent_ms = p, now end
+  if message and self.send(message) then self.sent, self.sent_ms, self.claimed = p, now, pose.CLAIMS end
 end
 
 return pose

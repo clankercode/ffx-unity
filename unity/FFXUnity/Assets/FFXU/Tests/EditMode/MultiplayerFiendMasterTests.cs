@@ -195,23 +195,71 @@ namespace FFXU.Tests
             foreach (var p in t.Players) Assert.That(p.Text, Does.Not.Contain("iends"), p.Name);
         }
 
-        /// <summary>The last byte of every Pose, caps2: bit 0x10 says that this game can seat players on fiends.</summary>
-        [TestCase(true, true, 0x10)]
-        [TestCase(false, true, 0)]
-        [TestCase(true, false, 0)]
-        public void ThePoseClaimsFiendMasterOnlyWhereItCanBePlayed(bool seats, bool parity, int caps2)
+        /// <summary>caps2, the last byte, of each Pose this player has sent. Each is whole, and its other byte of claims is 0.</summary>
+        private static List<int> Claims(Player p)
         {
-            using var t = new Table_(_dir, 1, join: false, mode: 4, before: p =>
+            // Relay: type, channel, target, flags, length, then the 40 bytes: caps at 35, caps2 at 39
+            var poses = p.Sent(0x06).Where(x => x.Substring(2, 2) == "01").Select(FakeRelay.FromHex).ToList();
+            foreach (byte[] b in poses) Assert.That((b.Length, b[11 + 35]), Is.EqualTo((51, (byte)0)));
+            return poses.Select(b => (int)b[11 + 39]).ToList();
+        }
+
+        /// <summary>caps2's bit 0x10 says that this game can seat players on fiends. A desktop host may turn a room into a Fiend Master
+        /// one when everybody in it says so: no Wander room hears it from us.</summary>
+        [TestCase(2, true, true, 0x10)]
+        [TestCase(1, true, true, 0x10)]
+        [TestCase(1, false, true, 0)]
+        [TestCase(4, true, true, 0)]
+        [TestCase(4, false, true, 0)]
+        [TestCase(4, true, false, 0)]
+        public void ThePoseClaimsFiendMasterOnlyInARoomOfSharedBattles(int mode, bool seats, bool parity, int caps2)
+        {
+            using var t = new Table_(_dir, 1, join: false, mode: (byte)mode, before: p =>
             {
                 (p.Game.FiendSeats, p.Game.Parity2) = (seats, parity);
                 p.State.HasLeader = true;
             });
             t.Join();
             t.Frames(100);
-            // Relay: type, channel, target, flags, length, then the 40 bytes: caps at 35, caps2 at 39
-            var poses = t["Tidus"].Sent(0x06).Where(x => x.Substring(2, 2) == "01").Select(FakeRelay.FromHex).ToList();
-            Assert.That(poses, Is.Not.Empty);
-            foreach (byte[] b in poses) Assert.That((b.Length, b[11 + 35], (int)b[11 + 39]), Is.EqualTo((51, (byte)0, caps2)));
+            var claims = Claims(t["Tidus"]);
+            Assert.That(claims, Is.Not.Empty);
+            Assert.That(claims.Last(), Is.EqualTo(caps2));
+            if (caps2 == 0) Assert.That(claims, Is.All.EqualTo(0));
+        }
+
+        /// <summary>A desktop player's room, of whatever mode it is or becomes while we are on the way out, never hears the claim.</summary>
+        [Test]
+        public void ADesktopHostNeverSeesTheClaim([Values(1, 2, 4)] int mode, [Values(1, 2, 3)] int then)
+        {
+            using var t = new Table_(_dir, 1, join: false, before: p => p.State.HasLeader = true);
+            var p = t["Tidus"];
+            p.Coming.Enqueue(FakeRelay.RoomJoined("BCDF", "Desktop", (byte)mode, 8, 50, p.Id, "{}", new FakeRelay.Member(50, "Cid"), new FakeRelay.Member(p.Id, p.Name)));
+            p.Coming.Enqueue(FakeRelay.ReplayDone(0));
+            t.Frames(120);
+            t.ToAll(FakeRelay.RoomUpdated((byte)then, "{}"));
+            t.Until(() => p.Sent(0x05).Count > 0, "we leave", 600);
+            Assert.That(Claims(p), Is.Not.Empty.And.All.EqualTo(0));
+        }
+
+        /// <summary>The claim goes at once, standing still too, when our room turns into a Wander one, also in the middle of a battle,
+        /// or when somebody comes who does not play FFXU; and it is back when that is over.</summary>
+        [Test]
+        public void TheClaimGoesWithWhatItHangsOn([Values("the mode", "the mode in a battle", "a desktop player")] string what)
+        {
+            using var t = Room(2, before: p => p.Idle = true);
+            RemoteFigures.ClockForTest = () => t.Now;
+            foreach (var x in t.Players) x.State.HasLeader = true;
+            var p = t["Yuna"];
+            int Now(int frames) { int sent = Claims(p).Count; t.Frames(frames); return Claims(p).Skip(sent).DefaultIfEmpty(-1).Last(); }
+            if (what == "the mode in a battle") t.Fight();
+            Assert.That(Now(100), Is.EqualTo(0x10));
+            t.ToAll(what == "a desktop player" ? FakeRelay.MemberJoined(new FakeRelay.Member(20, "Cid")) : FakeRelay.RoomUpdated(4, "{}"));
+            Assert.That(Now(25), Is.EqualTo(0), "within 0.4 s");
+            int gone = Claims(p).Count;
+            t.Frames(200);
+            Assert.That(Claims(p).Skip(gone), Is.Not.Empty.And.All.EqualTo(0));
+            t.ToAll(what == "a desktop player" ? FakeRelay.MemberLeft(20, 0) : FakeRelay.RoomUpdated(FiendMode, "{}"));
+            Assert.That(Now(25), Is.EqualTo(0x10));
         }
 
         [TestCase("other data", "Battles are not shared: Yuna's game data is not the same as yours.")]
@@ -613,6 +661,55 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That((t.Of(9).Count, t.Of(10).Count), Is.EqualTo((0, 0)), "she keeps the fiends");
         }
 
+        [Test]
+        public void EachMenuPointOfATurnHasATimeOfItsOwn()
+        {
+            var lua = Libraries("Turns = require('lib.turns') t = Turns.timer(10000) function due(ms) local turn, actor = t:due(ms) return turn and turn .. ' ' .. actor or 'no' end");
+            lua.DoString("t:open(3, 20, 0, 1)");
+            Assert.That(Lua(lua, "due(10000)"), Is.EqualTo("3 20"));
+            lua.DoString("t:open(3, 20, 10000, 1)");
+            Assert.That((Lua(lua, "t:left(10000)"), Lua(lua, "due(90000)")), Is.EqualTo(("nil", "no")), "never twice for one of them");
+            lua.DoString("t:open(3, 20, 11000, 2)");
+            Assert.That((Lua(lua, "t:left(11000)"), Lua(lua, "due(20999)")), Is.EqualTo(("10000", "no")));
+            lua.DoString("t:open(3, 20, 15000, 2)");
+            Assert.That((Lua(lua, "t:left(16000)"), Lua(lua, "due(21000)")), Is.EqualTo(("5000", "3 20")), "the same one again starts nothing anew");
+            lua.DoString("t:open(3, 20, 21000, 1) t:open(3, 20, 21000, 2)");
+            Assert.That(Lua(lua, "due(90000)"), Is.EqualTo("no"));
+            // one that was answered in time leaves the next its whole time too
+            lua.DoString("t:next(4) t:open(4, 20, 30000, 1) t:chosen(20) t:open(4, 20, 38000, 2)");
+            Assert.That(Lua(lua, "t:left(39000)"), Is.EqualTo("9000"));
+            lua.DoString("t:next(5)");
+            Assert.That((Lua(lua, "t:left(39000)"), Lua(lua, "next(t.done)")), Is.EqualTo(("nil", "nil")), "nothing is kept of a turn that is over");
+        }
+
+        /// <summary>The time ran out at an actor's first menu point of a turn. At the second one it runs again, and is shown, and
+        /// then the actor acts on instinct: nobody waits until its player is taken for silent and put out of the battle.</summary>
+        [Test]
+        public void ASecondMenuPointInATurnHasItsOwnTime([Values(false, true)] bool aFiend, [Values(false, true)] bool takeTurns, [Values(false, true)] bool chooses)
+        {
+            int turn = aFiend ? 3 : 2;
+            string word = turn + ":" + (aFiend ? 0x14 : 1) + ":";
+            using var t = Room(3, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = turn);
+            if (aFiend) Want(t, "Yuna");
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            t.Fight();
+            int Said() => t["Tidus"].Game.Played.Count(x => x.StartsWith(word));
+            t.Until(() => Said() == 1, "her time runs out", 1500);
+            double second = t.Now;
+            t.Frames(20);
+            Assert.That(Item(yuna.Hud, "time").Value, Is.EqualTo("10 s"), "the battle's window has the second one's time");
+            if (aFiend) Assert.That(Item(Picker(yuna), "time").Value, Is.EqualTo("10 s"), "and so has hers");
+            if (chooses) { if (aFiend) Bite(yuna); else yuna.Game.Choose(0x3A); }
+            t.Until(() => Said() == 2, "it is answered too", 1500);
+            Assert.That(t.Now - second, chooses ? Is.LessThan(1000) : Is.InRange(9500, 10500));
+            yuna.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends");
+            t.Same();
+            Assert.That(t["Tidus"].Game.Played.Where(x => x.StartsWith(word)), Is.EqualTo(new[] { word + "instinct", word + (!chooses ? "instinct" : aFiend ? "1" : "3a") }));
+            Assert.That((t.Of(9).Count, t.Of(10).Count), Is.EqualTo((0, 0)), "nobody was put out of the battle");
+        }
+
         /// <summary>The click comes in one of the last frames of the turn's time. Whichever was first, every game plays that one.</summary>
         [Test]
         public void AClickInTheLastMomentIsPlayedInEveryGameOrInNone([NUnit.Framework.Range(-3, 3)] int frame)
@@ -778,6 +875,22 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
                 Assert.That(t.Of(4).Count, Is.EqualTo(told), "and says nothing any more");
             }
             else Assert.That(yuna.Host.Windows.Any(w => w.Id == "fiend"), Is.False);
+        }
+
+        /// <summary>A RoomJoined with no RoomLeft before it: the last room's battle is over for us, and both its windows go.</summary>
+        [Test]
+        public void ARoomJoinedOutOfTheLastOneTakesTheBattlesWindowsAway([Values(1, 2, 4)] int mode)
+        {
+            using var t = AtTheFiend(3);
+            var yuna = t["Yuna"];
+            Assert.That((Picker(yuna) != null, yuna.Hud != null), Is.EqualTo((true, true)));
+            yuna.Coming.Enqueue(FakeRelay.RoomJoined("GHJK", "Another", (byte)mode, 8, 7, 7, "{}", new FakeRelay.Member(7, "Yuna")));
+            yuna.Coming.Enqueue(FakeRelay.ReplayDone(0));
+            t.Frames(2);
+            Assert.That((Picker(yuna) == null, yuna.Hud == null), Is.EqualTo((true, true)), "the picker and the battle's window are gone");
+            t.Frames(60);
+            Assert.That((Picker(yuna) == null, yuna.Hud == null, yuna.Game.Shared), Is.EqualTo((true, true, false)));
+            Assert.That(yuna.Text, Does.Contain("GHJK"), "she is in the other room");
         }
 
         /// <summary>The most a monster can be asked: sixteen moves, each with every slot of both sides for a target.</summary>
@@ -1021,10 +1134,167 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             foreach (var p in t.Players) Assert.That((p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true)), p.Name);
         }
 
+        // ---- eight players, in a full room that walks about ------------------------------------------------------------
+
+        /// <summary>
+        /// A room of sixteen: the three games; five more players for the fiends (60 to 64), whose games are not here, so that they do
+        /// what a test sends for them; and eight who watch. `offset`: begun that much later, against the clocks of the mod.
+        /// </summary>
+        private Table_ Crowd(string settings, bool lobby, int offset, Action<Player> before = null)
+        {
+            var t = Room(3, settings, before: p =>
+            {
+                foreach (int slot in Enumerable.Range(3, 15).Concat(Enumerable.Range(0x16, 6)))
+                    p.State.Battlers.Add(new ModBattler { Index = slot, Name = "Somebody with a name " + slot, Letter = "", Enemy = slot >= 0x14 });
+                before?.Invoke(p);
+            });
+            byte[] announce = t["Yuna"].Sent(0x06).Select(FakeRelay.FromHex).First(b => b[1] == 0xF0).Skip(11).ToArray();
+            foreach (uint id in Others)
+            {
+                t.ToAll(FakeRelay.MemberJoined(new FakeRelay.Member(id, "Player with a long name no " + id) { Role = 1 }));
+                t.Relay(id, 0, 0xF0, announce);
+            }
+            t.Fill(11); // (it counts the three games and those who watch)
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed in a full room");
+            if (!lobby) foreach (var p in t.Players) Assert.That(p.Host.RunAction(Id, "window"), Is.Null);
+            t.Frames(60 + 7 * offset);
+            RemoteFigures.ClockForTest = () => t.Now;
+            foreach (var p in t.Players) { p.State.HasLeader = true; p.MostSteps = 0; }
+            return t;
+        }
+
+        private static readonly uint[] Others = { 60, 61, 62, 63, 64 };
+
+        /// <summary>A frame in which everybody walks and says so at the protocol's pace, fifteen poses a second each. Nobody floods.</summary>
+        private static void Walk(Table_ t, int fps, ref double poses, int frame)
+        {
+            for (poses += 15.0 * 13 / fps; poses >= 1; poses--)
+            {
+                uint who = (uint)(frame * 5 + (int)poses) % 13;
+                t.Relay(who < 5 ? Others[who] : 25 + who, 0, 1, PoseOf(frame));
+            }
+            foreach (var p in t.Players) p.State.LeaderX = frame % 1000;
+            t.Frame(1000.0 / fps);
+        }
+
+        /// <summary>
+        /// Five of eight never load the battle, or are gone from the room all at once. The host gives their seats away one player a
+        /// frame, says Go after the last, and nobody's mod does more in a frame than it may.
+        /// </summary>
+        [Test]
+        public void ManyWhoAreOutAreReplacedOneAFrameAndStopNobody([Values("never load", "leave before Go", "leave in the battle")] string what,
+            [Values(10, 15)] int fps, [Values(false, true)] bool lobby, [NUnit.Framework.Range(0, 2)] int offset)
+        {
+            using var t = Crowd("{\"turn_timeout_s\":10}", lobby, offset, p => p.Game.TurnFrames = 2);
+            var host = t["Tidus"];
+            var took = Count(host, "lib.battle", "host_deadlines");
+            var lua = host.Mod.Script;
+            lua.DoString("GIVEN = 0 local S = require('lib.seats') local heir = S.heir S.heir = function(...) GIVEN = GIVEN + 1 return heir(...) end");
+            double poses = 0, most = 0, given = 0;
+            int frame = 0;
+            void Until(Func<bool> so, string why)
+            {
+                for (int i = 0; i < 40 * fps; i++)
+                {
+                    if (so()) return;
+                    Walk(t, fps, ref poses, frame++);
+                    double now = lua.Globals.Get("GIVEN").Number;
+                    (most, given) = (Math.Max(most, now - given), now);
+                }
+                Assert.Fail("never: " + why);
+            }
+            host.Game.Encounter();
+            uint[] first = { 62, 60, 64, 61, 63 };
+            if (what != "never load")
+            {
+                Until(() => host.Game.Loaded, "the host's battle is there");
+                if (what == "leave in the battle")
+                {
+                    foreach (uint id in Others) t.Relay(id, 0, 3, Small(2, First));
+                    Until(() => t.Players.All(p => p.Game.Turn > 0), "it begins");
+                }
+                foreach (uint id in first) t.ToAll(FakeRelay.MemberLeft(id, 5));
+            }
+            double loaded = t.Now;
+            Until(() => t.Of(10).Count == 5 && t.Of(3).Count == 1 && t.Players.All(p => p.Game.Turn > 0), "the battle goes on without them");
+            TestContext.Out.WriteLine($"{what}, {fps} fps, lobby {(lobby ? "open" : "shut")}, {offset}: {t.Now - loaded} ms, host_deadlines {took("host_deadlines")}, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
+            Assert.That(most, Is.EqualTo(1), "one player's seats a frame");
+            foreach (var p in t.Players) Assert.That((p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true)), p.Name + ": " + p.MostSteps);
+            Assert.That(t.Of(10).Select(m => (m.From, U32(m.Payload, 5))), Is.EquivalentTo(Others.Select(id => (9u, id))));
+            int go = t.Battle.FindIndex(m => m.Payload[0] == 3), last = t.Battle.FindLastIndex(m => m.Payload[0] == 10);
+            Assert.That(go > last, Is.EqualTo(what != "leave in the battle"), "Go comes after the last of them");
+            foreach (var p in t.Players) p.Game.Turns = t.Players.Max(x => x.Game.Turn) + 12;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends for all three");
+            t.Same();
+        }
+
+        /// <summary>Who does not answer is replaced at the same price: what a frame sets aside for the deadlines is what they take.</summary>
+        [Test]
+        public void ToReplaceWhoDoesNotAnswerIsSetAsideForToo()
+        {
+            using var t = Crowd("{\"turn_timeout_s\":10}", true, 0, p => p.Game.TurnFrames = 2);
+            var host = t["Tidus"];
+            var lua = host.Mod.Script;
+            var took = Count(host, "lib.battle", "host_deadlines");
+            lua.DoString("local B = require('lib.battle') local price = B.deadlines_price PRICE = 0 B.deadlines_price = function(self, b) local n = price(self, b) PRICE = n return n end");
+            host.Game.Encounter();
+            t.Until(() => host.Game.Loaded, "the host's battle is there");
+            foreach (uint id in Others) t.Relay(id, 0, 3, Small(2, First));
+            t.Until(() => host.Game.Waits == 0x14, "a fiend's turn, whose player says nothing", 500);
+            double usual = 0, set = 0, real = 0;
+            for (int i = 0; i < 3000 && !host.Log.Contains("does not answer"); i++)
+            {
+                usual = Math.Max(usual, real);
+                t.Frame();
+                (set, real) = (lua.Globals.Get("PRICE").Number, took("host_deadlines"));
+            }
+            TestContext.Out.WriteLine($"the deadlines take {usual}, and {real} of {set} in the frame that replaces one");
+            Assert.That(host.Log, Does.Contain("Player with a long name no 60 does not answer."));
+            Assert.That((real > 900, real <= set, usual <= 600), Is.EqualTo((true, true, true)), $"{real} of {set}, else {usual}");
+        }
+
+        /// <summary>
+        /// Eight players of whom six or seven play the fiends, each named in the battle's window with the fiends they have: the
+        /// longest it can be. A frame that draws it has set enough aside for it, while everybody walks and nobody floods.
+        /// </summary>
+        [Test]
+        public void SixMastersAndMoreFitIntoTheFrameThatDrawsTheBattlesWindow([Values(6, 7)] int masters, [Values(false, true)] bool lobby, [NUnit.Framework.Range(0, 3)] int offset)
+        {
+            const int fps = 10;
+            using var t = Crowd("{\"turn_timeout_s\":10}", lobby, offset, p => (p.Game.Turns, p.Game.TurnFrames, p.Acts) = (100000, fps, null));
+            foreach (var p in t.Players.Skip(8 - masters)) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(p.Id, p.Name) { Role = 1 }));
+            t.Frames(20);
+            var took = t.Players.Select(p => Count(p, "lib.battle_hud", "draw")).ToList();
+            var host = t["Tidus"];
+            var begins = Count(host, "lib.battle", "begins");
+            foreach (var p in t.Players) p.MostSteps = 0;
+            host.Game.Encounter();
+            double poses = 0;
+            for (int frame = 0, answered = 0; frame < 40 * fps; frame++)
+            {
+                if (frame == 6) foreach (uint id in Others) t.Relay(id, 0, 3, Small(2, First));
+                // each of the five answers for whoever is up (only its player's word counts), and tells its hash once a second
+                if (host.Game.Turn > answered && host.Game.Waits >= 0 && host.Game.Menu < 0)
+                {
+                    answered = host.Game.Turn;
+                    foreach (uint id in Others) t.Relay(id, 0, 3, Cmd(First, (uint)answered, (byte)host.Game.Waits));
+                }
+                if (host.Game.Turn > 0 && frame % fps < Others.Length) t.Relay(Others[frame % fps], 0, 3, Small(5, First, (uint)host.Game.Turn, host.Game.Hash));
+                Walk(t, fps, ref poses, frame);
+            }
+            double[] drawing = took.Select(x => x("draw")).ToArray();
+            TestContext.Out.WriteLine($"{masters} masters, lobby {(lobby ? "open" : "shut")}, {offset}: turn {host.Game.Turn}, to draw it {string.Join(" ", drawing)}, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
+            Assert.That(Shown(host.Hud).Split('\n').Count(x => x.Contains(" | Sahagin") || x.Contains(" | Somebody")), Is.EqualTo(masters), Shown(host.Hud));
+            foreach (var p in t.Players) Assert.That((p.Game.Shared, p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true, true)), p.Name + ": " + p.MostSteps);
+            Assert.That(drawing, Is.All.InRange(2600, 4100), "main.lua's DRAWING_FIENDS");
+            Assert.That(begins("begins"), Is.InRange(8800, 10200), "lib/battle.lua's TAKE.starting");
+        }
+
         private static readonly string[] Floods = { "fiend commands", "fiend commands for far turns", "settings of 4 KiB", "roles", "hashes and roles", "Starts of 33 KiB", "seats", "all of them" };
 
-        /// <summary>Each at 10 and 30 frames a second, but for settings and roles alone at 10: while a whole room of sixteen walks
-        /// about, more of those come than a frame may take, in Co-op rooms too.</summary>
+        /// <summary>Each at 10 and 30 frames a second, but for settings and roles alone at 10, which are NOT covered here: while a
+        /// whole room of sixteen walks about, more of those come than a frame may take, and the link closes, in Co-op rooms too.
+        /// That is the co-op lane's to mend; both belong back in this list once the two are merged.</summary>
         private static readonly string[] FloodsAndRates = Floods.SelectMany(x => new[] { x + " at 10", x + " at 30" }).Except(new[] { "settings of 4 KiB at 10", "roles at 10" }).ToArray();
 
         /// <summary>

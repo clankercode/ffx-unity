@@ -51,12 +51,13 @@ local NEAR = 2
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
 local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 900, 140, 120, 550, 600
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
--- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
+-- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more (a battle of
+-- ours that begins, with eight players in a full room).
 local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 700 }
-local TAKING, TAKE = 1900, { starting = 8800 }
--- To hand the game a command whose turn is near; to ask it what a fiend of ours can do; and besides the deadlines, to give a
--- player's seats away, and to have a fiend of ours act on instinct.
-local PLAYING, ASKING, GIVING, ACTING = 700, 1100, 500, 800
+local TAKING, TAKE = 1900, { starting = 10200 }
+-- To hand the game a command whose turn is near; to ask it what a fiend of ours can do; and besides the deadlines, to give one
+-- player's seats away (the host's, one a frame), and to have a fiend of ours act on instinct.
+local PLAYING, ASKING, GIVING, ACTING = 700, 1100, 1500, 800
 -- Either may look through the commands that wait for their turn, each.
 local HELD_EACH = 24
 -- To read a Start, or to hand it to the game, besides its bytes.
@@ -382,7 +383,7 @@ end
 
 local function new_battle(self, id, host)
   return { id = id, host = host, mode = self.room.mode, turn = 0, since = self.ms, gone = {}, names = {}, given = {}, held = {},
-    near = {}, row = {}, watching = {}, ledger = Turns.ledger() }
+    near = {}, row = {}, watching = {}, moving = {}, ledger = Turns.ledger() }
 end
 
 -- The seats are known: who takes part, and the turn's limit.
@@ -607,7 +608,7 @@ function battle:turn_of(b, turn, actor, who, point)
   b.wait = { turn = turn, actor = actor, who = who, point = point, since = self.ms }
   if who == self.room.me then
     if b.seats:round(actor) and not b.up then self:seat_game(b, true) end
-    b.timer:open(turn, actor, self.ms)
+    b.timer:open(turn, actor, self.ms, point)
     b.wait.asks = actor > Proto.PARTY_LAST -- (from tick(): what was said for it before it was ours comes first)
   end
   self.changed()
@@ -1044,8 +1045,6 @@ end
 
 -- A player is out of it: their seats go to us, or their fiends to another who plays fiends.
 local function give_seats(self, b, id)
-  b.moving = b.moving or {}
-  if b.moving[id] then return end
   b.moving[id] = true
   local out = {}
   for who in pairs(b.players) do
@@ -1061,22 +1060,37 @@ function battle:waited(b)
   return self.ms - (b.limit > 0 and wait.since or math.max(wait.since, self.alive[wait.who] or 0))
 end
 
--- The host's: who is gone, who is late, who is silent. Only while the room's host is settled.
-function battle:host_deadlines(b)
-  for id in pairs(b.gone) do give_seats(self, b, id) end
+-- Do we, the host, still wait for somebody to load the battle?
+function battle:waits_to_go(b)
+  return not b.loaded or #b.barrier.missing > 0 and self.ms - b.loaded_ms < BARRIER_MS
+end
+
+-- Whose seats the host gives away next, or nil: who is gone, who did not load in time, who is silent (then also true).
+function battle:next_out(b)
+  if b.host ~= self.room.me or self.room.pending then return nil end
+  for id in pairs(b.gone) do if not b.moving[id] then return id end end
   if not b.go_sent then
-    if not b.loaded then return end
-    local missing = b.barrier.missing
-    if #missing > 0 and self.ms - b.loaded_ms < BARRIER_MS then return end
-    for _, id in ipairs(missing) do if b.seats:holds(id) then give_seats(self, b, id) end end
-    b.go_sent = true
-    return self:tell(EVERYONE, { kind = "go", battle = b.id })
+    if self:waits_to_go(b) then return nil end
+    for _, id in ipairs(b.barrier.missing) do if not b.moving[id] and b.seats:holds(id) then return id end end
+    return nil
   end
   local wait = b.wait
-  if wait and wait.who ~= self.room.me and self:waited(b) > b.silent and not (b.moving and b.moving[wait.who]) then
-    self.say(b.names[wait.who] .. " does not answer" .. (b.seats:fiends(wait.who) and "." or ": the host plays for them."))
-    give_seats(self, b, wait.who)
+  if wait and wait.who ~= self.room.me and not b.moving[wait.who] and self:waited(b) > b.silent then return wait.who, true end
+end
+
+-- The host's: one player's seats a frame, however many are out at once, since that is what deadlines_price() sets aside; and
+-- after the last of those who did not load, Go. Only while the room's host is settled.
+function battle:host_deadlines(b)
+  local id, silent = self:next_out(b)
+  if id then
+    if silent then
+      self.say(b.names[id] .. " does not answer" .. (b.seats:fiends(id) and "." or ": the host plays for them."))
+    end
+    return give_seats(self, b, id)
   end
+  if b.go_sent or self:waits_to_go(b) then return end
+  b.go_sent = true
+  self:tell(EVERYONE, { kind = "go", battle = b.id })
 end
 
 -- Before the host's word we ask to be let go of, and are when that comes back; after it we just say so.
@@ -1115,7 +1129,7 @@ end
 -- What the deadlines will cost.
 function battle:deadlines_price(b)
   local wait = b.wait
-  return DEADLINES + (next(b.gone) and GIVING or 0)
+  return DEADLINES + (b.seats and self:next_out(b) and GIVING or 0)
     + (wait and wait.who == self.room.me and wait.actor > Proto.PARTY_LAST and ACTING or 0)
 end
 
@@ -1204,8 +1218,9 @@ function battle:tick(now, work, most)
     end
   end
   b = self.now
-  if b and b.seats and not self.inbox[1] and work + self:deadlines_price(b) <= most then
-    work = work + self:deadlines_price(b)
+  local price = b and b.seats and not self.inbox[1] and self:deadlines_price(b)
+  if price and work + price <= most then
+    work = work + price
     local turn, actor = b.timer:due(self.ms)
     local point = b.wait and b.wait.point -- (which play() is done with)
     if turn and actor > Proto.PARTY_LAST then
