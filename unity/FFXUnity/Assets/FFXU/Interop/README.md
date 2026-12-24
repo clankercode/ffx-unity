@@ -154,7 +154,10 @@ game updates, which ends by itself.
 `ReadGameMenu`, `SelectGameMenu` and `GameMenuSelection` (`ffxu_game_menu_state`, `ffxu_game_menu_select`,
 `ffxu_game_menu_select_result`, `FfxGame.GameMenu.cs`, `native/include/ffx_unity_game_menu.h`, lane
 menu-instant-select): the game's own menu that is up, and its cursor put on a row (and confirmed) in one of
-the game's updates, with no key and no cursor sound. It knows the menus an event script runs itself, today
-the airship's (the `MENUS` table of `native/ffx-unity-core/src/menu_select.rs`: another script menu is another
-row there). Not the Triangle menu's, shops' and battle's lists, which are another engine and still walk. Use it
-through `Runtime/GameMenuJump.cs`, and keep the key walk for a refusal.
+the game's updates, with no key and no cursor sound. It knows two families. The menus an event script runs
+itself, today the airship's: the `MENUS` table of `native/ffx-unity-core/src/menu_select.rs`, another script
+menu is another row there. And the engine's own (lane menu-instant-select-lists): the Triangle menu, its
+lists and tab bars, the shops' lists and a dialog's choice, `menu_select/engine.rs`, another list is another
+row of its `WINDOWS`. Not battle's lists, yes/no questions, amounts and targets, which still walk. Use it
+through `Runtime/GameMenuJump.cs`, or for a driver that walks a list, `Runtime/UI/ClickJump.cs`; either way
+keep the key walk for a refusal.
