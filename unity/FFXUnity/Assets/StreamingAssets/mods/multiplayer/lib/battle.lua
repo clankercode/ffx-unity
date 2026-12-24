@@ -390,10 +390,7 @@ end
 local function seat(self, b, seats)
   b.seats = seats
   b.players = { [b.host] = true }
-  for slot = 0, Seats.COUNT - 1 do
-    local id = seats.owners[slot]
-    if id ~= 0 then b.players[id], b.fiends = true, slot > Proto.PARTY_LAST end -- (the monsters come last)
-  end
+  for slot = 0, Seats.COUNT - 1 do if seats.owners[slot] ~= 0 then b.players[seats.owners[slot]] = true end end
   for id in pairs(b.players) do
     local m = self.room.members[id]
     b.names[id] = m and m.name or "Somebody"

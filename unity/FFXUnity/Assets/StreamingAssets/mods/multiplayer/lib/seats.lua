@@ -47,6 +47,7 @@ function seats.new(owners, take_turns, fiends)
     if slot > PARTY_LAST and id ~= 0 then
       if slot < MONSTER_FIRST or slot > MONSTER_LAST then return nil, "seat " .. slot .. " is nobody's" end
       if not fiends then return nil, "a player commands monsters" end
+      self.commanded = true -- (some player has fiends, or had them)
     end
     self.owners[slot] = id
     if slot <= CHARACTERS_LAST and not seen[id] then
