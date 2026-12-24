@@ -399,7 +399,8 @@ function possess:tick(state, most)
   end
   self.menu_ms = nil
   if self.looking then work = look(self, now, work) end
-  if self.count > 0 and work >= SEEKING * self.room:count() + (EACH + EACH_WALKING) * self.count then
+  if self.count == 0 then work = work - let_go(self)
+  elseif work >= SEEKING * self.room:count() + (EACH + EACH_WALKING) * self.count then
     work = show_others(self, state, now, work)
   end
   if self.walk then walk_on(self, state) end

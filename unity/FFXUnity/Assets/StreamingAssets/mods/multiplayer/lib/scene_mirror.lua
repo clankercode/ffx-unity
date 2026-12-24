@@ -334,10 +334,10 @@ end
 local function look(self, now, work)
   local view = self.view
   if not view or now - view.ms > LATER_MS then
-    self.view = nil
+    self.view, self.cast = nil, nil -- (nobody is asked by the old one while there is no room for another)
     if work < LIST then return work end
     view = { actors = self.deps.actors(), at = 0, cast = {}, ms = now }
-    self.view, self.cast, work = view, nil, work - LISTING - LISTING_EACH * #view.actors
+    self.view, work = view, work - LISTING - LISTING_EACH * #view.actors
   end
   local actors, cast, from = view.actors, view.cast, view.at
   view.at = math.min(#actors, from + math.max(0, math.floor((work - BORROWING - POSING - GIVING) / CASTING)))
