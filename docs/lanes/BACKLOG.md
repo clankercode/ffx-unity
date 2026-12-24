@@ -60,6 +60,16 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.
   Fix: gate `classic()` singleton tests and `c_header_calls_the_library` with a lock/restore or test in a fresh process.
 
+## mp-stage1-polish: LANDED f47c7f904 (lane 205874176)
+Stage 1 follow-ups: isolates `c_header_calls_the_library` in its own process (closes flake `(h)`, 40/40 parallel pass),
+`save_borrow` single-tick `observe()`, `ModNet` resume backoff reset after 5 s up + Settings › Mods relay row +
+`ffxu.net.relay()` + open-field contrast fix, `leader.speed == 0` while paused, and B602 world-marks follow-ups (a)–(e).
+One Opus 5.6 xhigh independent review round: pass (`land`, 0 blockers, 0 majors, 4 minors at `4bb0a185b`). Batch 282
+POSTLAND OK: EditMode 856/843/0/13, native green.
+Follow-ups (minor, r1): (1) cancel open relay field on mod card click (`OptionsPanel.cs:2705, 2721`); (2) cap world-mark
+coordinates like `RemoteFigurePlayout.MaxPosition` (`1e5`); (3) refine `scene.bits` & no-grace reconnect wording in
+`docs/modding.md`; (4) include `--farplane-probe`/`--falling-water-probe` in `NetRunAutomated`.
+
 ## menu-instant-select (mod API 67): LANDED 0ac05e973 (lane 0e8c4b5ff)
 Owner request 2026-12-24: instant, zero-cursor-sound menu index selection and triggering, plus Lua API 67
 (`ffxu.game_menu.state/select/trigger`). Wires both the Airship destination list and top menu (`hiku2100` worker 9,
