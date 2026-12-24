@@ -110,6 +110,7 @@ namespace FFXU.Modding
         private DynValue DataOverrideFile(Mod m, CallbackArguments a)
         {
             m.Budget.Charge(32);
+            if (BattleArmed) return Answer(BattleSharing); // lane B611: the other games would not have the file
             string archivePath = a.AsType(0, "override_file", DataType.String).String;
             string relativePath = a.AsType(1, "override_file", DataType.String).String;
 

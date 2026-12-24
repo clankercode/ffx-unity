@@ -226,6 +226,7 @@ namespace FFXU.Modding
         {
             if (!m.Manifest.Cheats) return CheatsNotAsked;
             if (_services is not IModCheats cheats) return CheatsMissing;
+            if (_battle.Shared) return BattleSharing; // lane B611: it would change this game's battle only
             return cheats.CheatsAllowed ? null : CheatsOff;
         }
 

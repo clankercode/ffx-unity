@@ -287,7 +287,7 @@ namespace FFXU.Tests
             TestContext.Out.WriteLine($"{shown} place shows a toast, {calls} calls of it, {rows} way into the feed, "
                 + $"{links["SayToast("]} say it, {links["SayModToast("]} hand it on");
             Assert.That(shown, Is.EqualTo(1), "one place shows a toast: the helper");
-            Assert.That(calls, Is.EqualTo(6), "a mod's own toast, a stopped mod, a refused clip, a refused cheat, and a cheat's two answers");
+            Assert.That(calls, Is.EqualTo(7), "a mod's own toast, a stopped mod, a refused clip, a refused cheat, a cheat's two answers, and a shared battle's news (lane B611)");
             Assert.That(rows, Is.EqualTo(1), "the mod runtime's one way into the pickup feed");
             Assert.That(links["SayToast("], Is.EqualTo(2), "ModStopToast.SayToast is declared once and called from the Ui alone (lane B544)");
             Assert.That(links["SayModToast("], Is.EqualTo(2), "Ui.SayModToast is declared once and called from the mod runtime alone (lane B544)");

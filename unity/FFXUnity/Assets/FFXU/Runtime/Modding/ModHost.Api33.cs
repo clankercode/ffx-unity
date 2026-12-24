@@ -60,7 +60,10 @@ namespace FFXU.Modding
             var lookup = _services as IModEquipGear;
             if (lookup == null || !lookup.TryGetGear(slot, out var gear) || !gear.Valid)
                 throw new ScriptRuntimeException($"ffxu.equip_marks.set: slot {slot} holds no gear known to the game, or no save is loaded");
-            ActiveEquipMarks().SetMark(in gear, mark, EquipmentMarkReason.Mod);
+            var marks = ActiveEquipMarks();
+            // lane B611: the gear on the screen is another player's then (docs/multiplayer-save-borrow.md)
+            if (marks.Held) return Answer(BattleSharing);
+            marks.SetMark(in gear, mark, EquipmentMarkReason.Mod);
             return DynValue.NewString(name);
         }
 

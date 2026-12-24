@@ -1,0 +1,336 @@
+// FFXU (lane B611, mp-battle-api): ffxu.battle_sync as a mod sees it (mod API 61): every call, its refusals, and the ways
+// out that do not need the mod: it stops, its link goes, the player leaves from the Esc menu.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FFXU.Interop;
+using FFXU.Modding;
+using FFXU.Modding.Net;
+using FFXU.Runtime.EquipmentMarks;
+using NUnit.Framework;
+using Owner = FFXU.Interop.FfxGame.BattleSyncOwner;
+
+namespace FFXU.Tests
+{
+    public sealed class ModBattleSyncApiTests
+    {
+        private sealed class Services : ModBattleSyncServices, IModAutoBattle, IModCheats, IModEquipMarks, IModEquipGear
+        {
+            public int Grants;
+            public bool CheatsAllowed => true;
+            public long GrantAp(uint mask, uint amount, out string error) { error = ""; return ++Grants; }
+            public int GrantApResult(long ticket, out string json) { json = ""; return 0; }
+            public IReadOnlyList<ModMember> Members() => new[] { new ModMember { Index = 0, Name = "Tidus", Joined = true } };
+            public EquipmentMarksStore EquipMarks { get; set; }
+            public bool TryGetGear(int slot, out GearIdentity gear)
+            {
+                gear = new GearIdentity((ushort)slot, new GearFingerprint(101, 0, false, 2, 0x8001, 0xffff, 0xffff, 0xffff));
+                return true;
+            }
+            public FFXU.Runtime.UI.Battle.AutoBattleState ReadAutoBattleState() => null;
+            public string ResolveCommandName(int id) => "";
+            public bool SetAutoBattleOverride(bool on) => true;
+            public bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor) => true;
+            public void AutoBattleOwnerChanged() { }
+            public bool SetAutoBattleHold(bool on) => true;
+        }
+
+        private string _dir;
+        private Services _services;
+        private ModHost _host;
+        private ModNetFakeDialer _dialer;
+        private NetLink _link;
+        private double _clock;
+        private BattleSyncFakeGame Game => _services.Game;
+
+        [SetUp]
+        public void Make()
+        {
+            _dir = Path.Combine(Path.GetTempPath(), "ffxu-b611-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_dir);
+            _services = new Services();
+            _dialer = new ModNetFakeDialer();
+            _clock = 100;
+            _host = new ModHost(_services, new ModState { Map = 7, Update = 1 }, null, () => _clock)
+            {
+                NetOpen = (address, hello) => _link = new NetLink(_dialer, hello, () => 1000, () => 0.5, false),
+            };
+        }
+
+        [TearDown]
+        public void Clean()
+        {
+            _host.UnloadAll();
+            _host.WaitNetEnd(100);
+            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        }
+
+        private void Write(string id, string lua, string keys = "net = true\nshared_battle = true\n", int api = 61)
+        {
+            string folder = Path.Combine(_dir, id);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "mod.toml"), $"id = \"{id}\"\nname = \"Mod {id}\"\nversion = \"1.0\"\napi = {api}\n{keys}");
+            File.WriteAllText(Path.Combine(folder, "main.lua"), lua);
+        }
+
+        /// <summary>A mod that holds the battle and runs <c>step(text)</c>, a piece of Lua, on each update.</summary>
+        private const string Lib = "bs = ffxu.battle_sync\n"
+            + "function say(...) local t = {...} for i = 1, select('#', ...) do t[i] = tostring(t[i]) end ffxu.log(table.concat(t, ' ')) end\n"
+            + "link = assert(ffxu.net.connect{ name = 'Tidus' })\nsay('acquire', bs.acquire())\n";
+
+        /// <summary>Loads mod "a" with <paramref name="update"/> as its update handler, its link up.</summary>
+        private void Load(string update, string more = "")
+        {
+            Write("a", Lib + more + "\nffxu.on('update', function()\n" + update + "\nend)");
+            _host.LoadAll(_dir);
+            Runs();
+            _dialer.Welcome(_link);
+            _host.PollNet();
+        }
+
+        private void Runs() => Assert.That(_host.Find("a").Running, Is.True, _host.Find("a").Error);
+        private void Update() { _host.Fire(ModEvent.Update); Runs(); }
+        private void Tick() { Game.Step(); _clock += 1 / 30d; _host.PollNet(); _host.PollBattle(); }
+        private string[] Said(string first) => _services.Said.Where(l => l.StartsWith(first + " ", StringComparison.Ordinal)).ToArray();
+
+        private const string GuestSeats = "say('seats', bs.set_seats{ [0] = 'remote', [1] = 'local', [0x14] = 'host', [30] = 'ai' })\n";
+
+        /// <summary>A guest whose battle runs. <c>mode</c> picks what an update does.</summary>
+        private void GuestRuns(string update = "")
+        {
+            byte[] body = StartCodec.Write(Start(), out _);
+            File.WriteAllText(Path.Combine(_dir, "start.txt"), "");
+            Load("n = n + 1\nif n == 1 then say('arm', bs.arm('guest'))\n" + GuestSeats
+                + "elseif n == 2 then for _, b in ipairs(link:poll()) do say('apply', bs.apply_start(b:sub(2))) end\n"
+                + "elseif n == 3 then say('go', bs.go(0x00070001))\nelse " + update + "\nend", "n = 0");
+            Update();
+            var message = new byte[body.Length + 1];
+            message[0] = 0x9E;
+            body.CopyTo(message, 1);
+            _dialer.Say(_link, message);
+            Update();
+            for (int i = 0; i < 4; i++) Tick();
+            Game.Loaded();
+            Tick();
+            Update();
+            Tick();
+            Assert.That(_host.Battle.Phase, Is.EqualTo(SharedBattle.Phases.Running), string.Join("\n", _services.Logs));
+        }
+
+        private static BattleStart Start()
+        {
+            var s = StartCodecTests.Sample();
+            s.Flags = BattleStart.Random | BattleStart.Ambush;
+            s.Save = BattleSyncFakeGame.Block(9);
+            return s;
+        }
+
+        [Test]
+        public void WhatIsSupportedNeedsNoOwner()
+        {
+            Write("a", "local s = ffxu.battle_sync.supported()\n"
+                + "ffxu.log(string.format('%s %s %s %s %s %s', tostring(s.parity1), tostring(s.parity2), tostring(s.fiend_seats), tostring(s.overdrives), tostring(s.hash_no_cues), tostring(s.data_hash)))\n"
+                + "ffxu.log('write ' .. tostring(pcall(function() s.parity2 = true end)))\n"
+                + "ffxu.log('phase ' .. ffxu.battle_sync.status().phase .. ' ' .. #ffxu.battle_sync.poll())");
+            _host.LoadAll(_dir);
+            Runs();
+            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true false true false true 4660" }));
+            Assert.That(_services.Said[1], Does.StartWith("write false"));
+            Assert.That(_services.Said[2], Is.EqualTo("phase off 0"));
+        }
+
+        [Test]
+        public void OnlyTheOwnerGetsAnywhere()
+        {
+            Write("b", "local bs = ffxu.battle_sync\nlocal function say(n, a, w) ffxu.log(n .. ' ' .. tostring(a) .. ' ' .. tostring(w)) end\n"
+                + "say('b', bs.arm('host')) say('b', bs.set_seats{}) say('b', bs.start_message{}) say('b', bs.apply_start('x')) say('b', bs.go(0))\n"
+                + "say('b', bs.command(1, 1, 'x')) say('b', bs.plain(1, 1)) say('b', bs.abort())");
+            Load("");
+            Assert.That(_host.Find("b").Running, Is.True, _host.Find("b").Error);
+            Assert.That(Said("b"), Is.EqualTo(Enumerable.Repeat("b false " + ModHost.BattleNotHeld, 8)));
+            Assert.That(Game.Calls, Is.Empty);
+        }
+
+        [Test]
+        public void ArmNeedsASessionAndNothingElseThatChangesBattles()
+        {
+            Write("a", Lib + "say('early', bs.arm('host'))\nffxu.on('update', function() say('arm', bs.arm('host', 1)) end)");
+            _host.LoadAll(_dir);
+            Runs();
+            Assert.That(Said("early"), Is.EqualTo(new[] { "early false " + ModHost.BattleNoLink }), "a link that is still connecting has no room");
+            _dialer.Welcome(_link);
+            _host.PollNet();
+            _services.Changer = "Supercharge is on";
+            Update();
+            _services.Changer = null;
+            Update();
+            Assert.That(Said("arm"), Is.EqualTo(new[] { "arm false Supercharge is on", "arm true" }));
+            Assert.That(Game.Calls, Is.EqualTo(new[] { "arm 1", "enforce", "hold" }));
+        }
+
+        [Test]
+        public void AWrongArgumentIsAnErrorInTheMod()
+        {
+            foreach (string call in new[] { "bs.arm('boss')", "bs.set_seats{ [0] = 'mine' }", "bs.set_seats{ [31] = 'ai' }", "bs.set_seats{ x = 'ai' }", "bs.go(-1)", "bs.go(1.5)",
+                "bs.start_message{ save = 'x' }", "bs.start_message{ battle = -1 }", "bs.plain(1, 1, { mine = true })", "bs.command(1, 1, ('x'):rep(72), 0, { point = 0 })", "bs.poll(0)", "bs.command(1, 1)" })
+            {
+                Clean();
+                Make();
+                Load("say('ok', pcall(function() " + call + " end))");
+                Update();
+                Assert.That(Said("ok").Single(), Does.StartWith("ok false"), call);
+            }
+        }
+
+        [Test]
+        public void AHostSendsAStartAndTakesCommands()
+        {
+            Load("n = n + 1\n"
+                + "if n == 1 then say('arm', bs.arm('host', 1)) say('seats', bs.set_seats{ [0] = 'local', [1] = 'remote' })\n"
+                + "elseif n == 2 then local body, why = bs.start_message{ battle = 0x00070001, flags = 1, seats = { [0] = 7, [1] = 9 } } say('body', type(body), why)\n"
+                + "  local s = assert(bs.read_start(body)) say('start', s.battle, s.map, s.formation, s.flags, s.rules, s.first_strike, s.playable, s.seats[0], s.seats[1], s.seats[30], s.save, s.rnd)\n"
+                + "elseif n == 3 then say('go', bs.go(0x00070001))\n"
+                + "elseif n == 4 then say('command', bs.command(1, 1, link_block, 5)) say('again', bs.plain(1, 1, { point = 1 })) say('mine', bs.plain(1, 0)) say('own', bs.plain(1, 0, { own = true }))\n"
+                + "  say('short', bs.command(1, 1, 'abc')) say('gil', bs.command(1, 1, link_block, -1))\n"
+                + "end\nfor _, e in ipairs(bs.poll()) do say('event', e.kind, e.battle, e.turn, e.actor, e.point, e.seat, e.hash, e.block and #e.block, e.gil) end",
+                "n = 0 link_block = string.char(1, 0, 0, 1, 0, 0, 0, 0, 0, 0x30, 0) .. string.char(0):rep(61)");
+            Update();
+            Assert.That(Game.Seats[1], Is.EqualTo(Owner.Remote));
+            Game.OwnBattle();
+            Tick();
+            Update();
+            Assert.That(Said("body"), Is.EqualTo(new[] { "body string nil" }));
+            Assert.That(Said("start"), Is.EqualTo(new[] { "start 458753 70 5 1 1 nil true 7 9 0 nil nil" }), "never the save nor the random numbers");
+            Game.Loaded();
+            Tick();
+            Update();
+            Tick();
+            Game.Turn(1, 77);
+            Game.Point(1);
+            Tick();
+            Update();
+            // the picked id of that block is 0, which is Tidus for a party member: a switch to him, say
+            Assert.That(Said("command"), Is.EqualTo(new[] { "command true" }));
+            Assert.That(Said("again"), Is.EqualTo(new[] { "again false that menu point has its command" }));
+            Assert.That(Said("mine"), Is.EqualTo(new[] { "mine false the actor is this player's" }));
+            Assert.That(Said("own"), Is.EqualTo(new[] { "own true" }));
+            Assert.That(Said("short"), Is.EqualTo(new[] { "short false a command has 72 bytes, not 3" }));
+            Assert.That(Said("gil"), Is.EqualTo(new[] { "gil false the gil is out of range" }));
+            Assert.That(Game.Submitted[0].Gil, Is.EqualTo(5));
+            Assert.That(Said("event"), Does.Contain("event starting 0 nil nil nil nil nil nil nil").And.Contain("event turn 458753 1 1 nil nil 77 nil nil")
+                .And.Contain("event menu 458753 1 1 1 remote nil nil nil"));
+        }
+
+        [Test]
+        public void AGuestPlaysTheHostsStart()
+        {
+            GuestRuns("for _, e in ipairs(bs.poll()) do say('event', e.kind, e.result, e.exit, e.spoils and e.spoils.gil, e.spoils and e.spoils.items[0x2000], e.spoils and e.spoils.ap[0], e.spoils and e.spoils.ap[1]) end\n"
+                + "local s = bs.status() say('status', s.owner, s.role, s.phase, s.battle, s.borrowed)");
+            Assert.That(Said("apply").Concat(Said("go")), Is.EqualTo(new[] { "apply true", "go true" }));
+            Assert.That((Game.Seats[1], Game.Seats[0x14]), Is.EqualTo((Owner.Local, Owner.Host)));
+            Update();
+            Assert.That(Said("status").Last(), Is.EqualTo("status a guest running 458753 true"));
+            Game.Over();
+            Tick();
+            Update();
+            Assert.That(Said("event"), Does.Contain("event ended victory nil nil nil nil nil").And.Contain("event restored nil win 120 2 12 34"));
+            Assert.That(Said("status").Last(), Is.EqualTo("status a guest armed 0 false"));
+            Assert.That(Game.Save, Is.EqualTo(Game.Own));
+        }
+
+        [Test]
+        public void BytesThatAreNoStartAreRefused()
+        {
+            Load("say('read', bs.read_start('')) say('read', bs.read_start('hello')) say('read', bs.read_start(('x'):rep(400)))\n"
+                + "say('read', bs.read_start('Ā')) say('arm', bs.arm('guest')) say('seats', bs.set_seats{}) say('apply', bs.apply_start(('x'):rep(400)))");
+            Update();
+            Assert.That(Said("read"), Has.Length.EqualTo(4).And.All.Match("^read nil .+"));
+            Assert.That(Said("apply").Single(), Does.Match("^apply false .+"));
+            Assert.That(Game.Calls, Has.None.EqualTo("borrow"));
+        }
+
+        // ---- the ways out that need no mod --------------------------------------------------------------------------
+
+        private static readonly string[] Ways = { "off", "reload", "error", "all", "switch", "link closed", "link lost", "new session", "esc menu", "release", "disarm", "abort" };
+
+        [Test]
+        public void EveryWayOutGivesTheSeatsAndTheSaveBack([ValueSource(nameof(Ways))] string way)
+        {
+            GuestRuns("if way == 'release' then bs.release() elseif way == 'disarm' then bs.arm(nil) elseif way == 'abort' then bs.abort('enough') elseif way == 'error' then local x = nil x.y = 1 "
+                + "elseif way == 'link closed' then link:close() end way = '" + way + "'");
+            Assert.That(Game.Save, Is.Not.EqualTo(Game.Own));
+            _host.Fire(ModEvent.Update); // names the way
+            _services.Toasts.Clear();
+            switch (way)
+            {
+                case "off": _host.SetEnabled("a", false); break;
+                case "reload": Write("a", ""); _host.Reload("a"); break;
+                case "all": _host.UnloadAll(); break;
+                case "switch": _services.Allowed = false; break;
+                case "link lost": _link.Close("gone", false); break;
+                case "new session": _link.Info.Session++; break;
+                case "esc menu": Assert.That(_host.LeaveBattle(), Is.True); break;
+                default: for (int i = 0; i < 20 && _host.Battle.Shared && _host.Find("a").Running; i++) _host.Fire(ModEvent.Update); break;
+            }
+            for (int i = 0; i < 3; i++) Tick();
+            Assert.That(_host.Battle.Shared, Is.False);
+            bool armedAgain = way == "esc menu" || way == "abort"; // for the next battle, with the seats kept
+            Assert.That(Game.Armed, Is.EqualTo(armedAgain));
+            if (!armedAgain) Assert.That(Game.Seats, Is.All.EqualTo(Owner.Game));
+            Assert.That(_services.Toasts, Has.Some.StartsWith("You play this battle alone now"), "the player is told");
+            Assert.That(Game.InBattle, Is.True, "it is played on alone");
+            Game.Over(FfxGame.BattleSyncEvent.Escape, "flee");
+            for (int i = 0; i < 3; i++) Tick();
+            Assert.That(Game.Save, Is.EqualTo(Game.Own));
+            if (!armedAgain) Assert.That((Game.Enforced, _host.Battle.Idle), Is.EqualTo((false, true)));
+        }
+
+        [Test]
+        public void ABrokenConnectionThatResumesEndsNothing()
+        {
+            GuestRuns();
+            _dialer.Last.Events.Lost(_dialer.Last, "cut");
+            _link.Pump();
+            Tick();
+            Assert.That(_link.State, Is.EqualTo(NetState.Resuming));
+            Assert.That(_host.Battle.Phase, Is.EqualTo(SharedBattle.Phases.Running));
+        }
+
+        [Test]
+        public void TheEscMenuHasNothingToLeaveWithoutABattle() => Assert.That(_host.LeaveBattle(), Is.False);
+
+        // ---- what else would change the battle ----------------------------------------------------------------------
+
+        [Test]
+        public void NothingElseChangesBattlesWhileOneIsShared()
+        {
+            Write("sab", "function try() local a, w = ffxu.autobattle.take_over(true) ffxu.log('take ' .. tostring(a) .. ' ' .. tostring(w))\n"
+                + "local b, y = ffxu.data.override_file('ffx_ps2/x.bin', 'x.bin') ffxu.log('file ' .. tostring(b) .. ' ' .. tostring(y)) end\nffxu.on('update', try)", "", 31);
+            File.WriteAllText(Path.Combine(_dir, "sab", "x.bin"), "x");
+            Load("n = n + 1 if n == 1 then say('arm', bs.arm('host')) elseif n == 2 then say('arm', bs.arm(nil)) end", "n = 0");
+            Update(); // "a" runs first: armed before the other one asks
+            Assert.That(Said("arm"), Is.EqualTo(new[] { "arm true" }));
+            Assert.That(Said("take").Concat(Said("file")), Is.EqualTo(new[] { "take false " + ModHost.BattleSharing, "file false " + ModHost.BattleSharing }));
+            Update();
+            Assert.That(Said("take").Last(), Is.EqualTo("take true nil"), "over: it may again");
+        }
+
+        [Test]
+        public void NoCheatAndNoGearMarkWhileTheSaveIsAnotherPlayers()
+        {
+            _services.EquipMarks = new EquipmentMarksStore(_dir) { Borrowed = () => Game.Borrowed };
+            _services.EquipMarks.SetSaveIdentity("dev-1");
+            Write("c", "ffxu.on('update', function() local a, w = ffxu.cheats.grant_ap(0, 5) ffxu.log('grant ' .. tostring(a) .. ' ' .. tostring(w))\n"
+                + "local b, y = ffxu.equip_marks.set(3, 'sale') ffxu.log('mark ' .. tostring(b) .. ' ' .. tostring(y)) end)", "cheats = true\n", 33);
+            GuestRuns();
+            _services.Logs.Clear();
+            var before = (_services.Grants, _services.EquipMarks.Version);
+            _host.Fire(ModEvent.Update);
+            Assert.That(_host.Find("c").Running, Is.True, _host.Find("c").Error);
+            Assert.That(Said("grant"), Is.EqualTo(new[] { "grant false " + ModHost.BattleSharing }));
+            Assert.That(Said("mark"), Is.EqualTo(new[] { "mark false " + ModHost.BattleSharing }));
+            Assert.That((_services.Grants, _services.EquipMarks.Version), Is.EqualTo(before));
+        }
+    }
+}
