@@ -46,6 +46,9 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_field_warp(IntPtr g, int room, int entrance, [Out] byte[] buf, uint cap);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_label_exists(IntPtr g, uint label);
+
         /// <summary>A room's random battles (<c>ffxu_encounter_zone</c>).</summary>
         [Serializable]
         public sealed class EncounterZone
@@ -101,6 +104,18 @@ namespace FFXU.Interop
             if (_game == IntPtr.Zero) return "game is not running";
             try { return ReadText((b, n) => ffxu_field_warp(_game, room, entrance, b, n)) is { Length: > 0 } why ? why : null; }
             catch (EntryPointNotFoundException) { return "this FFXU's native library is older"; }
+        }
+
+        /// <summary>
+        /// Whether the game's own tables have the battle <paramref name="label"/> (map &lt;&lt; 16 | formation); null while
+        /// nobody can tell. For every label another player sent, before a battle is started by it: the game takes an
+        /// unknown one without a word. (API 61's <c>bs.begin(label, first_strike)</c> and <c>apply_start</c>, lane B611.)
+        /// </summary>
+        public bool? BattleLabelExists(uint label)
+        {
+            if (_game == IntPtr.Zero || _noEncounters) return null;
+            try { return ffxu_battle_label_exists(_game, label) switch { 1 => true, 0 => false, _ => (bool?)null }; }
+            catch (EntryPointNotFoundException) { _noEncounters = true; return null; }
         }
 
         /// <summary>The game's switches as they stand, and the wish. False without a running game or with an older native

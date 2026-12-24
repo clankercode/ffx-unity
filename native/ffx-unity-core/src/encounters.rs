@@ -95,12 +95,22 @@ pub fn zone_of(arena: &Arc<Arena>, entrances: &[u16]) -> Option<(u16, Vec<Group>
 }
 
 /// Lane B614: whether the game's own table has formation `label & 0xffff` on encounter map `label >> 16`, as
-/// `MsFldGetScene` looks a battle's label up.
+/// `MsFldGetScene` looks a battle's label up. `None` before the table is read: nobody can tell.
+///
+/// **For whoever starts a battle by a label another player sent** (lane B611, `bs.begin(label, first_strike)` and
+/// `apply_start`): ask this first, on the game thread, right before `MsBattleLabelExe`. The game's function answers -1
+/// for an unknown label as for a good one and starts nothing. The first strike goes through `battle_sync::drive`, which
+/// puts the player's own setting back once the load has taken it: `g_BtlFirstAttackSet` has that one writer.
 #[must_use]
-pub fn has_label(arena: &Arc<Arena>, label: u32) -> bool {
+pub fn has_label(arena: &Arc<Arena>, label: u32) -> Option<bool> {
+    if !ready(arena) {
+        return None;
+    }
     let (map, formation) = ((label >> 16) as u16, label & 0xffff);
-    of_map(arena, map)
-        .is_some_and(|g| g.iter().any(|g| g.formations.iter().any(|&(id, _)| u32::from(id) == formation)))
+    Some(
+        of_map(arena, map)
+            .is_some_and(|g| g.iter().any(|g| g.formations.iter().any(|&(id, _)| u32::from(id) == formation))),
+    )
 }
 
 /// Lane B614: the label (`map << 16 | formation`) of what a roll picked: the field's place in the table, the group and the
@@ -261,7 +271,7 @@ pub(crate) mod tests {
     fn a_label_is_looked_up_in_the_games_own_table() {
         let e = crate::test_support::test_exec(ffx_host::table::Table::new());
         let arena = e.arena();
-        assert!(!has_label(arena, 70 << 16 | 9), "before the table is read");
+        assert_eq!(has_label(arena, 70 << 16 | 9), None, "before the table is read nobody can tell");
         assert_eq!(label_of(arena, 0, 0, 0), None);
         assert!(!ready(arena));
         put_table(&e);
@@ -282,7 +292,7 @@ pub(crate) mod tests {
             (9, false),
             (u32::MAX, false),
         ] {
-            assert_eq!(has_label(arena, label), there, "{label:#x}");
+            assert_eq!(has_label(arena, label), Some(there), "{label:#x}");
         }
         assert_eq!(zone_of(arena, &[71, 71, 70]).map(|(map, g)| (map, g.len())), Some((70, 2)));
         assert_eq!(zone_of(arena, &[71, 0]), None);

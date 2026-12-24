@@ -3,7 +3,7 @@
 //
 // Header block: native/include/ffx_unity_core.h.
 
-//! Random battles as a mod may steer them, a room's formations, and a mod's room jump.
+//! Random battles as a mod may steer them, a room's formations, whether a battle's label exists, and a mod's room jump.
 use std::ffi::c_char;
 
 use serde_json::json;
@@ -64,6 +64,14 @@ pub unsafe extern "C" fn ffxu_encounter_zone(g: *mut Game, room: i32, buf: *mut 
         };
         unsafe { write_json(buf, cap, &value) }
     })
+}
+
+/// Whether the game's own tables have the battle `label` (`map << 16 | formation`), which may be another player's word:
+/// 1 yes, 0 no, -1 when nobody can tell (no running game, or its tables are not read yet).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_label_exists(g: *mut Game, label: u32) -> i32 {
+    let shared = unsafe { with_game(g, |g| g.shared()) };
+    boundary(-1, || shared.and_then(|s| crate::encounters::has_label(s.arena(), label)).map_or(-1, i32::from))
 }
 
 /// Takes the player to (`room`, `entrance`) at the next frame boundary, for a mod: 0 (empty text) when asked for, else
