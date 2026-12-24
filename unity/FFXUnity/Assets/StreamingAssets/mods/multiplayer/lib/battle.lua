@@ -526,7 +526,7 @@ function battle:play(b, m, own)
     -- (for the menu that is open now: when our player chose in this very moment it has its command, and theirs counts)
     ok, why = self.sync.plain(m.turn, m.actor, { own = true, point = b.wait and b.wait.point })
   else
-    if b.up then self:seat_game(b) end
+    if b.up and b.seats.take_turns then self:seat_game(b) end
     -- (a character is ours whose last player chose before the seat came to us)
     ok, why = self.sync.command(m.turn, m.actor, m.block, m.gil, b.here[m.actor] == "local" and OWN or nil)
   end
@@ -570,7 +570,7 @@ end
 function battle:turn_of(b, turn, actor, who, point)
   b.wait = { turn = turn, actor = actor, who = who, point = point, since = self.ms }
   if who == self.room.me then
-    if b.seats.take_turns and not b.up then self:seat_game(b, true) end
+    if b.seats:asks(actor) and not b.up then self:seat_game(b, true) end
     b.timer:open(turn, actor, self.ms)
   end
   self.changed()
@@ -645,8 +645,8 @@ event["local"] = function(self, b, e)
   b.timer:chosen(e.actor)
   b.wait, b.unsure = nil, e.turn
   self:tell(OTHERS, { kind = "command", battle = b.id, turn = e.turn, actor = e.actor, block = e.block, gil = e.gil or 0 })
-  -- the next turn is another's: no menu may open here before that is known
-  if b.seats.take_turns then self:seat_game(b) end
+  -- the next turn may be another's: no menu may open here before that is known
+  if b.up then self:seat_game(b) end
   self.changed()
 end
 
@@ -1035,6 +1035,8 @@ function battle:tick(now, work, most)
   while self.inbox[1] and not (self.now and not self.now.seats) do
     local cost = self:price(JUDGE, JUDGING, self.inbox[1][2].kind)
     if work + cost > most then break end
+    -- (what a player chose before their seat moved goes to the game before it does)
+    if self.inbox[1][2].kind == "seat" and self.now and self.now.near[1] then break end
     work = work + cost
     local said = table.remove(self.inbox, 1)
     self:judge(said[1], said[2])
@@ -1058,6 +1060,7 @@ function battle:tick(now, work, most)
     local e = self.events[self.event_at]
     local cost = self:price(TAKE, TAKING, e.kind)
     if work + cost > most then break end
+    if e.kind == "menu" and self.now and self.now.near[1] then break end -- (is there a command for it?)
     work, self.event_at = work + cost, self.event_at + 1
     self:event(e)
   end
@@ -1068,7 +1071,7 @@ function battle:tick(now, work, most)
     local point = b.wait and b.wait.point -- (which play() is done with)
     if turn and self:play(b, { turn = turn, actor = actor }, true) then
       b.unsure, b.forced = turn, { turn = turn, actor = actor, point = point, at = now }
-      if b.seats.take_turns then self:seat_game(b) end
+      if b.up then self:seat_game(b) end
     elseif b.forced and now - b.forced.at >= HEAR_MS and not self.events[self.event_at] then self:tell_instinct(b) end
     if not room.pending and self.up() then
       if b.host == room.me then self:host_deadlines(b) else self:guest_deadlines(b) end

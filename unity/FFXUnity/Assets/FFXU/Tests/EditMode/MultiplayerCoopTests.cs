@@ -1914,5 +1914,19 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             Assert.That(t.Of(9).Select(m => (m.From, U32(m.Payload, 5))), Is.EqualTo(new[] { (7u, 4u) }), "Dropped, once: she has lost the battle's end");
             Assert.That(U32(t.Of(10).Single().Payload, 5), Is.EqualTo(7u));
         }
+
+        /// <summary>
+        /// A seat that was another player's opens its menu only when the battle has come to it and nothing was chosen for it
+        /// before: else the new player's menu could be quicker than the old one's command, in one game and not in the others.
+        /// </summary>
+        [Test]
+        public void TheMenuOfASeatThatMovedOpensOnlyWhenNothingWasChosenForIt()
+        {
+            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, false) a = text(s:here(9)) s:move(7, 9)");
+            Assert.That(Lua(lua, "a:sub(1, 26)"), Is.EqualTo("local remote local remote "), "Tidus and Auron are ours, Yuna and Kimahri hers");
+            Assert.That(Lua(lua, "text(s:here(9)):sub(1, 26)"), Is.EqualTo("local remote local remote "), "hers are ours now, and wait");
+            Assert.That(Lua(lua, "text(s:here(9, true)):sub(1, 24)"), Is.EqualTo("local local local local "), "until the battle asks");
+            Assert.That((Lua(lua, "s:asks(1)"), Lua(lua, "s:asks(0)")), Is.EqualTo(("true", "false")));
+        }
     }
 }
