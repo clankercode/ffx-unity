@@ -21,7 +21,11 @@ local HEAD, ROW, ACTORS = mirror.HEAD, mirror.ROW, mirror.ACTORS
 
 -- The squares of the farthest place and facing any game sends.
 local PLACE_2, FACING_2 = 100000 ^ 2, (4 * math.pi) ^ 2
-local LEAST_I32, MOST_I32 = -0x80000000, 0x7FFFFFFF
+-- We send no more than a desktop player's mod reads: it drops a whole frame for one actor outside its rules (channel 7 in
+-- the relay's docs/protocol.md), and those are narrower than ours. A place under 100,000 (this is the last f32 before it), a
+-- facing to 8, a slot to 127, a clip of whole frames that ends by frame 32,767.
+local SENT_PLACE_2, SENT_FACING_2, SENT_SLOT, SENT_FRAME = 99999.9921875 ^ 2, 8 ^ 2, 127, 32767
+local MOST_I16, MOST_I32 = 0x7FFF, 0x7FFFFFFF
 -- An actor's flags by their byte; a byte that is not here has a bit nobody defined.
 local FLAGS = {}
 for i = 0, 15 do FLAGS[i] = { hidden = i % 2 == 1, clip = i % 4 > 1, lead = i % 8 > 3, held = i > 7 } end
@@ -66,29 +70,36 @@ function mirror.decode(payload)
   return frame and read(frame, ACTORS) and frame or nil
 end
 
--- Frames as 256ths; one that is no number, or too far, is the first.
+-- Frames as 256ths; one that is no number, or too far, or before the first, is the first.
 local function fixed(frames)
   local v = math.floor((frames or 0) * 256 + 0.5)
-  return v >= LEAST_I32 and v <= MOST_I32 and v or 0
+  return v >= 0 and v <= MOST_I32 and v or 0
 end
 
--- Writes an actor; false for one nobody could read, and then nothing is written. A clip whose numbers do not fit together
--- is not claimed: it would spoil the frame for everybody.
+-- The flags an actor's clip may claim, `at` being its frame in 256ths: 2, and 8 more when it is over and stands on its last
+-- whole frame; 0 when it has none, or its numbers do not fit together.
+local function clip_flags(a, at)
+  local first, last, loops = a.clip_start, a.clip_end, a.loops or 0
+  if not a.clip or not first or not last then return 0 end
+  -- (a NaN and an infinity are no whole numbers)
+  if first % 1 ~= 0 or last % 1 ~= 0 or loops % 1 ~= 0 or first < 0 or last <= first or last > SENT_FRAME
+    or loops < 0 or loops > MOST_I16 or at < first * 256 or at > last * 256 + 256 then return 0 end
+  return a.held and loops == 0 and at == last * 256 - 256 and 10 or 2
+end
+
+-- Writes an actor; false for one a desktop player would drop the frame for (or whose slot is in `by` already), and then
+-- nothing is written. Without a clip its numbers are 0.
 local NO_CLIP = string.rep("\0", 10)
-local function put(w, a, lead)
+local function put(w, a, lead, by)
   local slot, id, x, y, z, yaw = a.slot, a.id, a.x, a.y, a.z, a.yaw
-  if slot > 0xFF or id > 0xFFFF or not stands(x, y, z, yaw) then return false end
-  local at, flags = fixed(a.frame), (a.hidden and 1 or 0) + (lead and 4 or 0)
-  w:u8(slot):u16(id):f32(x):f32(y):f32(z):f32(yaw):u32(a.motion):i32(at)
-  if not a.clip_start then
-    w:u8(flags):bytes(NO_CLIP):u8((a.serial or 0) % 256)
-    return true
-  end
-  local first, last = fixed(a.clip_start), fixed(a.clip_end)
-  if not a.clip or first >= 0 and last >= first and at <= last + 256 then
-    flags = flags + (a.clip and 2 or 0) + (a.held and 8 or 0)
-  end
-  w:u8(flags):i32(first):i32(last):i16(a.loops or 0):u8((a.serial or 0) % 256)
+  if by[slot] or slot < 0 or slot > SENT_SLOT or id > 0xFFFF or not (x * x <= SENT_PLACE_2 and y * y <= SENT_PLACE_2
+    and z * z <= SENT_PLACE_2 and yaw * yaw <= SENT_FACING_2) then return false end
+  by[slot] = true
+  local at = fixed(a.frame)
+  local clip = clip_flags(a, at)
+  w:u8(slot):u16(id):f32(x):f32(y):f32(z):f32(yaw):u32(a.motion):i32(at):u8((a.hidden and 1 or 0) + (lead and 4 or 0) + clip)
+  if clip == 0 then w:bytes(NO_CLIP) else w:i32(a.clip_start * 256):i32(a.clip_end * 256):i16(a.loops or 0) end
+  w:u8((a.serial or 0) % 256)
   return true
 end
 
@@ -97,11 +108,11 @@ local function payload(tick, room, ended, n, rows)
   return bytes.writer():u8(mirror.KIND):u32(tick):u16(room):u8(ended and 1 or 0):u8(n):bytes(rows):str()
 end
 
--- The payload of { tick, room, ended, rows }, or nil when a row cannot be sent or there are too many.
+-- The payload of { tick, room, ended, rows }, or nil when a row cannot be sent, there are too many, or an End has any.
 function mirror.encode(frame)
-  local w, rows = bytes.writer(), frame.rows or {}
-  if #rows > ACTORS then return nil end
-  for _, row in ipairs(rows) do if not put(w, row, row.lead) then return nil end end
+  local w, rows, by = bytes.writer(), frame.rows or {}, {}
+  if #rows > ACTORS or frame.ended and #rows > 0 then return nil end
+  for _, row in ipairs(rows) do if not put(w, row, row.lead, by) then return nil end end
   return payload(frame.tick, frame.room, frame.ended, #rows, w:str())
 end
 
@@ -207,7 +218,7 @@ local function send_scene(self, now, state, work)
     local actors = self.deps.actors()
     self.shot_ms, work = now, work - LOOKING - LOOKING_EACH * #actors
     if #actors == 0 then return end
-    film = { actors = actors, tick = now % 0x100000000, writer = bytes.writer(), at = 0, n = 0 }
+    film = { actors = actors, tick = now % 0x100000000, writer = bytes.writer(), by = {}, at = 0, n = 0 }
     self.film = film
   end
   if not film.looked then
@@ -225,7 +236,7 @@ local function send_scene(self, now, state, work)
     if work <= 0 then return end
     work, film.at = work - WRITING, film.at + 1
     local a = actors[film.at]
-    if put(w, a, a == lead) then film.n = film.n + 1 end
+    if put(w, a, a == lead, film.by) then film.n = film.n + 1 end
   end
   if self.sent_ms and now - self.sent_ms < mirror.STEP_MS then return end
   self.film = nil
