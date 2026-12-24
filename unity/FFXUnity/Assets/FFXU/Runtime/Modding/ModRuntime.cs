@@ -2519,9 +2519,17 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): Settings › Mods › Allow network mods, or <c>--allow-network-mods</c> for this run.</summary>
         public bool NetworkModsAllowed => UserSettings.Current.AllowNetworkMods || GameSettings.Flag("allow-network-mods");
 
+        /// <summary>Whether nobody plays this run, so that it may reach no relay but one of its own on this machine: a run
+        /// that ends itself, a developer save, a batch run, a run that takes pictures or times something. Wider than
+        /// <see cref="UserSettings.Automated"/>, because a relay is built in.</summary>
+        internal static bool NetRunAutomated(bool batch, string[] args, int devsave) =>
+            batch || Runtime.Setup.LoadingScreen.IsAutomated(args, devsave);
+        private static bool NetAutomated => _netAutomated ??= NetRunAutomated(Application.isBatchMode, Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0));
+        private static bool? _netAutomated;
+
         /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
         public Net.NetAddress NetRelay(out string why) =>
-            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
+            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, NetAutomated, out why);
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
