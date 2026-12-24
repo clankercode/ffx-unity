@@ -377,8 +377,8 @@ namespace FFXU.Modding
     }
 
     /// <summary>
-    /// The fields a mod gave that nothing reads, each told once: for a window, a kind (or a row of one) and a name. One a mod,
-    /// made when it starts, so a reload says them again.
+    /// What a mod gave that is no error and does nothing, each told once: a field nothing reads, for a window, a kind (or a row
+    /// of one) and a name; a pick that is not there, for an item. One a mod, made when it starts, so a reload says them again.
     /// </summary>
     public sealed class ModUiUnknownFields
     {
@@ -416,7 +416,7 @@ namespace FFXU.Modding
             if (_seen.Count >= MaxLines)
             {
                 _full = true;
-                Tell("more unknown fields are not listed");
+                Tell("more warnings like these are not listed");
                 return false;
             }
             return _seen.Add(key);
@@ -456,6 +456,9 @@ namespace FFXU.Modding
         private string _window, _itemId, _word, _word2;
         private int _item, _index, _index2;
         private bool _graphCut;
+        // the rows of the item being checked: the field that holds them, and how many the host reads
+        private ModUiField _rows;
+        private int _read;
 
         /// <summary>The mod's budget, which pays for the work: a spec can name one large table many times over. Null: free.</summary>
         public ModBudget Budget;
@@ -502,6 +505,7 @@ namespace FFXU.Modding
             _window = window;
             _item = 0;
             _word = _word2 = null;
+            _rows = null;
         }
 
         // ---- the window -----------------------------------------------------------------------------------------------------
@@ -580,12 +584,16 @@ namespace FFXU.Modding
         private bool CheckItem(Table t, ModUiKindSpec kind, bool bare)
         {
             if (kind.NeedsId && t.Get("id").IsNil()) return Fail($"a {kind.Name} needs an id: what it holds is kept by it");
+            _rows = kind.Rows;
+            _read = 0;
             if (!CheckFields(t, kind.Fields, first: 1)) return false;
             // a section with no label is a plain group: it has no head to press
             if (bare && kind.Pressed && !(kind.Kind == ModUiKind.Section && !HasText(t.Get(2))))
                 return Fail($"a bare window has nothing to press, so it takes no {kind.Name}");
             if (t.Get("id").IsNil() && State(t, kind) is { } state)
                 return Fail($"'{state}' needs the item to have an id: what the player changes is kept by it");
+            if (kind.Kind == ModUiKind.Choice && _read == 0) return Fail("'options' needs an option");
+            if (kind.Pick != null && !CheckPick(t, kind)) return false;
             switch (kind.Kind)
             {
                 case ModUiKind.Table:
@@ -609,21 +617,42 @@ namespace FFXU.Modding
             return kind.Kind == ModUiKind.Section && HasText(t.Get(2)) && !t.Get("collapsed").IsNil() ? "collapsed" : null;
         }
 
+        /// <summary>The row, tab or option an item says is picked. One that is not there is told, not refused: a mod's rows and
+        /// its pick may be a frame apart.</summary>
+        private bool CheckPick(Table t, ModUiKindSpec kind)
+        {
+            var pick = kind.Pick;
+            var v = t.Get(pick.Name);
+            if (v.IsNil()) return true;
+            string word = kind.Rows.Each.Word;
+            if (NoNumber(v)) return Fail($"{Called(pick)} must be the id of one of its {word}s"); // as text it would be "nan"
+            // a list's row may be named by its number; 0 is none
+            bool there = pick.Type == ModUiFieldType.Selected && v.Type == DataType.Number ? v.Number >= 0 && v.Number < _read + 1.0
+                : _elementIds.Contains(TextOf(v));
+            if (!there && _unknown != null && _unknown.First(_window, pick, _itemId, 0))
+                _unknown.Tell($"{Where()}: {Called(pick)}: there is no {word} '{Shown(TextOf(v))}'");
+            return true;
+        }
+
         private bool CheckNumber(Table t)
         {
+            if (!Finite(t, "value") || !Finite(t, "min") || !Finite(t, "max") || !Finite(t, "step")) return false;
             var step = t.Get("step");
-            if (Endless(t.Get("value"))) return Fail("'value' must be a finite number");
-            if (Endless(step)) return Fail("'step' must be a finite number");
             if (!step.IsNil() && step.Number <= 0) return Fail("'step' must be over 0");
             var min = t.Get("min");
             var max = t.Get("max");
-            if (!min.IsNil() && !max.IsNil() && min.Number > max.Number) return Fail("'min' must not be over 'max'");
-            if (On(t, "slider") && (min.IsNil() || max.IsNil() || Endless(min) || Endless(max))) return Fail("a slider needs 'min' and 'max'");
+            bool range = !min.IsNil() && !max.IsNil();
+            if (range && min.Number >= max.Number) return Fail("'min' must be under 'max'");
+            if (On(t, "slider") && !range) return Fail("a slider needs 'min' and 'max'");
             var format = t.Get("format");
             return format.IsNil() || ModUiSchema.NumberFormat(TextOf(format)) || Fail("'format' must hold one number, like \"%d%%\" or \"%.1f\"");
         }
 
-        private static bool Endless(DynValue v) => v.Type == DataType.Number && double.IsInfinity(v.Number);
+        private bool Finite(Table t, string name)
+        {
+            var v = t.Get(name);
+            return v.Type != DataType.Number || !double.IsInfinity(v.Number) || Fail($"'{name}' must be a finite number");
+        }
 
         // ---- fields -----------------------------------------------------------------------------------------------------------
 
@@ -653,7 +682,7 @@ namespace FFXU.Modding
                 case ModUiFieldType.Id:
                     return v.Type == DataType.String && v.String.Length >= 1 && v.String.Length <= f.Hi || Fail($"{Called(f)} must be text of 1 to {(int)f.Hi} characters");
                 case ModUiFieldType.Number:
-                    return v.Type == DataType.Number && !double.IsNaN(v.Number) || Fail(Called(f) + " must be a number");
+                    return v.Type == DataType.Number && !NoNumber(v) || Fail(Called(f) + " must be a number");
                 case ModUiFieldType.Flag:
                     return v.Type == DataType.Boolean || Fail(Called(f) + " must be true or false");
                 case ModUiFieldType.Function:
@@ -664,7 +693,7 @@ namespace FFXU.Modding
                     return v.Type == DataType.String && ModColors.TryParse(v.String, out _)
                         || Fail($"{Called(f)} must be #rgb, #rrggbb, #rrggbbaa or one of {ModColors.Names}");
                 case ModUiFieldType.Selected:
-                    return IsText(v) || Fail(Called(f) + " must be a row's number or its id");
+                    return IsText(v) && !NoNumber(v) || Fail(Called(f) + " must be a row's number or its id");
                 case ModUiFieldType.NameOrNames:
                     return CheckNames(f, v);
                 case ModUiFieldType.Keys:
@@ -727,6 +756,7 @@ namespace FFXU.Modding
             var each = f.Each;
             if (each.OwnIds) _elementIds.Clear();
             int total = rows.Length, n = Math.Min(total, each.Most);
+            if (f == _rows) _read = n;
             // an edge of a graph that was cut to the host's cap may name a node that is gone
             if (each == ModUiSchema.Node) _graphCut = total > n;
             else if (each == ModUiSchema.Edge) _graphCut |= total > n;
@@ -889,6 +919,8 @@ namespace FFXU.Modding
         // ---- values --------------------------------------------------------------------------------------------------------------
 
         private static bool IsText(DynValue v) => v.Type == DataType.String || v.Type == DataType.Number;
+        /// <summary>0/0: a number to Lua, and none to anybody else.</summary>
+        private static bool NoNumber(DynValue v) => v.Type == DataType.Number && double.IsNaN(v.Number);
         private static bool IsFunction(DynValue v) => v.Type == DataType.Function || v.Type == DataType.ClrFunction;
         private static string TextOf(DynValue v) => v.Type == DataType.String ? v.String : v.IsNil() ? "" : v.ToPrintString();
         /// <summary>Asked of every spec, so a number is not made a text for it.</summary>

@@ -238,7 +238,17 @@ namespace FFXU.Tests
         [TestCase("{ 'choice', 'x', id = 'c', options = { { label = 'Left' } } }", "window 'w', item 'c' (#1), option 1: 'id' is missing")]
         [TestCase("{ 'choice', 'x', id = 'c', options = { '' } }", "window 'w', item 'c' (#1), option 1: must be text of 1 to 64 characters, which is its id too, or a table like { id =, label = }")]
         [TestCase("{ 'number', 'x', id = 'n', value = 1/0 }", "window 'w', item 'n' (#1): 'value' must be a finite number")]
-        [TestCase("{ 'number', 'x', id = 'n', min = 5, max = 1 }", "window 'w', item 'n' (#1): 'min' must not be over 'max'")]
+        [TestCase("{ 'number', 'x', id = 'n', value = 0/0 }", "window 'w', item 'n' (#1): 'value' must be a number")]
+        [TestCase("{ 'number', 'x', id = 'n', min = 5, max = 1 }", "window 'w', item 'n' (#1): 'min' must be under 'max'")]
+        [TestCase("{ 'number', 'x', id = 'n', min = 5, max = 5 }", "window 'w', item 'n' (#1): 'min' must be under 'max'")]
+        [TestCase("{ 'number', 'x', id = 'n', min = -1/0, max = 1/0 }", "window 'w', item 'n' (#1): 'min' must be a finite number")]
+        [TestCase("{ 'number', 'x', id = 'n', min = 0, max = 1/0 }", "window 'w', item 'n' (#1): 'max' must be a finite number")]
+        [TestCase("{ 'number', 'x', id = 'n', min = 1/0 }", "window 'w', item 'n' (#1): 'min' must be a finite number")]
+        [TestCase("{ 'list', { 'a' }, id = 'l', selected = 0/0 }", "window 'w', item 'l' (#1): 'selected' must be a row's number or its id")]
+        [TestCase("{ 'cards', { { id = 'a' } }, id = 'l', selected = 0/0 }", "window 'w', item 'l' (#1): 'selected' must be a row's number or its id")]
+        [TestCase("{ 'tabs', { { id = 'a' } }, id = 't', selected = 0/0 }", "window 'w', item 't' (#1): 'selected' must be the id of one of its tabs")]
+        [TestCase("{ 'choice', 'x', id = 'c', options = { 'a' }, value = 0/0 }", "window 'w', item 'c' (#1): 'value' must be the id of one of its options")]
+        [TestCase("{ 'choice', 'x', id = 'c', options = {} }", "window 'w', item 'c' (#1): 'options' needs an option")]
         [TestCase("{ 'number', 'x', id = 'n', step = 0 }", "window 'w', item 'n' (#1): 'step' must be over 0")]
         [TestCase("{ 'number', 'x', id = 'n', slider = true, min = 1 }", "window 'w', item 'n' (#1): a slider needs 'min' and 'max'")]
         [TestCase("{ 'number', 'x', id = 'n', format = '%s' }", "window 'w', item 'n' (#1): 'format' must hold one number, like \"%d%%\" or \"%.1f\"")]
@@ -364,7 +374,7 @@ namespace FFXU.Tests
             var fill = new Dictionary<string, string>
             {
                 ["list"] = ", {}", ["tabs"] = ", {}", ["cards"] = ", {}", ["table"] = ", { 'A' }, {}", ["flow"] = ", { nodes = {} }", ["text_input"] = ", id = 'i'",
-                ["checkbox"] = ", id = 'i'", ["choice"] = ", id = 'i', options = {}", ["number"] = ", id = 'i'", ["line"] = ", items = {}", ["columns"] = ", items = {}",
+                ["checkbox"] = ", id = 'i'", ["choice"] = ", id = 'i', options = { 'a' }", ["number"] = ", id = 'i'", ["line"] = ", items = {}", ["columns"] = ", items = {}",
             };
             int refused = 0;
             foreach (var child in ModUiSchema.Kinds)
@@ -554,8 +564,30 @@ namespace FFXU.Tests
         [Test]
         public void OptionsGivenByNameAreNotLostWithoutAWord()
         {
-            Assert.That(Items("{ 'choice', 'Side', id = 's', options = { left = 'Left' } }"), Is.Null);
+            Assert.That(Items("{ 'choice', 'Side', id = 's', options = { left = 'Left' } }"), Is.EqualTo("window 'w', item 's' (#1): 'options' needs an option"));
             Assert.That(_log, Is.EqualTo(new[] { "window 'w', item 's' (#1): unknown field 'left' in 'options'" }));
+        }
+
+        [TestCase("{ 'choice', 'Side', id = 'x', options = { 'left', { id = 'right' } }, value = @ }", "right", "'value': there is no option 'zz'")]
+        [TestCase("{ 'list', { 'zz', { id = 'r1', label = 'zz' } }, id = 'x', selected = @ }", "r1", "'selected': there is no row 'zz'")]
+        [TestCase("{ 'cards', { { label = 'zz' }, { id = 'c1' } }, id = 'x', selected = @ }", "c1", "'selected': there is no card 'zz'")]
+        [TestCase("{ 'tabs', { { label = 'zz' }, { id = 't1' } }, id = 'x', selected = @ }", "t1", "'selected': there is no tab 'zz'")]
+        public void APickThatIsNotThereIsToldOnceAndTheWindowIsStillGood(string item, string there, string line)
+        {
+            Good(item.Replace("@", "'" + there + "'"));
+            for (int i = 0; i < 3; i++) Assert.That(Items(item.Replace("@", "'zz'")), Is.Null, "a row may be gone for a frame: a warning, not an error");
+            Assert.That(Items(item.Replace("@", "'zz9'")), Is.Null);
+            Assert.That(_log, Is.EqualTo(new[] { "window 'w', item 'x' (#1): " + line }), "once an item, so a value that goes on changing does not fill the log");
+            Assert.That(Items("{ 'space' }, " + item.Replace("@", "'zz'").Replace("id = 'x'", "id = 'y'")), Is.Null);
+            Assert.That(_log.Last(), Is.EqualTo("window 'w', item 'y' (#2): " + line), "another item is told by itself");
+        }
+
+        [Test]
+        public void ARowPickedByItsNumberIsNotLookedForAmongTheIds()
+        {
+            Good("{ 'list', { 'a', 'b' }, id = 'l', selected = 2 }, { 'list', { 'a' }, id = 'm', selected = 0 }, { 'cards', { {} }, id = 'c', selected = 1 }");
+            Assert.That(Items("{ 'list', { 'a', 'b' }, id = 'l', selected = 3 }"), Is.Null);
+            Assert.That(_log, Is.EqualTo(new[] { "window 'w', item 'l' (#1): 'selected': there is no row '3'" }), "but one past the last is told");
         }
 
         [Test]
@@ -564,7 +596,7 @@ namespace FFXU.Tests
             var fields = string.Join(", ", Enumerable.Range(0, 200).Select(i => "f" + i + " = 1"));
             Assert.That(Window("{ " + fields + " }"), Is.Null);
             Assert.That(_log.Count, Is.EqualTo(ModUiUnknownFields.MaxLines + 1));
-            Assert.That(_log.Last(), Is.EqualTo("more unknown fields are not listed"));
+            Assert.That(_log.Last(), Is.EqualTo("more warnings like these are not listed"));
             Fresh();
             Assert.That(Window("{ ['a\\nb" + new string('x', 500) + "'] = 1 }"), Is.Null);
             Assert.That(_log.Single(), Does.StartWith("window 'w': unknown field 'a bxxx").And.Length.LessThan(120));
