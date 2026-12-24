@@ -163,6 +163,7 @@ namespace FFXU.Tests
             ["Modding/ModRuntime.cs"] = "mods' bound keys (HotkeysFree)",
             // text-field owners read their own keys
             ["Debug/BugReports.cs"] = "the bug report box itself",
+            ["Modding/ModTextFields.cs"] = "a mod window's text field: which keys were down before it had them (the gate gives it none)",
             ["UI/NameEntryView.cs"] = "name entry owns its text field (and stands down under the bug report)",
             ["UI/Ui.cs"] = "save screen (BugReports.Active / host capture), save rename's text field, button glyphs",
             // gated by the host capture, HotkeysFree or their own BugReports.Active check

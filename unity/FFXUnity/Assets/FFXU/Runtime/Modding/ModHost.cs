@@ -713,6 +713,7 @@ end";
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
             if (m.Manifest.Api >= 62) Api62(m, ffxu); // lane B602 (mp-world-marks)
+            if (m.Manifest.Api >= 67) Api67(m, ffxu); // lane menu-instant-select
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -960,14 +961,23 @@ end";
             string title = Clip(a.AsType(0, "panel", DataType.String).String, TitleLength);
             var body = a[1];
             _lines.Clear();
-            if (body.Type == DataType.String) foreach (var line in body.String.Split('\n')) Add(line);
+            int given = 0;
+            if (body.Type == DataType.String)
+            {
+                var lines = body.String.Split('\n');
+                given = lines.Length;
+                if (given > PanelLines && lines[given - 1].Length == 0) given--; // the text ends with a line's end
+                for (int i = 0; i < given && i < PanelLines; i++) _lines.Add(Clip(lines[i], PanelLineLength));
+            }
             else if (body.Type == DataType.Table)
-                for (int i = 1; i <= body.Table.Length && _lines.Count < PanelLines; i++) Add(body.Table.Get(i).ToPrintString());
+            {
+                given = body.Table.Length;
+                for (int i = 1; i <= given && i <= PanelLines; i++) _lines.Add(Clip(body.Table.Get(i).ToPrintString(), PanelLineLength));
+            }
             else if (!body.IsNil()) throw new ScriptRuntimeException("ffxu.ui.panel: the lines must be a table of strings or one string");
+            if (given > PanelLines) _lines.Add(CutNote(given - PanelLines, "line", "a panel keeps its first " + PanelLines)); // lane B610
             _services.SetPanel(m.Id, title, _lines);
             return DynValue.Nil;
-
-            void Add(string line) { if (_lines.Count < PanelLines) _lines.Add(Clip(line, PanelLineLength)); }
         }
 
         private DynValue Pause(Mod m, bool on)
@@ -979,6 +989,11 @@ end";
 
         private static DynValue Answer(string refused) =>
             refused == null ? DynValue.True : DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
+
+        /// <summary>Lane B610: what a cap left out, in the words every cap uses (a chart's since B464): "3 more rows are not
+        /// shown: a list keeps its first 64."</summary>
+        internal static string CutNote(int cut, string what, string keeps) =>
+            cut.ToString(System.Globalization.CultureInfo.InvariantCulture) + " more " + what + (cut == 1 ? " is" : "s are") + " not shown: " + keeps + ".";
 
         /// <summary>
         /// <paramref name="s"/> as at most <paramref name="most"/> characters: whole when it fits, else its first
@@ -1199,6 +1214,7 @@ end";
             StopApi59(m); // lane B599
             StopApi60(m); // lane B600 (mp-figures)
             StopApi62(m); // lane B602
+            StopApi67(m); // lane menu-instant-select
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

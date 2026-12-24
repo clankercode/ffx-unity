@@ -229,7 +229,7 @@ namespace FFXU.Modding
             int n = Math.Min(cols.Length, MaxTableColumns);
             if (n == 0) throw new ScriptRuntimeException($"{where.Format()}: a table needs a column");
             m.Budget.Charge(n * 8L);
-            bool changed = n != item.Columns.Count;
+            bool changed = n != item.Columns.Count | LeftOut(ref item.CutColumns, cols.Length - n);
             for (int i = 0; i < n; i++)
             {
                 var v = cols.Get(i + 1);
@@ -274,7 +274,7 @@ namespace FFXU.Modding
             m.Budget.BeginHost();
             try
             {
-                bool changed = n != item.Table.Count;
+                bool changed = n != item.Table.Count | LeftOut(ref item.Cut, rows.Length - n);
                 for (int i = 0; i < n; i++)
                 {
                     var rowValue = rows.Get(i + 1);

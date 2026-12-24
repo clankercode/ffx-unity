@@ -366,7 +366,8 @@ namespace FFXU.Runtime.EquipmentMarks
         private static EquipmentMarksStore? _current;
 
         /// <summary>Active runtime store backed by <see cref="Paths.Data"/>.</summary>
-        public static EquipmentMarksStore Current => _current ??= new EquipmentMarksStore(null);
+        public static EquipmentMarksStore Current =>
+            _current ??= new EquipmentMarksStore(null) { Borrowed = () => GameHost.Instance?.Game is { SaveBorrowed: true } };
 
         private readonly string? _explicitDataDir;
         private readonly List<EquipmentMarkRecord> _entries = new List<EquipmentMarkRecord>(32);
@@ -380,6 +381,38 @@ namespace FFXU.Runtime.EquipmentMarks
         private int _epoch;
         private int _batch;
         private bool _dirty;
+
+        /// <summary>Game updates after a restore in which a view or the table's copy may still be the other player's.</summary>
+        public const int HoldUpdates = 4;
+
+        private int _hold;
+        private uint _holdUpdate;
+
+        /// <summary>
+        /// Lane B601: whether the live save block, and so the game's gear table, is another player's. The marks are
+        /// the player's own and are written to a file at once, so nothing changes them then (<see cref="Held"/>):
+        /// the other player's gear would prune and add to them, and no restore gives the file back.
+        /// </summary>
+        internal Func<bool>? Borrowed { get; set; }
+
+        /// <summary>The marks and the remembered list take no change: the gear on the screen may be another player's.</summary>
+        public bool Held
+        {
+            get
+            {
+                if (Borrowed != null && Borrowed()) _hold = HoldUpdates;
+                return _hold > 0;
+            }
+        }
+
+        /// <summary>One frame, in the game's <paramref name="update"/>: counts down the hold after a restore, by updates
+        /// and not by frames. Returns <see cref="Held"/>.</summary>
+        internal bool StepHold(uint update)
+        {
+            if (_hold > 0 && update != _holdUpdate) _hold--;
+            _holdUpdate = update;
+            return Held;
+        }
 
         public EquipmentMarksStore(string? dataDir = null)
         {
@@ -547,7 +580,7 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <summary>Clears all marks for the active save identity and updates disk.</summary>
         public void ClearAll()
         {
-            if (_entries.Count == 0) return;
+            if (_entries.Count == 0 || Held) return;
             _entries.Clear();
             _version++;
             if (_saveKey.Length > 0) WriteToDisk(_saveKey);
@@ -618,10 +651,12 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <item>Set by the auto-sale watch: the list is left as it is.</item>
         /// <item>Any mark set to none leaves the store, a favourite too (lane B475), so Z cycles back to empty.</item>
         /// </list>
+        /// Returns the mark the piece has then: while <see cref="Held"/> nothing is set and it is the one it had.
         /// </summary>
         public EquipmentMark SetMark(in GearIdentity gear, EquipmentMark mark, EquipmentMarkReason reason = EquipmentMarkReason.Player)
         {
             if (!gear.Valid) return EquipmentMark.None;
+            if (Held) return GetMark(in gear);
             if (mark != EquipmentMark.ForSale && mark != EquipmentMark.Favourite) mark = EquipmentMark.None;
             int existing = -1;
             for (int i = 0; i < _entries.Count; i++)
@@ -687,7 +722,7 @@ namespace FFXU.Runtime.EquipmentMarks
         public bool Remember(in GearFingerprint fingerprint)
         {
             if (!fingerprint.Valid) return false;
-            if (IsRemembered(in fingerprint)) return false;
+            if (IsRemembered(in fingerprint) || Held) return false;
             if (_remembered.Count >= MaxRemembered) _remembered.RemoveAt(0);
             _remembered.Add(fingerprint);
             Changed();
@@ -697,7 +732,7 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <summary>Takes <paramref name="fingerprint"/> off the remembered list. Returns whether the list changed.</summary>
         public bool Forget(in GearFingerprint fingerprint)
         {
-            if (!fingerprint.Valid) return false;
+            if (!fingerprint.Valid || Held) return false;
             for (int i = 0; i < _remembered.Count; i++)
             {
                 if (_remembered[i].Equals(fingerprint))
@@ -756,7 +791,7 @@ namespace FFXU.Runtime.EquipmentMarks
         /// </summary>
         public bool RemoveExact(in GearIdentity gear)
         {
-            if (!gear.Valid) return false;
+            if (!gear.Valid || Held) return false;
             int idx = -1;
             for (int i = 0; i < _entries.Count; i++)
             {
@@ -780,7 +815,7 @@ namespace FFXU.Runtime.EquipmentMarks
         /// </summary>
         public bool Reconcile(IReadOnlyList<GearIdentity> current, bool fullInventory, byte filterOwner = 0xff, int filterArmor = -1)
         {
-            if (_entries.Count == 0 || current == null) return false;
+            if (_entries.Count == 0 || current == null || Held) return false;
 
             // Fast path: check if every candidate entry already has an exact (Slot + Fingerprint) match.
             bool allExact = true;

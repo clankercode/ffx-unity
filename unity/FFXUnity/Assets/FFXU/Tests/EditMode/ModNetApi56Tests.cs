@@ -131,6 +131,39 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheRelaysNameIsReadableAndNothingElseOfItsAddress()
+        {
+            _services.Saved = "wss://relay.example:8443/secret-t0ken";
+            Load(Say + "say('relay', ffxu.net.relay()) say(pcall(function() ffxu.net.relay = 1 end))\n"
+                + "ffxu.on('update', function() say('now', ffxu.net.relay()) end)");
+            Assert.That(_services.Logs, Does.Contain("relay relay.example:8443"));
+            Assert.That(_services.Said, Does.Not.Contain("t0ken").And.Not.Contain("wss:"));
+            _services.Flag = "tcp://127.0.0.1:6";
+            Update();
+            Assert.That(_services.Logs, Does.Contain("now 127.0.0.1:6"), "the run's own relay");
+            _services.Flag = "nonsense";
+            Update();
+            Assert.That(_services.Logs, Does.Contain("now false the relay address must start with tcp://, ws:// or wss://"));
+            _services.Allowed = false;
+            Update();
+            Assert.That(_services.Logs, Does.Contain("now false " + ModHost.NetOff));
+            Assert.That(_links, Is.Empty, "asking opens nothing");
+        }
+
+        [Test]
+        public void ALinksRelayStaysItsOwnWhenThePlayerPicksAnother()
+        {
+            Load(Connected + "ffxu.on('update', function() say('relay', ffxu.net.relay()) end)\nffxu.on('frame', function() link:close() end)");
+            Up();
+            _services.Saved = "tcp://127.0.0.1:7";
+            Update();
+            Assert.That(_services.Logs.Last(), Is.EqualTo("relay 127.0.0.1:5"), "the link is still there");
+            _host.Fire(ModEvent.Frame);
+            Update();
+            Assert.That(_services.Logs.Last(), Is.EqualTo("relay 127.0.0.1:7"), "what the next connect takes");
+        }
+
+        [Test]
         public void ABadCallIsAnErrorAndABadNameARefusal()
         {
             Load(Say + "say(ffxu.net.connect{}) say(ffxu.net.connect{ name = ('x'):rep(25) })\n"

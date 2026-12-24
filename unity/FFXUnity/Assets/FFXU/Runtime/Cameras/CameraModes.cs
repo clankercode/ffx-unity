@@ -943,7 +943,7 @@ namespace FFXU.Runtime.Cameras
                 _yaw += d.x * LookDegreesPerPixel;
                 _pitch -= d.y * LookDegreesPerPixel;
             }
-            if (Gamepad.current is { } pad)
+            if (!ModWindowInput.RightStick && Gamepad.current is { } pad) // lane B610: a stick that scrolls a mod window turns nothing
             {
                 var r = pad.rightStick.ReadValue();
                 if (r.sqrMagnitude > .04f) { _yaw += r.x * PadLookDegrees * dt; _pitch -= r.y * PadLookDegrees * .6f * dt; }
@@ -973,7 +973,7 @@ namespace FFXU.Runtime.Cameras
                 {
                     var l = pad.leftStick.ReadValue();
                     if (l.sqrMagnitude > .04f) { move.x += l.x; move.z += l.y; }
-                    move.y += pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+                    move.y += (ModWindowInput.RightTrigger ? 0 : pad.rightTrigger.ReadValue()) - (ModWindowInput.LeftTrigger ? 0 : pad.leftTrigger.ReadValue());
                     fast |= FfxuKeys.PadHeldFree(host, pad, FfxuKeys.PadLeftStick);
                 }
                 var rotation = Quaternion.Euler(_pitch, _yaw, 0);
@@ -1147,9 +1147,10 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>The wheel this frame, from every mouse (not only the last one used: a second mouse, or the self-check's
-        /// virtual one on a box whose own mouse moved, turns it too).</summary>
+        /// virtual one on a box whose own mouse moved, turns it too). None of it over a mod window (lane B610).</summary>
         private static float Wheel()
         {
+            if (ModWindowInput.Wheel) return 0;
             float sum = 0;
             foreach (var d in InputSystem.devices) if (d is Mouse m) sum += m.scroll.ReadValue().y;
             return sum;

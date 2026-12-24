@@ -25,7 +25,8 @@
 #               the build's commit) filled in
 #   CHANGES.md  .scratch/progress-CHANGES.md, its first "commit `COMMIT`" filled in (in place too)
 #   ffx.sh      the newest previous build's launcher in PROGRESS (or FFXU_RELEASE_FFX_SH)
-#   linux64/    the player, without *_BurstDebugInformation_DoNotShip and .scratch
+#   linux64/    the player, without *_BurstDebugInformation_DoNotShip and .scratch (unchanged files reflinked from
+#               the newest previous build in PROGRESS when the filesystem supports FICLONE)
 #
 # Environment: FFXU_RELEASE_BOX_DIR is the run folder on the boxes (default /data/shared/ffxu-runs/release-NNN).
 #   FFXU_RELEASE_SKIP=name[,name] leaves checks out (an owner-accepted break for one build); logged and listed.
@@ -73,6 +74,7 @@ if [[ $mode == publish ]]; then
     if [[ -z $ffx_sh ]]; then
         ffx_sh=$(find "$progress" -mindepth 2 -maxdepth 2 -name ffx.sh -not -path "$dest/*" -not -path "$progress/.*" 2>/dev/null | sort | tail -1)
     fi
+    prev_linux64=$(find "$progress" -mindepth 2 -maxdepth 2 -type d -name linux64 -path "$progress/[0-9][0-9][0-9]-*/*" -not -path "$dest/*" 2>/dev/null | sort | tail -1 || true)
     missing=()
     [[ -n $commit ]] || missing+=("$scratch/release-$n-commit (run the build first)")
     [[ -n $ok && $ok == "$commit" ]] || missing+=("$scratch/release-$n.ok for commit ${commit:-?} (the build didn't pass)")
@@ -83,8 +85,8 @@ if [[ $mode == publish ]]; then
     [[ -n $ffx_sh && -f $ffx_sh ]] || missing+=("ffx.sh (no earlier build in $progress has one; set FFXU_RELEASE_FFX_SH)")
     [[ -e $dest ]] && missing+=("$dest must not exist yet")
     if [[ $dry == 1 ]]; then
-        printf 'publish %s from commit %s\n  to      %s\n  player  %s/linux64 (no *DoNotShip, no .scratch)\n  ffx.sh  %s\n' \
-            "$n-$slug" "${commit:-?}" "$dest" "$player" "${ffx_sh:-?}"
+        printf 'publish %s from commit %s\n  to      %s\n  player  %s/linux64 (no *DoNotShip, no .scratch)\n  reflink %s\n  ffx.sh  %s\n' \
+            "$n-$slug" "${commit:-?}" "$dest" "$player" "${prev_linux64:-(none)}" "${ffx_sh:-?}"
         for m in "${missing[@]}"; do printf '  missing: %s\n' "$m"; done
         exit 0
     fi
@@ -95,8 +97,116 @@ if [[ $mode == publish ]]; then
     # built in a hidden staging folder and renamed when complete: a failed publish leaves no half-made build behind
     final=$dest dest=$progress/.$n-$slug.partial
     rm -rf -- "$dest"; mkdir -p "$dest"
-    rsync -a --exclude '*_BurstDebugInformation_DoNotShip' --exclude '.scratch' "$player/linux64/" "$dest/linux64/"
-    cp -- "$ffx_sh" "$dest/ffx.sh"
+    python3 -I - "$player/linux64" "$dest/linux64" "$prev_linux64" <<'PY'
+import errno, fcntl, fnmatch, os, shutil, stat, sys
+
+FICLONE = 0x40049409  # _IOW(0x94, 9, int) from <linux/fs.h>
+FALLBACK_ERRNOS = {errno.EXDEV, errno.EOPNOTSUPP, errno.EINVAL, errno.EPERM, errno.ETXTBSY, errno.ENOSYS}
+EXCLUDES = ('*_BurstDebugInformation_DoNotShip', '.scratch')
+CHUNK = 1024 * 1024
+
+src_root, dst_root, prev_root = sys.argv[1:4]
+
+def excluded(name):
+    return any(fnmatch.fnmatchcase(name, pat) for pat in EXCLUDES)
+
+def same_bytes(p1, p2):
+    with open(p1, 'rb') as f1, open(p2, 'rb') as f2:
+        while True:
+            b1 = f1.read(CHUNK)
+            b2 = f2.read(CHUNK)
+            if b1 != b2:
+                return False
+            if not b1:
+                return True
+
+def try_ficlone(from_path, dst_path):
+    with open(from_path, 'rb') as sf, open(dst_path, 'wb') as df:
+        try:
+            fcntl.ioctl(df.fileno(), FICLONE, sf.fileno())
+            return True
+        except OSError as e:
+            if e.errno not in FALLBACK_ERRNOS:
+                raise
+            return False
+
+def publish_file(src_path, dst_path, prev_path, src_st):
+    mode = stat.S_IMODE(src_st.st_mode)
+    times = (src_st.st_atime_ns, src_st.st_mtime_ns)
+    if prev_path:
+        try:
+            prev_st = os.lstat(prev_path)
+        except FileNotFoundError:
+            prev_st = None
+        if prev_st and stat.S_ISREG(prev_st.st_mode) and prev_st.st_size == src_st.st_size and same_bytes(src_path, prev_path):
+            if try_ficlone(prev_path, dst_path):
+                os.chmod(dst_path, mode)
+                os.utime(dst_path, ns=times)
+                return 'prev', src_st.st_size
+    if try_ficlone(src_path, dst_path):
+        os.chmod(dst_path, mode)
+        os.utime(dst_path, ns=times)
+        return 'src', src_st.st_size
+    with open(src_path, 'rb') as sf, open(dst_path, 'wb') as df:
+        shutil.copyfileobj(sf, df, CHUNK)
+    os.chmod(dst_path, mode)
+    os.utime(dst_path, ns=times)
+    return 'copy', src_st.st_size
+
+counts = {'prev': 0, 'src': 0, 'copy': 0}
+sizes = {'prev': 0, 'src': 0, 'copy': 0}
+dir_meta = []
+
+for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+    rel_dir = os.path.relpath(dirpath, src_root)
+    dst_dir = dst_root if rel_dir == '.' else os.path.join(dst_root, rel_dir)
+    os.makedirs(dst_dir, exist_ok=True)
+    src_dir_st = os.lstat(dirpath)
+    dir_meta.append((dst_dir, stat.S_IMODE(src_dir_st.st_mode), src_dir_st.st_atime_ns, src_dir_st.st_mtime_ns))
+
+    keep_dirs = []
+    for d in dirnames:
+        if excluded(d):
+            continue
+        sp = os.path.join(dirpath, d)
+        dp = os.path.join(dst_dir, d)
+        if os.path.islink(sp):
+            os.symlink(os.readlink(sp), dp)
+            continue
+        keep_dirs.append(d)
+    dirnames[:] = keep_dirs
+
+    for fn in filenames:
+        if excluded(fn):
+            continue
+        sp = os.path.join(dirpath, fn)
+        dp = os.path.join(dst_dir, fn)
+        st = os.lstat(sp)
+        if stat.S_ISLNK(st.st_mode):
+            os.symlink(os.readlink(sp), dp)
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError(f'publish: unsupported non-regular file in player: {sp}')
+        pp = os.path.join(prev_root, fn) if (prev_root and rel_dir == '.') else (os.path.join(prev_root, rel_dir, fn) if prev_root else '')
+        kind, sz = publish_file(sp, dp, pp, st)
+        counts[kind] += 1
+        sizes[kind] += sz
+
+for dp, mode, atime_ns, mtime_ns in reversed(dir_meta):
+    os.chmod(dp, mode)
+    os.utime(dp, ns=(atime_ns, mtime_ns))
+
+parts = []
+if counts['prev']:
+    prev_label = os.path.basename(os.path.dirname(prev_root))
+    parts.append(f"{counts['prev']} reflinked from {prev_label} ({sizes['prev']/1048576:.1f} MiB)")
+if counts['src']:
+    parts.append(f"{counts['src']} reflinked from build ({sizes['src']/1048576:.1f} MiB)")
+if counts['copy']:
+    parts.append(f"{counts['copy']} copied ({sizes['copy']/1048576:.1f} MiB)")
+print(f"linux64: {sum(counts.values())} files — {', '.join(parts) or 'empty'}")
+PY
+    cp --reflink=auto -- "$ffx_sh" "$dest/ffx.sh"
     python3 -I - "$n" "$commit" "$dest" "$scratch" <<'PY'
 import pathlib, re, subprocess, sys
 n, commit, dest, scratch = sys.argv[1:5]

@@ -141,6 +141,73 @@ namespace FFXU.Runtime.UI
 
         private static double Duration(byte kind) => kind == 10 ? KeyStay : Stay;
 
+        /// <summary>The box the feed is placed in (the UI's safe area).</summary>
+        internal VisualElement Layer => _root.parent;
+        /// <summary>How far the feed stands from its own place (lane B610).</summary>
+        internal Vector2 Moved { get; private set; }
+
+        /// <summary>
+        /// Lane B610: moves the feed, all its rows at once, the shortest way to where it covers none of
+        /// <paramref name="windows"/> (the mods' windows, in <see cref="Layer"/>'s own pixels); back to its own place when
+        /// nothing is in the way there. Nothing is written while the place stays the same.
+        /// </summary>
+        internal void KeepClear(List<HudKeepOut> windows)
+        {
+            var at = _root.layout;
+            var layer = Layer != null ? Layer.layout.size : Vector2.zero;
+            if (float.IsNaN(at.width) || at.width <= 1f || at.height <= 1f || layer.x <= 1f || layer.y <= 1f) return;
+            var own = new Rect(at.x - at.width * 0.5f, at.y + RowHeight * 0.5f, at.width, at.height);
+            var move = ClearOf(own, windows, layer);
+            if ((move - Moved).sqrMagnitude < 0.01f) return;
+            Moved = move;
+            _root.style.translate = new Translate(
+                move.x == 0f ? Length.Percent(-50) : new Length(move.x - at.width * 0.5f), RowHeight * 0.5f + move.y);
+        }
+
+        /// <summary>Back to its own place (lane B610): no row shows, or no mods run whose windows it stood clear of.</summary>
+        internal void BackToPlace()
+        {
+            if (Moved == Vector2.zero) return;
+            Moved = Vector2.zero;
+            _root.style.translate = new Translate(Length.Percent(-50), RowHeight * 0.5f);
+        }
+
+        /// <summary>The shortest move that takes <paramref name="own"/> clear of every window and keeps it on the screen: beside
+        /// one window's edge along x, one's along y, or both. None when there is no such place (the windows fill the
+        /// screen): then the feed stays where the player looks for it.</summary>
+        internal static Vector2 ClearOf(Rect own, List<HudKeepOut> windows, Vector2 layer)
+        {
+            const float gap = 8f;
+            bool Free(Vector2 by)
+            {
+                var r = new Rect(own.position + by, own.size);
+                if (by != Vector2.zero && (r.xMin < gap || r.yMin < gap || r.xMax > layer.x - gap || r.yMax > layer.y - gap)) return false;
+                for (int i = 0; i < windows.Count; i++)
+                    if (windows[i].IsValid && windows[i].Bounds.Overlaps(r)) return false;
+                return true;
+            }
+            if (Free(Vector2.zero)) return Vector2.zero;
+            var best = Vector2.zero;
+            float least = float.PositiveInfinity;
+            // 0 is no move along that axis; 2i+1 and 2i+2 are the two sides of window i
+            int sides = 2 * windows.Count + 1;
+            for (int a = 0; a < sides; a++)
+            {
+                var wa = a == 0 ? default : windows[(a - 1) / 2].Bounds;
+                float dy = a == 0 ? 0f : (a & 1) == 1 ? wa.yMin - gap - own.yMax : wa.yMax + gap - own.yMin;
+                for (int b = 0; b < sides; b++)
+                {
+                    var wb = b == 0 ? default : windows[(b - 1) / 2].Bounds;
+                    float dx = b == 0 ? 0f : (b & 1) == 1 ? wb.xMin - gap - own.xMax : wb.xMax + gap - own.xMin;
+                    float way = Mathf.Abs(dx) + Mathf.Abs(dy);
+                    if (way >= least || !Free(new Vector2(dx, dy))) continue;
+                    least = way;
+                    best = new Vector2(dx, dy);
+                }
+            }
+            return best;
+        }
+
         /// <summary>Fades and drops rows that are due; hides the whole feed when none is left.</summary>
         internal void Render(double now)
         {

@@ -17,7 +17,7 @@
 //! Its hooks are registered after the tap's, so they run before them. Nothing here acts unless the tap is armed
 //! and a battle was asked for: each hook reads one atomic and calls `next`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ffx_battle::actor::bridge::ms_get_chr;
@@ -146,8 +146,8 @@ impl Battle {
 pub(super) struct Drive {
     /// This game's own battles are held too.
     hold: bool,
-    /// A start was accepted and its boundary job has not run yet.
-    asked: bool,
+    /// The number of the start that was accepted and whose boundary job has not run yet.
+    asked: Option<u64>,
     queued: Option<Queued>,
     /// Go came before the battle it is for.
     go: bool,
@@ -159,11 +159,11 @@ pub(super) struct Drive {
 
 impl Drive {
     const IDLE: Self =
-        Self { hold: false, asked: false, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None };
+        Self { hold: false, asked: None, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None };
 
     fn busy(&self) -> bool {
         self.hold
-            || self.asked
+            || self.asked.is_some()
             || self.queued.is_some()
             || self.battle.is_some()
             || self.first_strike_was.is_some()
@@ -200,7 +200,7 @@ pub fn hold(on: bool) -> bool {
 pub fn go() -> bool {
     change(|d| match &mut d.battle {
         Some(b) if !b.go => !std::mem::replace(&mut b.go, true),
-        None if d.asked || d.queued.is_some() => !std::mem::replace(&mut d.go, true),
+        None if d.asked.is_some() || d.queued.is_some() => !std::mem::replace(&mut d.go, true),
         _ => false,
     })
 }
@@ -275,24 +275,31 @@ pub fn check(start: &Start, block: Option<&[u8]>, keep: u32) -> Result<Request, 
     Ok(Request { start: *start, block: block.map(Into::into), keep })
 }
 
+/// The starts accepted so far in this process. A job of an earlier one can still be on its way when the next is
+/// accepted (disarmed and armed again in one frame): the number tells them apart.
+static STARTS: AtomicU64 = AtomicU64::new(0);
+
 /// Takes `r` for the next frame boundary; `queue` hands the job over. One at a time.
 pub fn request(
     r: Request,
     queue: impl FnOnce(Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>) -> bool,
 ) -> Result<(), Refusal> {
-    if !ARMED.load(Ordering::Acquire) {
-        return Err(Refusal::Disarmed);
-    }
+    let number = STARTS.fetch_add(1, Ordering::Relaxed) + 1;
     change(|d| {
-        if d.asked || d.queued.is_some() {
+        if !ARMED.load(Ordering::Acquire) {
+            return Err(Refusal::Disarmed);
+        }
+        if d.asked.is_some() || d.queued.is_some() {
             return Err(Refusal::Pending);
         }
-        d.asked = true;
+        d.asked = Some(number);
         d.go = false;
         Ok(())
     })?;
-    let job = move |e: &mut Exec| match begin(e, r) {
-        Ok(scene) => Ok(format!("battle drive: asked for {scene:#x}")),
+    let job = move |e: &mut Exec| match begin(e, r, number) {
+        Ok(Some(scene)) => Ok(format!("battle drive: asked for {scene:#x}")),
+        // whoever cancelled it has asked for another one: a refusal told now would be taken for that one's
+        Ok(None) => Ok("battle drive: a cancelled start was dropped".into()),
         Err(why) => {
             refused(e, why);
             Err(format!("battle drive refused: {why:?}"))
@@ -301,7 +308,7 @@ pub fn request(
     if queue(Box::new(job)) {
         return Ok(());
     }
-    change(|d| d.asked = false);
+    change(|d| d.asked.take_if(|n| *n == number));
     Err(Refusal::NoGame)
 }
 
@@ -346,19 +353,29 @@ fn formation(mem: &impl ffx_bridge::Mem) -> Formation {
     (SCENE_FIELD_INDEX.get(mem), group, slot)
 }
 
-/// The boundary job: everything up to the game's own request for the battle. The label it asked for.
-fn begin(e: &mut Exec, r: Request) -> Result<u32, Refusal> {
-    // disarmed since: the request went with it
-    if !std::mem::take(&mut drive().asked) || !ARMED.load(Ordering::Acquire) {
-        change(|_| ());
-        return Err(Refusal::Disarmed);
+/// The boundary job of start `number`: everything up to the game's own request for the battle. The label it asked for;
+/// `None`, with nothing done, when another start has taken its place.
+fn begin(e: &mut Exec, r: Request, number: u64) -> Result<Option<u32>, Refusal> {
+    let asked = change(|d| match d.asked {
+        Some(n) if n != number => None,
+        now => {
+            d.asked = None;
+            Some(now.is_some())
+        }
+    });
+    match asked {
+        None => return Ok(None),
+        // disarmed since: the request went with it
+        Some(false) => return Err(Refusal::Disarmed),
+        Some(true) if !ARMED.load(Ordering::Acquire) => return Err(Refusal::Disarmed),
+        Some(true) => {}
     }
     let done = ready(e).and_then(|()| ask(e, &r));
     change(|d| match done {
         Ok((formation, was)) => {
             d.first_strike_was.get_or_insert(was);
             d.queued = Some(Queued { start: r.start, formation });
-            Ok(r.start.scene)
+            Ok(Some(r.start.scene))
         }
         Err(why) => Err(why),
     })
@@ -1038,28 +1055,75 @@ pub(super) mod tests {
 
     #[test]
     fn a_developer_save_waits_until_the_battle_is_left() {
+        use super::super::LeaveFirst::{GameOver, Go, Wait};
         use super::super::leave_first;
+        use ffx_battle::battle_end::bridge::END_GAME_OVER;
+        use ffx_battle::menu::bridge::END_FORCED;
         let _one = fresh();
         let mut e = in_field();
         let shared = std::sync::Arc::clone(e.shared());
-        assert!(arm(0) && !leave_first(&shared), "no battle");
+        assert!(arm(0));
+        assert_eq!(leave_first(&shared), Go, "no battle");
         loading(&mut e, 0x01);
         steps(&mut e, 100);
         assert_eq!(STATUS.get(&e.mem()), 0x16);
-        assert!(leave_first(&shared));
+        assert_eq!(leave_first(&shared), Wait);
         steps(&mut e, 3);
         assert_eq!((STATUS.get(&e.mem()), kinds(0).last()), (1, Some(&(EVENT_ABANDONED, [0; 3]))));
         // it runs now, and is asked to end as an escape
-        assert!(leave_first(&shared));
-        assert_eq!((STATUS.get(&e.mem()), ffx_battle::menu::bridge::END_FORCED.get(&e.mem())), (2, 3));
+        assert_eq!(leave_first(&shared), Wait);
+        assert_eq!((STATUS.get(&e.mem()), END_FORCED.get(&e.mem())), (2, 3));
+        // the party fell: until the game says it is a game over, the battle ends by itself
+        END_FORCED.set(&mut e.mem(), 1);
+        STATUS.set(&mut e.mem(), 0x18);
+        assert_eq!(leave_first(&shared), Wait);
+        // the Game Over screen ends when the player says so, and nothing here touches it
+        END_GAME_OVER.set(&mut e.mem(), 1);
+        for status in [0x19, 0x1e] {
+            STATUS.set(&mut e.mem(), status);
+            assert_eq!(leave_first(&shared), GameOver);
+            assert_eq!((STATUS.get(&e.mem()), END_FORCED.get(&e.mem())), (status, 1));
+        }
         end_battle(&mut e);
         STATUS.set(&mut e.mem(), 0);
-        assert!(!leave_first(&shared), "over");
+        assert_eq!(leave_first(&shared), Go, "over, whatever the flag still says");
+        END_GAME_OVER.set(&mut e.mem(), 0);
         // with the tap off nothing is changed
         disarm();
         STATUS.set(&mut e.mem(), 1);
-        assert!(!leave_first(&shared));
+        assert_eq!(leave_first(&shared), Go);
         assert_eq!(STATUS.get(&e.mem()), 1);
+    }
+
+    #[test]
+    fn a_start_that_was_cancelled_never_runs_for_the_next_one() {
+        let _one = fresh();
+        let mut e = in_field();
+        let (a, block, own) = (host_start(), host_block(), live(&e));
+        let b = Start { rnd: 77, first_strike: 2, ..a };
+        let other: Vec<u8> = block.iter().map(|x| x ^ 0x55).collect();
+        let ask = |s: &Start, block: &[u8]| {
+            let mut job = None;
+            let taken = request(check(s, Some(block), 0).unwrap(), |j| {
+                job = Some(j);
+                true
+            });
+            assert_eq!(taken, Ok(()));
+            job.unwrap()
+        };
+        assert!(arm(0));
+        let first = ask(&a, &block);
+        disarm();
+        assert!(arm(0));
+        let second = ask(&b, &other);
+        assert!(first(&mut e).unwrap().contains("cancelled"));
+        assert!(live(&e) == own, "a cancelled start wrote its block");
+        assert_eq!((EXE.get(&e.mem()), told(0)), (0, vec![]));
+        second(&mut e).unwrap();
+        assert!(live(&e) == other);
+        process(&mut e);
+        assert_eq!(start_into(None).unwrap().rnd, 77);
+        assert!(kinds(0).is_empty(), "{:?}", kinds(0));
     }
 
     #[test]

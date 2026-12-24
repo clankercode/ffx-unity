@@ -92,6 +92,32 @@ namespace FFXU.Modding
         }
 
         /// <summary>
+        /// Waits until ability <paramref name="cmd"/>'s row on character <paramref name="chr"/>'s pages reads, for at most
+        /// <paramref name="seconds"/>: a read without that row (not there yet, or not whole) is asked again. Null when it
+        /// never came.
+        /// </summary>
+        public static IEnumerator ReadingAbility(GameHost host, int chr, int cmd, double seconds, Action<JObject> row) =>
+            ReadingAbility(() => Section(host, "abilities:" + chr), cmd, () => Time.realtimeSinceStartupAsDouble, seconds, row);
+
+        /// <summary><see cref="ReadingAbility(GameHost, int, int, double, Action{JObject})"/> on a clock of its own (the EditMode tests).</summary>
+        internal static IEnumerator ReadingAbility(Func<JObject> section, int cmd, Func<double> now, double seconds, Action<JObject> row) =>
+            Reading(() => Ability(section(), cmd), now, seconds, row);
+
+        /// <summary>
+        /// The row of ability <paramref name="cmd"/> in an <c>abilities:N</c> section; null while the read is not there
+        /// or not whole yet (a page or a row that is null, a row that does not say whether it is learned), and when the
+        /// ability is on none of the character's pages.
+        /// </summary>
+        public static JObject Ability(JObject section, int cmd)
+        {
+            foreach (var tab in Rows(section, "tabs"))
+                foreach (var row in Rows(tab as JObject, "abilities"))
+                    if (row is JObject a && a["cmd"]?.Type == JTokenType.Integer && (int)a["cmd"] == cmd)
+                        return a["learned"]?.Type == JTokenType.Boolean ? a : null;
+            return null;
+        }
+
+        /// <summary>
         /// For a FAIL line: what the last read that came back without an answer answered; "" when the last read came
         /// back. A self-test adds it to its FAIL detail.
         /// </summary>

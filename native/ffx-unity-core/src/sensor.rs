@@ -550,11 +550,10 @@ pub fn observe(shared: &Arc<Shared>) {
     }));
 }
 
-/// Test-only: serialises the tests of this binary that set or read the global
-/// `ALWAYS_SENSOR`: the `sensor::tests` that set it, and
-/// `abi::core::tests::c_header_calls_the_library`, whose C smoke (`smoke.c`)
-/// toggles it, in parallel with the other unit tests. Hold the guard for the
-/// whole test.
+/// Test-only: serialises the `sensor::tests` that set or read the global
+/// `ALWAYS_SENSOR`, in parallel with the other unit tests. Hold the guard for
+/// the whole test. (The C smoke, `smoke.c`, toggles it too, in a process of
+/// its own.)
 #[cfg(test)]
 pub(crate) fn always_sensor_test_lock() -> std::sync::MutexGuard<'static, ()> {
     ALWAYS_SENSOR_TEST_LOCK
@@ -573,7 +572,7 @@ mod tests {
     use std::sync::MutexGuard;
 
     /// Deterministic default-Off reader for unit tests so parallel tests never
-    /// race with `smoke.c` toggling the global `ALWAYS_SENSOR` atomic.
+    /// race with the ones that toggle the global `ALWAYS_SENSOR` atomic.
     fn read(source: &Fake, update: u32) -> State {
         super::read_with_always_sensor(source, update, false)
     }

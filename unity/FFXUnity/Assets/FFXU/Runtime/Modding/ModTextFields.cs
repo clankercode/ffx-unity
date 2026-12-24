@@ -4,6 +4,8 @@ using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Modding
@@ -40,11 +42,16 @@ namespace FFXU.Modding
         /// <summary>How long a mod must have asked for nothing before its asks are heard again, once the player left its field.</summary>
         internal const double QuietSeconds = 1;
 
-        /// <summary>The last character typed into a field, or the last frame the game ran in, whichever is later.</summary>
+        /// <summary>The last key a field got (any but Esc, Enter and Tab), or the last frame the game ran in, whichever is later.</summary>
         private double _typedAt;
 
         /// <summary>How long the player must have typed nothing before a field gives the keys to the stopped game's screen.</summary>
         internal const double StoppedSeconds = 1;
+
+        /// <summary>The keys that were down when a field got the keys, until they are up or another key goes down (lane B610).</summary>
+        private readonly List<Key> _heldBefore = new List<Key>(8);
+        /// <summary>The Input System's update they were read in: "pressed this frame" is counted in those.</summary>
+        private uint _heldUpdate;
 
         /// <summary>The windows' clock (seconds), set each frame before they are laid out.</summary>
         internal double Now;
@@ -148,6 +155,7 @@ namespace FFXU.Modding
 
         private void Typed(Field f, string text)
         {
+            _typedAt = Now; // a paste too
             Look(f);
             int caret = f.Box.cursorIndex;
             string clean = ModTextInput.Clean(text, f.Input.Max);
@@ -169,7 +177,9 @@ namespace FFXU.Modding
 
         private void KeyDown(Field f, KeyDownEvent e)
         {
-            if (e.character != '\0' && !char.IsControl(e.character)) _typedAt = Now;
+            if (BugReportUp) return;
+            if (!EndsALine(e)) _typedAt = Now;
+            if (RepeatsAHeldKey()) { Swallow(e); return; }
             if (f.Input.Password && Copies(e)) { Swallow(e); return; }
             if (Composing) return; // an input method is composing: Enter, Tab and Esc are its own
             switch (e.keyCode)
@@ -182,6 +192,57 @@ namespace FFXU.Modding
             bool control = e.character != '\0' && char.IsControl(e.character);
             bool plain = e.keyCode == KeyCode.None && control; // a key's second event, with its character alone
             if (plain) Swallow(e);
+        }
+
+        /// <summary>Esc, Enter or Tab, by the key or by its second event, which has the character alone. Every other key is
+        /// typing: a held Backspace and the caret's keys too.</summary>
+        private static bool EndsALine(KeyDownEvent e) => e.keyCode == KeyCode.None
+            ? e.character is '\u001b' or '\n' or '\r' or '\u0003' or '\t'
+            : e.keyCode is KeyCode.Escape or KeyCode.Return or KeyCode.KeypadEnter or KeyCode.Tab;
+
+        /// <summary>A field gets the keys from the game: what is down now was not pressed for it (the bound key that opened a
+        /// chat, a key the player walks with), and the keyboard goes on repeating it.</summary>
+        private void NoteHeldKeys()
+        {
+            _heldBefore.Clear();
+            _heldUpdate = InputState.updateCount;
+            if (Keyboard.current is not { } k) return;
+            var all = k.allKeys;
+            for (int i = 0; i < all.Count; i++)
+            {
+                // (asked first: the first read turns on the count of presses shorter than a frame)
+                if (CanRepeat(all[i]) && (all[i].wasPressedThisFrame || all[i].isPressed)) _heldBefore.Add(all[i].keyCode);
+            }
+        }
+
+        /// <summary>Not Shift and its like, and not the Input System's "an input method is on", which is in the list as a key.</summary>
+        private static bool CanRepeat(KeyControl key) => key != null && !key.synthetic && !IntroSkipRules.IsModifierOrSystemKey(key.keyCode);
+
+        /// <summary>A key event now is the repeat of a key held since before the field had the keys. A keyboard repeats only
+        /// the key pressed last, so the first key to go down after that ends it, whatever else is still held.</summary>
+        private bool RepeatsAHeldKey()
+        {
+            if (_heldBefore.Count == 0) return false;
+            if (Keyboard.current is not { } k) { _heldBefore.Clear(); return false; }
+            bool later = InputState.updateCount != _heldUpdate;
+            var all = k.allKeys;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var key = all[i];
+                if (!CanRepeat(key) || !(later && key.wasPressedThisFrame) && !(key.isPressed && !_heldBefore.Contains(key.keyCode))) continue;
+                _heldBefore.Clear();
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>Each frame, after its key events: a key that went up is no longer held. (Its last repeat may have come in
+        /// this very frame.)</summary>
+        private void ReadHeldKeys()
+        {
+            if (BugReportUp || !RepeatsAHeldKey()) return;
+            var k = Keyboard.current;
+            for (int i = _heldBefore.Count - 1; i >= 0; i--) if (!k[_heldBefore[i]].isPressed) _heldBefore.RemoveAt(i);
         }
 
         /// <summary>Enter: the mod hears it once a press, and the field keeps the keys unless the mod does something about it.</summary>
@@ -239,6 +300,7 @@ namespace FFXU.Modding
         private void Enter(Field f)
         {
             if (_focused == f && HasKeys(f)) return;
+            if (_focused == null) NoteHeldKeys(); // from field to field the typing goes on
             _focused = f; // before the old field hears of it: the keys go from one to the other without being let go
             FfxuKeys.FocusField(f.Box); // inside an event the change is still to come: Settle checks that it did
             f.Box.SelectRange(f.Box.value.Length, f.Box.value.Length);
@@ -363,12 +425,14 @@ namespace FFXU.Modding
 
         private static bool OnScreen(ModWindows view, ModWindow w) => view.IsShown(w) && !w.Collapsed;
 
+        private static bool BugReportUp => FfxuKeys.BugReportUpOverrideForTest != null ? FfxuKeys.BugReportUpOverrideForTest() : BugReports.Active;
+
         /// <summary>Nothing of FFXU's holds the player's input or types with it: no screen or dialog, not the Esc menu (a
         /// "pc_menu" window is on the screen over it), not the screen of a game that stopped.</summary>
         private bool InputFree()
         {
             var host = HostForTest != null ? HostForTest : GameHost.Instance;
-            return (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.ScreenInputFree() && !FfxuKeys.BindingKey();
+            return !BugReportUp && (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.ScreenInputFree() && !FfxuKeys.BindingKey();
         }
 
         // ---- the mouse and the pad -------------------------------------------------------------------------------------
@@ -446,6 +510,7 @@ namespace FFXU.Modding
         internal void Settle(ModWindows view)
         {
             if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
+            ReadHeldKeys();
             ReadMouse();
             LeaveStopped();
             // a movie or the Esc menu took the window away: with focus = true it has the keys again when it is back
@@ -464,7 +529,7 @@ namespace FFXU.Modding
             // (not from its FocusOut: a blur in the middle of a change of focus would undo the change)
             for (int i = 0; i < _fields.Count; i++)
                 if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
-            if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
+            if (_focused is { } on && (BugReportUp || !HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
             _kept = _focused;
         }
 

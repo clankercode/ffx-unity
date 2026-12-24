@@ -53,6 +53,29 @@ namespace FFXU.Runtime.UI
             return ClampSize(startSize + (pointerNow - pointerStart), min, max, avail);
         }
 
+        /// <summary>
+        /// Lane B610: how much a window's size changes for each unit the pointer moves, so its free edge goes with the
+        /// pointer. <paramref name="column"/> and <paramref name="row"/> say what of the window is pinned: 0 its left (top)
+        /// edge, 1 its middle, 2 its right (bottom) edge. Pinned at the far edge it grows as the pointer moves back; pinned
+        /// at the middle both edges move, so it grows by twice the pointer's way.
+        /// </summary>
+        public static Vector2 Grow(int column, int row) => new Vector2(Grow(column), Grow(row));
+        private static float Grow(int pin) => pin == 2 ? -1f : pin == 1 ? 2f : 1f;
+
+        /// <summary><see cref="Step(Vector2, Vector2, Vector2, Vector2, Vector2, Vector2)"/> for a window that is not pinned by
+        /// its top-left corner: <paramref name="grow"/> is its <see cref="Grow(int, int)"/>.</summary>
+        public static Vector2 Step(
+            Vector2 startSize,
+            Vector2 pointerStart,
+            Vector2 pointerNow,
+            Vector2 min,
+            Vector2 max,
+            Vector2 avail,
+            Vector2 grow)
+        {
+            return ClampSize(startSize + Vector2.Scale(pointerNow - pointerStart, grow), min, max, avail);
+        }
+
         /// <summary>The room a window has in its layer: the layer minus the window's top-left and the drag's margin,
         /// so a resize keeps the window whole where it sits (anchored, dragged or over a battler).</summary>
         public static Vector2 Available(Vector2 layerSize, Vector2 topLeft, float margin)
@@ -76,9 +99,10 @@ namespace FFXU.Runtime.UI
             Func<Vector2> available,
             Action<Vector2> onMove,
             Action<Vector2>? onDrop = null,
-            float threshold = WindowDrag.DefaultThreshold)
+            float threshold = WindowDrag.DefaultThreshold,
+            Func<Vector2>? grow = null)
         {
-            return new Controller(handle, target, boundsProvider, canResize, minSize, maxSize, available, onMove, onDrop, threshold);
+            return new Controller(handle, target, boundsProvider, canResize, minSize, maxSize, available, onMove, onDrop, threshold, grow);
         }
 
         /// <summary>Live pointer-event controller attached to one resize grip. Zero allocations while idle.</summary>
@@ -91,10 +115,11 @@ namespace FFXU.Runtime.UI
             private readonly Action<Vector2> _onMove;
             private readonly Action<Vector2>? _onDrop;
             private readonly float _threshold;
+            private readonly Func<Vector2>? _grow;
 
             private bool _pressed, _dragging, _detached, _hasPointer;
             private int _pointerId;
-            private Vector2 _startSize, _pointerStart, _lastSize, _lastPointer;
+            private Vector2 _startSize, _pointerStart, _lastSize, _lastPointer, _growNow = Vector2.one;
 
             /// <summary>True while an active resize is in progress (pointer moved past threshold).</summary>
             public bool IsResizing => _dragging;
@@ -109,9 +134,11 @@ namespace FFXU.Runtime.UI
                 Func<Vector2> available,
                 Action<Vector2> onMove,
                 Action<Vector2>? onDrop,
-                float threshold)
+                float threshold,
+                Func<Vector2>? grow)
             {
                 _handle = handle;
+                _grow = grow;
                 _target = target;
                 _boundsProvider = boundsProvider;
                 _canResize = canResize;
@@ -154,6 +181,7 @@ namespace FFXU.Runtime.UI
                 _hasPointer = true;
                 _pointerId = e.pointerId;
                 _startSize = CurrentSize();
+                _growNow = _grow?.Invoke() ?? Vector2.one; // the pinned edges stay the same ones for the whole drag
                 _lastSize = _startSize;
                 _pointerStart = LocalPointer(bounds, e.position);
                 _lastPointer = _pointerStart;
@@ -174,7 +202,7 @@ namespace FFXU.Runtime.UI
                     _dragging = true;
                 }
                 e.StopPropagation();
-                Vector2 next = Step(_startSize, _pointerStart, now, _minSize(), _maxSize(), _available());
+                Vector2 next = Step(_startSize, _pointerStart, now, _minSize(), _maxSize(), _available(), _growNow);
                 _lastSize = next;
                 _onMove(next);
             }
@@ -189,7 +217,7 @@ namespace FFXU.Runtime.UI
             {
                 if (!_pressed || !_hasPointer) return;
                 _startSize.y = height;
-                _lastSize = Step(_startSize, _pointerStart, _lastPointer, _minSize(), _maxSize(), _available());
+                _lastSize = Step(_startSize, _pointerStart, _lastPointer, _minSize(), _maxSize(), _available(), _growNow);
             }
 
             private void OnPointerUp(PointerUpEvent e)

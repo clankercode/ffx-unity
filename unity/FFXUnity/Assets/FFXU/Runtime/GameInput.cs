@@ -377,8 +377,8 @@ namespace FFXU.Runtime
             {
                 var pad = pads[p];
                 if (pad == null) continue;
-                left |= pad.leftTrigger.wasPressedThisFrame;
-                right |= pad.rightTrigger.wasPressedThisFrame;
+                left |= !ModWindowInput.LeftTrigger && pad.leftTrigger.wasPressedThisFrame; // lane B610
+                right |= !ModWindowInput.RightTrigger && pad.rightTrigger.wasPressedThisFrame;
             }
             if (left || right)
             {
@@ -679,6 +679,8 @@ namespace FFXU.Runtime
         internal static bool LastPollHadRealKey { get; private set; }
         internal static bool LastPollHadRealStick { get; private set; }
         internal static bool LastPollHadRealPadButton { get; private set; }
+        /// <summary>Wheel messages sent to the game (a mod window under the pointer keeps them: <see cref="ModWindowInput"/>).</summary>
+        internal static int WheelsSent { get; private set; }
         /// <summary>Count of left-mouse button press transitions sent to the game (for click-takeover verification).</summary>
         internal static int LeftMousePressesSent { get; private set; }
         /// <summary>Synthetic pad-0 packets sent (review: a player who never clicks must send none, so slot 0 never
@@ -1527,7 +1529,11 @@ namespace FFXU.Runtime
                 bool rawWindows = Application.platform is RuntimePlatform.WindowsPlayer or RuntimePlatform.WindowsEditor
                     && InputSystem.settings.scrollDeltaBehavior == InputSettings.ScrollDeltaBehavior.KeepPlatformSpecificInputRange;
                 int wheel = Mathf.RoundToInt(mouse.scroll.ReadValue().y * (rawWindows ? 1f : 120f));
-                if (wheel != 0) game.MouseInput(new MouseEvent { Kind = MouseEvent.Wheel, Dy = wheel });
+                if (wheel != 0 && !ModWindowInput.Wheel) // lane B610: over a mod window it is the window's
+                {
+                    WheelsSent++;
+                    game.MouseInput(new MouseEvent { Kind = MouseEvent.Wheel, Dy = wheel });
+                }
             }
             else if (_mouseInside) game.MouseExited();
             _mouseInside = inside;
@@ -1661,6 +1667,11 @@ namespace FFXU.Runtime
                 if (active)
                 {
                     var raw = ReadPad(_pads[i]);
+                    // lane B610: what a mod window takes of the pad never reaches the game; a trigger it took stays from the
+                    // game until it is let go
+                    if (ModWindowInput.RightStick) raw.ThumbRX = raw.ThumbRY = 0;
+                    if (ModWindowInput.LeftTrigger && raw.LeftTrigger != 0) _blockedPads[i].LeftTrigger = 1;
+                    if (ModWindowInput.RightTrigger && raw.RightTrigger != 0) _blockedPads[i].RightTrigger = 1;
                     // Lane B343: clear any previously blocked button that was released during this frame (even if
                     // re-pressed before frame end), before applying this frame's new withholds.
                     _blockedPads[i].Buttons &= (ushort)~sawRel;
