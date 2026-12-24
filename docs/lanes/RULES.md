@@ -336,12 +336,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   Work that cannot run twice as it is gets a fresh setup per block, outside the timed part (`Least(prepare, work)`),
   and several such works take their blocks in rounds, so one burst of load cannot sit on every block of one.
   Step-count asserts stay as they are, with one limit (lane B592): a bound under `ModBudget.MostInstructions` is a
-  speed assert in disguise whenever the call's time budget is worth about that many instructions. Every EditMode
-  test starts with a 500 ms load budget (`RealDataIsolation`), which a tight Lua loop spends in about 50 million
-  instructions in the editor, the cap itself: `AnEndlessLoopIsStoppedWithinItsBudget` and `NativeCapsStopPatternDos`
-  failed at exactly 50,000,000 (releases 277, 283, 284). Such a test accepts either stop, the cap or the clock, and
-  asserts what the budget guarantees; a stop the clock must make gets a budget that has already run out
-  (`TheClockAloneStopsAnEndlessLoop`). A bound that only says "does not hang" (200 ms and up, on work that should
+  speed assert in disguise whenever the call's time budget is worth about that many instructions (a tight Lua loop
+  runs the cap's 50 million in about half a second in the editor). Such a test accepts either stop, the cap or the
+  clock, and asserts what the budget guarantees; a stop the clock must make gets a budget that has already run out
+  (`TheClockAloneStopsAnEndlessLoop`). Every EditMode test starts with a mod load budget of a minute
+  (`RealDataIsolation.TestLoadBudgetMs`), so a loaded machine never stops a mod while it loads (release 291: 500 ms
+  did); a runaway is stopped by the cap, and a test about the budget sets its own. A fixture that loads bundled mods
+  ends its `CreateHost` in `host.BundledRunning()`, which fails with the mod's own error. A bound that only says "does not hang" (200 ms and up, on work that should
   take about 0 ms) may stay on the wall clock.
 
 ## Definition of done (a lane's deliverable)

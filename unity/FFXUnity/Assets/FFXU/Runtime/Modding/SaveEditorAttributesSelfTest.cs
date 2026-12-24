@@ -141,11 +141,11 @@ namespace FFXU.Modding
             // the match (the first live run of this step read the last row of the last page for an ability on page 1).
             int forgetCmd = -1, forgetTab = 0, forgetRow = 0;
             int pageNo = 0, rowNo = 0;
-            foreach (var tab in ab0["tabs"] ?? SaveEditorRead.None)
+            foreach (var tab in SaveEditorRead.Rows(ab0, "tabs"))
             {
                 pageNo++;
                 rowNo = 0;
-                foreach (var a in tab["abilities"] ?? SaveEditorRead.None)
+                foreach (var a in SaveEditorRead.Rows(tab as JObject, "abilities"))
                 {
                     rowNo++;
                     if (forgetCmd < 0 && (bool?)a["learned"] == false && (bool?)a["starting"] == false
@@ -293,25 +293,33 @@ namespace FFXU.Modding
             yield return Shot("07-abilities");
             lua.ClickCard(win, cards, forgetRow);
             yield return Wait(() => Learned(host, forgetCmd) == true, 6.0);
-            if (Learned(host, forgetCmd) != true) { Finish(false, $"ability 0x{forgetCmd:x4} was not taught"); yield break; }
+            // The verdict's own read: the row as it is now, asked again while the read is not whole (release 244 and 245
+            // read it half-built right after the "forget" edit).
+            JObject row = null;
+            IEnumerator ReadRow() => SaveEditorRead.ReadingAbility(host, Chr, forgetCmd, 3.0, json => row = json);
+            yield return ReadRow();
+            if (Learned(row) != true) { Finish(false, $"ability 0x{forgetCmd:x4} was not taught: {Said(row)}"); yield break; }
             yield return WaitCard(win, cards, forgetRow, "Learned");
-            bool? canForget = CanForget(host, forgetCmd);
-            Log($"ability '{ability}' (0x{forgetCmd:x4}): taught -> learned={Learned(host, forgetCmd)}; the game lets it go: {canForget}");
+            yield return ReadRow();
+            bool? canForget = (bool?)row?["can_forget"];
+            Log($"ability '{ability}' (0x{forgetCmd:x4}): taught -> learned={Learned(row)}; the game lets it go: {canForget}");
             // The game keeps an Overdrive and a starting ability; neither is on these pages unlearned, and the first
             // would be left taught here, so it is named if the game's data ever has one.
-            if (canForget != true) { Finish(false, $"the game keeps the taught ability 0x{forgetCmd:x4}: {KeptBecause(host, forgetCmd)}"); yield break; }
+            if (canForget != true) { Finish(false, $"the game keeps the taught ability 0x{forgetCmd:x4}: {Said(row)}"); yield break; }
             lua.ClickCard(win, cards, forgetRow);
             yield return Wait(() => Learned(host, forgetCmd) == false, 6.0);
             yield return WaitCard(win, cards, forgetRow, "-");
             yield return Shot("08-ability-forgotten");
-            Log($"ability '{ability}': forgotten -> learned={Learned(host, forgetCmd)}");
-            if (Learned(host, forgetCmd) != false) { Finish(false, $"ability 0x{forgetCmd:x4} was not forgotten"); yield break; }
+            yield return ReadRow();
+            Log($"ability '{ability}': forgotten -> learned={Learned(row)}");
+            if (Learned(row) != false) { Finish(false, $"ability 0x{forgetCmd:x4} was not forgotten: {Said(row)}"); yield break; }
             lua.ClickCard(win, cards, forgetRow);
             yield return Wait(() => Learned(host, forgetCmd) == true, 6.0);
             yield return WaitCard(win, cards, forgetRow, "Learned");
             yield return Shot("09-ability-learned-again");
-            Log($"ability '{ability}': learned again -> learned={Learned(host, forgetCmd)}");
-            if (Learned(host, forgetCmd) != true) { Finish(false, $"ability 0x{forgetCmd:x4} was not learned again"); yield break; }
+            yield return ReadRow();
+            Log($"ability '{ability}': learned again -> learned={Learned(row)}");
+            if (Learned(row) != true) { Finish(false, $"ability 0x{forgetCmd:x4} was not learned again: {Said(row)}"); yield break; }
 
             // 8. The Overdrive view: every mode, the one in use marked.
             openError = lua.RunActionButton(ModId, "attributes", "overdrive");
@@ -352,7 +360,8 @@ namespace FFXU.Modding
             // gear is still at least what was left (the check was written while the boot values were the bonus
             // alone); section 10 edits the game's own record a second time.
             int strEnd = Held(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp"), maxEnd = MaxHp(host);
-            bool? abEnd = Learned(host, forgetCmd);
+            yield return ReadRow();
+            bool? abEnd = Learned(row);
             Log($"after save+reload: Strength {strEnd} as the game holds it (was {strHeld}; before gear {Base(host, "strength")}, was {str0}),"
                 + $" HP {hpEnd}/{maxEnd} (was {hpHeld}/{maxHeld}), max HP before gear {mhpEnd} (left {mhp0 + 100}), ability '{ability}' learned={abEnd}");
             if (strEnd != strHeld || maxEnd != maxHeld || hpEnd != Math.Min(hpHeld, maxEnd) || mhpEnd < mhp0 + 100 || abEnd != true)
@@ -435,31 +444,15 @@ namespace FFXU.Modding
         /// <summary>A stat as the game holds it, with what is worn.</summary>
         private static int Held(GameHost host, string stat) => (int?)Stats(host, Chr)[stat] ?? -1;
 
-        private static bool? Learned(GameHost host, int cmd)
-        {
-            foreach (var tab in Abilities(host, Chr)["tabs"] ?? SaveEditorRead.None)
-                foreach (var a in tab["abilities"] ?? SaveEditorRead.None)
-                    if ((int?)a["cmd"] == cmd) return (bool?)a["learned"];
-            return null;
-        }
+        /// <summary>Whether Tidus has the ability; null while the read is not whole. For a wait to poll: a verdict reads
+        /// the row through <see cref="SaveEditorRead.ReadingAbility(GameHost, int, int, double, Action{JObject})"/>.</summary>
+        private static bool? Learned(GameHost host, int cmd) => Learned(SaveEditorRead.Ability(Abilities(host, Chr), cmd));
 
-        /// <summary>Whether the game lets a learned ability go, null when the ability is not on Tidus's pages.</summary>
-        private static bool? CanForget(GameHost host, int cmd)
-        {
-            var flag = RowOf(host, cmd)?["can_forget"];
-            return flag != null && flag.Type != JTokenType.Null ? (bool?)flag : null;
-        }
+        private static bool? Learned(JObject row) => (bool?)row?["learned"];
 
-        /// <summary>Why the game keeps a learned ability; null when it lets it go or the ability is not on Tidus's pages.</summary>
-        private static string KeptBecause(GameHost host, int cmd) => (string)RowOf(host, cmd)?["refuse"];
-
-        private static JToken RowOf(GameHost host, int cmd)
-        {
-            foreach (var tab in Abilities(host, Chr)["tabs"] ?? SaveEditorRead.None)
-                foreach (var a in tab["abilities"] ?? SaveEditorRead.None)
-                    if ((int?)a["cmd"] == cmd) return a;
-            return null;
-        }
+        /// <summary>The ability's row for a FAIL line: as the reader gave it, or that it never came whole.</summary>
+        private static string Said(JObject row) =>
+            row == null ? "its row did not read whole within 3 s" : row.ToString(Newtonsoft.Json.Formatting.None);
 
         private static string Comma(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
 

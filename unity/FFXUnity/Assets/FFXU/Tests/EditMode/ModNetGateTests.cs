@@ -122,8 +122,62 @@ namespace FFXU.Tests
         [Test]
         public void AHostWithoutANetworkRefuses() => Refused(new ModNetPlainServices(), ModHost.NetMissing);
 
+        /// <summary>Asked of the rule alone: nothing here may connect to it.</summary>
+        [TestCase("")]
+        [TestCase("  ")]
+        [TestCase(null)]
+        public void WithoutAnAddressOfThePlayersTheRelayIsThePublicOne(string saved)
+        {
+            var a = NetGate.Target(null, saved, false, out string why);
+            Assert.That(a, Is.Not.Null, why);
+            Assert.That((a.Scheme, a.Host, a.Port, a.Path), Is.EqualTo((NetScheme.Wss, "ffx-relay.xk.io", 443, "/ffxmp")));
+            Assert.That(NetGate.Target(null, "tcp://127.0.0.1:x", false, out why), Is.Null, "a bad address is an error, not the public relay");
+            Assert.That(why, Is.Not.Empty);
+        }
+
+        [TestCase(null, NetGate.AutomatedNoRelay)]
+        [TestCase("", NetGate.FlagEmpty)]
+        [TestCase(NetAddress.PublicRelay, NetGate.AutomatedNoRelay)]
+        public void AnAutomatedRunNeverGetsThePublicRelay(string flag, string expected)
+        {
+            foreach (string saved in new[] { "", NetAddress.PublicRelay })
+            {
+                Assert.That(NetGate.Target(flag, saved, true, out string why), Is.Null);
+                Assert.That(why, Is.EqualTo(expected));
+            }
+        }
+
+        /// <summary>With a relay built in, every run nobody plays has to count as one: batch runs and picture runs too.</summary>
+        [TestCase(false, 0, false, "game")]
+        [TestCase(false, 0, false, "game", "--mods", "--allow-network-mods", "--net-relay=tcp://127.0.0.1:1")]
+        [TestCase(true, 0, true, "game")]
+        [TestCase(false, 7, true, "game")]
+        [TestCase(false, 0, true, "game", "-batchmode")]
+        [TestCase(false, 0, true, "game", "--selftest-net")]
+        [TestCase(false, 0, true, "game", "--bench-log=x")]
+        [TestCase(false, 0, true, "game", "--map-shots=x")]
+        [TestCase(false, 0, true, "game", "--look-shot=x")]
+        [TestCase(false, 0, true, "game", "--lua-eval")]
+        public void ARunNobodyPlaysIsAutomatedForTheNetwork(bool batch, int devsave, bool automated, params string[] args) =>
+            Assert.That(ModRuntime.NetRunAutomated(batch, args, devsave), Is.EqualTo(automated));
+
         [Test]
-        public void NoRelayAddressRefuses() => Refused(new ModNetServices { Saved = "" }, NetGate.NoRelay);
+        public void NoTestCanDialARelayElsewhere()
+        {
+            Assert.Throws<InvalidOperationException>(() => new NetDialer(NetAddress.Parse("wss://relay.example/ffxmp", out _)));
+            Assert.DoesNotThrow(() => new NetDialer(NetAddress.Parse("ws://127.0.0.1:5/ffxmp", out _)));
+        }
+
+        [TestCase("wss://ffx-relay.xk.io/ffxmp", "ffx-relay.xk.io")]
+        [TestCase("wss://relay.example:8443/secret-t0ken", "relay.example:8443")]
+        [TestCase("ws://relay.example:80/ffxmp", "relay.example")]
+        [TestCase("ws://relay.example:443/ffxmp", "relay.example:443")]
+        [TestCase("tcp://10.0.0.4", "10.0.0.4")]
+        [TestCase("tcp://10.0.0.4:33334", "10.0.0.4:33334")]
+        [TestCase("tcp://[::1]:400", "[::1]:400")]
+        [TestCase("tcp://[::1]", "[::1]")]
+        public void ARelayIsShownAsItsHostAndAPortOfItsOwn(string text, string shown) =>
+            Assert.That(NetAddress.Parse(text, out _).Display, Is.EqualTo(shown));
 
         [Test]
         public void ABadRelayAddressRefusesWithItsReason() =>
