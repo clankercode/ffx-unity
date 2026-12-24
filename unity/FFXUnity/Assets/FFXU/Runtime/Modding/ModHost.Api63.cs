@@ -18,7 +18,7 @@ namespace FFXU.Modding
     {
         /// <summary>A game is running and was read.</summary>
         public bool Valid;
-        /// <summary>The game's own switch; nobody wears No Encounters.</summary>
+        /// <summary>The game's own switches, the field scripts' included; nobody wears No Encounters.</summary>
         public bool Game, Gear;
         /// <summary>The player's booster: 0 none, 1 normal, 2 frequent (which does not ask the gear).</summary>
         public int Mode;

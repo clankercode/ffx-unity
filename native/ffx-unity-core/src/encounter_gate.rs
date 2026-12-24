@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ffx_battle::minor::bridge::ENCOUNT_ON;
 use ffx_battle::process::bridge::{BATTLE_ENABLE, ENCOUNT_MODE, FORCED_ON, FORCED_ON2, GROUP_INDEX, SLOT_INDEX};
 use ffx_battle::state::bridge::{EXE, FIELD_INDEX};
+use ffx_bridge::Mem as _;
 use ffx_host::arena::{Arena, ArenaMem};
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
@@ -39,6 +40,10 @@ use ffx_host::table::{Args, Conv, Link, Ret, Table};
 const ENCOUNT_EXE: u32 = 0x0078_0d10;
 /// `MsBattleExe(mode, field, group, slot)` (cdecl): a battle starts (mode 0: from the field).
 const BATTLE_EXE: u32 = 0x0078_1020;
+
+/// Ctrl work 0's `+0x210` and `g_SaveData + 0x13`: see [`scripts_allow`].
+const CTRL0_FLAGS: u32 = 0x0132_5db0;
+const SAVE_BATTLE_STATUS: u32 = 0x0112_caa3;
 
 /// How long a wish holds after the frontend last said it.
 pub const LEASE_MS: u64 = 10_000;
@@ -49,7 +54,7 @@ pub const HOLD_MS: u64 = 8_000;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Status {
-    /// `g_BattleEnable`: the game's own switch.
+    /// The game's own switches: `g_BattleEnable`, and those of the field's scripts ([`scripts_allow`]).
     pub game_on: u32,
     /// `g_EncountMode`: the player's booster (0 none, 1 normal, 2 frequent).
     pub mode: u32,
@@ -168,10 +173,18 @@ fn scene(mem: &ArenaMem) -> Scene {
     (FIELD_INDEX.get(mem), GROUP_INDEX.get(mem), SLOT_INDEX.get(mem))
 }
 
+/// Whether the field's scripts let a step count, as `AtelUpdateBattleStatus` asks before it calls the roll: bit 0 of
+/// ctrl work 0's `+0x210` (native 0x00aa, which 58 shipped events use; a room's set-up puts it on), and bit 1 or 2 of
+/// `g_SaveData + 0x13` (native 0x00e2: the title's and test events' only; every script pass puts bit 1 on again first).
+fn scripts_allow(mem: &ArenaMem) -> bool {
+    mem.read::<u32>(CTRL0_FLAGS) & 1 != 0 && mem.read::<u8>(SAVE_BATTLE_STATUS) & 6 != 0
+}
+
 /// The game's switches as they stand, and the wish.
 pub fn status(arena: &Arc<Arena>) -> Status {
     let mem = ArenaMem { arena: Arc::clone(arena) };
-    let (game_on, mode, gear_on) = (BATTLE_ENABLE.get(&mem) != 0, ENCOUNT_MODE.get(&mem), ENCOUNT_ON.get(&mem) != 0);
+    let game_on = BATTLE_ENABLE.get(&mem) != 0 && scripts_allow(&mem);
+    let (mode, gear_on) = (ENCOUNT_MODE.get(&mem), ENCOUNT_ON.get(&mem) != 0);
     // a room change took the request back: nothing is held any more
     let (asks, scene) = (EXE.get(&mem) == 1, scene(&mem));
     let now = now_ms();
@@ -333,6 +346,8 @@ mod tests {
         BATTLE_ENABLE.set(&mut mem, 1);
         ENCOUNT_MODE.set(&mut mem, 1);
         ENCOUNT_ON.set(&mut mem, 1);
+        mem.write(CTRL0_FLAGS, 1u32);
+        mem.write(SAVE_BATTLE_STATUS, 2u8);
         put_table(&e);
         e
     }
@@ -359,6 +374,30 @@ mod tests {
         want(0);
         assert!(step(&mut e));
         assert_eq!(status(e.arena()).off, 0);
+    }
+
+    /// Set by the functions behind the scripts' natives 0x00aa and 0x00e2, on the game's own ports.
+    #[test]
+    fn a_field_scripts_switch_is_the_games_word_too() {
+        const SET_STATUS: u32 = 0x0086_f3d0; // Native_00aa_SetBattleStatus
+        const SET_STATUS_SYS: u32 = 0x0086_f430; // Native_00e2_SetBattleStatusSys
+        let _one = fresh();
+        let mut e = crate::test_support::test_exec(ffx_host::ports::table());
+        BATTLE_ENABLE.set(&mut e.mem(), 1);
+        for f in [SET_STATUS, SET_STATUS_SYS] {
+            e.call_cdecl(f, &[1]).unwrap();
+        }
+        assert_eq!(status(e.arena()).game_on, 1);
+        for f in [SET_STATUS, SET_STATUS_SYS] {
+            e.call_cdecl(f, &[0]).unwrap();
+            assert_eq!(status(e.arena()).game_on, 0, "{f:#x}: a script has them off");
+            assert_eq!(BATTLE_ENABLE.get(&e.mem()), 1, "in a word of its own");
+            e.call_cdecl(f, &[1]).unwrap();
+            assert_eq!(status(e.arena()).game_on, 1, "{f:#x}");
+        }
+        // the roll takes the byte's other bit (AtelGetBattleStatusDummyEnc) as well
+        e.mem().write(SAVE_BATTLE_STATUS, 4u8);
+        assert_eq!(status(e.arena()).game_on, 1);
     }
 
     #[test]
