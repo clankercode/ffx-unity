@@ -16,6 +16,7 @@ mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_comple
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod editors; // lane B138 (kernel-text-editor)
+mod encounters; // lane B614 (mp-encounters)
 mod enemy_editor; // lane B134 (enemy-editor)
 mod mods; // lane B134 (enemy-editor)
 mod shatter; // lane B23 (screen-passes)

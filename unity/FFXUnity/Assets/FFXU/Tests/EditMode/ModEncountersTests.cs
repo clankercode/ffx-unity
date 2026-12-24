@@ -1,0 +1,241 @@
+// FFXU (lane B614, mp-encounters): mod API 63: shared_battle in mod.toml, who may steer random battles, and every way out
+// (stop, error, reload, switched off, mods off, the player's switch off), so that no mod can leave the player without them.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using FFXU.Interop;
+using FFXU.Modding;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    public sealed class ModEncountersTests
+    {
+        /// <summary>The runtime's side: the switches a test sets, and what the host wants of the game.</summary>
+        private class Services : ModNetServices, IModEncounters
+        {
+            public ModEncounterSwitches Now = new ModEncounterSwitches { Valid = true, Game = true, Gear = true, Mode = 1 };
+            public bool Off, WasOff;
+            public int Said;
+            public ModEncounterSwitches Encounters() => Now;
+            public void WantEncounters(bool off) { Off = off; WasOff |= off; Said++; }
+        }
+
+        private const string Shared = "net = true\nshared_battle = true\n";
+        private const string Say = "local function say(...) local t = {...} for i = 1, select('#', ...) do t[i] = tostring(t[i]) end "
+            + "ffxu.log(table.concat(t, ' ')) end\n";
+
+        private string _dir;
+        private Services _services;
+        private ModHost _host;
+        private readonly Dictionary<string, bool> _choice = new Dictionary<string, bool>();
+
+        [SetUp]
+        public void MakeFolder()
+        {
+            _dir = Path.Combine(Path.GetTempPath(), "ffxu-b614-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_dir);
+            _choice.Clear();
+            Use(new Services());
+        }
+
+        [TearDown]
+        public void RemoveFolder()
+        {
+            _host.UnloadAll();
+            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        }
+
+        private void Use(IModServices services)
+        {
+            _services = services as Services;
+            _host = new ModHost(services, new ModState { Map = 7, Update = 1 }, id => _choice.TryGetValue(id, out bool on) ? on : (bool?)null, () => 0);
+        }
+
+        private static string Toml(string id, int api, string extra) =>
+            $"id = \"{id}\"\nname = \"Mod {id}\"\nversion = \"1.0\"\napi = {api}\n{extra}";
+
+        private void Write(string lua, string id = "enc-mod", int api = 63, string extra = Shared)
+        {
+            string folder = Path.Combine(_dir, id);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "mod.toml"), Toml(id, api, extra));
+            File.WriteAllText(Path.Combine(folder, "main.lua"), Say + lua);
+        }
+
+        private void Load(string lua, int api = 63, string extra = Shared)
+        {
+            Write(lua, "enc-mod", api, extra);
+            _host.LoadAll(_dir);
+            Assert.That(_host.Find("enc-mod").Running, Is.True, _host.Find("enc-mod").Error);
+        }
+
+        /// <summary>A frame of the runtime: what the host wants is said.</summary>
+        private bool Off() { _services.Off = false; _host.PollEncounters(); return _services.Off; }
+
+        private const string SetOff = "say('off', ffxu.encounters.set(false))\n";
+
+        // ---- mod.toml -------------------------------------------------------------------------------------------------
+
+        [Test]
+        public void SharedBattleParsesAndIsOffByDefault()
+        {
+            Assert.That(ModManifest.Parse(Toml("a", 63, "net = true\n"), "a", out _).SharedBattle, Is.False);
+            Assert.That(ModManifest.Parse(Toml("a", 63, Shared), "a", out _).SharedBattle, Is.True);
+            Assert.That(ModManifest.Parse(Toml("a", 63, "shared_battle = false\n"), "a", out _).SharedBattle, Is.False);
+            Assert.That(ModManifest.Parse(Toml("a", 63, "net = true\nshared_battle = \"yes\"\n"), "a", out string error), Is.Null);
+            Assert.That(error, Is.EqualTo("mod.toml: 'shared_battle' must be true or false"));
+        }
+
+        [TestCase("shared_battle = true\n")]
+        [TestCase("net = false\nshared_battle = true\n")]
+        [TestCase("shared_battle = true\nnet = false\n")]
+        public void SharedBattleWithoutNetIsRefused(string extra)
+        {
+            Assert.That(ModManifest.Parse(Toml("a", 63, extra), "a", out string error), Is.Null);
+            Assert.That(error, Is.EqualTo("mod.toml: 'shared_battle' needs net = true"));
+        }
+
+        [Test]
+        public void ApiIsAtLeast63AndOlderModsSeeNoEncounters()
+        {
+            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(63));
+            Load("say('encounters', ffxu.encounters)", 62);
+            Assert.That(_services.Logs, Does.Contain("encounters nil"));
+        }
+
+        // ---- enabled ----------------------------------------------------------------------------------------------------
+
+        [Test]
+        public void EnabledNeedsNoPermissionAndSaysWhoSaysNo()
+        {
+            _services.Allowed = false;
+            Load("ffxu.on('update', function() say('enabled', ffxu.encounters.enabled()) end)", 63, "");
+            void Is_(string want)
+            {
+                _services.Logs.Clear();
+                _host.Fire(ModEvent.Update);
+                Assert.That(_services.Logs, Is.EqualTo(new[] { "enabled " + want }));
+            }
+            Is_("true");
+            _services.Now.Game = false; Is_("false game");
+            _services.Now.Game = true; _services.Now.Mode = 0; Is_("false player");
+            _services.Now.Mode = 1; _services.Now.Gear = false; Is_("false gear");
+            _services.Now.Mode = 2; Is_("true"); // ten times as many: the game does not ask the gear
+            _services.Now = default; Is_("nil the game is not running");
+        }
+
+        [Test]
+        public void EnabledNamesTheModThatSwitchedThemOff()
+        {
+            Load(SetOff + "say('enabled', ffxu.encounters.enabled())\nffxu.encounters.set(true)\nsay('again', ffxu.encounters.enabled())");
+            Assert.That(_services.Logs, Does.Contain("off true").And.Contain("enabled false enc-mod").And.Contain("again true"));
+        }
+
+        [Test]
+        public void AHostWithoutAGameSaysSo()
+        {
+            var plain = new ModNetServices();
+            Use(plain);
+            Load("say('enabled', ffxu.encounters.enabled())\nsay('set', ffxu.encounters.set(false))");
+            Assert.That(plain.Logs, Does.Contain("enabled nil " + ModHost.EncountersMissing).And.Contain("set false " + ModHost.EncountersMissing));
+        }
+
+        // ---- set: who may ----------------------------------------------------------------------------------------------
+
+        [Test]
+        public void SetNeedsTheKeyInModToml()
+        {
+            Load(SetOff, 63, "net = true\n");
+            Assert.That(_services.Logs, Does.Contain("off false " + ModHost.SharedNotAsked));
+            Assert.That(Off(), Is.False);
+        }
+
+        [Test]
+        public void SetNeedsThePlayersSwitch()
+        {
+            _services.Allowed = false;
+            Load(SetOff);
+            Assert.That(_services.Logs, Does.Contain("off false " + ModHost.NetOff));
+            Assert.That(Off(), Is.False);
+        }
+
+        [Test]
+        public void SetTakesABooleanOnly()
+        {
+            Load("say(pcall(ffxu.encounters.set)) say(pcall(ffxu.encounters.set, 0))");
+            Assert.That(_services.Logs.FindAll(l => l.StartsWith("false ")), Has.Count.EqualTo(2), string.Join("\n", _services.Logs));
+            Assert.That(Off(), Is.False);
+        }
+
+        [Test]
+        public void OffIsSaidEveryFrameWhileItIsWanted()
+        {
+            Load(SetOff);
+            _services.Said = 0;
+            Assert.That(Off(), Is.True);
+            Assert.That(Off(), Is.True);
+            Assert.That(_services.Said, Is.EqualTo(2), "the native side lets go of a wish nobody repeats");
+        }
+
+        [Test]
+        public void TwoModsEachHaveTheirOwnWish()
+        {
+            Write(SetOff, "one");
+            Write(SetOff, "two");
+            _host.LoadAll(_dir);
+            Assert.That(Off(), Is.True);
+            _host.StopModForTest("one");
+            Assert.That(Off(), Is.True, "the other still wants none");
+            _host.StopModForTest("two");
+            Assert.That(Off(), Is.False);
+        }
+
+        // ---- set: every way out ----------------------------------------------------------------------------------------
+
+        private void OutBy(Action way, string lua = SetOff)
+        {
+            Load(lua);
+            Assert.That(Off(), Is.True);
+            _services.Off = true;
+            way();
+            Assert.That(_services.Off, Is.False, "told at once, not at the next frame");
+            Assert.That(Off(), Is.False);
+        }
+
+        [Test] public void OutByTheMod() => OutBy(() => _host.Fire(ModEvent.Update), SetOff + "ffxu.on('update', function() ffxu.encounters.set(true) end)");
+        [Test] public void OutByAStop() => OutBy(() => _host.StopModForTest("enc-mod"));
+        [Test] public void OutByAnError() => OutBy(() => _host.Fire(ModEvent.Update), SetOff + "ffxu.on('update', function() error('x') end)");
+        [Test] public void OutByModsOff() => OutBy(() => _host.UnloadAll());
+        [Test] public void OutByAFolderThatIsGone() => OutBy(() => { Directory.Delete(Path.Combine(_dir, "enc-mod"), true); _host.Reload("enc-mod"); });
+        [Test] public void OutByAReload() => OutBy(() => { Write("say('new')"); _host.Reload("enc-mod"); });
+        [Test] public void OutByTheModsSwitch() => OutBy(() => { _choice["enc-mod"] = false; _host.SetEnabled("enc-mod", false); });
+
+        [Test]
+        public void OutByAnErrorWhileLoading()
+        {
+            Write(SetOff + "error('x')");
+            _host.LoadAll(_dir);
+            Assert.That(_host.Find("enc-mod").Running, Is.False);
+            Assert.That(_services.WasOff, Is.True, "the game was told before the error");
+            Assert.That(_services.Off, Is.False);
+            Assert.That(Off(), Is.False);
+        }
+
+        [Test]
+        public void OutByThePlayersSwitchAndNotBackByItself()
+        {
+            Load(SetOff);
+            _services.Allowed = false;
+            Assert.That(Off(), Is.False, "Allow network mods is off");
+            _services.Allowed = true;
+            Assert.That(Off(), Is.False, "the mod has to ask again");
+        }
+
+        // ---- the native side ---------------------------------------------------------------------------------------------
+
+        [Test]
+        public void TheStateIsTheHeadersSize() => Assert.That(Marshal.SizeOf<FfxGame.EncountersState>(), Is.EqualTo(16));
+    }
+}

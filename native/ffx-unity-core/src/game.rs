@@ -739,6 +739,7 @@ impl Game {
         crate::status_overdrive::reset();
         crate::mix::reset();
         crate::battle_sync::reset();
+        crate::encounter_gate::reset();
         crate::host_cost::set_telemetry_enabled(false);
         true
     }
@@ -1554,6 +1555,7 @@ fn run_game(
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
     census.track("battle_sync", &mut table, crate::battle_sync::register); // lane B603: the battle tap (before entry: its forced kind first)
     census.track("entry", &mut table, crate::entry::register); // lane B512: the story battles' entry effect (the swirl)
+    census.track("encounter_gate", &mut table, crate::encounter_gate::register); // lane B614: after battle_sync and entry, so it runs before them
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
     crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot
     crate::devboot::reset(); // lane B490: no developer save's rebuild waits at a new run
