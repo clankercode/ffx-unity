@@ -1210,6 +1210,332 @@ function shown() local n = 0 for h in pairs(figures) do if h.spec.visible ~= fal
             Assert.That(Lua(lua, "off"), Is.EqualTo("false"));
         }
 
+        // ---- Hunt (lib/hunt.lua) ----------------------------------------------------------------------------------------
+
+        /// <summary>The bench in a Hunt room: the hunt ticks before the fiends, as main.lua is to do it.</summary>
+        private const string HuntBench = Bench + @"
+Hunt = require('lib.hunt')
+pins = {}
+fiends = Fiends.new{ room = room, send = send, pose = function(id) return poses[id] end, own = function() return 0x30 end, api = api, random = dice, log = function(t) logs[#logs + 1] = t end }
+hunt = Hunt.new{ room = room, send = send, pose = function(id) return poses[id] end, fiends = fiends, pin = function(id) pins[#pins + 1] = id end, log = function(t) logs[#logs + 1] = t end }
+room.on = function(e, a) local id = type(a) == 'table' and a.id or a hunt:event(e, id) fiends:event(e, id) end
+function frame(ms) clock = clock + (ms or 16) work = hunt:tick(clock, state) + fiends:tick(clock, state) end
+function body() for h in pairs(figures) do if h.spec.name ~= '' and h.spec.name ~= '!' then return h end end end
+function hunter() return body() and body().spec.visible ~= false and body().spec.name .. ' ' .. body().spec.fiend or 'unseen' end
+";
+
+        /// <summary>A Hunt of <paramref name="host"/>'s with us (9) and the others; everybody stands far apart, and no fiend walks.</summary>
+        private Script Hunting(uint host, string settings = "{}", params FakeRelay.Member[] others)
+        {
+            var lua = Libraries(HuntBench);
+            var members = new[] { new FakeRelay.Member(host, "P" + host) }.Concat(host == 9 ? new FakeRelay.Member[0] : new[] { new FakeRelay.Member(9, "P9") }).Concat(others).ToArray();
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "Hunt", 3, 8, host, 9, settings, members), FakeRelay.ReplayDone(0));
+            foreach (var m in members) if (m.Id != 9) lua.DoString($"pose({m.Id}, {m.Id * 200}, 900)");
+            lua.DoString("run(200)");
+            Assert.That(Lua(lua, "tostring(fiends.on) .. ' ' .. tostring(fiends.broken) .. ' ' .. tostring(hunt.broken)"), Is.EqualTo("true nil nil"));
+            return lua;
+        }
+
+        private static FakeRelay.Member Who(uint id, byte role = 0, byte spectator = 0) =>
+            new FakeRelay.Member(id, "P" + id, spectator: spectator) { Role = role };
+
+        private static string Hunter(Script lua) => Lua(lua, "hunt.hunter");
+
+        [Test]
+        public void TheHunterIsWhoWantsToBeElseThePinElseTheFirstWhoDoesNotHost()
+        {
+            string Of(uint host, string settings, params FakeRelay.Member[] others) => Hunter(Hunting(host, settings, others));
+            Assert.That(Of(9, "{}", Who(7), Who(5)), Is.EqualTo("7"), "the first who is not the host");
+            Assert.That(Of(7, "{}", Who(5)), Is.EqualTo("9"), "we are");
+            Assert.That(Of(9, "{}", Who(3, spectator: 1), Who(5)), Is.EqualTo("5"), "who watches hunts nobody");
+            Assert.That(Of(9, "{\"fiend_master\":5}", Who(7), Who(5)), Is.EqualTo("5"), "the room's pin");
+            Assert.That(Of(9, "{\"fiend_master\":77}", Who(7), Who(5)), Is.EqualTo("7"), "a pin of somebody who left");
+            Assert.That(Of(9, "{\"fiend_master\":3}", Who(3, spectator: 1), Who(5)), Is.EqualTo("5"), "or who only watches now");
+            Assert.That(Of(9, "{\"fiend_master\":5}", Who(7), Who(5), Who(4, 1), Who(6, 1)), Is.EqualTo("4"), "who asks for it comes first");
+            Assert.That(Of(9, "{\"fiend_master\":9}", Who(7)), Is.EqualTo("9"), "the host may be it too");
+            Assert.That(Of(9, "{}"), Is.EqualTo("nil"), "nobody to hunt");
+        }
+
+        [Test]
+        public void TheHostPinsTheHunterSoThatANewHostChangesNothing()
+        {
+            var lua = Hunting(9, "{}", Who(7), Who(5));
+            lua.DoString("run(3000)");
+            Assert.That(Lua(lua, "pins[1] .. ' ' .. tostring(#pins < 4)"), Is.EqualTo("7 true"));
+            Feed(lua, FakeRelay.RoomUpdated(3, "{\"fiend_master\":7}"));
+            lua.DoString("run(600) pins = {} run(5000)");
+            Assert.That(Num(lua, "return #pins"), Is.Zero);
+            Feed(lua, FakeRelay.HostChanged(7));
+            lua.DoString("run(5000)");
+            Assert.That(Lua(lua, "hunt.hunter .. ' ' .. #pins"), Is.EqualTo("7 0"), "the host is the hunter now, and that is not ours to write");
+        }
+
+        [Test]
+        public void TheHuntArmsOnlyWhenTheHunterStood120FromEveryPrey()
+        {
+            var lua = Hunting(9, "{}", Who(7), Who(5));
+            string Armed() { lua.DoString("run(100)"); return Lua(lua, "hunt.armed"); }
+            lua = Libraries(HuntBench);
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "Hunt", 3, 8, 9, 9, "{}", Who(9), Who(7), Who(5)), FakeRelay.ReplayDone(0));
+            lua.DoString("pose(7, 10, 0) pose(5, 300, 0) run(2000)");
+            Assert.That(Lua(lua, "tostring(hunt.armed) .. ' ' .. #begun"), Is.EqualTo("false 0"), "arriving together is no catch");
+            lua.DoString("pose(7, 119, 0)");
+            Assert.That(Armed(), Is.EqualTo("false"));
+            lua.DoString("pose(7, 200, 0)");
+            Assert.That(Armed(), Is.EqualTo("false"), "100 from the other one");
+            lua.DoString("pose(7, -121, 0)");
+            Assert.That(Armed(), Is.EqualTo("true"));
+            lua.DoString("pose(7, 60, 0)");
+            Assert.That(Armed(), Is.EqualTo("true"), "once it is on, coming nearer does not end it");
+            lua.DoString("pose(7, 27, 0) run(200)");
+            Assert.That(Num(lua, "return #begun"), Is.Zero);
+            lua.DoString("pose(7, 25, 0) run(200)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ACatchIsOneBattleAndTheNextNeedsADistanceAgain()
+        {
+            var lua = Hunting(9, "{}", Who(7));
+            lua.DoString("pose(7, 10, 0) run(3000)");
+            Assert.That(Lua(lua, "#begun .. ' ' .. tostring(hunt.armed)"), Is.EqualTo("1 false"));
+            Assert.That(Lua(lua, "begun[1]:match('^263000[39] ') ~= nil"), Is.EqualTo("true"), "of the zone: " + Lua(lua, "begun[1]"));
+            lua.DoString("state.scene.bits = 1 run(2000) fiends:battle_end('won') state.scene.bits = 0 run(20000)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(1), "still beside each other after it");
+            lua.DoString("pose(7, 130, 0) run(100) pose(7, 10, 0) run(100)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AfterAnOverkillTheHunterCatchesNobodyForEightSeconds()
+        {
+            var lua = Hunting(9, "{}", Who(7));
+            lua.DoString("fiends.field:add(9, 10, 5, 0, 0) run(150)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(1), "a fiend touched us");
+            lua.DoString("state.scene.bits, state.enemies = 1, { { overkill = true } } run(1000) fiends:battle_end('won') state.scene.bits = 0 pose(7, 300, 0) run(300) pose(7, 5, 0) run(7000)");
+            Assert.That(Lua(lua, "#begun .. ' ' .. tostring(hunt.armed)"), Is.EqualTo("1 true"));
+            lua.DoString("run(1500)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(2));
+        }
+
+        [TestCase("0", "0", "nil", Description = "face to face")]
+        [TestCase("math.pi", "0", "party", Description = "the prey ran into the hunter's back")]
+        [TestCase("0", "math.pi", "fiends", Description = "caught from behind")]
+        [TestCase("math.pi", "math.pi", "nil", Description = "back to back")]
+        public void WhoComesFromBehindStrikesFirstInAHuntToo(string hunterTurn, string preyTurn, string strike)
+        {
+            // the hunter stands at 20: it looks at us at pi, and we look at it at 0
+            var lua = Hunting(9, "{}", Who(7));
+            lua.DoString($"state.leader.yaw = {preyTurn} pose(7, 20, 0, {{ facing = math.pi + {hunterTurn} }}) run(200)");
+            Assert.That(Lua(lua, "begun[1]:match(' (%a+)$')"), Is.EqualTo(strike));
+        }
+
+        [Test]
+        public void TheHunterCarriesAFormationOfThePlaceToTheHost()
+        {
+            var lua = Hunting(7, "{\"fiend_master\":9}", Who(5));
+            List<(int Flags, uint To, Table Message)> Carried() => Sent(lua).Where(m => Kind(m) == 5).ToList();
+            Assert.That(Hunter(lua), Is.EqualTo("9"));
+            Carried();
+            Assert.That(Lua(lua, "hunt:carry(9)"), Is.EqualTo("true"));
+            lua.DoString("run(600)");
+            var said = Carried();
+            Assert.That(said.Select(m => (m.Flags, m.To, m.Message.Get("formation").Number)), Is.EqualTo(new[] { (0, 7u, 9.0) }), "to the host alone, once");
+            foreach (string bad in new[] { "4", "-1", "300", "'3'", "nil", "0/0" })
+                Assert.That(lua.DoString($"local ok, why = hunt:carry({bad}) return tostring(ok) .. ' ' .. type(why)").String, Is.EqualTo("false string"), bad);
+            // round the zone's table and back to "the zone decides"
+            Assert.That(lua.DoString("local out = {} for i = 1, 4 do out[i] = hunt:cycle(1) end out[5] = hunt:cycle(-1) return table.concat(out, ' ')").String, Is.EqualTo("255 3 9 255 9"));
+            lua.DoString("hunt:carry(3) run(600)");
+            Assert.That(Carried().Last().Message.Get("formation").Number, Is.EqualTo(3));
+
+            // nobody hosts: it is held, never sent to 0, which would be everybody
+            lua.DoString("room.host, room.pending = 0, { epoch = 1, reason = 2 } hunt:carry(9) run(600)");
+            Assert.That(Carried(), Is.Empty);
+            lua.DoString("room.host, room.pending = 5, nil run(800)");
+            Assert.That(Carried().Select(m => (m.To, m.Message.Get("formation").Number)), Is.EqualTo(new[] { (5u, 9.0) }), "the new host hears it");
+            // a refused send is owed
+            lua.DoString("full = true hunt:carry(3) run(600) full = false run(600)");
+            Assert.That(Carried().Count, Is.EqualTo(1));
+            // another place has other formations
+            lua.DoString("zones[8] = { map = 0x300, formations = { { formation = 3, weight = 1, monsters = { 0x1001 } } } } state.room.id = 8 run(800)");
+            Assert.That(Lua(lua, "hunt.picked"), Is.EqualTo("255"));
+            Assert.That(Carried().Last().Message.Get("formation").Number, Is.EqualTo(255));
+        }
+
+        [Test]
+        public void OnlyTheHunterMayCarryAndTheHostTakesNothingElse()
+        {
+            string Fought(uint from, byte[] payload)
+            {
+                var lua = Hunting(9, "{}", Who(7), Who(5));
+                // the zone would never choose it by itself
+                lua.DoString("zones[7].formations[2].weight = 0 table.insert(zones[7].formations, { formation = 12, weight = 1, monsters = { 0x1010 } }) zones[7].formations[3].weight = 1 fiends.zone_ms = 0 run(100)");
+                lua.DoString("fiends.field.random = function() return 0 end");
+                Feed(lua, FakeRelay.Relayed(from, 4, 0, 1, payload));
+                lua.DoString("run(200) pose(7, 10, 0) run(200)");
+                NoFault(lua);
+                return Lua(lua, "begun[1]").Split(' ')[0];
+            }
+            Assert.That(Fought(7, new byte[] { 5, 12 }), Is.EqualTo("263000c"), "the hunter's pick");
+            Assert.That(Fought(5, new byte[] { 5, 12 }), Is.EqualTo("2630003"), "a prey's word counts for nothing");
+            foreach (byte none in new byte[] { 0xFF, 13, 0, 200 }) Assert.That(Fought(7, new byte[] { 5, none }), Is.EqualTo("2630003"), "the zone decides: " + none);
+            Assert.That(Fought(7, new byte[] { 5, 12, 0 }), Is.EqualTo("2630003"), "no Carry");
+        }
+
+        [Test]
+        public void TheHostAsTheHunterFightsWithWhatItCarries()
+        {
+            var lua = Hunting(9, "{}", Who(9, 1), Who(7));
+            Feed(lua, FakeRelay.MemberUpdated(Who(9, 1)));
+            lua.DoString("run(100)");
+            Assert.That(Hunter(lua), Is.EqualTo("9"));
+            lua.DoString("hunt:carry(3) run(100) pose(7, 10, 0) run(200)");
+            Assert.That(Lua(lua, "begun[1]").Split(' ')[0], Is.EqualTo("2630003"));
+            Assert.That(Sent(lua).Count(m => Kind(m) == 5), Is.Zero, "to nobody");
+            Assert.That(Lua(lua, "hunter()"), Is.EqualTo("unseen"), "we do not see ourselves as a fiend");
+        }
+
+        [Test]
+        public void ThePreySeeTheHunterAsAFiendAndTheHunterSeesThePrey()
+        {
+            var lua = Hunting(7, "{\"fiend_master\":5}", Who(5));
+            lua.DoString("pose(5, 100, 0) run(200)");
+            Assert.That(Lua(lua, "hunter()"), Is.EqualTo("P5 4105"), "the zone's likeliest");
+            Assert.That(Lua(lua, "body().spec.kind .. ' ' .. body().at.x .. ' ' .. count(markers)"), Is.EqualTo("fiend 100 0"), "and on no map");
+            Assert.That(Lua(lua, "tostring(hunt:hides(5)) .. ' ' .. tostring(hunt:hides(7)) .. ' ' .. tostring(hunt:hides(9))"), Is.EqualTo("true false false"));
+            Assert.That(Lua(lua, "tostring(hunt:secret(5)) .. ' ' .. tostring(hunt:secret(7))"), Is.EqualTo("true false"));
+            lua.DoString("pose(5, 140, 0, { t = 5000 }) run(50)");
+            Assert.That(Lua(lua, "body().at.x .. ' ' .. body().at.t .. ' ' .. made"), Is.EqualTo("140 5000 1"));
+
+            lua = Hunting(7, "{\"fiend_master\":5}", Who(5));
+            lua.DoString("figure_no = 'model not supported yet' hunt:stop() hunt:start() pose(5, 100, 0) run(200)");
+            Assert.That(Lua(lua, "hunter() .. ' ' .. count(labels) .. ' ' .. next(labels).spec.text"), Is.EqualTo("unseen 1 P5"), "without a model the name stands there");
+
+            lua = Hunting(7, "{}", Who(5));
+            lua.DoString("pose(5, 100, 0) run(200)");
+            Assert.That(Lua(lua, "count(figures) .. ' ' .. tostring(hunt:hides(5)) .. ' ' .. tostring(hunt:hides(7))"), Is.EqualTo("0 false false"), "we are the hunter");
+            Assert.That(Lua(lua, "tostring(hunt:secret(5))"), Is.EqualTo("true"), "but no tag, arrow or place tells us where they are");
+            Feed(lua, FakeRelay.RoomUpdated(3, "{\"minimap_prey\":true}"));
+            lua.DoString("run(600)");
+            Assert.That(Lua(lua, "tostring(hunt:secret(5))"), Is.EqualTo("false"));
+        }
+
+        [Test]
+        public void AHunterInHidingShowsWithin110Units()
+        {
+            var lua = Hunting(9, "{\"hidden_fiends\":true}", Who(7));
+            foreach (var (x, seen) in new[] { (111, "unseen"), (109, "P7 4105"), (115, "unseen"), (100, "P7 4105") })
+            {
+                lua.DoString($"pose(7, {x}, 0) run(100)");
+                Assert.That(Lua(lua, "hunter()"), Is.EqualTo(seen), "from " + x);
+            }
+            Assert.That(Num(lua, "return made"), Is.EqualTo(1), "the same figure all along");
+        }
+
+        [Test]
+        public void TheFiendsLetTheHunterBeAndShowThemselvesToThem()
+        {
+            var lua = Hunting(9, "{\"hidden_fiends\":true}", Who(7));
+            lua.DoString("fiends.field:add(9, 510, 5, 0, 0) pose(7, 500, 0) state.leader.x = 2000 run(1000)");
+            Assert.That(Lua(lua, "#begun .. ' ' .. tostring(fiends.field.target)"), Is.EqualTo("0 nil"));
+            lua = Hunting(7, "{\"hidden_fiends\":true}");
+            Feed(lua, FromHost(Set(7, null, At(1, 900, 0, hidden: 1), At(2, 800, 0, hidden: 1))));
+            lua.DoString("run(100)");
+            Assert.That(Num(lua, "return shown()"), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void TheHuntersFigureIsOneOfTheSixteen()
+        {
+            var lua = Hunting(7, "{\"fiend_master\":5}", Who(5));
+            lua.DoString("pose(5, 400, 0)");
+            Feed(lua, FromHost(Set(7, null, Enumerable.Range(1, 32).Select(i => At((ushort)i, i * 10, 0)).ToArray())));
+            lua.DoString("top = 0 for i = 1, 60 do frame() top = math.max(top, count(figures)) end");
+            Assert.That(Lua(lua, "count(figures) .. ' ' .. top .. ' ' .. hunter()"), Is.EqualTo("16 16 P5 4105"));
+        }
+
+        [TestCase("our room changes")]
+        [TestCase("the hunter's room changes")]
+        [TestCase("a battle begins")]
+        [TestCase("the hunter leaves")]
+        [TestCase("the hunter only watches now")]
+        [TestCase("the hunter's link is lost")]
+        [TestCase("somebody else hosts")]
+        [TestCase("the room's mode changes")]
+        [TestCase("a game cannot do it")]
+        [TestCase("we leave")]
+        [TestCase("the mod stops")]
+        public void TheHuntEndsCleanlyWhen(string what)
+        {
+            var lua = Hunting(9, "{\"fiend_master\":7}", Who(7), Who(5));
+            lua.DoString("pose(7, 200, 0) run(200)");
+            Assert.That(Lua(lua, "tostring(hunt.armed) .. ' ' .. hunter()"), Is.EqualTo("true P7 4105"));
+            string left = "unseen false";
+            switch (what)
+            {
+                case "our room changes": lua.DoString("zones[8] = zones[7] state.room.id = 8"); break;
+                case "the hunter's room changes": lua.DoString("pose(7, 200, 0, { room = 8 })"); break;
+                case "a battle begins": lua.DoString("state.scene.bits = 1"); break;
+                case "the hunter leaves": Feed(lua, FakeRelay.MemberLeft(7, 0)); left = "P5 4105 false"; break;
+                case "the hunter only watches now": Feed(lua, FakeRelay.MemberUpdated(Who(7, spectator: 1))); left = "P5 4105 false"; break;
+                case "the hunter's link is lost": Feed(lua, FakeRelay.FromHex("93" + "07000000" + "02" + "00000000")); break;
+                case "somebody else hosts": Feed(lua, FakeRelay.HostChanged(5)); lua.DoString("pose(7, 20, 0)"); left = "P7 4105 false"; break;
+                case "the room's mode changes": Feed(lua, FakeRelay.RoomUpdated(4, "{}")); break;
+                case "a game cannot do it": lua.DoString("poses[5].caps2 = 0x20 run(600)"); break;
+                case "we leave": Feed(lua, FakeRelay.RoomLeft(0)); break;
+                case "the mod stops": lua.DoString("hunt:stop() fiends:stop()"); break;
+            }
+            // (5 stands near: whoever is the hunter now is not armed at once)
+            lua.DoString("if poses[5] then pose(5, 30, 0, { caps2 = poses[5].caps2 }) end run(100)");
+            Assert.That(Lua(lua, "hunter() .. ' ' .. tostring(hunt.armed)"), Is.EqualTo(left), what);
+            lua.DoString("if poses[7] then pose(7, 5, 0, { room = poses[7].room }) end run(1000)");
+            Assert.That(Num(lua, "return #begun"), Is.Zero, "no catch without the distance first");
+            Assert.That(Lua(lua, "tostring(hunt.broken) .. tostring(fiends.broken)"), Is.EqualTo("nilnil"));
+        }
+
+        [Test]
+        public void WhoComesThroughADoorBesideTheHunterIsNoCatchYet()
+        {
+            var lua = Hunting(9, "{\"fiend_master\":7}", Who(7), Who(5));
+            lua.DoString("pose(5, 0, 0, { room = 8 }) pose(7, 500, 0) run(200)");
+            Assert.That(Lua(lua, "hunt.armed"), Is.EqualTo("true"));
+            lua.DoString("pose(5, 510, 0) run(500)");
+            Assert.That(Num(lua, "return #begun"), Is.Zero);
+            lua.DoString("pose(5, 630, 0) run(100) pose(5, 510, 0) run(100)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(1));
+        }
+
+        [TestCase("in a menu", "{ state = 2 }", 0)]
+        [TestCase("on a bridge over us", "{ y = 40 }", 0)]
+        [TestCase("in another room", "{ room = 8 }", 0)]
+        [TestCase("beside us", "{}", 1)]
+        public void AHunterCatchesNobody(string where, string pose, int n)
+        {
+            var lua = Hunting(9, "{}", Who(7));
+            lua.DoString($"pose(7, 5, 0, {pose}) run(500)");
+            Assert.That(Num(lua, "return #begun"), Is.EqualTo(n), where);
+        }
+
+        [Test]
+        public void OnlyTheHostStartsTheBattle()
+        {
+            var lua = Hunting(7, "{}", Who(5));
+            lua.DoString("run(100) pose(5, 10, 0) run(1000)");
+            Assert.That(Lua(lua, "#begun .. ' ' .. tostring(hunt.armed)"), Is.EqualTo("0 true"), "we are the hunter, and it is the host's to say");
+            lua = Hunting(9, "{}", Who(7));
+            lua.DoString("room.pending = { epoch = 1, reason = 1 } pose(7, 10, 0) run(1000)");
+            Assert.That(Num(lua, "return #begun"), Is.Zero, "nobody decides while the host is being settled");
+        }
+
+        [Test]
+        public void AFaultInTheHuntEndsItAndNotTheMod()
+        {
+            var lua = Hunting(9, "{}", Who(7));
+            lua.DoString("pose(7, 100, 0) run(100) poses[7] = setmetatable({}, { __index = function() error('broken') end }) run(500)");
+            Assert.That(_mod.Running, Is.True);
+            Assert.That(Lua(lua, "tostring(hunt.broken ~= nil) .. ' ' .. hunter() .. ' ' .. tostring(fiends.hunter)"), Is.EqualTo("true unseen nil"));
+        }
+
         // ---- what a frame takes ----------------------------------------------------------------------------------------
 
         /// <summary>The bench with its tick in the mod's frame handler, so that a frame's steps are counted as a player's are.</summary>
@@ -1304,6 +1630,56 @@ ffxu.on('frame', function() fiends:tick(clock, state, most) end)
                 Assert.That(work, Is.LessThanOrEqualTo(Math.Max(most, 720) + 700), worst);
             }
             TestContext.Out.WriteLine("most " + top + "; nearest: " + worst);
+            Assert.That(close, Is.GreaterThanOrEqualTo(0), worst);
+        }
+
+        /// <summary>The same for the hunt's tick, with the fiends' beside it as main.lua is to run them.</summary>
+        [Test]
+        public void EveryTickOfAHuntCountsAtLeastTheStepsItTakes([Values(1, 2, 3, 4)] int seed)
+        {
+            var lua = Libraries(HuntBench + @"
+local yes = function() return true end
+local light = { pose = yes, set = yes, remove = yes }
+api.field.figure, api.world.label = function() return light end, function() return light end
+api.map_markers.set, api.map_markers.remove = yes, yes
+only = true
+ffxu.on('frame', function() hunt:tick(clock, state, most) if not only then fiends:tick(clock, state) end end)
+");
+            var random = new System.Random(seed);
+            uint host = seed % 2 == 0 ? 9u : 7u;
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "Hunt", 3, 8, host, 9, "{\"max_fiends\":12,\"hidden_fiends\":true}",
+                new uint[] { 7, 9, 2, 3, 4, 5, 6, 8 }.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
+            foreach (int id in new[] { 7, 2, 3, 4, 5, 6, 8 }) lua.DoString($"pose({id}, {id * 90}, 300)");
+            lua.DoString("only = false");
+            for (int i = 0; i < 30; i++) Steps(_host, lua);
+            lua.DoString("only = true");
+            double close = double.MaxValue;
+            string worst = "";
+            for (int frame = 0; frame < 6000; frame++)
+            {
+                string what = "";
+                for (int n = random.Next(3); n > 0; n--)
+                {
+                    int id = new[] { 2, 3, 4, 5, 6, 7, 8 }[random.Next(7)], x = random.Next(-300, 300), z = random.Next(-300, 300);
+                    switch (random.Next(9))
+                    {
+                        case 0: case 1: case 2: lua.DoString($"pose({id}, {x}, {z})"); what += "pose "; break;
+                        case 3: lua.DoString($"state.leader.x, state.leader.z = {x}, {z}"); what += "walk "; break;
+                        case 4: if (random.Next(4) == 0) { Feed(lua, FakeRelay.MemberUpdated(Who((uint)id, (byte)random.Next(2)))); what += "role "; } break;
+                        case 5: Feed(lua, FakeRelay.Relayed((uint)id, 4, 0, 1, new byte[] { 5, (byte)random.Next(12) })); what += "carry "; break;
+                        case 6: if (random.Next(20) == 0) { host = 16 - host; Feed(lua, FakeRelay.HostChanged(host)); what += "host "; } break;
+                        case 7: if (random.Next(10) == 0) { lua.DoString("state.scene.bits = state.scene.bits == 0 and 1 or 0"); what += "battle "; } break;
+                        case 8: lua.DoString("hunt:cycle(1)"); what += "cycle "; break;
+                    }
+                }
+                lua.DoString("most = " + (random.Next(4) == 0 ? random.Next(400, 2500) : 4000) + " only = " + (frame % 2 == 0 ? "true" : "false"));
+                long steps = Steps(_host, lua, random.Next(1, 40));
+                Assert.That(Lua(lua, "tostring(hunt.broken) .. tostring(fiends.broken)"), Is.EqualTo("nilnil"));
+                if (frame % 2 != 0) continue;
+                double work = Num(lua, "return hunt.work");
+                if (work - steps < close) { close = work - steps; worst = $"frame {frame}: {steps} steps, {work} counted, {what}"; }
+            }
+            TestContext.Out.WriteLine("nearest: " + worst);
             Assert.That(close, Is.GreaterThanOrEqualTo(0), worst);
         }
     }
