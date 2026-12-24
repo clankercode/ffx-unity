@@ -35,7 +35,8 @@ namespace FFXU.Modding
         // may land out of order; on a merge CurrentApi is the larger side.
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
         // 66 reserved (ui-api66-foundations: ffxu.ui), 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
-        public const int CurrentApi = 67;
+        // 68 reserved (mp-fiends-host, in flight), 69 mp-scene-actors (ffxu.field.borrow_actor, pose_actor, set_leader_hidden).
+        public const int CurrentApi = 69;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

@@ -1215,6 +1215,7 @@ end";
             StopApi60(m); // lane B600 (mp-figures)
             StopApi62(m); // lane B602
             StopApi67(m); // lane menu-instant-select
+            StopApi69(m); // lane mp-scene-actors
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
