@@ -145,7 +145,7 @@ impl Battle {
 
 pub(super) struct Drive {
     /// This game's own battles are held too.
-    hold: bool,
+    pub(super) hold: bool,
     /// A start was accepted and its boundary job has not run yet.
     asked: bool,
     queued: Option<Queued>,
