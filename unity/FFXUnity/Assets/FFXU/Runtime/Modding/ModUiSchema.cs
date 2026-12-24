@@ -278,7 +278,6 @@ namespace FFXU.Modding
         {
             var d = new Dictionary<string, ModUiKindSpec>(StringComparer.Ordinal);
             foreach (var k in KindList) d.Add(k.Name, k);
-            d.Add("chart", Of(ModUiKind.Flow)); // the word the requirements use for it
             return d;
         }
 
