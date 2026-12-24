@@ -1179,6 +1179,57 @@ namespace FFXU.Tests
             Assert.That(w.Count, Is.LessThan(ModHost.MaxItems));
         }
 
+        /// <summary>An honest relay has taken these out already. From another one they could turn a line around, or make one line look like three.</summary>
+        [Test]
+        public void WhatTheRelaySendsIsShownWithoutControlOrDirectionCharacters()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join();
+            p.Say(PoseOf(7, 1));
+            p.Pick("scope", "0");
+            string odd = "\u202E\u202D\u2066\u2069\u200E\u200F\u061C\u0007\u0085\u009F\u0000";
+            p.Say(Said(Party, 1, "one\nYuna\r\n" + odd + "two\u2028three\u2029four\tfive", handle: "Yu" + odd + "na\nx"));
+            p.Say(Said(Party, 2, "\u0416\u2026 \u3002 \u201Cok\u201D \U0001F469\u200d\U0001F4bb e\u0301", handle: "Yuna"));
+            p.Say(Said(Party, 3, new string('\n', 1024), handle: "Yuna"), Said(Party, 4, string.Concat(Enumerable.Repeat("\u202E", 341)), handle: "\u202E"));
+            p.Say(Said(Party, 5, string.Concat(Enumerable.Repeat("\u2028x", 256)), handle: string.Concat(Enumerable.Repeat("\u202E", 42))));
+            p.Frames(20);
+            Assert.That(p.Kept(Party).Take(2), Is.EqualTo(new[] { "Yuna x: one Yuna two three four five", "Yuna: \u0416\u2026 \u3002 \u201Cok\u201D \U0001F469\u200d\U0001F4bb e\u0301" }));
+            p.Key();
+            Submit(p, "/who");
+            p.Say(WhoList(1, (30, "A\u202E\na", 0, 2)));
+            p.Frames(20);
+            Assert.That(p.Item("players").Cards[0].Title, Is.EqualTo("A a"));
+            p.Pick("scope", "0");
+            foreach (string text in p.Window("chat").Items.Take(p.Window("chat").Count).Select(i => i.Text ?? "").Concat(RemoteFigures.All.Select(f => f.Name)))
+                Assert.That(text.Any(c => char.IsControl(c) || c == '\u2028' || c == '\u2029' || c != '\u200d' && char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format), Is.False, text);
+        }
+
+        /// <summary>The longest texts of a bad relay, all of them odd, as fast as one frame takes them.</summary>
+        [Test]
+        public void OddTextFromTheRelayStaysUnderTheFreeSteps()
+        {
+            using var p = new Player(_dir);
+            p.Join("BCDF", Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray());
+            p.Frames(20);
+            p.Pick("scope", "2");
+            p.Key();
+            p.MostSteps = 0;
+            ulong mid = 1;
+            foreach (string text in new[] { new string('\n', 1024), string.Concat(Enumerable.Repeat("\u202E", 341)), string.Concat(Enumerable.Repeat("\u2028x", 256)), new string('\u62E1', 341), string.Concat(Enumerable.Repeat("a\u0007 ", 341)) })
+            {
+                p.Say(Enumerable.Range(0, 100).Select(_ => Said(World, mid, text, handle: string.Concat(Enumerable.Repeat("\u202Ea", 32)), seq: mid++)).ToArray());
+                p.Frames(80);
+                Submit(p, "/who");
+                p.Say(WhoList(50, Enumerable.Range(100, 50).Select(i => ((uint)i, string.Concat(Enumerable.Repeat("\n\u202Ea ", 18)) + i, (byte)(i % 28 + 1), (byte)3)).ToArray()));
+                p.Frames(60);
+                Assert.That(p.Item("players").Cards.Count, Is.EqualTo(50));
+                p.Pick("scope", "2");
+            }
+            TestContext.Out.WriteLine($"odd text from the relay: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
         [Test]
         public void ANewLineElsewhereIsCountedOnItsTab()
         {
@@ -1212,11 +1263,12 @@ namespace FFXU.Tests
             p.Host.BoundKey(Id, "chat");
             Submit(p, "anybody?");
             Assert.That(p.Chat(), Is.Empty, "with no place there is no region to talk to");
-            Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* " + nowhere, "anybody?")));
+            Assert.That((p.Kept(Region).Length, p.Field), Is.EqualTo((0, "anybody?")), "the head line says why already, and goes when a region is there");
+            Assert.That(p.Text("chat").Split('\n').Count(l => l.Contains(nowhere)), Is.EqualTo(1));
             p.Place(20);
             p.Frames(220);
             Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 3) }));
-            Assert.That(p.Item("head").Text, Is.Not.EqualTo(nowhere), "the open window follows by itself");
+            Assert.That(p.Text("chat"), Does.Not.Contain(nowhere), "the open window follows by itself");
             p.Enter();
             Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Region, 1, "anybody?") }));
             // the load that was seen, and by way of a place of none: the relay hears of one region, once the player stands in it
@@ -1236,7 +1288,7 @@ namespace FFXU.Tests
             Assert.That(p.Item("head").Text, Is.EqualTo(nowhere));
             Submit(p, "still there?");
             Assert.That(p.Chat(), Is.Empty);
-            Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* " + nowhere, "still there?")));
+            Assert.That((p.Kept(Region).Length, p.Field), Is.EqualTo((0, "still there?")));
             // and switched off, that is what it says
             p.Host.StepModSetting(Id, "chat_region", 1);
             p.Frames(30);
@@ -1644,6 +1696,76 @@ namespace FFXU.Tests
             Assert.That(p.Kept(3).Last(), Is.EqualTo("* Too many searches: wait a second."));
         }
 
+        /// <summary>Two searches in a row: a row picked in the first list stayed picked by its number, and Block went to another player.</summary>
+        [Test]
+        public void ANewListHasNobodyPicked()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Key();
+            Submit(p, "/who");
+            Submit(p, "/who y");
+            p.Say(WhoList(2, (30, "Aa", 0, 2), (31, "Bb", 0, 2)));
+            p.Frames(20);
+            p.Card(2);
+            Assert.That((p.Item("players").Selected, p.Item("player").Tabs[1].Disabled), Is.EqualTo((2, false)));
+            p.Say(WhoList(2, (40, "Yuna", 0, 2), (41, "Yunalesca", 0, 2)));
+            p.Frames(20);
+            p.Chat();
+            Assert.That((p.Item("players").Selected, p.Item("player").Tabs[1].Disabled), Is.EqualTo((0, true)));
+            p.Pick("player", "block");
+            Assert.That(p.Chat(), Is.Empty);
+        }
+
+        /// <summary>A WhoList is not sent again, so one the link lost left "Looking..." there for good.</summary>
+        [Test]
+        public void ASearchEndsWithTheSession()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Key();
+            // an answer that was on its way when the link went, and the same session comes back
+            Submit(p, "/who");
+            p.Cut();
+            p.Resume();
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Does.Not.Contain("Looking"));
+            // another session
+            Submit(p, "/who");
+            Assert.That(p.Text("chat"), Does.Contain("Looking"));
+            p.Cut();
+            p.Greet(21, 99, 7, refuse: true);
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Does.Not.Contain("Looking").And.Contain("Nothing said here yet."));
+            // a list that is there goes too: its ids are the old session's
+            Submit(p, "/who");
+            p.Say(WhoList(1, (30, "Aa", 0, 2)));
+            p.Frames(20);
+            Assert.That(p.Item("players"), Is.Not.Null);
+            p.Cut();
+            p.Greet(22, 99, 7, refuse: true);
+            p.Frames(20);
+            Assert.That(p.Item("players"), Is.Null);
+        }
+
+        /// <summary>One view is open at a time, and one button of the window says which.</summary>
+        [Test]
+        public void OnlyWhoIsLitWhileItsListIsOpen()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Key();
+            string Lit() => string.Join(" ", p.Item("scope").Tabs.Concat(p.Item("todo").Tabs).Where(t => t.Active).Select(t => t.Label));
+            Assert.That(Lit(), Is.EqualTo("World Write (/)"));
+            Submit(p, "/who");
+            Assert.That(Lit(), Is.EqualTo("Who"));
+            p.Say(WhoList(1, (30, "Aa", 0, 2)));
+            p.Frames(20);
+            Assert.That((Lit(), p.Field), Is.EqualTo(("Who", "")), "the field itself shows that one writes");
+            p.Pick("scope", "0");
+            Assert.That(Lit(), Is.EqualTo("Party Write (/)"));
+        }
+
         [Test]
         public void ASlashDmGoesToTheNameAndNoCommandIsSaid()
         {
@@ -1737,6 +1859,33 @@ namespace FFXU.Tests
             Submit(p, "/unblock Yuna");
             p.Say(Said(Party, 9, "sorry"));
             Assert.That(p.Kept(Party).Last(), Is.EqualTo("Yuna: sorry"));
+        }
+
+        /// <summary>A slip in the name said "Blocked", and the one who was meant talked on.</summary>
+        [Test]
+        public void ABlockOfANameNobodyHasSaysSo()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            p.Chat();
+            foreach (string name in new[] { "Yun", "Yuna please" })
+            {
+                Submit(p, "/block " + name);
+                Assert.That(p.Kept(Party).Last(), Is.EqualTo("* Nobody named " + name + " was met yet: nobody is blocked. Who lists the players."));
+                Assert.That(p.Field, Is.EqualTo("/block " + name), "to be put right");
+            }
+            Assert.That(p.Chat(), Is.Empty);
+            p.Say(Said(Party, 1, "still here"));
+            Assert.That(p.Kept(Party).Last(), Is.EqualTo("Yuna: still here"));
+            Submit(p, "/block YUNA");
+            Assert.That((p.Kept(Party).Last(), p.Field), Is.EqualTo(("* Blocked Yuna.", "")));
+            Submit(p, "/unblock Yun");
+            Assert.That(p.Kept(Party).Last(), Is.EqualTo("* Yun is not blocked."));
+            Submit(p, "/unblock yuna");
+            Assert.That(p.Kept(Party).Last(), Is.EqualTo("* No longer blocked: yuna."));
         }
 
         /// <summary>All four scopes full: what a block looks through is over 800 lines.</summary>

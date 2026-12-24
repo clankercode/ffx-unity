@@ -318,6 +318,22 @@ function chat.normalize(text)
   return nil, t.why
 end
 
+-- What another player wrote or is called, as the relay says it. The rules are the relay's to keep, so here only what could
+-- make one line look like another is taken out: control characters, what turns the text around or has no width, line ends.
+-- In UTF-8 bytes, since a pattern sees the low byte alone of any other character. (A joiner stays: it holds emoji together.)
+local UNSEEN = { ["\216\156"] = "", ["\225\160\142"] = "", ["\239\187\191"] = "", ["\226\129\160"] = "", ["\226\128\168"] = " ", ["\226\128\169"] = " " }
+for i = 0, 31 do UNSEEN[string.char(i)] = (i == 9 or i == 10 or i == 13) and " " or "" end
+for i = 127, 159 do UNSEEN[i == 127 and "\127" or "\194" .. string.char(i)] = "" end
+for _, last in ipairs({ 139, 140, 142, 143, 170, 171, 172, 173, 174 }) do UNSEEN["\226\128" .. string.char(last)] = "" end
+for last = 166, 169 do UNSEEN["\226\129" .. string.char(last)] = "" end
+
+function chat.clean(text)
+  local utf8 = bytes.to_utf8(text)
+  local seen = utf8:gsub("[%z\1-\31\127\194\216\225\226\239][\128-\191]*", UNSEEN)
+  if seen == utf8 then return text end
+  return (bytes.from_utf8((seen:gsub(" +", " "):gsub("^ ", ""):gsub(" $", ""))))
+end
+
 -- ---- what was said --------------------------------------------------------------------------------------------------
 
 -- As many lines of a scope are kept, and as many ids of lines remembered, so that one that comes again is known.
@@ -339,7 +355,7 @@ talk.__index = talk
 function chat.new(send, changed)
   chat.talk = setmetatable({ send = send, changed = changed or function() end, on = false, asked = false, able = false, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
-  chat.talk.blocked, chat.talk.unswept = {}, {}
+  chat.talk.blocked, chat.talk.unswept, chat.talk.names, chat.talk.named = {}, {}, {}, 0
   for _, name in pairs(type(ffxu.store.chat_blocked) == "table" and ffxu.store.chat_blocked or {}) do
     if type(name) == "string" then chat.talk.blocked[name:lower()] = name end
   end
@@ -365,6 +381,10 @@ function talk:met(id, handle)
     if self.met_count >= KNOWN then self.known, self.met_count = {}, 0 end
     self.known[name], self.met_count = { id = id, handle = handle }, self.met_count + 1
   else one.id = id end
+  if not self.names[name] then
+    if self.named >= KNOWN then self.names, self.named = {}, 0 end
+    self.names[name], self.named = handle, self.named + 1
+  end
   if self.blocked[name] and not self.blocks[id] and self.send({ type = "Block", id = id, on = 1 }) then self.blocks[id] = name end
 end
 
@@ -392,6 +412,9 @@ function talk:write_to(id, handle)
 end
 
 function talk:is_blocked(handle) return self.blocked[handle:lower()] ~= nil end
+
+-- The handle of a name in any case, when we met it, in an earlier session too: its lines may still be there to be read.
+function talk:heard_of(name) return self.names[name:lower()] or self.blocked[name:lower()] end
 
 -- Blocks a name or lifts its block, here and across restarts. Nil, or why not.
 function talk:block(handle, on)
@@ -534,8 +557,10 @@ local take = {}
 
 function take.Said(self, m)
   local history = m.flags % 2 == 1
+  m.text, m.handle = chat.clean(m.text), chat.clean(m.handle)
+  if m.handle == "" and m.from ~= 0 then m.handle = "(no name)" end
   if m.scope == WORLD or m.scope == REGION then follow(self, m.scope, m.region, m.seq, history) end
-  if known(self, m.mid, m.scope) then return end
+  if known(self, m.mid, m.scope) or m.text == "" then return end
   self:met(m.from, m.handle)
   if m.from ~= self.me and self:is_blocked(m.handle) then return end
   local line = { text = m.text, name = m.handle:lower(), from = m.from, to = m.to, mine = m.from == self.me, history = history }
@@ -574,6 +599,7 @@ function talk:read_rows(most)
     row, why = read_fields(r, ROW, {})
     if row and not r:ok() then row, why = nil, "it is cut short or its text is not UTF-8" end
     if not row then break end
+    row.handle = chat.clean(row.handle)
     rows[#rows + 1] = row
     self:met(row.id, row.handle)
   end
@@ -590,7 +616,7 @@ function talk:meet(most)
   local waiting = self.waiting
   for _ = 1, math.min(most, #waiting) do
     local member = table.remove(waiting)
-    self:met(member.id, member.name)
+    self:met(member.id, chat.clean(member.name))
   end
 end
 

@@ -238,15 +238,20 @@ function ui:work()
   if why == nil then return end
   -- back into the field, unless the next line is being written there: then it is quoted
   if self.draft == "" and self.writing and self.scope == job.scope then self:put(job.text)
-  elseif why then why = why .. " (" .. job.text .. ")" end
+  else why = (why or "Not said.") .. " (" .. job.text .. ")" end
   if why then self.talk:note(job.scope, why) end
 end
 
 -- The session is over: a line that waits was for that one, and so was the id a DM goes to.
 function ui:over()
   local jobs = self.jobs
-  self.jobs = {}
+  self.jobs, self.looking = {}, false
   for _, job in ipairs(jobs) do self:refused({ scope = job.scope, text = job.text, to = job.partner and job.partner.id }, 0, 0) end
+end
+
+-- The link is away for now. The answer to a search is not sent again, so one that waits for it is over.
+function ui:cut()
+  if self.looking and not self.talk.found then self.looking, self.dirty = false, true end
 end
 
 -- Says a tidied line, or does what it asks for. Nil when that is done, false when it is to stay in the field, else why not.
@@ -265,7 +270,7 @@ function ui:finish(job)
   self.looking, self.back = false, 0
   if why then return ui.refusal(2) end
   why = self:closed(job.scope, job.partner)
-  if why then return why end
+  if why then return job.scope ~= REGION and why end -- (the line over the Region tab's says it already, for as long as it is so)
   if not self.talk:say(job.scope, line, job.partner) then return "The link takes nothing now: try again." end
 end
 
@@ -299,8 +304,8 @@ function commands.dm(self, rest)
 end
 function commands.block(self, rest)
   if rest == "" then return "Write /block and a name." end
-  local one, text = self.talk:find(rest)
-  local name = one and text == "" and one.handle or rest
+  local name = self.talk:heard_of(rest)
+  if not name then return "Nobody named " .. rest .. " was met yet: nobody is blocked. Who lists the players." end
   self:say_so(self.talk:block(name, true) or "Blocked " .. name .. ".")
 end
 function commands.unblock(self, rest)
@@ -331,7 +336,7 @@ function ui:carding() return self.talk.found ~= nil and (self.carded ~= self.tal
 -- Makes the cards of up to `most` more rows. A region's name is dear to read the first time: one a frame.
 function ui:make_cards(most)
   local found = self.talk.found
-  if self.carded ~= found then self.carded, self.cards = found, {} end
+  if self.carded ~= found then self.carded, self.cards, self.picked = found, {}, nil end
   local cards, asked = self.cards, false
   for i = #cards + 1, math.min(#found.entries, #cards + most) do
     local region = found.entries[i].region
@@ -357,7 +362,7 @@ function ui:who_items(items)
   if n > 0 then
     items[#items + 1] = { "cards", self.cards, id = "players", max_height = 260, selected = self.picked or 0,
       on_select = function(i)
-        self.picked = i
+        if self.talk.found == found then self.picked = i end -- else a newer list came, and is about to be drawn
         self:draw(ffxu.clock.ms())
       end }
   end
@@ -484,7 +489,7 @@ function ui:draw(now)
   local tabs = {}
   for i, scope in ipairs(ORDER) do
     local new = self.unread[scope]
-    tabs[i] = { id = tostring(scope), label = new and NAMES[scope] .. " (" .. new .. ")" or NAMES[scope], active = scope == self.scope,
+    tabs[i] = { id = tostring(scope), label = new and NAMES[scope] .. " (" .. new .. ")" or NAMES[scope], active = scope == self.scope and not self.looking,
       color = new and "gold" or nil }
   end
   local items = { { "tabs", tabs, id = "scope", on_click = function(id) self:pick(tonumber(id)) end } }
@@ -500,7 +505,7 @@ function ui:draw(now)
       on_change = function(text) self.draft, self.touched = text, ffxu.clock.ms() end,
       on_submit = function(text) self:submit(text) end }
   end
-  local todo = { { id = "write", label = self.key and "Write (" .. self.key .. ")" or "Write", active = self.writing } }
+  local todo = { { id = "write", label = self.key and "Write (" .. self.key .. ")" or "Write", active = self.writing and not self.looking } }
   todo[2] = { id = "who", label = "Who", active = self.looking }
   if not self.looking and self.first > 1 then todo[#todo + 1] = { id = "earlier", label = "Earlier" } end
   if not self.looking and self.back > 0 then todo[#todo + 1] = { id = "latest", label = "Latest" } end
@@ -525,7 +530,7 @@ function ui:act(id)
     return self:draw(ffxu.clock.ms())
   end
   if id == "write" then
-    if self.writing and self:typing(ffxu.clock.ms()) then return self:stop() end
+    if self.writing and not self.looking and self:typing(ffxu.clock.ms()) then return self:stop() end
     return self:write()
   end
   if id == "earlier" then

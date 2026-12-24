@@ -195,7 +195,7 @@ function on.error(code, text)
 end
 
 function on.member_joined(member)
-  talk:met(member.id, member.name)
+  talk:met(member.id, Chat.clean(member.name))
   ffxu.log(member.name .. " joined")
 end
 function on.member_left(member, why)
@@ -308,6 +308,7 @@ ffxu.on("net_state", function(state, why)
   if not link then return end
   local _, info = link:state()
   if app.up() then lost_at = nil else lost_at = lost_at or ffxu.clock.ms() end
+  if state == "resuming" then chat_ui:cut() end
   if state == "closed" then
     link, joining = nil, nil
     forget_messages()
@@ -366,7 +367,7 @@ end
 
 local LIST, JOINED, OUT, TABLE = proto.id("RoomList"), proto.id("RoomJoined"), proto.id("RoomLeft"), proto.id("LinkTable")
 local CAME, GONE, UPDATED, LINK = proto.id("MemberJoined"), proto.id("MemberLeft"), proto.id("MemberUpdated"), proto.id("MemberLink")
-local RELAYED, SETTINGS = proto.id("Relayed"), proto.id("RoomUpdated")
+local RELAYED, SETTINGS, SAID = proto.id("Relayed"), proto.id("RoomUpdated"), Chat.id("Said")
 
 -- Each says all there is to say, so a newer one takes the place of the older one that waits.
 -- (The relay sends a table every 2 s, and the link takes them while the game stands still.)
@@ -407,7 +408,9 @@ local LONG = 1024
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 420
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
-local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900, [Chat.id("Said")] = 2200 }
+local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900, [SAID] = 2200 }
+-- What a byte of a body adds, a Said's more: its text is looked through for what must not be shown (four times at worst).
+local READING_BYTE, READING_SAID = 1 / 8, 2.5
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
@@ -469,7 +472,7 @@ local function read_messages(work, most_work, all_work)
     local body, kind = queue[first], nil
     if body then
       kind = body:unicode()
-      local cost = (READING[kind] or READING_ANY) + #body / 8
+      local cost = (READING[kind] or READING_ANY) + #body * (kind == SAID and READING_SAID or READING_BYTE)
       work = work + cost
       if work > most_work then
         if n > 0 or kind == JOINED then return work - cost end -- (nothing is taken while a join waits: it gets its room)
