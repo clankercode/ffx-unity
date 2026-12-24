@@ -19,6 +19,8 @@ local MENU_MS = 500
 -- Who was refused or taken back is asked again after LATER_MS, and a member whose person we do not have after MISSING_MS. A
 -- look at the room counts for FRESH_MS, or in the next tick when the game is slower than that; there is no other meanwhile.
 local LATER_MS, MISSING_MS, FRESH_MS = 2000, 1000, 100
+-- A look that is not done by then is begun again, unless the game is so slow that this is fewer ticks than it may take.
+local LOOK_TICKS = 3
 -- What a tick may do, in steps of the mod's budget, by what each thing was measured to take with all that deps charges (API
 -- 69: 32 a borrow, 24 a pose, 8 a release). What does not fit any more waits for a later tick, and whoever waited is first
 -- then. Only our own person, and giving everybody back, wait for nothing: FLOOR at most. Given LEAST or more, everybody gets
@@ -260,11 +262,11 @@ end
 -- when it began, tick: when it was done }, and until then `view` what there is of it. Answers the work left.
 local function look(self, now, work)
   local view = self.view
-  if not view or now - view.ms > MISSING_MS then
+  if not view or now - view.ms > FRESH_MS and self.ticks > view.tick + LOOK_TICKS then
     self.view, self.looking = nil, true
     if work < LIST then return work end
     local actors = self.deps.actors()
-    view = { actors = actors, at = 0, by = {}, ms = now }
+    view = { actors = actors, at = 0, by = {}, ms = now, tick = self.ticks }
     self.view, self.cast, work = view, nil, work - LISTING - LISTING_EACH * #actors
   end
   local actors, by, from = view.actors, view.by, view.at
