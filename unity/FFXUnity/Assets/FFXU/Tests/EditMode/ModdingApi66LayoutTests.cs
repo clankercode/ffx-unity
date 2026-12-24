@@ -369,13 +369,14 @@ namespace FFXU.Tests
 
         // ---- fix round 2: every width, and a scrollbar that comes and goes ----------------------------------------------------------------
 
-        private static string Api66Places(VisualElement root)
+        /// <summary>Where all that shows in a window stands, from <paramref name="corner"/>.</summary>
+        private static string Api66Places(VisualElement root, Vector2 corner = default)
         {
             var b = new StringBuilder();
             void Walk(VisualElement e)
             {
                 if (e.resolvedStyle.display == DisplayStyle.None) return;
-                b.Append($"{e.worldBound.x:0.#},{e.worldBound.y:0.#},{e.worldBound.width:0.#},{e.worldBound.height:0.#};");
+                b.Append($"{e.worldBound.x - corner.x:0.#},{e.worldBound.y - corner.y:0.#},{e.worldBound.width:0.#},{e.worldBound.height:0.#};");
                 for (int i = 0; i < e.hierarchy.childCount; i++) Walk(e.hierarchy[i]);
             }
             Walk(root);
@@ -501,7 +502,9 @@ namespace FFXU.Tests
                 s.Run("draw");
                 Api66Frames(s, 6);
                 Api66Frames(fresh, 6);
-                Assert.That(Api66Places(s.Root()), Is.EqualTo(Api66Places(fresh.Root())), $"{s.Root().layout.height:0.#} high, not {fresh.Root().layout.height:0.#}");
+                // (from its corner: the windows of two mods stand a step apart)
+                Assert.That(Api66Places(s.Root(), s.Root().worldBound.position), Is.EqualTo(Api66Places(fresh.Root(), fresh.Root().worldBound.position)),
+                    $"{s.Root().layout.height:0.#} high, not {fresh.Root().layout.height:0.#}");
                 var last = s.Item(s.Window().Count - 1);
                 Api66BringIntoView(s, last);
                 Api66IsInside(last, s.Root(), "the last item can be brought into view");
