@@ -31,7 +31,7 @@ end
 -- take_turns: the party's turns go round the players, whoever's character is up.
 function seats.new(owners, take_turns)
   if type(owners) ~= "table" then return nil, "no seats" end
-  local self = setmetatable({ owners = {}, rotation = {}, take_turns = take_turns == true, count = 0 }, seats)
+  local self = setmetatable({ owners = {}, moved = {}, rotation = {}, take_turns = take_turns == true, count = 0 }, seats)
   local seen = {}
   for slot = 0, seats.COUNT - 1 do
     local id = owners[slot]
@@ -77,7 +77,7 @@ function seats:move(from, to)
   if from == 0 or from == to then return 0 end
   local n = 0
   for slot = 0, PARTY_LAST do
-    if self.owners[slot] == from then self.owners[slot], n = to, n + 1 end
+    if self.owners[slot] == from then self.owners[slot], self.moved[slot], n = to, true, n + 1 end
   end
   for i, id in ipairs(self.rotation) do if id == from then self.rotation[i] = to end end
   return n
@@ -100,13 +100,18 @@ function seats:may(who, actor, host)
   return actor >= MONSTER_FIRST and actor <= MONSTER_LAST and who == host
 end
 
+-- Does the menu of this actor open only when the game has come to it and nothing was chosen for it before?
+function seats:asks(actor) return self.take_turns or self.moved[actor] == true end
+
 -- What the game is told for each seat: "local" (this player's menu opens), "remote" (the turn waits) or "ai". Taking turns
--- everything of the party waits, but for the menu point that is ours (`up`): then its menu opens.
+-- everything of the party waits, but for the menu point that is ours (`up`): then its menu opens. So does a seat that was
+-- another's before: what they chose for it earlier comes first, and only here is it known whether there is something.
 function seats:here(me, up)
   local out = {}
   for slot = 0, seats.COUNT - 1 do
     local mine
-    if self.take_turns then mine = up == true else mine = self.owners[slot] == me end
+    if self.take_turns then mine = up == true
+    else mine = self.owners[slot] == me and (up == true or not self.moved[slot]) end
     out[slot] = slot > PARTY_LAST and "ai" or mine and "local" or "remote"
   end
   return out
