@@ -124,6 +124,18 @@ namespace FFXU.Modding
         public bool Pressed { get; internal set; }
         /// <summary>What a container holds, for the message; null for a single item.</summary>
         internal string Holds;
+        /// <summary>The field that holds its rows (tabs, options), and the one that picks one of them; null for none.</summary>
+        internal ModUiField Rows, Pick;
+
+        internal ModUiKindSpec With(string rows, string pick = null)
+        {
+            foreach (var f in Fields.List)
+            {
+                if (f.Name == rows) Rows = f;
+                else if (f.Name == pick) Pick = f;
+            }
+            return this;
+        }
 
         internal ModUiKindSpec(ModUiKind kind, string name, params ModUiField[] own)
         {
@@ -245,24 +257,25 @@ namespace FFXU.Modding
             new ModUiKindSpec(ModUiKind.Bar, "bar", Number("fill", 0, 1).At(2), Text("label"), Text("value"), Color(), Number("height", 0, 512)),
             new ModUiKindSpec(ModUiKind.Image, "image", Text("file").At(2), Number("height", 0, 512), Number("width", 0, 1024)),
             new ModUiKindSpec(ModUiKind.Button, "button", Label(), OneOf("role", "primary", "danger"), Color(), Handler("on_click")) { Pressed = true },
-            new ModUiKindSpec(ModUiKind.List, "list", Array("rows", ListRow).At(2).Must(), Selected(), Handler("on_select")) { Pressed = true },
+            new ModUiKindSpec(ModUiKind.List, "list", Array("rows", ListRow).At(2).Must(), Selected(), Handler("on_select")) { Pressed = true }
+                .With("rows", "selected"),
             new ModUiKindSpec(ModUiKind.Space, "space", Number("height", 0, 400).At(2)),
             new ModUiKindSpec(ModUiKind.Tabs, "tabs", Array("tabs", Tab).At(2).Must(), Text("selected", IdLength), OneOf("style", "chips"),
-                Handler("on_click")) { Pressed = true },
+                Handler("on_click")) { Pressed = true }.With("tabs", "selected"),
             new ModUiKindSpec(ModUiKind.Section, "section", Label(), Flag("collapsed"), Text("hint"), Color(), Number("max_height", 0, 900),
                 Flag("stick_to_end"), Number("width", 0, 1024), Number("grow", 0, 100), Handler("on_toggle"), Items())
                 { Pressed = true, Holds = "a section holds items and lines" },
             new ModUiKindSpec(ModUiKind.Cards, "cards", Array("rows", Card).At(2).Must(), Selected(), Number("max_height", 0, 900), Handler("on_select"))
-                { Pressed = true },
+                { Pressed = true }.With("rows", "selected"),
             new ModUiKindSpec(ModUiKind.Table, "table", Array("columns", Column).At(2).Must(), Array("rows", TableRow).At(3).Must(), Number("size", 0, 512),
-                Number("max_height", 0, 900), Handler("on_select")) { Pressed = true },
+                Number("max_height", 0, 900), Handler("on_select")) { Pressed = true }.With("rows"),
             new ModUiKindSpec(ModUiKind.Flow, "flow", new ModUiField("graph", ModUiFieldType.Table) { Inner = Graph }.At(2).Must()) { Pressed = true },
             new ModUiKindSpec(ModUiKind.TextInput, "text_input", Label(), Text("value", ModTextInput.MaxLength),
                 Text("placeholder", ModTextInput.PlaceholderLength), Number("max", 1, ModTextInput.MaxLength), Number("width", 0, 1024),
                 Flag("password"), Flag("focus"), Handler("on_change"), Handler("on_submit")) { Pressed = true, NeedsId = true },
             new ModUiKindSpec(ModUiKind.Checkbox, "checkbox", Label(), Flag("value"), Handler("on_change")) { Pressed = true, NeedsId = true },
             new ModUiKindSpec(ModUiKind.Choice, "choice", Label(), Array("options", Option).Must(), Text("value", IdLength), Handler("on_change"))
-                { Pressed = true, NeedsId = true },
+                { Pressed = true, NeedsId = true }.With("options", "value"),
             new ModUiKindSpec(ModUiKind.Number, "number", Label(), Number("value"), Number("min"), Number("max"), Number("step"), Flag("slider"),
                 Text("format", FormatLength), Handler("on_change")) { Pressed = true, NeedsId = true },
             new ModUiKindSpec(ModUiKind.Line, "line", Align(), Items().Must()) { Holds = "a line holds single items" },
@@ -571,6 +584,8 @@ namespace FFXU.Modding
             // a section with no label is a plain group: it has no head to press
             if (bare && kind.Pressed && !(kind.Kind == ModUiKind.Section && !HasText(t.Get(2))))
                 return Fail($"a bare window has nothing to press, so it takes no {kind.Name}");
+            if (t.Get("id").IsNil() && State(t, kind) is { } state)
+                return Fail($"'{state}' needs the item to have an id: what the player changes is kept by it");
             switch (kind.Kind)
             {
                 case ModUiKind.Table:
@@ -584,6 +599,14 @@ namespace FFXU.Modding
                 default:
                     return true;
             }
+        }
+
+        /// <summary>The field of this item that asks for something the player changes too, so the ask rule has to remember it;
+        /// null for none. A section with no label has no head, so nobody folds it but its mod.</summary>
+        private static string State(Table t, ModUiKindSpec kind)
+        {
+            if (kind.Pick != null) return t.Get(kind.Pick.Name).IsNil() ? null : kind.Pick.Name;
+            return kind.Kind == ModUiKind.Section && HasText(t.Get(2)) && !t.Get("collapsed").IsNil() ? "collapsed" : null;
         }
 
         private bool CheckNumber(Table t)

@@ -161,13 +161,13 @@ namespace FFXU.Tests
             Good("{ 'bar', 0.75, label = 'HP', value = '390/520', color = 'hp', height = 5 }");
             Good("{ 'image', 'icon.png', height = 32, width = 32 }");
             Good("{ 'button', 'Go', color = '#12345678', role = 'primary', on_click = fn }");
-            Good("{ 'list', { 'one', 2, { id = 'c', label = 'three', disabled = true } }, selected = 2, on_select = fn }");
+            Good("{ 'list', { 'one', 2, { id = 'c', label = 'three', disabled = true } }, id = 'l', selected = 2, on_select = fn }");
             Good("{ 'space', 8 }, { 'space' }");
-            Good("{ 'tabs', { { id = 'x', label = 'X', active = true, disabled = false, color = 'mp' }, { label = 'Y' } }, selected = 'x', style = 'chips', on_click = fn }");
-            Good("{ 'section', 'Head', collapsed = true, hint = '3', color = 'accent', on_toggle = fn, max_height = 90, stick_to_end = true, width = 100, grow = 1 }");
+            Good("{ 'tabs', { { id = 'x', label = 'X', active = true, disabled = false, color = 'mp' }, { label = 'Y' } }, id = 't', selected = 'x', style = 'chips', on_click = fn }");
+            Good("{ 'section', 'Head', id = 's', collapsed = true, hint = '3', color = 'accent', on_toggle = fn, max_height = 90, stick_to_end = true, width = 100, grow = 1 }");
             Good(@"{ 'cards', { { id = 'c1', label = 'l', disabled = true, badge = 'S', badge_color = 'gold', badge_text_color = 'black', title = 't', mark = 'm',
                 mark_color = 'good', sub = 's', muted = true, highlight = false, chips = { 'plain', { text = 'chip', color = 'low', muted = true } } } },
-                selected = 'c1', max_height = 300, on_select = fn }");
+                id = 'c', selected = 'c1', max_height = 300, on_select = fn }");
             Good(@"{ 'table', { 'Name', { label = 'HP', align = 'right', width = 60, grow = 1 } },
                 { { 'Tidus', 520, id = 't', color = 'gold', muted = false, highlight = true, disabled = true }, { 'Yuna', { text = 475, color = 'hp', bar = 0.5 } } },
                 size = 14, max_height = 200, on_select = fn }");
@@ -230,6 +230,10 @@ namespace FFXU.Tests
         [TestCase("{ 'checkbox', 'x' }", "window 'w', item #1: a checkbox needs an id: what it holds is kept by it")]
         [TestCase("{ 'choice', 'x', options = {} }", "window 'w', item #1: a choice needs an id: what it holds is kept by it")]
         [TestCase("{ 'number', 'x' }", "window 'w', item #1: a number needs an id: what it holds is kept by it")]
+        [TestCase("{ 'list', { 'a' }, selected = 1 }", "window 'w', item #1: 'selected' needs the item to have an id: what the player changes is kept by it")]
+        [TestCase("{ 'cards', { { id = 'a' } }, selected = 'a' }", "window 'w', item #1: 'selected' needs the item to have an id: what the player changes is kept by it")]
+        [TestCase("{ 'tabs', { { id = 'a' } }, selected = 'a' }", "window 'w', item #1: 'selected' needs the item to have an id: what the player changes is kept by it")]
+        [TestCase("{ 'section', 'Head', collapsed = false }", "window 'w', item #1: 'collapsed' needs the item to have an id: what the player changes is kept by it")]
         [TestCase("{ 'choice', 'x', id = 'c' }", "window 'w', item 'c' (#1): 'options' is missing")]
         [TestCase("{ 'choice', 'x', id = 'c', options = { { label = 'Left' } } }", "window 'w', item 'c' (#1), option 1: 'id' is missing")]
         [TestCase("{ 'choice', 'x', id = 'c', options = { '' } }", "window 'w', item 'c' (#1), option 1: must be text of 1 to 64 characters, which is its id too, or a table like { id =, label = }")]
@@ -282,6 +286,13 @@ namespace FFXU.Tests
         [TestCase("{ bare = true, on_key = fn }", "window 'w': a bare window has nothing to press, so it takes no 'on_key' or 'keys'")]
         [TestCase("{ bare = true, items = { { 'text', 'a' }, { 'button', 'b', id = 'go' } } }", "window 'w', item 'go' (#2): a bare window has nothing to press, so it takes no button")]
         public void ABadWindowIsNamedWithItsField(string spec, string error) => Assert.That(Window(spec), Is.EqualTo(error));
+
+        [Test]
+        public void WithoutStateNoIdIsNeeded()
+        {
+            Good("{ 'list', { 'a' } }, { 'tabs', { { id = 'a' } } }, { 'cards', { {} } }, { 'section', 'Head' }");
+            Good("{ 'section', collapsed = true, items = { { 'text', 'a' } } }"); // no label, no head: there is nothing the player could fold
+        }
 
         [Test]
         public void ABareWindowTakesAPlainGroupAndAToolPresetHasACloseBox()
