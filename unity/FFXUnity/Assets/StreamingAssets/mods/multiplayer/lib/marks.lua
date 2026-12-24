@@ -316,10 +316,11 @@ local function add_arrow(self, id, now)
   self.arrows[id], self.list[#self.list + 1] = a, a
 end
 
--- Moves one arrow. f: the figure's record of its member. p: their newest pose.
+-- Moves one arrow. f: the figure's record of its member. p: their newest pose. a.again: when to ask the map once more that
+-- had no room for it, also for a member who stands still.
 local function move(self, a, f, p, now)
-  local q, spec = a.pose or p, a.spec
-  if q == p and a.still and a.name == f.name and a.color == f.color then return end
+  local q, spec, same = a.pose or p, a.spec, a.name == f.name and a.color == f.color and not (a.again and now >= a.again)
+  if q == p and a.still and same then return end
   local x, y, z, facing, part = q.x, q.y, q.z, q.facing, (now - a.since) / a.took
   a.still = not (part < 1)
   if part < 1 then
@@ -334,13 +335,13 @@ local function move(self, a, f, p, now)
       if not a.still then
         a.dx, a.dy, a.dz, a.turn = dx, dy, dz, turn
         a.since, a.took = now, math.min(math.max(p.t - q.t, QUICKEST), SLOWEST)
-      elseif a.name == f.name and a.color == f.color then a.pose = p return end -- a pose that only says "still here"
+      elseif same then a.pose = p return end -- a pose that only says "still here"
     end
   end
   if a.still then a.took = 0 end
   a.pose, a.name, a.color = p, f.name, f.color
   spec.room, spec.x, spec.y, spec.z, spec.heading, spec.label, spec.color = p.room, x, y, z, facing, a.name, math.floor(a.color / 0x100)
-  if not self:put(a.marker, spec) then a.still = true end -- a map that is full is asked again with the next pose
+  if self:put(a.marker, spec) then a.again = nil else a.still, a.again = true, now + AGAIN_MS end
 end
 
 -- ---- each frame ------------------------------------------------------------------------------------------------------

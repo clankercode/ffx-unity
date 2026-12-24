@@ -460,6 +460,26 @@ namespace FFXU.Tests
             Assert.That(p.Marker("player-7"), Is.Not.Null, "there is room again");
         }
 
+        /// <summary>Who stands still sends the same place again and again: the arrow refused before must come all the same.</summary>
+        [Test]
+        public void AnArrowTheFullMapRefusedComesWhileItsMemberStandsStill()
+        {
+            using var p = new Player(_dir);
+            for (int i = 0; i < ModMarkerRegistry.MaxMarkers62; i++) p.Host.Markers.Set("another", "m" + i, 7, default);
+            p.Say(p.Walk(7, 1));
+            p.Frames(5);
+            for (int i = 0; i < 3; i++) { p.Say(p.Walk(7, 1)); p.Frames(5, 200); }
+            Assert.That((p.Mod.Running, p.Markers.Contains("player-7")), Is.EqualTo((true, false)), "still full");
+            p.Host.Markers.ClearMod("another");
+            p.Say(p.Walk(7, 1));
+            p.Frames(5, 250);
+            Assert.That(p.Markers, Is.EqualTo("player-7"), "a pose that says the same place");
+            p.Host.Markers.Find(Id, "player-7").Marker.Size = 2; // anything the mod sets again would put back
+            p.Say(p.Walk(7, 1));
+            p.Frames(20, 100);
+            Assert.That(p.Marker("player-7").Marker.Size, Is.EqualTo(2f), "and once it is there it is left alone again");
+        }
+
         // ---- pings and waypoints ------------------------------------------------------------------------------------------
 
         /// <summary>What stands over the field: icon, text and place of each label, in the order they came.</summary>
