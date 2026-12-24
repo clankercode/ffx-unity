@@ -13,7 +13,7 @@ namespace FFXU.Tests
             Assert.That(Marshal.SizeOf<FfxGame.BattleSyncStart>(), Is.EqualTo(324));
             Assert.That(Marshal.SizeOf<FfxGame.BattleSyncState>(), Is.EqualTo(28));
             Assert.That(Marshal.SizeOf<FfxGame.BattleSyncEvent>(), Is.EqualTo(40));
-            Assert.That(Marshal.SizeOf<FfxGame.BattleSyncCommand>(), Is.EqualTo(104)); // lane B606
+            Assert.That(Marshal.SizeOf<FfxGame.BattleSyncCommand>(), Is.EqualTo(112)); // lane B606
         }
     }
 }
