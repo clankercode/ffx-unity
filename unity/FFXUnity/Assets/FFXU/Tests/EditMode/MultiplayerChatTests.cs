@@ -555,6 +555,8 @@ namespace FFXU.Tests
         }
 
         private const byte World = 2, Region = 1, Party = 0;
+        /// <summary>The listen bit of who may write DMs, as the setting is until the player opens them.</summary>
+        private const byte Dms = 8;
 
         [Test]
         public void ARelayThatDoesNotChatIsNeverSentChat()
@@ -735,6 +737,82 @@ namespace FFXU.Tests
                 p.Frames(20);
                 Assert.That(p.Window("chat"), Is.Not.Null);
             }
+        }
+
+        /// <summary>Off is off at once: the relay is told, the window and the lines over the heads go, and nothing brings chat back but the setting.</summary>
+        [Test]
+        public void TurningChatOffEndsItAtOnce()
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Place(20);
+            p.Join();
+            p.Say(PoseOf(7, 1));
+            p.Frames(220);
+            p.Key();
+            p.Say(Said(Party, 1, "hello"));
+            Assert.That(Tags(), Does.Contain("hello"));
+            p.Type(new string('\u62E1', 200)); // one that is still being tidied
+            p.Enter();
+            p.Chat();
+            Assert.That(p.Host.StepModSetting(Id, "chat", 1), Is.True);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(0, 0, 0) }), "hears nothing, is nowhere, takes no DMs");
+            Assert.That((p.Window("chat"), Tags()), Is.EqualTo(((ModWindow)null, "Yuna")));
+            p.Place(30);
+            p.State.Map = 300;
+            p.Key();
+            p.Say(Said(Party, 2, "still there?"), Said(World, 3, "anybody", seq: 9));
+            p.Host.StepModSetting(Id, "chat_world", 1);
+            p.Frames(300);
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That((p.Window("chat"), Tags()), Is.EqualTo(((ModWindow)null, "Yuna")));
+            Assert.That(p.Kept(World), Is.Empty);
+            // the link makes a new session by itself, with what it was opened with
+            p.Cut();
+            p.Greet(21, 99, 7, refuse: true);
+            p.Frames(300);
+            Assert.That(p.Chat(), Is.Empty);
+            Assert.That(p.Window("chat"), Is.Null);
+            // on again: this session may chat, so it does, at once
+            p.Host.StepModSetting(Id, "chat_world", 1);
+            p.Host.StepModSetting(Id, "chat", 1);
+            p.Frames(20);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub((byte)(1 + 2 + Dms), 4, 300) }));
+            Assert.That(p.Window("chat"), Is.Not.Null);
+        }
+
+        /// <summary>Turned off while the link is away, the relay hears of it when the same session is back.</summary>
+        [Test]
+        public void TurningChatOffReachesTheRelayAfterAnOutageToo()
+        {
+            using var p = new Player(_dir);
+            p.Frames(20);
+            p.Chat();
+            p.Cut();
+            p.Host.StepModSetting(Id, "chat", 1);
+            p.Resume();
+            p.Frames(20);
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(0, 0, 0) }), "once");
+            p.Host.StepModSetting(Id, "chat", 1);
+            p.Host.StepModSetting(Id, "chat", 1);
+            p.Frames(20);
+            Assert.That(p.Chat(), Is.Empty, "on and off within a frame is nothing new");
+        }
+
+        /// <summary>Without chat asked for, a Welcome that says it all the same starts none.</summary>
+        [Test]
+        public void ChatThatNobodyAskedForIsNotTaken()
+        {
+            using var p = new Player(_dir, chat: false, features: 7);
+            Assert.That(p.Hello.Features, Is.EqualTo(6u));
+            p.Place(20);
+            p.Say(Said(World, 1, "who asked"));
+            p.Frames(300);
+            Assert.That((p.Chat().Count, p.Window("chat"), p.Kept(World).Length), Is.EqualTo((0, (ModWindow)null, 0)));
+            // turned on now: the relay was not asked for chat on this link, so it counts from the next Connect
+            p.Host.StepModSetting(Id, "chat", 1);
+            p.Frames(300);
+            Assert.That((p.Chat().Count, p.Window("chat")), Is.EqualTo((0, (ModWindow)null)));
         }
 
         [Test]

@@ -220,7 +220,7 @@ talk = Chat.new(function(message)
   local body = Chat.encode(message)
   return body and link:send(body)
 end, function(scope, line) if chat_ui then chat_ui:heard(scope, line) end end)
-Chat.settings(talk)
+Chat.settings(talk, function() return room:list() end)
 region = Regions.tracker()
 chat_ui = ChatUi.new(talk, { room = room, figures = function() return avatars.figures end, region = function() return region.region end,
   name_of = function(id) return (Regions.name(id)) end,
@@ -255,7 +255,8 @@ end
 function app.connect(name, color)
   if link then return end
   local why
-  link, why = ffxu.net.connect{ name = name, color = color, features = BOOT + HANDOVER + (ffxu.settings.chat == true and CHAT or 0) }
+  link, why = ffxu.net.connect{ name = name, color = color, features = BOOT + HANDOVER + (talk.on and CHAT or 0) }
+  talk.asked = talk.on
   if not link then
     link = nil -- it answers false
     return say("Not connected: " .. why .. ".")
@@ -517,7 +518,7 @@ end
 
 -- What the window and our own part of a frame take in the room as it is now, and how much of that part is the chat's.
 local function costs()
-  local chatting = talk.granted and CHATTING or 0
+  local chatting = talk.able and CHATTING or 0
   return DRAWING + DRAWING_EACH * math.max(0, room:count() - 8), (room:joined() and PRESENCE or 0) + chatting, chatting
 end
 
@@ -558,10 +559,10 @@ ffxu.on("frame", function()
     work = presence(now, work + fixed, MOST_WORK - (draws and window or chats and DRAWING_CHAT or 0))
     -- cards nothing was set aside for wait for the next frame, which does, unless they fit
     if window > counted and work + window > MOST_WORK then draws = false end
-    if talk.granted then
+    if talk.able then
       if app.up() then
         region:tick(now, ffxu.state)
-        if #talk.waiting > 0 then talk:meet(1) end
+        if talk.granted and #talk.waiting > 0 then talk:meet(1) end
         talk:subscribe(region.region, ffxu.state.room.id)
       end
       if next(chat_ui.bubbles) then chat_ui:float(now) end

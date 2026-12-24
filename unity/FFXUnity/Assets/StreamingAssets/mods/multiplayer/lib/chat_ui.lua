@@ -88,15 +88,21 @@ end
 function ui:heard(scope, line)
   self.dirty = true
   if line then self:bubble(scope, line) end
-  if self.talk.granted then self:bind() elseif self.drawn then
-    self.writing, self.drawn = false, false
-    ffxu.ui.close(WINDOW)
-  end
+  if self.talk.granted then self:bind() else self:hush() end
   if not line then
     if scope == self.scope then self.back = 0 end
   elseif scope ~= self.scope then
     if line.handle and not line.history and not line.mine then self.unread[scope] = math.min(99, (self.unread[scope] or 0) + 1) end
   elseif self.back > 0 then self.back = math.min(self.back + 1, Chat.KEPT - 1) end -- the page that is read stays
+end
+
+-- No chat now: the window goes, and what stands over the heads.
+function ui:hush()
+  for _, b in pairs(self.bubbles) do b.figure.handle:set({ name = b.figure.name }) end
+  self.bubbles, self.jobs, self.looking = {}, {}, false
+  if not self.drawn then return end
+  self.writing, self.drawn = false, false
+  ffxu.ui.close(WINDOW)
 end
 
 -- ---- over the heads --------------------------------------------------------------------------------------------------
