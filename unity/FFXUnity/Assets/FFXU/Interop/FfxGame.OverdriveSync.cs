@@ -19,7 +19,7 @@ namespace FFXU.Interop
             Taken = 1,
             /// <summary>No such battle is synced now.</summary>
             NotNow = 0,
-            /// <summary>No mini-game gives that.</summary>
+            /// <summary>No mini-game gives that, or not the reels that are up here.</summary>
             Invalid = -1,
             /// <summary>This game plays that character itself.</summary>
             NotRemote = -2,

@@ -494,11 +494,14 @@ int32_t ffxu_overdrive_sync_release(ffxu_game *g);
 /* Another player's result for window seq of chr in the synced battle `battle` (ffxu_overdrive_state). It may come
  * before the window does; it is applied where the Overdrive asks for it. Every field is checked here.
  * limit: chr 0 Tidus, 2 Auron or 5 Lulu; count 0 (a miss) to 16; x the time left and y the limit, both finite.
- * reel: chr 4 Wakka; 12 symbols of 0..10 or 0xff (a spin that did not run), the first three never 0xff; time and
- * start finite; the 68 brnd words the owner's game had. */
+ * reel: chr 4 Wakka; 12 symbols, four spins of three (Element, Attack, Status, Aurochs Reels): each spin three of
+ * 0..10, or three 0xff when it did not run, and at least one ran; time and start finite; the 68 brnd words the
+ * owner's game had. The spin of the reels that are up here must have run: else INVALID, or when it came before them
+ * it is dropped as they open.
+ * A result that came before its window counts though the character has come to this game by then. */
 #define FFXU_OVERDRIVE_TAKEN 1
 #define FFXU_OVERDRIVE_NOT_NOW 0      /* no such battle is synced (or no game) */
-#define FFXU_OVERDRIVE_INVALID (-1)   /* no mini-game gives that */
+#define FFXU_OVERDRIVE_INVALID (-1)   /* no mini-game gives that, or not the reels that are up here */
 #define FFXU_OVERDRIVE_NOT_REMOTE (-2) /* this game plays that character */
 #define FFXU_OVERDRIVE_LATE (-3)      /* that window has its result: the first one counts */
 #define FFXU_OVERDRIVE_TOO_EARLY (-4) /* more than 4 windows ahead of this game */

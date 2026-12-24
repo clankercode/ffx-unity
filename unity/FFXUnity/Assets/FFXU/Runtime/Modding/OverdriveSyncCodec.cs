@@ -26,7 +26,8 @@ namespace FFXU.Modding
     {
         public uint Battle;
         public int Seq;
-        /// <summary>Four spins of three: 0..10, or 0xFF for a spin that did not run. Never in the first.</summary>
+        /// <summary>Four spins of three (Element, Attack, Status, Aurochs): each 0..10, or all 0xFF when it did not run. The
+        /// game fills only the spin of the reels chosen.</summary>
         public byte[] Symbols;
         public float Time, Start;
         /// <summary>The battle's random words as the owner's game had them when the reels stopped.</summary>
@@ -55,13 +56,20 @@ namespace FFXU.Modding
         {
             if (r.Symbols is not { Length: Symbols }) return "the reels have 12 symbols";
             if (r.Brnd is not { Length: Words }) return "the reels have 68 random words";
-            for (int i = 0; i < Symbols; i++)
+            int ran = 0;
+            for (int spin = 0; spin < Symbols; spin += 3)
             {
-                if (r.Symbols[i] <= LastSymbol) continue;
-                if (r.Symbols[i] != NoSymbol) return "a symbol must be 0 to 10, or 255 for a spin that did not run";
-                // the reels go on using these three: 255 there crashed every game that took it
-                if (i < 3) return "the first spin always has its symbols";
+                int shown = 0;
+                for (int i = spin; i < spin + 3; i++)
+                {
+                    if (r.Symbols[i] <= LastSymbol) shown++;
+                    else if (r.Symbols[i] != NoSymbol) return "a symbol must be 0 to 10, or 255 for a spin that did not run";
+                }
+                if (shown is 1 or 2) return "a spin has three symbols, or 255 three times when it did not run";
+                ran += shown;
             }
+            // the reels go on using their spin: 255 there crashed every game that took it
+            if (ran == 0) return "one spin at least must have run";
             return Finite(r.Time) && Finite(r.Start) ? null : "time and start must be finite";
         }
 

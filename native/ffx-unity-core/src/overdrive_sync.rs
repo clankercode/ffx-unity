@@ -14,7 +14,9 @@
 //! they stop on a press or once the shared limit timer is out, and end in `MsSetReelResult(4, symbols, time, start)`
 //! (`0x007b1b50`). For another player's reels the three pad reads answer 0 and the timer stands still; with the
 //! result here the timer runs out, the overlay finishes by itself, and its call gets the owner's symbols, times and
-//! 68 `brnd` words. The first spin's symbols are never 0xff: the overlay goes on using them and crashes on it.
+//! 68 `brnd` words. Each kind of reels (Element, Attack, Status, Aurochs) fills the spin of its own number and leaves
+//! the others 0xff. The overlay goes on using its spin and crashes on 0xff there, so a result without the spin of the
+//! reels that are up here is none.
 //!
 //! **Nothing waits for ever.** A window without a result for the timeout ([`TIMEOUT_MS`]) is a miss (the reels run
 //! out by themselves instead). So is one whose sharing ends: [`disarm`], [`leave`], a frontend silent for
@@ -27,6 +29,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use ffx_battle::minor::bridge::ms_get_chr_reel_kind;
 use ffx_battle::state::bridge::STATUS;
 use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
@@ -68,6 +71,7 @@ pub const LULU: u8 = 5;
 const CHARACTERS: usize = 7;
 /// The most hits a window's result holds (Lulu's level).
 pub const MAX_COUNT: i32 = 16;
+/// Four spins of three.
 pub const SYMBOLS: usize = 12;
 const LAST_SYMBOL: u8 = 10;
 /// A spin that did not run.
@@ -126,10 +130,20 @@ impl Outcome {
         start: f32,
         brnd: [u32; BRND_WORDS],
     ) -> Option<Self> {
-        let shown = symbols[..3].iter().all(|&s| s <= LAST_SYMBOL);
-        let known = symbols.iter().all(|&s| s <= LAST_SYMBOL || s == NO_SYMBOL);
-        let ok = chr == u32::from(WAKKA) && shown && known && time.is_finite() && start.is_finite();
-        ok.then_some(Self { x: time, y: start, symbols, brnd, ..Self::NONE })
+        let o = Self { x: time, y: start, symbols, brnd, ..Self::NONE };
+        let spins = symbols.chunks(3).enumerate().all(|(k, s)| o.ran(k) || s.iter().all(|&s| s == NO_SYMBOL));
+        let ok = chr == u32::from(WAKKA) && spins && (0..4).any(|k| o.ran(k));
+        (ok && time.is_finite() && start.is_finite()).then_some(o)
+    }
+
+    /// Whether the reels' spin `kind` ran (0 Element, 1 Attack, 2 Status, 3 Aurochs).
+    fn ran(&self, kind: usize) -> bool {
+        self.symbols.chunks(3).nth(kind).is_some_and(|s| s.iter().all(|&s| s <= LAST_SYMBOL))
+    }
+
+    /// Whether it can end a window of `chr`: for Wakka, whether reels `kind` ran in it.
+    fn fits(&self, chr: u8, kind: usize) -> bool {
+        chr != WAKKA || self.ran(kind)
     }
 }
 
@@ -220,7 +234,7 @@ pub const EVENTS: usize = 32;
 pub const TAKEN: i32 = 1;
 /// No such battle is synced now.
 pub const NOT_NOW: i32 = 0;
-/// No window or reels give that.
+/// No window or reels give that, or not the reels that are up here.
 pub const INVALID: i32 = -1;
 /// This game plays that character itself.
 pub const NOT_REMOTE: i32 = -2;
@@ -243,6 +257,8 @@ struct Window {
     since: u64,
     /// Its time limit in seconds.
     limit: f32,
+    /// Which of Wakka's reels, 0 to 3.
+    kind: usize,
     /// Its owner's result, still to be applied.
     given: Option<Outcome>,
     /// Without one: why it is decided here (`FROM_*`), 0 while it waits.
@@ -357,18 +373,19 @@ impl State {
         }
     }
 
-    /// A window of `chr` opened: whether another player plays it.
-    fn open(&mut self, chr: u8, limit: f32, now: u64, update: u32) -> bool {
+    /// A window of `chr` opened (for Wakka, reels `kind`): whether another player plays it. One whose result came
+    /// already was played, whoever has the seat by now: every other game goes by that result.
+    fn open(&mut self, chr: u8, limit: f32, kind: usize, now: u64, update: u32) -> bool {
         if !self.running {
             return false;
         }
         let at = chr as usize;
         self.count[at] += 1;
-        let (seq, remote) = (self.count[at], !self.plays(chr));
-        let given = self.queue.iter().find(|q| q.0 == chr && q.1 == seq).map(|q| q.2);
+        let seq = self.count[at];
+        let given = self.queue.iter().find(|q| q.0 == chr && q.1 == seq).map(|q| q.2).filter(|o| o.fits(chr, kind));
         self.queue.retain(|q| q.0 != chr || q.1 > seq);
-        let given = given.filter(|_| remote);
-        self.windows[at] = Some(Window { seq, remote, since: now, limit, given, lost: 0 });
+        let remote = given.is_some() || !self.plays(chr);
+        self.windows[at] = Some(Window { seq, remote, since: now, limit, kind, given, lost: 0 });
         self.tell(Event { kind: EVENT_OPEN, update, chr: chr.into(), seq, remote: remote.into(), ..Event::NONE });
         remote
     }
@@ -504,6 +521,9 @@ pub fn inject(battle: u32, chr: u32, seq: i32, outcome: Option<Outcome>) -> i32 
             if w.given.is_some() || w.lost != 0 {
                 return LATE;
             }
+            if !outcome.fits(chr, w.kind) {
+                return INVALID;
+            }
             w.given = Some(outcome);
             return TAKEN;
         }
@@ -624,7 +644,7 @@ fn on_limit_start(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let Some(state) = window_state(chr) else { return ret };
     let (now, update) = (now_ms(), e.shared().clock.frame());
     let limit = e.mem().read(TIMER_LIMIT);
-    if change(|s| s.open(chr, limit, now, update)) {
+    if change(|s| s.open(chr, limit, 0, now, update)) {
         e.mem().write(state, 0i16);
         let _ = e.call_cdecl(INIT_LIMIT_TIMER, &[]);
     }
@@ -685,7 +705,8 @@ fn on_bwakk_start(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     if active(e) {
         let (now, update) = (now_ms(), e.shared().clock.frame());
-        change(|s| s.open(WAKKA, 0.0, now, update));
+        let kind = ms_get_chr_reel_kind(&e.mem(), WAKKA.into()) as usize;
+        change(|s| s.open(WAKKA, 0.0, kind, now, update));
     }
     ret
 }
@@ -869,6 +890,7 @@ mod tests {
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         e.arena().map(BASE, 0x3_0000, "overdrive_sync_test").unwrap();
+        actor::bridge::CHR_TOP.set(&mut e.mem(), BASE);
         for k in 0..BRND_WORDS as u32 {
             e.mem().write(BRND + 4 * k, 1000 + k);
         }
@@ -950,6 +972,26 @@ mod tests {
 
     fn reel(symbols: [u8; SYMBOLS]) -> Option<Outcome> {
         Outcome::reel(4, symbols, 7.5, 20.0, std::array::from_fn(|k| 5000 + k as u32))
+    }
+
+    /// The symbols of reels `kind` (0 Element, 1 Attack, 2 Status, 3 Aurochs): in their own spin, the others 0xff.
+    fn spun(kind: usize, spin: [u8; 3]) -> [u8; SYMBOLS] {
+        let mut s = [0xff; SYMBOLS];
+        s[3 * kind..][..3].copy_from_slice(&spin);
+        s
+    }
+
+    /// Wakka's reels of `kind` open.
+    fn open_reels(e: &mut Exec, kind: usize) {
+        e.mem().write(actor_at(4) + 0xf5c, 0x3074 + kind as u16);
+        call(e, BWAKK_START, &[]);
+    }
+
+    /// Whether held reels still wait: their timer stands still.
+    fn reels_wait(e: &mut Exec) -> bool {
+        e.mem().write(TIMER_FRAMES, 0f32);
+        call(e, CTRL_LIMIT_TIMER, &[]);
+        e.mem().read::<f32>(TIMER_FRAMES) == 0.0
     }
 
     #[test]
@@ -1057,10 +1099,21 @@ mod tests {
             s[k] = v;
             s
         };
-        assert!(reel(THEIRS).is_some() && reel(with(11, 10)).is_some());
-        for bad in [with(0, 0xff), with(1, 0xff), with(2, 0xff), with(0, 11), with(5, 11), with(11, 0xfe)] {
-            assert_eq!(reel(bad), None, "{bad:?}");
+        // each of the four reels as the game gives them, and more than one spin
+        for (kind, spin) in [(0, [2, 2, 0]), (1, [6, 6, 5]), (2, [9, 8, 8]), (3, [9, 8, 9]), (3, [10; 3])] {
+            assert!(reel(spun(kind, spin)).is_some(), "{kind} {spin:?}");
         }
+        assert!(reel([1, 1, 1, 0xff, 0xff, 0xff, 5, 5, 5, 0xff, 0xff, 0xff]).is_some() && reel([0; SYMBOLS]).is_some());
+        // no spin at all crashed the desktop
+        assert_eq!(reel([0xff; SYMBOLS]), None);
+        for k in 0..SYMBOLS {
+            // a spin runs whole or not at all
+            let odd = with(k, if k < 3 { 0xff } else { 1 });
+            for bad in [odd, with(k, 11), with(k, 0xfe)] {
+                assert_eq!(reel(bad), None, "{bad:?}");
+            }
+        }
+        assert_eq!(reel(spun(1, [1, 0xff, 2])), None);
         assert_eq!(Outcome::reel(0, THEIRS, 0.0, 20.0, [0; BRND_WORDS]), None);
         assert_eq!(Outcome::reel(4, THEIRS, f32::NAN, 20.0, [0; BRND_WORDS]), None);
         assert_eq!(Outcome::reel(4, THEIRS, 0.0, f32::NEG_INFINITY, [0; BRND_WORDS]), None);
@@ -1218,6 +1271,76 @@ mod tests {
         assert_eq!(left, THEIRS, "in the overlay's own buffer");
         assert_eq!(short(), [(EVENT_OPEN, 4, 1, 1, 0, 0), (EVENT_RESULT, 4, 1, 1, FROM_OWNER, 0)]);
         assert_eq!(call(&mut e, PADS[0], &[0, 0, 0]), 0x20, "the pad is back");
+    }
+
+    #[test]
+    fn every_kind_of_reels_takes_its_own_spin_only() {
+        for kind in 0..4 {
+            let _one = fresh();
+            let mut e = game();
+            let n = shared(&mut e, 0);
+            let theirs = spun(kind, [6, 6, 5]);
+            open_reels(&mut e, kind);
+            for other in (0..4).filter(|&k| k != kind) {
+                assert_eq!(inject(n, 4, 1, reel(spun(other, [1; 3]))), INVALID, "{other} for {kind}");
+                assert!(reels_wait(&mut e), "{other} for {kind}: still held");
+            }
+            assert_eq!(inject(n, 4, 1, reel(theirs)), TAKEN, "{kind}");
+            assert!(!reels_wait(&mut e), "{kind}");
+            finish_reels(&mut e);
+            assert_eq!(REELS_TAKEN.with_borrow(|r| r.clone()), [(theirs, 7.5, 20.0, [5000, 5067])], "{kind}");
+            assert_eq!(short()[1], (EVENT_RESULT, 4, 1, 1, FROM_OWNER, 0), "{kind}");
+        }
+    }
+
+    #[test]
+    fn an_early_result_for_other_reels_is_none() {
+        let _one = fresh();
+        let mut e = game();
+        let n = shared(&mut e, 0);
+        assert_eq!(inject(n, 4, 1, reel(spun(0, [1; 3]))), TAKEN, "what will open is not known yet");
+        open_reels(&mut e, 1);
+        assert_eq!((status().queued, status().remote), (0, 1));
+        assert!(reels_wait(&mut e), "held on");
+        assert_eq!(inject(n, 4, 1, reel(spun(1, [5; 3]))), TAKEN, "its real one still counts");
+        assert!(!reels_wait(&mut e));
+        finish_reels(&mut e);
+        assert_eq!(REELS_TAKEN.with_borrow(|r| r[0].0), spun(1, [5; 3]));
+        // with the seat here by then, this game's player has them
+        assert_eq!(inject(n, 4, 2, reel(spun(0, [1; 3]))), TAKEN);
+        assert!(set_local_actors(1 << WAKKA));
+        open_reels(&mut e, 1);
+        assert_eq!((status().queued, status().remote), (0, 0));
+        assert_eq!(call(&mut e, PADS[2], &[0, 0, 0]), 0x20);
+    }
+
+    #[test]
+    fn an_early_result_counts_though_the_seat_comes_here() {
+        let _one = fresh();
+        let mut e = game();
+        let n = shared(&mut e, 0);
+        for chr in [TIDUS, AURON, LULU] {
+            assert_eq!(inject(n, u32::from(chr), 1, limit(chr, 1, 2.25, 4.0)), TAKEN);
+        }
+        assert_eq!(inject(n, 4, 1, reel(THEIRS)), TAKEN);
+        assert!(set_local_actors(0x7f));
+        for chr in [TIDUS, AURON, LULU] {
+            let (c, from) = (u32::from(chr), told(0).len());
+            open(&mut e, chr);
+            assert_eq!(state_of(&e, chr), 0, "{chr}: decided already, nothing to press");
+            assert!(!waits(&mut e, chr), "{chr}");
+            assert_eq!(LIMITS.with_borrow(|l| *l.last().unwrap()), (c, 1, 2.25, 4.0));
+            let want = [(EVENT_OPEN, c, 1, 1, 0, 0), (EVENT_RESULT, c, 1, 1, FROM_OWNER, 1)];
+            assert_eq!(short()[from..], want, "not this game's to send");
+        }
+        open_reels(&mut e, 0);
+        assert!(call(&mut e, PADS[2], &[0, 0, 0]) == 0 && !reels_wait(&mut e));
+        finish_reels(&mut e);
+        assert_eq!(REELS_TAKEN.with_borrow(|r| r.clone()), [(THEIRS, 7.5, 20.0, [5000, 5067])]);
+        assert_eq!(short()[7], (EVENT_RESULT, 4, 1, 1, FROM_OWNER, 0));
+        // the next one is this player's
+        open(&mut e, TIDUS);
+        assert_eq!((state_of(&e, TIDUS), status().remote, status().queued), (1, 0, 0));
     }
 
     #[test]

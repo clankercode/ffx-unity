@@ -53,8 +53,8 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Why <paramref name="m"/> may not sync Overdrives now, or null: its mod.toml must ask and the player must allow
-        /// network mods. The one gate of API 64: with <c>shared_battle</c> in the manifest (API 61, 63) its body becomes
-        /// <c>SharedBattleRefusal(m)</c>.
+        /// network mods. The one gate of API 64: with <c>shared_battle</c> in the manifest (API 61, 63) its body becomes the
+        /// call of the gate those two share.
         /// </summary>
         internal string OverdriveRefusal(Mod m)
         {
@@ -283,7 +283,7 @@ namespace FFXU.Modding
                 FfxGame.OverdriveInjected.NotRemote => "this game plays that character itself",
                 FfxGame.OverdriveInjected.Late => "that overdrive has its result",
                 FfxGame.OverdriveInjected.TooEarly => "that overdrive is too far ahead of this game",
-                _ => "no overdrive gives that",
+                _ => "no overdrive gives that, or it is for other reels than the ones here",
             };
         }
 
