@@ -544,7 +544,7 @@ namespace FFXU.Tests
               busy = function() return BUSY end, shared_save = function() return SHARED end,
               party = function() return { pool = POOL, front = FRONT } end, team = function(chars, bracket) BRACKET = bracket return TEAM(chars) end,
               start = function(start) if NO_START then return nil, 'no stage' end STARTS[#STARTS + 1] = start return true end,
-              drop = function(reason) if REFUSE then return false end DROPS[#DROPS + 1] = reason return true end,
+              drop = function(a, b) if REFUSE then return false end DROPS[#DROPS + 1] = b == 0 and a or a .. '/' .. tostring(b) return true end,
               on = function(event, a) EVENTS[#EVENTS + 1] = event if event == 'closed' then CLOSED = a end end }
             duels = Duels.new(deps)
             function JOIN(me, host, mode, members)
@@ -1339,8 +1339,8 @@ namespace FFXU.Tests
                 return x;
             }
             var d = At("loading", "a");
-            foreach (var c in d.All) c.Do("duels:on_dropped(12, 10) duels:on_dropped(7, 8)");
-            d.Phase("loading"); // the others sit it out; a timeout that may be taken back is no drop
+            foreach (var c in d.All) c.Do("duels:on_dropped(12, 10) duels:on_dropped(12, 8)");
+            d.Phase("loading"); // the others sit it out
             d[9].Do("duels:on_dropped(7, 10)");
             Assert.That(d[9].Closed, Is.EqualTo("nil by 7 winner nil"), "refused");
 
@@ -1352,6 +1352,83 @@ namespace FFXU.Tests
             d = At("fighting", "c");
             foreach (var c in d.All.Take(2)) c.Do("duels:on_dropped(7, 11) duels:on_dropped(9, 11)");
             Assert.That((d[7].Closed, d[9].Closed), Is.EqualTo(("nil by 9 winner 7", "nil by 9 winner 7")), "who was silent loses");
+        }
+
+        /// <summary>Everything of the battle channel in the relay's one order, on both games: "go" the challenger's Go, else who and the
+        /// Dropped's reason.</summary>
+        private static void Ordered(Duelists d, params string[] said)
+        {
+            foreach (string s in said) foreach (var c in d.All.Take(2)) c.Do(s == "go" ? "WENT = duels:on_go(9)" : "duels:on_dropped(" + s + ")");
+        }
+
+        [Test]
+        public void ProposalBeforeGoEndsTheDuelOnBothGames()
+        {
+            var d = new Duelists(_dir);
+            d.Load();
+            d.Frame(119999);
+            Assert.That((d[7].Say("DROPS"), d[7].Phase), Is.EqualTo(("", "loading")), "119,999 ms");
+            d[9].Do("TICK = false"); // the challenger's own clock would call it off too
+            d.Frame(1);
+            d.Frames(200);
+            Assert.That((d[7].Say("DROPS"), d[7].Phase), Is.EqualTo(("8/6", "loading")), "no Go: proposed, once, and nothing is over until the relay has ordered it");
+            Ordered(d, "7, 8", "go");
+            d.Both("CLOSED and tostring(CLOSED.reason) .. ' by ' .. tostring(CLOSED.by) .. ' winner ' .. tostring(CLOSED.winner)", "nil by 7 winner nil", "called off");
+            d.Both("WENT", "false", "a Go behind it starts nothing");
+            Assert.That((d[7].Say("DROPS"), d[9].Say("DROPS")), Is.EqualTo(("8/6", "")), "and nobody is reported or wins later");
+        }
+
+        [Test]
+        public void OwnNoGoCrossesGoAndBothFightOn()
+        {
+            var d = new Duelists(_dir);
+            d.Load();
+            d[9].Do("TICK = false");
+            d.Frame(120000);
+            Assert.That(d[7].Say("DROPS"), Is.EqualTo("8/6"));
+            Ordered(d, "go", "7, 8");
+            d.Both("WENT", "true");
+            d.Phase("fighting"); // the Go came first: the proposal is void on both
+            d.Both("CLOSED", "nil");
+            Ordered(d, "7, 1");
+            Assert.That((d[7].Closed, d[9].Closed), Is.EqualTo(("nil by 7 winner 9", "nil by 7 winner 9")), "and it is a fight like any other");
+        }
+
+        [Test]
+        public void AProposalTheLinkRefusesGoesOutLater()
+        {
+            var d = new Duelists(_dir);
+            d.Load();
+            d[9].Do("TICK = false");
+            d[7].Do("REFUSE = true");
+            d.Frame(120000);
+            d.Frames(3);
+            Assert.That((d[7].Say("DROPS"), d[7].Phase), Is.EqualTo(("", "loading")));
+            d[7].Do("REFUSE = false");
+            d.Frames(3);
+            Assert.That(d[7].Say("DROPS"), Is.EqualTo("8/6"));
+        }
+
+        [Test]
+        public void ADroppedOfEitherKindBeforeGoIsReadAlikeOnBothGames([Values("armed", "loading")] string phase)
+        {
+            Duelists At(string name)
+            {
+                var x = new Duelists(Path.Combine(_dir, name));
+                if (phase == "armed") x.Arm(); else x.Load();
+                return x;
+            }
+            // nobody can be silent in a fight that has not begun
+            var d = At("silent");
+            Ordered(d, "7, 11", "9, 11");
+            d.Phase(phase);
+            // a timeout, proposed or final, is a departure
+            foreach (int reason in new[] { 8, 5, 10 })
+            {
+                d = At("r" + reason);
+                d[9].Do("duels:on_dropped(7, " + reason + ")");
+                Assert.That(d[9].Closed, Is.EqualTo("nil by 7 winner nil"), phase + ", " + reason);
+            }
         }
 
         [Test]
@@ -1380,7 +1457,9 @@ namespace FFXU.Tests
             d.Frame(119000);
             Assert.That(d[who].Phase, Is.EqualTo("loading"));
             d.Frame(1000);
-            Assert.That((d[who].Closed, d[who].Say("DROPS")), Is.EqualTo(($"nil by {who} winner nil", who == 9 ? "5" : "6")), "no load of the challenger's, no Go for the other");
+            Assert.That(d[who].Say("DROPS"), Is.EqualTo(who == 9 ? "5" : "8/6"), "no load of the challenger's, no Go for the other");
+            if (who == 7) Ordered(d, "7, 8"); // the challenger's word is final; the other's counts when it comes back
+            Assert.That(d[who].Closed, Is.EqualTo($"nil by {who} winner nil"));
         }
 
         [Test]

@@ -299,7 +299,8 @@ function duels.is_duel(rules) return bit32.band(rules, 0x3C) == duels.RULE end
 duels.BRACKETS = { [0] = true, [30] = true, [50] = true, [70] = true, [100] = true }
 
 -- Reasons of the battle channel's Dropped that a duel gives or reads: the player left; no load of the challenger's; no Go for
--- the other; a timeout that may be taken back; no room for a battle now; a duel's Start refused; the opponent fell silent.
+-- the other; a timeout only proposed, which a Go the relay ordered first makes void (its second number is the reason proposed);
+-- no room for a battle now; a duel's Start refused; the opponent fell silent.
 duels.DROP_LEFT, duels.DROP_NO_LOAD, duels.DROP_NO_GO, duels.DROP_PROPOSED = 1, 5, 6, 8
 duels.DROP_BUSY, duels.DROP_REFUSED, duels.DROP_SILENT = 9, 10, 11
 
@@ -335,7 +336,8 @@ local EVERYONE = 0xFFFFFFFF
 --   start(start)       the challenger's game enters the stage and sends the Start; true, or false and why. start: id, label,
 --                      rules (the duel's bit and the parity bits both advertise), challenger, accepter, seats (a player's id
 --                      for each character), block (the opponent block's bytes)
---   drop(reason)       sends a Dropped of the duel's battle, to everyone; true when the link took it
+--   drop(reason, of)   sends a Dropped of the duel's battle, to everyone: its two numbers (`of` is 0 but for a proposal: 8 of 6);
+--                      true when the link took it
 --   on(event, what)    a phase's name and the duel, whenever something of it changed; "closed" and how it ended: id, phase,
 --                      other, `reason` (a Decline's; nil for a battle that could not start or is over), `by` (who ended it),
 --                      `winner` (a player's id, of a fight that was won)
@@ -548,14 +550,17 @@ local function out(self, loser, reason)
   close(self, { reason = reason, by = loser, winner = duel.phase == "fighting" and winner or nil })
 end
 
--- A Dropped of the duel's battle, in the relay's order and our own too. Whoever drops out loses; a report that the other
--- fell silent means the one it is about, and the first of two that cross decides on both games.
+-- A Dropped of the duel's battle, in the relay's order and our own too. The Go is the line both games judge it by. Before it
+-- any Dropped calls the duel off, a proposed timeout too, and only a report of silence says nothing yet. After it whoever
+-- drops out loses, a proposal is void, and a report of silence means the one it is about: the first of two that cross decides.
 function duels:on_dropped(from, reason)
   local duel = self.duel
-  if not duel or from ~= duel.other and from ~= self.room.me or reason == duels.DROP_PROPOSED then return end
-  if duel.phase == "loading" or duel.phase == "armed" and from == duel.other then out(self, from)
-  elseif duel.phase == "fighting" then
+  if not duel or from ~= duel.other and from ~= self.room.me then return end
+  if duel.phase == "fighting" then
+    if reason == duels.DROP_PROPOSED then return end
     if reason == duels.DROP_SILENT then from = from == duel.other and self.room.me or duel.other end
+    out(self, from)
+  elseif reason ~= duels.DROP_SILENT and (duel.phase == "loading" or duel.phase == "armed" and from == duel.other) then
     out(self, from)
   end
 end
@@ -583,7 +588,7 @@ function duels:leave()
   local duel = self.duel
   if not duel then return end
   if BEFORE[duel.phase] then return call_off(self, duels.LEFT) end
-  self.deps.drop(duels.DROP_LEFT)
+  self.deps.drop(duels.DROP_LEFT, 0)
   out(self, self.room.me, duels.LEFT)
 end
 
@@ -807,16 +812,19 @@ function run.armed(self, duel, _, waited)
   if ok then enter(self, "loading") else call_off(self, duels.WITHDRAWN) end
 end
 
+-- The challenger's word that there is no fight is final. The other player's game can only propose it, once, and goes by the
+-- relay's order like the challenger's (on_dropped): their Go may be on its way.
 function run.loading(self, duel, _, waited)
-  if waited < duels.LOAD_MS then return end
-  self.deps.drop(duel.mine == "a" and duels.DROP_NO_LOAD or duels.DROP_NO_GO)
+  if waited < duels.LOAD_MS or duel.proposed then return end
+  if duel.mine == "b" then duel.proposed = self.deps.drop(duels.DROP_PROPOSED, duels.DROP_NO_GO) return end
+  self.deps.drop(duels.DROP_NO_LOAD, 0)
   out(self, self.room.me)
 end
 
 -- The report that they fell silent goes out once, and counts when it comes back (on_dropped).
 function run.fighting(self, duel, now)
   if duel.reported or now - duel.heard < duels.silence_ms(self.room:settings().values.turn_timeout_s) then return end
-  duel.reported = self.deps.drop(duels.DROP_SILENT)
+  duel.reported = self.deps.drop(duels.DROP_SILENT, 0)
 end
 
 -- Once a frame, after the frame's messages.
