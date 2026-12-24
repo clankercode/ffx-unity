@@ -300,7 +300,7 @@ type Job = Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>;
 
 /// Takes `r` for the next frame boundary; `queue` hands the job over. One at a time.
 pub fn request(r: Request, queue: impl FnOnce(Job) -> bool) -> Result<(), Refusal> {
-    hand_over(Wanted::Driven(r), queue)
+    hand_over(Wanted::Driven(Box::new(r)), queue)
 }
 
 /// Lane B611: a battle of this game's own by its label (`map << 16 | formation`), on the player's own save, at the next
@@ -325,7 +325,7 @@ pub fn begin_own(
 
 /// What a boundary job starts: another game's battle, or one of this game's own by its label and first strike.
 enum Wanted {
-    Driven(Request),
+    Driven(Box<Request>),
     Own(u32, i8),
 }
 
@@ -1490,8 +1490,8 @@ pub(super) mod tests {
             ("a cutscene", Refusal::NoControl, |e, on| e.mem().write(CONTROL, if on { 0 } else { at::CTRL_CONTROL })),
             ("an event's effect", Refusal::NoControl, |e, on| e.mem().write(at::MAGIC_HANDLE, if on { 3 } else { -1i32 })),
         ];
-        let mut after = 0;
-        for (what, why, set) in cases {
+        // each case tells one refusal
+        for (after, (what, why, set)) in (0u64..).zip(cases) {
             set(&e, true);
             assert_eq!(ask_own(&e, LABEL, 1).err(), Some(why), "{what}");
             assert!(!ACTIVE.load(Ordering::Acquire), "{what}: something waits");
@@ -1502,7 +1502,6 @@ pub(super) mod tests {
             set(&e, true);
             assert!(job(&mut e).is_err(), "{what}");
             assert_eq!(refusals(after), [why as u32], "{what}");
-            after += 1;
             assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), -1, "{what}");
             assert!(!ACTIVE.load(Ordering::Acquire), "{what}");
             set(&e, false);
