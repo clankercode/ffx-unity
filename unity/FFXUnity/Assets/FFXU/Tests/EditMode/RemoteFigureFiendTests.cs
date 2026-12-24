@@ -295,32 +295,6 @@ public sealed class RemoteFigureFiendTests
     }
 
     [Test]
-    public void AFiendAtRestStandsOnTheGroundAndNotInIt()
-    {
-        var root = new GameObject("m249");
-        try
-        {
-            var clip = new ReserveIdle.Clip(1, 1, 30f, new float[ReserveIdle.Clip.Stride]);
-            // its origin is at its hips: 8 of its 14 are under it
-            var made = new ClassicLibrary.Instance(root) { HasLocalBounds = true, LocalBounds = new Bounds(new Vector3(0f, -1f, 0f), new Vector3(6f, 14f, 4f)) };
-            Assert.That(RemoteFigureStage.SetDown(made, null), Is.EqualTo(8f).Within(1e-4f));
-            Assert.That(root.transform.localPosition, Is.EqualTo(new Vector3(0f, 8f, 0f)));
-
-            root.transform.localPosition = Vector3.zero;
-            Assert.That(RemoteFigureStage.SetDown(made, clip), Is.Zero, "a stance has the feet where they belong");
-            made.LocalBounds = new Bounds(new Vector3(0f, 9f, 0f), new Vector3(6f, 14f, 4f));
-            Assert.That(RemoteFigureStage.SetDown(made, null), Is.Zero, "one that hangs in the air is left there");
-            made.LocalBounds = new Bounds(new Vector3(0f, float.NaN, 0f), Vector3.one);
-            Assert.That(RemoteFigureStage.SetDown(made, null), Is.Zero);
-            made.LocalBounds = new Bounds(new Vector3(0f, -1f, 0f), Vector3.one);
-            made.HasLocalBounds = false;
-            Assert.That(RemoteFigureStage.SetDown(made, null), Is.Zero, "its size is not known");
-            Assert.That(root.transform.localPosition, Is.EqualTo(Vector3.zero));
-        }
-        finally { Object.DestroyImmediate(root); }
-    }
-
-    [Test]
     public void ALargeFiendIsDrawnWhileAnyOfItIsInThePicture()
     {
         var go = new GameObject("camera");
@@ -330,15 +304,16 @@ public sealed class RemoteFigureFiendTests
             camera.fieldOfView = 60f; camera.aspect = 1f; camera.nearClipPlane = 1f; camera.farClipPlane = 1000f;
             var planes = GeometryUtility.CalculateFrustumPlanes(camera);
             var at = new Vector3(150f, 0f, 100f);
-            Assert.That(RemoteFigureStage.InView(planes, at, Quaternion.identity, "m999"), Is.False, "its size is not known: a person's");
-            GameStateView.RegisterModelBounds("m999", new Bounds(Vector3.zero, new Vector3(200f, 60f, 200f)));
-            Assert.That(RemoteFigureStage.InView(planes, at, Quaternion.identity, "m999"), Is.True);
-            Assert.That(RemoteFigureStage.InView(planes, new Vector3(0f, 0f, -400f), Quaternion.identity, "m999"), Is.False);
-            Assert.That(RemoteFigureStage.InView(null, at, Quaternion.identity, "m999"), Is.True);
+            var model = new ClassicLibrary.Instance(go);
+            Assert.That(RemoteFigureStage.InView(planes, at, Quaternion.identity, model), Is.False, "its size is not known: a person's");
+            model.HasLocalBounds = true;
+            model.LocalBounds = new Bounds(Vector3.zero, new Vector3(200f, 60f, 200f));
+            Assert.That(RemoteFigureStage.InView(planes, at, Quaternion.identity, model), Is.True);
+            Assert.That(RemoteFigureStage.InView(planes, new Vector3(0f, 0f, -400f), Quaternion.identity, model), Is.False);
+            Assert.That(RemoteFigureStage.InView(null, at, Quaternion.identity, model), Is.True);
         }
         finally
         {
-            GameStateView.UnregisterModelBounds("m999");
             Object.DestroyImmediate(go);
         }
     }

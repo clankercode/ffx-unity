@@ -20,7 +20,8 @@ namespace FFXU.Runtime.Field
         /// <summary>The names lie in the first 0x72c bytes of every monster's file.</summary>
         internal const int HeadBytes = 0x2000;
         /// <summary>The system motion a character stands in, by its place in the table header word 0x40 points at (0x44: how many).
-        /// It is the one the models with field moves (header word 0x38) stand in on the field.</summary>
+        /// 37 models also name field moves (header word 0x38): 31 of them stand in this one on the field too, six in another
+        /// (m112, m124, m153, m235, m250, m323). All are drawn in this one.</summary>
         private const int Stand = 0x10;
         private const int MaxKept = 48;
         private const string Kinds = "cmnswfk";
@@ -72,7 +73,7 @@ namespace FFXU.Runtime.Field
             ReadForTest = null;
         }
 
-        private static ReserveIdle.Clip? Read(string? game, Interop.FfxGame? core, int fiend)
+        internal static ReserveIdle.Clip? Read(string? game, Interop.FfxGame? core, int fiend)
         {
             if (game == null || core == null) return null;
             string model = RemoteFigures.FiendModel(fiend);
