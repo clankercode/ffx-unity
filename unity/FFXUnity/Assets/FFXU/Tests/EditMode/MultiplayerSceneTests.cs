@@ -78,11 +78,40 @@ namespace FFXU.Tests
             return stream.ToArray();
         }
 
-        /// <summary><paramref name="n"/> different actors, each field with something in it.</summary>
-        private static Row[] Crowd(int n) => Enumerable.Range(0, n).Select(i => new Row((byte)i, (ushort)(0x2001 + i), i * 1.5f, -i, 1000 - i, (byte)(i % 16))
+        private static bool Clips(int i) => (i & 2) != 0;
+        private static bool Holds(int i) => (i & 10) == 10;
+
+        /// <summary><paramref name="n"/> different actors, each field with something in it, as a desktop would send them:
+        /// clip numbers only with a clip, and a held one stands on its last frame.</summary>
+        private static Row[] Crowd(int n) => Enumerable.Range(0, n).Select(i => new Row((byte)i, (ushort)(0x2001 + i), i * 1.5f, -i, 1000 - i, (byte)(i & 7 | (Holds(i) ? 8 : 0)))
         {
-            Facing = i / 8f - 3, Motion = 0xFFFFFFFF - (uint)i, Frame = 256 * i + 128, ClipStart = 256 * (i / 2), ClipEnd = 256 * (i + 5) + 1, Loops = (short)(i - 2), Serial = (byte)(255 - i),
+            Facing = i / 8f - 3, Motion = 0xFFFFFFFF - (uint)i, Frame = Holds(i) ? 256 * (i + 4) : 256 * i + 128, Serial = (byte)(255 - i),
+            ClipStart = Clips(i) ? 256 * (i / 2) : 0, ClipEnd = Clips(i) ? 256 * (i + 5) : 0, Loops = (short)(Clips(i) && !Holds(i) ? i : 0),
         }).ToArray();
+
+        /// <summary>Why a desktop player's mod would drop this whole frame, or null when it reads it: the rules of channel 7
+        /// in the relay's docs/protocol.md. It is stricter than our own reader.</summary>
+        private static string DesktopDrops(byte[] p)
+        {
+            if (p.Length < 9 || p[0] != 1 || p[8] > 48 || p.Length != 9 + 39 * p[8]) return "length";
+            if (p[7] > 1 || p[7] == 1 && p[8] > 0) return "header flags";
+            var slots = new HashSet<byte>();
+            for (int o = 9; o < p.Length; o += 39)
+            {
+                int frame = BitConverter.ToInt32(p, o + 23), flags = p[o + 27], start = BitConverter.ToInt32(p, o + 28), end = BitConverter.ToInt32(p, o + 32);
+                int loops = BitConverter.ToInt16(p, o + 36);
+                if (p[o] > 127 || !slots.Add(p[o])) return "slot " + p[o];
+                for (int axis = 0; axis < 3; axis++) if (!(Math.Abs(BitConverter.ToSingle(p, o + 3 + 4 * axis)) < 100000)) return "place";
+                if (!(Math.Abs(BitConverter.ToSingle(p, o + 15)) <= 8)) return "facing";
+                if (flags > 15) return "flags";
+                if (frame < 0 || start < 0 || end < start) return $"frame {frame} of {start} to {end}";
+                bool clip = (flags & 2) != 0;
+                if (clip && (end == start || start % 256 != 0 || end % 256 != 0 || end > 32767 * 256 || loops < 0 || frame < start || frame > end + 256))
+                    return $"clip: frame {frame} of {start} to {end}, loops {loops}";
+                if ((flags & 8) != 0 && (!clip || loops != 0 || frame != end - 256)) return $"held: frame {frame} of {start} to {end}, loops {loops}";
+            }
+            return null;
+        }
 
         private static DynValue Decode(Script lua, byte[] payload) =>
             lua.Call(lua.DoString("return require('lib.scene_mirror').decode"), DynValue.NewString(FakeRelay.Text(payload))).ToScalar();
@@ -118,11 +147,12 @@ namespace FFXU.Tests
                 Assert.That((N("slot"), N("id"), N("x"), N("y"), N("z"), N("yaw"), N("motion")),
                     Is.EqualTo(((double)i, 0x2001 + (double)i, i * 1.5, -(double)i, 1000.0 - i, i / 8.0 - 3, 4294967295.0 - i)), "actor " + i);
                 Assert.That((N("frame"), N("clip_start"), N("clip_end"), N("loops"), N("serial")),
-                    Is.EqualTo((i + 0.5, (double)(i / 2), i + 5 + 1 / 256.0, i - 2.0, 255.0 - i)), "actor " + i + ": frames, in 256ths on the wire");
+                    Is.EqualTo((Holds(i) ? i + 4.0 : i + 0.5, Clips(i) ? i / 2 : 0.0, Clips(i) ? i + 5.0 : 0, Clips(i) && !Holds(i) ? i : 0.0, 255.0 - i)), "actor " + i + ": frames, in 256ths on the wire");
                 Assert.That((B("hidden"), B("clip"), B("lead"), B("held")),
-                    Is.EqualTo(((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0)), "actor " + i);
+                    Is.EqualTo(((i & 1) != 0, Clips(i), (i & 4) != 0, Holds(i))), "actor " + i);
             }
             Assert.That(FakeRelay.Hex(Encode(lua, frame)), Is.EqualTo(FakeRelay.Hex(wire)));
+            Assert.That(DesktopDrops(wire), Is.Null);
         }
 
         [Test]
@@ -133,6 +163,7 @@ namespace FFXU.Tests
             Assert.That(FakeRelay.Hex(end), Is.EqualTo("010500000035000100"));
             Assert.That(Decode(lua, end).Table.Get("ended").Boolean, Is.True);
             Assert.That(FakeRelay.Hex(Encode(lua, lua.DoString("return { tick = 5, room = 53, ended = true }"))), Is.EqualTo("010500000035000100"));
+            Assert.That(Encode(lua, Decode(lua, Scene(5, 53, 1, Crowd(1)))), Is.Null, "read with an actor, but never written: a desktop drops it");
         }
 
         [Test]
@@ -192,25 +223,31 @@ namespace FFXU.Tests
             Assert.That(Refused(lua, With(a => Clip(a, int.MaxValue, int.MinValue, int.MinValue, 0))), Is.False, "nobody looks at them without a clip");
         }
 
-        /// <summary>Whatever comes: never an error, and what is read is written again as it came, so nothing was made up.</summary>
+        /// <summary>Whatever comes: never an error. All that a desktop reads we read too, and write again as it came, so nothing
+        /// was made up (only the numbers of a clip nobody claims are 0 then); of the rest nothing goes out that a desktop would
+        /// drop.</summary>
         [Test]
         public void NoiseIsRefusedOrReadExactly()
         {
             var lua = Load("").Find(Id).Script;
             var random = new System.Random(7);
-            int read = 0;
+            int read = 0, more = 0;
             for (int i = 0; i < 1500; i++)
             {
-                byte[] b = Scene((uint)i, 7, (byte)(i % 2), Crowd(random.Next(0, 6)));
+                byte[] b = Scene((uint)i, 7, (byte)(i % 9 == 0 ? 1 : 0), Crowd(random.Next(0, 6)));
                 for (int k = random.Next(0, 4); k > 0; k--) b[random.Next(b.Length)] = (byte)random.Next(256);
                 if (random.Next(5) == 0) b = b.Take(random.Next(b.Length)).ToArray();
                 if (random.Next(20) == 0) { b = new byte[random.Next(200)]; random.NextBytes(b); }
                 var frame = Decode(lua, b);
+                bool theirs = DesktopDrops(b) == null;
+                Assert.That(!theirs || !frame.IsNil(), Is.True, "case " + i + ": only a desktop reads it");
                 if (frame.IsNil()) continue;
-                read++;
-                Assert.That(FakeRelay.Hex(Encode(lua, frame)), Is.EqualTo(FakeRelay.Hex(b)), "case " + i);
+                byte[] again = Encode(lua, frame);
+                for (int o = 9; theirs && o < b.Length; o += 39) if ((b[o + 27] & 2) == 0) Array.Clear(b, o + 28, 10);
+                if (theirs) { read++; Assert.That(FakeRelay.Hex(again), Is.EqualTo(FakeRelay.Hex(b)), "case " + i); }
+                else { more++; Assert.That(again == null ? null : DesktopDrops(again), Is.Null, "case " + i); }
             }
-            Assert.That(read, Is.InRange(300, 1300), "both kinds came up");
+            Assert.That((read > 300, more > 100, read + more < 1300), Is.EqualTo((true, true, true)), $"every kind came up: {read} and {more}");
         }
 
         [Test]
@@ -220,10 +257,11 @@ namespace FFXU.Tests
             byte[] Write(string rows) => Encode(lua, lua.DoString("local function a(t) local e = { slot = 1, id = 2, x = 0, y = 0, z = 0, yaw = 0, motion = 0, frame = 0 } " +
                 "for k, v in pairs(t) do e[k] = v end return e end local nan, inf = 0 / 0, math.huge return { tick = 1, room = 7, rows = " + rows + " }"));
             Assert.That(FakeRelay.Hex(Write("{ a{} }")), Is.EqualTo(FakeRelay.Hex(Scene(1, 7, 0, new Row(1, 2)))));
-            foreach (string bad in new[] { "x = nan", "y = inf", "z = -inf", "x = 100001", "yaw = 13", "yaw = nan" })
+            foreach (string bad in new[] { "x = nan", "y = inf", "z = -inf", "x = 100001", "x = 100000", "z = -100000", "yaw = 13", "yaw = -8.01", "yaw = nan", "slot = 128", "slot = -1" })
                 Assert.That(Write("{ a{" + bad + "} }"), Is.Null, bad);
             Assert.That(Write("(function() local t = {} for i = 1, 49 do t[i] = a{ slot = i } end return t end)()"), Is.Null, "49 actors");
-            foreach (string odd in new[] { "nan", "inf", "-inf", "1e10" })
+            Assert.That(Write("{ a{}, a{ id = 3 } }"), Is.Null, "two in one slot");
+            foreach (string odd in new[] { "nan", "inf", "-inf", "1e10", "-1" })
                 Assert.That(FakeRelay.Hex(Write("{ a{ frame = " + odd + " } }")), Is.EqualTo(FakeRelay.Hex(Scene(1, 7, 0, new Row(1, 2)))), "a frame that is no number is the first one");
         }
 
@@ -351,17 +389,110 @@ end
         [Test]
         public void WhatStageOneKnowsOfAMotionGoesOutToo()
         {
-            var lua = Lua("put(3, 0x2017, { x = 1.5, y = -2, z = 3, yaw = 0.5, motion = 0xFFFFFFFF, frame = 2.5, clip = true, held = true, clip_start = 1, clip_end = 4, loops = -1, serial = 200 }) " +
+            var lua = Lua("put(3, 0x2017, { x = 1.5, y = -2, z = 3, yaw = 0.5, motion = 0xFFFFFFFF, frame = 3, clip = true, held = true, clip_start = 1, clip_end = 4, loops = 0, serial = 200 }) " +
                 "put(5, 0x2019, { frame = 90, clip = true, clip_start = 1, clip_end = 4 }) put(6, 0x201A, { x = 0 / 0 })");
             Join(lua);
             lua.DoString("state.scene.bits = 4");
             Run(lua, 16);
             byte[] body = Sent(lua).Single();
             uint tick = BitConverter.ToUInt32(body, 12);
-            var held = new Row(3, 0x2017, 1.5f, -2, 3, 10) { Facing = 0.5f, Motion = 0xFFFFFFFF, Frame = 640, ClipStart = 256, ClipEnd = 1024, Loops = -1, Serial = 200 };
-            var late = new Row(5, 0x2019, 5) { Motion = 0x20190000, Frame = 90 * 256, ClipStart = 256, ClipEnd = 1024 };
+            var held = new Row(3, 0x2017, 1.5f, -2, 3, 10) { Facing = 0.5f, Motion = 0xFFFFFFFF, Frame = 768, ClipStart = 256, ClipEnd = 1024, Serial = 200 };
+            var late = new Row(5, 0x2019, 5) { Motion = 0x20190000, Frame = 90 * 256 };
             Assert.That(FakeRelay.Hex(body.Skip(11).ToArray()), Is.EqualTo(FakeRelay.Hex(Scene(tick, 7, 0, held, late))),
                 "a frame past its clip's end would spoil the whole frame for the others, so no clip is claimed; who stands nowhere is left out");
+            Assert.That(DesktopDrops(body.Skip(11).ToArray()), Is.Null);
+        }
+
+        private const string Clip = "clip = true, clip_start = 1, clip_end = 4, ";
+
+        /// <summary>One actor outside the desktop's rules, beside one who is not: the frame still reads there. What goes out of
+        /// the odd one is flags, frame, clip start and end (256ths) and loops, or nothing.</summary>
+        [TestCase(Clip + "frame = 2, loops = 2", "2 512 256 1024 2")]
+        [TestCase(Clip + "frame = 2, loops = -1", "0 512 0 0 0", Description = "loops")]
+        [TestCase(Clip + "frame = 2, loops = 40000", "0 512 0 0 0")]
+        [TestCase("clip = true, clip_start = 4, clip_end = 4, frame = 4", "0 1024 0 0 0", Description = "an empty clip")]
+        [TestCase("clip = true, clip_start = 5, clip_end = 4, frame = 4", "0 1024 0 0 0")]
+        [TestCase(Clip + "frame = 0.5", "0 128 0 0 0", Description = "a frame before its clip")]
+        [TestCase(Clip + "frame = 1", "2 256 256 1024 0")]
+        [TestCase(Clip + "frame = 5", "2 1280 256 1024 0", Description = "one past the end is the last that may be")]
+        [TestCase(Clip + "frame = 5.01", "0 1283 0 0 0")]
+        [TestCase("clip = true, clip_start = 1.5, clip_end = 4, frame = 2", "0 512 0 0 0", Description = "no whole frame")]
+        [TestCase("clip = true, clip_start = 1, clip_end = 4.25, frame = 2", "0 512 0 0 0")]
+        [TestCase("clip = true, clip_start = 0, clip_end = 32767, frame = 2", "2 512 0 8388352 0")]
+        [TestCase("clip = true, clip_start = 0, clip_end = 32768, frame = 2", "0 512 0 0 0", Description = "the longest clip")]
+        [TestCase("clip = true, clip_start = 0 / 0, clip_end = 4, frame = 2", "0 512 0 0 0")]
+        [TestCase("clip = true, clip_end = 4, frame = 2", "0 512 0 0 0")]
+        [TestCase("clip = true, clip_start = 1, frame = 2", "0 512 0 0 0")]
+        [TestCase(Clip + "frame = 3, held = true", "10 768 256 1024 0")]
+        [TestCase(Clip + "frame = 3, held = true, loops = 1", "2 768 256 1024 1", Description = "held with rounds left")]
+        [TestCase(Clip + "frame = 2.5, held = true", "2 640 256 1024 0", Description = "held, but not on the last whole frame")]
+        [TestCase(Clip + "frame = 4, held = true", "2 1024 256 1024 0")]
+        [TestCase("held = true, frame = 3, clip_start = 1, clip_end = 4", "0 768 0 0 0", Description = "held without a clip")]
+        [TestCase("frame = 2, clip_start = 4, clip_end = 1, loops = -1", "0 512 0 0 0", Description = "numbers of no clip")]
+        [TestCase("frame = 2, clip_start = -1, clip_end = 1", "0 512 0 0 0")]
+        [TestCase("frame = 2, clip_start = 1, clip_end = 4, loops = 3", "0 512 0 0 0")]
+        [TestCase("frame = -0.5", "0 0 0 0 0", Description = "a frame before the first")]
+        [TestCase(Clip + "frame = -2", "0 0 0 0 0")]
+        [TestCase("clip = true, clip_start = 0, clip_end = 4, frame = -2", "2 0 0 1024 0")]
+        [TestCase("slot = 127", "0 0 0 0 0")]
+        [TestCase("slot = 128", "")]
+        [TestCase("slot = 255", "")]
+        [TestCase("slot = -1", "")]
+        [TestCase("yaw = 8", "0 0 0 0 0")]
+        [TestCase("yaw = 8.01", "")]
+        [TestCase("yaw = -12.5", "")]
+        [TestCase("yaw = 0 / 0", "")]
+        [TestCase("yaw = math.huge", "")]
+        [TestCase("x = 99999.9921875", "0 0 0 0 0", Description = "the last f32 before it")]
+        [TestCase("x = 100000", "")]
+        [TestCase("y = -100000", "")]
+        [TestCase("z = 99999.999", "", Description = "as an f32 that is 100,000")]
+        public void AnOddActorDoesNotCostADesktopPlayerTheWholeFrame(string odd, string goesOut)
+        {
+            var lua = Lua("put(3, 0x2017, { " + odd + " }) put(4, 0x2018)");
+            Join(lua);
+            lua.DoString("state.scene.bits = 4");
+            Run(lua, 16);
+            byte[] p = Sent(lua).Single().Skip(11).ToArray();
+            Assert.That(DesktopDrops(p), Is.Null);
+            Assert.That(p[8], Is.EqualTo(goesOut == "" ? 1 : 2));
+            Assert.That(p[p.Length - 39], Is.EqualTo(4), "the other one goes out in any case");
+            if (goesOut != "")
+                Assert.That($"{p[36]} {BitConverter.ToInt32(p, 32)} {BitConverter.ToInt32(p, 37)} {BitConverter.ToInt32(p, 41)} {BitConverter.ToInt16(p, 45)}", Is.EqualTo(goesOut));
+        }
+
+        /// <summary>The same for anything a room could hold, all of it at once.</summary>
+        [Test]
+        public void WhateverTheRoomHoldsADesktopReadsOurFrame()
+        {
+            var lua = Lua();
+            Join(lua);
+            var random = new System.Random(11);
+            string Of(params string[] some) => some[random.Next(some.Length)];
+            string Frames() => Of("0", "1", "3", "4", "5", "8", "2.5", "-1", "-0.001", "32767", "32768", "1e6", "1e9", "0 / 0", "math.huge", "nil");
+            string Place() => Of("0", "1.5", "-20", "30", "40", "99999.99", "99999.997", "100000", "-1e9", "0 / 0", "-math.huge");
+            string Often(string usual, string odd) => random.Next(12) == 0 ? odd : usual;
+            string Mostly(string usual) => random.Next(3) == 0 ? Frames() : usual;
+            string Yes() => Of("true", "true", "false", "nil");
+            int frames = 0, clips = 0, held = 0, rows = 0;
+            for (int i = 0; i < 400; i++)
+            {
+                lua.DoString("actors = {}");
+                for (int k = 0; k < 6; k++)
+                    lua.DoString($"actors[{k + 1}] = {{ slot = {Often(k.ToString(), Of("127", "128", "200", "-1", "2"))}, id = 0x2017, x = {Often("1", Place())}, y = {Often("1", Place())}, z = {Often("1", Place())}, " +
+                        $"yaw = {Often("1", Of("7.99", "8", "8.1", "-9", "0 / 0"))}, motion = 7, hidden = {Yes()}, frame = {Mostly("3")}, clip = {Yes()}, held = {Yes()}, " +
+                        $"clip_start = {Mostly("1")}, clip_end = {Mostly("4")}, loops = {Of("0", "0", "0", "1", "-1", "32767", "32768", "nil")} }}");
+                lua.DoString("state.scene.bits = 4");
+                Run(lua, 80);
+                foreach (byte[] body in Sent(lua))
+                {
+                    byte[] p = body.Skip(11).ToArray();
+                    Assert.That(DesktopDrops(p), Is.Null, "round " + i);
+                    frames++;
+                    for (int o = 9; o < p.Length; o += 39) { rows++; if ((p[o + 27] & 2) != 0) clips++; if ((p[o + 27] & 8) != 0) held++; }
+                }
+            }
+            Assert.That((frames > 300, rows > 1000, clips > 200, held > 50), Is.EqualTo((true, true, true, true)), $"{frames} frames, {rows} actors, {clips} clips, {held} held");
         }
 
         /// <summary>The field's characters as FFXU hands them out (API 59): read-only rows without a clip.</summary>
