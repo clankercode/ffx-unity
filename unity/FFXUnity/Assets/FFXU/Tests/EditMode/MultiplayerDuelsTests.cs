@@ -2044,6 +2044,255 @@ namespace FFXU.Tests
             Assert.That(me.Closed, Is.EqualTo("6 by 7 winner nil"), "and it is read in the end");
         }
 
+        // the opponent's own noes to others: their game answers whoever challenges it, and we hear every answer
+
+        /// <summary>A no of the opponent's to somebody else, one of many.</summary>
+        private static byte[] NoToAnother(int i, uint from = 9) => Decline((20u + (uint)(i % 14)) << 16 | (uint)(i % 0xFFFF + 1), 2);
+
+        /// <summary>Six picks, the same in both games: each side's records are next.</summary>
+        private static uint Picked(Duelists d)
+        {
+            d.Agree();
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            byte seq = 0;
+            foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) { foreach (var c in d.All) c.Give(who, Pick(id, seq, seq)); seq++; }
+            return id;
+        }
+
+        [Test]
+        public void ThePickBehindTheOpponentsNoesToOthersCountsInBothGames([Values(8, 20, 60)] int noes)
+        {
+            var d = new Duelists(_dir, more: 14);
+            d.Agree();
+            uint id = uint.Parse(d[9].Say(Duelists.Id));
+            foreach (var c in d.All)
+            {
+                for (int i = 0; i < noes; i++) c.Give(9, NoToAnother(i));
+                c.Give(9, Pick(id, 0, 0));
+                c.Frame();
+            }
+            d.Both("duels.duel and duels.duel.draft.a", "0", "the pick behind " + noes + " noes");
+            d.Phase("draft");
+        }
+
+        [Test]
+        public void TheOpponentsNoBehindTheirNoesToOthersEndsTheDuel([Values(8, 60)] int noes, [Values(5, 200)] int reason)
+        {
+            var d = new Duelists(_dir, more: 14);
+            d.Agree();
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            for (int i = 0; i < noes; i++) d[7].Give(9, NoToAnother(i));
+            d[7].Give(9, Decline(id, (byte)reason));
+            d[7].Frame();
+            Assert.That(d[7].Closed, Is.EqualTo((reason == 5 ? 5 : 0) + " by 9 winner nil"));
+        }
+
+        /// <summary>A challenge of the opponent's own, taken back while we are in a duel with them, is still taken back.</summary>
+        [Test]
+        public void AChallengeTheOpponentTakesBackIsForgottenAmongTheirNoes()
+        {
+            var d = new Duelists(_dir, more: 14);
+            d.Agree();
+            d[7].Do("TICK = false");
+            d[7].Give(9, Challenge(0x00090700, 7));
+            d[7].Give(9, NoToAnother(1));
+            d[7].Give(9, Decline(0x00090700, 5));
+            d[7].Frame();
+            Assert.That(d[7].Say("duels.callers[9]"), Is.EqualTo("false"));
+        }
+
+        /// <summary>They challenged us and took it back while our own challenge was on its way, and said yes to ours: from then on
+        /// their noes to others are passed over as in any duel.</summary>
+        [Test]
+        public void TheOpponentsNoesToOthersArePassedOverAfterAChallengeTheyTookBack()
+        {
+            var d = new Duelists(_dir, more: 14);
+            Assert.That(d[7].Say("duels:challenge(9)"), Does.Match("^[0-9]+$"));
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            d[7].Give(9, Challenge(0x00090700, 7));
+            d[7].Give(9, Decline(0x00090700, 5));
+            d[7].Frame();
+            d[7].Frame();
+            d[7].Give(9, Accept(id));
+            d[7].Frame();
+            Assert.That((d[7].Phase, d[7].Say("duels.duel.mine")), Is.EqualTo(("draft", "a")));
+            d[7].Give(7, Pick(id, 0, 0));
+            for (int i = 0; i < 20; i++) d[7].Give(9, NoToAnother(i));
+            d[7].Give(9, Pick(id, 1, 1));
+            d[7].Frame();
+            Assert.That(d[7].Say("duels.duel.draft.b"), Is.EqualTo("1"), "their pick behind their noes");
+        }
+
+        [Test]
+        public void TheOpponentsNoesToOthersHoldUpNoRecords([Values(3, 5, 10, 16)] int noes)
+        {
+            var d = new Duelists(_dir, more: 14);
+            LongestTeams(d);
+            Picked(d);
+            for (int frame = 0; frame < 12; frame++)
+            {
+                for (int i = 0; i < noes; i++) d[7].Give(9, NoToAnother(frame * noes + i));
+                d.Frame();
+            }
+            d.Phase("preview");
+        }
+
+        /// <summary>The opponent plays the desktop mod: 30 updates a second, and a no to the whole room for every challenge at once.
+        /// Others challenge them all the time. (Their game is this mod's too, but hears nothing of the crowd, nor its own noes to it.)</summary>
+        [TestCase(30, 1, 120)]
+        [TestCase(30, 1, 240)]
+        [TestCase(60, 1, 180)]
+        [TestCase(60, 1, 240)]
+        [TestCase(60, 2, 120)]
+        [TestCase(20, 1, 290)]
+        public void ADesktopOpponentWhomACrowdChallengesStillGetsToThePreview(int fps, int crowd, int rate)
+        {
+            const int Rounds = 4, Travel = 60;
+            int there = 0;
+            string how = "";
+            for (int round = 0; round < Rounds; round++)
+            {
+                var d = new Duelists(Path.Combine(_dir, "round" + round), more: crowd);
+                d.Agree();
+                foreach (var c in d.All) c.Sent();
+                var wire = d.All.ToDictionary(c => c.Me, c => new Queue<(double At, uint From, byte[] Payload)>());
+                var next = new Dictionary<uint, double> { [7] = d.Now, [9] = d.Now + round * 7 };
+                double owed = 0, pickAt = d.Now + 200;
+                int asked = 0, tries = round;
+                void Post(uint from, byte[] payload) { foreach (var to in d.All) wire[to.Me].Enqueue((d.Now + Travel, from, payload)); }
+                for (int ms = 0; ms < 40000 && !(d[7].Phase == d[9].Phase && (d[7].Phase == "preview" || d[7].Phase == "nil")); )
+                {
+                    for (int until = ms + 50; ms < until; ms++)
+                    {
+                        d.Now++;
+                        for (owed += rate / 1000.0; owed >= 1; owed--, asked++)
+                            for (uint who = 20; who < 20 + crowd; who++) Post(who, Challenge(who << 16 | (uint)(asked + 1), 9));
+                        foreach (var c in d.All)
+                        {
+                            if (d.Now < next[c.Me]) continue;
+                            next[c.Me] += 1000.0 / (c.Me == 9 ? 30 : fps);
+                            c.Lua.Globals.Set("NOW", DynValue.NewNumber(d.Now));
+                            if (d.Now >= pickAt && c.Phase == "draft" && c.Say("duels:pick(" + tries++ % 7 + ")") == "true") pickAt = d.Now + 300;
+                            for (int n = 0; (c.Me == 9 || n < 64) && wire[c.Me].Count > 0 && wire[c.Me].Peek().At <= d.Now; n++)
+                            {
+                                var (_, from, m) = wire[c.Me].Dequeue();
+                                if (c.Me == 9 && from >= 20) Post(9, Decline(BitConverter.ToUInt32(m, 1), 2));
+                                else if (c.Me != 9 || m[0] != 3 || BitConverter.ToUInt32(m, 1) >> 16 < 20) c.Give(from, m);
+                            }
+                            c.Frame();
+                            foreach (byte[] m in c.Sent()) Post(c.Me, m);
+                        }
+                    }
+                }
+                if (d[7].Phase == "preview" && d[9].Phase == "preview") there++; else how = d[7].Closed;
+            }
+            Assert.That(there, Is.EqualTo(Rounds), how);
+        }
+
+        /// <summary>A hostile opponent: as many noes to others as a frame holds, and the dearest stream there is among them.</summary>
+        [Test]
+        public void AHollowStreamAmongTheOpponentsNoesToOthersStaysUnderTheFramesBudget([Values("first", "last")] string stream, [Values(1, 14)] int frames)
+        {
+            var d = new Duelists(_dir, more: 14, watching: 8);
+            uint id = Picked(d);
+            var me = d[7];
+            me.Frame();
+            Assert.That(me.Phase, Is.EqualTo("records"));
+            me.Most = 0;
+            for (int frame = 0; frame < frames; frame++)
+            {
+                if (frame == 0 && stream == "first") me.Give(9, Packed(id, 3, Hollow()));
+                for (int i = 0; i < 98; i++) me.Give(9, NoToAnother(frame * 98 + i));
+                if (frame == 0 && stream == "last") me.Give(9, Packed(id, 3, Hollow()));
+                me.Do("NOW = NOW + 16");
+                me.Frame();
+            }
+            for (int i = 0; i < 6; i++) me.Frame();
+            TestContext.Out.WriteLine($"98 noes to others and a hollow stream, {frames} frames: most {me.Most} steps");
+            Assert.That(me.Most, Is.LessThan(FloodSteps));
+            Assert.That(me.Closed, Is.EqualTo("6 by 7 winner nil"), "it was read in the end, and refused");
+        }
+
+        /// <summary>The same with a crowd that never stops, and with as much else of the opponent's as a frame still reads, ahead of the
+        /// noes or behind them (dearer: once eight are read, nothing more of theirs is looked at). As many messages as main.lua takes.</summary>
+        [Test]
+        public void TheOpponentsNoesToOthersInACrowdStayUnderTheFramesBudget([Values("draft", "hollow", "longest", "last pick", "second ready")] string at,
+            [Values("pick", "ready", "challenge")] string kind)
+        {
+            const int Taken = 64;
+            long most = 0;
+            string how = "";
+            foreach (int noes in new[] { 4, 16, 17, 47, 62 })
+                foreach (var (others, first) in new[] { (0, true), (2, true), (2, false), (8, true), (8, false) })
+                {
+                    if (noes + others > Taken) continue;
+                    var d = new Duelists(Path.Combine(_dir, "noes" + noes + "_" + others + first), more: 14, watching: 8);
+                    LongestTeams(d);
+                    uint us = at == "last pick" ? 9u : 7u, them = 16 - us;
+                    var me = d[us];
+                    d.Agree();
+                    uint id = uint.Parse(me.Say(Duelists.Id));
+                    byte[] dear = null;
+                    if (at == "second ready")
+                    {
+                        d.Draft();
+                        Assert.That(me.Say("duels:ready(" + id + ")"), Is.EqualTo("true"));
+                        d.Carry();
+                        d.Frame();
+                        dear = Ready(id);
+                    }
+                    else if (at != "draft")
+                    {
+                        byte seq = 0;
+                        foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }.Take(at == "last pick" ? 5 : 6)) me.Give(who, Pick(id, seq, seq++));
+                        me.Frame();
+                        dear = at == "last pick" ? Pick(id, 5, 5) : at == "hollow" ? Packed(id, 3, Hollow()) : Records(Team(Record(0, 16, 16), Record(3, 16, 16), Record(4, 16, 16)), id);
+                    }
+                    for (int frame = 0; frame < 14; frame++)
+                    {
+                        var theirs = new List<byte[]>();
+                        if (frame == 0 && dear != null) theirs.Add(dear);
+                        for (int i = theirs.Count; i < others; i++)
+                            theirs.Add(kind == "pick" ? Pick(id, (byte)(i % 6), 3) : kind == "ready" ? Ready(id) : Challenge((them << 16) + (uint)(frame * 20 + i + 1), us));
+                        if (first) foreach (byte[] m in theirs) me.Give(them, m);
+                        for (int i = 0; i < noes; i++) me.Give(them, NoToAnother(frame * 64 + i));
+                        for (int i = 0; i < Taken - noes - theirs.Count; i++) { uint from = 20u + (uint)(i % 14); me.Give(from, Challenge((from << 16) + (uint)(frame * 200 + i + 1), us)); }
+                        if (!first) foreach (byte[] m in theirs) me.Give(them, m);
+                        me.Do("NOW = NOW + 16");
+                        string before = me.Phase;
+                        me.Frame();
+                        if (me.Steps > most) { most = me.Steps; how = $"frame {frame}, {noes} noes to others and {others} more {(first ? "ahead" : "behind")}, {before} then {me.Phase}"; }
+                    }
+                }
+            TestContext.Out.WriteLine($"{at}, noes to others and {kind}s in a crowd: most {most} steps for {Taken} messages ({how})");
+            Assert.That(most, Is.LessThan(FloodSteps), how);
+        }
+
+        /// <summary>What a frame with a piece of dear work may still hold: two messages of the opponent's, or eight noes passed over for each.</summary>
+        [Test]
+        public void DearWorkWaitsForAFrameWithAtMostTwoMessagesOfTheOpponentOrSixteenNoes()
+        {
+            foreach (var (few, noes, echoes, goes) in new[] { (2, 0, 0, true), (3, 0, 0, false), (1, 0, 8, true), (1, 0, 9, false), (0, 16, 0, true), (0, 17, 0, false), (1, 4, 4, true), (2, 1, 0, false) })
+            {
+                var d = new Duelists(Path.Combine(_dir, "calm" + few + "_" + noes + "_" + echoes), more: 14);
+                uint id = Picked(d);
+                d[7].Do("TICK = false");
+                d[7].Frame();
+                Assert.That((d[7].Phase, d[7].Say("duels.duel.team"), d[7].Say("duels.duel.raw")), Is.EqualTo(("records", "nil", "nil")));
+                d[7].Do("TICK = true duels:tick()");
+                Assert.That((d[7].Say("duels.duel.team ~= nil"), d[7].Say("duels.duel.raw")), Is.EqualTo(("false", "nil")), "six picks came in this frame");
+                d[7].Frame();
+                Assert.That((d[7].Say("duels.duel.team ~= nil"), d[7].Say("duels.duel.raw")), Is.EqualTo(("true", "nil")));
+                for (int i = 0; i < few; i++) d[7].Give(9, Pick(id, 0, 3));
+                for (int i = 0; i < noes; i++) d[7].Give(9, NoToAnother(i));
+                for (int i = 0; i < echoes; i++) d[7].Give(7, NoToAnother(i));
+                d[7].Frame();
+                Assert.That(d[7].Say("duels.duel.raw ~= nil"), Is.EqualTo(goes ? "true" : "false"), $"{few} of theirs, {noes} noes of theirs to others, {echoes} echoes");
+                d[7].Frame();
+                Assert.That(d[7].Say("duels.duel.raw ~= nil"), Is.EqualTo("true"), "and the next frame does it");
+            }
+        }
+
         private static void LongestTeams(Duelists d)
         {
             foreach (var c in d.All)

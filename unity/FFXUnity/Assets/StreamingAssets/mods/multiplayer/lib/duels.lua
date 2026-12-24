@@ -53,8 +53,8 @@ local SIZES = {
 -- sixteen weapons and sixteen pieces of armour each).
 local RECORDS_HEAD, MOST_PACKED, MOST_TEAM = 10, 4096, 3211
 local LAST_CHARACTER, MOST_IN_TEAM = 6, 3
--- The longest message that is no Records.
-local MOST_SHORT = SIZES[duels.CHALLENGE]
+-- The longest message that is no Records, and the length that only a Decline has.
+local MOST_SHORT, A_NO = SIZES[duels.CHALLENGE], SIZES[duels.DECLINE]
 
 local function u32(a, b, c, d) return a + b * 0x100 + c * 0x10000 + d * 0x1000000 end
 
@@ -322,11 +322,14 @@ function duels.silence_ms(seconds) return seconds == 0 and 90000 or math.max(200
 -- What a frame reads at most: HEARD messages of a duelist (in a whole duel each sends seven), STRANGER of anybody else (a
 -- challenge, taken back, and another) and STRANGERS of all of those together, so that no crowd drowns the two. The rest of a
 -- flood is lost unread. One challenge a frame is looked into, and none in a frame that did a piece of dear work (WORK below).
--- Dear work waits for a light frame: at most CALM messages of the opponent and echoes of our own noes together (an echo of
--- those says nothing new, and pushes nothing else of ours out), and fewer than STRANGERS of the others. When it was the others
--- who made it wait, the next frame reads none of theirs: a crowd that never stops holds a duel up by a frame a piece, and an
--- opponent who never stops only their own duel, until its time is up.
-local HEARD, STRANGER, STRANGERS, CALM = 8, 3, 8, 2
+-- A no that says nothing here is passed over and pushes nothing out: one of ours that comes back, and the opponent's to
+-- somebody else (the desktop mod answers every challenge at once, so whoever keeps asking them has us hear a no each time).
+-- Dear work waits for a light frame: at most CALM messages of the opponent, where PASSED of those noes weigh as much as one,
+-- and fewer than STRANGERS of the others. When it was the others who made it wait, the next frame reads none of theirs: a
+-- crowd that never stops holds a duel up by a frame a piece. An opponent who never stops holds up only their own duel, until
+-- its time is up; with noes alone that takes over CALM * PASSED in every frame, and the relay lets a member send 300 messages
+-- a second.
+local HEARD, STRANGER, STRANGERS, CALM, PASSED = 8, 3, 8, 2, 8
 -- The time between two noes to the same player, one no a frame. (Only the last challenge of a player is answered.)
 local AGAIN_MS = 500
 
@@ -348,7 +351,8 @@ local EVERYONE = 0xFFFFFFFF
 --                      Any other team, or nil, calls the duel off.
 --   start(start)       the challenger's game enters the stage and sends the Start; true, or false and why. start: id, label,
 --                      rules (the duel's bit and the parity bits both advertise), challenger, accepter, seats (a player's id
---                      for each character), block (the opponent block's bytes)
+--                      for each character), block (the opponent block's bytes). A save changed since the preview (gear, a
+--                      name, an item used, a shared command) gets the Start refused, so look first, and answer false for one.
 --   drop(reason, of)   sends a Dropped of the duel's battle, to everyone: its two numbers (`of` is 0 but for a proposal: 8 of 6);
 --                      true when the link took it
 --   on(event, what)    a phase's name and the duel, whenever something of it changed; "closed" and how it ended: id, phase,
@@ -368,10 +372,16 @@ local EVERYONE = 0xFFFFFFFF
 --   seats              the challenger's id at each of draft.a, the accepter's at each of draft.b, 0 at every other actor
 --   encounter bytes    both 0, the two behind the block
 --   save block         a deflate stream of exactly 0x68C0 bytes, unpacked
---   the team in it     for each of teams.a.records the same ply_save, and the gear it names: the team of the preview, no other
+--   the team in it     the team of the preview, no other. For each of teams.a.records the same ply_save, the gear it names,
+--                      the gear owned (the piece worn first, then in the save's order, up to sixteen of a kind) and the name;
+--                      and of teams.a the shared commands and the bag, for both teams fight with the challenger's items
 -- Where one of them is wrong it calls takes_start(from, rules, nil): that ends the duel, and gives the reason to drop out with.
--- And in both teams, before a load: each piece's own fields (in use, whose, weapon or armour, model). Here a team is refused
--- only when somebody wears no weapon, or a slot that no save has.
+-- And in both teams, before a load: each piece's own fields (in use, not hidden, whose, weapon or armour, a weapon's model).
+-- Here a team is refused only when somebody wears no weapon, or a slot that no save has.
+--
+-- The Go: the challenger's duel ends at once when LOAD_MS are over (duel.since is when the load began), even with its own Go
+-- still on the way. The other game would then have won a fight that this one called off. So send no Go that may not be back by
+-- then: a round trip before the end is too late.
 --
 -- A step counts when the relay brings its message back, to both games in one order: so neither is ever a step ahead for long,
 -- and messages that cross mean the same to both. Only a no counts at once.
@@ -383,7 +393,9 @@ function duels.new(deps)
   -- since the last tick: the messages read, by player; how many were strangers'; and whose are not read any more. `hushed`: no
   -- stranger is read in this frame, for the work the last one put off.
   self.counts, self.strange, self.deaf, self.hushed = {}, 0, {}, false
-  self.echoes = 0 -- of our own noes, since the last tick
+  -- by the opponent's id: how the one no of theirs begins that is not passed over; and the noes passed over since the last
+  -- tick
+  self.ends, self.passed = {}, 0
   self.seq = math.floor(deps.clock()) % 0xFFFF
   return self
 end
@@ -408,9 +420,15 @@ end
 
 local function close(self, how)
   local duel = self.duel
-  self.duel, self.past = nil, duel.id
+  self.duel, self.past, self.ends = nil, duel.id, {}
   how.id, how.phase, how.other = duel.id, duel.phase, duel.other
   self.deps.on("closed", how)
+end
+
+-- From now on the opponent's noes to others are passed over, unless a challenge of their own waits: they may take it back.
+local function pass_over(self)
+  local duel = self.duel
+  if duel and not self.callers[duel.other] then self.ends[duel.other] = duel.no end
 end
 
 -- Ends our duel with a Decline, which goes out later when the link does not take it now. `shown`: the reason for our own
@@ -710,18 +728,24 @@ open = function(self, id, challenger, accepter, bracket)
     id = id, challenger = challenger, accepter = accepter, bracket = bracket,
     me = self.room.me, other = challenged and challenger or accepter,
     mine = challenged and "b" or "a", theirs = challenged and "a" or "b", heads = heads, teams = {}, ready = {},
+    no = string.char(duels.DECLINE) .. tag,
   }
+  pass_over(self)
   enter(self, challenged and "asked" or "offered")
 end
 
 -- One relay of channel 9, in the order they came and our own too. A flood ends in the first lines. (Nothing long is even glanced
 -- at unless it is what we wait for: a look at a string costs by its length.)
 function duels:on_wire(from, payload)
-  if self.deaf[from] or self.deps.duels_supported ~= true then return end
-  if from == self.room.me and #payload == SIZES[duels.DECLINE] and payload:unicode() == duels.DECLINE then
-    self.echoes = self.echoes + 1
-    return
+  if self.deaf[from] then return end
+  if #payload == A_NO then
+    local ends = self.ends[from]
+    if ends and payload:sub(1, 5) ~= ends or from == self.room.me then
+      self.passed = self.passed + 1
+      return
+    end
   end
+  if self.deps.duels_supported ~= true then return end
   local duel = self.duel
   local two = duel and (from == duel.other or from == duel.me)
   if not two and self.strange >= STRANGERS then self.deaf[from] = true return end
@@ -744,8 +768,10 @@ function duels:on_wire(from, payload)
       if from == self.room.me or not self.room.members or not self.room.members[from] then return end
       if self.callers[from] == nil then self.line[#self.line + 1] = from end
       self.callers[from] = payload
+      self.ends[from] = nil
     elseif kind == duels.DECLINE and self.callers[from] and self.callers[from]:sub(2, 5) == payload:sub(2, 5) then
       self.callers[from] = false
+      pass_over(self)
     end
     return
   end
@@ -880,8 +906,8 @@ local WORK = {
 
 -- Once a frame, after the frame's messages.
 function duels:tick()
-  local counts, crowded, hushed, echoes = self.counts, self.strange >= STRANGERS, self.hushed, self.echoes
-  self.echoes = 0
+  local counts, crowded, hushed, passed = self.counts, self.strange >= STRANGERS, self.hushed, self.passed
+  self.passed = 0
   if crowded or next(counts) then self.counts, self.strange, self.deaf, self.hushed = {}, 0, {}, false end
   if not (self.duel or self.line[1] or self.owing) or self.deps.duels_supported ~= true then return end
   local now, duel = self.deps.clock(), self.duel
@@ -892,7 +918,7 @@ function duels:tick()
   duel = self.duel
   local work = duel and WORK[duel.phase] and WORK[duel.phase](duel)
   if work then
-    if (counts[duel.other] or 0) + echoes <= CALM and (hushed or not crowded) then return work(self, duel) end
+    if (counts[duel.other] or 0) + passed / PASSED <= CALM and (hushed or not crowded) then return work(self, duel) end
     if crowded and not hushed then self.strange, self.hushed = STRANGERS, true end
   end
   local from = self.line[1]
@@ -900,6 +926,7 @@ function duels:tick()
     table.remove(self.line, 1)
     local payload = self.callers[from]
     self.callers[from] = nil
+    pass_over(self)
     if payload then call(self, from, payload) end
   end
   if self.owing then answer(self, now) end
