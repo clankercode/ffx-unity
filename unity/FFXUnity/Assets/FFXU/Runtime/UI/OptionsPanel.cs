@@ -2400,7 +2400,7 @@ namespace FFXU.Runtime.UI
                     () => (_prefs.AllowNetworkMods || GameSettings.Flag("allow-network-mods")) ? 1 : 0,
                     i => { if (GameSettings.Flag("allow-network-mods")) return; _prefs.AllowNetworkMods = i != 0; },
                     commandLine: GameSettings.Flag("allow-network-mods"),
-                    description: "Lets mods that ask for it connect to a multiplayer relay. Off, no mod can use the network.");
+                    description: "Lets mods that ask use a multiplayer relay, stop or hold random battles and move you to another room. Off, none can.");
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
 
                 _modCardsHost = new VisualElement { name = "mods-cards-host" };
