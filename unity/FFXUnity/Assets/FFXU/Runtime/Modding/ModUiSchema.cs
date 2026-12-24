@@ -631,10 +631,23 @@ namespace FFXU.Modding
             if (NoNumber(v)) return Fail($"{Called(pick)} must be the id of one of its {word}s"); // as text it would be "nan"
             // a list's row may be named by its number; 0 is none
             bool there = pick.Type == ModUiFieldType.Selected && v.Type == DataType.Number ? v.Number >= 0 && v.Number < _read + 1.0
-                : _elementIds.Contains(TextOf(v));
+                : _elementIds.Contains(TextOf(v)) || kind.Kind == ModUiKind.Tabs && TabByNumber(t.Get(kind.Rows.Position).Table, TextOf(v));
             if (!there && _unknown != null && _unknown.First(_window, pick, _itemId, 0))
                 _unknown.Tell($"{Where()}: {Called(pick)}: there is no {word} '{Shown(TextOf(v))}'{(_cut > 0 ? $" among the {_read} that are read" : "")}");
             return true;
+        }
+
+        /// <summary>A tab without an id has its number as its id (<c>ModHost.ReadTabs</c>), and <c>on_click</c> hands that back.</summary>
+        private bool TabByNumber(Table tabs, string id)
+        {
+            int at = 0;
+            foreach (char c in id)
+            {
+                if (c < '0' || c > '9' || c == '0' && at == 0) return false;
+                at = at * 10 + (c - '0');
+                if (at > _read) return false;
+            }
+            return at > 0 && tabs.Get(at).Table.Get("id").IsNil();
         }
 
         private bool CheckNumber(Table t)
@@ -645,7 +658,8 @@ namespace FFXU.Modding
             var min = t.Get("min");
             var max = t.Get("max");
             bool range = !min.IsNil() && !max.IsNil();
-            if (range && min.Number >= max.Number) return Fail("'min' must be under 'max'");
+            // the two may be the same: "1 to the number you own", when the player owns one
+            if (range && min.Number > max.Number) return Fail("'min' must not be over 'max'");
             if (On(t, "slider") && !range) return Fail("a slider needs 'min' and 'max'");
             var format = t.Get("format");
             return format.IsNil() || ModUiSchema.NumberFormat(TextOf(format)) || Fail("'format' must hold one number, like \"%d%%\" or \"%.1f\"");
