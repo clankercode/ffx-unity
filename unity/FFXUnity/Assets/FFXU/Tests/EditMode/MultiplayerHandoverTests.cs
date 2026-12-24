@@ -414,5 +414,293 @@ end
             Assert.That(Sent(lua), Is.EqualTo(new[] { Ctx("") }));
             Assert.That(Lua(lua, "handover:news()"), Is.EqualTo("You host the room now."));
         }
+
+        // ---- the bundled mod itself (main.lua), each player with a scripted link ----------------------------------------
+
+        /// <summary>A player's services, with the toasts kept.</summary>
+        private sealed class Told : ModNetServices, IModServices
+        {
+            public readonly List<string> Toasts = new List<string>();
+            public new void Toast(string modId, string text, bool error) => Toasts.Add(text);
+        }
+
+        /// <summary>The mod switched on and connected, every clock injected. <paramref name="more"/> is Lua at the end of main.lua.</summary>
+        private sealed class Player : IDisposable
+        {
+            public readonly Told Services = new Told();
+            public readonly ModNetFakeDialer Dialer = new ModNetFakeDialer();
+            public readonly ModHost Host;
+            public readonly uint Me;
+            public readonly string Name;
+            public NetLink Link;
+            public double Now = 1000;
+            /// <summary>The most steps one frame took since it was last set to 0, and the last frame's.</summary>
+            public long MostSteps, Steps;
+            private readonly bool _live;
+            private int _read;
+
+            public Player(string dir, uint me, string name, string more = "", string relay = null)
+            {
+                (Me, Name, _live) = (me, name, relay != null);
+                Services.Automated = _live;
+                Services.Flag = relay;
+                string mods = Copy(Path.Combine(dir, name), more: more);
+                Host = new ModHost(Services, new ModState { Map = 7, Update = 1 }, id => id == Id, () => Now / 1000)
+                { StoreFolder = Path.Combine(dir, name, "stores"), MonotonicMs = () => Now };
+                // the scripted link's own clock stands still, so that it neither pings nor times out
+                if (!_live) Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => 1000, () => 0.5, false);
+                Host.LoadAll(mods);
+                Assert.That(Mod.Running, Is.True, Mod.Error);
+                Assert.That(Host.RunAction(Id, "window"), Is.Null);
+                Frame();
+                Host.InputChanged(Window, Item("name").Input, name);
+                Click("Connect");
+                Frame();
+                if (_live) return;
+                Dialer.Welcome(Link, me);
+                Frame();
+            }
+
+            public ModHost.Mod Mod => Host.Find(Id);
+            public ModWindow Window => Mod.OpenWindows.First();
+            public string Text => string.Join("\n", Window.Items.Take(Window.Count).Select(x => x.Kind + " " + x.Text + " " + x.Value));
+            public bool Has(string text) => Text.Contains(text);
+            public ModItem Item(string id) => Window.Items[Index(x => x.Id == id, id)];
+            public void Click(string button) => Host.Click(Window, Index(x => x.Kind == ModItemKind.Button && x.Text == button, button));
+            public string Notice => Item("notice").Text;
+            /// <summary>The room as the window shows it, the host with a star; "" outside one.</summary>
+            public string Room => Window.Items.Take(Window.Count).Any(x => x.Id == "members")
+                ? string.Join(" ", Item("members").Cards.Select(c => c.Title.Split('#')[0] + (c.Mark == "host" ? "*" : ""))) : "";
+            public string Lua(string expression) => Mod.Script.DoString("return tostring(" + expression + ")").String;
+
+            private int Index(Func<ModItem, bool> which, string what)
+            {
+                for (int i = 0; i < Window.Count; i++) if (which(Window.Items[i])) return i;
+                Assert.Fail("no " + what + " in:\n" + Text);
+                return -1;
+            }
+
+            public void Hear(params byte[][] bodies) => Dialer.Say(Link, bodies);
+
+            public void Frame(int times = 1, double ms = 250)
+            {
+                for (int i = 0; i < times; i++)
+                {
+                    Now += ms;
+                    if (!_live) Link?.Pump();
+                    Host.BeginFrame();
+                    Host.PollNet();
+                    Host.Fire(ModEvent.Frame, 0.016);
+                    Steps = Mod.Budget.Steps;
+                    MostSteps = Math.Max(MostSteps, Steps);
+                    Assert.That(Mod.Running, Is.True, Mod.Error);
+                }
+            }
+
+            /// <summary>All that went out since the last call.</summary>
+            public List<byte[]> Out()
+            {
+                Link.Pump();
+                var all = Dialer.All.SelectMany(c => c.Written).ToList();
+                var fresh = all.Skip(_read).ToList();
+                _read = all.Count;
+                return fresh;
+            }
+
+            /// <summary>The same in hex, without the link's own messages and the mod's Poses, Places and announces.</summary>
+            public string[] Sent() => Out().Where(b => b[0] == 0x05 || b[0] == 0x09 || b[0] == 0x0A || b[0] == 0x0B || b[0] >= 0x17 && b[0] <= 0x19)
+                .Select(FakeRelay.Hex).ToArray();
+
+            public void Dispose() { Host.UnloadAll(); Host.WaitNetEnd(ModNetTestRelay.LimitMs); }
+        }
+
+        /// <summary>What a frame may take in these tests: the free steps less a tenth.</summary>
+        private const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
+
+        private Player Alone(string more = "", params byte[][] room)
+        {
+            var p = new Player(_dir, 9, "Tidus", more);
+            p.Hear(room.Length > 0 ? room : InRoom());
+            p.Frame(2);
+            p.Sent();
+            return p;
+        }
+
+        [Test]
+        public void AWanderRoomIsTakenOverFromTheGamesOwnFramesOnly()
+        {
+            using var p = Alone();
+            p.Hear(FakeRelay.MemberLeft(7, 0), Pending(2, Left), Offer(2, 1));
+            Assert.That(p.Sent(), Is.Empty, "the link's thread answers nothing");
+            p.Frame(2);
+            Assert.That(p.Sent(), Is.EqualTo(new[] { Answered(2, 1, Accept, 0) }));
+            Assert.That(p.Room, Is.EqualTo("Tidus"), "accepted is not elected");
+            Assert.That(p.Services.Toasts, Is.Empty);
+            p.Hear(Settled(2, Handed, 9), Probe(8));
+            Assert.That(p.Sent(), Is.Empty);
+            p.Frame(2);
+            Assert.That(p.Sent(), Is.EqualTo(new[] { Ctx(""), Alive(8) }), "first of all which battle it is in");
+            Assert.That((p.Room, p.Notice), Is.EqualTo(("Tidus*", "You host the room now.")));
+            Assert.That(p.Services.Toasts.Single(), Does.Contain("You host the room now."), "seen without the window too");
+            p.Frame(20);
+            Assert.That(p.Sent(), Is.Empty);
+        }
+
+        [Test]
+        public void WhoIsOnTheWayOutDoesNotTakeTheRole()
+        {
+            using var p = Alone();
+            p.Click("Leave the room");
+            Assert.That(p.Sent(), Is.EqualTo(new[] { "05" }));
+            p.Hear(Pending(2, Left), Offer(2, 1));
+            p.Frame(2);
+            Assert.That(p.Sent(), Is.EqualTo(new[] { Answered(2, 1, Decline, 3) }));
+        }
+
+        [Test]
+        public void OffersThatAreStaleMalformedOrTwiceAreLeftAlone()
+        {
+            using var p = Alone();
+            byte[] offer = Offer(3, 2);
+            p.Hear(Offer(2, 1), Settled(2, Handed, 9), Pending(3, Left), Offer(2, 7), Offer(4, 7), Offer(3, 7, scope: 1), Settled(2, Handed, 9));
+            for (int n = 1; n < offer.Length; n++) p.Hear(offer.Take(n).ToArray());
+            p.Hear(offer.Append((byte)0).ToArray(), FakeRelay.FromHex("9c0000030000000700b80b0000ffffffff"));
+            p.Frame(40);
+            Assert.That(p.Sent(), Is.Empty);
+            Assert.That(p.Room, Is.EqualTo("Yuna Tidus"), "nobody hosts while it is open");
+            p.Hear(offer, offer, Offer(3, 1));
+            p.Frame(3);
+            Assert.That(p.Sent(), Is.EqualTo(new[] { Answered(3, 2, Accept, 0) }), "and the one that counts is answered, once");
+            p.Hear(Offer(3, 3, "02" + new string('0', 17000))); // over what a room's message may be: dropped unread
+            p.Hear(Offer(3, 4, "02" + new string('0', 4000)));
+            p.Frame(3);
+            Assert.That(p.Sent(), Is.EqualTo(new[] { Answered(3, 4, Decline, 7) }), "a context of another kind, and longer than any");
+            Assert.That(p.Services.Logs.Count(l => l.Contains("does not read")), Is.EqualTo(offer.Length + 1), "each cut one, the longer one and the one whose length lies: a line in the log, no more");
+        }
+
+        [Test]
+        public void ARoomThatIsGoneAnswersNothing()
+        {
+            using var p = Alone();
+            p.Hear(Pending(2, Left), Offer(2, 1), FakeRelay.RoomLeft(4));
+            p.Frame(2);
+            Assert.That(p.Sent(), Is.Empty);
+            p.Hear(Offer(2, 2), Probe(1), Settled(2, Handed, 9));
+            p.Frame(3);
+            Assert.That(p.Sent(), Is.Empty);
+            // the next room starts anew
+            p.Hear(InRoom());
+            p.Hear(Pending(2, Left), Offer(2, 1));
+            p.Frame(3);
+            Assert.That(p.Sent(), Is.EqualTo(new[] { Answered(2, 1, Accept, 0) }));
+        }
+
+        /// <summary>What lib/handover.lua says an answer costs is what it costs: main.lua counts with it.</summary>
+        [Test]
+        public void AnAnswerCostsNoMoreThanItIsCountedFor([Values(2, 16)] int count, [Values] bool settings)
+        {
+            var more = Enumerable.Range(20, Math.Max(0, count - 2)).Select(i => new FakeRelay.Member((uint)i, "Player " + i, spectator: (byte)(i > 25 ? 1 : 0))).ToArray();
+            string text = settings ? "{\"x\":[" + string.Join(",", Enumerable.Repeat("1", 2000)) + "]}" : "{}";
+            using var p = Alone("", InRoom(settings: text, more: more));
+            p.Frame(8);
+            p.Host.RunAction(Id, "window"); // shut: a window that is drawn would be in the count
+            p.Hear(Pending(2, Left), Offer(2, 1));
+            p.Frame();
+            long quiet = long.MaxValue;
+            p.Frame();
+            long steps = p.Steps;
+            Assert.That(p.Sent().Length, Is.EqualTo(1));
+            for (int i = 0; i < 5; i++) { p.Frame(); quiet = Math.Min(quiet, p.Steps); }
+            double counted = double.Parse(p.Lua("require('lib.handover').COST + require('lib.handover').COST_EACH * " + text.Length));
+            TestContext.Out.WriteLine($"an answer in a room of {count}, {text.Length} bytes of settings: {steps - quiet} steps, counted as {counted}");
+            Assert.That(steps - quiet, Is.InRange(1, counted));
+        }
+
+        /// <summary>
+        /// One member sends all the relay lets it (300 messages and 1 MiB a second), settings that are new each time among them,
+        /// and the host's role is offered in the middle of it: the answer goes out while the offer is open (3 s).
+        /// </summary>
+        [Test]
+        public void AnOfferInAFloodIsAnsweredInTimeAndStaysUnderTheSteps([Values(8, 16)] int count, [Values(10, 30)] int fps, [Values] bool battle)
+        {
+            using var p = Crowd(count, battle);
+            double messages = 600, bytes = 2 << 20;
+            int n = 0, waited = 0;
+            long answering = 0;
+            void Flood()
+            {
+                (messages, bytes) = (Math.Min(600, messages + 300.0 / fps), Math.Min(2 << 20, bytes + (1 << 20) / (double)fps));
+                for (byte[] body = Noise(n, count, battle); messages >= 1 && bytes >= body.Length; body = Noise(++n, count, battle))
+                {
+                    (messages, bytes) = (messages - 1, bytes - body.Length);
+                    p.Hear(body);
+                }
+                p.Frame(1, 1000.0 / fps);
+            }
+            for (int i = 0; i < 5 * fps; i++) Flood(); // the burst it saved up is over
+            for (uint epoch = 2; epoch < 12; epoch++)
+            {
+                p.Hear(Pending(epoch, Left), Offer(epoch, 1, battle ? Battle : ""));
+                int frames = 0;
+                do { Flood(); Assert.That(++frames, Is.LessThan(3 * fps), "the offer is over"); } while (p.Sent().Length == 0);
+                answering = Math.Max(answering, p.Steps);
+                waited = Math.Max(waited, frames);
+                p.Hear(Settled(epoch, Kept, 7));
+            }
+            TestContext.Out.WriteLine($"offers in one member's flood, room of {count}, {fps} fps, battle {battle}: most {p.MostSteps} steps ({answering} in a frame that answered), answered within {waited} frames");
+            Assert.That(p.MostSteps, Is.LessThan(MostInAFrame));
+        }
+
+        /// <summary>A whole room at once, more than is read in time: no frame comes near the steps the mod may be stopped after,
+        /// and once it is over the open offer is answered.</summary>
+        [Test]
+        public void AWholeRoomFloodingAroundOffersStaysUnderTheSteps([Values(8, 16)] int count, [Values] bool battle)
+        {
+            using var p = Crowd(count, battle);
+            int n = 0;
+            for (uint epoch = 2; epoch < 12; epoch++)
+            {
+                p.Hear(Pending(epoch, Left));
+                for (int frame = 0; frame < 40; frame++)
+                {
+                    p.Hear(Offer(epoch, (ushort)(frame + 1), battle ? Battle : ""));
+                    while (p.Link.Stats().Waiting < 60) p.Hear(Noise(n++, count, battle));
+                    p.Frame(1, 100);
+                }
+                if (epoch < 11) p.Hear(Settled(epoch, Kept, 7));
+            }
+            p.Frame(100, 100);
+            Assert.That(p.Sent().Last(), Is.EqualTo(Answered(11, 40, battle ? Decline : Accept, battle ? (byte)3 : (byte)0, battle ? Battle : "")));
+            TestContext.Out.WriteLine($"offers in a whole room's flood, room of {count}, battle {battle}: most {p.MostSteps} steps");
+            Assert.That(p.MostSteps, Is.LessThan(MostInAFrame));
+        }
+
+        /// <summary>A full room; with <paramref name="battle"/> one of shared battles for a mod that has them, but no hooks for hosting.</summary>
+        private Player Crowd(int count, bool battle)
+        {
+            var more = Enumerable.Range(20, count - 2).Select(i => new FakeRelay.Member((uint)i, "Player number " + i, spectator: (byte)(i > 25 ? 1 : 0))).ToArray();
+            var p = Alone(battle ? "Announce.FEATURES = { 'coop' } handover.game.in_battle = function() return " + Held + " end" : "",
+                InRoom(mode: battle ? (byte)1 : (byte)4, more: more));
+            // (everybody plays FFXU, or the mod would leave a room of shared battles)
+            p.Hear(more.Select(m => m.Id).Append(7u).Select(id => FakeRelay.Relayed(id, 0xF0, 1, 1, new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 0, 0 })).ToArray());
+            p.Frame(40);
+            Assert.That(p.Sent(), Is.Empty, "it stays");
+            p.MostSteps = 0;
+            return p;
+        }
+
+        private static readonly string ManyValues = "{\"x\":[" + string.Join(",", Enumerable.Repeat("1", 2000)) + "]}";
+
+        /// <summary>What a busy member sends: new settings, its record, relays that nothing here reads.</summary>
+        private static byte[] Noise(int n, int count, bool battle)
+        {
+            uint id = (uint)(20 + n % (count - 2));
+            return (n % 4) switch
+            {
+                0 => FakeRelay.RoomUpdated(battle ? (byte)1 : (byte)4, ManyValues),
+                1 => FakeRelay.MemberUpdated(new FakeRelay.Member(id, "Player number " + id, spectator: (byte)(id > 25 ? 1 : 0))),
+                _ => FakeRelay.Relayed(id, 5, 0, (ulong)n, new byte[2000]),
+            };
+        }
     }
 }

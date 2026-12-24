@@ -27,7 +27,7 @@ handover.WHY = {
   [16] = "away or not connected", [17] = "they left", [18] = "it took too long",
 }
 -- What judging an offer takes at most, in steps, and for each byte of room settings that nobody has read yet.
-handover.COST, handover.COST_EACH = 1500, 1
+handover.COST, handover.COST_EACH = 2500, 1
 -- A game whose loop has not run for this long takes no host's decision before the loop runs again.
 handover.STALE_MS = 5000
 
