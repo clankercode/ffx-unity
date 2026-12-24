@@ -59,7 +59,8 @@ local function read_start(payload)
   if size <= START_HEAD then return nil, "a Start that is cut short" end
   if size > START_HEAD + MOST_PACKED then return nil, "it is too long" end
   local r = bytes.reader(payload)
-  local m = { kind = r:u8(), id = r:u32(), event = r:u8(), team_b_source = r:u8(), opp_team = r:u8(), seed = r:bytes(blitz.SEED_SIZE) }
+  local m = { kind = r:u8(), id = r:u32(), event = r:u8(), team_b_source = r:u8(), opp_team = r:u8() }
+  m.seed = r:bytes(blitz.SEED_SIZE)
   if m.kind ~= blitz.START then return nil, "no message but a Start is that long" end
   if r:u32() ~= blitz.SAVE_SIZE then return nil, "a save block of another size" end
   if r:u32() ~= size - START_HEAD then return nil, "the length is not the stream's" end
@@ -132,7 +133,7 @@ local function build(w, m)
   elseif kind == blitz.ACCEPT then w:u8(m.version):u8(m.opp_team)
   elseif kind == blitz.DECLINE then w:u8(m.reason)
   elseif kind == blitz.START then
-    local packed = bytes.deflate(m.save)
+    local packed = m.packed or bytes.deflate(m.save)
     w:u8(m.event):u8(m.team_b_source):u8(m.opp_team):bytes(m.seed):u32(#m.save):u32(#packed):bytes(packed)
   elseif kind == blitz.DECIDE then
     w:u32(m.tick):u8(#m.choices)
@@ -173,6 +174,744 @@ function blitz.encode(m)
   ok, why = blitz.decode(raw)
   if not ok then return nil, why end
   return raw
+end
+
+-- ---- decisions -----------------------------------------------------------------------------------------------------------
+
+-- The tech that goes with an action.
+local TECH_OF = { [0] = blitz.TECH_PASS, [1] = blitz.TECH_SHOT, [2] = blitz.TECH_DRIBBLE }
+local PASS, SHOOT, DRIBBLE, AT_GOAL, FIRST_B, LAST_B = 0, 1, 2, 100, 8, 12
+
+-- May a player of team B who holds the ball (`holder`, 8 to 12, or the keeper) and was met by `met` do this: break through
+-- `brk` of them, then pass to another of the team, shoot (at 100), or dribble on, which only who broke through all of them may?
+function blitz.legal_team_b(holder, met, brk, action, pass)
+  if holder < FIRST_B or brk < 0 or brk > met then return false end
+  if action == PASS then return pass >= FIRST_B and pass <= LAST_B and pass ~= holder end
+  if action == SHOOT then return pass == AT_GOAL end
+  return action == DRIBBLE and brk == met
+end
+
+-- What a decision's choices come to: the ones to write, or nil and why there is nothing to write. `value` gives a site's value
+-- or nil; what it does not give is the game's own. d: a decision, as on_decision() takes it.
+local function settle(d, value)
+  local sites, out = d.sites, {}
+  local function add(site, v) if v then out[#out + 1] = { site = site, var = sites[site].var, value = v } end end
+  if d.team == "a" then
+    local site, of = next(sites)
+    local row = value(site)
+    if not row or row < 0 or row > of.most then return nil, "no such row" end
+    add(site, row)
+    return out
+  end
+  local brk, action, pass = value(1), value(2), value(3)
+  action = action or sites[2].default
+  if not blitz.legal_team_b(d.holder, sites[1].most, brk or sites[1].default, action, pass or sites[3].default) then
+    return nil, "They can't do that."
+  end
+  add(1, brk)
+  add(2, value(2))
+  if action ~= DRIBBLE then add(3, pass) end -- (who dribbles passes to nobody)
+  local tech = TECH_OF[action]
+  local picked = sites[tech] and value(tech)
+  if picked and picked >= 0 and picked <= sites[tech].most then add(tech, picked) end
+  return out
+end
+
+-- ---- from an invite to full time -----------------------------------------------------------------------------------------
+
+-- How long, in milliseconds: an answer; both "Play"s; from those to the Start (the way through the menus and the time a
+-- message may take on top); the load; the owner's time for a decision; and what nobody waits longer for: a decision to come
+-- back, and a sign of the other player.
+blitz.INVITE_MS, blitz.PREVIEW_MS, blitz.COUNTDOWN_MS, blitz.STALL_MS = 20000, 30000, 3000, 10000
+blitz.START_MS, blitz.LOAD_MS = blitz.COUNTDOWN_MS + 240000 + 20000, 60000
+blitz.DECIDE_MS, blitz.HOLD_MS, blitz.SILENCE_MS = 20000, 30000, 30000
+
+-- What a frame reads at most: HEARD messages of a player of our match, WORDS of the other's that are no hashes (after a link that
+-- stood still, half a minute of hashes comes at once; ours are never too many, and a flood must not cost us one); STRANGER of
+-- anybody else (an invite, taken back, and another) and STRANGERS of all of those together. The rest of a flood is lost unread.
+-- One invite a frame is looked into, and none in a frame that worked on a Start; after more than CALM messages of the other
+-- player that work waits too.
+local HEARD, WORDS, STRANGER, STRANGERS, CALM = 40, 12, 3, 8, 6
+-- Decisions kept that our game has not come to yet, hashes that wait for the other side's, and hashes sent in a frame.
+local MOST_EARLY, MOST_WAITING, MOST_SENT = 8, 64, 3
+-- The most a Start's block may have packed for us to unpack it (a real one has 5 to 9 KiB). The wire allows 32 KiB, but that
+-- many bytes can hold nothing but the work of reading them, more than a frame may do.
+local MOST_UNPACKED = 0x3000
+-- The time between two noes to the same player, one no a frame. (Only the last invite of a player is answered.)
+local AGAIN_MS = 500
+
+local EVERYONE = 0xFFFFFFFF
+
+-- deps, all of the game and the mod:
+--   room               a lib/room.lua room
+--   clock_ms()         milliseconds that only go up
+--   blitz_supported    true once the game can hold its script machine on a tick. Until then nothing is claimed, and nothing on
+--                      the channel read, sent or answered.
+--   send(channel, target, flags, payload)   true, or false and why
+--   caps2(id)          the second capability byte of a member's last Pose, nil without one
+--   busy()             in a battle, a scene, a menu, or a match or duel of another kind
+--   levels()           the six team levels of our save, our own team first
+--   make_start(team)   the challenger's: { seed, save }, once its game has left the field and kept its own block: the whole
+--                      block, Movement on Auto, the league's team as opponent. nil: not yet; false and why: it can't.
+--   load_start(start)  puts the player's own block away and loads the match: { seed, save, opp_team }. true, or false and why.
+--                      The game calls on_seeded() when it stands before tick 0 with the Start written. On "closed" it puts the
+--                      player's own block back, if it had put one away.
+--   hold_tick(tick)    the script machine does not run `tick`, nor any after it, until release_tick(); it draws on. Asked
+--                      before the load for tick 0. false: it can't. A decision holds by itself, in the tick it comes up.
+--   release_tick()     lets go of any hold, a decision's too, and does no harm without one. false: not done, ask again.
+--   write_var(var, value, site)   a script variable, between two ticks. A tech (site 4 to 6) is kept for the script's own next
+--                      store to it; a row of team A's (its decision has the one site) is what the window then answers.
+--   read_hash()        tick and hash of the next record the game made, nil for none: every 30 ticks from tick 0, and at each
+--                      decision, before it is answered
+--   on(event, what)    a phase's name and the match, whenever something of it changed; "hold" and "released" and the match;
+--                      "out_of_step" and the match, once; "closed" and how it ended: id, phase, other, kind (DECLINE or END:
+--                      whose reason it is), reason, by (who ended it), winner (a player's id), score_a, score_b, split
+--
+-- And the game calls: on_seeded(); on_decision(d); on_full_time(score_a, score_b). d: { tick, team = "a" or "b", sites = { [site]
+-- = { var, most, default } } }: team A's window is one site, `most` its last row and `default` the row it opens on; team B's are
+-- the sites 1 to 3 with what the AI picked (`most` of site 1: how many met the holder), sites 4 to 6 for the kinds of tech the
+-- holder has (`most`: how many, for 0 is none), and `holder`, their slot.
+--
+-- `match` is the one match this player is in, or nil: id, phase, other, challenger (team A), accepter (team B), team (the
+-- league's, that B plays), levels, hold (the decision both games stand at: d, mine, since, sent). `blitz_off` is the player's
+-- own switch. The phases:
+--   offered    we invited and wait               asked      they did, and our player has not answered
+--   preview    both look at the teams            armed      both said Play: the countdown, the menus, the Start
+--   loading    the Start is out, until the Go    playing    after it
+--
+-- A step counts when the relay brings its message back, to both games in one order. Only a no, a forfeit and a player who is
+-- gone count at once. Whatever ends a match goes through close(), which lets go of the game first.
+function blitz.new(deps)
+  local self = setmetatable({ deps = deps, room = deps.room, blitz_off = false, holding = false }, blitz)
+  -- the last invite of each member that is not looked into yet (false: taken back), and the members in the order they came
+  self.callers, self.line = {}, {}
+  self.noes = {} -- by player: the no they are owed ({ id, reason, after }), `after` the time it may go out
+  -- since the last tick: the messages read, by player; those of strangers; whose are not read any more; words of the match
+  self.counts, self.strange, self.deaf, self.words = {}, 0, {}, 0
+  self.seq = math.floor(deps.clock_ms()) % 0xFFFF
+  return self
+end
+
+-- The capabilities to put in our Pose's second byte.
+function blitz:caps2()
+  if self.deps.blitz_supported ~= true then return 0 end
+  return blitz.CAPS2_BLITZ + (self.blitz_off and blitz.CAPS2_BLITZ_OFF or 0)
+end
+
+local function say(self, m)
+  local payload, why = blitz.encode(m)
+  if not payload then return false, why end
+  return self.deps.send(blitz.CHANNEL, EVERYONE, 0, payload)
+end
+
+local function enter(self, phase)
+  local match = self.match
+  match.phase, match.since = phase, self.deps.clock_ms()
+  self.deps.on(phase, match)
+end
+
+local function hold(self, tick)
+  self.holding = true
+  return self.deps.hold_tick(tick) ~= false
+end
+
+local function release(self)
+  self.holding = self.deps.release_tick() == false
+end
+
+local function winner_by(match, a, b) return a > b and match.challenger or b > a and match.accepter or nil end
+
+-- The match is over, however it came to that.
+local function close(self, how)
+  local match = self.match
+  self.match, self.past, match.hold = nil, match.id, nil
+  if self.holding then release(self) end
+  local full = match.full
+  if full and how.kind == blitz.END and how.reason == blitz.GONE then
+    how.reason, how.score_a, how.score_b, how.winner = blitz.FULL_TIME, full[1], full[2], winner_by(match, full[1], full[2])
+  end
+  how.id, how.phase, how.other, how.split = match.id, match.phase, match.other, match.split
+  self.deps.on("closed", how)
+end
+
+-- Ends our match with a message, which goes out later when the link does not take it now.
+local function finish(self, message, how)
+  message.id = self.match.id
+  if not say(self, message) then self.owed = message end
+  how.kind, how.by = message.kind, how.by or self.room.me
+  how.reason = how.reason or message.reason
+  close(self, how)
+end
+
+-- `shown`: the reason for our own player, where it is another.
+local function call_off(self, reason, shown) finish(self, { kind = blitz.DECLINE, reason = reason }, { reason = shown }) end
+
+-- An End of ours: before the Go nobody has won.
+local function over(self, reason)
+  local match = self.match
+  local full, playing = match.full or { 0, 0 }, match.phase == "playing"
+  finish(self, { kind = blitz.END, score_a = full[1], score_b = full[2], reason = reason },
+    { winner = playing and (reason == blitz.GONE and match.me or reason == blitz.FORFEIT and match.other) or nil })
+end
+
+local open
+
+-- Whose invites this room carries: two players', in a room without shared battles.
+local function plays(room, member)
+  local me = room.members[room.me]
+  return room.mode == room.WANDER and me ~= nil and not me.spectator and not member.spectator
+end
+
+-- Invites a member. The match's id, or false and why not.
+function blitz:invite(to)
+  local room, deps = self.room, self.deps
+  local member = room.members and room.members[to]
+  local caps = member and deps.caps2(to) or 0
+  if deps.blitz_supported ~= true then return false, "This version can't play blitzball together yet." end
+  if not member or room.replaying or to == room.me then return false, "They are not in the room." end
+  if not plays(room, member) then return false, "Blitzball is for the players of a Wander room." end
+  if bit32.band(caps, blitz.CAPS2_BLITZ) == 0 then return false, member.name .. " can't play blitzball together." end
+  if bit32.band(caps, blitz.CAPS2_BLITZ_OFF) ~= 0 then return false, member.name .. " isn't taking blitzball invites right now." end
+  if member.gone then return false, member.name .. " is away." end
+  if self.match then return false, "You are in a match already." end
+  if deps.busy() then return false, "Not in a battle, a scene or a menu." end
+  self.seq = self.seq % 0xFFFF + 1
+  local id, levels = room.me % 0x10000 * 0x10000 + self.seq, deps.levels()
+  local ok, why = say(self, {
+    kind = blitz.INVITE, id = id, to = to, version = blitz.VERSION, mode = 0, flags = 0, levels = levels,
+  })
+  if not ok then return false, why end
+  open(self, id, room.me, to, levels)
+  return id
+end
+
+local BEFORE = { offered = true, asked = true, preview = true, armed = true, loading = true }
+
+-- Our match with this id in one of these phases, or nil and why not.
+local function ours(self, id, phases)
+  local match = self.match
+  if not match or match.id ~= id then return nil, "That match is over." end
+  if not phases[match.phase] then return nil, "Not now." end
+  return match
+end
+
+local ASKED, PREVIEW = { asked = true }, { preview = true }
+
+-- Our player says yes to an invite, and plays this team of the league's (0 to 4). Nothing else does.
+function blitz:accept(id, team)
+  local match, why = ours(self, id, ASKED)
+  if not match then return false, why end
+  if match.accepted then return false, "You said yes." end
+  team = team or 0
+  if not whole(team, 0, 4) then return false, "No such team." end
+  if self.deps.busy() then return false, "Not in a battle, a scene or a menu." end
+  local ok
+  ok, why = say(self, { kind = blitz.ACCEPT, id = id, version = blitz.VERSION, opp_team = team })
+  if not ok then return false, why end
+  match.accepted = true
+  return true
+end
+
+-- Our player says no, or backs out: at any time before the Go.
+function blitz:decline(id, reason)
+  local match, why = ours(self, id, BEFORE)
+  if not match then return false, why end
+  reason = reason or match.phase == "asked" and blitz.DECLINED or blitz.WITHDRAWN
+  if not whole(reason, 0, blitz.UPDATE_NEEDED) then return false, "No such reason." end
+  call_off(self, reason)
+  return true
+end
+
+-- Our player has seen the two teams and presses Play.
+function blitz:confirm(id)
+  local match, why = ours(self, id, PREVIEW)
+  if not match then return false, why end
+  if match.said_play then return false, "You said yes." end
+  local ok
+  ok, why = say(self, { kind = blitz.CONFIRM, id = id })
+  if ok then match.said_play = true end
+  return ok, why
+end
+
+function blitz:forfeit()
+  if not self.match or self.match.phase ~= "playing" then return false, "There is no match to give up." end
+  over(self, blitz.FORFEIT)
+  return true
+end
+
+local function send_choices(self, choices)
+  local held = self.match.hold
+  local ok, why = say(self, { kind = blitz.DECIDE, id = self.match.id, tick = held.d.tick, choices = choices })
+  if ok then held.sent = true end
+  return ok, why
+end
+
+-- The choices of a decision with these picks ({ [site] = value }), and for team B the AI's own for what is not picked.
+local function choices_of(d, picks)
+  local all = {}
+  for site, v in pairs(picks) do all[site] = v end
+  if d.team == "a" then
+    local site, of = next(d.sites)
+    all[site] = all[site] or of.default
+  else
+    for site = 1, 3 do all[site] = all[site] or d.sites[site].default end
+  end
+  return settle(d, function(site) return all[site] end)
+end
+
+-- Our player's decision at the hold of this tick: picks is { [site] = value }, a row for team A, values for team B.
+function blitz:decide(tick, picks)
+  local held = self.match and self.match.hold
+  if not held or held.d.tick ~= tick then return false, "That moment is over." end
+  if not held.mine then return false, "It is not your decision." end
+  if held.sent then return false, "You have decided." end
+  for site, v in pairs(picks) do
+    if not held.d.sites[site] or not whole(v, -0x8000, 0x7FFF) then return false, "There is no such choice." end
+  end
+  local choices, why = choices_of(held.d, picks)
+  if not choices then return false, why end
+  -- a tech that does not go with the action, or that they don't have, would only be left out
+  for site in pairs(picks) do
+    local there = false
+    for _, choice in ipairs(choices) do there = there or choice.site == site end
+    if not there then return false, "That does not go together." end
+  end
+  return send_choices(self, choices)
+end
+
+-- Takes a Decide for the hold both games stand at: writes what is legal and lets the game go on. false for one that is not
+-- about this decision, which changes nothing.
+local function take_decide(self, m)
+  local match = self.match
+  local d, given = match.hold.d, {}
+  for _, choice in ipairs(m.choices) do
+    local of = d.sites[choice.site]
+    if not of or of.var ~= choice.var or given[choice.site] then return false end
+    given[choice.site] = choice.value
+  end
+  -- Values nobody may pick are dropped by both games alike, and the game's own stand: the AI's are there already, a window is
+  -- answered with the row it opened on.
+  local choices = settle(d, function(site) return given[site] end)
+  if not choices and d.team == "a" then
+    local site, of = next(d.sites)
+    choices = { { site = site, var = of.var, value = of.default } }
+  end
+  for _, choice in ipairs(choices or {}) do self.deps.write_var(choice.var, choice.value, choice.site) end
+  match.done, match.hold = d.tick, nil
+  release(self)
+  self.deps.on("released", match)
+  return true
+end
+
+-- Is this player the one whose Decide counts at our hold?
+local function decides(match, from)
+  local held = match.hold
+  return from == held.owner and (not held.mine or held.sent)
+end
+
+-- The game stands before tick 0 with the Start written.
+function blitz:on_seeded()
+  local match = self.match
+  if not match or match.phase ~= "loading" then self.deps.release_tick() return end
+  match.seeded = true
+  match.said_ready = say(self, { kind = blitz.READY, id = match.id })
+end
+
+-- The game stands at a decision, and holds. Without a match to decide it, it goes on by itself.
+function blitz:on_decision(d)
+  local match = self.match
+  if not match or match.phase ~= "playing" then self.deps.release_tick() return end
+  local owner = d.team == "a" and match.challenger or match.accepter
+  match.hold = { d = d, tick = d.tick, owner = owner, mine = owner == match.me, since = self.deps.clock_ms() }
+  if not hold(self, d.tick) then return over(self, blitz.FORFEIT) end
+  local early = match.early[d.tick]
+  for tick in pairs(match.early) do
+    if tick <= d.tick then match.early[tick], match.waiting = nil, match.waiting - 1 end
+  end
+  if early and early.from == owner then
+    local m = blitz.decode(early.payload)
+    if m and take_decide(self, m) then return end
+  end
+  self.deps.on("hold", match)
+end
+
+-- Our game saw the end of the match. The challenger's word counts, and theirs shows when he never says it.
+function blitz:on_full_time(score_a, score_b)
+  if self.match and self.match.phase == "playing" then self.match.full = { score_a, score_b } end
+end
+
+-- A member left the room.
+function blitz:on_left(id)
+  self.noes[id] = nil
+  local match = self.match
+  if not match or id ~= match.other then return end
+  if match.phase == "playing" then close(self, { kind = blitz.END, reason = blitz.GONE, by = id, winner = match.me })
+  else close(self, { kind = blitz.DECLINE, reason = blitz.LEFT, by = id }) end
+end
+
+-- We are about to leave the room: the other player hears it from us.
+function blitz:leave()
+  if not self.match then return end
+  if BEFORE[self.match.phase] then call_off(self, blitz.LEFT) else over(self, blitz.FORFEIT) end
+end
+
+-- The room is gone, or another one: nobody won.
+function blitz:reset()
+  if self.match then close(self, { kind = blitz.END, reason = blitz.GONE }) end
+  self.callers, self.line, self.noes, self.owing, self.owed = {}, {}, {}, false, nil
+end
+
+-- ---- what comes ------------------------------------------------------------------------------------------------------------
+
+-- The match can't be played, here or at all: it ends without a result.
+local function no_match(self) over(self, blitz.CALLED_OFF) end
+
+-- hear[kind](self, match, from, m), in the phases of WHEN; `from` is one of the two.
+local hear, WHEN = {}, {
+  [blitz.ACCEPT] = { offered = true, asked = true }, [blitz.CONFIRM] = PREVIEW,
+  -- (a back-out may cross the Go: whoever sent it is out of the match, so it ends one that plays too)
+  [blitz.DECLINE] = { offered = true, asked = true, preview = true, armed = true, loading = true, playing = true },
+  [blitz.READY] = { armed = true, loading = true }, [blitz.GO] = { loading = true }, [blitz.HASH] = { playing = true },
+  [blitz.END] = { armed = true, loading = true, playing = true },
+}
+
+hear[blitz.ACCEPT] = function(self, match, from, m)
+  if from ~= match.accepter or from == match.me and not match.accepted then return end
+  if m.version ~= blitz.VERSION then return call_off(self, blitz.UPDATE_NEEDED) end
+  if m.opp_team > 4 then return call_off(self, blitz.UNSUPPORTED) end
+  match.team = m.opp_team
+  enter(self, "preview")
+end
+
+hear[blitz.CONFIRM] = function(self, match, from)
+  match.play[from] = true
+  if match.play[match.me] and match.play[match.other] then enter(self, "armed") else self.deps.on("preview", match) end
+end
+
+-- (Never our own: a no of ours has ended the match before it comes back.)
+hear[blitz.DECLINE] = function(self, _, from, m) close(self, { kind = blitz.DECLINE, reason = m.reason, by = from }) end
+
+-- (After a frame that stood still their Ready may come right behind the Start, which waits to be unpacked.)
+hear[blitz.READY] = function(_, match, from)
+  if match.phase == "loading" or match.arrived then match.ready[from] = true end
+end
+
+hear[blitz.GO] = function(self, match, from)
+  if from ~= match.challenger or not (match.ready[match.me] and match.ready[match.other]) then return end
+  match.heard = self.deps.clock_ms()
+  release(self)
+  enter(self, "playing")
+end
+
+-- Two games' hashes of the same tick. One side is ahead of the other, so only its records wait.
+local function compare(self, match, side, tick, h)
+  local last = match.last_hash
+  if tick <= last[side] then return end
+  last[side] = tick
+  local waiting = match.hashes
+  if waiting.side ~= side then
+    while waiting[waiting.first] and waiting[waiting.first][1] < tick do
+      waiting[waiting.first], waiting.first = nil, waiting.first + 1
+    end
+    local other = waiting[waiting.first]
+    if other then
+      if other[1] == tick then
+        waiting[waiting.first], waiting.first = nil, waiting.first + 1
+        if other[2] ~= h and not match.split then
+          match.split = tick
+          self.deps.on("out_of_step", match)
+        end
+      end
+      return
+    end
+    waiting.side, waiting.first, waiting.last = side, 1, 0
+  end
+  if waiting.last - waiting.first + 1 >= MOST_WAITING then return end
+  waiting.last = waiting.last + 1
+  waiting[waiting.last] = { tick, h }
+end
+
+hear[blitz.HASH] = function(self, match, from, m)
+  if from == match.other then compare(self, match, "theirs", m.tick, m.h) end
+end
+
+hear[blitz.END] = function(self, match, from, m)
+  local how = { kind = blitz.END, reason = m.reason, by = from }
+  if m.reason == blitz.FULL_TIME then
+    if from ~= match.challenger or match.phase ~= "playing" then return end
+    how.score_a, how.score_b, how.winner = m.score_a, m.score_b, winner_by(match, m.score_a, m.score_b)
+  elseif match.phase == "playing" then
+    if m.reason == blitz.FORFEIT then how.winner = from == match.me and match.other or match.me
+    elseif m.reason == blitz.GONE then how.winner = from end
+  end
+  close(self, how)
+end
+
+open = function(self, id, challenger, accepter, levels)
+  local tag, heads = bytes.writer():u32(id):str(), {}
+  for kind in pairs(hear) do heads[string.char(kind) .. tag] = kind end
+  heads[string.char(blitz.DECIDE) .. tag] = blitz.DECIDE
+  local me = self.room.me
+  self.match = {
+    id = id, challenger = challenger, accepter = accepter, me = me, other = me == accepter and challenger or accepter,
+    levels = levels, heads = heads, play = {}, ready = {},
+    -- decisions ahead of our game by tick, how many, and the last tick decided; hashes nobody compared yet
+    early = {}, waiting = 0, done = -1, hashes = { first = 1, last = 0 }, last_hash = { ours = -1, theirs = -1 },
+  }
+  enter(self, me == accepter and "asked" or "offered")
+end
+
+-- A Decide of one of the two: for the hold we stand at, or kept until our game gets there. The first for a tick counts.
+local function hear_decide(self, match, from, payload)
+  local held, a, b, c, d = match.hold, payload:unicode(6, 9)
+  if not d then return end
+  local tick = u32(a, b, c, d)
+  if held and tick == held.tick then
+    local m = decides(match, from) and blitz.decode(payload)
+    if m then take_decide(self, m) end
+  elseif tick > match.done and not (held and tick < held.tick) and from == match.other and not match.early[tick]
+    and match.waiting < MOST_EARLY then
+    match.early[tick], match.waiting = { from = from, payload = payload }, match.waiting + 1
+  end
+end
+
+-- One relay of channel 10, in the order they came and our own too. A flood ends in the first line. (Nothing long is even glanced
+-- at unless it is the Start we wait for: a look at a string costs by its length.)
+function blitz:on_wire(from, payload)
+  if self.deaf[from] or self.deps.blitz_supported ~= true then return end
+  local match, count = self.match, (self.counts[from] or 0) + 1
+  self.counts[from] = count
+  local one_of_two = match and (from == match.other or from == match.me)
+  if one_of_two then self.deaf[from] = count == HEARD or nil
+  else
+    self.strange = self.strange + 1
+    if count == STRANGER or self.strange >= STRANGERS then self.deaf[from] = true end
+    if self.strange > STRANGERS then return end
+  end
+  if #payload > SHORT then
+    if one_of_two and match.phase == "armed" and from == match.challenger and (from == match.other or match.sent_start) then
+      match.arrived = match.arrived or payload
+    end
+    return
+  end
+  local kind = match and match.heads[payload:sub(1, 5)]
+  if not kind then
+    kind = payload:unicode()
+    if kind == blitz.INVITE then
+      if from == self.room.me or not self.room.members or not self.room.members[from] then return end
+      if self.callers[from] == nil then self.line[#self.line + 1] = from end
+      self.callers[from] = payload
+    elseif kind == blitz.DECLINE and self.callers[from] and self.callers[from]:sub(2, 5) == payload:sub(2, 5) then
+      self.callers[from] = false
+    end
+    return
+  end
+  if not one_of_two then return end
+  if from == match.other then
+    match.heard = self.deps.clock_ms()
+    if kind ~= blitz.HASH then self.words = self.words + 1 end
+    if self.words > WORDS and kind ~= blitz.HASH then return end
+  end
+  if kind == blitz.DECIDE then
+    if match.phase == "playing" then hear_decide(self, match, from, payload) end
+    return
+  end
+  if not WHEN[kind][match.phase] then return end
+  local m = blitz.decode(payload)
+  if m then hear[kind](self, match, from, m) end
+end
+
+-- Reads a player's invite: it is asked, or gets a no.
+local function call(self, from, payload)
+  local m, room = blitz.decode(payload), self.room
+  local member = room.members and room.members[from]
+  if not m or not member or m.to ~= room.me then return end
+  -- An id has its maker in it, and is good for one match: made again, it would take a yes meant for the first. 0 is none.
+  if m.id ~= 0 and math.floor(m.id / 0x10000) ~= from % 0x10000 or m.id == self.past or self.match and self.match.id == m.id then
+    return
+  end
+  local reason
+  if not plays(room, member) or m.id == 0 then reason = blitz.UNSUPPORTED
+  elseif m.version ~= blitz.VERSION then reason = blitz.UPDATE_NEEDED
+  elseif m.mode ~= 0 or m.flags ~= 0 then reason = blitz.UNSUPPORTED
+  elseif self.blitz_off then reason = blitz.DECLINED
+  elseif self.match or self.deps.busy() then reason = blitz.BUSY end
+  if not reason then return open(self, m.id, from, room.me, m.levels) end
+  local no = self.noes[from] or { after = 0 }
+  no.id, no.reason = m.id, reason
+  self.noes[from], self.owing = no, true
+end
+
+local function answer(self, now)
+  local tried, left = false, false
+  for _, no in pairs(self.noes) do
+    if no.id then
+      if not tried and now >= no.after then
+        tried = true
+        if say(self, { kind = blitz.DECLINE, id = no.id, reason = no.reason }) then no.id, no.after = nil, now + AGAIN_MS end
+      end
+      left = left or no.id ~= nil
+    end
+  end
+  self.owing = left
+end
+
+-- ---- what time does ----------------------------------------------------------------------------------------------------------
+
+-- run[phase](self, match, now, waited, calm): `waited` milliseconds in this phase; `calm`: the other player sent few messages in
+-- this frame. True for a frame that worked on a Start.
+local run = {}
+
+function run.offered(self, _, _, waited)
+  if waited >= blitz.INVITE_MS then call_off(self, blitz.WITHDRAWN, blitz.TIMEOUT) end
+end
+
+function run.asked(self, match, _, waited)
+  -- a yes on its way back to us is given its time
+  if waited >= blitz.INVITE_MS + (match.accepted and blitz.STALL_MS or 0) then call_off(self, blitz.TIMEOUT) end
+end
+
+function run.preview(self, _, _, waited)
+  if waited >= blitz.PREVIEW_MS then call_off(self, blitz.WITHDRAWN) end
+end
+
+-- The Start of the relay's: held first, so that no tick runs before the Go.
+local function load(self, start)
+  enter(self, "loading")
+  if not hold(self, 0) or not self.deps.load_start(start) then no_match(self) end
+end
+
+-- The challenger's: the block made and looked at, packed, written and sent (again until the link takes it), and loaded when it
+-- comes back. Each a frame's work.
+local function send_start(self, match, waited)
+  if match.arrived then load(self, match.start) return true end
+  if match.sent_start or waited < blitz.COUNTDOWN_MS then return end
+  if not match.start then
+    if self.deps.busy() then return end
+    local made = self.deps.make_start(match.team)
+    if made == nil then return end
+    if not made then no_match(self) return true end
+    local start = {
+      kind = blitz.START, id = match.id, event = 0, team_b_source = 0, opp_team = match.team, seed = made.seed, save = made.save,
+    }
+    if start_fault(start) then no_match(self) else match.start = start end
+  elseif not match.start.packed then match.start.packed = bytes.deflate(match.start.save)
+  else
+    match.raw = match.raw or built(match.start)
+    if not match.raw then no_match(self)
+    else match.sent_start = self.deps.send(blitz.CHANNEL, EVERYONE, 0, match.raw) end
+  end
+  return true
+end
+
+-- The other player's: the Start read, its block unpacked, looked at and loaded.
+local function take_start(self, match)
+  local start = match.start
+  if not start then
+    if not match.arrived then return end
+    start = #match.arrived <= START_HEAD + MOST_UNPACKED and read_start(match.arrived)
+    if not start or start.event ~= 0 or start.team_b_source ~= 0 or start.opp_team ~= match.team or start.id ~= match.id then
+      no_match(self)
+    end
+    match.start = start
+  elseif start.packed then
+    start.save, start.packed = unpack_save(start.packed), nil
+    if not start.save then no_match(self) end
+  elseif not self.deps.busy() then
+    if is_auto(start.save) then load(self, start) else no_match(self) end
+  end
+  return true
+end
+
+function run.armed(self, match, _, waited, calm)
+  if waited >= blitz.START_MS then return call_off(self, blitz.WITHDRAWN) end
+  if not calm then return end
+  if match.me == match.challenger then return send_start(self, match, waited) end
+  return take_start(self, match)
+end
+
+function run.loading(self, match, _, waited)
+  if waited >= blitz.LOAD_MS then return no_match(self) end
+  if match.seeded and not match.said_ready then match.said_ready = say(self, { kind = blitz.READY, id = match.id }) end
+  if match.me == match.challenger and not match.said_go and match.ready[match.me] and match.ready[match.other] then
+    match.said_go = say(self, { kind = blitz.GO, id = match.id })
+  end
+end
+
+-- Our records, to the other player and to compare. One the link does not take now waits, and the ones after it with it.
+local function send_hashes(self, match)
+  for _ = 1, MOST_SENT do
+    if not match.record then
+      local tick, h = self.deps.read_hash()
+      if not tick then return end
+      if tick > match.last_hash.ours then
+        match.record = { kind = blitz.HASH, id = match.id, tick = tick, h = h }
+        compare(self, match, "ours", tick, h)
+      end
+    end
+    if match.record then
+      if not say(self, match.record) then return end
+      match.record = nil
+    end
+  end
+end
+
+function run.playing(self, match, now)
+  local held = match.hold
+  if held then
+    local waited = now - held.since
+    if waited >= blitz.HOLD_MS then return over(self, held.mine and blitz.FORFEIT or blitz.GONE) end
+    if held.mine and not held.sent and waited >= blitz.DECIDE_MS then
+      -- the game's own pick; an odd one goes out as -1, which is legal nowhere: both games then keep their own
+      local choices = choices_of(held.d, {})
+      if not choices then
+        local site, of = next(held.d.sites)
+        choices = { { site = site, var = of.var, value = -1 } }
+      end
+      send_choices(self, choices)
+    end
+  end
+  if now - match.heard >= blitz.SILENCE_MS then return over(self, blitz.GONE) end
+  send_hashes(self, match)
+  if match.full and match.me == match.challenger and not match.said_end then
+    match.said_end = say(self, {
+      kind = blitz.END, id = match.id, score_a = match.full[1], score_b = match.full[2], reason = blitz.FULL_TIME,
+    })
+  end
+end
+
+-- Is the match still one between two players of this room?
+local function stands(self, match)
+  local room = self.room
+  local member = room.members and room.me == match.me and room.members[match.other]
+  if not member then close(self, { kind = blitz.END, reason = blitz.GONE }) return false end
+  if BEFORE[match.phase] and not plays(room, member) then call_off(self, blitz.UNSUPPORTED) return false end
+  return true
+end
+
+-- Once a frame, after the frame's messages.
+function blitz:tick()
+  local counts = self.counts
+  if next(counts) then self.counts, self.strange, self.deaf, self.words = {}, 0, {}, 0 end
+  local match = self.match
+  -- a release the game did not take is asked for again
+  if self.holding and not (match and (match.hold or match.phase == "loading")) then release(self) end
+  if not (match or self.line[1] or self.owing or self.owed) then return end
+  if self.deps.blitz_supported ~= true then return self:leave() end
+  local now, worked = self.deps.clock_ms(), false
+  if match and stands(self, match) then
+    worked = run[match.phase](self, match, now, now - match.since, (counts[match.other] or 0) <= CALM)
+  end
+  if worked then return end
+  if self.owed and say(self, self.owed) then self.owed = nil end
+  local from = self.line[1]
+  if from then
+    table.remove(self.line, 1)
+    local payload = self.callers[from]
+    self.callers[from] = nil
+    if payload then call(self, from, payload) end
+  end
+  if self.owing then answer(self, now) end
 end
 
 return blitz
