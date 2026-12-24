@@ -55,6 +55,30 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   after the same mod's load; its message does not say why, so the same cause is likely but not shown. No change since
   build 290 touches the mod, the test or `ModBudget`. Fix at the cause (RULES, B543): a test that is not about the load
   budget should not be able to fail on it. Reproduce under load first; let `CreateHost` assert `Running` with the mod's error.
+- (h) `abi::core::tests::c_header_calls_the_library`: failed once under load in batch 278 (`smoke.c:86` returned 33,
+  `ffxu_classic_has_x2_archive() != 0`), passed on retry. `abi::classic` tests open the process-wide `classic()` singleton
+  with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.
+  Fix: gate `classic()` singleton tests and `c_header_calls_the_library` with a lock/restore or test in a fresh process.
+
+## B601 mp-save-borrow: LANDED fb28a8bf9 (lane 17c680486)
+Multiplayer stage 1, native + C# interop (`docs/multiplayer-save-borrow.md`): borrows the live save block for a guest
+during a shared battle, refuses every save/autosave/gear-mark/editor/booster/curator writer while active, and restores the
+guest's exact byte-for-byte save on every exit (flee, victory, defeat, Game Over, Title, load, close) with no leaked AP or
+rewards. Four Opus 5.6 xhigh review rounds: r4 pass at `cbebc2ae6` (0 blockers, 0 majors, 2 minors). Batch 278 (together with
+`mp-figures-polish`) POSTLAND OK: EditMode 425/423/0/2, native 1282/0/4.
+Follow-ups (minor, r4): (a) `save_borrow.rs` `observe()` runs from `TrophyGetError` (called in both `animate` and `render`),
+halving the 30/600/900-update settle waits to 15/300/450 (~15 s idle); no save harmed. (b) `game.rs` inbox `Job` runs before
+boundary jobs, so callers (`B611 mp-battle-api`) must wait for `save_borrow_state == 1` before issuing `request_battle`.
+(c) Dev saves loaded inside an active battle restore cleanly on exit; note that live borrow is not yet wired to a mod until
+`B611 mp-battle-api` lands.
+
+## mp-figures-polish (B600 follow-ups a–e): LANDED 4e04ffcb4 (lane 1b0655fb7)
+Multiplayer stage 1 follow-ups for B600 `mp-figures`: (a) ease late-pose extrapolation corrections over 100 ms (no teleport
+ease), (b) scale name-tag opacity by `1 - ScreenFadeCoverAlpha` across warps/menu blur, (c) draw figures and tags on the
+room's first frame (order 152), (d) reset the figures' scene gate under `LoadCover`, (e) separate crossing name tags with
+order hysteresis and keep settling tags off the leader's head (10,216 → 0 overlaps). Two Opus 5.6 xhigh review rounds: r1 1
+major (stale extrapolated pose across a non-drawn pause), r2 pass at `186cae1c2` (0 blockers, 0 majors, 1 minor; 0.0% slides,
+0 B/frame). Batch 278 POSTLAND OK: EditMode 425/423/0/2.
 
 
 
@@ -110,13 +134,9 @@ Multiplayer stage 1. `ffxu.field.figure{...}` with `f:pose`, `f:set` and `f:remo
 the leader, in C# only: no engine actor, no collision, nothing in a save. 8 a mod, 16 in all. Three Opus 5.6 high review
 rounds with a visual reviewer: r1 2 majors (a figure ran 660 units off when poses stopped; close tags unreadable), r2 1
 visual major (tags over the held black at a room entry), r3 pass. Batch 276 POSTLAND OK 799/796/0/3.
-Follow-ups: (a) `RemoteFigurePlayout.cs:214-233`: a late pose that ends an extrapolation jumps in one frame (4.7 units);
-ease it out over about 100 ms, not across a teleport. (b) `RemoteFigureStage.cs` CoverTags: tags stay at full brightness
-over the fade from black after a warp and the menu-blur close; opacity = 1 - cover alpha. (c) After a warp figures and tags
-show one frame after the room. (d) `RemoteFigureStage.cs:186`: reset the figures' scene gate under LoadCover (by reading).
-(e) Tags overlap for 2 to 3 frames as figures cross: order hysteresis and x easing. (f) Owner check once the multiplayer
-mod is in a build: the Esc menu over figures, and F7 live. (g) The cost after fix round 2 was not measured on x-left (round
-1: about +1.8 ms main-thread work for 7 figures on x-boss).
+Follow-ups: (a)–(e) DONE in `mp-figures-polish` (LANDED `4e04ffcb4`, batch 278). Remaining: (f) Owner check once the
+multiplayer mod is in a build: the Esc menu over figures, and F7 live. (g) The cost after fix round 2 was not measured on
+x-left (round 1: about +1.8 ms main-thread work for 7 figures on x-boss).
 
 ## Multiplayer: smaller notes from the reviews, not yet a lane
 - `ModWindows.cs`: cards stop about 5 px short of buttons and fields (goes to B610 mod-ui-repairs).
