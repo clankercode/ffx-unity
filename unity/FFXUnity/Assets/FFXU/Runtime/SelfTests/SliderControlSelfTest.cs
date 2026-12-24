@@ -19,8 +19,10 @@ namespace FFXU.Runtime.SelfTests
     /// drives the Music row's shared slider with the virtual mouse and keyboard. Checks (one
     /// <c>ffx slider-control:</c> line each, a miss fails the run): a click on the track's middle takes 50% live;
     /// Ctrl+click opens the value field; typing "80" applies on Enter (50% -> 80%); a click on the value opens the
-    /// field, typing "30" and Esc leaves the value; Right still steps 5%. Saves <c>audio-WxH.png</c> and
-    /// <c>interface-WxH.png</c> (Settings pages) next to the run's own pictures for the lead.
+    /// field, typing "30" and Esc leaves the value; Right still steps 5%. Then the typed row of the Mods page
+    /// (Multiplayer relay): Enter opens its field with the keys in it, a bad address stays open, Esc closes only the
+    /// field, a good address is taken. Saves <c>entry</c>, <c>audio</c>, <c>interface</c>, <c>relay-bad</c> and
+    /// <c>relay-WxH.png</c> (Settings pages) next to the run's own pictures for the lead.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class SliderControlSelfTest : MonoBehaviour
@@ -122,6 +124,7 @@ namespace FFXU.Runtime.SelfTests
             Step("type value");
             yield return Type(slider, "80");
             Debug.Log($"ffx slider-control: entry text after typing = '{slider.EntryTextForTest}' editing={slider.Editing}");
+            yield return Shot(pause, "entry");
             yield return _input.TapAndWait(Key.Enter, () => !options.EntryEditing);
             Debug.Log($"ffx slider-control: after enter editing={options.EntryEditing} music={Percent(UserSettings.Current.Music)}");
             yield return Settle();
@@ -158,10 +161,47 @@ namespace FFXU.Runtime.SelfTests
             pause.SetCategoryForTest(OptionsPanel.InterfacePage);
             yield return Settle();
             yield return Shot(pause, "interface");
+            yield return RelayRow(pause, options);
+            if (_done) yield break;
             pause.Resume();
             yield return Settle();
             Finish(_failures.Count == 0,
                 $"{_failures.Count} miss(es)" + (_failures.Count > 0 ? ": " + string.Join("; ", _failures) : ""));
+        }
+
+        /// <summary>The row whose value is typed. Nothing connects: mods are off in this run, and its settings are its own.</summary>
+        private IEnumerator RelayRow(PauseView pause, OptionsPanel options)
+        {
+            const string Row = "Multiplayer relay", Bad = "http://127.0.0.1/ffxmp", Good = "ws://127.0.0.1:4000/ffxmp";
+            Step("relay row");
+            pause.SetCategoryForTest(OptionsPanel.ModsPageIndex);
+            yield return Settle();
+            options.FocusAndStepRowForTest(OptionsPanel.ModsPageIndex, Row, 0);
+            yield return Settle();
+            yield return _input.TapAndWait(Key.Enter, () => options.EntryEditing);
+            yield return Settle();
+            Check("relay-open", options.EntryEditing && options.RelayRowForTest.Focused,
+                $"Enter opened the field: {options.EntryEditing}, it has the keys: {options.RelayRowForTest.Focused}");
+            if (!options.EntryEditing) yield break;
+            yield return Type(options.RelayRowForTest.Root, Bad);
+            if (_done) yield break;
+            yield return _input.Tap(Key.Enter);
+            yield return Settle();
+            Check("relay-bad", options.EntryEditing && options.RelayRowForTest.Focused && UserSettings.Current.NetworkRelay.Length == 0,
+                $"a bad address: open {options.EntryEditing}, keys {options.RelayRowForTest.Focused}, why '{options.RelayRowForTest.Refused}'");
+            yield return Shot(pause, "relay-bad");
+            yield return _input.TapAndWait(Key.Escape, () => !options.EntryEditing);
+            yield return Settle();
+            Check("relay-esc", !options.EntryEditing && pause.Screen == "Options" && UserSettings.Current.NetworkRelay.Length == 0,
+                $"Esc closed the field only: open {options.EntryEditing}, screen {pause.Screen}");
+            yield return _input.TapAndWait(Key.Enter, () => options.EntryEditing);
+            yield return Settle();
+            yield return Type(options.RelayRowForTest.Root, Good);
+            if (_done) yield break;
+            yield return _input.TapAndWait(Key.Enter, () => !options.EntryEditing);
+            yield return Settle();
+            Check("relay-typed", UserSettings.Current.NetworkRelay == Good, $"the setting is '{UserSettings.Current.NetworkRelay}', shown '{options.RelayRowForTest.ValueText}'");
+            yield return Shot(pause, "relay");
         }
 
         private IEnumerator WaitField()

@@ -128,6 +128,10 @@ namespace FFXU.Modding
             return scene.Control ? Math.Min(1, alpha + step) : Math.Max(0, alpha - step);
         }
 
+        /// <summary>The alpha the labels are drawn with: <paramref name="alpha"/> (<see cref="NextAlpha"/>) as far as the picture
+        /// under them is seen. <paramref name="cover"/>: how much of it a fade or a black covers, 0 to 1.</summary>
+        public static float DrawnAlpha(float alpha, float cover) => alpha * (1 - Mathf.Clamp01(cover));
+
         /// <summary>A label's scale <paramref name="depth"/> units before the camera.</summary>
         public static float ScaleAt(float depth) =>
             depth <= FullSizeDepth ? 1 : Math.Max(SmallestScale, FullSizeDepth / depth);
