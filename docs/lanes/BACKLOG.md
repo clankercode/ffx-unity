@@ -59,8 +59,8 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   process's bytes. 19 of 20 red beside four allocating threads. It now measures the `scorers_version` call alone, at
   0 B: 0 of 20 red, and a number made on every poll fails it (the old bound let that through).
   Open, the same class: `BossBarsApi14Tests.BattlerPushGatesUnchangedFieldsOnScreenCoordJitter` (an event in the
-  window, bound 4,096 B) is 7 to 20 of 20 red beside four allocating threads (6 sessions). Any `LeastBytes` window with a bound above 0
-  whose body allocates has it.
+  window, bound 4,096 B) is 7 to 20 of 20 red beside four allocating threads (6 sessions). Any `LeastBytes` window
+  with a bound above 0 whose body allocates has it.
 - (g) `ModdingTests.SmartAutobattle2ReviewDefaultProfileNoResumePassesTheFreeStepFloor` and
   `AutoRunUntilTests.EndReasonReachesTheModWindowAndToast`: release 291 (2026-12-23) failed both once in the full run, with
   the machine at a load of 40 to 58 from other projects; both passed in the rerun of the two. The first stopped at
