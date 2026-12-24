@@ -211,6 +211,8 @@ namespace FFXU.Tests
                 var many = Enumerable.Range(1, n).Select(i => At((ushort)i, i, i)).ToArray();
                 Refused(lua, Set(7, null, many), n + " fiends");
                 Refused(lua, Set(7, 9, many), n + " fiends with a target");
+                // (a guest's reader opens them without decode()'s look at the length)
+                Assert.That(lua.Call(lua.DoString("return require('lib.fiends').open"), DynValue.NewString(FakeRelay.Text(Set(7, null, many)))).Tuple[0].IsNil(), Is.True);
             }
             foreach (int n in new[] { 17, 255 }) Refused(lua, Zone(7, 9, new (byte, byte)[n]), n + " formations");
         }
@@ -1416,6 +1418,8 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
             // nobody hosts: it is held, never sent to 0, which would be everybody
             lua.DoString("room.host, room.pending = 0, { epoch = 1, reason = 2 } hunt:carry(9) run(600)");
             Assert.That(Carried(), Is.Empty);
+            lua.DoString("room.pending = nil hunt:carry(3) run(100) hunt:carry(9) run(300)");
+            Assert.That(Carried(), Is.Empty, "also when nothing is pending");
             lua.DoString("room.host, room.pending = 5, nil run(800)");
             Assert.That(Carried().Select(m => (m.To, m.Message.Get("formation").Number)), Is.EqualTo(new[] { (5u, 9.0) }), "the new host hears it");
             // a refused send is owed
