@@ -570,4 +570,17 @@ int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, ui
                                 uint32_t block_len, int32_t gil);
 int32_t ffxu_battle_sync_command(ffxu_game *g, uint64_t seq, ffxu_battle_command *out);
 
+/* Lane B611 (mp-battle-api): on != 0 makes this game keep the rules of a shared battle, from its asking (or, for a held one
+ * of this game's own, its start) to its end: the clock runs at x1 whatever ffxu_set_speed asked for (ffxu_speed still says
+ * that, ffxu_speed_running says 1), the PC port's speed booster and Supercharge are off, the game's own pause does not
+ * open, and ffxu_set_paused(1) is refused; a pause held already lets the game run until the battle is over. What the player
+ * had comes back with the battle's end or a disarm. Off by default and after a stop, for tests that step a battle by the
+ * pause. Returns 1, or 0 without a game. */
+int32_t ffxu_battle_sync_enforce(ffxu_game *g, int32_t on);
+
+/* Lane B611: a digest (FNV-1a 32) of the commands, monster moves, items and auto-abilities the game has in memory, without
+ * their references to text, so it is the same in every language. Two games with the same one have the same tables. 0
+ * before the game has read them, or without a game. */
+uint32_t ffxu_battle_sync_data_hash(ffxu_game *g);
+
 #endif

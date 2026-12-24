@@ -1442,7 +1442,22 @@ pub fn effective_speed(requested: f64, capped: bool, cap: f64) -> f64 {
 /// Keeps the speed asked for; the speed to run at now (capped while a capped movie plays).
 pub fn set_requested_speed(speed: f64) -> f64 {
     REQUESTED_SPEED.store(speed.to_bits(), Ordering::Release);
-    effective_speed(speed, MOVIE_CAPPED.load(Ordering::Acquire), movie_speed_cap())
+    speed_now()
+}
+
+/// The speed the game is to run at now: ×1 in a shared battle (lane B611, `battle_sync::enforced`), else what was asked
+/// for, capped while a capped movie plays.
+fn speed_now() -> f64 {
+    if crate::battle_sync::enforced() {
+        return 1.0;
+    }
+    effective_speed(requested_speed(), MOVIE_CAPPED.load(Ordering::Acquire), movie_speed_cap())
+}
+
+/// Lane B611: gives the game's clock [`speed_now`].
+pub(crate) fn apply_speed(clock: &ffx_host::clock::Clock) {
+    clock.set_speed(speed_now());
+    crate::stretch::set_requested(clock.speed());
 }
 
 /// The speed asked for (not the movie's cap).
@@ -1458,10 +1473,8 @@ fn apply_movie_cap(e: &Exec, on: bool) {
         return;
     }
     let requested = requested_speed();
-    let speed = effective_speed(requested, on, movie_speed_cap());
-    let clock = &e.shared().clock;
-    clock.set_speed(speed);
-    crate::stretch::set_requested(clock.speed());
+    let speed = speed_now();
+    apply_speed(&e.shared().clock);
     if on && speed < requested {
         static LOGGED: AtomicBool = AtomicBool::new(false);
         if !LOGGED.swap(true, Ordering::AcqRel) {

@@ -715,6 +715,7 @@ pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, 
             // The frontend was told of the first borrow: this is its end, and the player may be in another room.
             put_back(exec, |_| "failed", true);
         }
+        events().push(json!({"kind": "not_borrowed", "text": e})); // lane B611: every borrow asked for gets one answer
         return Err(format!("save borrow failed: {e}"));
     }
     ffx_host::log::note("ffx save-borrow: borrowed");
@@ -1324,15 +1325,17 @@ mod tests {
         assert!(held().is_none());
         let told = take_events(|e| (true, e.to_owned())).unwrap_or_default();
         let told: serde_json::Value = serde_json::from_str(&told).unwrap_or_default();
-        assert_eq!(told.as_array().map(Vec::len), Some(1), "{told}");
+        assert_eq!(told.as_array().map(Vec::len), Some(2), "{told}");
         assert_eq!((&told[0]["kind"], &told[0]["exit"]), (&"restored".into(), &"failed".into()), "{told}");
+        assert_eq!(told[1]["kind"], "not_borrowed", "the answer to the borrow that was asked for: {told}");
         let live = read_block(&exec);
         assert_eq!((live[0], live[GIL]), (3, 1), "the player's own, in the room the player is in");
-        // A first borrow that fails was never told as borrowed: no event.
+        // A first borrow that fails was never told as borrowed: only its answer comes.
         exec.mem().write(CURRENT_MAP, 70u32);
         assert!(borrow(&mut exec, &[4; SIZE], 0).is_err());
         assert!(!borrowed());
-        assert_eq!(take_events(|e| (true, e.to_owned())), None);
+        let told = take_events(|e| (true, e.to_owned())).unwrap_or_default();
+        assert!(told.contains("not_borrowed") && !told.contains("restored"), "{told}");
         assert_eq!(read_block(&exec), live);
     }
 

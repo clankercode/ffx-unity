@@ -38,12 +38,16 @@
 mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
 mod gate; // lane B606: whose turn it is to choose
+mod house; // lane B611 (mp-battle-api): speed and pause while a battle is shared
+mod tables; // lane B611: whether two games have the same moves
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
 use gate::EVENT_POINT;
 pub use gate::{SEATS, seats};
+pub use house::{enforce, enforced};
+pub use tables::data_hash;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -688,6 +692,7 @@ pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> bool {
 pub fn reset() {
     disarm();
     drive::reset();
+    house::reset();
     lock().recording = false;
     *recorder() = None;
 }

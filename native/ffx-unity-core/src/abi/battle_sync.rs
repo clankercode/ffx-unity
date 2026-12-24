@@ -180,3 +180,27 @@ pub unsafe extern "C" fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *
         })
     }
 }
+
+/// Lane B611 (mp-battle-api): whether this game keeps the rules of a shared battle (×1, no pause, no Supercharge) from now
+/// on, in every shared battle. 1 when done, 0 without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_enforce(g: *mut Game, on: i32) -> i32 {
+    unsafe {
+        with_game(g, |_| {
+            battle_sync::enforce(on != 0);
+            1
+        })
+    }
+}
+
+/// Lane B611 (mp-battle-api): the digest of the commands, items, monster moves and auto-abilities in the game's memory
+/// ([`battle_sync::data_hash`]); 0 before the game has read them or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_data_hash(g: *mut Game) -> u32 {
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else { return 0 };
+            battle_sync::data_hash(&crate::battle::Overlay::new(shared.arena()))
+        })
+    }
+}
