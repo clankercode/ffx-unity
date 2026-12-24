@@ -1001,7 +1001,8 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
                 " for i = 1, 80 do ffxu.log('line ' .. i) end");
             Load(); // 50 lines a second, then one line saying the rest were dropped
             string[] panel = _services.Panels["chatty"].Split('|');
-            Assert.That(panel.Length, Is.EqualTo(1 + ModHost.PanelLines));
+            Assert.That(panel.Length, Is.EqualTo(1 + ModHost.PanelLines + 1), "the title, the lines kept, and the one that says what was cut (lane B610)");
+            Assert.That(panel[1 + ModHost.PanelLines], Does.StartWith("24 more lines are not shown"));
             Assert.That(panel[0].Length, Is.EqualTo(ModHost.TitleLength));
             Assert.That(panel[1].Length, Is.EqualTo(ModHost.PanelLineLength));
             Assert.That(_services.Logs("chatty").Count, Is.LessThanOrEqualTo(ModHost.LogLinesPerSecond + 2));

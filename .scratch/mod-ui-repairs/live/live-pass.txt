@@ -1,0 +1,9 @@
+ffx window-input: game camera, wheel over the window: to the game 0, view 0.00 degrees, window 672 px (cursor None, the window has the wheel: True)
+ffx window-input: game camera, wheel beside the window: to the game 8, view 0.00 degrees, window 0 px (cursor None, the window has the wheel: False)
+ffx window-input: bottom-right window's grip pulled -120,80 px: 300x200 -> 450x300, the grip 0.0 px from the pointer, right edge moved 0.0, bottom 0.0
+ffx window-input: bottom-right window's grip pulled 60,-40 px: 450x300 -> 375x250, the grip 0.0 px from the pointer, right edge moved 0.0, bottom 0.0
+ffx window-input: Free camera, wheel over the window: to the game 0, view 0.00 degrees, window 672 px (cursor Locked, the window has the wheel: True)
+ffx window-input: Free camera, wheel beside the window: to the game 0, view 29.21 degrees, window 0 px (cursor Locked, the window has the wheel: False)
+ffx window-input: Free camera at a choice, wheel over the window: to the game 0, view 0.00 degrees, window 672 px (cursor None, the window has the wheel: True)
+ffx window-input: Free camera at a choice, wheel beside the window: to the game 0, view 43.87 degrees, window 0 px (cursor None, the window has the wheel: False)
+ffx selftest: PASS (selftest-mod-window-input: one turn of the wheel does one thing, over a mod window and beside it, with the game's camera and the Free camera; a bottom-right window's grip follows the pointer)

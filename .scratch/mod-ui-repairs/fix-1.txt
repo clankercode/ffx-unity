@@ -1,0 +1,53 @@
+FIX ROUND 1, lane mod-ui-repairs (B610): the 2 majors and 11 minors of review-1.txt
+
+All 13 are fixed. Last code commit: b408caf20 (tests only; the last change to the game is f528aaaa5). New tests: B610Review... in ModdingB610ReviewTests.cs, and
+ASecondStepDuringTheRedrawIsAStepOfItsOwn in SaveEditorStatsTests.cs.
+"Red" is fix1-red.txt: the new tests on the unfixed code (17cdcdc55), 28 failures. 25 of them show the faults. The other
+3 were mistakes in my tests (notes 1 and 2) and prove nothing.
+
+     Commit      What was done                                                       Test, and red
+M1   fcf291809   the guard counts the windows kept (`holders < CascadeMaxHolders`)   MoreThanSixteenWindows...: 16+2 and 16+8 red
+                                                                                     (IndexOutOfRange), 16+1 passed before too
+M2   a1831f1bc   attr_pending is cleared right before ffxu.ui.window                 ASecondStep...: slices 1 and 2 red (7119),
+                                                                                     0 and 3 passed before too
+m1   51a3e9778   a move without the left button is its release; PointerUp always     ASecondMouseButton...: section, card red
+                 lets the pointer go                                                 (note 1)
+m2   51a3e9778   the password box gets its keys back after a press on anything in    ThePasswordBoxKeeps...: 8 cases red; [x],
+     a5115a497   the window (note 3)                                                 grip and scrollbar by mutant (fix1-mutant.txt)
+m3   a4d92415e   the feed goes back when it empties and in TurnOff                   TheToastsAreBack...: both cases red
+m4   f528aaaa5   an asked height is kept; height = 0 fits the graph again            SetOnAChartKeepsTheHeight...: red
+m5   f528aaaa5   docs/modding.md: the drag rule is for sections and cards alone      text only
+m6   f528aaaa5   a word for a list, table or chart answers false (note 4)            SetAnswersFalse...: flow, list, table red
+m7   f528aaaa5   a 17th line says how many are missing                               APanelPastItsLines...: red
+m8   fcf291809   overlap is tested on the stepped place as well (note 2)             AWindowBesideTheFirst...: red
+m9   f528aaaa5   the note's line has no box                                          TheNoteUnderASettingsList...: red
+m10  a4d92415e   no pad for the windows under the Room graph or ATEL view (note 5)   ADeveloperScreenHasThePad...: both red
+m11  f528aaaa5   CutNote moved; Clip has its summary again                           comment only
+
+WHERE I DID NOT DO JUST WHAT WAS ASKED
+1. m1's button and list cases are controls. I first expected them to act when the left button goes up. UI Toolkit's own
+   buttons wait for the last button, so they failed "red" for that. The test now asks it of sections and cards alone.
+2. m8 asked for the stepped place. Tested alone, that breaks low windows: three windows under 40 px on one place ended at
+   40 and 40 px, the third on the second (fix1-mutant.txt). So both places are tested. LowWindowsOnOnePlace... guards it; its
+   failure in the red run was a wrong window in the test, so the mutant is its proof.
+3. m2 went further than sections, cards and tabs. A chart's node, the title, the [x], the grip and a scrollbar took the
+   keys too, so the window's root now does it for all. And the review's open question was real: given the keys inside a
+   click, the box selected all, and the next letter replaced the password. It no longer selects all on focus (NameEntryView,
+   so the character rename box as well).
+4. m6: a mistake inside the table (a chart without nodes) is still an error, and so is a `bar` given a word. The docs say so.
+5. m10 asked for "GameHost captured by another screen". The airship board captures too, and mods' windows show over it and
+   use the pad there (R6). So the check names the Room graph and the ATEL view.
+
+TWO OLDER TESTS CHANGED
+- PanelsAndLogsAreKeptSmall pinned 16 lines and no note; it now expects the note (m7).
+- Api35ATableReadsItsColumns... pinned the error for a word given to a table; it now expects false, and the error for a wrong
+  row (m6).
+
+CHECKS, on b408caf20
+- tools/unity.sh check: "FFXU compile ok".
+- tools/check-test-filter.py: ok, all 13 changed files' classes selected. filter.txt needed no change.
+- EditMode, filter.txt and the guards: 1493 total, 1492 passed, 0 failed, 1 skipped (needs FFX_GAME_DIR). full.txt.
+- The run before it had one failure on the same code, a loading-time test that BACKLOG.md lists (fix1-first-fail.txt).
+- tools/check-privacy.py: clean.
+- Not run: no player, no IL2CPP, no Windows, no real mouse or pad. The commits were tested as groups; a5115a497 and a4d92415e
+  were split from one tested tree and not compiled by themselves.

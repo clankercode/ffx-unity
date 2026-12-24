@@ -1,0 +1,23 @@
+FFXU compile ok
+test exit 8
+unity-EditMode.N4sK08gC.xml {'result': 'Failed(Child)', 'total': '47', 'passed': '37', 'failed': '10', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.SaveEditorStatsTests.AnItemStepBeforeARedrawIsTheDrawnItems 
+     Expected is <System.Collections.Generic.List`1[System.String]> with 1 elements, actual is <System.Collections.Generic.List`1[System.String]> with 0 elements Values differ at index [0] Missing: < "{"op":"set_item_count","item":8192,"count":6}" >
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("abilities",0) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_learned","chr":1,"cmd":12298,"learned":false}"
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("abilities",1) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_learned","chr":1,"cmd":12298,"learned":false}"
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("abilities",2) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_learned","chr":1,"cmd":12298,"learned":false}"
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("stats",0) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("stats",1) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_stat","chr":1,"stat":"hp","value":7119}"
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("stats",2) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_stat","chr":1,"stat":"hp","value":7119}"
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("overdrive",0) 
+     the press does what its card said Expected: 1 But was: 0
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("overdrive",1) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_overdrive_mode","chr":1,"mode":2,"learned":true}"
+FAIL FFXU.Tests.SaveEditorStatsTests.PressesBeforeARedrawActOnTheDrawnCharacter("overdrive",2) 
+     to Tidus, for whom it was drawn Expected: String containing ""chr":0," But was: "{"op":"set_overdrive_mode","chr":1,"mode":2,"learned":true}"

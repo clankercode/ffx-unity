@@ -55,6 +55,54 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   after the same mod's load; its message does not say why, so the same cause is likely but not shown. No change since
   build 290 touches the mod, the test or `ModBudget`. Fix at the cause (RULES, B543): a test that is not about the load
   budget should not be able to fail on it. Reproduce under load first; let `CreateHost` assert `Running` with the mod's error.
+- (h) `abi::core::tests::c_header_calls_the_library`: failed once under load in batch 278 (`smoke.c:86` returned 33,
+  `ffxu_classic_has_x2_archive() != 0`), passed on retry. `abi::classic` tests open the process-wide `classic()` singleton
+  with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.
+  Fix: gate `classic()` singleton tests and `c_header_calls_the_library` with a lock/restore or test in a fresh process.
+
+## B610 mod-ui-repairs: LANDED 138e3a63d (lane 8d55b9bdc)
+Fixes all 14 plugin UI review faults (R1–R14: blank chart redraws, `ui.set` on tabs/cards/charts, disabled sections, mouse
+wheel & pad input leaks to cameras/game, `on_key` double-fire, keypad digits in Auto-run search, drag under minimap, resize
+grip corner, window cascade, pad scrolling, cap notices, press-vs-release), card width & body scrollbar, toast avoidance,
+6 doc errors, Completionist all-groups open past 48 items, Save Editor stale rapid presses, and B597 text-field follow-ups
+(a) & (b). Two Opus 5.6 xhigh review rounds: r1 2 majors + 11 minors (all fixed), r2 pass at `49b3b48d3` (0 blockers, 0
+majors, 4 minors). Batch 280 POSTLAND OK: EditMode 1534/1533/0/1.
+Follow-ups (minor, r2): (N1) Character Rename opened by mouse no longer selects the old name (now matches Enter/pad;
+optional select-all in `OpenManual` if missed); (N2) `docs/modding.md` cascade wording; (N3) older `WindowDrag`/`WindowResize`
+`OnPointerMove` multi-button release; (N4) past 16 windows on one spot.
+
+## ui-api66-foundations (UI API 66 Step 1): LANDED fa319d532 (lane 7359491fb)
+Disjoint foundations for UI API 66 (`API-REQUIREMENTS.md`), in new files only (not yet wired into `ModHost`/`ModWindows`):
+`ModUiTheme.cs` (single Remastered + Classic colour/role/size table, 14-unit floor), `ModUiSchema.cs` (18-kind field table,
+whole-spec check, unknown-field log-once, ask rule, cut counts), `ModUiConfirm.cs` + `ModPlayerHandler.cs` (question box,
+keyboard/pad scroll, player-action guard), and `ModClipboardGate.cs` (player-only clipboard, 4 KiB UTF-8, budget-charged,
+1/press, strips invisible Unicode tags/fillers). Two Opus 5.6 xhigh review rounds: r1 2 majors + 10 minors (all 12 fixed),
+r2 pass at `26d53b48a` (0 blockers, 0 majors, 4 minors). Batch 279 POSTLAND OK: EditMode 342/342/0/0.
+Follow-ups for connecting lane (UI API 66 Steps 2+3, r2 minors N1–N4): (N1) skip `ModWindows.GamepadScroll` while
+`ModUiConfirm.HasKeys` (and audit all `ScreenKeyboard()`/`ScreenPad()` callers); (N2) pass `HasKeys` into `NameEntryView.Tick`
+as `blockedByPause` (or refuse `confirm` during name entry) so password field regains focus after close; (N3) `ModUiSchema.cs`
+`CheckPick` should recognise implicit numeric tab ids when a tab has no explicit `id`; (N4) `ModUiSchema.cs` `CheckNumber`
+should allow `min == max` (refuse only `min > max`). Also: add Classic gallery check and theme rows for cards/chips/tabs/stripes.
+
+## B601 mp-save-borrow: LANDED fb28a8bf9 (lane 17c680486)
+Multiplayer stage 1, native + C# interop (`docs/multiplayer-save-borrow.md`): borrows the live save block for a guest
+during a shared battle, refuses every save/autosave/gear-mark/editor/booster/curator writer while active, and restores the
+guest's exact byte-for-byte save on every exit (flee, victory, defeat, Game Over, Title, load, close) with no leaked AP or
+rewards. Four Opus 5.6 xhigh review rounds: r4 pass at `cbebc2ae6` (0 blockers, 0 majors, 2 minors). Batch 278 (together with
+`mp-figures-polish`) POSTLAND OK: EditMode 425/423/0/2, native 1282/0/4.
+Follow-ups (minor, r4): (a) `save_borrow.rs` `observe()` runs from `TrophyGetError` (called in both `animate` and `render`),
+halving the 30/600/900-update settle waits to 15/300/450 (~15 s idle); no save harmed. (b) `game.rs` inbox `Job` runs before
+boundary jobs, so callers (`B611 mp-battle-api`) must wait for `save_borrow_state == 1` before issuing `request_battle`.
+(c) Dev saves loaded inside an active battle restore cleanly on exit; note that live borrow is not yet wired to a mod until
+`B611 mp-battle-api` lands.
+
+## mp-figures-polish (B600 follow-ups a–e): LANDED 4e04ffcb4 (lane 1b0655fb7)
+Multiplayer stage 1 follow-ups for B600 `mp-figures`: (a) ease late-pose extrapolation corrections over 100 ms (no teleport
+ease), (b) scale name-tag opacity by `1 - ScreenFadeCoverAlpha` across warps/menu blur, (c) draw figures and tags on the
+room's first frame (order 152), (d) reset the figures' scene gate under `LoadCover`, (e) separate crossing name tags with
+order hysteresis and keep settling tags off the leader's head (10,216 → 0 overlaps). Two Opus 5.6 xhigh review rounds: r1 1
+major (stale extrapolated pose across a non-drawn pause), r2 pass at `186cae1c2` (0 blockers, 0 majors, 1 minor; 0.0% slides,
+0 B/frame). Batch 278 POSTLAND OK: EditMode 425/423/0/2.
 
 
 
@@ -89,11 +137,8 @@ Multiplayer stage 1. Window item `text_input` and `ffxu.ui.focus(window [, id])`
 reaches the game, FFXU's shortcuts, open screens or a mod's bind. Three Opus 5.6 high review rounds: r1 3 majors + 7 minors
 (open FFXU screens still acted on typed keys; a mod could hold the player in a field; a `pc_menu` window took the Esc menu's
 keys), r2 1 major + 3 minors (the airship password screen), r3 pass. Batch 277 (B597, B609, B602 and B603 together) POSTLAND OK: EditMode 1431/1417/0/14, native 1213/0/4.
-Follow-ups (minor, r3): (a) `ModTextFields.cs` LeaveStopped/KeyDown: after the game stops only printable keys count as
-typing, so a field can let go during a held Backspace and the next key presses the recovery screen; count every key-down
-but Esc, Enter and Tab. (b) A field opened from a mod's bound key has no guard for that key, so a held T may start the line
-with "ttt" (by reading): drop characters until the keys held at the focus are up. The chat plugin opens its field this way.
-(c) Owner check once a bundled mod has a field: a real keyboard, dead keys, an input method. No bundled mod uses one yet.
+Follow-ups (minor, r3): (a)–(b) DONE in B610 `mod-ui-repairs` (LANDED `138e3a63d`, batch 280). Remaining: (c) Owner check
+once a bundled mod has a field: a real keyboard, dead keys, an input method. No bundled mod uses one yet.
 
 ## B603 mp-battle-tap: LANDED d401445e7 (lane ce30c85b1)
 Multiplayer stage 1, native, read-only: arm/disarm, the battle's start (seed and block) before it draws, a turn count, the
@@ -110,16 +155,11 @@ Multiplayer stage 1. `ffxu.field.figure{...}` with `f:pose`, `f:set` and `f:remo
 the leader, in C# only: no engine actor, no collision, nothing in a save. 8 a mod, 16 in all. Three Opus 5.6 high review
 rounds with a visual reviewer: r1 2 majors (a figure ran 660 units off when poses stopped; close tags unreadable), r2 1
 visual major (tags over the held black at a room entry), r3 pass. Batch 276 POSTLAND OK 799/796/0/3.
-Follow-ups: (a) `RemoteFigurePlayout.cs:214-233`: a late pose that ends an extrapolation jumps in one frame (4.7 units);
-ease it out over about 100 ms, not across a teleport. (b) `RemoteFigureStage.cs` CoverTags: tags stay at full brightness
-over the fade from black after a warp and the menu-blur close; opacity = 1 - cover alpha. (c) After a warp figures and tags
-show one frame after the room. (d) `RemoteFigureStage.cs:186`: reset the figures' scene gate under LoadCover (by reading).
-(e) Tags overlap for 2 to 3 frames as figures cross: order hysteresis and x easing. (f) Owner check once the multiplayer
-mod is in a build: the Esc menu over figures, and F7 live. (g) The cost after fix round 2 was not measured on x-left (round
-1: about +1.8 ms main-thread work for 7 figures on x-boss).
+Follow-ups: (a)–(e) DONE in `mp-figures-polish` (LANDED `4e04ffcb4`, batch 278). Remaining: (f) Owner check once the
+multiplayer mod is in a build: the Esc menu over figures, and F7 live. (g) The cost after fix round 2 was not measured on
+x-left (round 1: about +1.8 ms main-thread work for 7 figures on x-boss).
 
 ## Multiplayer: smaller notes from the reviews, not yet a lane
-- `ModWindows.cs`: cards stop about 5 px short of buttons and fields (goes to B610 mod-ui-repairs).
 - mp-net: a read-only relay-address API (host[:port]), so the lobby's Server row can name the relay; and an Options row for
   the relay, which today is set by a flag or by hand.
 

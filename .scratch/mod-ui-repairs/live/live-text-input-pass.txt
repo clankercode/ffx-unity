@@ -1,0 +1,29 @@
+# The same player. --selftest-text-input --devsave=7 --mods --assume-focus
+ffx selftest text-input: ok: focus = true, asked while the game loaded, has the keys (field code, captured True)
+ffx selftest text-input: ok: H reaches neither the mod's bind nor its on_key
+ffx selftest text-input: ok: F7 does not change the look
+ffx selftest text-input: ok: the up arrow held for a second does not walk (0.00)
+ffx selftest text-input: ok: typed and put in capitals by the mod ('WASD H1')
+ffx selftest text-input: ok: Enter submits and the field keeps the keys
+ffx selftest text-input: ok: a field filled by value looks like the typed one (RGBA(244, 245, 236, 255), RGBA(244, 245, 236, 255))
+ffx selftest text-input: ok: and the empty one does not (RGBA(176, 195, 196, 255))
+ffx selftest text-input: ok: Tab goes to the next field (pass)
+ffx selftest text-input: ok: the mod gets the password
+ffx selftest text-input: ok: a longer text set by code has the caret at its end (18, 18 of 18)
+ffx selftest text-input: ok: select all and Backspace empty a text set by code ('', RGBA(176, 195, 196, 255))
+ffx selftest text-input: ok: Shift+Tab goes back (code)
+ffx selftest text-input: ok: Esc leaves the field
+ffx selftest text-input: ok: and opens no menu, and the window stays
+ffx selftest text-input: ok: the same H reaches the mod's bind now
+ffx selftest text-input: ok: and the same arrow walks (60.80)
+ffx selftest text-input: ok: after the walk, the player can walk, in the same room
+ffx selftest text-input: ok: a click on the field takes the keys (code)
+ffx selftest text-input: ok: a click on the first letter leaves the caret at the end (caret 7, selection 7, 'WASD H1')
+ffx selftest text-input: ok: a click on the ground lets them go
+ffx selftest text-input: ok: after the click, the player can walk, in the same room
+ffx selftest text-input: ok: and the player does not walk there (0.00)
+ffx selftest text-input: ok: the pad's South on the field under the pointer takes the keys (code)
+ffx selftest text-input: ok: its East lets them go (none)
+ffx selftest text-input: ok: with no field in use the same click on the ground walks (55.23)
+ffx selftest text-input: ok: at the end, the player can walk, in the same room
+ffx selftest: PASS (text-input: 27 checks)

@@ -365,8 +365,8 @@ local function answered()
   lists_edited()
 end
 
-local function step_item(step)
-  local id = lists.item
+-- `id` is the item the pressed window showed: lists.item may be another one by now (a pick redraws frames later).
+local function step_item(id, step)
   if id == nil or lists_busy then return end
   local count = 0
   local inv = ffxu.save.items()
@@ -509,10 +509,11 @@ draw_lists = function()
       if tab == "items" then
         items[#items + 1] = { "cards", cards, id = "list", max_height = 380, selected = selected,
           on_select = function(row) lists.item = order[row]; draw_lists() end }
+        local shown_item = order[selected]
         items[#items + 1] = { "tabs", {
           { id = "-10", label = "-10" }, { id = "-1", label = "-1" }, { id = "+1", label = "+1" },
           { id = "+10", label = "+10" }, { id = "99", label = "Set 99" }, { id = "0", label = "Remove" },
-        }, on_click = step_item }
+        }, on_click = function(step) step_item(shown_item, step) end }
       elseif tab == "key_items" then
         items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
           on_select = function(row) toggle_key(list[row]) end }
@@ -614,7 +615,7 @@ local STEPS = {
 local STAT_STEP = { "-50", "-10", "-1", "+1", "+10", "+50", "min", "max" }
 local attr = { open = false, chr = 0, view = "stats", stat = "hp", tab = 1, od = "learn", stats = nil, gen = 0 }
 local attr_busy = false -- one edit at a time: the next press waits for the edit's answer
-local attr_pending = {} -- what the last queued step asked for, by key: a press before the window redraws steps from it
+local attr_pending = {} -- what the last queued step asked for, by "character:key": a press before the window redraws steps from it
 local attr_edited -- set below refresh(): re-reads every section and draws the window
 local draw_attr
 
@@ -660,11 +661,12 @@ local function pick_chr(chr)
   draw_attr()
 end
 
-local function step_stat(id)
+-- The three handlers below get the character and the values their own draw showed (`chr`, `s`). attr.chr is the one
+-- picked last, and the window shows the one before until the redraw is done: a press meant for Tidus went to Yuna.
+local function step_stat(chr, s, id)
   -- "<key>:<step>" steps from what the editor sets; "<key>:max" and "<key>:min" go to the limit the game allows.
-  if attr_busy or attr.stats == nil then return end
+  if attr_busy or s == nil then return end
   local key, what = id:match("^([%w_]+):([%+%-]?%w+)$")
-  local s = attr.stats
   local now, lo, hi
   if key == "hp" then
     now, lo, hi = s.hp, 1, s.max_hp
@@ -687,31 +689,32 @@ local function step_stat(id)
     now, lo, hi = s["base_" .. key], s["min_" .. key], 255
   end
   if now == nil then return end
-  now = attr_pending[key] or now -- a press before the window has redrawn steps from what the last one asked for
+  local pending = chr .. ":" .. tostring(key)
+  now = attr_pending[pending] or now -- a press before the window has redrawn steps from what the last one asked for
   local target = what == "max" and hi or what == "min" and lo or clamp(now + tonumber(what), lo, hi)
   if target == now then return end
   edit(function()
-    if not ffxu.cheats.save_set_stat(attr.chr, key, target, attr_answered) then return false end
-    attr_pending[key] = target
+    if not ffxu.cheats.save_set_stat(chr, key, target, attr_answered) then return false end
+    attr_pending[pending] = target
     return true
   end)
 end
 
-local function toggle_ability(a)
+local function toggle_ability(chr, a)
   if a == nil or attr_busy then return end
   if a.learned and not a.can_forget then return end -- its line says why it stays
-  edit(function() return ffxu.cheats.save_set_learned(attr.chr, a.cmd, not a.learned, attr_answered) end)
+  edit(function() return ffxu.cheats.save_set_learned(chr, a.cmd, not a.learned, attr_answered) end)
 end
 
-local function pick_mode(m)
-  if m == nil or attr_busy or attr.stats == nil then return end
-  local using = attr.stats.overdrive_mode == m.mode
-  if attr.od == "use" then
+local function pick_mode(chr, s, od, m)
+  if m == nil or attr_busy or s == nil then return end
+  local using = s.overdrive_mode == m.mode
+  if od == "use" then
     if m.learned and not using then
-      edit(function() return ffxu.cheats.save_set_overdrive_current(attr.chr, m.mode, attr_answered) end)
+      edit(function() return ffxu.cheats.save_set_overdrive_current(chr, m.mode, attr_answered) end)
     end
   elseif not using then -- the mode in use stays: the game's own rule
-    edit(function() return ffxu.cheats.save_set_overdrive_mode(attr.chr, m.mode, not m.learned, attr_answered) end)
+    edit(function() return ffxu.cheats.save_set_overdrive_mode(chr, m.mode, not m.learned, attr_answered) end)
   end
 end
 
@@ -726,7 +729,6 @@ draw_attr = function()
     if view == "abilities" then list = ffxu.save.abilities(chr) end
     if who then pt = ffxu.save.party() end -- the party's own names
     attr.stats = who
-    if not attr_busy then attr_pending = {} end -- a fresh read with no edit in flight shows what the game holds
     ffxu.yield()
     if attr.gen ~= gen then return end
     local party = chr < AEON_FIRST
@@ -814,7 +816,7 @@ draw_attr = function()
         for _, step in ipairs(steps) do
           tabs[#tabs + 1] = { id = key .. ":" .. step, label = step == "max" and "Max" or (step == "min" and "Min" or step) }
         end
-        items[#items + 1] = { "tabs", tabs, on_click = step_stat }
+        items[#items + 1] = { "tabs", tabs, on_click = function(id) step_stat(chr, s, id) end }
       end
     elseif view == "abilities" then
       local tabs, cards, page = {}, {}, nil
@@ -858,11 +860,11 @@ draw_attr = function()
         or "No ability list for this character.", size = 14, color = "muted" }
       if #cards > 0 then
         items[#items + 1] = { "cards", cards, id = "abilities", max_height = 400, on_select = function(row)
-          toggle_ability(page.abilities[row])
+          toggle_ability(chr, page.abilities[row])
         end }
       end
     else -- Overdrive: party members only
-      local cards, current = {}, nil
+      local cards, current, od = {}, nil, attr.od
       if who and who.overdrive_modes then
         for i, m in ipairs(who.overdrive_modes) do
           local using = who.overdrive_mode == m.mode
@@ -901,7 +903,7 @@ draw_attr = function()
         or "No Overdrive data for this character.", size = 14, color = "muted" }
       if #cards > 0 then
         items[#items + 1] = { "cards", cards, id = "modes", max_height = 400, on_select = function(row)
-          pick_mode(who.overdrive_modes[row])
+          pick_mode(chr, who, od, who.overdrive_modes[row])
         end }
       end
     end
@@ -912,6 +914,9 @@ draw_attr = function()
       attr.gen = attr.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(ATTR_WINDOW)
     end }
+    -- Only now, with no edit in flight, does the window show what the game holds. Until here it shows the values from
+    -- before the last step, and a press on it must step from what that one asked for.
+    if not attr_busy then attr_pending = {} end
     ffxu.ui.window(ATTR_WINDOW, {
       title = "Save Editor",
       anchor = "center",

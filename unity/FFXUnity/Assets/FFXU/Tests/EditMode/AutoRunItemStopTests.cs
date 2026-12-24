@@ -16,6 +16,7 @@ using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
 using NUnit.Framework;
+using UnityEngine.InputSystem;
 using UnityEngine;
 
 namespace FFXU.Tests.EditMode
@@ -164,9 +165,11 @@ namespace FFXU.Tests.EditMode
         private ModHost _host;
 
         /// <summary>keys pressed while the pointer is over the window, one after the other in the same instant.</summary>
-        private void Type(params string[] keys)
+        /// <remarks>Lane B610: the keys are the Input System's own and their names are what the host sends for them
+        /// (<c>ModWindows.Keys</c>: <c>control.keyCode.ToString()</c>), so a test cannot type a name no keyboard gives.</remarks>
+        private void Type(params Key[] keys)
         {
-            foreach (string key in keys) _host.WindowKey(Window(_host), key);
+            foreach (var key in keys) _host.WindowKey(Window(_host), key.ToString());
         }
 
         private static void Step(ModHost host, string change)
@@ -268,7 +271,7 @@ namespace FFXU.Tests.EditMode
             var w = OpenItems(out var host);
             host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Remedy"));
             Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Remedy ×12")), "a clicked card is the watched item");
-            Type("Digit2", "Digit0"); // Stop at 20
+            Type(Key.Digit2, Key.Digit0); // Stop at 20
             AssertGoal(host, "20");
             Start(host);
             Assert.That(host.LoopActive, Is.True, "12 of 20: the run goes on");
@@ -305,7 +308,7 @@ namespace FFXU.Tests.EditMode
             var w = OpenItems(out var host);
             host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Elixir")); // not held
             Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Elixir ×0")), "an item the party lacks shows that there is none: ×0");
-            Type("Digit1"); // the lowest goal there is
+            Type(Key.Digit1); // the lowest goal there is
             AssertGoal(host, "1");
             Start(host);
             Assert.That(host.LoopActive, Is.True);
@@ -331,7 +334,7 @@ namespace FFXU.Tests.EditMode
             // ends where the stock filled, and nothing walks on when the page closes.
             Bag((Remedy, 12));
             OpenItems(out var host);
-            Type("Digit1", "Digit3"); // Stop at 13
+            Type(Key.Digit1, Key.Digit3); // Stop at 13
             AssertGoal(host, "13");
             _state.Update = 100;
             Start(host);
@@ -367,7 +370,7 @@ namespace FFXU.Tests.EditMode
             // stock that was full never changed: the run went on for good.
             Bag((Remedy, 12));
             OpenItems(out var host);
-            Type("Digit1", "Digit2"); // Stop at 12, which is what the party holds
+            Type(Key.Digit1, Key.Digit2); // Stop at 12, which is what the party holds
             Start(host);
             Assert.That(host.LoopActive, Is.False, "12 of 12: no run");
             host.PollLoop();
@@ -422,7 +425,7 @@ namespace FFXU.Tests.EditMode
             OpenItems(out var host);
             Start(host);
             Assert.That(host.LoopActive, Is.True);
-            Type("Digit2"); // Stop at 2
+            Type(Key.Digit2); // Stop at 2
             AssertGoal(host, "2");
             Assert.That(host.LoopActive, Is.False, "12 is past 2: stopped as the digit lands");
             AssertStatus(host, "Stopped: Remedy ×12");
@@ -433,7 +436,7 @@ namespace FFXU.Tests.EditMode
         {
             Bag((Remedy, 12), (Antidote, 3), (Elixir, 30));
             OpenItems(out var host); // the default item: Antidote, the party's first by name
-            Type("Digit2", "Digit0"); // Stop at 20
+            Type(Key.Digit2, Key.Digit0); // Stop at 20
             Start(host);
             Assert.That(host.LoopActive, Is.True, "3 of 20: the run goes on");
             AssertStatus(host, "Running… · Antidote ×3");
@@ -464,7 +467,7 @@ namespace FFXU.Tests.EditMode
             // the run goes on until the stock is built back to it, and no other count is looked at.
             Bag((Remedy, 12));
             OpenItems(out var host);
-            Type("Digit2", "Digit0"); // Stop at 20
+            Type(Key.Digit2, Key.Digit0); // Stop at 20
             Start(host);
             Bag((Remedy, 2));
             host.Fire(ModEvent.MixChanged);
@@ -496,7 +499,7 @@ namespace FFXU.Tests.EditMode
             // the battle ends, and the reason kept for the window when the field shows it again.
             Bag((Remedy, 12));
             OpenItems(out var host);
-            Type("Digit1", "Digit3"); // Stop at 13
+            Type(Key.Digit1, Key.Digit3); // Stop at 13
             _state.Update = 100;
             Start(host);
             Assert.That(host.LoopActive, Is.True);
@@ -561,7 +564,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(w.Items[steps].Tabs[1].Disabled, Is.False, "the - buttons are not");
             Assert.That(w.Items[steps].Tabs[0].Disabled, Is.False);
 
-            Type("Digit1");
+            Type(Key.Digit1);
             AssertGoal(host, "1");
             Step(host, "-10");
             AssertGoal(host, "1");
@@ -577,30 +580,44 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheHostNamesKeysAsTheInputSystemDoes()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>("B610Keyboard");
+            try
+            {
+                Assert.That(keyboard.digit3Key.keyCode.ToString(), Is.EqualTo("Digit3"));
+                Assert.That(keyboard.numpad3Key.keyCode.ToString(), Is.EqualTo("Numpad3"));
+                Assert.That(keyboard.numpadMinusKey.keyCode.ToString(), Is.EqualTo("NumpadMinus"));
+                Assert.That(keyboard.minusKey.keyCode.ToString(), Is.EqualTo("Minus"));
+            }
+            finally { InputSystem.RemoveDevice(keyboard); }
+        }
+
+        [Test]
         public void TypedDigitsSetTheGoal()
         {
             OpenItems(out _);
-            Type("Digit5");
+            Type(Key.Digit5);
             AssertGoal(_host, "5");
-            Type("Digit0");
+            Type(Key.Digit0);
             AssertGoal(_host, "50"); // two digits close together are one number
             _state.PlayTime += 10; // seconds of play later: a new number
-            Type("Digit7");
+            Type(Key.Digit7);
             AssertGoal(_host, "7");
-            Type("Digit0");
+            Type(Key.Digit0);
             AssertGoal(_host, "70");
-            Type("Digit1");
+            Type(Key.Digit1);
             AssertGoal(_host, "1"); // a third digit starts the next number (two at most)
             _state.PlayTime += 10;
-            Type("Keypad3");
+            Type(Key.Numpad3);
             AssertGoal(_host, "3"); // the number pad types too
             _state.PlayTime += 10;
-            Type("Digit0");
+            Type(Key.Digit0);
             AssertGoal(_host, "3"); // a lone 0 is no goal (1..99)
             _state.PlayTime += 10;
-            Type("Digit1", "Digit0", "Digit5");
+            Type(Key.Digit1, Key.Digit0, Key.Digit5);
             AssertGoal(_host, "5"); // "10", then "5": never above 99
-            Type("F4", "Return", "ShiftLeft", "Escape");
+            Type(Key.F4, Key.Enter, Key.LeftShift, Key.Escape);
             AssertGoal(_host, "5"); // other keys are not typing
         }
 
@@ -609,28 +626,28 @@ namespace FFXU.Tests.EditMode
         {
             Bag((Remedy, 12), (Antidote, 3));
             var w = OpenItems(out var host);
-            Type("E", "M");
+            Type(Key.E, Key.M);
             Assert.That(ItemText(Window(host), "ar-search"), Is.EqualTo(("Find", "em")));
             Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Remedy", "Hi-Remedy" }), "held first within the matches");
-            Type("X");
+            Type(Key.X);
             var cards = Window(host).Items[FindItem(Window(host), "ar-pick")].Cards;
             Assert.That(cards, Has.Count.EqualTo(1));
             Assert.That(cards[0].Title, Is.EqualTo("No item matches"));
             Assert.That(cards[0].Muted, Is.True);
-            Type("Backspace");
+            Type(Key.Backspace);
             Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Remedy", "Hi-Remedy" }));
-            Type("Backspace", "Backspace");
+            Type(Key.Backspace, Key.Backspace);
             Assert.That(ItemText(Window(host), "ar-search"), Is.EqualTo(("Find", Hint)), "the last letter gone: the hint again");
             Assert.That(CardTitles(Window(host), "ar-pick"), Has.Length.EqualTo(5));
-            Type("Minus");
+            Type(Key.Minus);
             Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Hi-Remedy" }), "the hyphen is a letter of the search");
-            Type("Backspace", "Space");
+            Type(Key.Backspace, Key.Space);
             Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Phoenix Feather" }), "and so is the space");
-            Type("Backspace", "KeypadMinus");
+            Type(Key.Backspace, Key.NumpadMinus);
             Assert.That(CardTitles(Window(host), "ar-pick"), Is.EqualTo(new[] { "Hi-Remedy" }), "the keypad's hyphen too");
 
             // A row of the picker clicked is the item watched from then on.
-            Type("Backspace");
+            Type(Key.Backspace);
             host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Hi-Remedy"));
             Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Hi-Remedy ×0")));
             Assert.That(Window(host).Items[FindItem(Window(host), "ar-pick")].Selected, Is.EqualTo(CardRow(Window(host), "Hi-Remedy")),
@@ -638,7 +655,7 @@ namespace FFXU.Tests.EditMode
 
             // Under another condition the keys are not typing.
             host.Click(Window(host), FindItem(Window(host), "ar-condition"), 1);
-            Type("Q");
+            Type(Key.Q);
             host.Click(Window(host), FindItem(Window(host), "ar-condition"), 3);
             Assert.That(ItemText(Window(host), "ar-search"), Is.EqualTo(("Find", Hint)));
         }
@@ -651,7 +668,7 @@ namespace FFXU.Tests.EditMode
             Bag((Remedy, 12), (HiRemedy, 5));
             var w = OpenItems(out var host);
             host.ClickCard(w, FindItem(w, "ar-pick"), CardRow(w, "Hi-Remedy"));
-            Type("Digit5", "Digit0");
+            Type(Key.Digit5, Key.Digit0);
             AssertGoal(host, "50");
 
             host.UnloadAll();
@@ -832,15 +849,15 @@ namespace FFXU.Tests.EditMode
 
             host.Fire(ModEvent.MixChanged);
             Measure("a redraw on mix_changed");
-            Type("Q");
+            Type(Key.Q);
             Measure("a typed letter (the filter)");
             Assert.That(CardTitles(Window(host), "ar-pick"), Has.Length.EqualTo(4));
-            Type("Backspace");
+            Type(Key.Backspace);
             Measure("Backspace");
             host.ClickCard(Window(host), FindItem(Window(host), "ar-pick"), CardRow(Window(host), "Thing Ck"));
             Measure("a picked card");
             Assert.That(ItemText(Window(host), "ar-item"), Is.EqualTo(("Item", "Thing Ck ×0")));
-            Type("Digit2", "Digit0");
+            Type(Key.Digit2, Key.Digit0);
             Measure("typed digits");
             Start(host);
             Measure("Start");
