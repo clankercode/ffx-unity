@@ -125,7 +125,7 @@ end
 
         // ---- the relay's vectors ----------------------------------------------------------------------------------------
 
-        /// <summary>FFXU_TEST_HANDOVER_VECTORS, or beside the relay's other vectors, or the relay's checkout on this machine.</summary>
+        /// <summary>FFXU_TEST_HANDOVER_VECTORS, or beside the relay's other vectors.</summary>
         private static JObject Vectors()
         {
             string beside = Environment.GetEnvironmentVariable("FFXU_TEST_RELAY_VECTORS");
@@ -133,7 +133,6 @@ end
             {
                 Environment.GetEnvironmentVariable("FFXU_TEST_HANDOVER_VECTORS"),
                 string.IsNullOrEmpty(beside) ? null : Path.Combine(Path.GetDirectoryName(beside), "handover-vectors.json"),
-                "<projects>/ff33-wt/mps-main/docs/handover-vectors.json",
             };
             string path = places.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
             if (path == null) Assert.Ignore("no handover-vectors.json: name the relay's docs/handover-vectors.json in FFXU_TEST_HANDOVER_VECTORS");
