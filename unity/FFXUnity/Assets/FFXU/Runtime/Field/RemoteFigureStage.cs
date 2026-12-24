@@ -497,19 +497,21 @@ namespace FFXU.Runtime.Field
             if (LeaderHead(host, camera, w, h, out var head)) _taken.Add(head);
             RemoteFigureTag.Arrange(_arranged, _taken, w, h);
             for (int i = 0; i < _views.Count; i++)
+                if (_views[i] is { Arranged: true, Tag: { } own } v) v.Place.Step(dt, !own.Seen);
+            RemoteFigureTag.Settle(_arranged, _taken, w, h);
+            for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
                 if (!v.Arranged || v.Tag is not { } tag) continue;
                 var place = v.Place;
-                place.Step(dt, !tag.Seen);
                 if (place.Gone) { tag.See(false); continue; }
                 tag.Fade(place.Alpha);
-                float y = place.Wanted.y + place.Shift;
-                tag.Place(new Vector2(place.Box.x, y));
+                var at = place.Drawn;
+                tag.Place(at.position);
                 tag.See(true);
-                float from = y + place.Box.height, length = v.Over.y - from;
+                float length = v.Over.y - at.yMax;
                 if (place.Shift < -LineFrom && length > 1f)
-                    tag.ShowLine(new Vector2(Mathf.Clamp(v.Over.x, place.Box.xMin + 4f, place.Box.xMax - 4f), from), length);
+                    tag.ShowLine(new Vector2(Mathf.Clamp(v.Over.x, at.xMin + 4f, at.xMax - 4f), at.yMax), length);
                 else tag.HideLine();
             }
         }
@@ -538,6 +540,7 @@ namespace FFXU.Runtime.Field
         {
             if (!v.Arranged) return;
             v.Arranged = false;
+            v.Place.Leave();
             _arranged.Remove(v.Place);
         }
 

@@ -491,11 +491,13 @@ public sealed class RemoteFigureTests
         for (int i = 0; i < RemoteFigures.MaxTotal; i++) tags.Add(Tag(640f + i, 300f, 120f, 60f - i * 3f));
         var taken = new List<Rect> { new Rect(600f, 250f, 40f, 50f) };
         RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+        RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
         long before = System.GC.GetAllocatedBytesForCurrentThread();
         for (int k = 0; k < 200; k++)
         {
             for (int i = 0; i < tags.Count; i++) { tags[i].Depth = 20f + (i * 7 + k) % 16 * 3f; tags[i].Step(0.016f, false); }
             RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+            RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
         }
         Assert.That(System.GC.GetAllocatedBytesForCurrentThread() - before, Is.EqualTo(0));
     }
@@ -574,6 +576,138 @@ public sealed class RemoteFigureTests
         Assert.That(far.Gone, Is.False);
         for (int i = 0; i < 60; i++) far.Step(0.016f, false);
         Assert.That(far.Alpha, Is.GreaterThan(0.99f));
+    }
+
+    // ---- the tags of figures that cross ----------------------------------------------------------------------------------
+
+    /// <summary>One frame of the stage's: arranged, moved on, settled. Every tag that is seen is clear of every other.</summary>
+    private static void Frame(List<RemoteFigureTag> tags, List<Rect> taken, float dt, bool first, string when)
+    {
+        RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+        for (int i = 0; i < tags.Count; i++) tags[i].Step(dt, first);
+        RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
+        for (int i = 0; i < tags.Count; i++)
+            for (int k = i + 1; k < tags.Count; k++)
+            {
+                if (!tags[i].Placed || !tags[k].Placed || tags[i].Alpha < 0.02f || tags[k].Alpha < 0.02f) continue;
+                var a = tags[i].Drawn;
+                var b = tags[k].Drawn;
+                float over = Mathf.Min(Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin), Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin));
+                Assert.That(over, Is.LessThan(0.05f), when + ": " + a + " lies on " + b);
+            }
+    }
+
+    private static void At(RemoteFigureTag t, float x, float y, float depth)
+    {
+        t.Wanted = new Rect(x - t.Wanted.width / 2f, y - 24f, t.Wanted.width, 24f);
+        t.Depth = depth;
+    }
+
+    [Test]
+    public void TagsOfFiguresThatCrossNeverLieOnEachOther([Values(240f, 600f, 1200f)] float speed, [Values(28f, 34f)] float depth,
+        [Values(30, 60, 144)] int fps)
+    {
+        // one runs past one that stands, in front of it and behind it, at speeds (pixels a second) of the review's pictures
+        var runner = Tag(300f, 200f, 60f, depth);
+        var stands = Tag(660f, 204f, 50f, 31f);
+        var tags = new List<RemoteFigureTag> { runner, stands };
+        var none = new List<Rect>();
+        float dt = 1f / fps, aside = 0f, faint = 0f;
+        // sideways a tag is carried by the one it meets or eases back: no jump on top of that
+        float most = Mathf.Max(speed * dt, RemoteFigureTag.MaxAside * (1f - Mathf.Exp(-dt / 0.06f))) + 0.5f;
+        for (int i = 0; i * dt < 800f / speed + 0.5f; i++) // past it, then half a second at rest
+        {
+            At(runner, Mathf.Min(1100f, 300f + speed * i * dt), 200f, depth);
+            Frame(tags, none, dt, i == 0, "frame " + i);
+            float now = runner.Aside - stands.Aside;
+            Assert.That(Mathf.Abs(now - aside), Is.LessThanOrEqualTo(most), "sideways in one frame, frame " + i);
+            aside = now;
+            float alpha = Mathf.Min(runner.Alpha, stands.Alpha);
+            Assert.That(alpha, Is.GreaterThanOrEqualTo(faint), "no tag blinks, frame " + i);
+            faint = alpha;
+        }
+        foreach (var t in tags)
+        {
+            Assert.That(t.Drawn.x, Is.EqualTo(t.Wanted.x).Within(0.1f), "over its head again");
+            Assert.That(t.Drawn.y, Is.EqualTo(t.Wanted.y).Within(0.1f));
+            Assert.That(t.Alpha, Is.GreaterThan(0.99f));
+        }
+    }
+
+    [TestCase(3, 60)]
+    [TestCase(7, 30)]
+    [TestCase(7, 144)]
+    public void TagsOfAGroupRunningInCirclesNeverLieOnEachOther(int count, int fps)
+    {
+        // the review's scene: figures standing, walking and running on circles 16 to 28 units wide, seen from 60 units
+        var tags = new List<RemoteFigureTag>();
+        for (int i = 0; i < count; i++) tags.Add(Tag(0f, 0f, 46f + 6f * i, 60f));
+        var all = tags.ToArray(); // the list is sorted
+        var none = new List<Rect>();
+        for (int f = 0; f < 6 * fps; f++)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                float r = 16f + 2f * i, a = i * 2f * Mathf.PI / count + f / (float)fps * (i % 3 == 0 ? 0f : i % 3 == 1 ? 12f : 40f) / r;
+                float d = 60f + r * Mathf.Sin(a);
+                At(all[i], 640f + 900f * r * Mathf.Cos(a) / d, 354f - 900f * (12f - 0.25f * (d - 60f)) / d, d);
+            }
+            Frame(tags, none, 1f / fps, f == 0, "frame " + f);
+        }
+    }
+
+    [Test]
+    public void StackedTagsKeepTheirOrderUntilTheFiguresAreClearlyTheOtherWayRound()
+    {
+        var a = Tag(640f, 300f, 60f, 30f);
+        var b = Tag(645f, 300f, 50f, 33f);
+        var tags = new List<RemoteFigureTag> { a, b };
+        var none = new List<Rect>();
+        const float dt = 1f / 60f;
+        for (int i = 0; i < 240; i++)
+        {
+            b.Depth = 30f + 4.5f * Mathf.Cos(i * dt * 8f); // it goes round the other, from 4.5 behind to 4.5 in front
+            Frame(tags, none, dt, i == 0, "frame " + i);
+            Assert.That((a.Shift, b.Shift), Is.EqualTo((0f, -26f)), "frame " + i);
+        }
+        b.Depth = 23f; // now it is really in front
+        for (int i = 0; i < 60; i++) Frame(tags, none, dt, false, "after the swap, frame " + i);
+        Assert.That(b.Shift, Is.EqualTo(0f).Within(0.05f));
+        Assert.That(a.Shift, Is.EqualTo(-26f).Within(0.05f));
+
+        // side by side there is nothing to turn over: the nearer one comes first when they meet again
+        At(b, 900f, 300f, 23f);
+        Frame(tags, none, dt, false, "apart");
+        At(b, 900f, 300f, 32f);
+        Frame(tags, none, dt, false, "apart");
+        Assert.That(tags[0], Is.SameAs(a));
+        // and one that left and comes back is a new one
+        b.Leave();
+        At(b, 645f, 300f, 28f);
+        RemoteFigureTag.Arrange(tags, none, 1280f, 720f);
+        Assert.That(tags[0], Is.SameAs(b));
+    }
+
+    [Test]
+    public void ATagHeldBesideAnotherStaysOnTheScreenAndOffTheLeadersHead()
+    {
+        // pushed to the right by a runner in front of it: once into the screen's edge, once into the leader's head
+        foreach (var (x, head) in new[] { (1250f, new Rect(0f, 0f, 1f, 1f)), (660f, new Rect(690f, 190f, 40f, 60f)) })
+        {
+            var runner = Tag(x - 200f, 200f, 60f, 28f);
+            var stands = Tag(x, 204f, 50f, 31f);
+            var tags = new List<RemoteFigureTag> { runner, stands };
+            var taken = new List<Rect> { head };
+            const float dt = 1f / 60f;
+            for (int i = 0; i < 40; i++)
+            {
+                At(runner, x - 200f + 10f * i, 200f, 28f);
+                At(stands, x, 204f, 31f);
+                Frame(tags, taken, dt, i == 0, "frame " + i);
+                Assert.That(stands.Drawn.xMax, Is.LessThanOrEqualTo(1280f), "frame " + i);
+                Assert.That(stands.Drawn.Overlaps(head), Is.False, "frame " + i);
+            }
+        }
     }
 
     // ---- cost ------------------------------------------------------------------------------------------------------------
