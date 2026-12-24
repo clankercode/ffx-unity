@@ -35,6 +35,8 @@
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
+#[allow(dead_code)] // until its hooks are in
+mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
 mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
 mod gate; // lane B606: whose turn it is to choose
