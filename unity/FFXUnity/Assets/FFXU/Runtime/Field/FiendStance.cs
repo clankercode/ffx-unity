@@ -2,7 +2,8 @@
 // Every monster's model file (.chr) names its motions, and most name another monster's: of the archive's 341 models, 99
 // have motions of their own and 316 name a stance that is there. FfxGame.ClassicBattleIdle only answers for a model's own,
 // so the name is read here, from the first kilobytes of the .chr in the player's own archive (read-only, on a worker), and
-// the clip then comes from its owner through FfxGame.ClassicMotionClip. The other 25 (parts and props) stand in their rest pose.
+// the clip then comes from its owner through FfxGame.ClassicMotionClip. The other 25 (parts and props) stand in their rest pose,
+// and so do the three whose bones are not in their stance's order (Fits).
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -41,19 +42,20 @@ namespace FFXU.Runtime.Field
                 if (Kept.TryGetValue(fiend, out clip)) return true;
                 if (!Asked.Add(fiend)) return false;
             }
-            Start(fiend, GameHost.Instance?.GameDirectory);
+            var host = GameHost.Instance;
+            Start(fiend, host != null ? host.GameDirectory : null, host != null ? host.Game : null);
             clip = null;
             return false;
         }
 
         // a method of its own: its closure is made only when a read starts, not on every call
-        private static void Start(int fiend, string? game)
+        private static void Start(int fiend, string? game, Interop.FfxGame? core)
         {
             var read = ReadForTest;
             FrameWorkers.Run(() =>
             {
                 ReserveIdle.Clip? found = null;
-                try { found = read != null ? read(fiend) : Read(game, fiend); }
+                try { found = read != null ? read(fiend) : Read(game, core, fiend); }
                 catch (Exception) { /* a model file that does not read: the rest pose */ }
                 lock (Sync)
                 {
@@ -70,12 +72,13 @@ namespace FFXU.Runtime.Field
             ReadForTest = null;
         }
 
-        private static ReserveIdle.Clip? Read(string? game, int fiend)
+        private static ReserveIdle.Clip? Read(string? game, Interop.FfxGame? core, int fiend)
         {
-            if (game == null) return null;
+            if (game == null || core == null) return null;
             string model = RemoteFigures.FiendModel(fiend);
             byte[]? chr = ArchiveHead(Path.Combine(game, "data", "FFX_Data.vbf"), "ffx_ps2/ffx/master/jppc/chr/mon/" + model + "/mdl/" + model + ".chr", HeadBytes);
             if (chr == null || !Named(chr, out string owner, out int motion, out float scale)) return null;
+            if (owner != model && !Fits(core.ClassicCharacterSkeleton(model), core.ClassicCharacterSkeleton(owner))) return null;
             var clip = ReserveIdle.Clip.Parse(Interop.FfxGame.ClassicMotionClip(owner, motion));
             if (clip == null) return null;
             clip.Motion = motion;
@@ -103,6 +106,36 @@ namespace FFXU.Runtime.Field
             float own = shape != 0 ? BitConverter.Int32BitsToSingle((int)Word(chr, shape + 0x20L)) : 0f;
             if (own >= 1f && own <= 1000f) scale = own / 10f;
             return true;
+        }
+
+        /// <summary>
+        /// Whether another model's motion can be played on a skeleton: a clip goes by the bones' numbers, so as far as both go
+        /// (a model may have more bones at its end) each bone must hang on the same one. Three monsters' do not (m248 on k004's
+        /// motion, m249 and m250 on k014's: a leg's turn would land on an arm). Both as FfxGame.ClassicCharacterSkeleton answers.
+        /// </summary>
+        internal static bool Fits(string skeleton, string owner)
+        {
+            int a = 0, b = 0;
+            for (int bones = 0; ; bones++)
+            {
+                bool one = NextParent(skeleton, ref a, out int mine), other = NextParent(owner, ref b, out int its);
+                if (!one || !other) return bones > 0;
+                if (mine != its) return false;
+            }
+        }
+
+        /// <summary>The next bone's parent in a skeleton's JSON (-1: a root); false at its end.</summary>
+        private static bool NextParent(string json, ref int at, out int parent)
+        {
+            const string key = "\"parent\":";
+            parent = 0;
+            int from = json.IndexOf(key, at, StringComparison.Ordinal);
+            if (from < 0) return false;
+            int end = from += key.Length;
+            while (end < json.Length && (json[end] == '-' || json[end] >= '0' && json[end] <= '9')) end++;
+            at = end;
+            return int.TryParse(json.AsSpan(from, end - from), System.Globalization.NumberStyles.AllowLeadingSign,
+                System.Globalization.CultureInfo.InvariantCulture, out parent);
         }
 
         private static uint Word(byte[] b, long at) =>
