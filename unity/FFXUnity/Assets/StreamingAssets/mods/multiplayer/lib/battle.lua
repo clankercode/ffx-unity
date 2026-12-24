@@ -40,8 +40,9 @@ local BURST, PER_S, START = 128, 4, 32
 local BIG, BIG_MS = 4, 2000
 -- A message whole, as the relay hands it on: 27 bytes, then the payload; and the least a Start has.
 local HEAD, SMALLEST_START = 27, 300
--- At most this many messages wait to go out, or to be judged; and commands for their turn.
-local MOST_OUT, MOST_IN, MOST_HELD = 128, 512, 48
+-- At most this many messages wait to go out, or to be judged; commands of one player for one turn (every Switch in it is one
+-- more); and for the battle behind the one we are in, of the host and of another player.
+local MOST_OUT, MOST_IN, MOST_A_TURN, MOST_ROW_HOST, MOST_ROW = 128, 512, 16, 8, 2
 -- A command goes to the game when its turn is this near; one further ahead waits here.
 local NEAR = 2
 -- A guest's battle is over, and the host's word of how it ended does not come: after this long the guest says so.
@@ -54,11 +55,11 @@ local SETTINGS_MS = 1000
 local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 800, 120, 120, 550, 600
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
-local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 700 }
+local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 750 }
 local TAKING, TAKE = 1900, { starting = 8800 }
 -- To hand the game a command whose turn is near.
 local PLAYING = 700
--- Either may look through the commands that wait for their turn, each.
+-- A turn or a menu point looks through the commands that wait for the turns that are near, each.
 local HELD_EACH = 24
 -- To read a Start, or to hand it to the game, besides its bytes.
 local APPLYING, READING = 1500, 4600
@@ -89,7 +90,8 @@ end
 function battle:reset()
   self.open, self.now, self.next, self.armed, self.rules, self.why = false, nil, nil, nil, 0, nil
   self.out, self.buckets, self.aside, self.asides, self.late, self.choked = {}, {}, {}, 0, {}, false
-  self.inbox, self.events, self.event_at, self.big, self.big_ms = {}, {}, 1, BIG, 0
+  self.inbox, self.in_first, self.in_last, self.events, self.event_at = {}, 1, 0, {}, 1
+  self.big, self.big_ms = BIG, 0
   self.deaf = {} -- the members who are not heard any more, by id
   self.read_ms, self.settled = -SETTINGS_MS, false
   self.why_ms = nil
@@ -310,8 +312,27 @@ local hear = {}
 
 -- All that the room brings for a battle stands in one row, and tick() judges it in that order.
 function battle:put(from, m)
-  if #self.inbox >= MOST_IN then self.choked = true return end
-  self.inbox[#self.inbox + 1] = { from, m }
+  if self.in_last - self.in_first + 1 >= MOST_IN then self.choked = true return end
+  self.in_last = self.in_last + 1
+  self.inbox[self.in_last] = { from, m }
+end
+
+-- What is to be judged next, or nil: first what came for this battle while the last one still ran. While its Start is not
+-- read nothing is. take: it is taken from its row.
+function battle:first(take)
+  local b = self.now
+  if b then
+    if not b.seats then return nil end
+    local waiting = b.row[b.row_at]
+    if waiting then
+      if take then b.row_at = b.row_at + 1 end
+      return waiting
+    end
+  end
+  local at = self.in_first
+  local said = self.inbox[at]
+  if said and take then self.inbox[at], self.in_first = nil, at + 1 end
+  return said
 end
 
 -- A message of a member (our own too, when it was for everyone), in the room's order.
@@ -357,26 +378,51 @@ function battle:judge(from, m)
       local who = self.room.members[from]
       self.log((who and who.name or from) .. " sends too much on the battle channel and is not heard there any more")
     end
-    if next then next.row[#next.row + 1] = { from, m } end
-    if now then self:departed(now, from) end
+    if now then self:departed(now, from) end -- (of the next battle's players read_start() asks who is still here)
   else
     local b = self:of(m.battle)
     if not b then self:afterwards(from, m)
-    elseif not b.seats then b.row[#b.row + 1] = { from, m } -- (only the next battle's: tick() reads a Start before it goes on)
+    elseif not b.seats then self:behind(b, from, m) -- (only the next battle's: tick() reads a Start before it goes on)
     else hear[m.kind](self, b, from, m) end
   end
 end
 
--- What to judge a message or to take an event in will cost.
-function battle:price(costs, other, kind)
-  return (costs[kind] or other) + (self.now and #self.now.held or 0) * HELD_EACH
+-- Something for the battle behind the one we are in. Kept is what a guest has to know when it comes to that one: who
+-- dropped out, and whose seats the host took. Ready is for the host to count, and no command or hash comes before Go. With
+-- Go it has begun without us.
+function battle:behind(b, from, m)
+  local kind, host = m.kind, from == b.host
+  if host and kind == "go" then return self:refuse(b, Proto.LATE) end
+  if host and kind == "end" then self.next = nil return end
+  if kind ~= "dropped" and not (host and kind == "seat") then return end
+  local n = (b.row_of[from] or 0) + 1
+  if n > (host and MOST_ROW_HOST or MOST_ROW) then
+    if host then self:refuse(b, Proto.LATE) end
+    return
+  end
+  b.row_of[from], b.row[#b.row + 1] = n, { from, m }
+end
+
+-- What to judge a message will cost, and to take an event in.
+local function judging(said) return JUDGE[said[2].kind] or JUDGING end
+function battle:taking(e)
+  local cost, b = TAKE[e.kind] or TAKING, self.now
+  if b and (e.kind == "turn" or e.kind == "menu" or e.kind == "loaded") then
+    local from = e.turn or b.turn
+    for turn = from, from + NEAR do if b.held[turn] then cost = cost + #b.held[turn] * HELD_EACH end end
+  end
+  return cost
 end
 
 -- ---- a battle begins -------------------------------------------------------------------------------------------------
 
 local function new_battle(self, id, host)
-  return { id = id, host = host, turn = 0, since = self.ms, gone = {}, names = {}, given = {}, held = {}, near = {}, row = {},
-    watching = {}, told = {}, ledger = Turns.ledger() } -- told: which splits were said
+  -- held[turn]: the commands that wait for it, in their order; counts[turn][player]: how many came; sifted: the turns before
+  -- it are over; heard: the turn the host's game was at when it last spoke
+  -- row[row_at...]: what waits for it behind the last one, row_of[player]: how many of theirs; told: which splits were said
+  return { id = id, host = host, turn = 0, since = self.ms, gone = {}, names = {}, given = {}, held = {}, counts = {},
+    sifted = 0, near = {}, row = {}, row_at = 1, row_of = {}, watching = {}, heard = 0, told = {},
+    ledger = Turns.ledger() }
 end
 
 -- The seats are known: who takes part, and the turn's limit.
@@ -481,9 +527,6 @@ function battle:read_start(b)
     return self.say("No shared battle: " .. tostring(why) .. ".")
   end
   seat(self, b, seats)
-  -- what came for it while the last battle still ran
-  for i, waiting in ipairs(b.row) do table.insert(self.inbox, i, waiting) end
-  b.row = nil
   -- (a player who is not here, or not heard any more, went while the Start was on its way)
   for id in pairs(b.players) do
     if not self.room.members[id] or self.deaf[id] then self:departed(b, id) end
@@ -509,7 +552,7 @@ local function key(turn, actor) return turn * 32 + actor end
 
 -- Another player's command that may be played, for a turn that may still be ahead. The game takes them early and uses each
 -- at its turn; but taking turns, whose turn it will be is known only there: so they are kept here, with the places in the
--- round their sender had when they came.
+-- round their sender had when they came. (hear.command has counted them: they are a few for each player and turn.)
 function battle:give(b, m, places)
   local wait = b.wait
   if places then
@@ -519,8 +562,8 @@ function battle:give(b, m, places)
     b.near[#b.near + 1] = m -- (in their order: two for one turn are used in it)
     return
   end
-  if #b.held >= MOST_HELD then return self:flooded(m.from) end
-  b.held[#b.held + 1] = m
+  local of = b.held[m.turn]
+  if of then of[#of + 1] = m else b.held[m.turn] = { m } end
 end
 
 -- Gives the game a command: another player's, or with `own` the instinct for ours. True when it was taken.
@@ -550,23 +593,26 @@ function battle:play(b, m, own)
   return true
 end
 
--- Goes through what was kept: a turn that is over needs no command any more, and one that is near has its own given to the
--- game, from tick() and one by one.
+-- Another turn: one that is over needs no command any more, and one that is near has its own given to the game, from tick()
+-- and one by one.
 function battle:sift(b)
-  if not b.held[1] then return end
-  local held, turn, near = {}, b.turn, b.loaded and not b.seats.take_turns and b.turn + NEAR or -1
-  for _, m in ipairs(b.held) do
-    if m.turn <= near and m.turn >= turn then b.near[#b.near + 1] = m
-    elseif m.turn >= turn then held[#held + 1] = m end
+  local held = b.held
+  for turn = b.sifted, b.turn - 1 do held[turn], b.counts[turn] = nil, nil end
+  b.sifted = math.max(b.sifted, b.turn)
+  if not b.loaded or b.seats.take_turns then return end
+  for turn = b.turn, b.turn + NEAR do
+    if held[turn] then
+      for _, m in ipairs(held[turn]) do b.near[#b.near + 1] = m end
+      held[turn] = nil
+    end
   end
-  b.held = held
 end
 
 -- The first command kept for this menu point, taking turns.
 local function kept(b, turn, actor)
-  local place = b.seats:place()
-  for i, m in ipairs(b.held) do
-    if m.turn == turn and m.actor == actor and m.places[place] then return table.remove(b.held, i) end
+  local place, of = b.seats:place(), b.held[turn]
+  for i, m in ipairs(of or {}) do
+    if m.actor == actor and m.places[place] then return table.remove(of, i) end
   end
 end
 
@@ -662,7 +708,8 @@ function event.turn(self, b, e)
   if b.up then self:seat_game(b) end
   for k in pairs(b.given) do if k < e.turn * 32 then b.given[k] = nil end end
   self:sift(b)
-  self:tell(OTHERS, { kind = "hash", battle = b.id, turn = e.turn, hash = e.hash })
+  -- (the host's comes back to it: from there on it, too, counts how far ahead a command may be)
+  self:tell(b.host == self.room.me and EVERYONE or OTHERS, { kind = "hash", battle = b.id, turn = e.turn, hash = e.hash })
   if b.ledger:mine(e.turn, e.hash) then self:split(b) end
   self.changed()
 end
@@ -726,16 +773,30 @@ function hear.go(self, b, from)
   self.changed()
 end
 
+-- What a player may command, and how far ahead and how often, goes by what the relay brought before it, never by how far our
+-- own game is: so all games take the same ones. Nobody's game is far ahead of the host's; and before Go there is no battle.
 function hear.command(self, b, from, m)
-  if from == self.room.me or m.turn < b.turn or m.turn > b.turn + Turns.AHEAD then return end
+  if from == self.room.me or not b.go or m.turn < b.turn or m.turn > b.heard + Turns.COMMANDS_AHEAD then return end
   if not b.seats:may(from, m.actor, b.host) then return end
-  m.from = from
+  local counts = b.counts[m.turn]
+  if not counts then
+    counts = {}
+    b.counts[m.turn] = counts
+  end
+  counts[from] = (counts[from] or 0) + 1
+  if counts[from] > MOST_A_TURN then return end
   self:give(b, m, b.seats.take_turns and b.seats:places(from) or nil)
 end
 
 function hear.hash(self, b, from, m)
   -- the host is past the turn we last chose for, so our choice came before anything it says from here on
-  if from == b.host and b.unsure and m.turn > b.unsure then b.unsure = nil end
+  if from == b.host then
+    if b.unsure and m.turn > b.unsure then b.unsure = nil end
+    b.heard = math.max(b.heard, m.turn)
+    if m.turn > b.turn + Turns.COMMANDS_AHEAD and b.host ~= self.room.me then
+      return self:quit(b, Proto.LEFT, "your game is too far behind the others")
+    end
+  end
   if from == self.room.me or not b.players[from] or b.watching[from] then return end
   if b.ledger:theirs(from, m.turn, m.hash) then self:split(b) end
 end
@@ -1012,7 +1073,7 @@ function battle:needs(now)
   if self.held and not self.events[self.event_at] then
     self.events, self.event_at = self.sync.poll(8), 1
   end
-  local b, first, said, done = self.now, self.out[1], self.inbox[1], self.events[self.event_at]
+  local b, first, said, done = self.now, self.out[1], self:first(), self.events[self.event_at]
   local unread = self:unread(now)
   local n = IDLE + (unread or 0)
   if now >= self.look_ms then n = n + LOOKING + LOOKING_EACH * self.room:count() end
@@ -1023,9 +1084,9 @@ function battle:needs(now)
     end
     if b.near[1] then n = n + PLAYING end
   end
-  if said then n = n + self:price(JUDGE, JUDGING, said[2].kind) end
+  if said then n = n + judging(said) end
   if self.held then n = n + POLLING end
-  if done and not (unread and self.settling) then n = n + self:price(TAKE, TAKING, done.kind) end
+  if done and not (unread and self.settling) then n = n + self:taking(done) end
   if first then n = n + first.cost end
   return math.min(n, MOST)
 end
@@ -1044,18 +1105,18 @@ function battle:tick(now, work, most)
   end
   if self.choked then
     self.choked, self.out = false, {}
-    self.inbox = {}
+    self.inbox, self.in_first, self.in_last = {}, 1, 0
     local why = "too much waits to be sent or read"
     if self.now then self:quit(self.now, Proto.LEFT, why) elseif self.next then self:alone(why) end
   end
   -- (what finds no room in this frame does in the next: needs() asks for it)
-  while self.inbox[1] and not (self.now and not self.now.seats) do
-    local cost = self:price(JUDGE, JUDGING, self.inbox[1][2].kind)
-    if work + cost > most then break end
+  while true do
+    local said = self:first()
+    if not said or work + judging(said) > most then break end
     -- (what a player chose before their seat moved goes to the game before it does)
-    if self.inbox[1][2].kind == "seat" and self.now and self.now.near[1] then break end
-    work = work + cost
-    local said = table.remove(self.inbox, 1)
+    if said[2].kind == "seat" and self.now and self.now.near[1] then break end
+    work = work + judging(said)
+    self:first(true)
     self:judge(said[1], said[2])
   end
   local unread = self:unread(now)
@@ -1082,14 +1143,15 @@ function battle:tick(now, work, most)
   if self.held then work = work + POLLING end
   while self.events[self.event_at] do
     local e = self.events[self.event_at]
-    local cost = self:price(TAKE, TAKING, e.kind)
+    local cost = self:taking(e)
     if work + cost > most or waits and e.kind == "starting" and self.armed == "host" then break end
     if e.kind == "menu" and self.now and self.now.near[1] then break end -- (is there a command for it?)
     work, self.event_at = work + cost, self.event_at + 1
     self:event(e)
   end
   b = self.now
-  if b and b.seats and not self.inbox[1] and work + DEADLINES <= most then
+  if self.next and self.ms - self.next.since > APPLY_MS then self:refuse(self.next, Proto.LATE) end -- nobody waits longer
+  if b and b.seats and not self:first() and work + DEADLINES <= most then
     work = work + DEADLINES
     local turn, actor = b.timer:due(self.ms)
     local point = b.wait and b.wait.point -- (which play() is done with)
