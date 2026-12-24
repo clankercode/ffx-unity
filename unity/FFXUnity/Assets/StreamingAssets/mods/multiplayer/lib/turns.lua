@@ -89,9 +89,11 @@ end
 -- ---- are the games still the same? -----------------------------------------------------------------------------------
 
 -- Every game tells the hash of its battle after each turn. Some are ahead, so what comes early waits for our own; nobody
--- can be further ahead than AHEAD turns, nor a command. Each player is compared for themselves: made-up hashes of one hide no split from
+-- can be further ahead than AHEAD turns. Each player is compared for themselves: made-up hashes of one hide no split from
 -- another. `split`: the earliest known, { turn, id }; `news`: the ids whose first or an earlier one was just found.
 turns.AHEAD = 1024
+-- How far a command may be ahead of the host's game: FFXU's own limit (SharedBattle.TurnsAhead).
+turns.COMMANDS_AHEAD = 64
 local ledger = {}
 ledger.__index = ledger
 

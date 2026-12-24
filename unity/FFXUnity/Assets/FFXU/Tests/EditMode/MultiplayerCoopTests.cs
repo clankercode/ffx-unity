@@ -1928,5 +1928,104 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             Assert.That(Lua(lua, "text(s:here(9, true)):sub(1, 24)"), Is.EqualTo("local local local local "), "until the battle asks");
             Assert.That((Lua(lua, "s:asks(1)"), Lua(lua, "s:asks(0)")), Is.EqualTo(("true", "false")));
         }
+
+        private static void Quiet(Table_ t) { foreach (var p in t.Players) p.MostSteps = 0; }
+
+        private static void InBudget(Table_ t, string what)
+        {
+            TestContext.Out.WriteLine($"{what}: most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
+            foreach (var p in t.Players) Assert.That(p.MostSteps, Is.LessThan(MostInAFrame), p.Name + ": " + what);
+        }
+
+        /// <summary>Everybody is ready for another battle, some seconds later, as after the last one's results.</summary>
+        private static void Again(Table_ t, int turns = 12)
+        {
+            t.Frames(50, 100);
+            foreach (var p in t.Players)
+            {
+                p.Game.Finish();
+                (p.Game.Turns, p.Game.TurnFrames, p.Game.Turn, p.Game.Over) = (turns, 0, 0, false);
+                p.Game.Played.Clear();
+                p.Game.Hashes.Clear();
+            }
+        }
+
+        private static bool Muted(Player p) => p.Log.Contains("too much");
+
+        /// <summary>The Start of the next battle comes while a guest is still in the last one, and hundreds of messages behind it (A2).</summary>
+        [TestCase("one watcher", 1, 180)]
+        [TestCase("the host", 0, 180)]
+        [TestCase("six watchers", 6, 2)]
+        [TestCase("twelve watchers", 12, 2)]
+        public void WhatComesForTheNextBattleCostsNoFrameMoreThanItMay(string who, int senders, int seconds)
+        {
+            using var t = new Table_(_dir, 2, "{\"turn_timeout_s\":0}");
+            t.Fill(16);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            t.Fight();
+            t.Until(() => yuna.Game.Menu >= 0, "her menu");
+            uint next = (9u << 16) + 2;
+            t["Tidus"].Frozen = true; // the host's game is another program from here
+            t.Relay(9, 0, 3, Bytes(w =>
+            {
+                w.Write((byte)1); w.Write(next); w.Write(50u); w.Write((byte)0); w.Write((byte)3);
+                for (int i = 0; i < 31; i++) w.Write(i < 0x12 ? i % 2 == 0 ? 9u : 7u : 0u);
+                w.Write(new byte[300]);
+            }));
+            t.Frames(10);
+            Quiet(t);
+            int sent = 0;
+            for (int frame = 0; frame < seconds * 20; frame++)
+            {
+                if (senders == 0) { if (sent < 60 + frame / 20.0 * 3.8) { t.Relay(9, 0, 3, Small(3, next)); sent++; } }
+                else for (uint s = 0; s < senders; s++) if (sent < senders * (120 + frame / 20.0 * 3.8)) { t.Relay(30 + s, 0, 3, Small(2, next)); sent++; }
+                for (uint s = 0; seconds < 10 && s < 2 * senders; s++) { t.Relay(30 + s % (uint)senders, 0, 3, Small(2, next)); sent++; }
+                t.Frame(50);
+            }
+            yuna.Game.Leave();
+            t.Frames(120);
+            Assert.That(sent, Is.GreaterThan(senders == 0 ? 700 : 240));
+            Assert.That(Muted(yuna) && senders < 2, Is.False, "all within what a member may send");
+            InBudget(t, sent + " messages behind the next Start, from " + who);
+            if (seconds < 10) Assert.That(t.Of(2).Any(m => m.From == 7 && U32(m.Payload, 1) == next), Is.True, "and she plays the next one: " + yuna.Log);
+        }
+
+        /// <summary>
+        /// Commands for turns far ahead take nobody's place: one player sends forty-eight of them once, and then everybody only
+        /// plays, each game at its own pace (A3).
+        /// </summary>
+        [Test]
+        public void CommandsForFarTurnsTakeNobodysPlace([Values(false, true)] bool takeTurns, [Values(700, 65, 12)] int first, [Values(60, 75, 120, 14)] int pace)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":45,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.Turns = 24);
+            t["Tidus"].Game.TurnFrames = t["Yuna"].Game.TurnFrames = pace == 14 ? 10 : 60;
+            t["Wakka"].Game.TurnFrames = pace;
+            t.Fight();
+            for (int i = 0; i < 48; i++) t.Relay(7, 0, 3, Cmd((9u << 16) + 1, (uint)(first + 13 + i), 1, AttackBlock(1)));
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends", 12000);
+            t.Same();
+            Assert.That(t.Players.Any(Muted), Is.False, string.Join("\n", t.Players.Select(p => p.Log)));
+            Assert.That((t.Of(9).Count, t.Of(10).Count), Is.EqualTo((0, 0)), "nobody drops out, and nobody is played for");
+        }
+
+        /// <summary>A guest far behind the others gets every command of theirs, many turns' worth of them, and ends in step.</summary>
+        [Test]
+        public void AGuestManyTurnsBehindMissesNoCommand([Values(false, true)] bool takeTurns)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => { p.Game.Turns = 70; p.Game.TurnFrames = 40; });
+            t.Fight();
+            t["Wakka"].Frozen = true;
+            t.Until(() => t["Tidus"].Game.Turn >= 60, "the others play on without him", 20000);
+            Assert.That(t["Wakka"].Game.Turn, Is.LessThan(10));
+            t["Wakka"].Frozen = false;
+            t.Until(() => t.Players.All(p => !p.Game.Shared), "it ends for all", 20000);
+            t.Same("Tidus", "Yuna");
+            var wakka = t["Wakka"].Game;
+            Assert.That(wakka.Over || wakka.Aborted != null, Is.True);
+            int same = wakka.Over ? wakka.Played.Count : Math.Max(0, wakka.Played.Count - 1);
+            Assert.That(wakka.Played.Take(same), Is.EqualTo(t["Tidus"].Game.Played.Take(same)), t["Wakka"].Log);
+        }
     }
 }
