@@ -37,11 +37,19 @@ namespace FFXU.Modding
             internal int Revealed = -1;
             /// <summary>How far down a section's scroll area went when it was last laid out.</summary>
             internal float End;
+            /// <summary>A number's buttons, track and value; whether they stand under its label, and whether the track has no room.</summary>
+            internal VisualElement Group;
+            internal bool Over, Tight;
+            /// <summary>What the value's words need, its box counted.</summary>
+            internal float Words;
             internal bool InLine => In != null && In.Kind == ModItemKind.Line;
         }
 
         private static readonly Vector2 NoPlace = new Vector2(float.NaN, float.NaN);
-        private const float LineGap = 8f, ColumnGap = 12f, OptionsHeight = 214f, NumberWidth = 72f, TipWidth = 320f;
+        private const float LineGap = 8f, ColumnGap = 12f, OptionsHeight = 214f, TipWidth = 320f;
+        /// <summary>A number's value and its slider's track: as wide as they like to be, and the least they are of use at. Beside its
+        /// label a slider has at least <see cref="TrackShort"/>; with less it goes under it.</summary>
+        private const float NumberWidth = 72f, NumberLeast = 56f, NumberGap = 4f, TrackWidth = 60f, TrackShort = 40f, TrackLeast = 30f, TrackGap = 6f;
 
         /// <summary>The colour of a part every window has: the theme's at API 66, <paramref name="older"/> below.</summary>
         private static Color Of(View v, ModUiColor token, Color older) => v.Look != null ? v.Look[token] : older;
@@ -55,8 +63,12 @@ namespace FFXU.Modding
         /// <summary>Before a window is laid out: the player may have changed the look (F7).</summary>
         private void Look66(View v)
         {
+            if (!v.Window.Modern) return;
+            // its columns stand by this: another screen, or the player gave the window a width
+            float room = v.Window.CurrentWidth <= 0f && LayerFor(v.Window) is { } layer && layer.layout.width > 1f ? layer.layout.width : 0f;
+            if (Mathf.Abs(v.FreeRoom - room) > 0.5f) { v.FreeRoom = room; v.Window.LayoutDirty = true; }
             var look = ModUiTheme.For(_classic);
-            if (!v.Window.Modern || ReferenceEquals(v.Look, look)) return;
+            if (ReferenceEquals(v.Look, look)) return;
             v.Look = look;
             Title66(v);
             if (v.Close != null) StyleClose(v, v.Close);
@@ -75,7 +87,7 @@ namespace FFXU.Modding
         {
             var w = v.Window;
             if (w.LayoutDirty || w.Dirty) return;
-            if (v.MeasureLabels > 0) { v.MeasureLabels--; Labels66(v); }
+            if (v.MeasureLabels > 0) { v.MeasureLabels--; Labels66(v); Numbers66(v); }
             if (v.Reveals.Count == 0 || v.RevealIn-- > 0) return;
             foreach (var part in v.Reveals) RevealRow(part.Item.Kind == ModItemKind.Choice ? (ScrollView)part.E : (ScrollView)part.Root, part.Item.Selected);
             v.Reveals.Clear();
@@ -147,9 +159,11 @@ namespace FFXU.Modding
             {
                 st.width = item.Width > 0 ? new StyleLength(item.Width) : new StyleLength(StyleKeyword.Auto);
                 st.flexGrow = !column ? 0f : item.Grow > 0f ? item.Grow : item.Width > 0 ? 0f : 1f;
-                st.flexShrink = column && item.Width > 0 ? 0f : 1f;
-                st.flexBasis = column && item.Width == 0 ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto);
+                st.flexShrink = column && item.Width == 0 ? 1f : 0f;
+                // columns share the width of their window; one as wide as what it holds has none to share, so there each asks for its own
+                st.flexBasis = column && item.Width == 0 && v.Window.CurrentWidth > 0f ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto);
                 st.minWidth = 0f;
+                st.maxWidth = column && item.Width == 0 && v.FreeRoom > 0f ? new StyleLength(FreeShare(v, item)) : new StyleLength(StyleKeyword.None);
                 return;
             }
             if (line)
@@ -159,12 +173,30 @@ namespace FFXU.Modding
                 st.flexGrow = wide ? 1f : 0f;
                 st.flexShrink = item.Kind == ModItemKind.Image || item.Kind == ModItemKind.Space ? 0f : 1f;
             }
-            else if (wasInLine)
+            else
             {
+                // what does not scroll itself keeps its height: squeezed, it would be drawn over the next one
+                st.flexShrink = item.Kind is ModItemKind.List or ModItemKind.Cards or ModItemKind.Flow ? 1f : 0f;
+                if (!wasInLine) return;
                 st.flexGrow = new StyleFloat(StyleKeyword.Null);
-                st.flexShrink = item.Kind == ModItemKind.List || item.Kind == ModItemKind.Cards ? 1f : new StyleFloat(StyleKeyword.Null);
                 Touch(v, item); // its label had no column
             }
+        }
+
+        /// <summary>The most one of several columns takes in a window as wide as what it holds: its share of the widest the window
+        /// gets. Without it the layout works the window's height out from texts that have not wrapped yet, and cuts the rest off.</summary>
+        private static float FreeShare(View v, ModItem column)
+        {
+            var w = v.Window;
+            float room = v.FreeRoom * 0.92f - (w.Bare ? 0f : 30f) + ColumnGap; // its max-width, less its padding and frame (ModWindowFrame)
+            int share = 0;
+            for (int i = 0; i < w.Count; i++)
+            {
+                if (w.Items[i].Parent != column.Parent) continue;
+                room -= ColumnGap + w.Items[i].Width;
+                if (w.Items[i].Width == 0) share++;
+            }
+            return Mathf.Max(80f, room / Mathf.Max(1, share));
         }
 
         private static VisualElement Box(string name, FlexDirection way = FlexDirection.Column)
@@ -328,14 +360,20 @@ namespace FFXU.Modding
                     part.D = Box("mod-number-track");
                     part.D.pickingMode = PickingMode.Position;
                     part.D.style.justifyContent = Justify.Center;
-                    part.D.style.flexGrow = 1;
+                    part.D.style.flexGrow = 1; part.D.style.flexShrink = 1; part.D.style.flexBasis = TrackWidth;
+                    part.D.style.minWidth = TrackLeast;
                     part.D.style.height = ModUiTheme.ControlHeight;
-                    part.D.style.marginLeft = 6; part.D.style.marginRight = 6;
+                    part.D.style.marginLeft = TrackGap; part.D.style.marginRight = TrackGap;
                     var track = Box("mod-number-bar");
                     part.E = Box("mod-number-fill");
                     track.Add(part.E);
                     part.D.Add(track);
-                    row.Add(minus); row.Add(part.D); row.Add(value); row.Add(plus);
+                    part.Group = Box("mod-number-parts", FlexDirection.Row);
+                    part.Group.style.alignItems = Align.Center;
+                    part.Group.style.flexShrink = 1;
+                    part.Group.Add(minus); part.Group.Add(part.D); part.Group.Add(value); part.Group.Add(plus);
+                    row.Add(part.Group);
+                    row.RegisterCallback<GeometryChangedEvent>(e => { if (e.oldRect.width != e.newRect.width && v.MeasureLabels == 0) v.MeasureLabels = 1; });
                     part.A = value; part.B = minus; part.C = plus;
                     // the drawn state first: the step's own handler keeps the press from everything after it
                     Hot(v, part, minus); Hot(v, part, plus); Hot(v, part, part.D);
@@ -557,7 +595,8 @@ namespace FFXU.Modding
                 case ModItemKind.Number: Number66(v, part, item, look); break;
             }
             // a line of words takes the pointer only for its help; what is pressed, and what scrolls, always does
-            if (item.Kind == ModItemKind.Checkbox) e.pickingMode = PickingMode.Position;
+            // (a control as a whole: the keys are its own over its label and its value too)
+            if (item.Kind is ModItemKind.Checkbox or ModItemKind.Choice or ModItemKind.Number) e.pickingMode = PickingMode.Position;
             else if (!(e is ScrollView || e is Button)) e.pickingMode = helps ? PickingMode.Position : PickingMode.Ignore;
         }
 
@@ -585,18 +624,35 @@ namespace FFXU.Modding
                 float widest = 0f;
                 for (int k = i; k < v.Parts.Count; k++)
                     if (InColumn(v.Parts[k]) && v.Parts[k].In == first.In) widest = Mathf.Max(widest, TextWidth(v.Parts[k].Label, v.Parts[k].Item.Text));
-                // a window as wide as what it holds has no width to take a share of: that would change it again
-                float width = v.Window.CurrentWidth > 0f ? (first.In != null ? v.PartOf[first.In].Holder : v.Body).layout.width : 0f;
-                float column = ModUiTheme.LabelColumn(widest, float.IsNaN(width) ? 0f : width);
+                // the layout stands on whole screen pixels, which may take one of them from the column: never the last letter's room
+                if (widest > 0f) widest += Slack(first.Label);
+                float column = ModUiTheme.LabelColumn(widest, RoomOf(v, first));
                 for (int k = i; k < v.Parts.Count; k++)
                 {
                     var part = v.Parts[k];
-                    if (!InColumn(part) || part.In != first.In || Mathf.Abs(part.Column - column) < 0.5f && Mathf.Abs(part.Label.style.width.value.value - column) < 0.5f) continue;
+                    if (!InColumn(part) || part.In != first.In || Mathf.Abs(part.Column - column) < 0.5f && (part.Over || Mathf.Abs(part.Label.style.width.value.value - column) < 0.5f)) continue;
                     part.Column = column;
-                    part.Label.style.width = column;
+                    if (!part.Over) part.Label.style.width = column;
                     if (part.Item.Kind == ModItemKind.Choice) part.E.style.marginLeft = column;
                 }
             }
+        }
+
+        /// <summary>One screen pixel and a little, in units: two of them at the least.</summary>
+        private static float Slack(VisualElement e)
+        {
+            float px = e.panel != null ? e.scaledPixelsPerPoint : 1f;
+            return px > 0f ? Mathf.Max(2f, 1f / px + 0.5f) : 2f;
+        }
+
+        /// <summary>The width of what holds an item, where a mod or the player gave one: 0 in a window (and a column) as wide as what it
+        /// holds, where taking a share of it would change it again, and before the first layout.</summary>
+        private static float RoomOf(View v, Part part)
+        {
+            bool given = v.Window.CurrentWidth > 0f;
+            for (var at = part.In; at != null && !given; at = v.PartOf[at].In) given = at.Kind == ModItemKind.Section && at.Width > 0;
+            float width = given && part.Root.parent is { } holder ? holder.contentRect.width : 0f;
+            return width > 1f ? width : 0f; // (NaN is not)
         }
 
         private static bool InColumn(Part part) => part.Label != null && part.Item.Text.Length > 0 && !part.InLine;
@@ -678,6 +734,10 @@ namespace FFXU.Modding
                 int at = host.childCount;
                 var b = Press("mod-tab");
                 b.style.marginRight = 4; b.style.marginTop = 1; b.style.marginBottom = 2;
+                // one too long for the window is on more lines, not cut
+                b.style.whiteSpace = WhiteSpace.Normal;
+                b.style.maxWidth = Length.Percent(100f);
+                b.style.flexShrink = 1;
                 b.clicked += () => Pressed(() => { if (at < item.Tabs.Count) _host.ClickTab(w, w.Items.IndexOf(item), item.Tabs[at].Id); });
                 Hot(v, part, b);
                 host.Add(b);
@@ -853,16 +913,63 @@ namespace FFXU.Modding
             if (value.text != item.Value) value.text = item.Value;
             ModUiTheme.StyleControl(value, look, BoxState(part, value));
             value.style.unityTextAlign = TextAnchor.MiddleCenter;
-            value.style.minWidth = NumberWidth;
-            value.style.marginLeft = 4; value.style.marginRight = 4;
+            value.style.whiteSpace = WhiteSpace.NoWrap;
             bool presses = !item.Fixed;
+            value.style.marginLeft = presses ? NumberGap : 0f; // alone it starts where the other controls do
+            value.style.marginRight = NumberGap;
             part.B.style.display = part.C.style.display = presses ? DisplayStyle.Flex : DisplayStyle.None;
-            part.D.style.display = presses && item.Slider ? DisplayStyle.Flex : DisplayStyle.None;
-            part.D.style.minWidth = 60;
+            Arrange(part);
             ModUiTheme.StyleStep(part.B, look, item.Number <= item.Min ? ModUiState.Disabled : StateOf(part, part.B));
             ModUiTheme.StyleStep(part.C, look, item.Number >= item.Max ? ModUiState.Disabled : StateOf(part, part.C));
             float at = item.Slider && presses ? (float)((item.Number - item.Min) / (item.Max - item.Min)) : 0f;
             ModUiTheme.StyleTrack(part.D[0], part.E, look, at, BoxState(part, part.D));
+        }
+
+        /// <summary>A number where it has room: beside its label, else under it, and without its track where even that is too narrow for
+        /// one. Its buttons and its value always show.</summary>
+        private static void Arrange(Part part)
+        {
+            var item = part.Item;
+            var row = part.Root.style;
+            row.flexDirection = part.Over ? FlexDirection.Column : FlexDirection.Row;
+            row.alignItems = part.Over ? Align.Stretch : Align.Center;
+            part.Label.style.width = part.Over || part.InLine ? new StyleLength(StyleKeyword.Auto) : new StyleLength(part.Column);
+            part.Group.style.flexGrow = part.Over ? 0f : 1f;
+            part.D.style.display = item.Slider && !item.Fixed && !part.Tight ? DisplayStyle.Flex : DisplayStyle.None;
+            var value = part.A.style;
+            value.width = Mathf.Max(NumberWidth, part.Words);
+            value.minWidth = part.Tight ? 0f : Mathf.Max(NumberLeast, part.Words);
+            value.flexShrink = 1;
+        }
+
+        /// <summary>With the label columns: how each number stands (<see cref="Arrange"/>), from the width of what holds it. That width
+        /// is never the number's own doing, so the answer does not change it.</summary>
+        private static void Numbers66(View v)
+        {
+            for (int i = 0; i < v.Parts.Count; i++)
+            {
+                var part = v.Parts[i];
+                var item = part.Item;
+                if (item.Kind != ModItemKind.Number) continue;
+                float words = TextWidth((Label)part.A, item.Value);
+                if (words > 0f) words = Mathf.Ceil(words + Slack(part.A)) + 18f; // its padding and its frame
+                bool over = part.Over, tight = part.Tight;
+                if (!item.Editing) // the track does not go from under the player's hand
+                {
+                    float room = RoomOf(v, part);
+                    float buttons = item.Fixed ? 0f : 2f * ModUiTheme.ControlHeight, value = Mathf.Max(NumberLeast, words) + 2f * NumberGap;
+                    bool track = item.Slider && !item.Fixed;
+                    tight = room > 0f && buttons + value + (track ? TrackLeast + 2f * TrackGap : 0f) > room + 1f;
+                    float whole = buttons + (track && !tight ? Mathf.Max(NumberWidth, words) + 2f * NumberGap + TrackShort + 2f * TrackGap : value);
+                    float label = item.Text.Length == 0 ? 0f : part.InLine ? TextWidth(part.Label, item.Text) + ModUiTheme.LabelGap : part.Column;
+                    over = room > 0f && label > 0f && label + whole > room + 1f;
+                }
+                if (over == part.Over && tight == part.Tight && Mathf.Abs(words - part.Words) < 0.5f) continue;
+                part.Over = over;
+                part.Tight = tight;
+                part.Words = words;
+                Arrange(part);
+            }
         }
 
         /// <summary>The number's button the player holds down: its part, which way, and the menus' own repeat.</summary>
@@ -1032,13 +1139,14 @@ namespace FFXU.Modding
         /// Before the game's input goes out. The windows have no pad cursor, so the pointer says which control the keys are for, as
         /// it does for a text field (API 58): the player's Confirm presses the one it is on, Left and Right step it. Only while the
         /// mouse is in use, so one left lying on a window takes no key of a pad player's; a key on the control counts as use. The
-        /// game and FFXU's screens never get such a press, nor one of a key the window names (<c>keys</c>).
+        /// game and FFXU's screens never get such a press, nor one of a key the window names (<c>keys</c>), under the same rule.
         /// </summary>
         internal void ReadKeys(GameHost host)
         {
             bool free = host.Focused && !host.Captured && !host.PcCaptured && !_nameEntryOpen && !_pcOpen && FfxuKeys.ScreenInputFree();
             var (k, p) = free ? (FfxuKeys.ScreenKeyboard(), FfxuKeys.ScreenPad()) : (null, null);
-            double now = NowForTest ?? Time.realtimeSinceStartupAsDouble;
+            double now = Now66;
+            WatchMouse(now); // whoever has the keys: a mouse that lay still while the player typed was not moved when that ends
             if (_stepping != null)
             {
                 bool held = _steppingWay < 0 ? k?.leftArrowKey.isPressed == true || p?.dpad.left.isPressed == true
@@ -1056,7 +1164,11 @@ namespace FFXU.Modding
                 if (done.Item.Kind == ModItemKind.Number) _host.EndNumber(_steppingWindow, done.Item);
             }
             var v = free && _hover != null && _hover.Shown && !_hover.Window.Collapsed ? _hover : null;
-            if (v != null && v.Window.NamedKeys.Count > 0 && k != null && k.anyKey.wasPressedThisFrame && NamedKey(v.Window, k)) return;
+            if (v != null && v.Window.NamedKeys.Count > 0 && k != null && k.anyKey.wasPressedThisFrame && PointerInUse(now) && NamedKey(v.Window, k))
+            {
+                _pointerUsed = now;
+                return;
+            }
             var part = v?.Over;
             if (part != null && (part.Item.Dim || !(part.Item.Kind is ModItemKind.Checkbox or ModItemKind.Choice or ModItemKind.Number) || part.Item.Kind == ModItemKind.Number && part.Item.Fixed)) part = null;
             if (part != null && !PointerInUse(now)) part = null;
@@ -1109,7 +1221,7 @@ namespace FFXU.Modding
 
         private static void Withhold(Key key) { if (ScanCode.Of(key) is int scan) GameInput.WithholdUntilReleased(scan); }
 
-        /// <summary>The keys a window names are its own while the pointer is over it: they go to it here, and nowhere else.</summary>
+        /// <summary>The keys a window names are its own while the pointer is over it and in use: they go to it here, and nowhere else.</summary>
         private bool NamedKey(ModWindow w, Keyboard k)
         {
             _namedNow.Clear();
@@ -1124,14 +1236,19 @@ namespace FFXU.Modding
 
         private readonly List<Key> _namedNow = new List<Key>(4);
 
-        private bool PointerInUse(double now)
+        private double Now66 => NowForTest ?? Time.realtimeSinceStartupAsDouble;
+
+        /// <summary>Each frame: a mouse that is elsewhere than in the last one is in use. Where it is first seen is no move.</summary>
+        private void WatchMouse(double now)
         {
-            if (PointerInUseForTest is { } said) return said;
-            if (Mouse.current is not { } mouse) return false;
+            if (Mouse.current is not { } mouse) return;
             var at = mouse.position.ReadValue();
-            if (at != _pointerAt) { _pointerAt = at; _pointerUsed = now; }
-            return now - _pointerUsed < CursorPolicy.HideAfter;
+            if (at == _pointerAt) return;
+            if (!float.IsNaN(_pointerAt.x)) _pointerUsed = now;
+            _pointerAt = at;
         }
+
+        private bool PointerInUse(double now) => PointerInUseForTest ?? (Mouse.current != null && now - _pointerUsed < CursorPolicy.HideAfter);
 
         /// <summary>The option of an open choice an element is of (from 1), or 0.</summary>
         private static int OptionAt(Part part, VisualElement at)

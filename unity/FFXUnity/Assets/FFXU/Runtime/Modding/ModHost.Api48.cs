@@ -67,15 +67,18 @@ namespace FFXU.Modding
                     throw new ScriptRuntimeException($"{where.Format()}: flow node {i + 1} needs an id of 1 to 32 characters");
                 if (graph.Node(id) != null)
                     throw new ScriptRuntimeException($"{where.Format()}: flow node id '{id}' is used twice");
+                string label = Clip(OneLine(Text(nt, "label", id)), ItemTextLength);
+                int w = (int)Clamp(Number(nt, "w", 120), 40, 400);
                 graph.AddNode(new FlowNode
                 {
                     Id = id,
-                    Label = Clip(OneLine(Text(nt, "label", id)), ItemTextLength),
+                    Label = label,
                     Shape = (FlowShape)Choice(nt, "shape", FlowShapeNames, (int)FlowShape.Box, where),
                     Color = modern ? Paint66(nt.Get("color")) : Color(nt, "color", where),
                     Muted = nt.Get("muted").CastToBool(),
-                    W = (int)Clamp(Number(nt, "w", 120), 40, 400),
-                    H = (int)Clamp(Number(nt, "h", 26), 18, 80),
+                    W = w,
+                    // API 66's words are larger: without a height of its own a box is as tall as they need
+                    H = modern && nt.Get("h").IsNil() ? FlowView.HeightFor(label, w) : (int)Clamp(Number(nt, "h", 26), 18, 80),
                 });
             }
             // Both ends of an edge must name a node. In a cut graph an edge to a node that was cut goes with it, and is

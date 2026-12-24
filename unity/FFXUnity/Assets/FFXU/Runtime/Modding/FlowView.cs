@@ -32,6 +32,49 @@ namespace FFXU.Modding
         private Color Own(uint c) => Look != null ? Look.Paint(c) : Rgba(c);
         private int TextUnits => Look != null ? ModUiTheme.MinText : 11;
 
+        // ---- how tall a box must be for its words (API 66) ----------------------------------------------------------
+
+        /// <summary>Lato's widths from the space to '~', in hundredths of the text's size (its hmtx table).</summary>
+        private static readonly byte[] Widths =
+        {
+            26, 27, 37, 58, 58, 80, 71, 20, 27, 27, 42, 58, 23, 37, 24, 45, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 25, 26, 58, 58, 58, 45,
+            84, 68, 65, 67, 76, 58, 57, 73, 76, 28, 42, 66, 51, 93, 76, 80, 60, 80, 63, 54, 59, 74, 68, 104, 65, 62, 60, 31, 45, 31, 58, 46,
+            40, 50, 56, 48, 56, 53, 35, 52, 56, 24, 24, 51, 24, 82, 56, 57, 56, 56, 36, 43, 36, 56, 52, 79, 50, 52, 45, 30, 25, 30, 58,
+        };
+
+        /// <summary>A line's height, the padding and the frame of a box, and what bold adds to each letter, in hundredths of the
+        /// text's size: a box on the lit route has bold words, and the wider frame.</summary>
+        private const float LineUnits = 17f, BoxSides = 10f, BoxEnds = 6f;
+        private const int BoxHeight = 26, BoldAdds = 8;
+
+        /// <summary>
+        /// The height of a box <paramref name="width"/> units wide that shows all of <paramref name="label"/>, lit or not, so a
+        /// new route moves nothing. Worked out from the letters, since the chart is laid out before any of it is on a panel; a
+        /// letter that is not in the table counts as a whole square, which none is wider than by much.
+        /// </summary>
+        internal static int HeightFor(string label, int width)
+        {
+            float room = Math.Max(1f, width - BoxSides), at = 0f, word = 0f, blank = 0f;
+            int lines = 1;
+            for (int i = 0; i <= label.Length; i++)
+            {
+                char c = i < label.Length ? label[i] : ' ';
+                float wide = (c >= ' ' && c <= '~' ? Widths[c - ' '] + BoldAdds : 100 + BoldAdds) * 0.01f * ModUiTheme.MinText;
+                if (c != ' ')
+                {
+                    word += wide;
+                    continue;
+                }
+                if (word > 0f && at > 0f && at + blank + word > room) { lines++; at = 0f; blank = 0f; }
+                at += blank + word;
+                // a word longer than the line goes on under itself; what is lost at each line's end is less than a letter
+                while (at > room) { lines++; at -= Math.Max(1f, room - ModUiTheme.MinText); }
+                blank = wide;
+                word = 0f;
+            }
+            return Math.Max(BoxHeight, (int)Math.Ceiling(lines * LineUnits + BoxEnds));
+        }
+
         private readonly Action<string> _clicked;
         private VisualElement _canvas;
         private readonly List<Button> _boxes = new List<Button>(8);

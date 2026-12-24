@@ -109,6 +109,17 @@ namespace FFXU.Tests
             foreach (string id in ids) Assert.That((Api66Drawn(tall, id).worldBound.size - Api66Drawn(free, id).worldBound.size).magnitude, Is.LessThan(0.9f), id);
         }
 
+        [Test]
+        public void Api66ABareWindowOfAHeightShowsNoScrollbar()
+        {
+            using var s = Api66Items("bare", "{ 'section', id = 's', items = many(6, function(i) return { 'text', 'line ' .. i, id = 't' .. i } end) }, { 'text', 'last', id = 'last' }", "",
+                "bare = true, width = 200, height = 60");
+            s.Tick(6);
+            Assert.That(s.Root().Query<Scroller>().ToList().Where(Api66Seen), Is.Empty);
+            Assert.That(s.Root().layout.height, Is.EqualTo(60f).Within(0.6f));
+            Assert.That(Api66Drawn(s, "last").worldBound.yMin, Is.GreaterThanOrEqualTo(Api66Drawn(s, "t6").worldBound.yMax - 0.6f), "and nothing is drawn over the rest");
+        }
+
         // The cap of the HUD's room is worked out from the height the window would have: its own, whatever it holds.
         [Test]
         public void Api66AHeightIsCappedToTheRoomTheHudLeavesAndStaysSo()
@@ -219,7 +230,7 @@ namespace FFXU.Tests
             foreach (string id in new[] { "lt", "rt" }) Api66WordsFit((Label)Api66Drawn(s, id), id);
             if (oneLine) Assert.That(Api66Drawn(s, "lt").layout.height, Is.LessThan(30f), "there is room for one line");
             Assert.That(Api66Drawn(s, "l").worldBound.xMax, Is.LessThanOrEqualTo(Api66Drawn(s, "r").worldBound.xMin + 0.6f));
-            Api66PressAt(s, Api66Part(s, "c", "mod-check-box"), "the checkbox");
+            Api66PressAt(s, Api66Part(s, "c", "mod-check"), "the checkbox");
             Assert.That(Api66Log("wide"), Is.EqualTo(new[] { "c(true,c)" }));
         }
 
