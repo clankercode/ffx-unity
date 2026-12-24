@@ -1,7 +1,3 @@
-# FFX in Unity
-
-Porting FFX to Unity
-
 ## Related and helpful work and examples
 
 Under <projects>/:
