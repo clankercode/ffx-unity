@@ -73,8 +73,8 @@ again on the same connection, it goes on at once.
   region: after 3 seconds you hear no region, and the Region tab says so until you are in one again. A battle keeps the
   region you were in.
 - A line has up to 200 characters. One that the relay refuses is explained in the window and goes back into the field.
-- **Over the heads**: what a member says in Party or Region stands in place of their name for 6 seconds, cut to 24 letters.
-  Your own lines are in the window only.
+- **Over the heads**: what a member says in Party or Region stands in place of their name for 6 seconds, in quotation marks
+  and cut to 24 letters with them. Your own lines are in the window only.
 - **What you hear**, in Settings › Mods: World chat, Region chat, and direct messages from nobody (as it comes), your
   room or anyone. Until you open them, somebody you write to cannot answer you with one.
 - **Who** lists the players; `/who yu` those whose names start so. Pick one to write to them or to block them.
