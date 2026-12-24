@@ -157,7 +157,8 @@ namespace FFXU.Modding
         /// field of a window has them.</summary>
         private void KeepNameEntryKeys()
         {
-            if (_passwordActive && _texts.Focused == null) NameEntry?.RestoreFocusAfterOverlayClick();
+            // (not to a screen under a question the click just asked: it gets them back when that is over)
+            if (_passwordActive && _texts.Focused == null && !ModKeys.QuestionHasKeys) NameEntry?.RestoreFocusAfterOverlayClick();
         }
 
         /// <summary>After the fields' own tick: the field over the password screen let go, so the screen's box types again.</summary>
@@ -2539,6 +2540,14 @@ namespace FFXU.Modding
         /// </summary>
         private void GamepadScroll()
         {
+            if (ModKeys.QuestionHasKeys)
+            {
+                // the stick scrolls the question, not the window under it; a trigger held since then is no press afterwards
+                _padL2Held = _padR2Held = true;
+                ModWindowInput.SetWheel(false);
+                ModWindowInput.SetPad(false, false, false);
+                return;
+            }
             ModWindowInput.SetWheel(_hover != null && _hover.Shown && Scrolls(_hover));
             // Lane B400 (review): over FFXU's Esc menu alone the overlays count as hidden and a "pc_menu" window is up
             // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
@@ -3012,7 +3021,7 @@ namespace FFXU.Modding
                 if (control == null || !control.wasPressedThisFrame) continue;
                 if (control.keyCode == Key.Escape) continue;
                 _host.WindowKey(w, control.keyCode.ToString());
-                if (!_views.ContainsKey(w)) return;
+                if (!_views.ContainsKey(w) || ModKeys.QuestionHasKeys) return; // closed, or it asked: the next key is the question's
             }
         }
 

@@ -243,7 +243,7 @@ namespace FFXU.Modding
             if (handler == null || m == null || !m.Running || !m.Windows.Contains(w) || !w.Inputs.Contains(input)) return;
             PushState(m);
             m.Args1[0] = DynValue.NewString(input.Text);
-            Invoke(m, handler, m.Args1, EventBudgetMs, what);
+            InvokeByPlayer(m, handler, m.Args1, what);
         }
     }
 }

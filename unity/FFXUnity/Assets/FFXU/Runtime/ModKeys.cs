@@ -36,11 +36,30 @@ namespace FFXU.Runtime
         internal static int Frame => FrameForTest ?? UnityEngine.Time.frameCount;
 
         /// <summary>
-        /// A text field in a mod's window has the keys: nothing else acts on them (the game, FFXU's shortcuts, any
-        /// mod's bound keys, the menus). Still true for the rest of the frame the focus leaves in, so the Esc or Enter
-        /// that ended the typing does nothing else, whichever of UI Toolkit's events and the readers runs first.
+        /// A text field in a mod's window has the keys, or a mod's question (<see cref="QuestionHasKeys"/>): nothing else acts
+        /// on them (the game, FFXU's shortcuts, any mod's bound keys, the menus). Still true for the rest of the frame the
+        /// focus leaves in, so the Esc or Enter that ended the typing does nothing else, whichever of UI Toolkit's events and
+        /// the readers runs first.
         /// </summary>
-        public static bool TextInputFocused => _typing || _typingFrame == Frame;
+        public static bool TextInputFocused => Typing || QuestionHasKeys;
+
+        /// <summary>The text fields alone: for the question itself, and for the bug report's key, which opens over one.</summary>
+        internal static bool Typing => _typing || _typingFrame == Frame;
+
+        // ---- a mod's question (lane ui-api66-wire, API 66) ------------------------------------------------------
+        private static bool _question;
+        private static int _questionFrame = -1;
+
+        /// <summary>A mod's question (<c>ffxu.ui.confirm</c>) is on the screen, or closed in this frame: its keys are nobody
+        /// else's. Every gate asks it through <see cref="TextInputFocused"/>.</summary>
+        internal static bool QuestionHasKeys => _question || _questionFrame == Frame;
+
+        /// <summary>The question box says whether it is open.</summary>
+        internal static void SetQuestion(bool on)
+        {
+            if (_question && !on) _questionFrame = Frame;
+            _question = on;
+        }
 
         /// <summary>The mod windows' view says whether one of their text fields has the keys.</summary>
         internal static void SetTextInput(bool on)
@@ -137,6 +156,6 @@ namespace FFXU.Runtime
         }
 
         /// <summary>For the tests: no keys.</summary>
-        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; _typing = false; _typingFrame = -1; FrameForTest = null; TextInputPad = null; Version++; }
+        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; _typing = false; _typingFrame = -1; _question = false; _questionFrame = -1; FrameForTest = null; TextInputPad = null; Version++; }
     }
 }

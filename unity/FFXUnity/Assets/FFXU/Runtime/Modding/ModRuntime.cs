@@ -543,6 +543,9 @@ namespace FFXU.Modding
             long began = Stopwatch.GetTimestamp();
             try { Tick(); }
             catch (Exception e) { Debug.LogException(e); }
+            // apart from the rest: whatever failed there, a question that holds the player's input is looked at each frame
+            try { TickQuestion(); }
+            catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
             LastFrameBytes = AllocCounter.Since(bytes);
             if (TelemetryProbe.Active)
@@ -728,6 +731,29 @@ namespace FFXU.Modding
             ToastsClearOfWindows();
             WorldLabels62(s, baseHidden || nameEntryOpen || _sphereOpen); // lane B602
         }
+
+        /// <summary>API 66: the question a mod asks (<c>ffxu.ui.confirm</c>): on the game UI's root while a mod of that API runs,
+        /// and gone without an answer as soon as the player cannot see it.</summary>
+        private void TickQuestion()
+        {
+            var question = _host.Question;
+            if (_host.RunsApi66 && Ui.Instance is { } ui && ui.GetComponent<UnityEngine.UIElements.UIDocument>() is { rootVisualElement: { panel: { } } root })
+                question.Attach(root);
+            if (!question.Open) return;
+            var host = GameHost.Instance;
+            question.Tick(host == null || QuestionHidden(host, host.View.Current, _sphereOpen));
+        }
+
+        /// <summary>Whether something covers a mod's question, so that it must go: what hides the mods' windows, less FFXU's own Esc
+        /// menu (the player may have been asked from its Mods page), a loading screen, and the stopped game's screen.</summary>
+        internal static bool QuestionHidden(GameHost host, Snapshot s, bool sphereOpen) =>
+            !host.Started || host.GameStopped || s == null || WindowsCovered(host, s, sphereOpen)
+            || Runtime.Setup.LoadingScreen.Instance is { Shown: true };
+
+        /// <summary>A movie, the map, the developer panel, a save screen or the game's own Esc menu is up.</summary>
+        private static bool WindowsCovered(GameHost host, Snapshot s, bool sphereOpen) =>
+            s.Menus.EscMenu || Runtime.Media.MovieView.Instance is { IsActive: true } || Runtime.RoomMap.MapView.Active || StateOverlay.FullOpen
+            || (host != null && host.Game?.SaveScreen > 0 && !sphereOpen);
 
         private readonly List<FFXU.Runtime.UI.HudKeepOut> _toastKeepOuts = new List<FFXU.Runtime.UI.HudKeepOut>(16);
 
@@ -1065,6 +1091,7 @@ namespace FFXU.Modding
             StopWatching();
             if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
             if (_host != null) { _host.UnloadAll(); _host.WaitNetEnd(500); } // lane B595: a link's Bye goes out before the process does
+            _host?.Question.Dispose();
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();
@@ -1773,8 +1800,7 @@ namespace FFXU.Modding
         /// dialog while hiding on character/aeon rename; API 18 "sphere" windows stay up on the compilation sphere's own
         /// screen, where nothing else shows).</summary>
         private bool BaseWindowsHidden(Snapshot s) =>
-            s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || Runtime.RoomMap.MapView.Active
-            || StateOverlay.FullOpen || (GameHost.Instance?.Game?.SaveScreen > 0 && !_sphereOpen);
+            Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || WindowsCovered(GameHost.Instance, s, _sphereOpen);
 
         /// <summary>The keys mods bound: a press raises that mod's <c>key</c> event (not while a menu or text field has
         /// the keys).</summary>
@@ -1792,7 +1818,7 @@ namespace FFXU.Modding
                 // paused in both and so in neither)
                 if (_windows != null && _windows.TakesKeysOf(e.ModId)) continue;
                 _host.BoundKey(e.ModId, e.Name);
-                if (keys.Count <= i || keys[i] != e) break; // the handler reloaded or released keys
+                if (keys.Count <= i || keys[i] != e || ModKeys.QuestionHasKeys) break; // the handler reloaded or released keys, or asked
             }
         }
 

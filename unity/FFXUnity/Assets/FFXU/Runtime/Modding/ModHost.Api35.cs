@@ -202,7 +202,7 @@ namespace FFXU.Modding
         private string RunToggle(Mod m, ModMenuAction action, string actionId)
         {
             PushState(m);
-            var answer = Ask(m, action.Fn, m.Args0, EventBudgetMs, "menu toggle '" + actionId + "'");
+            var answer = Ask(m, action.Fn, m.Args0, EventBudgetMs, "menu toggle '" + actionId + "'", byPlayer: true);
             if (!m.Running) return m.Error;
             action.Checked = answer.Type == DataType.Boolean ? answer.Boolean : !action.Checked;
             ActionsVersion++; // the page lists the row with its new state
@@ -352,7 +352,7 @@ namespace FFXU.Modding
             if (closeSetting != null) TurnSettingOff(m, closeSetting, w.Id);
             if (onClose == null || !m.Running) return; // a setting's on_change may have stopped the mod
             PushState(m);
-            Invoke(m, onClose, m.Args0, EventBudgetMs, "on_close");
+            InvokeByPlayer(m, onClose, m.Args0, "on_close");
         }
 
         /// <summary>
