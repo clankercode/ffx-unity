@@ -557,11 +557,17 @@ namespace FFXU.Tests
             {
                 ("{ on_ok = fn }", "'title' is missing"), ("{ title = 'x' }", "'on_ok' is missing"),
                 ("{ title = 'x', on_ok = fn, danger = 'yes' }", "'danger' must be true or false"),
+                ("{ title = '', on_ok = fn }", "'title' is blank"), ("{ title = ' ', on_ok = fn }", "'title' is blank"),
+                ("{ title = '\\t\\n ', on_ok = fn }", "'title' is blank"), ("{ title = '\\0', on_ok = fn }", "'title' is blank"),
+                ("{ title = '\u200b', on_ok = fn }", "'title' is blank"), ("{ title = ' \u200d \u3164', on_ok = fn }", "'title' is blank"),
+                ("{ title = '\U000E0044\U000E0045', on_ok = fn }", "'title' is blank"), ("{ title = (' '):rep(300) .. 'x', on_ok = fn }", "'title' is blank"),
             })
             {
                 Assert.That(_check.CheckQuestion(Lua(spec), _unknown), Is.False, spec);
                 Assert.That(_check.Error, Is.EqualTo("ffxu.ui.confirm: " + error));
             }
+            Assert.That(_check.CheckQuestion(Lua("{ title = 7, on_ok = fn }"), _unknown), Is.True, "a number is text, as everywhere in Lua");
+            Assert.That(_check.CheckQuestion(Lua("{ title = '\u200bDelete?', on_ok = fn }"), _unknown), Is.True, "there are words in it");
             _check.CheckQuestion(Lua("{ title = 'x', on_ok = fn, colour = 'red' }"), _unknown);
             Assert.That(_log, Is.EqualTo(new[] { "ffxu.ui.confirm: unknown field 'colour'" }));
         }
