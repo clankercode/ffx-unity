@@ -357,6 +357,7 @@ pub unsafe extern "C" fn ffxu_request_battle_leave(g: *mut Game) -> i32 {
 pub unsafe extern "C" fn ffxu_request_battle_force_end(g: *mut Game) -> i32 {
     unsafe {
         with_game(g, |g| {
+            crate::overdrive_sync::leave(); // lane mp-overdrive: as the leave before it
             i32::from(g.enqueue_boundary_job(|exec| {
                 let still = crate::summon_trace::still_updates();
                 crate::battle_sync::leaving(&mut exec.mem(), |m| crate::battle::force_end_battle(m, still))
