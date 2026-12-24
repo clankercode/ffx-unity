@@ -1149,6 +1149,58 @@ namespace FFXU.Tests
             Assert.That(most, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
         }
 
+        /// <summary>
+        /// The same with as many party lines held as are kept, a line over every head and another region that counts in one of
+        /// the frames around the join: letting go of the old room's lines took work for each of them, which nothing counted.
+        /// </summary>
+        [Test]
+        public void AJoinWithAllTheLinesOfAnotherRoomHeldStaysUnderTheFreeSteps([Values(16, 1100)] int ms, [Values] bool leftInTheSameFrame)
+        {
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player with a long name " + i)).ToArray();
+            uint[] ids = more.Select(m => m.Id).Append(7u).ToArray();
+            string words = new string('w', 192);
+            long most = 0;
+            string at = "";
+            for (int off = 0; off < 7; off++)
+            {
+                using var p = new Player(_dir);
+                p.Stand();
+                ulong mid = 1, seq = 1;
+                byte[] Line(byte scope, byte flags, uint from, string text) => Said(scope, mid++, text, from, "Player with a long name " + from, flags, seq++);
+                p.Join("BCDF", more);
+                p.Frames(20);
+                p.Key();
+                p.Pick("scope", "0");
+                for (int round = 0; round < 8; round++)
+                {
+                    for (int i = 0; i < 200; i += 8) { p.Say(Enumerable.Range(0, 8).Select(_ => Line(Party, 0, 20, "w")).ToArray()); p.Frames(2); }
+                    p.Say(ids.Select(id => PoseOf(id, seq++)).ToArray());
+                    p.Frames(20);
+                    Assert.That(p.Kept(Party).Length, Is.EqualTo(200));
+                    p.Place(round % 2 == 0 ? 20 : 30);
+                    p.Frame();
+                    double since = p.Now;
+                    while (p.Now < since + 1500) p.Frame();
+                    p.Say(ids.Select(id => Line(Party, 0, id, "over the head")).ToArray());
+                    if (!leftInTheSameFrame) p.Say(FakeRelay.RoomLeft(0));
+                    while (p.Now + 16 < since + 3000 - off * 16 - (ms - 16)) p.Frame();
+                    p.MostSteps = 0;
+                    p.Dialer.Say(p.Link, Enumerable.Range(0, round * 3).Select(n => n % 3 == 0 ? Line(World, 0, 20, words) : PoseOf(ids[n % ids.Length], seq++)).ToArray());
+                    if (leftInTheSameFrame) p.Dialer.Say(p.Link, FakeRelay.RoomLeft(0));
+                    p.Dialer.Say(p.Link, new[] { Player.Room(round % 2 == 0 ? "BCDG" : "BCDF", more) }
+                        .Concat(Enumerable.Range(0, 50).Select(_ => Line(Party, 1, 20, words))).Append(FakeRelay.ReplayDone(0))
+                        .Concat(Enumerable.Range(0, 50).Select(_ => Line(World, 1, 20, words)))
+                        .Concat(Enumerable.Range(0, 60).Select(i => PoseOf(ids[i % ids.Length], seq++, model: (ushort)(i % 7)))).ToArray());
+                    p.Frame(ms);
+                    p.Frames(80);
+                    if (p.MostSteps > most) (most, at) = (p.MostSteps, $"region {off} frames later, round {round}");
+                    Assert.That(p.Kept(Party).Length, Is.EqualTo(50), "the new room's lines alone");
+                }
+            }
+            TestContext.Out.WriteLine($"joined with 200 lines held, {ms} ms, left in the same frame {leftInTheSameFrame}: most {most} steps ({at})");
+            Assert.That(most, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
         // ---- over the heads ------------------------------------------------------------------------------------------
 
         private static byte[] PoseOf(uint member, ulong seq, byte state = 0, ushort model = 2) => FakeRelay.Relayed(member, 1, 1, seq, FakeRelay.Body(1, w =>
