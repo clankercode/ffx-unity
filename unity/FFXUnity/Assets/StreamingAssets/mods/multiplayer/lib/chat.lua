@@ -355,10 +355,11 @@ talk.__index = talk
 function chat.new(send, changed)
   chat.talk = setmetatable({ send = send, changed = changed or function() end, on = false, asked = false, able = false, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
-  chat.talk.blocked, chat.talk.unswept, chat.talk.names, chat.talk.named = {}, {}, {}, 0
-  for _, name in pairs(type(ffxu.store.chat_blocked) == "table" and ffxu.store.chat_blocked or {}) do
-    if type(name) == "string" then chat.talk.blocked[name:lower()] = name end
-  end
+  chat.talk.unswept, chat.talk.names, chat.talk.named = {}, {}, 0
+  -- The names blocked, across restarts: the handle by the name in lower case. The store keeps the table as it is used, and how
+  -- many there are, so that loading the mod, a block and its end walk no list, however long it is.
+  if type(ffxu.store.chat_blocked) ~= "table" then ffxu.store.chat_blocked, ffxu.store.chat_blocked_count = {}, 0 end
+  chat.talk.blocked = ffxu.store.chat_blocked
   chat.talk:strangers()
   chat.talk:forget()
   return chat.talk
@@ -370,7 +371,10 @@ end
 local KNOWN, BLOCKS, PARTNERS = 1024, 256, 6
 
 -- A new session: nobody is known by id, and no block of ours is with the relay.
-function talk:strangers() self.known, self.met_count, self.blocks, self.found, self.listing, self.waiting = {}, 0, {}, nil, nil, {} end
+function talk:strangers()
+  self.known, self.met_count, self.found, self.listing, self.waiting = {}, 0, nil, nil, {}
+  self.blocks, self.told = {}, {} -- the ids the relay blocks for us, and which of them a name had
+end
 
 -- An id and its handle, from anything that names both. A block is kept by name, so the relay hears of it here.
 function talk:met(id, handle)
@@ -385,7 +389,10 @@ function talk:met(id, handle)
     if self.named >= KNOWN then self.names, self.named = {}, 0 end
     self.names[name], self.named = handle, self.named + 1
   end
-  if self.blocked[name] and not self.blocks[id] and self.send({ type = "Block", id = id, on = 1 }) then self.blocks[id] = name end
+  if self.blocked[name] and not self.blocks[id] and self.send({ type = "Block", id = id, on = 1 }) then
+    local ids = self.told[name] or {}
+    self.blocks[id], self.told[name], ids[#ids + 1] = true, ids, id
+  end
 end
 
 -- The known player whose handle a text starts with, the longest such handle (one may have spaces), and the text after it.
@@ -418,21 +425,21 @@ function talk:heard_of(name) return self.names[name:lower()] or self.blocked[nam
 
 -- Blocks a name or lifts its block, here and across restarts. Nil, or why not.
 function talk:block(handle, on)
-  local name, kept = handle:lower(), {}
-  for n, h in pairs(self.blocked) do if n ~= name then kept[#kept + 1] = h end end
-  if on and #kept >= BLOCKS then return "Your block list is full." end
-  if not on and not self.blocked[name] then return handle .. " is not blocked." end
-  if on then kept[#kept + 1] = handle end
-  self.blocked[name] = on and handle or nil
-  ffxu.store.chat_blocked = kept
+  local name = handle:lower()
+  local was, count = self.blocked[name] ~= nil, tonumber(ffxu.store.chat_blocked_count) or 0
   if on then
+    if not was and count >= BLOCKS then return "Your block list is full." end
+    self.blocked[name], ffxu.store.chat_blocked_count = handle, was and count or count + 1
     for scope in pairs(self.lines) do self.unswept[scope] = true end
     if self.known[name] then self:met(self.known[name].id, handle) end
     for i = #self.partners, 1, -1 do if self.partners[i].handle:lower() == name then table.remove(self.partners, i) end end
     if self.partner and self.partner.handle:lower() == name then self.partner = nil end
   else
-    for id, blocked in pairs(self.blocks) do
-      if blocked == name and self.send({ type = "Block", id = id, on = 0 }) then self.blocks[id] = nil end
+    if not was then return handle .. " is not blocked." end
+    self.blocked[name], ffxu.store.chat_blocked_count = nil, count - 1
+    local ids = self.told[name] or {}
+    for i = #ids, 1, -1 do
+      if self.send({ type = "Block", id = ids[i], on = 0 }) then self.blocks[table.remove(ids, i)] = nil end
     end
   end
   self.changed()

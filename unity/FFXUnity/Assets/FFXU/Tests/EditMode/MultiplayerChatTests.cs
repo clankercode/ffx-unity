@@ -768,6 +768,42 @@ namespace FFXU.Tests
             Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
         }
 
+        /// <summary>Blocks as many names as the list takes less <paramref name="room"/>, without a word in a scope.</summary>
+        private static void BlockMany(Player p, int room = 0) => p.Mod.Script.DoString(
+            "local t = require('lib.chat').talk for i = 1, 256 - " + room + " do local why = t:block('Somebody number ' .. i, true) if why then error(why) end end");
+
+        /// <summary>Loading read every stored name: 26,349 steps with a full list. All of them count from the first line on.</summary>
+        [Test]
+        public void LoadingWithAFullBlockListStaysUnderTheFreeSteps()
+        {
+            using (var p = new Player(_dir)) BlockMany(p);
+            var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0) { StoreFolder = Path.Combine(_dir, "stores") };
+            host.LoadAll(Path.Combine(_dir, "mods"), Bundled);
+            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            long steps = host.Find(Id).Budget.Steps;
+            host.UnloadAll();
+            TestContext.Out.WriteLine($"with 256 names blocked the mod loads in {steps} steps");
+            using (var p = new Player(_dir))
+            {
+                p.Say(Enumerable.Range(1, 256).Select(i => Said(World, (ulong)i, "hello", (uint)(100 + i), (i % 2 == 0 ? "Somebody number " : "SOMEBODY number ") + i, seq: (ulong)i)).ToArray());
+                p.Frames(80);
+                Assert.That(p.Kept(World), Is.Empty, "none was forgotten, the first line of each");
+                Assert.That(p.Chat().Count(h => h.StartsWith("15", StringComparison.Ordinal)), Is.EqualTo(256), "and the relay is told of each");
+                p.Say(Said(World, 1000, "me too", 7, seq: 1000));
+                p.Key();
+                Submit(p, "/block yuna");
+                Assert.That(p.Kept(World).Last(), Is.EqualTo("* Your block list is full."));
+                Submit(p, "/block somebody number 9");
+                Assert.That(p.Kept(World).Last(), Is.EqualTo("* Blocked SOMEBODY number 9."), "a name that is on it takes no more room");
+                Submit(p, "/unblock somebody number 9");
+                Submit(p, "/block yuna");
+                Assert.That(p.Kept(World).Last(), Is.EqualTo("* Blocked Yuna."), "room again");
+                p.Frames(5);
+                Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            }
+            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
         [Test]
         public void ChatIsAskedForOnlyWhenThePlayerTurnedItOn()
         {
@@ -2006,6 +2042,52 @@ namespace FFXU.Tests
             Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             foreach (int scope in new[] { 0, 1, 2, 3 }) Assert.That(p.Kept(scope).Count(l => l.StartsWith("Player number 20", StringComparison.Ordinal)), Is.EqualTo(0));
             Assert.That(p.Kept(World).Length, Is.EqualTo(100));
+        }
+
+        /// <summary>
+        /// A /block that takes frames to tidy, with a list that is full but for one name and everybody walking and talking: it walked
+        /// the whole list in a step that is counted as one line, and the mod was stopped. The same for /unblock, with all of them met.
+        /// </summary>
+        [Test]
+        public void ABlockWithALongBlockListStaysUnderTheFreeSteps([Values] bool met)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            string name = string.Concat(Enumerable.Repeat("\u00e9 ", 15)) + "x";
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, i == 20 ? name : "Player number " + i)).ToArray();
+            p.Join("BCDF", more);
+            p.Frames(60);
+            BlockMany(p, room: 1);
+            ulong seq = 1;
+            for (int i = 1; met && i < 256; i += 5)
+            {
+                p.Say(Enumerable.Range(i, 5).Select(n => Said(World, seq, "x", (uint)(1000 + n), "Somebody number " + n, seq: seq++)).ToArray());
+                p.Frames(3);
+            }
+            p.Key();
+            Assert.That(p.Chat().Count(h => h.StartsWith("15", StringComparison.Ordinal)), Is.EqualTo(met ? 255 : 0));
+            // in a quiet room, where nothing else hides what they take (the least of a few rounds: once a second a table of pings is read)
+            long quiet = long.MaxValue;
+            for (int round = 0; round < 6; round++)
+            {
+                p.Frames(20);
+                p.MostSteps = 0;
+                foreach (string command in new[] { "/block ", "/unblock " }) { Submit(p, command + name); p.Frames(12); }
+                quiet = Math.Min(quiet, p.MostSteps);
+                Assert.That(p.Chat(), Is.EqualTo(new[] { Block(20, 1), Block(20, 0) }));
+            }
+            p.MostSteps = 0;
+            for (int i = 0; i < 400; i++)
+            {
+                p.Dialer.Say(p.Link, more.Select(m => PoseOf(m.Id, seq++)).Concat(Enumerable.Range(0, 3 + i % 4).Select(n => Said(n % 2 == 0 ? World : Party, seq, "a line of words", more[n + 1].Id, more[n + 1].Name, seq: seq++))).ToArray());
+                if (i % 10 == 5) Submit(p, (i % 20 == 5 ? "/block " : "/unblock ") + name);
+                p.Frame(33);
+            }
+            p.Frames(60);
+            TestContext.Out.WriteLine($"/block and /unblock in a flood, 255 names blocked, met {met}: most {p.MostSteps} steps, in a quiet room {quiet}");
+            Assert.That(quiet, Is.LessThan(6000), "as with nobody blocked");
+            Assert.That(p.Chat().Where(h => h.StartsWith("15", StringComparison.Ordinal)), Is.EqualTo(Enumerable.Range(0, 40).Select(i => Block(20, (byte)(1 - i % 2)))), "each was done");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
         }
 
         [Test]
