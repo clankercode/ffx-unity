@@ -2151,6 +2151,32 @@ end
             TestContext.Out.WriteLine($"{members} others and {watchers} watchers, given {most}: most {worst} steps in a tick (LEAST {least}, WORK {work})");
         }
 
+        /// <summary>What seven new poses add to a tick is no more than what they add to its count, API 69's 24 each included:
+        /// the spare of the other prices must not hide it.</summary>
+        [Test]
+        public void ANewPoseIsCountedAtItsPrice()
+        {
+            var host = LoadPriced("walking = true");
+            var lua = host.Find(Id).Script;
+            var all = Everybody.Take(7).ToArray();
+            Join(lua, all.Skip(1).ToArray());
+            (long Steps, double Counted) Tick(bool poses)
+            {
+                long steps = Steps(host, 1, _ =>
+                {
+                    if (poses) Hear(lua, all.Select((id, k) => Pose(id, (byte)(k + 1), (ushort)(0x2002 + k), k)).ToArray());
+                    lua.DoString("room:newest(Pose.CHANNEL, heard)");
+                }).Most;
+                return (steps, lua.Globals.Get("counted").Number);
+            }
+            for (int i = 0; i < 30; i++) Tick(true);
+            Assert.That(Get(lua, "whole(npc)"), Is.EqualTo("1 2 3 4 5 6 7"));
+            var moved = Tick(true);
+            var still = Tick(false);
+            TestContext.Out.WriteLine($"seven new poses: {moved.Steps - still.Steps} steps more, {moved.Counted - still.Counted} counted");
+            Assert.That(moved.Steps - still.Steps, Is.GreaterThan(7 * 24).And.LessThanOrEqualTo(moved.Counted - still.Counted));
+        }
+
         /// <summary>When there is not enough for all, each gets a turn: nobody who changes all the time keeps the others out.</summary>
         [Test]
         public void WhoFoundNoRoomInATickIsFirstInTheNext()
