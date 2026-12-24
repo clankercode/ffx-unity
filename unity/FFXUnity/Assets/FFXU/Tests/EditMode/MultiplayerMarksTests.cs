@@ -652,6 +652,57 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void HostileMarksChangeNothingAndStopNothing()
+        {
+            using var p = new Player(_dir);
+            p.Say(p.From(7, 6, Mark(Set, 1, x: 1)));
+            float nan = float.NaN, inf = float.PositiveInfinity;
+            var bad = new List<byte[]>
+            {
+                Mark(Set, 2, x: nan), Mark(Set, 2, y: inf), Mark(Set, 2, z: -inf), Mark(Set, 2, x: 1e6f), Mark(Set, 2, ttl: 8), Mark(Clear, 2, ttl: 8),
+                Mark(Ping, 2, ttl: 255), Mark(Ping, 2, x: nan), Mark(3, 2, ttl: 0), Mark(255, 2), Mark(Set, 2, kind: 2), Mark(Set, 2, size: 1000), new byte[0],
+            };
+            for (int size = 1; size < 23; size++) bad.Add(Mark(Clear, 2, size: size));
+            foreach (byte[] b in bad)
+            {
+                p.Say(p.From(7, 6, b));
+                Assert.That((p.Markers, Labels(p)), Is.EqualTo(("waypoint-7", "Waypoint Yuna 7 1,0,0")), FakeRelay.Hex(b.Take(23).ToArray()));
+            }
+            p.Say(p.From(99, 6, Mark(Set, 1)), p.From(9, 6, Mark(Set, 1, x: 5)), p.From(0, 6, Mark(Ping, 1)));
+            p.Frames(5);
+            Assert.That(p.Markers, Is.EqualTo("waypoint-7"), "a stranger's, and what claims to be ours");
+            p.Say(p.From(7, 6, Mark(Set, 2, x: 2)));
+            Assert.That(Labels(p), Is.EqualTo("Waypoint Yuna 7 2,0,0"), "and none of them used up a number");
+        }
+
+        /// <summary>A mark has no text of its own: it carries its member's name, whatever a relay lets through as one.</summary>
+        [Test]
+        public void AnOversizedNameIsCutOnTheMapAndInTheField()
+        {
+            using var p = new Player(_dir);
+            p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(7, "<b>\n" + new string('x', 900), 0xBA68C8FF)));
+            p.Say(p.Walk(7, 1), p.From(7, 6, Mark(Set, 1, x: 1)), p.From(7, 6, Mark(Ping, 2, x: 2, style: 1)));
+            p.Frames(5);
+            Assert.That(p.Markers, Is.EqualTo("ping-7 player-7 waypoint-7"));
+            Assert.That(p.Host.Markers.Markers.Select(m => m.Marker.Label.Length), Is.All.LessThanOrEqualTo(24));
+            Assert.That(p.Host.WorldLabels.Labels.Select(l => l.Text.Length), Is.All.LessThanOrEqualTo(ModHost.WorldLabelMaxLength));
+            Assert.That(p.Host.WorldLabels.Labels.Select(l => l.Text), Has.None.Contains("\n"));
+        }
+
+        [Test]
+        public void AMarkTheFullMapRefusesComesWhenThereIsRoom()
+        {
+            using var p = new Player(_dir);
+            for (int i = 0; i < ModMarkerRegistry.MaxMarkers62; i++) p.Host.Markers.Set("another", "m" + i, 7, default);
+            p.Say(p.From(7, 6, Mark(Set, 1, x: 1)));
+            p.Frames(5);
+            Assert.That((p.Marker("waypoint-7"), Labels(p)), Is.EqualTo(((ModMapMarker)null, "Waypoint Yuna 7 1,0,0")), "in the field it stands");
+            p.Host.Markers.ClearMod("another");
+            p.Frames(4, 300);
+            Assert.That(p.Markers, Is.EqualTo("waypoint-7"));
+        }
+
+        [Test]
         public void AWaypointSetBeforeWeCameIsThereWhenWeJoin()
         {
             using var p = new Player(_dir, join: false);
@@ -734,6 +785,128 @@ namespace FFXU.Tests
             using var q = new Player(_dir, true, "Comma", "Semicolon");
             Assert.That(q.Services.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0" }));
             Assert.That(q.Services.Toasts.Single(), Is.EqualTo("Multiplayer keys: ping [9], waypoint [0]"), "the player is told which");
+        }
+
+        // ---- what a frame takes --------------------------------------------------------------------------------------------
+
+        private const string Bench = @"
+Marks, Room, proto = require('lib.marks'), require('lib.room'), require('lib.proto')
+room = Room.new{ decode = function() end, encode = function() end }
+avatars = { figures = {}, last = {}, here = 7, seen = 0 }
+marks = Marks.new(room, avatars, function() return true end, function() return clock end)
+clock, here, bits, most, counted = 0, 7, 0, 1e9, 0
+function members(n)
+  local list = {}
+  for i = 1, n do list[i] = { id = i, name = 'Player number ' .. i, color = 0x4FC3F7FF, ready = 0, role = 0, spectator = i > 8, ping_ms = 0 } end
+  room:take{ type = 'RoomJoined', code = 'BCDF', name = '', mode = 4, max_players = 8, host = 1, you = 1, settings = '{}', members = list }
+  avatars.seen = room.version
+end
+function hear(body) if room:skim(body) and marks.inbox.any then marks:sort(body) end end
+ffxu.on('frame', function()
+  local cost = marks:cost()
+  counted = marks:tick(clock, here, bits, 0, most)
+end)
+";
+
+        /// <summary>Anything that may happen, in any order: no tick takes more steps than it says, or does more than it may.</summary>
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void EveryTickCountsAtLeastTheStepsItTakes(int seed)
+        {
+            var lua = Libraries(Bench, out var host);
+            var random = new System.Random(seed);
+            var mod = host.Find(Id);
+            void Do(string code) => lua.DoString(code);
+            string N(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Do("members(16)");
+            long over = long.MinValue, most = 0;
+            string what = "", worst = "";
+            for (int frame = 0; frame < 6000; frame++)
+            {
+                what = "";
+                Do("clock = clock + 16");
+                for (int n = random.Next(4); n > 0; n--)
+                {
+                    int id = 2 + random.Next(16), x = random.Next(100);
+                    switch (random.Next(11))
+                    {
+                        case 0: case 1: case 2: case 3:
+                            Do($"for i = 2, 8 do avatars.last[i] = {{ t = clock, room = 7, x = {x} + i, y = 0, z = clock % 50, facing = {N(random.NextDouble() * 6 - 3)} }} " +
+                               "avatars.figures[i] = avatars.figures[i] or { name = 'P' .. i, color = 0xFF00FFFF, visible = true } end");
+                            what += "poses "; break;
+                        case 4: Do($"if avatars.figures[{id}] then avatars.figures[{id}].visible = {(x < 50 ? "true" : "false")} end"); what += "visible "; break;
+                        case 5: case 6: case 7:
+                            lua.Call(lua.Globals.Get("hear"), DynValue.NewString(FakeRelay.Text(FakeRelay.Relayed((uint)id, 6, 0, 1,
+                                Mark((byte)random.Next(3), (ushort)frame, (ushort)(random.Next(10) == 0 ? 8 : 7), x, 0, x, style: (byte)random.Next(2))))));
+                            what += "mark "; break;
+                        case 8: Do($"room.members[{Math.Min(id, 16)}].name = 'Another name {x}' room.version = room.version + 1 avatars.seen = room.version"); what += "record "; break;
+                        case 9: if (random.Next(8) == 0) { Do("here = 15 - here avatars.here = here"); what += "door "; } break;
+                        case 10: if (random.Next(8) == 0) { Do("bits = 1 - bits"); what += "battle "; } break;
+                    }
+                }
+                int may = random.Next(4) == 0 ? random.Next(3000) : 1000000;
+                Do("most = " + may);
+                host.BeginFrame();
+                host.Fire(ModEvent.Frame, 0.016);
+                Assert.That(mod.Running, Is.True, mod.Error);
+                double counted = lua.Globals.Get("counted").Number;
+                long steps = mod.Budget.Steps;
+                Assert.That(counted, Is.LessThanOrEqualTo(Math.Max(may, 370)), "it keeps to what it may: " + what);
+                Assert.That(host.WorldLabels.Labels.Count, Is.LessThanOrEqualTo(16));
+                most = Math.Max(most, steps);
+                if (steps - (long)counted > over) { over = steps - (long)counted; worst = $"{steps} for {counted}: {what}"; }
+            }
+            TestContext.Out.WriteLine($"marks alone, seed {seed}: most {most} steps; nearest to what was counted: {over} over, {worst}");
+            Assert.That(over, Is.LessThanOrEqualTo(0), worst);
+        }
+
+        /// <summary>
+        /// A full room of sixteen, all walking, while everybody sends marks as fast as the relay lets them (300 messages a second
+        /// each), at 10 and 30 frames a second: the window open, records changing, us going through doors.
+        /// </summary>
+        [Test]
+        public void AFloodOfMarksNeverStopsTheMod([Values(10, 30)] int fps, [Values(1, 15)] int senders, [Values] bool leaving)
+        {
+            using var p = new Player(_dir, join: false);
+            uint[] ids = new uint[] { 7, 20, 21, 22, 23, 24, 25 }.Concat(Enumerable.Range(40, 8).Select(i => (uint)i)).ToArray();
+            FakeRelay.Member Of(uint id, int n = 0) => new FakeRelay.Member(id, "Player number " + id, 0x4FC3F7FF, (byte)(id >= 40 ? 1 : 0)) { Ready = (byte)(n % 2) };
+            p.Join(ids.Skip(1).Select(id => Of(id)).ToArray());
+            p.Frames(20);
+            p.MostSteps = 0;
+            int markers = 0, labels = 0, seen = 0;
+            for (int i = 0, n = 0; i < 20 * fps; i++)
+            {
+                p.Leader(i * 0.5f);
+                if (i % (3 * fps) == 0) p.State.Map = 15 - p.State.Map;
+                p.Dialer.Say(p.Link, ids.Select(id => p.Walk(id, i + id, i, i % 3, (ushort)p.State.Map)).ToArray());
+                for (int k = 0; k < 300 / fps * senders && p.Link.Stats().Waiting < 300; k++, n++)
+                {
+                    uint id = ids[n % senders];
+                    p.Dialer.Say(p.Link, (n / senders % (leaving ? 11 : 9)) switch
+                    {
+                        0 => FakeRelay.MemberUpdated(Of(id, n)),
+                        1 => p.From(id, 6, Mark(x: float.NaN)),
+                        2 => p.From(id, 6, Mark(size: 100)),
+                        3 => p.From(id, 6, Mark(Clear, (ushort)n)),
+                        9 => FakeRelay.MemberLeft(id, 0),
+                        10 => FakeRelay.MemberJoined(Of(id, n)),
+                        4 or 5 => p.From(id, 6, Mark(Set, (ushort)n, (ushort)p.State.Map, n % 500, 0, n % 300)),
+                        _ => p.From(id, 6, Mark(Ping, (ushort)n, (ushort)p.State.Map, n % 500, 0, n % 300, style: (byte)(n % 3))),
+                    });
+                }
+                if (i % 7 == 0) p.Host.BoundKey(Id, i % 2 == 0 ? "ping" : "waypoint");
+                p.Frame(1000.0 / fps);
+                Assert.That(p.Link.Over, Is.False);
+                markers = Math.Max(markers, p.Host.Markers.CountForMod(Id));
+                labels = Math.Max(labels, p.Host.WorldLabels.CountForMod(Id));
+                if (p.Markers.Contains("ping-7") || p.Markers.Contains("waypoint-7")) seen++;
+            }
+            TestContext.Out.WriteLine($"a flood of marks from {senders} of 16, leaving {leaving}, {fps} fps: most {p.MostSteps} steps, {markers} markers, {labels} labels, a mark of 7 seen in {seen} of {20 * fps} frames");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(markers, Is.InRange(1, 23), "seven arrows, eight pings and eight waypoints");
+            Assert.That(labels, Is.InRange(1, 16));
+            Assert.That(seen, Is.GreaterThan(leaving ? 0 : 5 * fps), "and marks are still read");
         }
     }
 }
