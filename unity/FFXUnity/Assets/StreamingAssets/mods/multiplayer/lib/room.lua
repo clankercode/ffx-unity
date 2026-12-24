@@ -82,9 +82,11 @@ function room:open(channel, kind, most)
   self.opened[channel] = { kind = kind, most = most, any = false, at = 0 }
 end
 
--- Opens one of the DROPPED channels, whose messages are all read, in the relay's order, with everything else of the room: to send on, and to
--- hear by the event "battle". look(id, body) is asked as each comes: false drops it. Nil: it is dropped again, as before.
-function room:listen(channel, look) self.ordered[channel] = look end
+-- Opens one of the DROPPED channels, whose messages are all read, in the relay's order, with everything else of the room:
+-- to send on, and to hear by the event "battle". by = { look, sizes, long, deaf }: a body whose length is in `sizes` or at
+-- least `long`, of a member who is not in `deaf`, is shown to look(id, body) as it comes, and false drops it; all others
+-- are dropped at little cost. Nil: everything is dropped again, as before.
+function room:listen(channel, by) self.ordered[channel] = by end
 
 -- May a message on an opened channel wait to be read?
 function room:waits(channel) return self.opened[channel].any end
@@ -245,8 +247,9 @@ local PAYLOAD = 28
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes. A body on an opened channel waits for room:newest instead, in place of its sender's last (a third true
--- says so). Of FFXU's own channel one short relay a member and stay gets through, whatever is in it. Else false, its type,
--- and the u32 after it: the player's id in every message about one member (none for one on a channel read in order).
+-- says so, and that one on a channel somebody listens to was looked at). Of FFXU's own channel one short relay a member
+-- and stay gets through, whatever is in it. Else false, its type, and the u32 after it: the player's id in every
+-- message about one member (none for one on a channel read in order).
 function room:skim(body)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
   local kind, a, b, c, d, channel = body:unicode(1, 6)
@@ -260,10 +263,17 @@ function room:skim(body)
       return true, kind, true
     elseif DROPPED[channel] then
       -- (only these are ever listened to, so that no other channel's flood pays for the question)
-      local look = self.ordered[channel]
-      -- (without the id: a MemberLeft lets go of what waits of its member, and what they said in a battle still counts)
-      if look and id and look(id, body) then return false, kind end
+      local by = self.ordered[channel]
       self.dropped = self.dropped + 1
+      if by then
+        local size = #body
+        if id and not by.deaf[id] and (by.sizes[size] or size >= by.long) and by.look(id, body) then
+          self.dropped = self.dropped - 1
+          -- (without the id: a MemberLeft lets go of what waits of its member, and what they said in a battle still counts)
+          return false, kind
+        end
+        return true, kind, true
+      end
     else self.ignored = self.ignored + 1 end
     return true, kind
   end
@@ -307,7 +317,9 @@ end
 -- room:listen).
 function room:relay(channel, target, flags, payload)
   if not self.code then return nil, "not in a room" end
-  if not (room.SENT[channel] or self.opened[channel] or self.ordered[channel]) then return nil, "this version sends nothing on channel " .. channel end
+  if not (room.SENT[channel] or self.opened[channel] or self.ordered[channel]) then
+    return nil, "this version sends nothing on channel " .. channel
+  end
   return { type = "Relay", channel = channel, target = target, flags = flags, payload = payload }
 end
 

@@ -5,8 +5,8 @@ local hud = {}
 hud.__index = hud
 
 local WINDOW = "battle"
--- Drawn when something changed or a second of the turn's time went by, at most this often.
-local DRAW_MS = 200
+-- Drawn when something changed or a second of the turn's time went by, at most this often; after a busy frame less.
+local DRAW_MS, BUSY_DRAW_MS = 200, 1000
 -- With this few seconds left the time is shown in red.
 local HURRY = 10
 
@@ -20,9 +20,9 @@ function hud:close()
 end
 
 -- Is it to be drawn, or taken away, now?
-function hud:due(now)
+function hud:due(now, busy)
   if not self.battle:shows() then return self.open end
-  if now - self.drawn_ms < DRAW_MS then return false end
+  if now - self.drawn_ms < (busy and BUSY_DRAW_MS or DRAW_MS) then return false end
   return self.dirty or not self.open or self.battle:seconds() ~= self.seconds
 end
 
