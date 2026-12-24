@@ -39,10 +39,10 @@ namespace FFXU.Tests
             }
             public string WarpRefusal;
             public readonly List<(int, int)> Warps = new List<(int, int)>();
-            public string FieldWarp(int room, int entrance) { Warps.Add((room, entrance)); return WarpRefusal; }
+            public virtual string FieldWarp(int room, int entrance) { Warps.Add((room, entrance)); return WarpRefusal; }
             public FfxGame.EncounterZone Zone;
             public int Asked = -1;
-            public FfxGame.EncounterZone EncounterZone(int room) { Asked = room; return Zone; }
+            public virtual FfxGame.EncounterZone EncounterZone(int room, out string why) { Asked = room; why = null; return Zone; }
             public void Release()
             {
                 if (Now.Left > 0) Started++;
@@ -609,6 +609,49 @@ namespace FFXU.Tests
         }
 
         // ---- the native side ---------------------------------------------------------------------------------------------
+
+        /// <summary>The runtime's side with a native library that answers what a test says, read as <see cref="FfxGame"/>
+        /// reads it.</summary>
+        private sealed class NativeServices : Services
+        {
+            public int Answer;
+            public string Text = "";
+            private int Ask(byte[] buffer, uint capacity)
+            {
+                byte[] text = System.Text.Encoding.UTF8.GetBytes(Text + "\0");
+                Assert.That(text.Length, Is.LessThanOrEqualTo(capacity));
+                text.CopyTo(buffer, 0);
+                return Answer;
+            }
+            public override FfxGame.EncounterZone EncounterZone(int room, out string why) => FfxGame.ReadZone(Ask, out why);
+            public override string FieldWarp(int room, int entrance) => FfxGame.ReadWarp(Ask);
+        }
+
+        private void AskNative(string call, int answer, string text, string said)
+        {
+            Use(new NativeServices { Answer = answer, Text = text });
+            _host.State.SceneBits = 0;
+            Load("say('loaded') ffxu.on('update', function() say('answer', " + call + ") end)");
+            for (int i = 1; i <= 2; i++) // a stopped mod would not answer again
+            {
+                _host.Fire(ModEvent.Update);
+                Assert.That(_host.Find("enc-mod").Running, Is.True, _host.Find("enc-mod").Error);
+                Assert.That(_services.Logs.FindAll(l => l == "answer " + said), Has.Count.EqualTo(i), string.Join(" | ", _services.Logs));
+            }
+        }
+
+        [TestCase(-1, "panic in native plugin", "nil panic in native plugin")]
+        [TestCase(-1, "", "nil native text call failed")]
+        [TestCase(15, "{\"ready\":false}", "nil the game's tables cannot be read now")]
+        public void AFaultInANativeZoneIsAReasonAndDoesNotStopTheMod(int answer, string text, string said) =>
+            AskNative("ffxu.encounters.zone(97)", answer, text, said);
+
+        [TestCase(-1, "panic in native plugin", "false panic in native plugin")]
+        [TestCase(-1, "", "false native text call failed")]
+        [TestCase(2, "no", "false no")]
+        [TestCase(0, "", "true")]
+        public void AFaultInANativeWarpIsAReasonAndDoesNotStopTheMod(int answer, string text, string said) =>
+            AskNative("ffxu.field.warp(97, 0)", answer, text, said);
 
         [Test]
         public void TheStateIsTheHeadersSize() => Assert.That(Marshal.SizeOf<FfxGame.EncountersState>(), Is.EqualTo(32));

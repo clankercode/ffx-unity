@@ -36,8 +36,9 @@ namespace FFXU.Modding
         /// <summary>What the running mods want until the next call: no random battles, and to hold those that come. A call
         /// without <paramref name="hold"/> lets the one held now start.</summary>
         void WantEncounters(bool off, bool hold);
-        /// <summary>A room's random battles from the game's own tables, or null while they cannot be read.</summary>
-        FfxGame.EncounterZone EncounterZone(int room);
+        /// <summary>A room's random battles from the game's own tables, or null while they cannot be read:
+        /// <paramref name="why"/> is the fault then, or null when there was none.</summary>
+        FfxGame.EncounterZone EncounterZone(int room, out string why);
         /// <summary>Takes the player to a room, natively checked. Null when asked for, else why not.</summary>
         string FieldWarp(int room, int entrance);
     }
@@ -184,10 +185,11 @@ namespace FFXU.Modding
             if (_services is not IModEncounters game) return Unknown(EncountersMissing);
             // reading the game's tables and making Lua's of them is the host's work; what it charges counts only outside it
             FfxGame.EncounterZone zone;
+            string why;
             m.Budget.BeginHost();
-            try { zone = game.EncounterZone((int)room); }
+            try { zone = game.EncounterZone((int)room, out why); }
             finally { m.Budget.EndHost(); }
-            if (zone == null) return Unknown("the game's tables cannot be read now");
+            if (zone == null) return Unknown(why ?? "the game's tables cannot be read now");
             int count = 0;
             foreach (var g in zone.groups) count += g.formations.Length;
             m.Budget.Charge((long)count * ZoneFormationSteps);
