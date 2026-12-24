@@ -1,0 +1,5 @@
+FFXU compile ok
+test exit 8
+unity-EditMode.ggNoc9CQ.xml {'result': 'Failed(Child)', 'total': '1457', 'passed': '1455', 'failed': '1', 'skipped': '1', 'inconclusive': '0'}
+FAIL FFXU.Tests.AirshipFixesB572Tests.EveryScreenThatReadsTheDevicesItselfIsListedWithItsReason 
+     read the devices through FfxuKeys.ScreenKeyboard()/ScreenPad(), or list the file with its reason: Modding/ModTextFields.cs Expected: <empty> But was: < "Modding/ModTextFields.cs" >

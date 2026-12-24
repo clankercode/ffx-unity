@@ -50,6 +50,8 @@ namespace FFXU.Modding
         {
             /// <summary>API 56: the mod's one link, or null.</summary>
             internal Net.NetLink NetLink;
+            /// <summary>The relay of <see cref="NetLink"/>, as it may be shown.</summary>
+            internal string NetLinkRelay;
             internal double NetNextConnect;
         }
 
@@ -58,8 +60,20 @@ namespace FFXU.Modding
         {
             var net = new Table(m.Script);
             net.Set("allowed", DynValue.NewCallback((c, a) => { m.Budget.Charge(4); return Answer(NetRefusal(m)); }, "allowed"));
+            net.Set("relay", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return NetRelayName(m); }, "relay"));
             net.Set("connect", DynValue.NewCallback((c, a) => { m.Budget.Charge(64); return NetConnect(m, a); }, "connect"));
             ffxu.Set("net", ReadOnly(m, net, "ffxu.net"));
+        }
+
+        /// <summary><c>ffxu.net.relay()</c>: <c>host[:port]</c> of the mod's link, or of the relay a connect would take now;
+        /// else false and why.</summary>
+        private DynValue NetRelayName(Mod m)
+        {
+            if (m.NetLink is { Over: false }) return DynValue.NewString(m.NetLinkRelay);
+            string refused = NetRefusal(m);
+            if (refused != null) return Answer(refused);
+            var address = ((IModNet)_services).NetRelay(out refused);
+            return address == null ? Answer(refused) : DynValue.NewString(address.Display);
         }
 
         private DynValue NetConnect(Mod m, CallbackArguments a)
@@ -82,6 +96,7 @@ namespace FFXU.Modding
             try { table = NetTable(m, link); }
             catch { NetEnd(link); throw; } // never a link that no mod holds
             m.NetLink = link;
+            m.NetLinkRelay = address.Display;
             return table;
         }
 

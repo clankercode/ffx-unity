@@ -19,7 +19,7 @@ namespace FFXU.Modding
         public const double EvalDefaultBudgetMs = 200, EvalMaxBudgetMs = 2000;
         /// <summary>
         /// Lane B545: the instruction limit of an eval call, in case its clock does not move. A mod's
-        /// (<see cref="ModBudget.MostInstructions"/>) is what a tight Lua loop runs in about 0.7 s, under an eval call's
+        /// (<see cref="ModBudget.MostInstructions"/>) is what a tight Lua loop runs in about half a second, under an eval call's
         /// biggest budget (2000 ms), so without this a long eval budget was cut early by the limit, with the time's message.
         /// </summary>
         public const long EvalMostInstructions = 8 * ModBudget.MostInstructions;

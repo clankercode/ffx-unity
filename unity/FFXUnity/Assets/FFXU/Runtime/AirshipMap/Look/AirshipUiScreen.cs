@@ -405,6 +405,15 @@ namespace FFXU.Runtime.AirshipMapLooks
             Retarget(Now, snap: true);
         }
 
+        /// <summary>Lane menu-instant-select: the cursor on <paramref name="row"/> in one step and without its sound (a mod's
+        /// selection); a choice not flown yet is let go. False while a pick is in flight, or with no such row.</summary>
+        internal bool SelectRow(int row)
+        {
+            if (Locked || !Cursor.Place(row)) return false;
+            SnapToCursor();
+            return true;
+        }
+
         /// <summary>
         /// <see cref="SnapToCursor"/> for the look switch: a place chosen on the map stays held where it was clicked
         /// (the old look's anchor), instead of gliding to the middle of the map as a key pick would.

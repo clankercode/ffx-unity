@@ -202,6 +202,34 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AClickAwayFromTheCursorIsOneSelectionAndNoKey()
+        {
+            // Lane menu-instant-select: a click on a row the cursor is not on was a walk (a sound a row) and a Confirm.
+            var m = new NavMapTopMenuMouse();
+            m.Click(1, 0);
+            Assert.That(m.Tick(0, false, false, 0, MenuJumpState.Free).TriggerRow, Is.EqualTo(-1), "a key is still on its way");
+            var a = m.Tick(0, true, false, 0.02, MenuJumpState.Free);
+            Assert.That((a.TriggerRow, a.TapScan), Is.EqualTo((1, 0)));
+            a = m.Tick(0, true, false, 0.04, MenuJumpState.Pending);
+            Assert.That((a.TriggerRow, a.TapScan), Is.EqualTo((-1, 0)));
+            a = m.Tick(1, true, false, 0.06, MenuJumpState.Done);
+            Assert.That((a.TriggerRow, a.TapScan), Is.EqualTo((-1, 0)), "picked: no second Confirm");
+            a = m.Tick(1, true, false, 0.08, MenuJumpState.Free);
+            Assert.That((a.TriggerRow, a.TapScan, m.PendingPick), Is.EqualTo((-1, 0, -1)));
+        }
+
+        [Test]
+        public void ARefusedSelectionLeavesTheClickToTheKeys()
+        {
+            var m = new NavMapTopMenuMouse();
+            m.Click(1, 0);
+            Assert.That(m.Tick(0, true, false, 0, MenuJumpState.Free).TriggerRow, Is.EqualTo(1));
+            Assert.That(m.Tick(0, true, false, 0.05, MenuJumpState.Refused).TapScan, Is.EqualTo(NavMapLockStep.DownScan));
+            var a = m.Tick(1, true, false, 0.2, MenuJumpState.Free);
+            Assert.That((a.TriggerRow, a.TapScan), Is.EqualTo((-1, NavMapBoardFlow.ConfirmScan)));
+        }
+
+        [Test]
         public void AClickTheCursorNeverReachesIsDropped()
         {
             var m = new NavMapTopMenuMouse();

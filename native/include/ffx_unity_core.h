@@ -69,7 +69,8 @@ int32_t ffxu_cloth_address(ffxu_game *g, ffxu_buf *out);
 
 int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t formation);
 /* Queues eight party slots (0xff for empty) on the game thread before a
- * subsequently queued battle. Completion appears in ffxu_request_results. */
+ * subsequently queued battle. Completion appears in ffxu_request_results.
+ * Refused (0) while the save block is borrowed (lane B601): it is part of it. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
 /* Self-checks only (lane B21): fills party actor `actor`'s Overdrive gauge
  * to its full mark at the battle's first turn menu, as ffx-rust's
@@ -170,12 +171,47 @@ int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
  * "failed": the same with no copy to put back. Returns 0 when there is
  * nothing, the text's length, or -2 when the buffer is too small (kept). */
 int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
+/* Lane B601 (mp-save-borrow, docs/multiplayer-save-borrow.md): whose save the
+ * live block is: 0 the player's own, 1 borrowed for a shared battle (every
+ * save writer, the game's and FFXU's, is refused). g may be NULL (after a stop). */
+int32_t ffxu_save_borrow_state(ffxu_game *g);
+/* What the borrow did since the last call, as a UTF-8 JSON array of objects
+ * with a "kind": "refused" ("writer", "text" for the player), once per writer
+ * and shared battle; "borrowed"; "restored" ("exit": win, flee, lost, reset,
+ * ended, game over, title, load, devsave, abort, restore, no battle;
+ * "differs": bytes unlike the player's own before the spoils, "room_changed",
+ * "spoils" paid {"gil", "items" [[id, n]], "ap" [[character, n]]}, "errors").
+ * 0 nothing, the text's length, -2 too small (kept). */
+int32_t ffxu_take_save_borrow_events(ffxu_game *g, char *text, uint32_t capacity);
+/* Borrows the live save block at the next boundary: the player's own is kept
+ * natively, block (len exactly 0x68c0) is written over it, and every save
+ * writer is refused until the player's own is back, which the native side does
+ * by itself at every end of the battle. keep: 1 the player's config word (not
+ * its sphere grid kind, bits 14-15), 2 the player's names. 1 queued, 0 refused
+ * (ffxu_last_error); then "save borrow: ..." or "err save borrow ..." in
+ * ffxu_request_results. */
+int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t len, uint32_t keep);
+/* The characters this player commands (bit 0 Tidus .. 6 Rikku); calls add up.
+ * None: no spoils. Runs after the requests made before it, so it may follow
+ * ffxu_request_save_borrow at once. 1 queued, 0 no game; then "save commanded:
+ * ..." or "err save commanded refused: ..." in ffxu_request_results. */
+int32_t ffxu_save_borrow_commanded(ffxu_game *g, uint32_t characters);
+/* The player's own block back without spoils: at the next boundary, or once a
+ * running battle is over and every game menu is closed (the guard stays on
+ * until then). 1 queued, 0 no game. */
+int32_t ffxu_request_save_abort(ffxu_game *g);
+/* The same, paying these spoils instead of the measured ones: count items of
+ * two words (id, amount 1..99), ap seven words (NULL: none). 1 queued, 0 refused. */
+int32_t ffxu_request_save_restore(ffxu_game *g, uint32_t gil, const uint32_t *items, uint32_t count,
+                                  const uint32_t *ap);
 /* Self-checks only. Action 1: from free control in the field, back to the
  * title the way a game over goes; the result is in ffxu_request_results.
  * Action 2: the next save the game writes stops the game between its open
  * (the file is emptied) and its write. Action 3: the next save the game
  * writes fails as an open that emptied the file and gave no FILE does (the
- * game goes on; the event's kind is "kept" or "failed"). */
+ * game goes on; the event's kind is "kept" or "failed"). Action 4 (lane B601):
+ * calls each of the game's own save writers once. Action 5 (lane B601): save
+ * writers are refused, as in a shared battle, until the game stops. */
 int32_t ffxu_saves_test_hook(ffxu_game *g, int32_t action);
 /* Queues AtelSetEventJump2(map, entrance, 0) on the game thread at the next
  * frame boundary after validating the target room/entrance and live field
