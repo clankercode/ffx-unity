@@ -576,8 +576,8 @@ namespace FFXU.Modding
         /// keeps the anchor. Each later one steps toward the free side of the screen (right and down, or inward
         /// from a right or bottom edge), and the step is clamped so the window stays in the layer. A window the
         /// player has dragged is left where they put it, and does not count as holding the anchor. Lane B610: neither does
-        /// one that <c>x</c> and <c>y</c> put beside this one: only a window whose own place this one's would lie on. Not the
-        /// <c>avoid_hud</c> opt-in: every anchored window does this.
+        /// one that <c>x</c> and <c>y</c> put beside this one: only a window this one would lie on, at that one's own place or
+        /// where its step took it. Not the <c>avoid_hud</c> opt-in: every anchored window does this.
         /// Review: when that step, clamped, would cover the title bar of a window it steps from, the window walks
         /// along x instead (<see cref="ClearOfTitleBars"/>).
         /// </summary>
@@ -594,12 +594,11 @@ namespace FFXU.Modding
                 var o = windows[j];
                 if (o.Follow >= 0 || o.HasDragPos || o.Anchor != w.Anchor) continue;
                 if (!_views.TryGetValue(o, out var ov) || !ov.Shown) continue;
-                if (taken < CascadeMaxHolders)
-                {
-                    var held = HeldRect(o, ov);
-                    if (held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
-                }
-                if (HudAvoidance.Intersects(own, AnchoredBaseRect(o.Anchor, ov.Root.layout))) taken++;
+                var held = HeldRect(o, ov);
+                if (holders < CascadeMaxHolders && held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
+                // where it stands, and where it would without its own step: windows lower than a step that share one place
+                // each go a step further than the one before
+                if (HudAvoidance.Intersects(own, held) || HudAvoidance.Intersects(own, AnchoredBaseRect(o.Anchor, ov.Root.layout))) taken++;
             }
             if (taken == 0)
             {
