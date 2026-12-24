@@ -620,6 +620,7 @@ namespace FFXU.Modding
             bool passwordChanged = passwordOpen != _wasPasswordEntry;
             _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
+            ModLeader.Hold(_state);
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = SceneHold.ModMenu(pcMenu, escMenu, mainScreen, results);
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
