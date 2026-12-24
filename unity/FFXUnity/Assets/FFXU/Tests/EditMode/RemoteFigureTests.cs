@@ -4,6 +4,7 @@
 using System.Collections.Generic;
 using FFXU.Runtime;
 using FFXU.Runtime.Field;
+using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -239,6 +240,41 @@ public sealed class RemoteFigureTests
         Assert.That(tag.Size, Is.EqualTo(size), "hidden, it keeps its size for the frame it comes back in");
         tag.Remove();
         Assert.That(host.Root.Q<Label>(), Is.Null);
+    }
+
+    [Test]
+    public void ALoadDoesNotCarryTheOldRoomsGateIntoTheLoadedOne()
+    {
+        const string old = "/map/bsil/bsil00/", loaded = "/map/bsil/bsil02/";
+        var gate = new WalkModel.Gate();
+        uint update = 100;
+        bool Playing(string level, bool control) =>
+            RemoteFigureStage.Playing(gate, new FFXU.Api.World { Level = level, PlayerControl = control }, false, false, update);
+        try
+        {
+            Assert.That(Playing(old, true), Is.True);
+            LoadCover.Begin();
+            update++;
+            Assert.That(Playing(old, false), Is.True, "only asked for: a load that is refused leaves the room as it is");
+            LoadCover.Queued();
+            update++;
+            Assert.That(Playing(old, false), Is.False, "the game took the load");
+            for (int i = 0; i < 40; i++, update++) Assert.That(Playing(loaded, false), Is.False, "under the cover, update " + i);
+            LoadCover.Fail(); // the cover goes
+            for (int i = 0; i < 40; i++, update++) Assert.That(Playing(loaded, false), Is.False, "a save made in a scene, update " + i);
+            Assert.That(Playing(loaded, true), Is.True, "the scene gave the leader back");
+
+            // a save made in play: the figures are ready under the cover and stay as it goes, within one update too
+            LoadCover.Queued();
+            update++;
+            Assert.That(Playing(old, true), Is.True);
+            Assert.That(Playing(old, true), Is.True, "the same update drawn again");
+            LoadCover.Fail();
+            Assert.That(Playing(old, true), Is.True, "the first frame without the cover");
+            update++;
+            Assert.That(Playing(old, false), Is.True, "a talk is no scene");
+        }
+        finally { LoadCover.Fail(); }
     }
 
     [Test]
