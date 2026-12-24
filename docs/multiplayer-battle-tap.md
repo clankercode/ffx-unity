@@ -211,6 +211,8 @@ the title ask them first) lets the battle go by itself:
 - A developer save (`ffxu_request_devsave`) asked for in a battle waits until that battle is left, and asks for it
   itself. This holds only while the tap is armed. With the tap off it still loads its room under the running battle, as
   it always has, which can hang the game in any battle; the frontend leaves the battle first.
+- In game over it does not wait: only the player ends that screen, which may be never. It is refused at once ("err
+  developer save refused: the battle is in game over; dismiss its screen first"), and what was asked after it goes on.
 - Stopping the game never waited for the barrier.
 - At a waiting menu point the battle has begun, so a leave ends it as any other: no `ABANDONED`, only the `END`.
 
@@ -311,6 +313,9 @@ Limits:
 - An overdrive's score (Tidus's timing, Auron's keys, the reels) is made while it plays and is not in its block. The
   desktop protocol sends it by itself (design 3.7). Nothing here takes or gives one yet, so such an overdrive can come
   out differently in another game.
+- **Scan (`0x3032`) stops the battle in each game** until someone at that game presses confirm: what it shows stays up
+  until it is dismissed. The press is no command, so nothing here tells it or sends it, and there is no time limit.
+  Whoever drives the battle must dismiss it in each game, or tell each player to.
 
 Tested on the real game:
 

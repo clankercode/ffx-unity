@@ -506,7 +506,8 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
  * A held battle can always be left: ffxu_request_battle_leave and _force_end, which a load and the title ask first, let
  * it go by themselves. It is no shared battle from then on (an ABANDONED event says so), begins as the game's own, and
  * the next ask ends it; its END is ABORTED. ffxu_request_devsave does the asking itself while the tap is armed: in a
- * battle it waits until the battle is left.
+ * battle it waits until the battle is left. In game over, which only the player ends, it is refused at once
+ * ("err developer save refused: ..." in ffxu_request_results).
  * _hold returns 1 when done, 0 while disarmed. _go returns 1 when taken, 0 for no such battle or a second _go. */
 #define FFXU_BATTLE_EVENT_READY 6u /* a held battle is loaded and waits */
 #define FFXU_BATTLE_EVENT_BEGAN 7u /* it begins: a = its seed's digest now, b = 1 restored, c = 1 before any _go */
