@@ -1704,7 +1704,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 
         /// <summary>A game that stood still (a load, another window) reads what came meanwhile without a frame over its steps.</summary>
         [Test]
-        public void AfterAStallTheBattleCatchesUp([Values(2000, 9000)] int ms, [Values(false, true)] bool takeTurns)
+        public void AfterAStallTheBattleCatchesUp([Values(2000, 8900, 9000, 9500)] int ms, [Values(false, true)] bool takeTurns)
         {
             using var t = new Table_(_dir, 3, takeTurns ? "{\"take_turns\":true}" : "{}", before: p => p.Game.Turns = 60);
             t.Fill(16);
@@ -1726,6 +1726,37 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Same();
             TestContext.Out.WriteLine($"stall of {ms} ms: most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
             foreach (var p in t.Players) Assert.That(p.MostSteps, Is.LessThan(MostInAFrame), p.Name);
+        }
+
+        /// <summary>
+        /// Taking turns, the game goes on to another's turn as soon as our player has chosen, and our menu has to be shut by
+        /// then: else an honest player answers a turn that is not theirs, and is out of the battle. So the mod takes that in at
+        /// once, also while it works through a pile of messages (a link that was late).
+        /// </summary>
+        [Test]
+        public void OurMenuShutsWhenWeHaveChosenHoweverManyMessagesWait([Values("poses", "battle messages")] string what, [Values(1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16)] int later)
+        {
+            using var t = new Table_(_dir, 4, "{\"take_turns\":true}");
+            t.Fill(16);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed in a full room");
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            t.Fight();
+            t.Until(() => yuna.Game.Menu >= 0, "her menu");
+            yuna.Deaf = true;
+            t.Frames(30);
+            uint turn = (uint)yuna.Game.Turn;
+            for (int i = 0; i < 900; i++)
+            {
+                if (what == "poses") t.Relay(31 + (uint)i % 12, 0, 1, PoseOf(i));
+                else if (i < 300) t.Relay(new uint[] { 9, 12, 15 }[i % 3], 0, 3, Small(5, (9u << 16) + 1, turn, yuna.Game.Hashes[(int)turn - 1]));
+            }
+            yuna.Deaf = false;
+            t.Frames(later);
+            yuna.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "everybody comes out of the battle");
+            foreach (var p in t.Players) Assert.That(p.Game.Over, Is.True, p.Name + ": " + p.Said + p.Game.Aborted);
+            t.Same();
         }
 
         /// <summary>

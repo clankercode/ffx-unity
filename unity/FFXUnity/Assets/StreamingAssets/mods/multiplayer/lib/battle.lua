@@ -77,6 +77,9 @@ local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rik
 local TELL_MS = 5000
 -- The most that is ever set aside for a frame's part here.
 local MOST = 12000
+-- What is asked for besides when there is something to do: main.lua's last message may go past its limit, which is a little
+-- more than a frame in a room has.
+local OVER = 600
 
 -- o.room: a lib/room.lua room. o.sync: ffxu.battle_sync, or nil. o.send(message): true when the link took it. o.clock():
 -- milliseconds that only go up. o.up(): is the relay heard, now? o.say(text, told): tells the player; `told`: FFXU has done
@@ -1172,6 +1175,7 @@ function battle:needs(now)
   if self.held then n = n + POLLING end
   if done and not (unread and self.settling) then n = n + self:taking(done) end
   if first then n = n + first.cost end
+  if done or said or b and b.near[1] then n = n + OVER end
   return math.min(n, MOST)
 end
 
@@ -1194,10 +1198,13 @@ function battle:tick(now, work, most)
     local why = "too much waits to be sent or read"
     if self.now then self:quit(self.now, Proto.LEFT, why) elseif self.next then self:alone(why) end
   end
-  -- (what finds no room in this frame does in the next: needs() asks for it)
+  -- (What finds no room in this frame does in the next: needs() asks for it. Room is left for what our own game has told: it
+  -- plays on meanwhile, and our menu has to be shut before the next one's turn.)
+  local e = self.events[self.event_at]
+  local rest = most - (e and self:taking(e) + POLLING or 0)
   while true do
     local said = self:first()
-    if not said or work + judging(said) > most then break end
+    if not said or work + judging(said) > rest then break end
     -- (what a player chose before their seat moved goes to the game before it does)
     if said[2].kind == "seat" and self.now and self.now.near[1] then break end
     work = work + judging(said)
