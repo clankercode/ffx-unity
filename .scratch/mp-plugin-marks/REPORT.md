@@ -38,7 +38,8 @@ Branch `lane/mp-plugin-marks`, stacked on `lane/mp-plugin-presence` (8367fbdb4).
 
 ## Frame budget
 
-The worst frame in the tests is **17,909 steps**, against the limit of 18,000. It was 17,854 before this lane.
+(As of the first round; "After Review 1" has the present numbers.) The worst frame in the tests is **17,909 steps**, against the
+limit of 18,000. It was 17,854 before this lane.
 
 - The margin is thin: 91 steps. Four numbers in `main.lua` changed to make room: `TAKE` 64 to 62, `WORK` 15500 to 15150,
   `DRAWING` 4000 to 4200, `MOST_WORK` 17650 to 17450.
@@ -64,14 +65,71 @@ The worst frame in the tests is **17,909 steps**, against the limit of 18,000. I
 
 ## For whoever merges
 
-- `lane/mp-plugin-chat` conflicts in `mod.toml` only (tried with `git merge-tree` at d28ce3a47). Keep its `api = 65`.
+- `lane/mp-plugin-chat` conflicts in `mod.toml` **and** `main.lua` (`git merge-tree` at its 4859cc294).
+  - `mod.toml`: keep its `api = 65`; the first lines and the description need both lanes' texts, in 200 letters.
+  - `main.lua`, line 1: a comment. `presence()`: keep both `marks:hide()` in the early return and the `avatars:tint()` block after it.
 - That lane adds its own work to the same frame. With both in, run the `Multiplayer` tests again and expect to retune:
-  91 steps will not hold both.
-- `README.md` and the texts in `mod.toml` are out of date: they do not mention pings and waypoints, and the README still
-  says 17,854 steps. They were not in this lane's files, and the chat lane edits both.
+  the few steps left ("After Review 1") will not hold both.
+- `README.md` is out of date: it does not mention pings and waypoints, and still says 17,854 steps. The chat lane edits it too.
 
 ## Not checked
 
 - Nothing was run in a player: how the arrows and labels look, and the keys on a real keyboard, are untested.
-- No real relay, desktop mod or second player was used; the desktop side is covered by its seven shared vectors only.
+- No desktop mod was used; the desktop side is covered by its seven shared vectors only. (Marks across a real relay: tested after
+  Review 1.)
 - `lib/follow.lua` is not written.
+
+## After Review 1
+
+Both majors and minors B2 to B7 are fixed, except that `README.md` still waits for the merge. B1 is reduced, not ruled out ("To
+know"). HEAD of the code: fece09d85.
+
+| Commit | Finding | What changed |
+|---|---|---|
+| 0065496f1 | A1 | The look at the marks also runs in a battle, removes by index, takes 16 a frame and goes on where it stopped. No mark is read while more than two a member and eight stand |
+| 8f5fbea99 | A2 | A new look is asked for only when the game's room, the battle or the members changed |
+| c55df9454 | B2 | A refused arrow is tried again after a second, also for who stands still |
+| 55e73378d | B3 | What a member sent after a MemberLeft that still waits is read after it. This holds for poses and places too |
+| a5c78253f | B4 | The keys do nothing when our own record is gone |
+| 58a7e4440 | B1 | Two message costs were counted too low; `MOST_WORK` 17450 to 17350 |
+| c98592a35 | B6 | `mod.toml`: API 62, and a description that fits the 200 letters FFXU shows |
+| fece09d85 | B7 | A test takes a waypoint, a ping and a clear across a real relay on 127.0.0.1 |
+
+### Red, then green
+
+The final `MultiplayerMarksTests` against the mod of ff8245f86: 84 total, 57 passed, **27 failed**. At HEAD all 84 pass.
+
+| Finding | Failed before | Before | At HEAD |
+|---|---|---|---|
+| A1, 60 to 200 who came, marked and left | 6 of 6 | mod stopped, or marks never back | 6,914 steps at most, marks back in the first frame |
+| A1, a look in full frames | 4 of 6 | 201 marks standing | 16 at most |
+| A2, settings flood in a battle, 70 s | 6 of 7 (10 fps; 30 fps passed) | 1,186 to 1,211 waiting and growing | 114 to 129, the same as outside a battle |
+| B2, B4 | 1 each | no arrow; mod stopped | pass |
+| B3, behind 30 and 60 messages | 2 of 4 (0 and 12 passed) | marks lost | pass |
+| B1, 32 random mixes | 4 of 4 | 18,007 to 18,423 steps | 17,898 steps at most |
+
+- The other 3 of the 27 are `EveryTickCountsAtLeastTheStepsItTakes`, which now uses a field the old mod lacks, so they prove nothing.
+  Before that change, seed 3 failed on the old mod with 373 steps for 370 counted. Now the nearest is 41 steps under its count.
+- `AMemberLeftThatDoesNotReadSilencesNobody` passes on the old mod. It guards a fault in my first B3 fix, against which both cases failed.
+- The relay test also passes on the old mod: it adds cover and fixes nothing.
+
+### Checks at HEAD
+
+| Check | Result |
+|---|---|
+| `tools/tests/net_relay_tests.sh` with the brief's filter, both vector files | exit 0: **338 total, 338 passed, 0 failed, 0 skipped** (Marks 84, Mod 146, Presence 77, guards 31) |
+| `tools/unity.sh check` | exit 0, "FFXU compile ok" |
+| `check-privacy.py`, `check-test-filter.py` | exit 0 both; all 3 classes selected |
+
+The brief's presence vectors path does not exist. `/data/ff33-wt/mps-main/docs/presence-vectors.json` was used, as in Review 1.
+
+### To know
+
+- **The frame budget is still thin.** The worst frame of the committed tests is 17,916 steps of 18,000. Over 200 mixes (44,000 frames, not
+  committed) the worst was 18,007, in one frame, so 7 over the limit the tests use; a call can be stopped from 20,000.
+- **One test of the first round was changed.** In `AFloodOfMarksNeverStopsTheMod` with members leaving, member 7 now stays. With the B3
+  fix, somebody who leaves and rejoins several times a second in a flood may have none of their marks shown.
+- Only the final tree was tested, not each commit by itself.
+- Still not run in a player.
+- Left in `.scratch/mp-plugin-marks/` (not committed): `red-r1.txt`, `red-final.txt`, `head.txt`, `wide-head.txt`, `finalchecks.txt`,
+  `probe-3-kinds.txt` (steps for each kind of message) and the scripts `fix1.sh` and `finalchecks.sh`.
