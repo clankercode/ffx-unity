@@ -25,7 +25,7 @@ proto.VICTORY, proto.ESCAPE, proto.DEFEAT, proto.ABORTED = 1, 2, 3, 4
 -- Why a game is out of a battle that the others go on with.
 proto.LEFT, proto.NO_FIELD, proto.LATE, proto.NO_END, proto.NO_LOAD, proto.NO_GO, proto.NO_SEAT, proto.REFUSED = 1, 2, 3, 4, 5, 6, 7, 9
 proto.WHY = { [1] = "left the battle", [2] = "was not in the field", [3] = "came too late", [4] = "lost the battle's end",
-  [5] = "could not load it", [6] = "heard no go", [7] = "waited too long for the host", [9] = "cannot play it" }
+  [5] = "could not load it", [6] = "never heard the host's go", [7] = "waited too long for the host", [9] = "cannot play it" }
 
 -- kind = { name, what A is, what B is, the least and the most A may be }. A field nobody needs is 0.
 local SMALL = {
@@ -40,6 +40,8 @@ local function actor_ok(a) return a <= proto.PARTY_LAST or a >= proto.MONSTER_FI
 
 -- The block that leaves the choice to the game: nothing but the actor.
 local function instinct(actor) return string.char(actor) .. ("\0"):rep(proto.BLOCK - 1) end
+
+proto.instinct = instinct
 
 -- The message in a payload, or nil and why. It never raises. A kind of a later version is nil, "unknown".
 function proto.decode(payload)

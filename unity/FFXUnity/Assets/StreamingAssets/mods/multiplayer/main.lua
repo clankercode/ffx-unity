@@ -5,6 +5,7 @@
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
+local Battle = require("lib.battle")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
@@ -53,6 +54,7 @@ local polled, next_polled, list_body, list = {}, 1, nil, nil
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
+local battle -- the shared battles
 
 local function send(message)
   if not link then return false, "closed" end
@@ -127,7 +129,8 @@ function on.joined()
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
-  stays()
+  battle:left()
+  if stays() then battle:enter() end
 end
 
 function on.ready()
@@ -143,6 +146,7 @@ function on.settings()
   local changed = room.mode ~= mode
   mode = room.mode
   if changed and stays() and not room.replaying then announce:expect() end
+  if changed then battle:enter() end
   return changed -- the window shows nothing else of them
 end
 
@@ -152,6 +156,7 @@ function on.left(why, name)
   announce:reset()
   avatars:reset()
   whereabouts:reset()
+  battle:left()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
@@ -180,6 +185,7 @@ end
 function on.member_left(member, why)
   avatars:drop(member.id)
   whereabouts:drop(member.id)
+  battle:gone(member.id)
   ffxu.log(member.name .. " " .. why)
 end
 function on.pending(why) app.notice = why end
@@ -188,12 +194,24 @@ function on.settled() app.notice = nil end
 function on.announce(member, payload)
   if announce:heard(member, payload) then ffxu.log(member.name .. " plays FFXU") end
 end
+function on.host(id) battle:host(id) end
+function on.battle(member, payload)
+  battle:heard(member, payload)
+  return false -- it says itself what the window shows of it
+end
 
 room = Room.new{ decode = from_json, encode = to_json, on = function(event, a, b)
   if not on[event] or on[event](a, b) ~= false then lobby:changed() end
 end }
 handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
+battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = ffxu.clock.ms, log = ffxu.log,
+  up = function() return app.state() == "up" end, pulse = function(id) return avatars.last[id] end, changed = function() lobby:changed() end,
+  say = function(text)
+    say(text)
+    ffxu.log(text)
+    ffxu.ui.toast(text) -- in a battle the window is not to be seen
+  end }
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
@@ -235,6 +253,7 @@ function app.connect(name, color)
   end
   session, joining, hung_up, lost_at, closed = 0, nil, false, nil, nil
   forget_messages()
+  battle:check(Announce) -- the player may have changed what this game can share
   app.handle = ""
   say(nil)
 end
@@ -370,6 +389,8 @@ end
 local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
+-- (a body over ROOM_BODY in a room of shared battles)
+local ASIDE = 700
 -- (a MemberLeft lets go of what waits of its member)
 local LETTING_GO = 420
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
@@ -393,8 +414,10 @@ local function take_messages(work, most_work)
       queue[settings] = body -- newer than the ones that wait
       work = work + REPLACING + size / 16
     elseif size > most then
-      room.ignored = room.ignored + 1
-      work = work + DROPPING
+      -- a battle's Start may hold a large save block: lib/battle.lua keeps it, and a short message waits in its place
+      local start = battle.open and battle:set_aside(body)
+      if start then enqueue(start, RELAYED) else room.ignored = room.ignored + 1 end
+      work = work + DROPPING + (battle.open and ASIDE + size / 16 or 0)
     else
       if glance then settings, work = nil, work + size / 16 end
       local drop, kind, id = room:skim(body)
@@ -494,6 +517,8 @@ ffxu.on("frame", function()
     window, fixed = costs()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
+    local fight = battle:needs(now)
+    spare = spare + fight
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     if list_body or list then
@@ -503,6 +528,7 @@ ffxu.on("frame", function()
     if live < WAITING and last - first < LONGEST then work = take_messages(work, TAKE_WORK - spare - less) end
     work = read_messages(work, WORK - spare - less, MOST_WORK - spare - fixed)
     handover:answer()
+    work = battle:tick(now, work, MOST_WORK - fixed - spare + fight)
     announce:tick()
     pay_leave()
     busy = work > BUSY

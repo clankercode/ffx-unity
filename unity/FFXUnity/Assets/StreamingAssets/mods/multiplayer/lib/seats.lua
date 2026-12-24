@@ -52,7 +52,23 @@ end
 function seats:point(turn, actor)
   if actor > PARTY_LAST or not self.take_turns then return self.owners[actor] or 0 end
   if turn ~= self.turn then self.turn, self.count = turn, self.count + 1 end
-  return self.rotation[(self.count - 1) % #self.rotation + 1]
+  return self.rotation[self:place()]
+end
+
+-- The place in the round whose turn the last menu point is.
+function seats:place() return (self.count - 1) % #self.rotation + 1 end
+
+-- Whose the last menu point is now, after seats may have moved.
+function seats:whose(actor)
+  if actor > PARTY_LAST or not self.take_turns then return self.owners[actor] or 0 end
+  return self.rotation[self:place()]
+end
+
+-- The places a player has in the round, as { [place] = true }.
+function seats:places(id)
+  local out = {}
+  for i, who in ipairs(self.rotation) do if who == id then out[i] = true end end
+  return out
 end
 
 -- A player's seats go to another, and their place in the round with them, so that it keeps its length and every game goes
