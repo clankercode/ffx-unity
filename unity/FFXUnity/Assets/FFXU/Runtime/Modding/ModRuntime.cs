@@ -499,6 +499,7 @@ namespace FFXU.Modding
             var go = new GameObject("FFXU mods");
             DontDestroyOnLoad(go);
             go.AddComponent<ModRuntime>();
+            go.AddComponent<ModWorldLabelsCover>();
         }
 
         private void Awake()

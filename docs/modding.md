@@ -2020,7 +2020,7 @@ scripts place. Both tables are read-only.
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.map_markers.set(id, spec)` | Adds the mod's marker `id`, or replaces it when the mod set that `id` before. `id` is 1 to 48 letters, digits, `-` or `_`. `spec.room` (required) is the room's map number, an integer `0..65535`, as `ffxu.state.map` gives it. `spec.x`, `spec.y`, `spec.z` (required, finite numbers) are where it stands, in the game's field space (y down), as `ffxu.jecht_spheres` gives places. Optional: `icon` is `"star"` (the default: a lavender star unlike the game's own markers), `"chest"`, `"save"`, `"exit"` or `"primer"` (the game's own shape, in the mod's colour); `state` is `"active"` (the default) or `"done"` (drawn dimmed, a little over a third bright); `color` is a number `0xRRGGBB`, `"#rrggbb"` or one of the HUD palette's names (default `0xc6acff`, the mod colour); `size` is `0.5..2.5` against the icon's own size (default 1; clamped); `pinned` is `true` to keep it on the minimap's rim with a pointer when it lies beyond the edge (default `false`); `label` is a string or a number, 24 letters at most, drawn beside it in the room map as the exits' names are (never on the minimap; trimmed, and `nil` when empty). Returns `true`. |
+| `ffxu.map_markers.set(id, spec)` | Adds the mod's marker `id`, or replaces it when the mod set that `id` before. `id` is 1 to 48 letters, digits, `-` or `_`. `spec.room` (required) is the room's map number, an integer `0..65535`, as `ffxu.state.map` gives it. `spec.x`, `spec.y`, `spec.z` (required, finite numbers) are where it stands, in the game's field space (y down), as `ffxu.jecht_spheres` gives places. Optional: `icon` is `"star"` (the default: a lavender star unlike the game's own markers), `"chest"`, `"save"`, `"exit"` or `"primer"` (the game's own shape, in the mod's colour); `state` is `"active"` (the default) or `"done"` (drawn dimmed, a little over a third bright); `color` is a number `0xRRGGBB`, `"#rrggbb"` or one of the HUD palette's names (default `0xc6acff`, the mod colour); `size` is `0.5..2.5` against the icon's own size (default 1; clamped); `pinned` is `true` to keep it on the minimap's rim with a pointer when it lies beyond the edge (default `false`); `label` is a string or a number, 24 letters at most, drawn beside it in the room map as the exits' names are (never on the minimap; trimmed, and `nil` when empty). The room map names 24 things at most (below). Returns `true`. |
 | `ffxu.map_markers.remove(id)` | Takes the mod's marker `id` away. `true` when the mod had it. |
 | `ffxu.map_markers.clear()` | Takes every marker of the mod away. Returns how many there were. |
 | `ffxu.map_markers.list()` | The mod's own markers, read-only, in the order they were added: rows `{ id, room, x, y, z, icon, state, color, label, pinned, size }`. Built once and kept until one of the mod's markers changes. |
@@ -2034,6 +2034,9 @@ The rules:
 - **Where they show.** In the room `spec.room` names, on the minimap and in the room map alike, and only while the
   game's *Markers* setting is on. Under fog of war a mod's marker is hidden like a chest. The room map's legend lists it as *Mod marker* while one is drawn.
   Markers of other rooms stay held for their room and are not drawn.
+- **Names.** The room map names 24 things at most: the room's own (its exits) first, then the mods' markers with a
+  `label`, in the order they were added. Every labelled marker of the room counts, also one that is out of the picture.
+  A marker after those is still drawn, without its name.
 - **Refusals.** A call that cannot be drawn throws (a `pcall` catches it) and changes nothing: a missing `room`, `x`,
   `y` or `z`; a `room` that is not a whole number in `0..65535`; a coordinate that is not a finite number; an unknown
   `icon`, `state` or `color`; a `size` or `label` of the wrong kind; an id with other letters than those above.
@@ -3747,7 +3750,7 @@ budget.
 | `ttl` | Seconds until it goes by itself (over 0; an hour at most). It fades over its last second. Setting the marker again starts the time again, and setting it without a `ttl` makes it stay. The time is real time: a pause does not stop it and the game's speed does not change it, so a ping lasts as long for every player. |
 
 A mod of API 62 or newer may hold 64 markers over every room, and all mods together 128. While fewer than 128 are held in
-all, older mods keep their own limits: 16 a mod and 64 between them. A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
+all, older mods keep their own limits: 16 a mod and 64 between them. The room map still names 24 things at most (API 37). A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
 its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and `ttl` (as it was given, not what is left).
 
 ### `ffxu.world.label`: a label in the field
@@ -3772,7 +3775,7 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
   known. All of a mod's labels go when it stops.
 - A label gets smaller with the distance, down to a readable size. Walls do not hide it.
 - Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
-  loads; in a cutscene or a talk they fade out. They are drawn under the game's own windows, take no clicks, and one that
+  loads; in a cutscene or a talk they fade out, and when a room fades in from black they come up with the picture. They are drawn under the game's own windows, take no clicks, and one that
   would lie over the minimap, another part of the HUD, a mod's HUD group or its anchored window is not drawn until it is clear.
 - A wrong field raises an error and changes nothing. `set` is cheap: a moving player's label can be set every update.
 
