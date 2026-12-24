@@ -638,14 +638,14 @@ function talk:subscribe(region, room)
   end
 end
 
--- The player's choices, Settings › Mods. Whoever nobody answers for hears World and Region, and takes DMs from the room.
+-- The player's choices, Settings › Mods. Until told otherwise World and Region are heard, and nobody may write DMs.
 -- members(): who is in our room.
 function chat.settings(self, members)
   local DMS = { nobody = 0, room = chat.DM_ROOM, anyone = chat.DM_ANY }
   local function read()
     local s = ffxu.settings
     self.listen = (s.chat_world ~= false and chat.HEAR_WORLD or 0) + (s.chat_region ~= false and chat.HEAR_REGION or 0)
-      + (DMS[s.chat_dms] or chat.DM_ROOM)
+      + (DMS[s.chat_dms] or DMS.nobody)
   end
   ffxu.ui.settings({
     { key = "chat", kind = "bool", label = "Chat", default = false,
@@ -656,7 +656,7 @@ function chat.settings(self, members)
     { key = "chat_region", kind = "bool", label = "Region chat", default = true, on_change = read,
       description = "Hear what is said in the region of Spira you are in." },
     { key = "chat_dms", kind = "choice", label = "Direct messages from", choices = { "nobody", "room", "anyone" },
-      labels = { "Nobody", "My room", "Anyone" }, default = "room", on_change = read,
+      labels = { "Nobody", "My room", "Anyone" }, default = "nobody", on_change = read,
       description = "Who may write to you alone." },
   })
   read()

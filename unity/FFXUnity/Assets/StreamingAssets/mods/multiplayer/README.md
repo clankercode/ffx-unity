@@ -75,8 +75,8 @@ again on the same connection, it goes on at once.
 - A line has up to 200 characters. One that the relay refuses is explained in the window and goes back into the field.
 - **Over the heads**: what a member says in Party or Region stands in place of their name for 6 seconds, cut to 24 letters.
   Your own lines are in the window only.
-- **What you hear**, in Settings › Mods: World chat, Region chat, and direct messages from nobody, your room (as it comes)
-  or anyone.
+- **What you hear**, in Settings › Mods: World chat, Region chat, and direct messages from nobody (as it comes), your
+  room or anyone. Until you open them, somebody you write to cannot answer you with one.
 - **Who** lists the players; `/who yu` those whose names start so. Pick one to write to them or to block them.
   `/dm Name text` writes to somebody at once. A DM partner is shown as online, offline or reconnecting.
 - **Block** (or `/block Name`, `/unblock Name`) hides all that a name says and tells the relay to drop its DMs. It goes by the

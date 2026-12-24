@@ -556,7 +556,7 @@ namespace FFXU.Tests
 
         private const byte World = 2, Region = 1, Party = 0;
         /// <summary>The listen bit of who may write DMs, as the setting is until the player opens them.</summary>
-        private const byte Dms = 8;
+        private const byte Dms = 0;
 
         [Test]
         public void ARelayThatDoesNotChatIsNeverSentChat()
@@ -575,15 +575,18 @@ namespace FFXU.Tests
         public void TheSubscriptionSaysWhatIsHeardAndWhere()
         {
             using var p = new Player(_dir);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(1 + 2 + 8) }), "World and Region, and DMs from the room, at once");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(1 + 2) }), "World and Region at once, and DMs from nobody until the player opens them");
             p.Frames(20);
             Assert.That(p.Chat(), Is.Empty, "once");
             Assert.That(p.Host.StepModSetting(Id, "chat_world", 1), Is.True);
             p.Frame();
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(2 + 8) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(2) }));
             p.Host.StepModSetting(Id, "chat_region", 1);
             p.Frame();
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(8) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(0) }));
+            p.Host.StepModSetting(Id, "chat_dms", 1);
+            p.Frame();
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(8) }), "from the room");
             p.Host.StepModSetting(Id, "chat_dms", 1);
             p.Frame();
             Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(4) }), "from anyone");
@@ -617,7 +620,7 @@ namespace FFXU.Tests
             // a new session with the same relay: we say what we hold
             p.Cut();
             p.Greet(21, 99, 7, refuse: true);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, world: 7) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, world: 7) }));
             p.Say(Said(World, 15, "five", flags: 1, seq: 8), HistoryDone(World, 8));
             Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: one", "Yuna: two", "Yuna: three", "Yuna: four", "Yuna: five" }));
         }
@@ -643,7 +646,7 @@ namespace FFXU.Tests
             p.Frame();
             p.Host.StepModSetting(Id, "chat_world", 1);
             p.Frame();
-            Assert.That(p.Chat().Last(), Is.EqualTo(Sub(11, world: 60)));
+            Assert.That(p.Chat().Last(), Is.EqualTo(Sub(3, world: 60)));
             p.Say(Said(World, 14, "back", flags: 1, seq: 90), HistoryDone(World, 90));
             Assert.That(p.Kept(World).Skip(4), Is.EqualTo(new[] { Missed, "Yuna: back" }));
         }
@@ -654,15 +657,15 @@ namespace FFXU.Tests
             using var p = new Player(_dir);
             p.Place(3);
             p.Frames(200);
-            Assert.That(p.Chat().Last(), Is.EqualTo(Sub(11, 1)));
+            Assert.That(p.Chat().Last(), Is.EqualTo(Sub(3, 1)));
             p.Say(Said(Region, 11, "besaid", region: 1, seq: 30), HistoryDone(Region, 30, 1));
             p.Place(9);
             p.Frames(200);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 2) }), "what we hold of region 1 says nothing of region 2");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 2) }), "what we hold of region 1 says nothing of region 2");
             p.Say(Said(Region, 12, "kilika", flags: 1, region: 2, seq: 5), HistoryDone(Region, 5, 2));
             p.Place(3);
             p.Frames(200);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 1, haveRegion: 30) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 1, haveRegion: 30) }));
             p.Say(Said(Region, 13, "again", flags: 1, region: 1, seq: 77), HistoryDone(Region, 77, 1));
             Assert.That(p.Kept(Region), Is.EqualTo(new[] { "Yuna: besaid", "Yuna: kilika", "Yuna: again" }), "a region left and joined again has no gap");
         }
@@ -677,7 +680,7 @@ namespace FFXU.Tests
             p.Chat();
             p.Cut();
             p.Greet(21, boot, features, refuse: true);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11) }), "all of the history is asked for");
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3) }), "all of the history is asked for");
             p.Say(Said(World, 11, "new", flags: 1, seq: 9), HistoryDone(World, 9));
             Assert.That(p.Kept(World), Is.EqualTo(new[] { "Yuna: old", "Yuna: new" }), "the same mid is another line there, and no gap is said");
             p.Join();
@@ -1096,7 +1099,7 @@ namespace FFXU.Tests
             Assert.That((p.Kept(Region).Last(), p.Field), Is.EqualTo(("* " + nowhere, "anybody?")));
             p.Place(20);
             p.Frames(220);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 3) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 3) }));
             Assert.That(p.Item("head").Text, Is.Not.EqualTo(nowhere), "the open window follows by itself");
             p.Enter();
             Assert.That(p.Chat(), Is.EqualTo(new[] { SayHex(Region, 1, "anybody?") }));
@@ -1107,13 +1110,13 @@ namespace FFXU.Tests
             p.Frames(180);
             Assert.That(p.Chat(), Is.Empty, "not at once");
             p.Frames(20);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11, 4) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3, 4) }));
             // a place of no region: the relay is told, and the tab says why nothing goes out
             p.Place(0);
             p.Frames(180);
             Assert.That(p.Chat(), Is.Empty);
             p.Frames(40);
-            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(11) }));
+            Assert.That(p.Chat(), Is.EqualTo(new[] { Sub(3) }));
             Assert.That(p.Item("head").Text, Is.EqualTo(nowhere));
             Submit(p, "still there?");
             Assert.That(p.Chat(), Is.Empty);
