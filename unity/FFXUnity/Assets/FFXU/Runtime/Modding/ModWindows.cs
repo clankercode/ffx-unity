@@ -1002,9 +1002,11 @@ namespace FFXU.Modding
                             // dropped: where it meets the HUD's keep-out, it is moved clear from here in a smooth step
                             v.AvoidPlaced = true;
                             _host.WindowMoved(v.Window, pos.x, pos.y);
+                            KeepNameEntryKeys();
                         },
                         () =>
                         {
+                            KeepNameEntryKeys();
                             if (v.Window == null || !v.Window.Collapsible || !v.Window.Draggable) return;
                             _host.ToggleFold(v.Window);
                             ApplyFold(v);
@@ -1451,7 +1453,7 @@ namespace FFXU.Modding
                     scroll.style.flexShrink = 1;
                     var w = v.Window;
                     int idx = index;
-                    var flow = new FlowView(nodeId => _host.ClickNode(w, idx, nodeId));
+                    var flow = new FlowView(nodeId => { _host.ClickNode(w, idx, nodeId); KeepNameEntryKeys(); });
                     v.FlowViews[idx] = flow; // Layout made its place
                     return scroll;
                 }
@@ -1471,9 +1473,12 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B610: <paramref name="act"/> runs when the left button, pressed on <paramref name="e"/>, is let go on it again, as
         /// a button's does; sections and cards acted on the press. A press that was dragged (as far as moves a window by its
-        /// title: <see cref="WindowDrag.DefaultThreshold"/>) or let go elsewhere does nothing.
+        /// title: <see cref="WindowDrag.DefaultThreshold"/>) or let go elsewhere does nothing. With another button down as well
+        /// UI Toolkit sends the left one's release as a move (PointerUp is for the last button up only), so a move without
+        /// the left button is that release. The window's root hears neither while <paramref name="e"/> has the pointer, so the
+        /// password screen's box gets its keys back here.
         /// </summary>
-        private static void OnClick(VisualElement e, Action act)
+        private void OnClick(VisualElement e, Action act)
         {
             int pointer = -1;
             Vector2 start = default;
@@ -1490,16 +1495,13 @@ namespace FFXU.Modding
             });
             e.RegisterCallback<PointerMoveEvent>(m =>
             {
-                if (m.pointerId == pointer && !dragged) dragged = WindowDrag.MovedPastThreshold(start, m.position);
+                if (m.pointerId != pointer) return;
+                if ((m.pressedButtons & 1) == 0) { LetGo(m.position, true); return; }
+                if (!dragged) dragged = WindowDrag.MovedPastThreshold(start, m.position);
             });
             e.RegisterCallback<PointerUpEvent>(u =>
             {
-                if (u.pointerId != pointer || u.button != 0) return;
-                bool click = !dragged && !WindowDrag.MovedPastThreshold(start, u.position) && e.worldBound.Contains(u.position);
-                int held = pointer;
-                pointer = -1;
-                if (e.HasPointerCapture(held)) e.ReleasePointer(held);
-                if (click) act();
+                if (u.pointerId == pointer) LetGo(u.position, u.button == 0);
             });
             e.RegisterCallback<PointerCancelEvent>(c =>
             {
@@ -1508,6 +1510,16 @@ namespace FFXU.Modding
                 if (e.HasPointerCapture(c.pointerId)) e.ReleasePointer(c.pointerId);
             });
             e.RegisterCallback<PointerCaptureOutEvent>(c => { if (c.pointerId == pointer) pointer = -1; });
+
+            void LetGo(Vector2 at, bool left)
+            {
+                bool click = left && !dragged && !WindowDrag.MovedPastThreshold(start, at) && e.worldBound.Contains(at);
+                int held = pointer;
+                pointer = -1;
+                if (e.HasPointerCapture(held)) e.ReleasePointer(held);
+                if (click) act();
+                KeepNameEntryKeys();
+            }
         }
 
         private static void Round(VisualElement e, float r)
@@ -2037,6 +2049,7 @@ namespace FFXU.Modding
                         int idx = v.Items.IndexOf(host);
                         if (idx >= 0) _host.ClickTab(w, idx, tabId);
                     }
+                    KeepNameEntryKeys();
                 };
                 host.Add(b);
             }
