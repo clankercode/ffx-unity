@@ -3555,7 +3555,7 @@ shows. It is what a multiplayer mod needs for its Pose message, and any other mo
 | --- | --- |
 | `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
 | `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
-| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
+| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops, and at once while the game is held (`ffxu.state.paused`: the Esc menu, a pause); `gait` and `motion` keep their last values then. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
 | `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is read live, so it can be one update newer than `x`, `y`, `z`. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
 | `motion` | The motion playing, `character * 65536 + number`, as `motion` events give it. |
 | `model` | The model's name in the game's files, for example `"c001"`. It is the game's own character: a walk model picked in FFXU does not change it. |
@@ -3578,9 +3578,18 @@ number a mod has read into a local or a table of its own never changes behind it
 | `no_player` | 32 | no character is the player's; also before the game was first read |
 | `free` | none set | `bits == 0`: the player can walk about |
 
-`ffxu.state.scene.bits` is the sum, the Pose's `state` byte as it stands. Bits can be set together (a talk in a
-battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
-looked at every frame, not only on a game update, so opening the Esc menu shows at once.
+`ffxu.state.scene.bits` is the sum, with the bits of the Pose's `state` byte, and can be sent as that byte. It is not
+always the number the desktop mod would send: it differs in three ways, each a bit that is set in more cases here.
+
+1. `cutscene` is also set by a movie, with or without a player character: a movie with nobody there is 36 here (4 + 32)
+   and 32 on the desktop, which knows no movies.
+2. `loading` also covers the room's own load after the request, and FFXU's loading screen. The desktop's is the request for a
+   room change alone, which ends when the new room starts to load.
+3. `menu` also covers the save screens, the sphere grid, the name entry and FFXU's Esc menu. The desktop's is the game's
+   main menu mask alone (the field menu, the shops, the results page).
+
+Bits can be set together (a talk in a battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it,
+so add it yourself. The table is looked at every frame, not only on a game update, so opening the Esc menu shows at once.
 
 | Event | When |
 | --- | --- |
@@ -3590,8 +3599,13 @@ A mod that loads with FFXU runs its file before the game was read, so `bits` is 
 event: take it from `ffxu.state.scene.bits` in the first `update`. A mod reloaded during play has it at once.
 
 The room of a Pose is `ffxu.state.room.id` (API 1): it is the game's own room number out of the save block, the same one
-the desktop multiplayer mod sends, so there is no second id. During a room change it is already the room being
-entered (`loading` is set).
+the desktop multiplayer mod sends, so there is no second id.
+
+**During a room change** the id follows the game, not the request. `loading` is set as soon as the change is asked for, and
+`room.id` still names the room being left while that room fades out (about 12 updates). It changes when the game sets the
+new room up, which is also when the request ends. So the id at the first `loading` is not the destination: take the new
+room from `map_loaded`, or from `room.id` once `loading` is clear. A Pose sent during the fade is right as it is: the player
+still stands in the old room.
 
 ### `ffxu.field.actors()`: everybody in the room
 
