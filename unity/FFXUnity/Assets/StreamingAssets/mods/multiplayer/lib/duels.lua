@@ -322,10 +322,10 @@ function duels.silence_ms(seconds) return seconds == 0 and 90000 or math.max(200
 -- What a frame reads at most: HEARD messages of a duelist (in a whole duel each sends seven), STRANGER of anybody else (a
 -- challenge, taken back, and another) and STRANGERS of all of those together, so that no crowd drowns the two. The rest of a
 -- flood is lost unread. One challenge a frame is looked into, and none in a frame that did a piece of dear work (WORK below).
--- Dear work waits for a light frame: at most CALM messages of the opponent and echoes of our own noes (which push nothing
--- else of ours out, and say nothing new), and fewer than STRANGERS of the others. When it
--- was the others who made it wait, the next frame reads none of theirs: a crowd that never stops holds a duel up by a frame a
--- piece, and an opponent who never stops only their own duel, until its time is up.
+-- Dear work waits for a light frame: at most CALM messages of the opponent and echoes of our own noes together (an echo of
+-- those says nothing new, and pushes nothing else of ours out), and fewer than STRANGERS of the others. When it was the others
+-- who made it wait, the next frame reads none of theirs: a crowd that never stops holds a duel up by a frame a piece, and an
+-- opponent who never stops only their own duel, until its time is up.
 local HEARD, STRANGER, STRANGERS, CALM = 8, 3, 8, 2
 -- The time between two noes to the same player, one no a frame. (Only the last challenge of a player is answered.)
 local AGAIN_MS = 500
