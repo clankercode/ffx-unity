@@ -10,6 +10,7 @@ local follow = {}
 follow.__index = follow
 
 local HUNT = 3 -- a room's mode (Room.MODES)
+local NO_HOST = 6 -- why a handover is pending (lib/handover.lua's REASONS): nobody took the room over
 -- A refused call is tried again after this long, twice as long each time up to the second (ms).
 local AGAIN_MS, AGAIN_MOST_MS = 500, 8000
 local NO_SWITCH, NO_JUMPS = "this FFXU cannot turn random battles off", "this FFXU cannot jump"
@@ -53,6 +54,8 @@ end
 local function reason(self)
   local room = self.room
   if not room:joined() or room.replaying or room:count() < 2 then return nil end
+  -- then each game's battles are its own, and nobody runs the fiends, until somebody hosts
+  if room.pending and room.pending.reason == NO_HOST then return nil end
   local values = room:settings().values
   if (room.mode == HUNT or values.overworld_fiends) and (not self.fiends_active or self.fiends_active()) then
     return "fiends"
@@ -82,14 +85,15 @@ end
 
 -- ---- where to follow to ----------------------------------------------------------------------------------------------
 
--- Who hunts in a Hunt: a player with role 1, else the one the room pins, else the first player who does not host.
+-- Who hunts in a Hunt: a player with role 1, else the one the room pins, else the first player who does not host. A pin on
+-- the host counts for nothing: a pinned hunter may have got the room since.
 local function hunter(room, values)
   local first, pinned
   for _, id in ipairs(room.order) do
     local member = room.members[id]
     if not member.spectator then
       if member.role == 1 then return id end
-      if id == values.fiend_master then pinned = id end
+      if id == values.fiend_master and id ~= room.host then pinned = id end
       if not first and id ~= room.host then first = id end
     end
   end
@@ -107,12 +111,13 @@ local function hunts(self, settings)
   return self.hunting
 end
 
--- The room of the game we could go to now, or nil.
+-- The room of the game we could go to now, or nil. While it is being settled who hosts there is nobody to follow, though
+-- most handovers leave the host in place until then.
 local function goal(self)
   local room, map, state = self.room, self.host_map, self.state
   if type(map) ~= "number" or not (map >= 0 and map <= LAST_ROOM) or map % 1 ~= 0 or REFUSED[map] then return nil end
   if map == state.map or not state.scene.free then return nil end
-  if not room:joined() or room.replaying or room:is_host() or not room.members[room.host] then return nil end
+  if not room:joined() or room.replaying or room.pending or room:is_host() or not room.members[room.host] then return nil end
   local settings = room:settings()
   local values = settings.values
   if not values.follow_host or not values.minimap_prey and hunts(self, settings) then return nil end
@@ -242,7 +247,8 @@ function follow:accept_jump()
   if self.field and self.field.warp then ok, refusal = self.field.warp(offer.room, 0) end
   if not ok then
     self.jump_refusal = tostring(refusal)
-    self.ui.toast("Cannot follow " .. offer.host_name .. ": " .. self.jump_refusal .. ".")
+    -- one row, whose end FFXU cuts: the reason comes first, without the host's name (theirs may fill the row)
+    self.ui.toast("Multiplayer: " .. self.jump_refusal .. ".")
     self.changed()
     return false, self.jump_refusal
   end
