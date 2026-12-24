@@ -1894,5 +1894,25 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             Assert.That(t["Tidus"].Log, Does.Contain("DESYNC at turn 7 with Wakka"));
             Assert.That(t["Wakka"].Log, Does.Contain("DESYNC at turn 7 with Tidus"));
         }
+
+        /// <summary>A guest's battle, another one already, ends before the others' does: she says so, and nobody waits for her (B3).</summary>
+        [Test]
+        public void AGuestWhoseBattleEndsFirstKeepsNobodyWaiting([Values(0, 45)] int limit, [Values(0, 40)] int turnFrames)
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":" + limit + "}", before: p =>
+            {
+                (p.Game.Turns, p.Game.TurnFrames) = (20, turnFrames);
+                if (p.Name == "Yuna") (p.Game.SplitAt, p.Game.Turns) = (3, 9);
+            });
+            t.Fight();
+            t.Until(() => t["Yuna"].Game.Over, "hers ends");
+            double at = t.Now;
+            t.Until(() => t["Tidus"].Game.Turn >= 12 && t["Wakka"].Game.Turn >= 12, "the others are past the turn that was hers", 6000);
+            Assert.That(t.Now - at, Is.LessThan(5000), "and did not wait for it");
+            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "they play it to the end");
+            Assert.That(t["Wakka"].Game.Played, Is.EqualTo(t["Tidus"].Game.Played));
+            Assert.That(t.Of(9).Select(m => (m.From, U32(m.Payload, 5))), Is.EqualTo(new[] { (7u, 4u) }), "Dropped, once: she has lost the battle's end");
+            Assert.That(U32(t.Of(10).Single().Payload, 5), Is.EqualTo(7u));
+        }
     }
 }
