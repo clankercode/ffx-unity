@@ -6,12 +6,15 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FFXU.Modding;
+using FFXU.Runtime.Field;
 using MoonSharp.Interpreter;
 using NUnit.Framework;
 using static FFXU.Tests.MultiplayerCoopTests;
 
 namespace FFXU.Tests
 {
+    using Game = MultiplayerCoopTests.Game; // (in here: outside, the namespace FFXU.Game comes first)
+
     public sealed class MultiplayerFiendMasterTests
     {
         private const string Id = "multiplayer";
@@ -23,10 +26,15 @@ namespace FFXU.Tests
         {
             _dir = Path.Combine(Path.GetTempPath(), "ffxu-fiends-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_dir);
+            RemoteFigures.ResetForTest();
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder()
+        {
+            RemoteFigures.ResetForTest();
+            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        }
 
         /// <summary>The mod's libraries in a mod's sandbox, for a test to call into.</summary>
         private Script Libraries(string main)
@@ -634,6 +642,27 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That(again.Players.All(p => p.Game.Shared && !p.Log.Contains("DESYNC")), Is.True);
         }
 
+        /// <summary>The turn is over and its window still there, for a frame: whatever is pressed then does nothing, and stops nothing.</summary>
+        [Test]
+        public void WhatIsPressedAsTheWindowGoesDoesNothing([Values(false, true)] bool aMoveIsPicked)
+        {
+            using var t = AtTheFiend(2, "{\"turn_timeout_s\":10}");
+            var yuna = t["Yuna"];
+            if (aMoveIsPicked) Move(yuna, "Bite");
+            t.Until(() => yuna.Said.Contains("Your time is up"), "her time runs out", 700);
+            var w = Picker(yuna);
+            Assert.That(w, Is.Not.Null, "it is still there");
+            int moves = w.Items.FindIndex(x => x.Id == "moves");
+            yuna.Host.ClickCard(w, moves, 2);
+            foreach (string key in new[] { "Digit1", "Digit2", "Backspace", "Numpad3" }) yuna.Host.WindowKey(w, key);
+            for (int i = 0; i < w.Count; i++) yuna.Host.Click(w, i);
+            Assert.That(yuna.Mod.Running, Is.True, yuna.Mod.Error);
+            t.Frames(5);
+            Assert.That(Picker(yuna), Is.Null);
+            foreach (var p in t.Players) Assert.That(p.Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(new[] { "3:20:instinct" }), p.Name);
+            Assert.That(t.Of(4).Count(m => m.From == 7), Is.EqualTo(1));
+        }
+
         [TestCase("no moves")]
         [TestCase("none usable")]
         [TestCase("a usable one without a target")]
@@ -840,6 +869,305 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
             t.Same();
             Assert.That(t["Tidus"].Game.Played.Where(x => x.Contains(":20:") || x.Contains(":21:")), Is.EqualTo(new[] { "3:20:4", "8:21:1", "12:20:4" }));
+        }
+
+        // ---- the whole way, strangers' bytes, floods, and everything at once ---------------------------------------------
+
+        [Test]
+        public void TheModIsStillOffByDefault()
+        {
+            string manifest = File.ReadAllText(Path.Combine(Bundled, Id, ModManifest.FileName));
+            Assert.That(manifest.Split('\n').Select(x => x.Split('#')[0].Trim()), Does.Contain("enabled = false"));
+        }
+
+        /// <summary>From the lobby's button to the battle's end, for two and for four.</summary>
+        [Test]
+        public void AFiendMasterBattleIsSharedFromTheLobbyToItsEnd([Values(2, 4)] int count, [Values(false, true)] bool takeTurns)
+        {
+            using var t = Room(count, takeTurns ? "{\"take_turns\":true}" : "{}");
+            Want(t, "Yuna");
+            byte pick = 0x30;
+            foreach (var p in t.Players) p.Pick = pick++;
+            t.Until(() => t.Players.All(p => p.Text.Contains("Battles are shared.")), "the lobby says so", 200);
+            t.Players.Last().Game.LoadFrames = 200;
+            t.Until(() => t.Players.All(p => p.Game.Role == (p.Id == 9 ? "host" : "guest")), "armed");
+            t["Tidus"].Game.Encounter();
+            t.Until(() => t.Of(2).Count == count - 2, "all but the slow one are ready", 100);
+            t.Frames(50);
+            Assert.That((t.Of(3).Count, t.Players.Max(p => p.Game.Turn)), Is.EqualTo((0, 0)), "nobody begins before the last has loaded");
+            t.Until(() => t.Players.All(p => p.Game.Over), "the battle ends everywhere");
+            t.Frames(20);
+            t.Same();
+            Assert.That((t.Of(1).Count, t.Of(2).Count, t.Of(3).Count, t.Of(7).Count, t.Of(9).Count, t.Of(10).Count), Is.EqualTo((1, count - 1, 1, 1, 0, 0)));
+            // every turn has one command from one player, and all games played those
+            var commands = t.Of(4);
+            Assert.That(commands.Select(m => U32(m.Payload, 5)), Is.EqualTo(Enumerable.Range(1, 12).Select(x => (uint)x)));
+            Assert.That(commands.All(m => m.Payload.Length == 86 && m.Payload[9] == m.Payload[10] && m.Target == 0), Is.True);
+            foreach (var m in commands.Where(m => m.Payload[9] >= 0x14))
+                Assert.That((m.From, FakeRelay.Hex(m.Payload.Skip(10).Take(72).ToArray())), Is.EqualTo((7u, FakeRelay.Hex(FiendBlock(m.Payload[9], 0x4001, 2)))));
+            Assert.That(t["Tidus"].Game.Played, Is.EqualTo(commands.Select(m => U32(m.Payload, 5) + ":" + m.Payload[9] + ":" + m.Payload[18].ToString("x"))));
+            foreach (var p in t.Players) Assert.That(p.Log, Does.Match("over \\(1\\) after 12 turns, [0-9]+ hashes compared"), p.Name);
+            foreach (var p in t.Players.Skip(1)) Assert.That(p.Said, Does.Contain("Your own save is back, with 250 gil won."));
+            Assert.That(t.Players.All(p => p.MostSteps < MostInAFrame), Is.True);
+        }
+
+        [Test]
+        public void ASecondBattleHasTheFiendsOfWhoWantsThemThen()
+        {
+            using var t = Room(3);
+            Want(t, "Yuna");
+            t.Fight();
+            t["Yuna"].Click("Play the party instead"); // while it runs: it changes nothing here
+            Want(t, "Wakka");
+            t.Until(() => t.Players.All(p => p.Game.Over), "the first ends");
+            t.Same();
+            Assert.That(t.Of(4).Where(m => m.Payload[9] >= 0x14).Select(m => m.From).Distinct(), Is.EqualTo(new[] { 7u }));
+            int before = t.Of(4).Count;
+            foreach (var p in t.Players) { p.Game.Played.Clear(); p.Game.Hashes.Clear(); p.Game.Turn = 0; }
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "the second ends");
+            t.Same();
+            Assert.That(t.Of(4).Skip(before).Where(m => m.Payload[9] >= 0x14).Select(m => m.From).Distinct(), Is.EqualTo(new[] { 12u }));
+        }
+
+        private static byte[] With(byte[] block, int at, byte value) { block[at] = value; return block; }
+
+        /// <summary>Whatever a stranger, the host or the master itself sends as a fiend's command: it is dropped or refused, the mod goes
+        /// on, and all games play the same.</summary>
+        [TestCase("a player who has no fiends")]
+        [TestCase("the host")]
+        [TestCase("one who watches")]
+        [TestCase("an actor who is none")]
+        [TestCase("another actor's block")]
+        [TestCase("too many entries")]
+        [TestCase("a command no table has")]
+        [TestCase("a picked thing")]
+        [TestCase("a target that is no actor")]
+        [TestCase("gil")]
+        [TestCase("a turn that is over")]
+        [TestCase("a turn far ahead")]
+        [TestCase("a byte too few")]
+        [TestCase("a move the fiend does not have")]
+        [TestCase("noise")]
+        public void AHostileFiendCommandStopsNobodyAndSplitsNothing(string what)
+        {
+            using var t = Room(3, "{\"turn_timeout_s\":10}", before: p => p.Game.Turns = 20);
+            t.Fill(4);
+            Want(t, "Yuna");
+            t["Tidus"].Idle = true;
+            t.Fight();
+            t.Until(() => t["Tidus"].Game.Menu == 0, "his menu");
+            byte[] bite = FiendBlock(0x14, 0x4001, 4);
+            var random = new System.Random(5);
+            byte[] Noise() { var b = new byte[86]; random.NextBytes(b); b[0] = 4; BitConverter.GetBytes(First).CopyTo(b, 1); BitConverter.GetBytes(3u).CopyTo(b, 5); b[9] = b[10] = (byte)(0x14 + random.Next(8)); return b; }
+            for (int i = 0; i < (what == "noise" ? 60 : 1); i++)
+            {
+                byte[] body = what switch
+                {
+                    "an actor who is none" => Cmd(First, 3, 0x1C, FiendBlock(0x1C, 0x4001, 4)),
+                    "another actor's block" => Cmd(First, 3, 0x15, bite),
+                    "too many entries" => Cmd(First, 3, 0x14, With(bite, 3, 4)),
+                    "a command no table has" => Cmd(First, 3, 0x14, FiendBlock(0x14, 0x5001, 4)),
+                    "a picked thing" => Cmd(First, 3, 0x14, With(bite, 10, 7)),
+                    "a target that is no actor" => Cmd(First, 3, 0x14, FiendBlock(0x14, 0x4001, 1u << 19)),
+                    "gil" => Cmd(First, 3, 0x14, bite, -5),
+                    "a turn that is over" => Cmd(First, 0, 0x14, bite),
+                    "a turn far ahead" => Cmd(First, 5000, 0x14, bite),
+                    "a byte too few" => Cmd(First, 3, 0x14, bite).Take(85).ToArray(),
+                    "a move the fiend does not have" => Cmd(First, 3, 0x14, FiendBlock(0x14, 0x4055, 4)),
+                    "noise" => Noise(),
+                    _ => Cmd(First, 3, 0x14, bite),
+                };
+                t.Relay(what == "the host" ? 9u : what == "a player who has no fiends" ? 12u : what == "one who watches" ? 30u : 7u, 0, 3, body);
+                t.Frame();
+            }
+            t.Frames(20);
+            // (Yuna's own game never hears her "own" word: what she is said to have sent and did not is hers alone)
+            bool hers = what == "a move the fiend does not have";
+            t["Tidus"].Idle = false;
+            t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "the battle goes on to its end", 8000);
+            Assert.That(t["Wakka"].Game.Played, Is.EqualTo(t["Tidus"].Game.Played));
+            if (what != "noise") Assert.That(t["Tidus"].Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(new[] { hers ? "3:20:instinct" : "3:20:1" }));
+            if (!hers && what != "noise") t.Same();
+            Assert.That(t["Tidus"].Game.Hashes, Is.EqualTo(t["Wakka"].Game.Hashes));
+            foreach (var p in t.Players) Assert.That((p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true)), p.Name);
+        }
+
+        private static readonly string[] Floods = { "fiend commands", "fiend commands for far turns", "settings of 4 KiB", "roles", "hashes and roles", "Starts of 33 KiB", "seats", "all of them" };
+
+        /// <summary>Each at 10 and 30 frames a second, but for settings and roles alone at 10: while a whole room of sixteen walks
+        /// about, more of those come than a frame may take, in Co-op rooms too.</summary>
+        private static readonly string[] FloodsAndRates = Floods.SelectMany(x => new[] { x + " at 10", x + " at 30" }).Except(new[] { "settings of 4 KiB at 10", "roles at 10" }).ToArray();
+
+        /// <summary>
+        /// A full room of sixteen: one sends all that the relay lets it, the others walk about, and three share a battle whose every
+        /// turn is a fiend's with sixteen moves of 26 targets. No frame of anybody comes near the steps a mod is stopped at, and
+        /// the master's window opens and closes in time all the same.
+        /// </summary>
+        [Test]
+        public void AFloodDoesNotStopTheFiendsOrTheirWindow([ValueSource(nameof(FloodsAndRates))] string flood, [Values("watcher", "host")] string who, [Values(false, true)] bool windows)
+        {
+            string what = flood.Substring(0, flood.Length - 6);
+            int fps = int.Parse(flood.Substring(flood.Length - 2));
+            using var t = Room(3, "{\"turn_timeout_s\":10}", before: p => { p.Game.Turns = 100000; p.Game.StartSize = 33000; p.Game.Moves = Most; });
+            foreach (var p in t.Players)
+                foreach (int slot in Enumerable.Range(3, 15).Concat(Enumerable.Range(0x16, 6)))
+                    p.State.Battlers.Add(new ModBattler { Index = slot, Name = "Somebody with a name " + slot, Letter = "", Enemy = slot >= 0x14 });
+            t.Fill(16);
+            Want(t, "Yuna", "Wakka");
+            if (!windows) foreach (var p in t.Players) Assert.That(p.Host.RunAction(Id, "window"), Is.Null);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed in a full room");
+            int opened = 0, closed = 0, looks = 0;
+            ModWindow last = null;
+            // the master looks a while, picks a move, looks again and aims; now and then lets the time run out
+            Action<Player> think = p =>
+            {
+                var w = Picker(p);
+                if (w == null) { if (last != null && p.Name == "Yuna") closed++; if (p.Name == "Yuna") last = null; return; }
+                if (p.Name != "Yuna") { Move(p, "A move with a long name, number 3"); p.Click("2. Yuna", w); return; }
+                if (last == null) { opened++; looks = 0; last = w; }
+                looks++;
+                if (opened % 7 == 0) return;
+                if (looks == fps / 5) Move(p, "A move with a long name, number " + opened % 16);
+                if (looks == fps / 2) p.Click("9. Somebody with a name 8", w);
+            };
+            foreach (var p in t.Players) { p.Acts = think; p.Game.TurnFrames = fps / 5; }
+            t.Fight();
+            uint from = who == "watcher" ? 30u : 9u;
+            var settings = System.Text.Encoding.ASCII.GetBytes("{\"turn_timeout_s\":10,\"note\":\"" + new string('x', 4000) + "\"}");
+            byte[] Start(int i) => Bytes(w => { w.Write((byte)1); w.Write(First + 1 + (uint)i); w.Write(new byte[33000 - 5]); });
+            void One(int i, string kind)
+            {
+                switch (kind)
+                {
+                    case "fiend commands": t.Relay(from, 0, 3, Cmd(First, (uint)(1 + i % 30), (byte)(0x14 + i % 8), FiendBlock((byte)(0x14 + i % 8), 0x4001, 4))); break;
+                    case "fiend commands for far turns": t.Relay(from, 0, 3, Cmd(First, (uint)(500 + i % 500), (byte)(0x14 + i % 8), FiendBlock((byte)(0x14 + i % 8), 0x4001, 4))); break;
+                    case "settings of 4 KiB": t.ToAll(FakeRelay.RoomUpdated(FiendMode, System.Text.Encoding.ASCII.GetString(settings))); break;
+                    case "roles": t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(from, "Somebody", spectator: (byte)(from == 30 ? 1 : 0)) { Role = (byte)(i % 2) })); break;
+                    case "hashes and roles": if (i % 2 == 0) t.Relay(from, 0, 3, Small(5, First, (uint)(1 + i % 5000), (uint)i)); else One(i / 2, "roles"); break;
+                    case "Starts of 33 KiB": t.Relay(from, 0, 3, Start(i)); break;
+                    case "seats": t.Relay(from == 9 ? 30u : from, 0, 3, Small(10, First, (uint)(7 + i % 9), 9)); break;
+                }
+            }
+            int Size(string kind) => kind.StartsWith("settings") ? 4100 : kind.StartsWith("Starts") ? 33030 : 115;
+            // all walk, and say so
+            RemoteFigures.ClockForTest = () => t.Now;
+            foreach (var p in t.Players) { p.State.HasLeader = true; p.MostSteps = 0; }
+            double messages = 600, bytes = 2 << 20, poses = 0;
+            int n = 0;
+            for (int frame = 0; frame < 25 * fps; frame++)
+            {
+                for (; messages >= 1 && bytes > 40000; messages--, n++)
+                {
+                    string kind = what == "all of them" ? Floods[n % 7] : what;
+                    bytes -= Size(kind);
+                    One(n, kind);
+                }
+                messages = Math.Min(600, messages + 300.0 / fps);
+                bytes = Math.Min(2 << 20, bytes + (double)(1 << 20) / fps);
+                for (poses += 210.0 / fps; poses >= 1; poses--) t.Relay(31 + (uint)poses % 12, 0, 1, PoseOf(frame));
+                foreach (var p in t.Players) p.State.LeaderX = frame % 1000;
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, p.Name + ": the link closed in frame " + frame);
+            }
+            TestContext.Out.WriteLine($"{what} from the {who}, {fps} fps, lobby {(windows ? "open" : "shut")}: {n} messages, turn {t["Yuna"].Game.Turn}, opened {opened}, closed {closed}, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}, waiting {string.Join(" ", t.Players.Select(p => p.Link.Stats().Waiting))}");
+            foreach (var p in t.Players)
+            {
+                Assert.That(p.Mod.Running, Is.True, p.Name + ": " + p.Mod.Error);
+                Assert.That(p.MostSteps, Is.LessThan(MostInAFrame), p.Name);
+                Assert.That(p.Link.Stats().Waiting, Is.LessThan(200), p.Name + ": what waits does not grow");
+            }
+            // (A host who floods is not heard any more, and without a host nothing is shared. At 10 frames a second so much waits to be
+            // read that a turn takes seconds, in Co-op rooms too: who is far behind may be taken for silent and be played for.)
+            if (t["Yuna"].Game.Shared && fps == 30) Assert.That(closed, Is.GreaterThanOrEqualTo(3), "the picker came and went");
+            else if (!t["Yuna"].Game.Shared && fps == 30) Assert.That(who, Is.EqualTo("host"));
+            foreach (var p in t.Players) { p.Game.TurnFrames = 0; p.Acts = null; p.Idle = false; }
+            int end = t.Players.Max(p => p.Game.Turn) + 3;
+            foreach (var p in t.Players) p.Game.Turns = end;
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "everybody comes out of the battle", 8000);
+        }
+
+        /// <summary>
+        /// By the dice, as in the co-op tests, with masters who think too long, click odd things, change their mind about the fiends,
+        /// drop out and leave. Nobody is caught, and games that ended the battle together played the same one.
+        /// </summary>
+        [Test]
+        public void WhateverHappensTheFiendsPlayOnAndTheGamesStayEqual([NUnit.Framework.Range(1, 24)] int seed)
+        {
+            var random = new System.Random(seed);
+            int count = 2 + seed % 3;
+            string settings = "{\"take_turns\":" + (seed % 2 == 0 ? "true" : "false") + ",\"turn_timeout_s\":" + (seed % 5 == 0 ? 0 : 10) + "}";
+            using var t = Room(count, settings, before: p => { p.Game.Turns = 40; p.Game.LoadFrames = 1 + random.Next(300); });
+            Action<Player> click = p =>
+            {
+                var w = Picker(p);
+                if (w == null || random.Next(4) > 0) return;
+                if (random.Next(6) == 0) { p.Click("Act on instinct", w); return; }
+                int moves = w.Items.FindIndex(x => x.Id == "moves");
+                if (random.Next(3) > 0) p.Host.ClickCard(w, moves, 1 + random.Next(w.Items[moves].Cards.Count));
+                var targets = Buttons(w).Skip(1).ToArray();
+                if (targets.Length > 0 && random.Next(2) == 0) p.Click(targets[random.Next(targets.Length)], w);
+            };
+            byte pick = 0x30;
+            foreach (var p in t.Players) { p.Pick = pick++; p.Acts = click; }
+            t.Fill(count + 1);
+            Want(t, seed % 4 == 0 && count > 2 ? new[] { "Yuna", "Wakka" } : new[] { "Yuna" });
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            t["Tidus"].Game.Encounter();
+            var left = new HashSet<string>();
+            string did = "";
+            for (int i = 0; i < 1500; i++)
+            {
+                var p = t.Players[random.Next(count)];
+                if (random.Next(120) == 0) p.Frozen = p.Deaf = p.Idle = false;
+                switch (random.Next(130))
+                {
+                    case 0: case 1: p.Frozen = !p.Frozen; did += $"{i} {p.Name} frozen {p.Frozen}\n"; break;
+                    case 2: case 3: p.Deaf = !p.Deaf; did += $"{i} {p.Name} deaf {p.Deaf}\n"; break;
+                    case 4: case 5: case 6: p.Idle = !p.Idle; break;
+                    case 7 when random.Next(20) == 0 && !p.Frozen && p.Hud != null && left.Add(p.Name):
+                        did += $"{i} {p.Name} leaves the battle\n";
+                        p.Click(p.Id == t.Host ? "End the shared battle" : "Leave the shared battle", p.Hud);
+                        break;
+                    case 8 when random.Next(12) == 0 && p.Id != t.Host && !p.Frozen && left.Add(p.Name) | p.Text.Contains("Leave the room"):
+                        did += $"{i} {p.Name} leaves the room\n";
+                        p.Click("Leave the room");
+                        break;
+                    case 9: t.ToAll(FakeRelay.RoomUpdated(FiendMode, "{\"turn_timeout_s\":" + (5 + random.Next(20)) + "}")); break;
+                    case 10: t.ToAll(FakeRelay.Body(0x93, w => { w.Write(p.Id); w.Write((byte)random.Next(4)); w.Write(1000u); }), p.Id); break;
+                    case 11: t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(p.Id, p.Name) { Role = (byte)random.Next(2) })); break;
+                    case 12: case 13:
+                        var junk = new byte[random.Next(3) == 0 ? 13 : 86];
+                        random.NextBytes(junk);
+                        junk[0] = (byte)(junk.Length == 86 ? 4 : random.Next(12));
+                        if (random.Next(3) > 0) BitConverter.GetBytes(First).CopyTo(junk, 1);
+                        if (junk.Length == 86) { BitConverter.GetBytes((uint)random.Next(1, 40)).CopyTo(junk, 5); junk[9] = junk[10] = (byte)(0x14 + random.Next(8)); }
+                        t.Relay(30, 0, 3, junk);
+                        break;
+                }
+                t.Frame();
+            }
+            foreach (var p in t.Players) p.Frozen = p.Deaf = p.Idle = false;
+            foreach (var p in t.Players) t.ToAll(FakeRelay.Body(0x93, w => { w.Write(p.Id); w.Write((byte)0); w.Write(0u); }), p.Id);
+            t.Until(() => t.Players.All(p => !p.Game.Shared), "everybody is out of it\n" + did, 12000);
+            foreach (var a in t.Players)
+                foreach (var b in t.Players)
+                {
+                    // (who dropped out had played the same battle until then: all but the last turn, which may be why they did)
+                    int same = Math.Min(a.Game.Played.Count - (a.Game.Over ? 0 : 1), b.Game.Played.Count - (b.Game.Over ? 0 : 1));
+                    if (a.Game.Over && b.Game.Over) Assert.That(a.Game.Played.Count, Is.EqualTo(b.Game.Played.Count), a.Name + " and " + b.Name);
+                    if (same > 0) Assert.That(string.Join(" ", a.Game.Played.Take(same)), Is.EqualTo(string.Join(" ", b.Game.Played.Take(same))), $"{a.Name} and {b.Name}\n{did}{a.Log}\n{b.Log}");
+                }
+            foreach (var p in t.Players)
+            {
+                Assert.That(p.Log, Does.Not.Contain("DESYNC"), p.Name + "\n" + did);
+                Assert.That(p.MostSteps, Is.LessThan(MostInAFrame), p.Name);
+                Assert.That(Picker(p), Is.Null, p.Name);
+                p.Game.Finish();
+            }
+            t.Frames(60);
+            foreach (var p in t.Players) Assert.That(p.Game.Borrowed, Is.False, p.Name);
+            TestContext.Out.WriteLine($"seed {seed}: {t.Players.Count(p => p.Game.Over)} of {count} to the end, most steps {t.Players.Max(p => p.MostSteps)}");
         }
     }
 }

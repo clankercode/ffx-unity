@@ -45,9 +45,15 @@ function picker:close()
   self.wait, self.cards, self.names, self.move, self.seconds, self.hurry = nil, nil, nil, nil, nil, nil
 end
 
+-- The moves of the turn the window is for; none once that turn is over, while the window waits for a frame to take it away.
+local function moves_of(self)
+  local wait = self.wait
+  return wait and wait == self.battle:picks() and wait.fiend.moves or {}
+end
+
 -- The player picks a move: its targets are shown at once. One that cannot be used says so.
 function picker:pick(i)
-  if self.wait and self.wait.fiend.moves[i] then
+  if moves_of(self)[i] then
     self.move = i
     self:draw()
   end
@@ -55,8 +61,7 @@ end
 
 -- The player picks one of its targets, and that is the fiend's turn.
 function picker:aim(i)
-  local wait = self.wait
-  local move = wait and wait.fiend and self.move and wait.fiend.moves[self.move]
+  local wait, move = self.wait, moves_of(self)[self.move or 0]
   if not move or not ready(move) or not move.targets[i] then return end
   self:close()
   self.battle:choose(wait, move.id, move.targets[i])
@@ -71,7 +76,7 @@ end
 -- Keys that go down while the pointer is over the window: a number picks a move and then its target, Backspace goes back.
 function picker:key(name)
   local n = tonumber(name:match("^Digit(%d)$") or name:match("^Numpad(%d)$"))
-  local move = self.wait and self.move and self.wait.fiend.moves[self.move]
+  local move = moves_of(self)[self.move or 0]
   if name == "Backspace" and move then
     self.move = nil
     self:draw()
@@ -94,7 +99,8 @@ function picker:draw()
   local items = {
     { "text", self.names[wait.actor] or "Your fiend", id = "fiend", color = "gold", bold = true, size = 16 },
     { "row", "Time", seconds and seconds .. " s" or "-", id = "time", color = self.hurry and "bad" or "muted" },
-    { "cards", self.cards, id = "moves", max_height = 300, selected = usable and self.move or 0, on_select = function(i) self:pick(i) end },
+    { "cards", self.cards, id = "moves", max_height = 300, selected = usable and self.move or 0,
+      on_select = function(i) self:pick(i) end },
     { "button", "Act on instinct", id = "instinct", on_click = function() self:instinct() end },
     { "text", not move and "Pick a move." or not usable and move.name .. " cannot be used now."
       or move.name .. (move.targets[2] and ": on whom?" or ":"), id = "prompt", color = move and not usable and "low" or "muted" },
@@ -104,7 +110,8 @@ function picker:draw()
   end
   ffxu.ui.window(WINDOW, {
     -- beside the battle's own window
-    title = "Your fiend's turn", anchor = "top_left", x = 284, y = 60, width = 340, max_height = 620, show = { "battle", "field" },
+    title = "Your fiend's turn", anchor = "top_left", x = 284, y = 60, width = 340, max_height = 620,
+    show = { "battle", "field" },
     avoid_hud = true, draggable = true, remember = true, on_key = function(name) self:key(name) end, items = items,
   })
 end

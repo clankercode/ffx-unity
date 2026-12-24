@@ -433,11 +433,14 @@ end
 local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
--- To draw the battle's window, in a frame that does not draw the other one.
-local DRAWING_BATTLE = 2600
+-- To draw the battle's window, in a frame that does not draw the other one; what the other one takes more in a room of shared
+-- battles, and to read the room's settings for it when they are new.
+local DRAWING_BATTLE, DRAWING_SHARED, NEW_SETTINGS = 2600, 1300, 2250
 -- A room of shared battles brings more messages than TAKE a frame when the game runs slowly (a minimized window's 10 frames a
--- second, everybody walking about and one who floods); what they cost is counted all the same. The frame handler sets TAKE.
+-- second, everybody walking about and one who floods); what they cost is counted all the same. battle.opened sets TAKE.
 local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
+-- (and KEEPING: with so many of them in a frame its small error adds up)
+local KEEP_ELSE, KEEP_BATTLE = KEEPING, 180
 -- In a room of shared battles: a body over ROOM_BODY, one that is looked at besides, and a battle message that is queued.
 local BIG, ASIDE, FIGHTING = 60, 700, 375
 -- To read that one takes so much less than READING says of what is relayed: an announce may be five times as long.
@@ -567,6 +570,18 @@ local function costs()
   return DRAWING + DRAWING_EACH * math.max(0, room:count() - 8), room:joined() and PRESENCE or 0
 end
 
+-- In a room of shared battles the window takes more. What goes for such a room is set as it opens and closes, so that no
+-- other room pays for the question.
+local costs_elsewhere = costs
+local function costs_shared()
+  local window, fixed, more = costs_elsewhere()
+  return window + DRAWING_SHARED + (room.settings_read and 0 or NEW_SETTINGS), fixed, more
+end
+function battle.opened(open)
+  if open then TAKE, KEEPING, costs = TAKE_BATTLE, KEEP_BATTLE, costs_shared
+  else TAKE, KEEPING, costs = TAKE_ELSE, KEEP_ELSE, costs_elsewhere end
+end
+
 ffxu.on("frame", function()
   local now, work, window = ffxu.clock.ms(), 0, 0
   local draws = lobby:due(now, busy)
@@ -576,7 +591,6 @@ ffxu.on("frame", function()
     local spare = draws and window or 0
     behind = put_off + owed > 0 and behind + 1 or 0
     local fight, shown, picks = 0, false, 0
-    TAKE = battle.open and TAKE_BATTLE or TAKE_ELSE
     if battle.open then -- (a room without shared battles pays for none of it)
       fight, picks = battle:needs(now), fiend_ui:due()
       -- (a turn's time runs while its player waits for this window: the others have the next frame)

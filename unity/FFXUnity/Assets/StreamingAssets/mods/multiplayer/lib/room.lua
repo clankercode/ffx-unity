@@ -269,8 +269,8 @@ function room:skim(body)
       local by = self.ordered[channel]
       self.dropped = self.dropped + 1
       if by then
-        local size = #body
-        if id and not by.deaf[id] and (by.sizes[size] or size >= by.long) and by.look(id, body) then
+        local size = #body -- (every length that is listened to is long enough for an id)
+        if not by.deaf[id] and (by.sizes[size] or size >= by.long) and by.look(id, body) then
           self.dropped = self.dropped - 1
           -- (without the id: a MemberLeft lets go of what waits of its member, and what they said in a battle still counts)
           return false, kind
