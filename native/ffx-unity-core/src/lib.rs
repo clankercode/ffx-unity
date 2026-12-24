@@ -41,6 +41,7 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod cursor_sound; // lane B476 (menu-cursor-sound): the game's cursor sound, one per move the player makes
+mod menu_select; // lane menu-instant-select: a game menu's cursor put on a row in one step
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top scorers

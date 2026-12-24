@@ -212,6 +212,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_open && _screen != null && !_locked && _screen.Take != _take) SwitchTake();
         }
 
+        public bool SelectPlace(int index)
+        {
+            if (!_open || _locked || _screen == null || !_screen.SelectRow(index)) return false; // a place is a row (WorldOf)
+            PublishSelection();
+            return true;
+        }
+
         public void Close()
         {
             _open = false;
