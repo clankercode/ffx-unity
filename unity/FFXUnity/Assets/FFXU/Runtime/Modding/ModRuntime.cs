@@ -31,7 +31,7 @@ namespace FFXU.Modding
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
         IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
-        IModFieldActors
+        IModFieldActors, IModGameMenu
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -2981,6 +2981,29 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
             return game.CompletionNavMap(nav);
+        }
+
+        // ---- API 67 (lane menu-instant-select): the game's own menu that is up -----------------------------------------
+
+        public bool ReadGameMenu(out FFXU.Interop.GameMenuState menu)
+        {
+            menu = default;
+            if (GameHost.Instance is not { Started: true, Game: { } game } || !game.ReadGameMenu(out menu)) return false;
+            if (FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance is { } board)
+                FFXU.Runtime.AirshipMap.AirshipMapBoardHost.OverlayMenu(board.Flow, ref menu);
+            return true;
+        }
+
+        public string SelectGameMenu(FFXU.Interop.GameMenuKind kind, int row, bool trigger)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host) return "the game is not running";
+            if (game.SaveBorrowed) return "Not during a shared multiplayer battle.";
+            // FFXU's airship screen stands for the game's list: the selection is made there, as the player's is.
+            if (FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance is { } board
+                && board.Flow.Phase is FFXU.Runtime.AirshipMap.BoardPhase.Board or FFXU.Runtime.AirshipMap.BoardPhase.Driving)
+                return board.SelectMenuRow(row, trigger);
+            if (host.Captured || host.PcCaptured) return "another screen has the input";
+            return game.SelectGameMenu(kind, row, trigger, out string why) > 0 ? null : why;
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------
