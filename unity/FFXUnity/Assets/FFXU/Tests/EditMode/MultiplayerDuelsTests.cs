@@ -1979,14 +1979,14 @@ namespace FFXU.Tests
             for (uint frame = 0; frame < 40; frame++)
             {
                 for (int i = 0; i < 8; i++) d[7].Give(9, Pick(id, 0, 3));
-                for (uint i = 0; i < 14; i++) d[7].Give(20 + i, Challenge((20 + i) << 16 | (frame + 1), 7));
+                for (uint i = 0; i < 14; i++) { uint from = 20 + (i + frame) % 14; d[7].Give(from, Challenge(from << 16 | (frame + 1), 7)); }
                 d.Now += 100;
                 d[7].Lua.Globals.Set("NOW", DynValue.NewNumber(d.Now));
                 d[7].Frame();
                 foreach (byte[] m in d[7].Sent().Where(m => m[0] == 3)) answered.Add(BitConverter.ToUInt32(m, 1) >> 16);
             }
             Assert.That(d[7].Phase, Is.EqualTo("records"));
-            Assert.That(answered.Count, Is.GreaterThanOrEqualTo(8), "the crowd hears that we are busy");
+            Assert.That(answered.Count, Is.EqualTo(14), "each of the crowd hears that we are busy, not only the eight of the first frame");
 
             var e = new Duelists(Path.Combine(_dir, "start"));
             e.Agree();
