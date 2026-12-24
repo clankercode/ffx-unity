@@ -958,5 +958,497 @@ ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
             lua.DoString("now = now + 16 mirror:tick(state, 0)");
             Assert.That(Calls(lua), Is.EqualTo("all"));
         }
+
+        // ---- walking as somebody of the room -------------------------------------------------------------------------
+
+        /// <summary>The game's side of lib/possess.lua, as strict as the one above: h1 and h0 hide and show the player.
+        /// The others' Poses come by the relay and are read by lib/pose.lua.</summary>
+        private const string Npcs = @"
+Possess = require('lib.possess')
+hidden, npc, npc_at, npc_busy, npc_script, mirrored, changes = false, {}, {}, {}, {}, {}, 0
+deps.set_leader_hidden = function(on)
+  assert(type(on) == 'boolean')
+  if on and hide_no or not on and show_no then calls[#calls + 1] = on and 'h1?' or 'h0?' return false end
+  hidden = on
+  calls[#calls + 1] = on and 'h1' or 'h0'
+  return true
+end
+deps.borrow_npc = function(slot, key)
+  local a
+  for _, x in ipairs(actors) do if x.slot == slot then a = x end end
+  assert(a and a.id == key and not a.player, 'borrowed somebody who is not there: ' .. slot)
+  assert(not npc[slot], 'borrowed twice: ' .. slot)
+  if npc_busy[slot] then calls[#calls + 1] = 'b' .. slot .. '?' return false end
+  npc[slot], calls[#calls + 1] = key, 'b' .. slot
+  return true
+end
+deps.pose_npc = function(slot, p)
+  assert(npc[slot], 'moved without being borrowed: ' .. slot)
+  if npc_script[slot] then npc_script[slot] = nil return false end
+  npc_at[slot] = { x = p.x, y = p.y, z = p.z, facing = p.facing, speed = p.speed, gait = p.gait, t = p.t }
+  return true
+end
+deps.release_npc = function(slot)
+  assert(npc[slot], 'released without being borrowed: ' .. slot)
+  npc[slot], calls[#calls + 1] = nil, 'r' .. slot
+end
+deps.taken = function(slot) return mirrored[slot] == true end
+deps.changed = function() changes = changes + 1 end
+possess = Possess.new(room, deps)
+room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
+on = { joined = function() possess:reset() end, left = function() possess:reset() end, member_left = function(m) possess:drop(m.id) end }
+function heard(member, body)
+  local r = ffxu.bytes.reader(body)
+  r:skip(23)
+  local p = Pose.decode(r:bytes(r:u32()))
+  if p then p.t = now possess:heard(member.id, p) end
+end
+function walk(ms, step)
+  local to = now + ms
+  while now < to do
+    now = math.min(now + (step or 16), to)
+    room:newest(Pose.CHANNEL, heard)
+    possess:tick(state)
+  end
+end
+";
+
+        private const string Villagers = "put(0, 1, { player = true }) put(3, 0x2017, { x = 10 }) put(4, 0x2018, { x = 20 }) put(5, 0x2019, { x = 30 }) ";
+        private Script Village(string more = "") => Load(World + Npcs + Villagers + more).Find(Id).Script;
+        private static void Walk(Script lua, int ms, int step = 16) => lua.DoString($"walk({ms}, {step})");
+        private static string StepIn(Script lua, string slot = "nil") => Get(lua, $"select(2, possess:step_in(state, {slot})) or 'ok'");
+        /// <summary>Whom we walk as, whether our own character is hidden, and who is borrowed.</summary>
+        private static (string, string, string) Now(Script lua) => (Get(lua, "table.concat({ possess:fields() }, ' ')"), Get(lua, "hidden"), Get(lua, "whole(npc)"));
+        private static readonly (string, string, string) Ourselves = ("255 0", "false", "");
+
+        /// <summary>A Pose of a member's, who walks as somebody unless <paramref name="slot"/> is 255.</summary>
+        private byte[] Pose(uint member, byte slot = 255, ushort key = 0, float x = 0, float z = 0, ushort room = 7, byte state = 0)
+        {
+            var stream = new MemoryStream();
+            using (var w = new BinaryWriter(stream))
+            {
+                w.Write((byte)1); w.Write(1u); w.Write(room);
+                foreach (float v in new[] { x, -1, z, 0.5f, 24 }) w.Write(v);
+                w.Write((byte)0); w.Write(state); w.Write((ushort)1); w.Write(16f); w.Write((byte)0); w.Write(slot); w.Write(key); w.Write((byte)0);
+            }
+            return FakeRelay.Relayed(member, 1, 1, _seq++, stream.ToArray());
+        }
+
+        [Test]
+        public void ThePoseSaysWhomWeWalkAs()
+        {
+            var lua = Village();
+            Join(lua);
+            Walk(lua, 16);
+            string pose = "Pose.encode{ tick = 1, room = 7, x = 1, y = 2, z = 3, facing = 0.5, speed = 4, anim = 0, state = 0, model = 1, gait = 5 }";
+            string Stamped() => FakeRelay.Hex(lua.DoString($"return Possess.stamp({pose}, possess:fields())").String);
+            string plain = FakeRelay.Hex(lua.DoString("return " + pose).String);
+            Assert.That(Stamped(), Is.EqualTo(plain), "nobody: 255 and 0, as lib/pose.lua writes it");
+            Assert.That(StepIn(lua), Is.EqualTo("ok"));
+            Assert.That(Stamped(), Is.EqualTo(plain.Substring(0, 72) + "031720" + "00"), "slot at 36, key at 37, and nothing else changed");
+            Assert.That(Get(lua, $"Pose.decode(Possess.stamp({pose}, 127, 65535)).slot"), Is.EqualTo("127"));
+        }
+
+        [Test]
+        public void SteppingInTakesTheNearestAndHidesUs()
+        {
+            var lua = Village();
+            Join(lua);
+            Walk(lua, 16);
+            Assert.That(StepIn(lua), Is.EqualTo("ok"));
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("b3, h1", ("3 8215", "true", "3"))));
+            Assert.That(StepIn(lua), Is.Not.EqualTo("ok"), "one at a time");
+            lua.DoString("state.leader.x, state.leader.y, state.leader.z, state.leader.yaw, state.leader.speed, state.leader.gait, state.speed = 7, -3, 9, 1.5, 24, 16, 2");
+            Walk(lua, 16);
+            Assert.That(Get(lua, "table.concat({ npc_at[3].x, npc_at[3].y, npc_at[3].z, npc_at[3].facing, npc_at[3].speed, npc_at[3].gait }, ' ')"), Is.EqualTo("7 -3 9 1.5 48 16"), "they walk where we walk");
+            Assert.That(Get(lua, "npc_at[3].t"), Is.EqualTo("nil"), "at once: nothing to play out");
+            Walk(lua, 60000, 100);
+            Assert.That(Calls(lua), Is.Empty, "and for as long as we like");
+            lua.DoString("possess:step_out()");
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("h0, r3", Ourselves)));
+            lua.DoString("possess:step_out()");
+            Walk(lua, 1000);
+            Assert.That(Calls(lua), Is.Empty);
+            Assert.That(Get(lua, "changes"), Is.EqualTo("2"), "in and out");
+            Assert.That(StepIn(lua, "5"), Is.EqualTo("ok"));
+            Assert.That(Calls(lua), Is.EqualTo("b5, h1"), "or the one who was asked for");
+        }
+
+        [TestCase(40f, 0f, 0f, true)]
+        [TestCase(0f, 0f, -40f, true)]
+        [TestCase(24f, 0f, 32f, true)]
+        [TestCase(24f, 500f, 32f, true)] // on the flat: a stair is no distance
+        [TestCase(40.01f, 0f, 0f, false)]
+        [TestCase(24.1f, 0f, 32f, false)]
+        [TestCase(0f, 0f, -41f, false)]
+        [TestCase(float.NaN, 0f, 0f, false)]
+        public void WhoIsWithinFortyUnitsCanBeWalkedAs(float x, float y, float z, bool can)
+        {
+            string N(float v) => float.IsNaN(v) ? "0 / 0" : v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var lua = Lua(Npcs + $"put(0, 1, {{ player = true }}) put(3, 0x2017, {{ x = 100 + {N(x)}, y = {N(y)}, z = 200 + {N(z)} }}) state.leader.x, state.leader.z = 100, 200");
+            Join(lua);
+            Walk(lua, 16);
+            Assert.That(StepIn(lua) == "ok", Is.EqualTo(can));
+            Assert.That(StepIn(lua, "3") == "ok", Is.False);
+            Assert.That(Now(lua), Is.EqualTo(can ? ("3 8215", "true", "3") : Ourselves));
+        }
+
+        [TestCase("actors[2].hidden = true")]
+        [TestCase("actors[2].player = true")]
+        [TestCase("actors[2].id = 1", Description = "the player's double")]
+        [TestCase("actors[2].id = 0x65", Description = "the player's detailed double")]
+        [TestCase("actors[2].id = 0x1005", Description = "a monster")]
+        [TestCase("actors[2].id = 0x3005", Description = "a thing")]
+        [TestCase("actors[2].id = 0", Description = "a key of 0 means nobody on the wire")]
+        [TestCase("actors[2].slot = 128", Description = "past what a Pose can say")]
+        [TestCase("actors[2].slot = 255")]
+        [TestCase("mirrored[3] = true", Description = "plays a part in a scene")]
+        [TestCase("npc_busy[3] = true")]
+        [TestCase("hide_no = true")]
+        [TestCase("state.scene.bits = 1")]
+        [TestCase("state.scene.bits = 2")]
+        [TestCase("state.scene.bits = 4")]
+        [TestCase("state.scene.bits = 8")]
+        [TestCase("state.scene.bits = 16")]
+        [TestCase("state.scene.bits = 32 state.leader = {}")]
+        [TestCase("room.replaying = true")]
+        [TestCase("room:lost('gone')")]
+        public void WhoCannotBeWalkedAs(string lines)
+        {
+            var lua = Lua(Npcs + "put(0, 1, { player = true }) put(3, 0x2017, { x = 10 })");
+            Join(lua);
+            Walk(lua, 16);
+            lua.DoString(lines);
+            foreach (string slot in new[] { "nil", "3", "actors[2].slot", "99" })
+            {
+                string why = StepIn(lua, slot);
+                Assert.That(why, Is.Not.EqualTo("ok").And.Not.Empty);
+                Assert.That(Now(lua), Is.EqualTo(Ourselves), slot);
+            }
+            Walk(lua, 100);
+            Assert.That(Now(lua), Is.EqualTo(Ourselves));
+        }
+
+        [Test]
+        public void TheNearestWhoCanBeIsOffered()
+        {
+            var lua = Village("actors[2].hidden = true npc_busy[4] = true put(6, 6, { x = 25 })");
+            Join(lua, 5);
+            Hear(lua, Pose(5, 6, 6));
+            Walk(lua, 16);
+            Assert.That(Get(lua, "possess:nearest(state).slot .. ' ' .. possess:nearest(state).distance"), Is.EqualTo("4 20"));
+            Calls(lua);
+            Assert.That(StepIn(lua), Is.Not.EqualTo("ok"), "only the game knows who is busy");
+            lua.DoString("mirrored[4] = true");
+            Assert.That(Get(lua, "possess:nearest(state).slot"), Is.EqualTo("5"), "past Lulu, whom somebody walks as");
+            lua.DoString("for _, a in ipairs(actors) do a.x = 41 end");
+            Assert.That(Get(lua, "select(2, possess:nearest(state))"), Does.Contain("near"));
+            lua.DoString("actors = {}");
+            Assert.That(Get(lua, "possess:nearest(state)"), Is.EqualTo("nil"));
+        }
+
+        [TestCase("state.scene.bits = 1")]
+        [TestCase("state.scene.bits = 2")]
+        [TestCase("state.scene.bits = 4")]
+        [TestCase("state.scene.bits = 8")]
+        [TestCase("state.scene.bits = 16")]
+        [TestCase("state.scene.bits = 32 state.leader = {}")]
+        [TestCase("state.room.id = 8")]
+        [TestCase("npc_script[3] = true npc_script[4] = true")]
+        [TestCase("possess:reset()")]
+        [TestCase("possess:step_out()")]
+        [TestCase("room.replaying = true")]
+        [TestCase("hear(left)")]
+        [TestCase("room:lost('the link closed')")]
+        public void EveryWayOutShowsUsAndGivesThemBack(string way)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018, 20));
+            Walk(lua, 16);
+            StepIn(lua);
+            Assert.That(Now(lua), Is.EqualTo(("3 8215", "true", "3 4")), "we as one, a friend as another");
+            lua.Globals["left"] = FakeRelay.Text(FakeRelay.RoomLeft(0));
+            lua.DoString(way);
+            if (way.Contains("script")) Hear(lua, Pose(5, 4, 0x2018, 20));
+            Walk(lua, way.EndsWith("bits = 2") ? 540 : 16, 10);
+            Assert.That(Now(lua), Is.EqualTo(way.Contains("step_out") ? ("255 0", "false", "4") : Ourselves));
+            Walk(lua, 1000);
+            Assert.That(Get(lua, "hidden"), Is.EqualTo("false"));
+            Assert.That(Get(lua, "table.concat({ possess:fields() }, ' ')"), Is.EqualTo("255 0"), "nobody steps back in by itself");
+        }
+
+        [Test]
+        public void AGameThatWillNotShowUsIsAskedUntilItDoes()
+        {
+            var lua = Village();
+            Join(lua);
+            Walk(lua, 16);
+            StepIn(lua);
+            lua.DoString("show_no = true");
+            Hear(lua, FakeRelay.RoomLeft(0));
+            Walk(lua, 100);
+            Assert.That((Get(lua, "hidden"), Get(lua, "whole(npc)")), Is.EqualTo(("true", "")));
+            lua.DoString("show_no = nil");
+            Walk(lua, 16);
+            Assert.That(Now(lua), Is.EqualTo(Ourselves), "out of the room too");
+            Calls(lua);
+            Walk(lua, 1000);
+            Assert.That(Calls(lua), Is.Empty);
+        }
+
+        // ---- the others, who walk as somebody ------------------------------------------------------------------------
+
+        [Test]
+        public void AFriendsPersonWalksWhereTheyWalk()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018, 77, 88));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("b4", ("255 0", "false", "4"))), "at any distance; we stay who we are");
+            Assert.That(Get(lua, "table.concat({ npc_at[4].x, npc_at[4].y, npc_at[4].z, npc_at[4].facing, npc_at[4].speed, npc_at[4].gait }, ' ')"), Is.EqualTo("77 -1 88 0.5 24 16"));
+            Assert.That(Get(lua, "tostring(possess:plays(5)) .. ' ' .. tostring(possess:plays(7)) .. ' ' .. tostring(possess:has(4)) .. ' ' .. tostring(possess:has(3))"), Is.EqualTo("4 nil true false"), "their own figure is not needed");
+            Hear(lua, Pose(5, 4, 0x2018, 78, 88));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Get(lua, "npc_at[4].x")), Is.EqualTo(("", "78")));
+            Hear(lua, Pose(5, 3, 0x2017, 78, 88));
+            Walk(lua, 16);
+            Assert.That(Calls(lua).Split(',').Select(c => c.Trim()).OrderBy(c => c), Is.EqualTo(new[] { "b3", "r4" }), "another one");
+            Hear(lua, Pose(5));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Now(lua), Get(lua, "possess:plays(5)")), Is.EqualTo(("r3", Ourselves, "nil")));
+        }
+
+        [Test]
+        public void TenSecondsWithoutAPoseEndIt()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            for (int i = 0; i < 4; i++) { Hear(lua, Pose(5, 4, 0x2018)); Walk(lua, 9000, 100); }
+            Assert.That(Calls(lua), Is.EqualTo("b4"));
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 10010, 10);
+            Assert.That(Calls(lua), Is.Empty, "ten seconds exactly");
+            Walk(lua, 10, 10);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r4", Ourselves)));
+            Walk(lua, 60000, 100);
+            Assert.That(Calls(lua), Is.Empty);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 16);
+            Assert.That(Calls(lua), Is.EqualTo("b4"), "and they are back with the next");
+        }
+
+        [TestCase("another room")]
+        [TestCase("battle")]
+        [TestCase("loading")]
+        [TestCase("nobody")]
+        [TestCase("left")]
+        public void AFriendWhoIsElsewhereGivesThemBack(string where)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 16);
+            Calls(lua);
+            Hear(lua, where switch
+            {
+                "another room" => Pose(5, 4, 0x2018, room: 8), "battle" => Pose(5, 4, 0x2018, state: 1), "loading" => Pose(5, 4, 0x2018, state: 16),
+                "nobody" => Pose(5, 4, 0x2018, state: 32), _ => FakeRelay.MemberLeft(5, 1),
+            });
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r4", Ourselves)));
+        }
+
+        [TestCase(4, 0x2099)] // somebody else is in that slot here
+        [TestCase(0, 1)] // our own player
+        [TestCase(6, 0x65)] // our player's double
+        [TestCase(7, 0x1005)] // a monster
+        [TestCase(8, 0x2020)] // hidden by our own game
+        [TestCase(9, 0x2021)] // plays a part in a scene
+        [TestCase(99, 0x2022)] // nobody
+        [TestCase(128, 0x2023)]
+        [TestCase(4, 0)]
+        public void WhomWeDoNotHaveStaysAFigure(byte slot, int key)
+        {
+            var lua = Village("put(6, 0x65) put(7, 0x1005) put(8, 0x2020, { hidden = true }) put(9, 0x2021) put(128, 0x2023) mirrored[9] = true");
+            Join(lua, 5);
+            for (int i = 0; i < 5; i++) { Hear(lua, Pose(5, slot, (ushort)key)); Walk(lua, 1000, 50); }
+            Assert.That((Calls(lua), Now(lua), Get(lua, "possess:plays(5)")), Is.EqualTo(("", Ourselves, "nil")));
+        }
+
+        [Test]
+        public void WhoIsBusyIsAskedForAgainAfterTwoSeconds()
+        {
+            var lua = Village("npc_busy[4] = true");
+            Join(lua, 5);
+            for (int i = 0; i < 39; i++) { Hear(lua, Pose(5, 4, 0x2018)); Walk(lua, 100, 10); }
+            Assert.That(Calls(lua), Is.EqualTo("b4?, b4?"));
+            lua.DoString("npc_busy = {}");
+            for (int i = 0; i < 5; i++) { Hear(lua, Pose(5, 4, 0x2018)); Walk(lua, 100, 10); }
+            Assert.That(Calls(lua), Is.EqualTo("b4"));
+            lua.DoString("npc_script[4] = true");
+            for (int i = 0; i < 19; i++) { Hear(lua, Pose(5, 4, 0x2018)); Walk(lua, 100, 10); }
+            Assert.That(Calls(lua), Is.EqualTo("r4"), "their script took them");
+        }
+
+        [Test]
+        public void OurOwnSceneAndTalkGiveTheOthersPeopleBackAndAShortMenuDoesNot()
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 16);
+            lua.DoString("state.scene.bits = 2");
+            Walk(lua, 490, 10);
+            Assert.That(Calls(lua), Is.EqualTo("b4"));
+            Walk(lua, 30, 10);
+            Assert.That(Calls(lua), Is.EqualTo("r4"));
+            foreach (int bits in new[] { 1, 4, 8, 16, 32, 10 })
+            {
+                lua.DoString("state.scene.bits = 0");
+                Walk(lua, 10);
+                Assert.That(Calls(lua), Is.EqualTo("b4"), "free again");
+                lua.DoString("state.scene.bits = " + bits);
+                Walk(lua, 10);
+                Assert.That(Calls(lua), Is.EqualTo("r4"), "bits " + bits);
+            }
+        }
+
+        [Test]
+        public void TheLowestPlayerKeepsAPersonTwoWant()
+        {
+            var lua = Village();
+            Join(lua, 5, 12);
+            Walk(lua, 16);
+            StepIn(lua);
+            Hear(lua, Pose(12, 3, 0x2017, 50));
+            Walk(lua, 1000);
+            Assert.That((Calls(lua), Now(lua), Get(lua, "possess:plays(12)")), Is.EqualTo(("b3, h1", ("3 8215", "true", "3"), "nil")), "we are 9: 12 steps out");
+            Hear(lua, Pose(5, 3, 0x2099));
+            Walk(lua, 100);
+            Assert.That(Calls(lua), Is.Empty, "another person in that slot of theirs");
+            Hear(lua, Pose(5, 3, 0x2017, 60, room: 8));
+            Walk(lua, 100);
+            Assert.That(Calls(lua), Is.Empty, "in another room");
+            Hear(lua, Pose(5, 3, 0x2017, 60));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Now(lua), Get(lua, "npc_at[3].x")), Is.EqualTo(("h0, r3, b3", ("255 0", "false", "3"), "60")), "5 goes first");
+            Assert.That(Get(lua, "possess:status().why"), Does.Contain("Somebody else"));
+            Assert.That(Get(lua, "tostring(possess:plays(5)) .. tostring(possess:plays(12))"), Is.EqualTo("3nil"));
+            Assert.That(StepIn(lua, "3"), Does.Contain("Somebody else"), "also a higher one would have them already");
+        }
+
+        [Test]
+        public void OfTwoFriendsTheLowerHasThemAndThenTheOther([Values(true, false)] bool lowerFirst)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            uint first = lowerFirst ? 5u : 7u, second = lowerFirst ? 7u : 5u;
+            Hear(lua, Pose(first, 3, 0x2017, first));
+            Walk(lua, 100);
+            Hear(lua, Pose(second, 3, 0x2017, second));
+            Walk(lua, 100);
+            Assert.That((Calls(lua), Get(lua, "npc_at[3].x"), Get(lua, "tostring(possess:plays(5)) .. tostring(possess:plays(7))")), Is.EqualTo(("b3", "5", "3nil")), "they are not put down between");
+            Hear(lua, Pose(5));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Get(lua, "npc_at[3].x"), Get(lua, "possess:plays(7)")), Is.EqualTo(("", "7", "3")));
+        }
+
+        /// <summary>A talk of a friend's with the person we walk as happens in their game, where the person must stand.</summary>
+        [TestCase(30f, 0f, 8, true)]
+        [TestCase(18f, 24f, 8, true)]
+        [TestCase(30.1f, 0f, 8, false)]
+        [TestCase(10f, 0f, 0, false)]
+        [TestCase(10f, 0f, 2, false)]
+        public void AFriendsTalkWithinThirtyUnitsEndsIt(float x, float z, int bits, bool ends)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            Walk(lua, 16);
+            StepIn(lua);
+            Hear(lua, Pose(5, x: x, z: z, state: (byte)bits, room: 8));
+            Walk(lua, 16);
+            Assert.That(Get(lua, "hidden"), Is.EqualTo("true"), "in another room");
+            Hear(lua, Pose(5, x: x, z: z, state: (byte)bits));
+            Walk(lua, 16);
+            Assert.That(Now(lua), Is.EqualTo(ends ? Ourselves : ("3 8215", "true", "3")));
+            Assert.That(Get(lua, $"Possess.in_talk_range({{ x = {x.ToString(System.Globalization.CultureInfo.InvariantCulture)}, z = {z} }}, state.leader)"), Is.EqualTo(x <= 30 ? "true" : "false"));
+        }
+
+        /// <summary>Anything in any order: we are hidden exactly while we walk as somebody, and whom the library believes
+        /// to hold is who is held.</summary>
+        [Test]
+        public void InAnyOrderWeAreShownAndNobodyIsKept([Values(1, 2, 3)] int seed)
+        {
+            var lua = Village("for i = 6, 20 do put(i, 0x2017 + i, { x = i * 3 }) end");
+            var random = new System.Random(seed);
+            uint[] others = { 3, 5, 7, 12 };
+            Join(lua, 3, 5, 12);
+            int walked = 0, contested = 0;
+            for (int i = 0; i < 2500; i++)
+            {
+                uint who = others[random.Next(4)];
+                byte slot = (byte)random.Next(3, 9);
+                switch (random.Next(16))
+                {
+                    case 0: lua.DoString("state.scene.bits = " + new[] { 1, 2, 4, 8, 16, 32 }[random.Next(6)]); break;
+                    case 1: lua.DoString("state.room.id = " + random.Next(7, 9)); break;
+                    case 2: lua.DoString($"npc_script[{slot}] = true"); break;
+                    case 3: lua.DoString($"npc_busy[{slot}] = {(random.Next(2) == 0 ? "true" : "nil")}"); break;
+                    case 4: Hear(lua, FakeRelay.MemberLeft(who, 0), FakeRelay.MemberJoined(new FakeRelay.Member(who, "Again"))); break;
+                    case 5: if (random.Next(5) == 0) { Hear(lua, FakeRelay.RoomLeft(0)); Assert.That(Now(lua), Is.EqualTo(Ourselves)); Join(lua, 3, 5, 12); } break;
+                    case 6: lua.DoString("possess:step_out()"); break;
+                    case 7: lua.DoString($"mirrored[{slot}] = {(random.Next(2) == 0 ? "true" : "nil")}"); break;
+                    case 8: case 9: case 10: lua.DoString("state.scene.bits, state.room.id = 0, 7"); StepIn(lua, random.Next(2) == 0 ? "nil" : slot.ToString()); break;
+                    default:
+                        Hear(lua, Pose(who, random.Next(4) == 0 ? (byte)255 : slot, (ushort)(slot < 6 ? 0x2014 + slot : 0x2017 + slot), random.Next(60), room: (ushort)(random.Next(6) == 0 ? 8 : 7), state: (byte)(random.Next(6) == 0 ? 8 : 0)));
+                        break;
+                }
+                Walk(lua, random.Next(1, 200), 20);
+                lua.DoString(@"local slot = possess:fields()
+                    assert(hidden == (slot ~= 255), 'hidden is not walking')
+                    assert(slot == 255 or npc[slot], 'walks as nobody')
+                    for s in pairs(npc) do assert(possess:has(s), 'forgotten: ' .. s) end
+                    for s = 0, 127 do assert(not possess:has(s) or npc[s], 'believed: ' .. s) end");
+                if (Get(lua, "hidden") == "true") walked++;
+                if (Get(lua, "possess:status().why").Contains("Somebody else")) contested++;
+            }
+            Assert.That((walked > 100, contested > 0), Is.EqualTo((true, true)), $"walked {walked}, contested {contested}");
+            lua.DoString("possess:reset()");
+            Assert.That(Now(lua), Is.EqualTo(Ourselves));
+        }
+
+        [Test]
+        public void EverybodyAsSomebodyIsCheapAndSoIsAFloodOfChanges()
+        {
+            var host = Load(World + Npcs + Free + @"
+deps.borrow_npc = function(slot) npc[slot] = true return true end
+deps.pose_npc = function() return true end
+deps.release_npc = function(slot) npc[slot] = nil end
+deps.set_leader_hidden = function() return true end
+mirror.tick = function() if reading then room:newest(Pose.CHANNEL, heard) else possess:tick(state) end end");
+            var lua = host.Find(Id).Script;
+            uint[] all = { 7, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16 };
+            Join(lua, all.Skip(1).ToArray());
+            var (most, mean) = Steps(host, 50);
+            TestContext.Out.WriteLine($"nobody walks as anybody: most {most} steps, mean {mean}");
+            Assert.That(most, Is.LessThan(300));
+            void Everybody(Func<int, byte> slot)
+            {
+                Hear(lua, all.Select((id, k) => Pose(id, slot(k), (ushort)(0x2001 + slot(k)), k)).ToArray());
+                lua.DoString("reading = true");
+                host.Fire(ModEvent.Frame, 0.016);
+                lua.DoString("reading = false");
+            }
+            Steps(host, 1, i => Everybody(k => (byte)(k + 1)));
+            Assert.That(Get(lua, "whole(npc)").Split(' ').Length, Is.EqualTo(15));
+            (most, mean) = Steps(host, 100, i => Everybody(k => (byte)(k + 1)));
+            TestContext.Out.WriteLine($"15 others as 15 people, all with new poses: most {most} steps, mean {mean}");
+            Assert.That(most, Is.LessThan(4000));
+            (most, mean) = Steps(host, 100, i => Everybody(k => (byte)((k + i) % 40)));
+            TestContext.Out.WriteLine($"and each as another one every frame: most {most} steps, mean {mean}");
+            Assert.That(most, Is.LessThan(8000));
+        }
     }
 }
