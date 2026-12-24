@@ -102,8 +102,9 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `menu` | `battle`, `update`, `turn` (the newest accepted), `actor` |
 | `refused` | `battle`, `update`, `turn`, `why` (a driven start that became no battle, see Drive) |
 | `ready` | `battle`, `update`, `turn` (a held battle is loaded and waits, see Drive) |
-| `point` | `battle`, `update`, `turn`, `actor`, `owner` (a turn needs a command, see Drive) |
-| `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu`, `queue` or `here`), `taken`, `gil`, `block` (0x48 bytes, hex; see Drive) |
+| `point` | `battle`, `update`, `turn`, `actor`, `owner`, `point` (its number; a turn needs a command, see Drive) |
+| `command` | `battle`, `update`, `turn`, `actor`, `from` (`menu`, `queue` or `here`), `taken`, `gil`, `block` (0x48 bytes, hex), `point` (0 in a battle that is not shared; see Drive) |
+| `unfit` | `battle`, `update`, `turn`, `actor`, `why`, `point` (a command that was not used, see Drive) |
 | `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
 | `abandoned` | `battle`, `update`, `turn` (a held battle was left here, see Drive) |
 | `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
@@ -231,7 +232,9 @@ driven one, or one of this game's own that is held. They may change at any time.
 | 3 host | the turn waits | the turn waits |
 
 - When a turn needs a command, the game calls `TOSetBtlActiveChr` `0x0089bb10` once. A `POINT` event tells the turn, the
-  actor and the owner. If the turn waits, the game's call goes no further, so no window opens.
+  actor, the owner and the menu point's number. If the turn waits, the game's call goes no further, so no window opens.
+- **The number** counts how often this actor came to a menu point in this turn, from 1. It is nearly always 1. A Switch
+  out and in again makes a second one, and the number tells that from a command that came too late for the first.
 - The game never asks again. A waiting turn is looked at anew in every input step (`MsBattleProcess_InputCue`
   `0x00792a90`). When nobody else has it any more, because its seat became local or the game's, the tap was disarmed, or
   the battle is not a shared one now (disarmed and armed again), it is handed back:
@@ -255,23 +258,60 @@ driven one, or one of this game's own that is held. They may change at any time.
 In every tapped battle such a call becomes a `COMMAND` event, and `ffxu_battle_sync_command(g, seq, &out)` copies its
 0x48 bytes and gil (the newest 256 are kept). Commands the game makes itself come in other blocks and are not told.
 
-**In.** `ffxu_battle_sync_submit(g, battle, turn, actor, block, 0x48, gil)` queues a command for the actor's menu point
-in that turn. A null block is the plain command: the actor, no entry, no gil, which leaves the choice to the game.
+**In.** `ffxu_battle_sync_submit(g, battle, turn, actor, point, block, 0x48, gil)` queues a command for one menu point:
+the actor's `point`-th (from 1) in that turn. A null block is the plain command: the actor, no entry, no gil, which
+leaves the choice to the game.
 
 1. At the menu point a queued command wins, whoever has the seat. No window opens.
 2. One that comes while the turn waits is given at the next input step.
 3. One that comes while the player's window is open, with nothing chosen yet (their time is up), is given too, and the
    window closes with the calls the game's own skip command makes.
-4. Once the player has chosen, a late command for that menu point is not used. It goes with its turn.
+4. Once a menu point has its command, whatever was queued for it is gone, and a later one is refused as late.
 
-- Refused at once: no shared battle or another battle's number, a turn that is over, a block that is not the actor's or
-  has more than 3 entries, more than 256 waiting. Everything else in the block is the sender's word.
-- **Two commands for one (turn, actor) are both kept**, and used one at each menu point: a Switch can bring an actor to
-  a second menu point in the same turn. The protocol's "the first valid one wins" and who may command whom need the
-  relay's order and the seats, so the caller checks them before it submits.
-- Tested on the real game: a battle recorded under ParityV1 was started again from another save, with every party seat
-  remote. Its 9 commands came from the recording, half of them long before their turns. All 13 turn hashes and all 9
-  commands were equal, with no menu opened and the auto-battle off.
+**Refused at once** (`FFXU_BATTLE_COMMAND_*`), by what needs no game: no shared battle or another battle's number; a
+menu point that is over; a block that is not the actor's or has more than 3 entries; a second one for the same menu
+point; more than 64 turns or menu points ahead; more than 256 waiting for turns to come. The running turn's command
+always has room, so nobody can fill the queue and lock the others out.
+
+**Refused at the menu point** (`src/battle_sync/allow.rs`). The game trusts its menu: a wrong ID or target can hang it,
+end it, or spend the party's gil. So the block is checked on the game's thread, against the battle as it is then, before
+the game sees it. It is a list of what may be, taken from the menu's own steps; everything else is refused:
+
+- A party member or an aeon: a command it has now, reached the way its menu reaches it (alone, or by the command that
+  opens its window), with the MP and the overdrive it takes. An item the party holds, a character in reserve, an aeon
+  that can come, a weapon or armor of the actor's own. Gil only for the commands that ask for it, up to what the party
+  has (Bribe up to 100,000, as its window).
+- A monster: one entry with a move of its own record (its 16 moves, or the one it makes when berserk).
+- Targets: what the target cursor offers for that command, whole groups or sides where it takes them. So only slots that
+  are in the battle.
+- The bytes the menu never sets must be 0.
+- **The same answer in every game.** Only the battle's state and its save block are read, never a setting, the language,
+  this game's own menu or its debug switches.
+- **A refused command is not replaced.** An `UNFIT` event tells the turn, the actor, the menu point and why
+  (`FFXU_BATTLE_UNFIT_*`), in every game alike, and the turn goes on waiting. The host's plain command, which is always
+  accepted, then resolves it. Or another command does: the menu point has room again.
+- Who may command whom, and which of two came first, need the seats and the relay's order. The caller checks those.
+
+Limits:
+
+- A monster's script can call moves that its record does not list (304 of the 992 moves in the game's monster scripts,
+  of 155 monsters). A player cannot give those. The plain command still lets the monster's own mind use them.
+- An overdrive's score (Tidus's timing, Auron's keys, the reels) is made while it plays and is not in its block. The
+  desktop protocol sends it by itself (design 3.7). Nothing here takes or gives one yet, so such an overdrive can come
+  out differently in another game.
+
+Tested on the real game:
+
+- A battle recorded under ParityV1 was started again from another save, with every party seat remote. Its 9 commands
+  came from the recording, half of them long before their turns. All 13 turn hashes and all 9 commands were equal, with
+  no menu opened and the auto-battle off.
+- Three battles played through the game's own windows by its keys, then replayed the same way from another save, equal
+  in every turn: attack (also on a friend), item, Switch, summon, an aeon's attack, spell, shield, overdrive and
+  leaving, Kimahri's and Rikku's overdrives, Yuna's with a summon, two spells, gil, weapon, armor, the skip command,
+  escape.
+- Review 1's five blocks that ended or hung the game are refused, and the battle then comes out as recorded.
+- 2,690 random blocks and 2,690 of the menu's with one field changed, over 44 menu points of two battles (party, aeon
+  and monsters). None of the random ones was used, 40 of the changed ones were. Both battles went on to their end.
 
 ### Fiend seats
 
