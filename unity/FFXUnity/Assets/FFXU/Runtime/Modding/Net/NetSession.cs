@@ -63,6 +63,8 @@ namespace FFXU.Modding.Net
     {
         public const int PingEveryMs = 1000, QuietAfterMs = 5000, DeadAfterMs = 10000, AnswerWithinMs = 5000;
         public const int DialMs = 8000, ResumeDialMs = 3000, MaxFreshRetries = 3;
+        /// <summary>A link that stayed up this long starts the waits between its dials again.</summary>
+        public const int StableMs = 5000;
         /// <summary>The frames kept until the relay says it has them (its document's client limits).</summary>
         public const int RingFrames = 4096, RingBytes = 4 << 20;
         /// <summary>The reason of the <see cref="NetState.Up"/> that ends a resume.</summary>
@@ -93,6 +95,8 @@ namespace FFXU.Modding.Net
         private uint _graceMs;
         private NetInfo _info = new NetInfo();
         private int _tries;
+        private int _short; // links in a row that were lost before they had been up for StableMs
+        private long _upAt; // when the link last came up (Step.Live)
         private bool _resuming;
         private bool _leaving; // closed for the mod already; what is left is to say Bye before _leaveBy
         private long _leaveBy;
@@ -245,12 +249,24 @@ namespace FFXU.Modding.Net
                 if (_graceMs == 0) { Fresh(why, now); return; }
                 _resuming = true;
                 _lostAt = now; // the relay's grace time starts again with each connection it accepted
-                if (_step == Step.Live) _tries = 0;
+                if (_step == Step.Live) _tries = ShortLinks(now);
                 if (_state != NetState.Resuming) Say(NetState.Resuming, why);
             }
             if (_resuming) Wait(ResumeBackoff[Math.Min(_tries, ResumeBackoff.Length - 1)], now);
             else if (_tries >= MaxFreshRetries) End("could not connect" + Because(), false);
             else Wait(FreshBackoff[_tries], now);
+        }
+
+        /// <summary>
+        /// The link ends now: how many before it in a row did not hold. Each one more makes the next wait longer, so a relay
+        /// that takes every connection and closes it is not dialled in a busy loop; one link that held starts again from none.
+        /// </summary>
+        private int ShortLinks(long now)
+        {
+            if (_step == Step.Live && now - _upAt >= StableMs) _short = 0;
+            int before = _short;
+            _short = Math.Min(_short + 1, ResumeBackoff.Length - 1);
+            return before;
         }
 
         private string Because() => _lastWhy.Length == 0 ? "" : ": " + _lastWhy;
@@ -265,11 +281,12 @@ namespace FFXU.Modding.Net
         /// <summary>The session is gone: forget it and dial for a new one.</summary>
         private void Fresh(string why, long now)
         {
+            int wait = Math.Max(FreshBackoff[FreshBackoff.Length - 1], ResumeBackoff[ShortLinks(now)]);
             Forget();
             _lastWhy = why;
             _tries = 0;
             Say(NetState.Connecting, why);
-            Wait(FreshBackoff[FreshBackoff.Length - 1], now); // never a busy loop against a relay that keeps ending sessions
+            Wait(wait, now); // never a busy loop against a relay that keeps ending sessions
         }
 
         private void Forget()
@@ -359,6 +376,7 @@ namespace FFXU.Modding.Net
             {
                 if (NetBodies.ReadCount(body) != _rx) { Broken("frames went missing in the resume", now); return; }
                 _step = Step.Live;
+                _upAt = now;
                 _resuming = false;
                 _tries = 0;
                 _info = With(_info, true);
@@ -393,6 +411,7 @@ namespace FFXU.Modding.Net
                 Boot = w.Boot == 0 ? "" : w.Boot.ToString("x16"), Session = _info.Session + 1,
             };
             _step = Step.Live;
+            _upAt = now;
             _tries = 0;
             HasOffset = true;
             ServerOffset = (long)w.ServerMs - now;

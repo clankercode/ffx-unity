@@ -19,12 +19,18 @@ namespace FFXU.Runtime.Field
 
         private void LateUpdate()
         {
-            if (RemoteFigureStage.Instance is not { } stage) return;
+            if (RemoteFigureStage.Instance is { } stage) stage.CoverTags(Now(ref _menu));
+        }
+
+        /// <summary>How much of this frame's picture is covered, for whatever UI stands in the field. Read at 165 or later.
+        /// <paramref name="menu"/>: the caller's own memory of the menu backdrop last open.</summary>
+        internal static float Now(ref PcMenuBackdrop? menu)
+        {
             var view = GameHost.Instance?.View;
             float fade = view != null ? Fade(view.Previous, view.Current, view.Alpha, view.Cut) : 0f;
             float effects = EffectsRuntime.Instance is { } fx
                 ? FoliageRuntime.ScreenFadeCoverAlpha(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible, fx.Fade.Blend, fx.Fade.Colour.a) : 0f;
-            stage.CoverTags(Cover(ScreenFilterView.HoldBlack, fade, effects, Menu(ref _menu, PcMenuBackdrop.Current, Time.unscaledDeltaTime)));
+            return Cover(ScreenFilterView.HoldBlack, fade, effects, Menu(ref menu, PcMenuBackdrop.Current, Time.unscaledDeltaTime));
         }
 
         /// <summary>How much of the picture is covered, 0 to 1.</summary>
