@@ -212,7 +212,7 @@ field.__index = field
 function fiends.field(opts)
   local floor = opts.floor or {}
   local self = setmetatable({ random = opts.random or math.random, nearest = floor.nearest, ground = floor.step, list = {}, max = 4,
-    chasing = true, hidden = false, pacing = true, still = false, last = 0, calm = 0, away = 0, walked = 0, was = {}, at = 0,
+    chasing = true, hidden = false, pacing = true, still = false, last = 0, calm = 0, away = 0, walked = 0, was = {}, at = 0, tries = 0,
     map = 0, formations = {}, total = 0 }, field)
   self:next_by(NORMAL)
   return self
@@ -270,6 +270,7 @@ end
 function field:go(f, cx, cz, far)
   local x, y, z
   if self.ground then
+    self.tries = self.tries + 1
     x, y, z = self.ground(f.x, f.y, f.z, cx * far, cz * far)
     if not x then return false end
   else x, y, z = f.x + cx * far, f.y, f.z + cz * far end
@@ -459,16 +460,17 @@ local BATTLE, LOADING, NO_PLAYER = 1, 16, 32
 local HIDDEN = BATTLE + LOADING + NO_PLAYER
 local REVEAL2, KEPT2 = 110 * 110, 140 * 140
 
--- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them). TICK: any tick. LOOK: at
--- the rules, and that a member; SETTINGS: read anew, and that a byte. ZONING: the zone read. ROUND: a round begun, and that a
--- member; MOVE: a fiend moved, and that a player; GROW: a new one. ROW: a fiend written; SAY: a message sent. OPEN: one
--- opened; READ: a fiend read. SCAN: a fiend looked at for drawing; PICK: who of them is drawn, and that each chosen and each shown; DRAW: one
--- drawn; ERASE: one taken away. FIGHT: a battle asked for. CHANGE: another room of the game or another host.
--- BEGIN: a Set to write or a look at whom to draw begun. OFFER: a message taken in.
-local TICK, LOOK, LOOK_EACH, SETTINGS, SETTINGS_BYTE, ZONING = 720, 420, 100, 1100, 0.8, 4000
-local ROUND, ROUND_EACH, MOVE, MOVE_EACH, GROW = 350, 270, 600, 30, 1000
+-- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them).
+-- TICK: any tick. LOOK: at the rules, and that a member. SETTINGS: read anew, and that a byte. ZONING: the zone read, and that
+-- each formation over MOST_LOOKED. ROUND: a round begun, and that a member. MOVE: a fiend moved, and that a player. TRY:
+-- another way tried. GROW: a new fiend. ROW: a fiend written. SAY: a message sent. OPEN: one opened. READ: a fiend read.
+-- SCAN: a fiend looked at for drawing. PICK: who of them is drawn, and that each chosen and each shown. DRAW: one drawn.
+-- ERASE: one taken away. FIGHT: a battle asked for. CHANGE: another room of the game or another host. BEGIN: a Set to write
+-- or a look at whom to draw begun. OFFER: a message taken in.
+local TICK, LOOK, LOOK_EACH, SETTINGS, SETTINGS_BYTE, ZONING, ZONING_EACH = 780, 420, 100, 1100, 0.8, 4600, 20
+local ROUND, ROUND_EACH, MOVE, MOVE_EACH, TRY, GROW = 350, 270, 860, 30, 230, 1800
 local ROW, SAY, OPEN, READ = 190, 350, 820, 190
-local SCAN, PICK, PICK_EACH, PICK_SHOWN, DRAW, ERASE, FIGHT, CHANGE = 120, 420, 50, 25, 420, 130, 700, 420
+local SCAN, PICK, PICK_EACH, PICK_SHOWN, DRAW, ERASE, FIGHT, CHANGE = 120, 420, 50, 25, 480, 130, 700, 420
 local BEGIN, OFFER = 150, 45
 -- What a tick may take when its caller does not say. It is also the least that some frame must give it now and then: settings
 -- of 4 KiB are read in one go, and so is a zone (`owed` asks for it).
@@ -482,11 +484,12 @@ local MOST_LOOKED = 32
 
 -- The random battles of a room as { map, formations = { { formation, weight, monsters }, ... } }, from what
 -- ffxu.encounters.zone answers: API 63's groups (all that the room has: which part a player is in it does not say) or the
--- list of formations itself. Nil for a room without any.
+-- list of formations itself. Nil for a room without any; and how many formations it had.
 function fiends.zone_of(zone)
-  if type(zone) ~= "table" or not zone.map then return nil end
-  local out, by, looked = {}, {}, 0
+  if type(zone) ~= "table" or not zone.map then return nil, 0 end
+  local out, by, looked, n = {}, {}, 0, 0
   local function take(formations)
+    n = n + (formations and #formations or 0)
     for _, f in ipairs(formations or {}) do
       looked = looked + 1
       if looked > MOST_LOOKED then return end
@@ -503,7 +506,7 @@ function fiends.zone_of(zone)
   end
   take(zone.formations)
   for _, group in ipairs(zone.groups or {}) do if (group.rate or 1) > 0 then take(group.formations) end end
-  return #out > 0 and { map = zone.map, formations = out } or nil
+  return #out > 0 and { map = zone.map, formations = out } or nil, n
 end
 
 local visible = {}
@@ -578,6 +581,8 @@ end
 local COLORS = { [CHASE] = 0xFF5A3C, [STUNNED] = 0x9A9A9A }
 local CRIMSON = 0xE0413A
 local NONE = {}
+-- The highest number a model has (API 68).
+local MODELS = 999
 
 local function erase(self, id, v)
   if v.figure then v.figure:remove() end
@@ -596,8 +601,10 @@ end
 -- A figure of that model, or nil: there is none, or no room for one just now.
 function visible:figure(model, name, color)
   local make = self.api.field and self.api.field.figure
-  if not make or not model or (self.refused[model] or 0) > self.now then return nil end
-  local figure = make{ kind = "fiend", fiend = model, name = name, color = color * 0x100 + 0xFF, visible = true }
+  -- (a monster's id is 0x1000 and its model's number, which is what a figure takes)
+  local number = model and bit32.band(model, 0xFFF) or 0
+  if not make or number < 1 or number > MODELS or (self.refused[model] or 0) > self.now then return nil end
+  local figure = make{ kind = "fiend", fiend = number, name = name, color = color * 0x100 + 0xFF, visible = true }
   if figure then return figure end
   self.refused[model] = self.now + REFUSED_MS
   return nil
@@ -805,8 +812,9 @@ end
 -- Reads the zone of the room we are in: its formations and the models they are shown as. On the host it is the fiends' too.
 local function read_zone(self)
   self.zone_ms = self.now + ZONE_MS
-  local zone = fiends.zone_of((self.api.encounters.zone(self.here)))
+  local zone, n = fiends.zone_of((self.api.encounters.zone(self.here)))
   self.zone = zone
+  self.work = self.work + ZONING_EACH * math.max(n - MOST_LOOKED, 0)
   for _, f in ipairs(zone and zone.formations or {}) do
     local label = zone.map * 0x10000 + f.formation
     if f.monsters and f.monsters[1] and not self.models[label] then self.models[label] = f.monsters[1] end
@@ -917,7 +925,15 @@ local function round(self, alone)
   end
   local left = #field.list
   if field.at < left then left = field.at end
-  local done, touch = field:move(share(self, MOVE + MOVE_EACH * #field.free, left))
+  local price, done, touch = MOVE + MOVE_EACH * #field.free, left == 0, nil
+  while left > 0 and not touch and fits(self, price) do
+    field.tries = 0
+    done, touch = field:move(1)
+    left = left - 1
+    -- (one is in the price; who stands at a wall tries more)
+    self.work = self.work + TRY * math.max(field.tries - 1, 0)
+  end
+  if left == 0 and not touch then done = field:move(0) end
   if touch then
     self.moving = false
     self.work = self.work + FIGHT

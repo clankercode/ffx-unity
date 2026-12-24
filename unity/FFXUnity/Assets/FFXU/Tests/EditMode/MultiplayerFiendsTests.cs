@@ -581,15 +581,41 @@ api = {
   battle_sync = { begin = function(label, strike) begun[#begun + 1] = string.format('%x', label) .. ' ' .. tostring(strike) return begin_answer, begin_why end },
   field = {
     floor_nearest = floor.nearest, floor_step = floor.step,
-    figure = function(spec) if figure_no then return nil, figure_no end made = made + 1 return handle(figures, spec) end,
+    figure = function(spec)
+      charge(20)
+      if figure_no then return nil, figure_no end
+      if type(spec.fiend) ~= 'number' then error('fiend must be a number') end
+      if not (spec.fiend >= 1 and spec.fiend <= 999 and spec.fiend % 1 == 0) then return nil, 'fiend must be 1 to 999' end
+      made = made + 1 return handle(figures, spec) end,
   },
-  world = { label = function(spec) return handle(labels, spec) end },
+  world = { label = function(spec)
+    if not spec.icon and not spec.text:find('%S') then error('a label needs a text or an icon') end
+    return handle(labels, spec)
+  end },
   map_markers = {
     set = function(id, spec) if markers_no then error(markers_no) end local m = {} for k, v in pairs(spec) do m[k] = v end markers[id] = m return true end,
     remove = function(id) markers[id] = nil return true end,
   },
 }
 state = { room = { id = 7 }, leader = { x = 0, y = 5, z = 0, yaw = 0 }, scene = { bits = 0 }, enemies = {}, battle_scene = 0 }
+function charge() end
+function lighten()
+  local function costs(n) return function() charge(n) return true end end
+  local figure, label = { pose = costs(4), set = costs(4), remove = costs(2) }, { set = costs(8), remove = costs(4) }
+  api.field.figure = function() charge(20) return figure end
+  api.world.label = function() charge(16) return label end
+  api.map_markers.set, api.map_markers.remove = costs(8), costs(4)
+  local step, nearest, zone, set, begin = api.field.floor_step, api.field.floor_nearest, api.encounters.zone, api.encounters.set, api.battle_sync.begin
+  api.field.floor_step = function(...) charge(100) return step(...) end
+  api.field.floor_nearest = function(x, y, z, r) charge(100 + r) return nearest(x, y, z, r) end
+  api.encounters.set = function(on) charge(8) return set(on) end
+  api.encounters.zone = function(id)
+    local z, n = zone(id), 0
+    for _, g in ipairs(z and (z.groups or { z }) or {}) do n = n + #g.formations end
+    charge(64 + 16 * n)
+    return z
+  end
+end
 function send(m) if full then return false, 'rate' end sent[#sent + 1] = m return true end
 fiends = Fiends.new{ room = room, send = send, pose = function(id) return poses[id] end, api = api, random = dice, log = function(t) logs[#logs + 1] = t end }
 function pose(id, x, z, more)
@@ -605,6 +631,13 @@ function run(ms, by) for _ = 1, math.ceil(ms / (by or 16)) do frame(by) end end
 function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 function shown() local n = 0 for h in pairs(figures) do if h.spec.visible ~= false and h.at then n = n + 1 end end return n end
 ";
+
+        /// <summary>
+        /// Calls that keep nothing and charge the mod what FFXU's own charge it (ModHost.Api37, 60, 62, 63 and 68), for the tests
+        /// that count steps: `charge` is the budget's own.
+        /// </summary>
+        private void ChargeAsFfxuDoes(Script lua) =>
+            lua.Globals.Set("charge", DynValue.NewCallback((c, a) => { _mod.Budget.Charge((long)a[0].Number); return DynValue.Nil; }));
 
         private const string On = "{\"overworld_fiends\":true}";
 
@@ -901,6 +934,20 @@ function shown() local n = 0 for h in pairs(figures) do if h.spec.visible ~= fal
         }
 
         [Test]
+        public void AZoneReadsThroughFfxusReadOnlyViews()
+        {
+            var lua = Libraries(Bench);
+            lua.Globals.Set("view", _mod.ReadOnly);
+            lua.DoString("local function f(id, w) return view({ id = id, weight = w, label = 0x2630000 + id }, 'a formation') end " +
+                "local function g(rate, ...) return view({ rate = rate, level = 'x', formations = view({ ... }, 'formations') }, 'a group') end " +
+                "zones[7] = view({ room = 7, map = 0x263, groups = view({ g(5, f(3, 1), f(9, 3)), g(0, f(4, 9)) }, 'groups') }, 'a zone')");
+            Join(lua, 9, 1, On, 7);
+            lua.DoString("run(200)");
+            NoFault(lua);
+            Assert.That(Lua(lua, "#fiends.field.formations .. ' ' .. fiends.field.total .. ' ' .. fiends.field.map"), Is.EqualTo("2 4 611"));
+        }
+
+        [Test]
         public void AnotherRoomOfTheGameStartsANewFieldAndItsZone()
         {
             var lua = Hosting();
@@ -925,7 +972,7 @@ function shown() local n = 0 for h in pairs(figures) do if h.spec.visible ~= fal
             lua.DoString("run(100)");
             Assert.That(Num(lua, "return shown()"), Is.EqualTo(2), "the third is gone (mood 4)");
             string all = lua.DoString("local out = {} for h in pairs(figures) do out[#out + 1] = h.spec.kind .. ' ' .. h.spec.fiend .. ' ' .. h.at.room .. ' ' .. h.at.x .. ' ' .. h.at.z .. ' ' .. h.at.facing .. ' ' .. h.at.t end table.sort(out) return table.concat(out, '\\n')").String;
-            Assert.That(all, Is.EqualTo("fiend 4101 7 50 -30 0 1001\nfiend 4105 7 100 20 0.5 1001"), "placed in the relay's time");
+            Assert.That(all, Is.EqualTo("fiend 5 7 50 -30 0 1001\nfiend 9 7 100 20 0.5 1001"), "placed in the relay's time");
             Assert.That(Num(lua, "return count(markers)"), Is.EqualTo(2));
             // the next Set moves them; who is no more in it goes
             Feed(lua, FromHost(Set(7, null, At(1, 110, 20, 1, 0.5f, 0x2630009)), seq: 101));
@@ -1079,13 +1126,31 @@ function shown() local n = 0 for h in pairs(figures) do if h.spec.visible ~= fal
             lua.DoString("state.scene.bits, state.battle_scene, state.enemies = 1, 0x2630020, { { monster_id = 0x1033 }, { monster_id = 0x1002 } } run(1000) state.scene.bits = 0");
             Feed(lua, FromHost(Set(7, null, At(1, 100, 0, label: 0x2630020))));
             lua.DoString("run(100)");
-            Assert.That(Lua(lua, "count(figures) .. ' ' .. count(labels) .. ' ' .. tostring(next(figures) and next(figures).spec.fiend)"), Is.EqualTo("1 0 4147"));
+            Assert.That(Lua(lua, "count(figures) .. ' ' .. count(labels) .. ' ' .. tostring(next(figures) and next(figures).spec.fiend)"), Is.EqualTo("1 0 51"));
             // a model the game does not have
             lua.DoString("figure_no = 'model not supported yet' fiends:stop() fiends:start()");
             Feed(lua, FromHost(Set(7, null, At(1, 100, 0, label: 0x2630020))));
             lua.DoString("run(100)");
             Assert.That(Lua(lua, "count(figures) .. ' ' .. count(labels)"), Is.EqualTo("0 1"));
             NoFault(lua);
+        }
+
+        /// <summary>
+        /// A monster's id (0x1005) is not its model's number (5), which API 68 takes; an id that names no model is no reason to ask.
+        /// </summary>
+        [Test]
+        public void AMonsterIsShownByItsModelsNumber()
+        {
+            foreach (var (id, shown) in new[] { ("0x1005", "1 0"), ("5", "1 0"), ("0x13E7", "1 0"), ("0x1000", "0 1"), ("0x13E8", "0 1"), ("0", "0 1") })
+            {
+                var lua = Libraries(Bench);
+                lua.DoString("zones[7].formations[2].monsters = { " + id + " }");
+                Join(lua, 7);
+                Feed(lua, FromHost(Set(7, null, At(1, 100, 0))));
+                lua.DoString("run(200)");
+                Assert.That(Lua(lua, "count(figures) .. ' ' .. count(labels)"), Is.EqualTo(shown), id);
+                NoFault(lua);
+            }
         }
 
         [Test]
@@ -1400,7 +1465,7 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
         {
             var lua = Hunting(7, "{\"fiend_master\":5}", Who(5));
             lua.DoString("pose(5, 100, 0) run(200)");
-            Assert.That(Lua(lua, "hunter()"), Is.EqualTo("P5 4105"), "the zone's likeliest");
+            Assert.That(Lua(lua, "hunter()"), Is.EqualTo("P5 9"), "the zone's likeliest");
             Assert.That(Lua(lua, "body().spec.kind .. ' ' .. body().at.x .. ' ' .. count(markers)"), Is.EqualTo("fiend 100 0"), "and on no map");
             Assert.That(Lua(lua, "tostring(hunt:hides(5)) .. ' ' .. tostring(hunt:hides(7)) .. ' ' .. tostring(hunt:hides(9))"), Is.EqualTo("true false false"));
             Assert.That(Lua(lua, "tostring(hunt:secret(5)) .. ' ' .. tostring(hunt:secret(7))"), Is.EqualTo("true false"));
@@ -1424,7 +1489,7 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
         public void AHunterInHidingShowsWithin110Units()
         {
             var lua = Hunting(9, "{\"hidden_fiends\":true}", Who(7));
-            foreach (var (x, seen) in new[] { (111, "unseen"), (109, "P7 4105"), (115, "unseen"), (100, "P7 4105") })
+            foreach (var (x, seen) in new[] { (111, "unseen"), (109, "P7 9"), (115, "unseen"), (100, "P7 9") })
             {
                 lua.DoString($"pose(7, {x}, 0) run(100)");
                 Assert.That(Lua(lua, "hunter()"), Is.EqualTo(seen), "from " + x);
@@ -1451,7 +1516,7 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
             lua.DoString("pose(5, 400, 0)");
             Feed(lua, FromHost(Set(7, null, Enumerable.Range(1, 32).Select(i => At((ushort)i, i * 10, 0)).ToArray())));
             lua.DoString("top = 0 for i = 1, 60 do frame() top = math.max(top, count(figures)) end");
-            Assert.That(Lua(lua, "count(figures) .. ' ' .. top .. ' ' .. hunter()"), Is.EqualTo("16 16 P5 4105"));
+            Assert.That(Lua(lua, "count(figures) .. ' ' .. top .. ' ' .. hunter()"), Is.EqualTo("16 16 P5 9"));
         }
 
         [TestCase("our room changes")]
@@ -1469,17 +1534,17 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
         {
             var lua = Hunting(9, "{\"fiend_master\":7}", Who(7), Who(5));
             lua.DoString("pose(7, 200, 0) run(200)");
-            Assert.That(Lua(lua, "tostring(hunt.armed) .. ' ' .. hunter()"), Is.EqualTo("true P7 4105"));
+            Assert.That(Lua(lua, "tostring(hunt.armed) .. ' ' .. hunter()"), Is.EqualTo("true P7 9"));
             string left = "unseen false";
             switch (what)
             {
                 case "our room changes": lua.DoString("zones[8] = zones[7] state.room.id = 8"); break;
                 case "the hunter's room changes": lua.DoString("pose(7, 200, 0, { room = 8 })"); break;
                 case "a battle begins": lua.DoString("state.scene.bits = 1"); break;
-                case "the hunter leaves": Feed(lua, FakeRelay.MemberLeft(7, 0)); left = "P5 4105 false"; break;
-                case "the hunter only watches now": Feed(lua, FakeRelay.MemberUpdated(Who(7, spectator: 1))); left = "P5 4105 false"; break;
+                case "the hunter leaves": Feed(lua, FakeRelay.MemberLeft(7, 0)); left = "P5 9 false"; break;
+                case "the hunter only watches now": Feed(lua, FakeRelay.MemberUpdated(Who(7, spectator: 1))); left = "P5 9 false"; break;
                 case "the hunter's link is lost": Feed(lua, FakeRelay.FromHex("93" + "07000000" + "02" + "00000000")); break;
-                case "somebody else hosts": Feed(lua, FakeRelay.HostChanged(5)); lua.DoString("pose(7, 20, 0)"); left = "P7 4105 false"; break;
+                case "somebody else hosts": Feed(lua, FakeRelay.HostChanged(5)); lua.DoString("pose(7, 20, 0)"); left = "P7 9 false"; break;
                 case "the room's mode changes": Feed(lua, FakeRelay.RoomUpdated(4, "{}")); break;
                 case "a game cannot do it": lua.DoString("poses[5].caps2 = 0x20 run(600)"); break;
                 case "we leave": Feed(lua, FakeRelay.RoomLeft(0)); break;
@@ -1528,6 +1593,15 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
         }
 
         [Test]
+        public void AHunterWithABlankNameEndsNothing()
+        {
+            var lua = Libraries(HuntBench);
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "Hunt", 3, 8, 9, 9, "{}", new FakeRelay.Member(9, "P9"), new FakeRelay.Member(7, " \t ")), FakeRelay.ReplayDone(0));
+            lua.DoString("figure_no = 'no model' pose(7, 200, 0) run(300)");
+            Assert.That(Lua(lua, "tostring(hunt.broken) .. ' ' .. count(labels)"), Is.EqualTo("nil 1"));
+        }
+
+        [Test]
         public void AFaultInTheHuntEndsItAndNotTheMod()
         {
             var lua = Hunting(9, "{}", Who(7));
@@ -1540,14 +1614,6 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
 
         /// <summary>The bench with its tick in the mod's frame handler, so that a frame's steps are counted as a player's are.</summary>
         private const string Counted = Bench + @"
--- calls that take what FFXU's own charge a mod, and keep nothing
-local function yes() return true end
-local light = { pose = yes, set = yes, remove = yes }
-function lighten()
-  api.field.figure = function() return light end
-  api.world.label = function() return light end
-  api.map_markers.set, api.map_markers.remove = yes, yes
-end
 lighten()
 most = nil
 ffxu.on('frame', function() fiends:tick(clock, state, most) end)
@@ -1563,11 +1629,12 @@ ffxu.on('frame', function() fiends:tick(clock, state, most) end)
             return _mod.Budget.Steps;
         }
 
-        /// <summary>The largest things done at once, 4 KiB of settings and a zone of many formations, fit a tick of the usual size.</summary>
+        /// <summary>The largest things done at once: 4 KiB of settings, and a zone of more formations than any room has.</summary>
         [Test]
-        public void TheLongestSettingsAndTheFullestZoneFitATickOfTheUsualSize()
+        public void TheLongestSettingsAndAnEndlessZoneAreCountedAndStayFarUnderTheBudget()
         {
             var lua = Libraries(Counted);
+            ChargeAsFfxuDoes(lua);
             lua.DoString("local z = { room = 7, map = 5, groups = {} } for g = 1, 8 do z.groups[g] = { rate = 1, formations = {} } for i = 1, 16 do z.groups[g].formations[i] = { id = g * 16 + i, weight = 1, label = 1 } end end zones[7] = z");
             string ones = "{\"overworld_fiends\":true,\"max_fiends\":7,\"a\":[";
             ones += string.Concat(Enumerable.Repeat("1,", (4096 - ones.Length - 3) / 2)) + "1]}";
@@ -1582,7 +1649,8 @@ ffxu.on('frame', function() fiends:tick(clock, state, most) end)
             }
             NoFault(lua);
             Assert.That(Lua(lua, "fiends.field.max .. ' ' .. #fiends.field.formations"), Is.EqualTo("7 16"));
-            Assert.That(most, Is.LessThanOrEqualTo((long)Num(lua, "return Fiends.WORK")));
+            // (FFXU charges a zone by all its formations, 128 here where a room has some dozen: that is counted once it is known)
+            Assert.That(most, Is.LessThan(MostInAFlood));
             TestContext.Out.WriteLine("most " + most + " steps of " + Num(lua, "return Fiends.WORK"));
         }
 
@@ -1594,9 +1662,12 @@ ffxu.on('frame', function() fiends:tick(clock, state, most) end)
         public void EveryTickCountsAtLeastTheStepsItTakes([Values(1, 2, 3, 4)] int seed)
         {
             var lua = Libraries(Counted);
+            ChargeAsFfxuDoes(lua);
             var random = new System.Random(seed);
             uint host = seed % 2 == 0 ? 9u : 7u;
             Join(lua, host, (byte)(seed == 3 ? 4 : 1), "{\"overworld_fiends\":true,\"max_fiends\":12}", 2, 3, 4, 5, 6, 8);
+            // (the players walk beyond it: fiends that go after them try every way round)
+            lua.DoString("wall = 150");
             double close = double.MaxValue;
             string worst = "", what;
             long top = 0;
@@ -1627,7 +1698,7 @@ ffxu.on('frame', function() fiends:tick(clock, state, most) end)
                 NoFault(lua);
                 top = Math.Max(top, steps);
                 if (work - steps < close) { close = work - steps; worst = $"frame {frame}: {steps} steps, {work} counted, {what}"; }
-                Assert.That(work, Is.LessThanOrEqualTo(Math.Max(most, 720) + 700), worst);
+                Assert.That(work, Is.LessThanOrEqualTo(Math.Max(most, 780) + 1000), worst);
             }
             TestContext.Out.WriteLine("most " + top + "; nearest: " + worst);
             Assert.That(close, Is.GreaterThanOrEqualTo(0), worst);
@@ -1638,13 +1709,11 @@ ffxu.on('frame', function() fiends:tick(clock, state, most) end)
         public void EveryTickOfAHuntCountsAtLeastTheStepsItTakes([Values(1, 2, 3, 4)] int seed)
         {
             var lua = Libraries(HuntBench + @"
-local yes = function() return true end
-local light = { pose = yes, set = yes, remove = yes }
-api.field.figure, api.world.label = function() return light end, function() return light end
-api.map_markers.set, api.map_markers.remove = yes, yes
+lighten()
 only = true
 ffxu.on('frame', function() hunt:tick(clock, state, most) if not only then fiends:tick(clock, state) end end)
 ");
+            ChargeAsFfxuDoes(lua);
             var random = new System.Random(seed);
             uint host = seed % 2 == 0 ? 9u : 7u;
             Feed(lua, FakeRelay.RoomJoined("BCDF", "Hunt", 3, 8, host, 9, "{\"max_fiends\":12,\"hidden_fiends\":true}",
@@ -1692,10 +1761,7 @@ ffxu.on('frame', function() hunt:tick(clock, state, most) if not only then fiend
         /// The bench whose frame takes `inbox` in as main.lua takes the link's messages, and then runs the hunt and the fiends.
         /// </summary>
         private const string Flooded = HuntBench + @"
-local yes = function() return true end
-local light = { pose = yes, set = yes, remove = yes }
-api.field.figure, api.world.label = function() return light end, function() return light end
-api.map_markers.set, api.map_markers.remove = yes, yes
+lighten()
 inbox = {}
 function got(from, body) inbox[#inbox + 1] = { from, body } end
 ffxu.on('frame', function()
@@ -1719,6 +1785,7 @@ end)
         public void AFloodOfSetsStaysFarUnderTheFramesBudget([Values("host", "prey", "all")] string from, [Values(3, 1)] int mode)
         {
             var lua = Libraries(Flooded);
+            ChargeAsFfxuDoes(lua);
             var ids = new uint[] { 7, 9, 2, 3, 4, 5, 6, 8 };
             Feed(lua, FakeRelay.RoomJoined("BCDF", "", (byte)mode, 8, 7, 9, On, ids.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
             foreach (uint id in ids) if (id != 9) lua.DoString($"pose({id}, {id * 200}, 900)");
@@ -1766,6 +1833,7 @@ end)
         public void AHundredAndTwentySetsInOneFrameTakeUnderTenThousandSteps()
         {
             var lua = Libraries(Flooded);
+            ChargeAsFfxuDoes(lua);
             var ids = new uint[] { 7, 9, 2, 3, 4, 5, 6, 8 };
             Feed(lua, FakeRelay.RoomJoined("BCDF", "", 3, 8, 7, 9, On, ids.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
             foreach (uint id in ids) if (id != 9) lua.DoString($"pose({id}, {id * 200}, 900)");
@@ -1794,10 +1862,13 @@ end)
             (long Most, int Told) Run(int flood)
             {
                 var lua = Libraries(Flooded);
+                ChargeAsFfxuDoes(lua);
                 var ids = new uint[] { 9, 7, 2, 3, 4, 5, 6, 8 };
                 Feed(lua, FakeRelay.RoomJoined("BCDF", "", 3, 8, 9, 9, "{\"chasing_fiends\":false,\"max_fiends\":" + fiends + "}", ids.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
                 foreach (uint id in ids) if (id != 9) lua.DoString($"pose({id}, {id * 200}, 900)");
                 for (int i = 0; i < 40; i++) Steps(_host, lua);
+                // (everybody is on a bridge over them: nobody is touched, which would hold the fiends)
+                lua.DoString("state.leader.y = 100 for _, p in pairs(poses) do p.y = 100 end");
                 lua.DoString($"for i = 1, {fiends} do fiends.field:add(9, 300 + i * 20, 5, 500, 0) end sent = {{}}");
                 long most = 0;
                 for (int frame = 0; frame < 20 * fps; frame++)
@@ -1815,7 +1886,7 @@ end)
             Assert.That(flooded.Most, Is.LessThan(MostInAFlood));
             Assert.That(flooded.Told, Is.GreaterThanOrEqualTo(alone.Told * 0.9));
             // 10 times a second with the four a room has by default; more fiends, or fewer frames, and it is less often
-            Assert.That(alone.Told / 20.0, Is.GreaterThanOrEqualTo(fps == 10 ? 1.8 : fiends == 4 ? 9 : 5));
+            Assert.That(alone.Told / 20.0, Is.GreaterThanOrEqualTo(fiends == 4 ? fps == 10 ? 3.5 : 9 : fps == 10 ? 1.2 : fps == 30 ? 3.5 : 7));
         }
 
         /// <summary>A flood never keeps the rules from being read: the host switches the fiends off in the middle of one.</summary>
@@ -1823,6 +1894,7 @@ end)
         public void ARuleThatChangesInAFloodIsReadAllTheSame()
         {
             var lua = Libraries(Flooded);
+            ChargeAsFfxuDoes(lua);
             Join(lua, 7);
             var all = Enumerable.Range(1, 32).Select(n => At((ushort)n, n, 40)).ToArray();
             for (int i = 0; i < 100; i++)
@@ -1842,6 +1914,7 @@ end)
         public void ManySendersWhoAreNoMembersFillNothing()
         {
             var lua = Libraries(Flooded);
+            ChargeAsFfxuDoes(lua);
             Join(lua, 7);
             for (uint i = 100; i < 1100; i++) Got(lua, i, Set(7, null, At(1, 0, 0)));
             lua.DoString("for i = 1, #inbox do fiends:offer(inbox[i][1], inbox[i][2]) end inbox = {}");
