@@ -54,6 +54,7 @@ namespace FFXU.Modding
             bool cut = nodeTotal > nodeCount || edgeTotal > edgeCount;
             m.Budget.Charge((nodeCount + edgeCount) * 12L);
 
+            bool modern = m.Manifest.Api >= UiApi; // checked before: a colour is kept as its name, and a number is a step too
             var graph = new FlowGraph();
             for (int i = 0; i < nodeCount; i++)
             {
@@ -71,7 +72,7 @@ namespace FFXU.Modding
                     Id = id,
                     Label = Clip(OneLine(Text(nt, "label", id)), ItemTextLength),
                     Shape = (FlowShape)Choice(nt, "shape", FlowShapeNames, (int)FlowShape.Box, where),
-                    Color = Color(nt, "color", where),
+                    Color = modern ? Paint66(nt.Get("color")) : Color(nt, "color", where),
                     Muted = nt.Get("muted").CastToBool(),
                     W = (int)Clamp(Number(nt, "w", 120), 40, 400),
                     H = (int)Clamp(Number(nt, "h", 26), 18, 80),
@@ -100,7 +101,7 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: flow edge names unknown node '{unknown}'");
             graph.CutNodes = nodeTotal - nodeCount;
             graph.CutEdges = (edgeTotal - edgeCount) + dropped;
-            var path = ReadFlowPath(spec.Get("path"), where);
+            var path = ReadFlowPath(spec.Get("path"), where, modern);
 
             // B464 review: the same nodes and edges, in the same width, as the item holds are the graph the item
             // holds, laid out already. A mod shows its chart again for every turn's route, so this is the common
@@ -130,7 +131,7 @@ namespace FFXU.Modding
             return changed;
         }
 
-        private static string[] ReadFlowPath(DynValue value, Where where)
+        private static string[] ReadFlowPath(DynValue value, Where where, bool numbers)
         {
             if (value.IsNil()) return Array.Empty<string>();
             if (value.Type != DataType.Table)
@@ -140,9 +141,9 @@ namespace FFXU.Modding
             for (int i = 0; i < n; i++)
             {
                 var v = value.Table.Get(i + 1);
-                if (v.Type != DataType.String)
+                if (v.Type != DataType.String && !(numbers && v.Type == DataType.Number))
                     throw new ScriptRuntimeException($"{where.Format()}: a flow's path must be a table of node ids");
-                path[i] = v.String;
+                path[i] = v.Type == DataType.String ? v.String : v.ToPrintString();
             }
             return path;
         }
@@ -162,6 +163,11 @@ namespace FFXU.Modding
             var item = w.Items[index];
             if (item.Kind != ModItemKind.Flow || item.Handler == null || item.Flow == null) return;
             if (item.Flow.Node(nodeId) == null) return;
+            if (w.Modern)
+            {
+                if (!item.Dim) Tell66(m, item, item.Handler, DynValue.NewString(nodeId), "flow on_click");
+                return;
+            }
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(nodeId);

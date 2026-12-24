@@ -27,7 +27,7 @@ namespace FFXU.Tests
             string Lua(int n, int from) => "for i = 0, " + (n - 1) + " do local k = i + " + from + "\n" +
                 "  ffxu.ui.window('w' .. k, { title = 'W' .. k, show = 'always', anchor = 'top_left', x = (k % 6) * 210, y = math.floor(k / 6) * 90, width = 200,\n" +
                 "    items = { {'text', 'one'} } })\nend";
-            Write("aa", Lua(first, 0), Toml("aa", ModManifest.CurrentApi));
+            Write("aa", Lua(first, 0), Toml("aa", BeforeApi66));
             using var s = B610("bb", Lua(second, first));
             Assert.That(s.Host.Windows.Count, Is.EqualTo(first + second));
             foreach (var w in s.Host.Windows)
@@ -309,10 +309,10 @@ namespace FFXU.Tests
         public void B610ReviewAPanelPastItsLinesSaysSo()
         {
             const string many = "local function many(n) local t = {} for i = 1, n do t[i] = 'line ' .. i end return t end\n";
-            Write("p20", many + "ffxu.ui.panel('P', many(20))", Toml("p20", ModManifest.CurrentApi));
-            Write("p17", many + "ffxu.ui.panel('P', table.concat(many(17), '\\n'))", Toml("p17", ModManifest.CurrentApi));
-            Write("p16", many + "ffxu.ui.panel('P', many(16))", Toml("p16", ModManifest.CurrentApi));
-            Write("p16s", many + "ffxu.ui.panel('P', table.concat(many(16), '\\n') .. '\\n')", Toml("p16s", ModManifest.CurrentApi));
+            Write("p20", many + "ffxu.ui.panel('P', many(20))", Toml("p20", BeforeApi66));
+            Write("p17", many + "ffxu.ui.panel('P', table.concat(many(17), '\\n'))", Toml("p17", BeforeApi66));
+            Write("p16", many + "ffxu.ui.panel('P', many(16))", Toml("p16", BeforeApi66));
+            Write("p16s", many + "ffxu.ui.panel('P', table.concat(many(16), '\\n') .. '\\n')", Toml("p16s", BeforeApi66));
             var host = Load();
             string kept = "P|" + string.Join("|", Enumerable.Range(1, 16).Select(i => "line " + i));
             Assert.That(_services.Panels["p20"], Is.EqualTo(kept + "|4 more lines are not shown: a panel keeps its first 16."));

@@ -26,6 +26,9 @@ namespace FFXU.Modding
             internal ModTextInput Input;
             internal TextField Box;
             internal int TextVersion;
+            /// <summary>API 66: how it was last drawn (<see cref="Style66"/>).</summary>
+            internal ModUiLook Look;
+            internal bool Focus, Empty, Off;
         }
 
         private readonly ModHost _host;
@@ -96,6 +99,21 @@ namespace FFXU.Modding
             TakeText(f);
         }
 
+        /// <summary>API 66: the field is a control of the theme table: in the look the game has now, gold where the keys are. (An older
+        /// mod's field has its colours in ffxu.uss.)</summary>
+        private void Style66(Field f)
+        {
+            var look = ModUiTheme.Current;
+            bool focus = _focused == f, empty = string.IsNullOrEmpty(f.Box.value), off = f.Input.Off;
+            if (ReferenceEquals(f.Look, look) && f.Focus == focus && f.Empty == empty && f.Off == off) return;
+            f.Look = look; f.Focus = focus; f.Empty = empty; f.Off = off;
+            var box = f.Box.Q(className: TextField.inputUssClassName);
+            if (box == null) return;
+            ModUiTheme.StyleControl(box, look, off ? ModUiState.Disabled : focus ? ModUiState.Focus : ModUiState.Normal);
+            if (empty && !off) box.style.color = look[ModUiColor.Muted];
+            if (f.Box.Q<TextElement>() is { } words) words.style.color = box.style.color;
+        }
+
         private Field Make(ModWindow w, ModTextInput input)
         {
             var box = new TextField { isDelayed = false, maskChar = '•' };
@@ -108,6 +126,7 @@ namespace FFXU.Modding
             box.RegisterCallback<PointerDownEvent>(e =>
             {
                 if (e.button != 0) return;
+                if (input.Off) { e.StopImmediatePropagation(); return; }
                 bool had = _focused == f;
                 PlayerEnters(f);
                 // the click that gives the keys puts the caret at the end; the next ones put it where they are
@@ -261,7 +280,7 @@ namespace FFXU.Modding
             for (int n = 1; at >= 0 && n < count; n++)
             {
                 var item = w.Items[((at + step * n) % count + count) % count];
-                if (item.Kind != ModItemKind.TextInput || Of(item.Input) is not { } next) continue;
+                if (item.Kind != ModItemKind.TextInput || item.Input is not { Off: false } || Of(item.Input) is not { } next) continue;
                 Enter(next);
                 next.Box.GetFirstAncestorOfType<ScrollView>()?.ScrollToIfChild(next.Box);
                 return;
@@ -409,7 +428,7 @@ namespace FFXU.Modding
                 if (!quiet) return;
                 m.FocusShut = false;
             }
-            var f = view.Has(w) && OnScreen(view, w) ? Of(ask.Input) : null;
+            var f = view.Has(w) && OnScreen(view, w) && !ask.Input.Off ? Of(ask.Input) : null;
             if (_focused != null) { if (f != null && _focused.Window.ModId == w.ModId) Enter(f); }
             else if (f != null && InputFree()) Enter(f);
             else if (ask.Waits) m.FocusWaiting = ask;
@@ -419,7 +438,7 @@ namespace FFXU.Modding
         {
             var (w, input) = (m.FocusWaiting.Window, m.FocusWaiting.Input);
             if (_focused != null && _focused.Input != input || !input.WantsKeys || !view.Has(w) || !w.Inputs.Contains(input)) m.FocusWaiting = default;
-            else if (OnScreen(view, w) && Of(input) is { } f && InputFree()) { m.FocusWaiting = default; Enter(f); }
+            else if (OnScreen(view, w) && !input.Off && Of(input) is { } f && InputFree()) { m.FocusWaiting = default; Enter(f); }
         }
 
         private static bool OnScreen(ModWindows view, ModWindow w) => view.IsShown(w) && !w.Collapsed;
@@ -429,7 +448,7 @@ namespace FFXU.Modding
         private bool InputFree()
         {
             var host = HostForTest != null ? HostForTest : GameHost.Instance;
-            return (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.ScreenInputFree() && !FfxuKeys.BindingKey();
+            return (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.TypingFree() && !FfxuKeys.BindingKey();
         }
 
         // ---- the mouse and the pad -------------------------------------------------------------------------------------
@@ -457,7 +476,7 @@ namespace FFXU.Modding
         internal void ReadPad(bool confirm, bool cancel, Vector2 pointer, bool used)
         {
             if (_focused != null) { if (cancel) PlayerLeaves(); }
-            else if (confirm && used && At(pointer) is { } f) PlayerEnters(f);
+            else if (confirm && used && At(pointer) is { } f && !f.Input.Off) PlayerEnters(f);
         }
 
         private void ReadPad(bool confirm, bool cancel)
@@ -526,8 +545,9 @@ namespace FFXU.Modding
             // (not from its FocusOut: a blur in the middle of a change of focus would undo the change)
             for (int i = 0; i < _fields.Count; i++)
                 if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
-            if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
+            if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed || on.Input.Off)) Leave();
             _kept = _focused;
+            for (int i = 0; i < _fields.Count; i++) if (_fields[i].Window.Modern) Style66(_fields[i]);
         }
 
         /// <summary>The stopped game's screen covers the windows, so a field there keeps the keys only for the rest of the

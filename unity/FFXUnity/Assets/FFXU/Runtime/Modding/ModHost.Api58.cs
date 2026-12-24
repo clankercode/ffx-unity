@@ -33,6 +33,8 @@ namespace FFXU.Modding
         internal bool WantsKeys;
         /// <summary>An item of the spec being read names it.</summary>
         internal bool Seen;
+        /// <summary>API 66: its item is disabled, so it takes no keys.</summary>
+        internal bool Off;
 
         internal void SetText(string text)
         {
@@ -242,6 +244,13 @@ namespace FFXU.Modding
             var m = Find(w.ModId);
             if (handler == null || m == null || !m.Running || !m.Windows.Contains(w) || !w.Inputs.Contains(input)) return;
             PushState(m);
+            if (w.Modern)
+            {
+                m.Args2[0] = DynValue.NewString(input.Text);
+                m.Args2[1] = DynValue.NewString(input.Id);
+                InvokeByPlayer(m, handler, m.Args2, what);
+                return;
+            }
             m.Args1[0] = DynValue.NewString(input.Text);
             InvokeByPlayer(m, handler, m.Args1, what);
         }

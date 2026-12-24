@@ -45,8 +45,10 @@ namespace FFXU.Tests
         {
             var names = (string[])typeof(ModHost).GetField("KindNames", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
             Assert.That(names, Is.Not.Null, "ModHost.KindNames");
-            var older = (ModItemKind[])Enum.GetValues(typeof(ModItemKind));
-            Assert.That(names.Length, Is.EqualTo(older.Length));
+            var kinds = (ModItemKind[])Enum.GetValues(typeof(ModItemKind));
+            Assert.That(kinds.Select(k => k.ToString()), Is.EqualTo(Enum.GetNames(typeof(ModUiKind))), "an item is one of the schema's kinds");
+            var older = kinds.Take(names.Length).ToArray();
+            Assert.That(older.Last(), Is.EqualTo(ModItemKind.TextInput), "the mods below API 66 have those up to text_input");
             for (int i = 0; i < names.Length; i++)
             {
                 Assert.That(ModUiSchema.TryKind(names[i], out var kind), Is.True, names[i]);

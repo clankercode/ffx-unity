@@ -288,6 +288,7 @@ namespace FFXU.Modding
         /// <summary>The player clicked tab <paramref name="tabId"/> on a <see cref="ModItemKind.Tabs"/> item.</summary>
         public void ClickTab(ModWindow w, int index, string tabId)
         {
+            if (w.Modern) { Tab66(w, index, tabId); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -301,6 +302,7 @@ namespace FFXU.Modding
         /// <summary>The player clicked a <see cref="ModItemKind.Section"/> header.</summary>
         public void ToggleSection(ModWindow w, int index)
         {
+            if (w.Modern) { Fold66(w, index); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -318,6 +320,7 @@ namespace FFXU.Modding
         /// <summary>The player clicked row <paramref name="row"/> (1-based) on a <see cref="ModItemKind.Cards"/> item.</summary>
         public void ClickCard(ModWindow w, int index, int row)
         {
+            if (w.Modern) { Press66(w, index, row); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];

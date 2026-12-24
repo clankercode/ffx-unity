@@ -1,0 +1,189 @@
+// FFXU (lane ui-api66-wire): mod API 66: the keyboard and the pad on the control under the pointer, the keys a window names, and
+// that neither the game nor anything else of FFXU's gets such a press too.
+using System;
+using System.Linq;
+using FFXU.Modding;
+using FFXU.Runtime;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    public sealed partial class ModdingTests
+    {
+        /// <summary>A window under the pointer, and the frames as the game has them: the windows' keys are read before the game's input goes out.</summary>
+        private sealed class KeyStage : IDisposable
+        {
+            internal readonly TypeStage On;
+            private readonly PlayerUpdates _edges = new PlayerUpdates();
+            private readonly string _mod;
+
+            internal KeyStage(ModHost host, string mod)
+            {
+                _mod = mod;
+                On = new TypeStage(host);
+                On.Views.PointerInUseForTest = true;
+                On.Tick();
+            }
+
+            internal ModItem Item(string id) => On.Window(_mod).Items.First(i => i.Id == id);
+            internal VisualElement Part(string name, int nth = 0) => On.Views.RootOfForTest(On.Window(_mod)).Query(name).ToList()[nth];
+
+            /// <summary>The pointer goes onto an element.</summary>
+            internal void Over(VisualElement e)
+            {
+                var root = On.Views.RootOfForTest(On.Window(_mod));
+                using (var n = PointerEnterEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = e.worldBound.center })) { n.target = root; root.SendEvent(n); }
+                using (var o = PointerOverEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = e.worldBound.center })) { o.target = e; e.SendEvent(o); }
+            }
+
+            /// <summary>One frame with these keys (and pad buttons) down.</summary>
+            internal void Frame(GamepadState pad = default, params Key[] keys)
+            {
+                InputSystem.QueueStateEvent(On.Keys, new KeyboardState(keys));
+                InputSystem.QueueStateEvent(On.Pad, pad);
+                InputSystem.Update();
+                ModKeys.FrameForTest = On.Frame + 1; // the frame the windows' tick below is in too
+                ModKeys.ReadTextInputPad(On.Game);
+                ModKeys.ReadWindowKeys(On.Game);
+                On.Poll();
+                On.Tick();
+            }
+
+            internal void Press(Key key) { Frame(default, key); Frame(); }
+            internal void Press(GamepadButton button) { Frame(new GamepadState().WithButton(button)); Frame(); }
+
+            public void Dispose() { On.Dispose(); _edges.Dispose(); }
+        }
+
+        private KeyStage Api66Keys(string id, string items, string window = "", string more = "")
+        {
+            Write(id, Api66Lua + "draw({ " + items + " }, { " + window + " })\n" + more, Toml(id, 66));
+            var host = Load();
+            Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            return new KeyStage(host, id);
+        }
+
+        private const string Api66Controls = "{ 'checkbox', 'C', id = 'c', on_change = said('c') }, { 'choice', 'O', id = 'o', options = { 'x', 'y', 'z' }, value = 'x', on_change = said('o') }, "
+            + "{ 'number', 'N', id = 'n', value = 5, max = 7, on_change = said('n') }, { 'text', 'words', id = 't' }";
+
+        [Test]
+        public void Api66TheControlUnderThePointerIsWorkedByTheKeysAndTheGameGetsNone()
+        {
+            using var s = Api66Keys("keys66", Api66Controls);
+            s.Over(s.Part("mod-check"));
+            s.Frame(default, Key.Enter);
+            Assert.That((s.Item("c").Checked, s.On.GameHas(Key.Enter)), Is.EqualTo((true, false)));
+            Assert.That(FfxuKeys.ScreenKeyboard(), Is.Null, "nor does a screen of FFXU's, for the rest of that frame");
+            s.Frame(default, Key.Enter);
+            Assert.That((s.Item("c").Checked, s.On.GameHas(Key.Enter)), Is.EqualTo((true, false)), "held, it is neither a second press nor the game's");
+            s.Frame();
+
+            s.Over(s.Part("mod-choice-box"));
+            s.Press(Key.RightArrow);
+            Assert.That(s.Item("o").Selected, Is.EqualTo(2), "a step without opening it");
+            s.Press(Key.Enter);
+            Assert.That(s.Item("o").Open, Is.True);
+            s.Over(s.Part("mod-option", 2));
+            s.Press(Key.Enter);
+            Assert.That((s.Item("o").Open, s.Item("o").Selected), Is.EqualTo((false, 3)));
+
+            s.Over(s.Part("mod-number-value"));
+            s.Frame(default, Key.LeftArrow);
+            Assert.That((s.Item("n").Number, s.On.GameHas(Key.LeftArrow)), Is.EqualTo((4d, false)));
+            s.Frame();
+            Assert.That(Api66Log("keys66"), Is.EqualTo(new[] { "c(true,c)", "o(y,o)", "o(z,o)", "n(4,n)" }));
+        }
+
+        [Test]
+        public void Api66TheControlUnderThePointerIsWorkedByThePad()
+        {
+            using var s = Api66Keys("pad66", Api66Controls);
+            s.Over(s.Part("mod-check"));
+            s.Press(GamepadButton.South);
+            s.Over(s.Part("mod-choice-box"));
+            s.Press(GamepadButton.DpadLeft);
+            s.Press(GamepadButton.South);
+            Assert.That(s.Item("o").Open, Is.True);
+            s.Press(GamepadButton.South);
+            Assert.That(s.Item("o").Open, Is.False, "and shut again");
+            s.Over(s.Part("mod-number-value"));
+            s.Press(GamepadButton.DpadRight);
+            Assert.That(Api66Log("pad66"), Is.EqualTo(new[] { "c(true,c)", "o(z,o)", "n(6,n)" }));
+        }
+
+        [Test]
+        public void Api66KeysAreTheGamesOffAControlAndWhenTheMouseIsNotInUse()
+        {
+            using var s = Api66Keys("off66", Api66Controls + ", { 'checkbox', 'D', id = 'd', disabled = true, on_change = said('d') }");
+            foreach (var at in new[] { s.Part("mod-check", 1), s.On.Views.RootOfForTest(s.On.Window("off66")).Q<Label>(className: "ui-title") })
+            {
+                s.Over(at);
+                s.Frame(default, Key.Enter);
+                Assert.That(s.On.GameHas(Key.Enter), Is.True, at.name);
+                s.Frame();
+            }
+            s.On.Views.PointerInUseForTest = false;
+            s.Over(s.Part("mod-check"));
+            s.Frame(default, Key.Enter);
+            Assert.That((s.On.GameHas(Key.Enter), s.Item("c").Checked), Is.EqualTo((true, false)), "a mouse left lying on a window");
+            s.Frame();
+            s.On.Views.PointerInUseForTest = true;
+            s.On.Game.Capture(this, true);
+            s.Press(Key.Enter);
+            Assert.That(s.Item("c").Checked, Is.False, "a screen of FFXU's has the input");
+            s.On.Game.Capture(this, false);
+            Assert.That(Api66Log("off66"), Is.Empty);
+        }
+
+        [Test]
+        public void Api66ADirectionHeldOnANumberRepeatsAndTellsOnce()
+        {
+            using var s = Api66Keys("rep66", "{ 'number', 'N', id = 'n', on_change = said('n') }");
+            s.Over(s.Part("mod-number-value"));
+            var until = System.Diagnostics.Stopwatch.StartNew();
+            s.Frame(default, Key.RightArrow);
+            Assert.That(s.Item("n").Number, Is.EqualTo(1));
+            // the repeat runs on the real clock: frames until it came, not a time it must come in
+            while (s.Item("n").Number < 4 && until.Elapsed.TotalSeconds < 30) { System.Threading.Thread.Sleep(5); s.Frame(default, Key.RightArrow); }
+            Assert.That((s.Item("n").Number, s.On.GameHas(Key.RightArrow)), Is.EqualTo((4d, false)));
+            Assert.That(Api66Log("rep66"), Is.Empty);
+            s.Frame();
+            Assert.That(Api66Log("rep66"), Is.EqualTo(new[] { "n(4,n)" }));
+        }
+
+        [Test]
+        public void Api66ReadingTheKeysOfAControlEachFrameAllocatesNothing()
+        {
+            if (!FFXU.Runtime.Allocation.AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            using var s = Api66Keys("alloc66", Api66Controls, "keys = { J = said('J') }");
+            foreach (string part in new[] { "mod-check", "mod-choice-box", "mod-number-value" })
+            {
+                s.Over(s.Part(part));
+                s.Frame();
+                Assert.That(FFXU.Tests.EditMode.FrameCall.BytesOf(() => ModKeys.ReadWindowKeys(s.On.Game)), Is.Zero, part);
+            }
+        }
+
+        [Test]
+        public void Api66AKeyAWindowNamesIsItsOwnWhileThePointerIsOnIt()
+        {
+            using var s = Api66Keys("named66", "{ 'text', 'words', id = 't' }", "keys = { J = said('J') }");
+            s.Frame(default, Key.J);
+            Assert.That(s.On.GameHas(Key.J), Is.True, "the pointer is elsewhere");
+            s.Frame();
+            s.Over(s.On.Views.RootOfForTest(s.On.Window("named66")).Q<Label>(className: "ui-title"));
+            s.Frame(default, Key.J, Key.K);
+            Assert.That((s.On.GameHas(Key.J), s.On.GameHas(Key.K)), Is.EqualTo((false, true)), "only the key it names");
+            Assert.That(FfxuKeys.HotkeysFree(s.On.Game), Is.False, "nor is it a shortcut of FFXU's, or a key a mod bound");
+            Assert.That((s.On.Views.TakesKeysOf("named66", Key.J), s.On.Views.TakesKeysOf("named66", Key.K)), Is.EqualTo((true, false)), "the mod's other bound keys stay its own");
+            s.Frame(default, Key.J);
+            Assert.That(s.On.GameHas(Key.J), Is.False, "until it is let go");
+            s.Frame();
+            Assert.That(Api66Log("named66"), Is.EqualTo(new[] { "J(J)" }), "once");
+        }
+    }
+}

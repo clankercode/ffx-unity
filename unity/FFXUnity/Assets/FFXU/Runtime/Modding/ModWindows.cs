@@ -18,7 +18,7 @@ namespace FFXU.Modding
     /// place or its elements' kinds changed; an element's content when the mod changed it). Buttons and lists take the
     /// mouse; a window with <c>on_key</c> gets the keys pressed while the pointer is over it.
     /// </summary>
-    public sealed class ModWindows
+    public sealed partial class ModWindows
     {
         internal static readonly Color Back = new Color32(13, 36, 45, 255), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
@@ -100,6 +100,22 @@ namespace FFXU.Modding
             /// <summary>Whether <see cref="RoomCap"/> is on: false while no HUD piece stands under the window, or while the
             /// window fits in the room as it is.</summary>
             internal bool HasRoomCap;
+
+            // ---- API 66 (ModWindows.Api66.cs) ----
+            /// <summary>The look it was last drawn in; null for a window of an older mod, which has the colours below.</summary>
+            internal ModUiLook Look;
+            /// <summary>The elements of each item, and the same beside <see cref="Items"/>.</summary>
+            internal readonly Dictionary<ModItem, Part> PartOf = new Dictionary<ModItem, Part>();
+            internal readonly List<Part> Parts = new List<Part>();
+            internal int Pass;
+            /// <summary>For how many frames more the label columns are measured.</summary>
+            internal int MeasureLabels;
+            /// <summary>The lists whose picked row is new, and the frames until they are laid out.</summary>
+            internal readonly List<Part> Reveals = new List<Part>();
+            internal int RevealIn;
+            /// <summary>The item the pointer is on, and the element of it.</summary>
+            internal Part Over;
+            internal VisualElement OverElement;
         }
 
         private static readonly Color CardBack = new Color32(19, 48, 58, 220),
@@ -305,6 +321,7 @@ namespace FFXU.Modding
 
             if (_version != _host.WindowsVersion) Relist();
             _classic = FFXU.Runtime.Looks.LiveLook.Classic;
+            StepHeld(now);
             int shown = 0;
             _placedAnchored.Clear();
             var windows = _host.Windows;
@@ -325,8 +342,10 @@ namespace FFXU.Modding
                         v.FrameOpaque = opaque;
                     }
                 }
+                if (want) Look66(v);
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                if (want && w.Modern) Settle66(v);
                 // B464 review: a list drawn last frame has its layout now: its selected row is brought into view
                 if (want && v.RevealList > 0 && !w.LayoutDirty && !w.Dirty) { int list = v.RevealList - 1; v.RevealList = 0; RevealSelected(v, list); }
                 if (v.Remeasure)
@@ -418,8 +437,10 @@ namespace FFXU.Modding
                         v.FrameOpaque = opaque;
                     }
                 }
+                if (want) Look66(v);
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                if (want && w.Modern) Settle66(v);
                 // B464 review: the same for a window that follows a battler
                 if (want && v.HasRoomItem) FitRoomItems(v);
                 if (want) want = Follow(v, s, battle, hudView);
@@ -438,6 +459,8 @@ namespace FFXU.Modding
             ReturnNameEntryKeys();
             Keys();
             GamepadScroll();
+            Help66();
+            ModKeys.WindowKeys = _readKeys ??= ReadKeys;
         }
 
         private VisualElement LayerFor(ModWindow w) =>
@@ -458,8 +481,10 @@ namespace FFXU.Modding
         /// still of a battle with this layer had the autobattle panel's quick rules over the party's HP and MP).</summary>
         private static bool PlayerWorksIn(ModWindow w)
         {
+            if (w.Follow < 0 && w.Layer != ModWindowLayer.Host) return w.Layer == ModWindowLayer.Over; // API 66: its mod says
             if (w.Follow >= 0 || w.Bare || !w.Interactive || w.AvoidHud) return false;
-            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null || w.Items[i].Kind == ModItemKind.TextInput) return true;
+            for (int i = 0; i < w.Count; i++)
+                if (w.Items[i].Handler != null || w.Items[i].Kind is ModItemKind.TextInput or ModItemKind.Checkbox or ModItemKind.Choice or ModItemKind.Number) return true;
             return false;
         }
 
@@ -943,6 +968,7 @@ namespace FFXU.Modding
             {
                 if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
                 if (_draggingView != null && _draggingView.Window == w) { _draggingView = null; SyncHover(); }
+                Forget66(w, _views[w]);
                 _views[w].Drag?.Dispose();
                 _views[w].Resize?.Dispose();
                 _views[w].Root.RemoveFromHierarchy();
@@ -1015,7 +1041,12 @@ namespace FFXU.Modding
                     v.Root.Add(v.Body);
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
-                    root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
+                    root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } v.Over = null; v.OverElement = null; });
+                    if (w.Modern)
+                    {
+                        root.RegisterCallback<PointerOverEvent>(e => PointerOn(v, e.target as VisualElement));
+                        root.RegisterCallback<GeometryChangedEvent>(e => { if (e.oldRect.width != e.newRect.width && v.MeasureLabels == 0) v.MeasureLabels = 1; });
+                    }
                     root.RegisterCallback<PointerDownEvent>(_ => { if (v.Window != null) _texts.WindowPressed(v.Window); }, TrickleDown.TrickleDown);
                     root.RegisterCallback<PointerUpEvent>(_ => KeepNameEntryKeys());
                     // lane B610: what takes the pointer for a press (the title, the grip, the [×], a scrollbar, a chart's node) keeps
@@ -1269,8 +1300,9 @@ namespace FFXU.Modding
             // scroll body here, and the fold hides it (lane B538). The title's gap over the body, the frame under the title
             // and the height are all the fold's.
             ApplyFold(v);
-            // the elements: rebuilt where their kind changed, kept where it didn't
-            for (int i = 0; i < w.Count; i++)
+            // the elements: rebuilt where their kind changed, kept where it didn't (API 66: they go with their items)
+            if (w.Modern) Items66(v);
+            else for (int i = 0; i < w.Count; i++)
             {
                 var kind = w.Items[i].Kind;
                 if (i < v.Items.Count && v.Kinds[i] == kind) continue;
@@ -1560,7 +1592,7 @@ namespace FFXU.Modding
             v.Title.pickingMode = (fold || drag) ? PickingMode.Position : PickingMode.Ignore;
             v.Title.style.display = hasTitle ? DisplayStyle.Flex : DisplayStyle.None;
             v.Title.style.borderBottomWidth = drag ? 1 : 0;
-            v.Title.style.borderBottomColor = drag ? Edge : Color.clear;
+            v.Title.style.borderBottomColor = drag ? Of(v, ModUiColor.Outline, Edge) : Color.clear;
             v.Title.style.paddingBottom = drag ? 4 : 0;
             // Lane B460: the mark is a drawn chevron in its own box left of the words (not a "> "/"v " glyph of two
             // widths), so the title's words sit at one x folded and open
@@ -1649,7 +1681,8 @@ namespace FFXU.Modding
             if (at < 0) v.Root.Add(next); else v.Root.Insert(at, next);
             v.Body = scroll ? ((ScrollView)next).contentContainer : next;
             v.BodyIsScroll = scroll;
-            for (int i = 0; i < v.Items.Count; i++) v.Body.Add(v.Items[i]);
+            if (v.Window != null && v.Window.Modern) while (old.childCount > 0) v.Body.Add(old[0]); // the rest is in sections and lines
+            else for (int i = 0; i < v.Items.Count; i++) v.Body.Add(v.Items[i]);
             if (v.Window != null) v.Window.Dirty = true;
         }
 
@@ -1925,6 +1958,7 @@ namespace FFXU.Modding
         private void Content(View v)
         {
             var w = v.Window;
+            if (w.Modern) { Content66(v); return; }
             w.Dirty = false;
             for (int i = 0; i < w.Count && i < v.Items.Count; i++)
             {
@@ -2330,17 +2364,23 @@ namespace FFXU.Modding
             cross.style.marginLeft = 0; cross.style.marginRight = 0; cross.style.marginTop = 0; cross.style.marginBottom = 0;
             cross.style.fontSize = 14;
             cross.style.unityFontStyleAndWeight = FontStyle.Bold;
-            cross.style.color = TextColor;
-            cross.style.backgroundColor = ButtonBack;
-            cross.style.borderLeftWidth = 1; cross.style.borderRightWidth = 1;
-            cross.style.borderTopWidth = 1; cross.style.borderBottomWidth = 1;
-            cross.style.borderLeftColor = Edge; cross.style.borderRightColor = Edge;
-            cross.style.borderTopColor = Edge; cross.style.borderBottomColor = Edge;
-            Round(cross, 3);
-            cross.RegisterCallback<PointerEnterEvent>(_ => cross.style.backgroundColor = ButtonHover);
-            cross.RegisterCallback<PointerLeaveEvent>(_ => cross.style.backgroundColor = ButtonBack);
+            StyleClose(v, cross);
+            cross.RegisterCallback<PointerEnterEvent>(_ => cross.style.backgroundColor = Of(v, ModUiColor.ButtonHover, ButtonHover));
+            cross.RegisterCallback<PointerLeaveEvent>(_ => cross.style.backgroundColor = Of(v, ModUiColor.Button, ButtonBack));
             cross.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); _host.CloseByPlayer(v.Window); });
             return cross;
+        }
+
+        private static void StyleClose(View v, VisualElement cross)
+        {
+            Color edge = Of(v, ModUiColor.Outline, Edge);
+            cross.style.color = Of(v, ModUiColor.Text, TextColor);
+            cross.style.backgroundColor = Of(v, ModUiColor.Button, ButtonBack);
+            cross.style.borderLeftWidth = 1; cross.style.borderRightWidth = 1;
+            cross.style.borderTopWidth = 1; cross.style.borderBottomWidth = 1;
+            cross.style.borderLeftColor = edge; cross.style.borderRightColor = edge;
+            cross.style.borderTopColor = edge; cross.style.borderBottomColor = edge;
+            Round(cross, v.Look != null ? v.Look.Corner : 3);
         }
 
         private void RenderCards(View v, int itemIndex, ScrollView scroll, ModItem item)
@@ -2553,7 +2593,7 @@ namespace FFXU.Modding
             // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
             bool overMenu = _hidden && _pcActive;
             if (_nameEntryOpen || (_hidden && !overMenu)) { ModWindowInput.SetPad(false, false, false); return; }
-            var pad = FfxuKeys.ScreenPad();
+            var pad = FfxuKeys.WindowPad();
             if (pad == null) { _padL2Held = _padR2Held = false; ModWindowInput.SetPad(false, false, false); return; }
             float rsy = pad.rightStick.y.ReadValue();
             bool l2 = pad.leftTrigger.ReadValue() > 0.5f;
@@ -2602,11 +2642,11 @@ namespace FFXU.Modding
                 var body = BodyScrollOf(v);
                 for (int k = 0; k < v.Kinds.Count; k++)
                 {
-                    if (v.Items[k] is ScrollView sv && ((v.Kinds[k] == ModItemKind.Cards && (body == null || MoreToShow(sv) > 0.5f || !(MoreToShow(body) > 0.5f)))
+                    if (ScrollAt(v, k) is { } sv && ((v.Kinds[k] == ModItemKind.Cards && (body == null || MoreToShow(sv) > 0.5f || !(MoreToShow(body) > 0.5f)))
                         // B464 review: a list or a chart with more than fits takes the stick as a cards list does, unless the
                         // window's body has more to show than it does (a list cut a little, over a long text); one that fits
                         // leaves the stick to the body
-                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (body == null || MoreToShow(sv) >= MoreToShow(body)))))
+                        || ((IsRoomItem(v, k) || k < v.Parts.Count) && MoreToShow(sv) > 0.5f && (body == null || MoreToShow(sv) >= MoreToShow(body)))))
                     {
                         scroll = sv;
                         return v;
@@ -2624,7 +2664,7 @@ namespace FFXU.Modding
             if (v.Window.Collapsed) return false;
             if (BodyScrollOf(v) is { } body && MoreToShow(body) > 0.5f) return true;
             for (int k = 0; k < v.Items.Count; k++)
-                if (v.Items[k] is ScrollView sv && MoreToShow(sv) > 0.5f) return true;
+                if (ScrollAt(v, k) is { } sv && MoreToShow(sv) > 0.5f) return true;
             return false;
         }
 
@@ -2694,9 +2734,14 @@ namespace FFXU.Modding
         {
             if (index < 0 || index >= v.Items.Count || !(v.Items[index] is ScrollView scroll)) return;
             var item = v.Window.Items[index];
+            RevealRow(scroll, item.Selected);
+        }
+
+        private static void RevealRow(ScrollView scroll, int number)
+        {
             var list = scroll.contentContainer;
-            if (item.Selected < 1 || item.Selected > list.childCount) return;
-            var row = list[item.Selected - 1];
+            if (number < 1 || number > list.childCount) return;
+            var row = list[number - 1];
             float top = scroll.scrollOffset.y;
             float bottom = top + scroll.contentViewport.layout.height;
             if (row.layout.yMin < top) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMin);
@@ -2737,8 +2782,9 @@ namespace FFXU.Modding
         /// it, so it is given room (<see cref="FitRoomItems"/>), unless a chart has a max_height of its own. A cards list
         /// with one keeps it as its ceiling (lane B537: a cards list was never given room, so it stood at a mod's fixed cap
         /// in a tall window with the panel empty under it).</summary>
+        /// <remarks>One inside a section or a column (API 66) has a height of its own (<see cref="HalfScreen"/>).</remarks>
         private static bool IsRoomItem(View v, int i) =>
-            v.Kinds[i] == ModItemKind.List || v.Kinds[i] == ModItemKind.Flow || v.Kinds[i] == ModItemKind.Cards;
+            (v.Kinds[i] == ModItemKind.List || v.Kinds[i] == ModItemKind.Flow || v.Kinds[i] == ModItemKind.Cards) && !Nested(v, i);
 
         /// <summary>B464 review: what a scroll area has below its box, in pixels (0 where everything fits).</summary>
         private static float MoreToShow(ScrollView scroll) =>
@@ -3009,7 +3055,9 @@ namespace FFXU.Modding
 
         /// <summary>Lane B610: a key pressed now goes to a window of <paramref name="modId"/> (its <c>on_key</c>), so the
         /// mod's own bound key is not raised for it as well.</summary>
-        internal bool TakesKeysOf(string modId) => HoverHearsKeys && string.Equals(_hover.Window.ModId, modId, StringComparison.Ordinal);
+        /// <remarks>API 66: a window that only names keys (<c>keys</c>) takes those and leaves the mod's others.</remarks>
+        internal bool TakesKeysOf(string modId, Key key) => HoverHearsKeys && string.Equals(_hover.Window.ModId, modId, StringComparison.Ordinal)
+            && (_hover.Window.OnKey != null || _hover.Window.NamedKeys.ContainsKey(key));
 
         private void Keys()
         {
@@ -3019,7 +3067,7 @@ namespace FFXU.Modding
             foreach (var control in k.allKeys)
             {
                 if (control == null || !control.wasPressedThisFrame) continue;
-                if (control.keyCode == Key.Escape) continue;
+                if (control.keyCode == Key.Escape || w.NamedKeys.ContainsKey(control.keyCode)) continue; // (a named one: ReadKeys)
                 _host.WindowKey(w, control.keyCode.ToString());
                 if (!_views.ContainsKey(w) || ModKeys.QuestionHasKeys) return; // closed, or it asked: the next key is the question's
             }
@@ -3219,6 +3267,10 @@ namespace FFXU.Modding
                         if (v.Items[i][r] is Button { } b) rows.Add(b.text);
                 }
                 else if (v.Items[i] is TextElement own) rows.Add(own.text); // a bare label item (a chip's count) is its own element
+                else if (i < v.Parts.Count && v.Parts[i].Holder != null) // what it holds are items of their own
+                {
+                    if (v.Parts[i].Item.Text.Length > 0) rows.Add(v.Parts[i].Item.Text);
+                }
                 else
                 {
                     foreach (var t in v.Items[i].Query<TextElement>().ToList()) rows.Add(t.text);
@@ -3243,6 +3295,7 @@ namespace FFXU.Modding
         internal void Dispose()
         {
             _texts.Dispose();
+            Dispose66();
             foreach (var v in _views.Values) { v.Drag?.Dispose(); v.Root.RemoveFromHierarchy(); }
             _views.Clear();
             _full?.RemoveFromHierarchy();
