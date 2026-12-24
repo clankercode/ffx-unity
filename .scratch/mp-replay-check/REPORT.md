@@ -1,162 +1,84 @@
-ready f610e862a
+ready 6a3f362ad
 
 # B613 mp-replay-check: does FFXU play a desktop battle turn for turn?
 
-**Yes, as far as these recordings can show.** Nine desktop battles could be compared:
+**Yes, in every battle that could be compared: 9 of 9, all 157 turns, hash for hash.** This includes the rules 0x83
+battle the plan waits for. FFXU played each one by the rules of its Start, with ParityV2 (B612) where they ask for it.
 
-- Six are equal on every turn, hash for hash: the four with a recorded Start (two of them only with the desktop driver's
-  debug cheats switched on here too) and two rebuilt ones under rules 1.
-- Three are under ParityV2, which this build does not have. One is equal on all 8 turns anyway. Two split where a monster
-  draws from the private stream, and are equal to the end when they are given the desktop's stream (a probe, no replay).
+- `got` is FFXU's own hash and equals the desktop's `expected` in every row. No probe, and nothing of the desktop's is put
+  into the hash.
+- No difference was found that is the engine's.
+- The evidence is narrow: two formations, very similar saves, nearly all commands are Attack, virtual clock. Five of the
+  nine Starts are rebuilt. See "What this does not show".
 
-No difference was found that is the engine's. Two limits matter:
+## Item 5: Real ParityV2 Results (M4 Verdict)
 
-- **The rules 0x83 battle the plan waits for has no Start in its recording.** The proxy logged only the length of large
-  frames. It was replayed from a Start rebuilt from the desktop's log and a save dump. It splits at turn 6 without
-  ParityV2, as expected. **The real answer needs B612 (item 5, open).**
-- The evidence is narrow: two formations, very similar saves, nearly all commands are Attack. See "What this does not show".
+**This lane's half of the M4 gate passes.** `PLAN.md` allows mixed battles (M4) only if `mp-replay-check` **and**
+`mp-mixed-check` pass. The second, a live battle of a desktop game and an FFXU game, has not been run. This result is a
+reason to run it, not yet a reason to open desktop battle rooms to FFXU.
 
-## Verdicts
+| Battle | Rules | Turns equal | Commands given | The monsters' stream moved by turns, here and in the desktop's log |
+|---|---|---|---|---|
+| joint12 00010002 | 0x83 | **9 of 9** | 7 of 7 | 6 |
+| coop5 00010001 | 3 | **15 of 15** | 10 of 10 | 6, 10, 13 |
+| coop10 00010001 | 3 | **8 of 8** | 6 of 6 | 6 |
+| L0b.RSsTRv, with its cheats | none | **78 of 78** | 28 of 28 | no ParityV2 |
+| L0a.c3G5wb | none | **17 of 17** | 10 of 10 | no ParityV2 |
+| L6.IsAFUE, with its cheats | none | **7 of 7** | 4 of 4 | no ParityV2 |
 
-| Recording | Rules | Start | Verdict |
-|---|---|---|---|
-| `mp-hosthand` L0b.RSsTRv, `bot-HLBot.jsonl` | none | recorded | **equal for all 78 turns**, with the driver's two cheats on |
-| L0b.RSsTRv, `proxy-24.jsonl` | - | no bytes | not comparable: no relayed message has its bytes |
-| L0a.c3G5wb, `bot-HLBot.jsonl` | none | recorded | **equal for all 17 turns** |
-| L0a.572f4Z, `bot-HLBot.jsonl` | none | recorded | **equal for all 14 turns** |
-| L6.IsAFUE, `bot-HLBot.jsonl` | none | recorded | **equal for all 7 turns**, with the driver's two cheats on from turn 3 |
-| `mp-mixed` joint12 00010002 | 0x83 | rebuilt | **equal up to turn 5 of 9**; the split is the missing ParityV2 |
-| joint12, the 0xA3 duels | 0xA3 | no bytes | left out, as asked |
-| joint12 00030002 (found in the file: 25 turns) | 0x83 | no bytes | not comparable: a guest's log, no dump of the host's save |
-| coop13, all 4 battles | 3 | no bytes | not comparable: the same |
-| coop5 00010001 | 3 | rebuilt | **equal up to turn 9 of 15**; the split is the missing ParityV2 |
-| coop10 00010001 | 3 | rebuilt | **equal for all 8 turns** |
-| coop6 00010002 | 1 | rebuilt | **equal for all 5 turns** |
-| coop6 00080002 | 1 | rebuilt | **equal for all 4 turns** |
+- `FFXU_DESKTOP_REPLAY_PROBE` was unset. The test asks the drive for the Start's own rules and fails if it refuses. It
+  also checks that the battle is hashed under them and that the seed was put back at the barrier.
+- Under ParityV2 the stream is part of each hash, so an equal hash means an equal stream.
+- **ParityV2 is what was missing.** The same Starts split at turn 6 (joint12) and turn 10 (coop5) without it.
+- A separate script read the hashes from the recordings again and compared them with these six tables: in all 134 turns
+  `got` is what every player of the desktop battle sent.
 
-A scan of every `.jsonl` under the desktop project's notes found four files with a Start's bytes: the four bot logs above.
+### joint12 00010002, rules 0x83, rebuilt Start
 
-## What differed from the brief
+| turn | actor, desktop | actor, here | expected | got | | streams apart |
+|---|---|---|---|---|---|---|
+| 1 | 4 | 4 | de302f48 | de302f48 | equal | [14, 24, 40] |
+| 2 | 3 | 3 | 981e645a | 981e645a | equal | [2] |
+| 3 | 21 | 21 | 3575c864 | 3575c864 | equal | [2, 4, 45] |
+| 4 | 5 | 5 | a9689f6d | a9689f6d | equal | [2] |
+| 5 | 22 | 22 | 282ba63b | 282ba63b | equal | [2, 4, 14, 30, 46, 62] |
+| 6 | 4 | 4 | 86abb659 | 86abb659 | equal | [2] |
+| 7 | 3 | 3 | 3416eea8 | 3416eea8 | equal | [2] |
+| 8 | 5 | 5 | d458474e | d458474e | equal | [2] |
+| 9 | 4 | 4 | 9145e6be | 9145e6be | equal | [2, 14, 24, 40] |
 
-1. **L0b: the bot's log, not the proxy's.** The 1 Start, 28 commands and 78 hashes are in `bot-HLBot.jsonl`.
-2. **Cheats.** The desktop's test driver switched debug cheats on in L0b and L6. No message carries them, so a replay
-   needs them named (`FFXU_DESKTOP_REPLAY_CHEATS`). Which ones and when comes from the driver's own files:
-   - L0b: `invincible_ply` and `always_crit`, both answered ok (`battle-l0.json`). They were switched off when the driver
-     gave up at 14:54:21Z, between turn 77 (14:54:20Z) and turn 78 (14:54:23Z).
-   - L6: `invincible_ply` and `always_99999_dmg` (`pair.json`), after its mark at 15:58:07Z: between turn 2 (:06) and
-     turn 3 (:08).
-   - L0a.c3G5wb: both refused, so none. L0a.572f4Z: its driver crashed before writing that file; it is equal without.
-3. **Rebuilt Starts.** The seed, label and rules come from the host's own log. In the four recordings that have both, the
-   logged seed equals the one sent. The save block comes from a dump of the host's save:
-   - joint12: dumped 18 s before the battle. coop6: dumped after the battle before it.
-   - coop5 and coop10: joint12's dump, from another run that loaded the same save slot. Weaker, but turn 1 decides.
-   - Assumed: no forced first strike and encounter bytes 0, 0, as in the four recorded Starts.
-   - **Turn 1's hash was equal in all five.** It covers every actor's HP, MP, gauge, statuses and CTB, not the whole block.
+### coop5 00010001, rules 3, rebuilt Start
 
-## Splits: proven, and guessed
+| turn | actor, desktop | actor, here | expected | got | | streams apart |
+|---|---|---|---|---|---|---|
+| 1 | 4 | 4 | a1f53a8c | a1f53a8c | equal | [14, 24, 40] |
+| 2 | 3 | 3 | c9b4a5b3 | c9b4a5b3 | equal | [2] |
+| 3 | 21 | 21 | df5f1adc | df5f1adc | equal | [2] |
+| 4 | 5 | 5 | d5ef9291 | d5ef9291 | equal | [2] |
+| 5 | 22 | 22 | 3dd12929 | 3dd12929 | equal | [2] |
+| 6 | 3 | 3 | 083064eb | 083064eb | equal | [2, 39] |
+| 7 | 21 | 21 | eeb04d55 | eeb04d55 | equal | [2] |
+| 8 | 5 | 5 | 10630344 | 10630344 | equal | [2] |
+| 9 | 22 | 22 | a0500bc4 | a0500bc4 | equal | [2] |
+| 10 | 3 | 3 | 8c8c154c | 8c8c154c | equal | [2] |
+| 11 | 5 | 5 | 7ceb3f12 | 7ceb3f12 | equal | [2] |
+| 12 | 22 | 22 | 3c0513b3 | 3c0513b3 | equal | [2] |
+| 13 | 3 | 3 | 68bf7382 | 68bf7382 | equal | [2] |
+| 14 | 5 | 5 | c01d3653 | c01d3653 | equal | [2] |
+| 15 | 3 | 3 | 0a0afeeb | 0a0afeeb | equal | [2] |
 
-### joint12 00010002 (0x83), turn 6
+### coop10 00010001, rules 3, rebuilt Start
 
-```
-FIRST SPLIT: turn 6
-  actor 0x03 overdrive: desktop [21, 64], here [27, 64]
-  actor 0x03 HP/MP: desktop [b9, 05, 00, 00, 02, 01, 00, 00], here [22, 05, 00, 00, 02, 01, 00, 00]
-  actor 0x04 HP/MP: desktop [02, 0b, 00, 00, 46, 00, 00, 00], here [b8, 09, 00, 00, 46, 00, 00, 00]
-  actor 0x05 HP/MP: desktop [f4, 06, 00, 00, fc, 00, 00, 00], here [00, 06, 00, 00, fc, 00, 00, 00]
-```
-
-Proven:
-- The three party members' HP and Kimahri's gauge differ. These are the results of turn 5, the move of monster 0x16.
-- In turn 5 the desktop's monster script drew once, and from the private stream (its log: `pby=[c3b2w7e2a22:1]`, the
-  stream from 4fb72a95 to 2189c278, which is one step of the protocol's generator). It is the first private draw of the
-  battle.
-- This build has no private stream: such draws come from `brnd[2]`, which had another value here (stream 2 is apart).
-- **That is all that is missing.** With `brnd[2]` set to the desktop's private stream before each turn
-  (`FFXU_DESKTOP_REPLAY_PROBE=1`), the first 9 of 9 turns are equal (PROBE; the hash is compared with the desktop's stream in it).
-
-Not proven: which of the two script calls it was, `Native_Random16` `0x00857680` or `Native_Random` `0x00857400`. The
-desktop's design document says the first. Neither is at fault: both do what the original does.
-
-### coop5 00010001 (rules 3), turn 10
-
-```
-FIRST SPLIT: turn 10
-  actor 0x03 HP/MP: desktop [17, 05, 00, 00, 02, 01, 00, 00], here [6c, 06, 00, 00, 02, 01, 00, 00]
-```
-
-The same cause. The desktop's private draws are in turns 5, 9 and 12 (told at 6, 10 and 13). FFXU came out the same at the
-first and not at the second. With the probe, the first 15 of 15 turns are equal (PROBE; the hash is compared with the desktop's stream in it).
-
-coop10 is equal on all 8 turns without ParityV2, but **by luck**: the desktop's log has one private draw there too, in
-turn 5, and FFXU's draw from `brnd[2]` came out the same. It is no evidence that ParityV2 can be left out.
-
-### L0b and L6 without the cheats
-
-- L0b split at turn 3: Wakka (4) lost HP here and not on the desktop. With the cheats on to the end it split at turn 78
-  instead: Yuna (1) lost HP on the desktop and not here, just after they went off. With the right turns, 78 of 78.
-- L6 split at turn 4: monster 0x14 died on the desktop and not here. With the cheats from turn 3, 7 of 7.
-
-Proven: these cheats at these turns make every hash equal. In L0b, whether `always_crit` went off at turn 77 as well
-makes no difference to the hashes.
-
-### Random streams (not hashed)
-
-Where the desktop's log has them, all 68 streams were compared too. Stream 2 is apart nearly always, as the design says.
-Up to a split, the others are apart in single turns and equal again in the next. A likely reason, not proven: they are read here after
-the whole update, and on the desktop at the hash.
-
-## What this does not show
-
-- Formations 00dd0002 and 00dd0000 only (kino01_02, kino01_00), and saves with nearly the same party.
-- **Commands: 74 Attacks (0x3000), 4 Cures (0x3021, all in joint12 00010002) and one command with no entry** (coop6 00010002,
-  turn 2, Kimahri). No attack magic, item, summon, switch or Overdrive.
-- No Rally, Full party, Pursuers, forced first strike or duel.
-- Virtual clock only. The desktop ran on its own real one.
-- In the rules 3 and 0x83 battles this build cannot make the desktop's hash. There the hash is worked out from FFXU's
-  state with the desktop's own private stream in it ("equal, with the desktop's stream"). `got` is FFXU's hash without it.
-- The other battles of the coop5, coop6 and coop10 runs were not tried. The brief does not name these runs; one or two
-  battles of each were taken as extra evidence.
-- The save after the battle was not compared.
-
-## Item 5: open, waits for B612
-
-`lane/mp-ai-stream` is not in `ffxu-dev`. Once it is merged in here, run the 0x83 battle again without the probe. The test
-then asks for the real rules by itself, and `got` must equal `expected` in all 9 turns. The test reads B612's longer
-`state` line, checked with a made-up line only, not against that lane's build. Then coop5 (15 turns).
-
-```
-J=<notes>/mp-mixed/joint12/evidence/run.I1WdLhdB
-FFXU_DESKTOP_REPLAY=$J/frames-24.jsonl FFXU_DESKTOP_REPLAY_TRACE=$J/module-full-24-L1.log \
-FFXU_DESKTOP_REPLAY_BLOCK=00010002=$J/C1-post-24.bin \
-tools/native.sh test linux --test desktop_replay -- --nocapture --test-threads=1
-```
-
-**Worth asking the ffx-multiplayer session for:** one 0x83 battle recorded by a proxy that keeps large frames, with attack
-magic, an item and a switch in it. That removes the rebuilding and most of the limits above.
-
-## Checks
-
-- `tools/native.sh test linux --test desktop_replay`, on the committed file:
-  - without the variable: `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s`. The two tests that need a recording say SKIP and why.
-  - with each recording above: exit 0 (15 runs with the one before, the probes included). The test prints its verdict and fails only on what it cannot read or play.
-- `tools/native.sh clippy`: exit 0. `python3 -I tools/check-privacy.py`: clean.
-- **`tools/native.sh test` (everything, no recording named) did not pass here: exit 101 in both of two runs**, on a machine
-  with a load average of 47 to 136. This lane's tests passed in run 2; run 1 stopped before them.
-  The failures are in files this lane does not change:
-  - Run 1 stopped at `ap_share`: its battle was not over after the test's 120 s. In run 2 `ap_share` passed.
-  - Run 2 (`--no-fail-fast`, to the end) failed in two tests of `battle_sync_drive`,
-    `a_battle_held_at_the_barrier_begins_from_the_starts_seed` and `a_battle_is_replayed_from_its_start_and_its_commands`.
-    Both ran into the 20 s of wall clock the test allows one `step`, while the game was loading.
-  - `battle_sync_drive` once more by itself: exit 0, 12 of 12.
-  - Load as the cause is likely, not proven: no run was made on the commit before this lane's.
-- `desktop_replay` allows one step the same 20 s, so with a recording named it can fail the same way on a busy machine.
-  It did not in the 14 runs here.
-- No recording, save block or log is in the work tree or a commit. The tap's own recording goes to the temporary folder
-  and is deleted with each run. `upstream/` is untouched.
-
-## Tables
-
-"streams apart": the random streams that differ after that turn's update.
+| turn | actor, desktop | actor, here | expected | got | | streams apart |
+|---|---|---|---|---|---|---|
+| 1 | 4 | 4 | 7673521b | 7673521b | equal | [14, 24, 40] |
+| 2 | 3 | 3 | e19a0b41 | e19a0b41 | equal | [2] |
+| 3 | 21 | 21 | 6764c656 | 6764c656 | equal | [2] |
+| 4 | 5 | 5 | d1fcc652 | d1fcc652 | equal | [2] |
+| 5 | 22 | 22 | 324701da | 324701da | equal | [2] |
+| 6 | 4 | 4 | 5becf8d9 | 5becf8d9 | equal | [2] |
+| 7 | 3 | 3 | fc39fa16 | fc39fa16 | equal | [2] |
+| 8 | 4 | 4 | e64bd926 | e64bd926 | equal | [2] |
 
 ### L0b.RSsTRv, `party-invincible@0-77,always-crit@0-77`
 
@@ -241,6 +163,138 @@ magic, an item and a switch in it. That removes the rebuilding and most of the l
 | 77 | 21 | 21 | 9152f803 | 9152f803 | equal | [2] |
 | 78 | 22 | 22 | d2efd530 | d2efd530 | equal | [2] |
 
+"streams apart": the random streams that differ after that turn's update. They are not hashed. Stream 2 is the shared
+word that ParityV2 takes the monsters off, and it is meant to be apart.
+
+## Review 1
+
+| # | What was done |
+|---|---|
+| m1 | `ffxu_battle_sync_submit` is declared with `point`. Each (turn, actor) counts its commands from 1. A command goes in once its turn is at most 64 ahead, so L0b's five commands after turn 64 are taken. An `UNFIT` event is printed with its turn, actor, point and reason, and ends the replay. None came. |
+| m2 | `FFXU_DESKTOP_REPLAY_BLOCK` fails for a battle that is not hex, is not in the recording or has its own Start. Tried on the real recordings with `65538`, `0x00010002` and L6's battle: exit 101 each, with the reason. |
+| m3 | `Hashed` keeps the stream. `differs` names it, and `cues_for` counts it under ParityV2. A `state` line of any other length is refused. |
+| m4 | Each cheat write is checked when it is made. The end state is compared with what the last turn played asks for, after the table and the verdict. L6 with `party-invincible@3-9`, which panicked before, gives 7 of 7. |
+| m5 | Added below, first point of "What this does not show". |
+| m6 | `FFX_NO_STEAM=1` is asserted before a game starts, in the parent and in the child. |
+
+m7 and m8 were not asked for and are not done. An ordinary run still shows the two skipped tests as passed; the SKIP lines
+need `--nocapture`.
+
+Also changed: one step may take 120 s of wall clock instead of 20 s, because this machine is often loaded.
+
+## Verdicts
+
+| Recording | Rules | Start | Verdict |
+|---|---|---|---|
+| `mp-mixed` joint12 00010002 | 0x83 | rebuilt | **equal for all 9 turns** |
+| coop5 00010001 | 3 | rebuilt | **equal for all 15 turns** |
+| coop10 00010001 | 3 | rebuilt | **equal for all 8 turns** |
+| coop6 00010002 | 1 | rebuilt | **equal for all 5 turns** |
+| coop6 00080002 | 1 | rebuilt | **equal for all 4 turns** |
+| `mp-hosthand` L0b.RSsTRv, `bot-HLBot.jsonl` | none | recorded | **equal for all 78 turns**, with the driver's two cheats on |
+| L0a.c3G5wb, `bot-HLBot.jsonl` | none | recorded | **equal for all 17 turns** |
+| L0a.572f4Z, `bot-HLBot.jsonl` | none | recorded | **equal for all 14 turns** |
+| L6.IsAFUE, `bot-HLBot.jsonl` | none | recorded | **equal for all 7 turns**, with the driver's two cheats on from turn 3 |
+| L0b.RSsTRv, `proxy-24.jsonl` | - | no bytes | not comparable: no relayed message has its bytes |
+| joint12, the 0xA3 duels | 0xA3 | no bytes | left out, as asked |
+| joint12 00030002 (25 turns) | 0x83 | no bytes | not comparable: a guest's log, no dump of the host's save |
+| coop13, all 4 battles | 3 | no bytes | not comparable: the same |
+
+## What this does not show
+
+- **Only joint12, coop5 and coop10 test ParityV2.** In none of the six other battles did a monster draw at random in its
+  action handler, so they could not have split for want of it. All four recorded Starts are 00dd0002, where no monster
+  does so by the desktop's design document. In the two coop6 battles monster 0x16, the one that draws, has no turn.
+- **Those three have five private draws between them**, all by that one monster in one formation (00dd0000).
+- **No ParityV2 battle has a recorded Start.** Their three Starts are rebuilt (see below).
+- Formations 00dd0002 and 00dd0000 only (kino01_02, kino01_00), and saves with nearly the same party.
+- **Commands: 74 Attacks (0x3000), 4 Cures (0x3021, all in joint12 00010002) and one with no entry** (coop6 00010002, turn
+  2, Kimahri). No attack magic, item, summon, switch or Overdrive. No (turn, actor) has two commands, so a second menu
+  point is tested with made-up commands only.
+- No Rally, Full party, Pursuers, forced first strike or duel.
+- Virtual clock only. The desktop ran on its own real one.
+- Nothing went over a network, and no desktop game took part live.
+- The save after the battle was not compared.
+
+**Worth asking the ffx-multiplayer session for:** one 0x83 battle recorded by a proxy that keeps large frames, with attack
+magic, an item and a switch in it. That removes the rebuilding and most of the limits above.
+
+## How the replays are set up
+
+1. **L0b: the bot's log, not the proxy's.** The 1 Start, 28 commands and 78 hashes are in `bot-HLBot.jsonl`.
+2. **Cheats.** The desktop's test driver switched debug cheats on in L0b and L6. No message carries them, so a replay
+   needs them named (`FFXU_DESKTOP_REPLAY_CHEATS`). Which ones and when comes from the driver's own files:
+   - L0b: `invincible_ply` and `always_crit`, both answered ok (`battle-l0.json`). They were switched off when the driver
+     gave up at 14:54:21Z, between turn 77 (14:54:20Z) and turn 78 (14:54:23Z).
+   - L6: `invincible_ply` and `always_99999_dmg` (`pair.json`), after its mark at 15:58:07Z: between turn 2 (:06) and
+     turn 3 (:08).
+   - L0a.c3G5wb: both refused, so none. L0a.572f4Z: its driver crashed before writing that file; it is equal without.
+   - Without them L0b split at turn 3 and L6 at turn 4.
+3. **Rebuilt Starts.** The proxy logged only the length of large frames. The seed, label and rules come from the host's own
+   log. In the four recordings that have both, the logged seed equals the one sent. The save block is a dump of the
+   host's save:
+   - joint12: dumped 18 s before the battle. coop6: dumped after the battle before it.
+   - coop5 and coop10: joint12's dump, from another run that loaded the same save slot. Weaker, but every turn is equal.
+   - Assumed: no forced first strike and encounter bytes 0, 0, as in the four recorded Starts.
+
+```
+J=<notes>/mp-mixed/joint12/evidence/run.I1WdLhdB
+FFXU_DESKTOP_REPLAY=$J/frames-24.jsonl FFXU_DESKTOP_REPLAY_TRACE=$J/module-full-24-L1.log \
+FFXU_DESKTOP_REPLAY_BLOCK=00010002=$J/C1-post-24.bin \
+tools/native.sh test linux --test desktop_replay -- --nocapture --test-threads=1
+```
+
+## Without ParityV2 (items 1 to 4, before B612)
+
+joint12 split at turn 6 and coop5 at turn 10, each right after monster 0x16's move:
+
+```
+FIRST SPLIT: turn 6
+  actor 0x03 overdrive: desktop [21, 64], here [27, 64]
+  actor 0x03 HP/MP: desktop [b9, 05, 00, 00, 02, 01, 00, 00], here [22, 05, 00, 00, 02, 01, 00, 00]
+  actor 0x04 HP/MP: desktop [02, 0b, 00, 00, 46, 00, 00, 00], here [b8, 09, 00, 00, 46, 00, 00, 00]
+  actor 0x05 HP/MP: desktop [f4, 06, 00, 00, fc, 00, 00, 00], here [00, 06, 00, 00, fc, 00, 00, 00]
+```
+
+```
+FIRST SPLIT: turn 10
+  actor 0x03 HP/MP: desktop [17, 05, 00, 00, 02, 01, 00, 00], here [6c, 06, 00, 00, 02, 01, 00, 00]
+```
+
+The desktop's monster drew from the private stream there and FFXU from `brnd[2]`. With the desktop's word put into
+`brnd[2]` both were equal to the end, which pointed at ParityV2 before it was here. The probe still works on the merged
+code: joint12, the first 9 of 9 turns are equal (PROBE; the hash is compared with the desktop's stream in it).
+
+coop10 was equal without ParityV2 by luck: its one private draw came out the same. The tables are in this file at
+65d0e0d05.
+
+## The merges
+
+- `lane/mp-battle-drive` at c804d29f5: no conflict.
+- `lane/mp-ai-stream` at d73911e84: one conflict, the comment of `ffxu_battle_sync_arm` in `ffx_unity_core.h`. It has the
+  first lane's sentences on turn counting and the second's "Returns 1, or 0 ...". `after-merge.patch` is in the same
+  merge: `battle_sync_ai_stream.rs` declares `point` and passes the recording's.
+
+## Checks
+
+On the merged code, with `desktop_replay.rs` as committed (every log has the same sha256):
+
+- `tools/native.sh clippy`: exit 0.
+- `tools/native.sh test linux --test desktop_replay`, no variables: exit 0, 10 passed. The two that need a recording did nothing.
+- `tools/native.sh test linux --test battle_sync_ai_stream -- --test-threads=1`: exit 0, 3 passed. One of them, the real-clock test, only says SKIP: it needs `FFXU_AI_STREAM_REAL_CLOCK`.
+- The nine battles, L6 with the longer cheat, and the joint12 probe: exit 0, 11 runs.
+- `python3 -I tools/check-privacy.py`: clean.
+- **Not run on the merged code:** the whole native suite, `battle_sync_drive` by itself, `tools/unity.sh check`. The whole
+  suite did not pass before the merges either (exit 101 twice, load 47 to 136): `ap_share` ran past its 120 s, and two
+  `battle_sync_drive` tests past the 20 s they allow a step. Each passed in another run. Load as the cause is likely,
+  not proven.
+- No recording, save block or desktop log is in the work tree or a commit. The tap's own recording goes to the temporary folder
+  and is deleted with each run. `upstream/` is untouched.
+- Left in `.scratch/mp-replay-check/`, not in git: the logs of these runs (`item5/`), those of items 1 to 4 (`final/` and the
+  loose ones) and the scripts that made them (`item5.sh`, `more5.sh`, `recheck.py`, `report5.py`).
+
+## Tables of the other battles
+
 ### L0a.c3G5wb
 
 | turn | actor, desktop | actor, here | expected | got | | streams apart |
@@ -263,6 +317,18 @@ magic, an item and a switch in it. That removes the rebuilding and most of the l
 | 16 | 22 | 22 | 16359793 | 16359793 | equal | [2] |
 | 17 | 21 | 21 | 133d3210 | 133d3210 | equal | [2] |
 
+### L6.IsAFUE, `party-invincible@3-,damage-99999@3-`
+
+| turn | actor, desktop | actor, here | expected | got | | streams apart |
+|---|---|---|---|---|---|---|
+| 1 | 20 | 20 | 3ea7aa73 | 3ea7aa73 | equal | [2, 4, 14, 28, 44, 60] |
+| 2 | 1 | 1 | 47c3d007 | 47c3d007 | equal | [2] |
+| 3 | 4 | 4 | 6eddf1d0 | 6eddf1d0 | equal | [2] |
+| 4 | 22 | 22 | f798b0a3 | f798b0a3 | equal | [2] |
+| 5 | 21 | 21 | 9f966920 | 9f966920 | equal | [2] |
+| 6 | 1 | 1 | f664be4e | f664be4e | equal | [2] |
+| 7 | 4 | 4 | f700371f | f700371f | equal | [2] |
+
 ### L0a.572f4Z
 
 | turn | actor, desktop | actor, here | expected | got | | streams apart |
@@ -281,99 +347,6 @@ magic, an item and a switch in it. That removes the rebuilding and most of the l
 | 12 | 4 | 4 | bf0ea878 | bf0ea878 | equal | [2] |
 | 13 | 22 | 22 | 5d3a3246 | 5d3a3246 | equal | [2] |
 | 14 | 21 | 21 | f748a395 | f748a395 | equal | [2] |
-
-### L6.IsAFUE, `party-invincible@3-,damage-99999@3-`
-
-| turn | actor, desktop | actor, here | expected | got | | streams apart |
-|---|---|---|---|---|---|---|
-| 1 | 20 | 20 | 3ea7aa73 | 3ea7aa73 | equal | [2, 4, 14, 28, 44, 60] |
-| 2 | 1 | 1 | 47c3d007 | 47c3d007 | equal | [2] |
-| 3 | 4 | 4 | 6eddf1d0 | 6eddf1d0 | equal | [2] |
-| 4 | 22 | 22 | f798b0a3 | f798b0a3 | equal | [2] |
-| 5 | 21 | 21 | 9f966920 | 9f966920 | equal | [2] |
-| 6 | 1 | 1 | f664be4e | f664be4e | equal | [2] |
-| 7 | 4 | 4 | f700371f | f700371f | equal | [2] |
-
-### joint12 00010002, rules 0x83, rebuilt Start, no ParityV2 here
-
-| turn | actor, desktop | actor, here | expected | got | | streams apart |
-|---|---|---|---|---|---|---|
-| 1 | 4 | 4 | de302f48 | affa5189 | equal, with the desktop's stream | [14, 24, 40] |
-| 2 | 3 | 3 | 981e645a | cb0fb5ff | equal, with the desktop's stream | [2] |
-| 3 | 21 | 21 | 3575c864 | 0c0c372d | equal, with the desktop's stream | [2, 4, 45] |
-| 4 | 5 | 5 | a9689f6d | 701f7358 | equal, with the desktop's stream | [2] |
-| 5 | 22 | 22 | 282ba63b | 18f291ea | equal, with the desktop's stream | [2, 30] |
-| 6 | 4 | 4 | 86abb659 | e4475748 | DIFFERS | [2, 4, 14, 30, 46, 62] |
-| 7 | 3 | 3 | 3416eea8 | 03db4c79 | DIFFERS | [2, 4, 14, 30, 46, 62] |
-| 8 | 5 | 5 | d458474e | 168a66a3 | DIFFERS | [2, 4, 14, 30, 46, 62] |
-| 9 | 4 | 4 | 9145e6be | 8f5cd6fb | DIFFERS | [2, 4, 14, 24, 30, 40, 46, 62] |
-
-### joint12 00010002 with the probe (no replay)
-
-| turn | actor, desktop | actor, here | expected | got | | streams apart |
-|---|---|---|---|---|---|---|
-| 1 | 4 | 4 | de302f48 | affa5189 | equal, with the desktop's stream | [14, 24, 40] |
-| 2 | 3 | 3 | 981e645a | cb0fb5ff | equal, with the desktop's stream | [2] |
-| 3 | 21 | 21 | 3575c864 | 0c0c372d | equal, with the desktop's stream | [2, 4, 45] |
-| 4 | 5 | 5 | a9689f6d | 701f7358 | equal, with the desktop's stream | [2] |
-| 5 | 22 | 22 | 282ba63b | 18f291ea | equal, with the desktop's stream | [2, 4, 14, 30, 46, 62] |
-| 6 | 4 | 4 | 86abb659 | e2568965 | equal, with the desktop's stream | [2] |
-| 7 | 3 | 3 | 3416eea8 | cc5a705c | equal, with the desktop's stream | [2] |
-| 8 | 5 | 5 | d458474e | 0d0bdd3e | equal, with the desktop's stream | [2] |
-| 9 | 4 | 4 | 9145e6be | a59f4b8e | equal, with the desktop's stream | [2, 14, 24, 40] |
-
-### coop5 00010001, rules 3, rebuilt Start, no ParityV2 here
-
-| turn | actor, desktop | actor, here | expected | got | | streams apart |
-|---|---|---|---|---|---|---|
-| 1 | 4 | 4 | a1f53a8c | 72935e50 | equal, with the desktop's stream | [14, 24, 40] |
-| 2 | 3 | 3 | c9b4a5b3 | ebfaaf87 | equal, with the desktop's stream | [2] |
-| 3 | 21 | 21 | df5f1adc | 0951f140 | equal, with the desktop's stream | [2] |
-| 4 | 5 | 5 | d5ef9291 | 6965f4a1 | equal, with the desktop's stream | [2] |
-| 5 | 22 | 22 | 3dd12929 | 5d6ca549 | equal, with the desktop's stream | [2] |
-| 6 | 3 | 3 | 083064eb | 115a10dc | equal, with the desktop's stream | [2, 39] |
-| 7 | 21 | 21 | eeb04d55 | 0045547a | equal, with the desktop's stream | [2] |
-| 8 | 5 | 5 | 10630344 | 96762ad3 | equal, with the desktop's stream | [2] |
-| 9 | 22 | 22 | a0500bc4 | 8d661e53 | equal, with the desktop's stream | [2] |
-| 10 | 3 | 3 | 8c8c154c | 8b9fd937 | DIFFERS | [2, 46, 62] |
-| 11 | 5 | 5 | 7ceb3f12 | adc248b1 | DIFFERS | [2, 46, 62] |
-| 12 | 22 | 22 | 3c0513b3 | 707c8f50 | DIFFERS | [2, 46, 62] |
-| 13 | 3 | 3 | 68bf7382 | 27685a80 | DIFFERS | [2, 46, 62] |
-| 14 | 5 | 5 | c01d3653 | 5765ad29 | DIFFERS | [2, 46, 62] |
-| 15 | 3 | 3 | 0a0afeeb | a8001f21 | DIFFERS | [2, 46, 62] |
-
-### coop5 00010001 with the probe (no replay)
-
-| turn | actor, desktop | actor, here | expected | got | | streams apart |
-|---|---|---|---|---|---|---|
-| 1 | 4 | 4 | a1f53a8c | 72935e50 | equal, with the desktop's stream | [14, 24, 40] |
-| 2 | 3 | 3 | c9b4a5b3 | ebfaaf87 | equal, with the desktop's stream | [2] |
-| 3 | 21 | 21 | df5f1adc | 0951f140 | equal, with the desktop's stream | [2] |
-| 4 | 5 | 5 | d5ef9291 | 6965f4a1 | equal, with the desktop's stream | [2] |
-| 5 | 22 | 22 | 3dd12929 | 5d6ca549 | equal, with the desktop's stream | [2] |
-| 6 | 3 | 3 | 083064eb | 115a10dc | equal, with the desktop's stream | [2, 39] |
-| 7 | 21 | 21 | eeb04d55 | 0045547a | equal, with the desktop's stream | [2] |
-| 8 | 5 | 5 | 10630344 | 96762ad3 | equal, with the desktop's stream | [2] |
-| 9 | 22 | 22 | a0500bc4 | 8d661e53 | equal, with the desktop's stream | [2] |
-| 10 | 3 | 3 | 8c8c154c | 9df14435 | equal, with the desktop's stream | [2] |
-| 11 | 5 | 5 | 7ceb3f12 | 86eac923 | equal, with the desktop's stream | [2] |
-| 12 | 22 | 22 | 3c0513b3 | f4db91d2 | equal, with the desktop's stream | [2] |
-| 13 | 3 | 3 | 68bf7382 | d0f4452f | equal, with the desktop's stream | [2] |
-| 14 | 5 | 5 | c01d3653 | f11ab5da | equal, with the desktop's stream | [2] |
-| 15 | 3 | 3 | 0a0afeeb | 8c3e0132 | equal, with the desktop's stream | [2] |
-
-### coop10 00010001, rules 3, rebuilt Start, no ParityV2 here
-
-| turn | actor, desktop | actor, here | expected | got | | streams apart |
-|---|---|---|---|---|---|---|
-| 1 | 4 | 4 | 7673521b | 7b3a06e3 | equal, with the desktop's stream | [14, 24, 40] |
-| 2 | 3 | 3 | e19a0b41 | d194c0f1 | equal, with the desktop's stream | [2] |
-| 3 | 21 | 21 | 6764c656 | c2ebdc3e | equal, with the desktop's stream | [2] |
-| 4 | 5 | 5 | d1fcc652 | a62f7c12 | equal, with the desktop's stream | [2] |
-| 5 | 22 | 22 | 324701da | 6f8c5eaa | equal, with the desktop's stream | [2] |
-| 6 | 4 | 4 | 5becf8d9 | ba99906f | equal, with the desktop's stream | [2] |
-| 7 | 3 | 3 | fc39fa16 | 9002a340 | equal, with the desktop's stream | [2] |
-| 8 | 4 | 4 | e64bd926 | a570b070 | equal, with the desktop's stream | [2] |
 
 ### coop6 00010002, rules 1, rebuilt Start
 
