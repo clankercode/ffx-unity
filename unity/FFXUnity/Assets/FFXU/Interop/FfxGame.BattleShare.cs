@@ -13,6 +13,45 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern uint ffxu_battle_sync_data_hash(IntPtr g);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_sync_fiend_moves(IntPtr g, uint actor, [Out] uint[] moves, uint cap);
+
+        /// <summary>How many a monster's move hits: <c>FFXU_FIEND_SCOPE_*</c>.</summary>
+        public enum BattleFiendScope { One = 0, Group = 1, Side = 2, Self = 3, None = 4 }
+
+        /// <summary>One move of a monster: <c>ffxu_fiend_move</c>.</summary>
+        public sealed class BattleFiendMove
+        {
+            public int Id, Mp;
+            public bool Usable;
+            public BattleFiendScope Scope;
+            /// <summary>The choices: for each, a bit for every slot the move would hit.</summary>
+            public uint[] Targets = Array.Empty<uint>();
+        }
+
+        /// <summary>The most moves a monster has, and one's size in words.</summary>
+        private const int FiendMoves = 16, FiendMoveWords = 5 + BattleSyncSeats;
+
+        /// <summary>What the monster in slot <paramref name="actor"/> can do now, or null when no such monster fights.</summary>
+        public BattleFiendMove[]? ReadBattleFiend(int actor)
+        {
+            if (_game == IntPtr.Zero || _noBattleShare || actor < 0) return null;
+            var words = new uint[FiendMoves * FiendMoveWords];
+            int n;
+            try { n = ffxu_battle_sync_fiend_moves(_game, (uint)actor, words, FiendMoves); }
+            catch (EntryPointNotFoundException) { _noBattleShare = true; return null; }
+            if (n < 0) return null;
+            var all = new BattleFiendMove[Math.Min(n, FiendMoves)];
+            for (int k = 0; k < all.Length; k++)
+            {
+                int at = k * FiendMoveWords;
+                var targets = new uint[Math.Min(words[at + 4], BattleSyncSeats)];
+                Array.Copy(words, at + 5, targets, 0, targets.Length);
+                all[k] = new BattleFiendMove { Id = (int)words[at], Mp = (int)words[at + 1], Usable = words[at + 2] != 0, Scope = (BattleFiendScope)words[at + 3], Targets = targets };
+            }
+            return all;
+        }
+
         private bool _noBattleShare;
 
         /// <summary>

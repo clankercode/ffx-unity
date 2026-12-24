@@ -46,6 +46,8 @@ namespace FFXU.Tests
         private bool _returning, _go, _shared, _tapped;
         private uint _battle, _turn;
         private int _disarms;
+        /// <summary>What the monsters can do.</summary>
+        public readonly Dictionary<int, FfxGame.BattleFiendMove[]> Fiends = new Dictionary<int, FfxGame.BattleFiendMove[]>();
 
         public static byte[] Block(int seed)
         {
@@ -262,5 +264,6 @@ namespace FFXU.Tests
         }
 
         public uint DataHash() => Hash;
+        public FfxGame.BattleFiendMove[] Fiend(int actor) => Fiends.TryGetValue(actor, out var moves) ? moves : null;
     }
 }

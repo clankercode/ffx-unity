@@ -32,6 +32,7 @@ namespace FFXU.Modding
         public void Commanded(int characters) => Game.SaveBorrowCommanded(characters);
         public void ReturnSave() => Game.RequestSaveAbort();
         public uint DataHash() => Game.BattleDataHash();
+        public FfxGame.BattleFiendMove[] Fiend(int actor) => Game.ReadBattleFiend(actor);
 
         public string BorrowEvents()
         {

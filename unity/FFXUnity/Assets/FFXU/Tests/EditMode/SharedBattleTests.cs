@@ -548,6 +548,49 @@ namespace FFXU.Tests
             Assert.That(good, Is.GreaterThan(50), "the fuzz reaches the game too");
         }
 
+        // ---- monsters -----------------------------------------------------------------------------------------------
+
+        private static FfxGame.BattleFiendMove Move(int id, FfxGame.BattleFiendScope scope, params uint[] targets) =>
+            new FfxGame.BattleFiendMove { Id = id, Mp = 4, Usable = true, Scope = scope, Targets = targets };
+
+        [Test]
+        public void AMonstersCommandIsOneOfItsMovesChoices()
+        {
+            var tired = Move(0x3005, FfxGame.BattleFiendScope.One, 1);
+            tired.Usable = false;
+            var moves = new[]
+            {
+                Move(0x4001, FfxGame.BattleFiendScope.One, 1, 2, 4), Move(0x6002, FfxGame.BattleFiendScope.Group, 3, 4),
+                Move(0x4003, FfxGame.BattleFiendScope.Self, 1u << 0x14), Move(0x4004, FfxGame.BattleFiendScope.None, 0), tired,
+            };
+            void Gives(int id, uint targets, uint hit)
+            {
+                byte[] block = SharedBattle.FiendCommand(moves, 0x14, id, targets, out string why);
+                Assert.That(block, Is.EqualTo(Block(0x14, (id, 0, hit))), why);
+                Assert.That(SharedBattle.BadCommand(0x14, block, 0), Is.Null, "the other games take it");
+            }
+            Gives(0x4001, 2, 2);
+            Gives(0x6002, 3, 3);
+            Gives(0x6002, 2, 3); // one of a group: the group
+            Gives(0x4003, 0, 1u << 0x14);
+            Gives(0x4003, 1u << 0x14, 1u << 0x14);
+            Gives(0x4004, 0, 0);
+            void Refuses(int id, uint targets, string reason)
+            {
+                Assert.That(SharedBattle.FiendCommand(moves, 0x14, id, targets, out string why), Is.Null);
+                Assert.That(why, Is.EqualTo(reason));
+            }
+            Refuses(0x4001, 0, "the move needs a target");
+            Refuses(0x4001, 3, "the move cannot be given those targets");
+            Refuses(0x4001, 8, "the move cannot be given those targets");
+            Refuses(0x6002, 7, "the move cannot be given those targets");
+            Refuses(0x4004, 1, "the move cannot be given those targets");
+            Refuses(0x3005, 1, "the move cannot be used now");
+            Refuses(0x4009, 1, "the monster has no move 0x4009");
+            Assert.That(SharedBattle.FiendCommand(null, 0x14, 0x4001, 1, out string none), Is.Null);
+            Assert.That(none, Is.EqualTo(SharedBattle.NoFiend));
+        }
+
         // ---- refusals -----------------------------------------------------------------------------------------------
 
         [Test]

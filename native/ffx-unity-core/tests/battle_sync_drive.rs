@@ -64,6 +64,18 @@ struct Event {
     c: u32,
     reserved: u32,
 }
+/// `ffxu_fiend_move`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct FiendMove {
+    id: u32,
+    mp: u32,
+    usable: u32,
+    scope: u32,
+    choices: u32,
+    targets: [u32; 0x1c],
+}
+
 /// `ffxu_battle_command`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +153,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_enforce(g: *mut Game, on: i32) -> i32;
     fn ffxu_battle_sync_data_hash(g: *mut Game) -> u32;
+    fn ffxu_battle_sync_fiend_moves(g: *mut Game, actor: u32, out: *mut FiendMove, cap: u32) -> i32;
     fn ffxu_request_save_abort(g: *mut Game) -> i32;
     fn ffxu_take_save_borrow_events(g: *mut Game, text: *mut c_char, cap: u32) -> i32;
     fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64;
@@ -613,6 +626,13 @@ fn play_waiting(folder: &Path) {
 }
 
 impl Play {
+    /// What the monster in slot `actor` can do now.
+    fn fiend(&self, actor: u32) -> Option<Vec<FiendMove>> {
+        let mut out = [FiendMove::default(); 16];
+        let n = unsafe { ffxu_battle_sync_fiend_moves(self.g, actor, out.as_mut_ptr(), 16) };
+        usize::try_from(n).ok().map(|n| out[..n].to_vec())
+    }
+
     fn submit(&self, battle: u32, (turn, actor, block, gil): &(u32, u32, Vec<u8>, i32)) -> i32 {
         unsafe { ffxu_battle_sync_submit(self.g, battle, *turn, *actor, block.as_ptr(), block.len() as u32, *gil) }
     }
@@ -725,6 +745,11 @@ fn play_fiends(folder: &Path, inject: bool) {
     p.step_until(3000, "a monster's menu point", || !points().is_empty());
     let first = points()[0];
     assert_eq!(first.b, u32::from(HOST));
+    // lane B611: what it can do, before anybody chose, and nothing for who is no monster
+    let can = p.fiend(first.a).expect("the monster whose turn it is has moves");
+    can.iter().for_each(|m| eprintln!("FIEND {:#x} CAN: {:#x} mp {} usable {} scope {} at {:x?}", first.a, m.id, m.mp, m.usable, m.scope, &m.targets[..m.choices as usize]));
+    assert!(can.iter().any(|m| m.usable == 1), "{can:x?}");
+    assert_eq!((p.fiend(0), p.fiend(0x13), p.fiend(0x1c)), (None, None, None));
     // it stays there until the host says so
     for _ in 0..120 {
         p.step();
@@ -738,6 +763,11 @@ fn play_fiends(folder: &Path, inject: bool) {
     p.step_until(9000, "the battle's end", || {
         if own.is_none() {
             own = p.cue().into_iter().find(|c| u32::from(c[0]) == first.a && c[3] > 0);
+            if let Some(own) = &own {
+                let (id, at) = (u16::from_le_bytes([own[8], own[9]]), u32::from_le_bytes(own[0x10..0x14].try_into().unwrap()));
+                let listed = can.iter().find(|m| m.id == u32::from(id)).is_some_and(|m| m.targets[..m.choices as usize].contains(&at));
+                assert!(listed, "its own choice {id:#x} at {at:#x} is none of {can:x?}");
+            }
         }
         if let Some((point, target, hp)) = injected
             && lost.is_none()
@@ -757,6 +787,9 @@ fn play_fiends(folder: &Path, inject: bool) {
             block[4..8].fill(0);
             // left to itself it hits actor 4 in this turn of this battle, which the end of the test checks
             let target = 0;
+            let id = u32::from(u16::from_le_bytes([block[8], block[9]]));
+            let now = p.fiend(point.a).expect("a monster");
+            assert!(now.iter().any(|m| m.id == id && m.usable == 1 && m.targets[..m.choices as usize].contains(&(1 << target))), "{now:x?}");
             block[0x10..0x14].copy_from_slice(&(1u32 << target).to_le_bytes());
             eprintln!("FIEND: its own move in turn {} for actor {target}: {:02x?}", point.turn, &block[..0x14]);
             assert_eq!(p.submit(battle, &(point.turn, point.a, block, 0)), 0);

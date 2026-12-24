@@ -250,6 +250,28 @@ namespace FFXU.Tests
             Assert.That(Game.Calls, Has.None.EqualTo("borrow"));
         }
 
+        [Test]
+        public void AMonstersMovesAndItsCommand()
+        {
+            Game.Fiends[0x14] = new[]
+            {
+                new FfxGame.BattleFiendMove { Id = 0x4001, Mp = 4, Usable = true, Scope = FfxGame.BattleFiendScope.Group, Targets = new[] { 3u, 4u } },
+                new FfxGame.BattleFiendMove { Id = 0x6002, Mp = 0, Usable = false, Scope = FfxGame.BattleFiendScope.One, Targets = new[] { 8u } },
+            };
+            Load("local f = bs.fiend(20) say('fiend', f.actor, #f.moves, table.concat(f.targets, ','))\n"
+                + "for _, v in ipairs(f.moves) do say('move', v.id, v.name, v.mp, v.usable, v.scope, #v.targets, table.concat(v.targets[1], ',')) end\n"
+                + "local block = bs.fiend_command(20, 0x4001, f.moves[1].targets[1]) say('block', #block, block:unicode(1, 1), block:unicode(9, 10)) say('hit', block:unicode(17, 20))\n"
+                + "say('single', #bs.fiend_command(20, 0x4001, 2)) say('no', bs.fiend_command(20, 0x4001)) say('no', bs.fiend_command(20, 0x6002, 3)) say('no', bs.fiend_command(20, 7, 3))\n"
+                + "say('none', bs.fiend(21)) say('none', bs.fiend(0)) say('none', bs.fiend_command(3, 0x4001, 1)) say('bad', pcall(bs.fiend_command, 20, 0x4001, 18)) say('bad', pcall(bs.fiend, 300))");
+            Update();
+            Assert.That(Said("fiend"), Is.EqualTo(new[] { "fiend 20 2 0,1,2" }), "what a usable move reaches");
+            Assert.That(Said("move"), Is.EqualTo(new[] { "move 16385 0x4001 4 true group 2 0,1", "move 24578 0x6002 0 false one 1 3" }));
+            Assert.That(Said("block").Concat(Said("hit")).Concat(Said("single")), Is.EqualTo(new[] { "block 72 20 1 64", "hit 3 0 0 0", "single 72" }));
+            Assert.That(Said("no"), Is.EqualTo(new[] { "no nil the move needs a target", "no nil the move cannot be used now", "no nil the monster has no move 0x0007" }));
+            Assert.That(Said("none"), Is.EqualTo(Enumerable.Repeat("none nil " + SharedBattle.NoFiend, 3)));
+            Assert.That(Said("bad"), Has.Length.EqualTo(2).And.All.StartsWith("bad false"));
+        }
+
         // ---- the ways out that need no mod --------------------------------------------------------------------------
 
         private static readonly string[] Ways = { "off", "reload", "error", "all", "switch", "link closed", "link lost", "new session", "esc menu", "release", "disarm", "abort" };

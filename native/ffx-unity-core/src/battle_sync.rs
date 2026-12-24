@@ -37,6 +37,7 @@
 
 mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
+mod fiend; // lane B611 (mp-battle-api): what a monster can do
 mod gate; // lane B606: whose turn it is to choose
 mod house; // lane B611 (mp-battle-api): speed and pause while a battle is shared
 mod tables; // lane B611: whether two games have the same moves
@@ -45,6 +46,7 @@ pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
 use gate::EVENT_POINT;
+pub use fiend::{MOVES as FIEND_MOVES, Move as FiendMove, moves as fiend_moves};
 pub use gate::{SEATS, seats};
 pub use house::{enforce, enforced};
 pub use tables::data_hash;

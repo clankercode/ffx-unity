@@ -204,3 +204,23 @@ pub unsafe extern "C" fn ffxu_battle_sync_data_hash(g: *mut Game) -> u32 {
         })
     }
 }
+
+/// Lane B611 (mp-battle-api): the moves of the monster in slot `actor` with their targets, up to `cap` of them into
+/// `out`. How many it has, -1 when no such monster fights, for a null `out` or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_fiend_moves(g: *mut Game, actor: u32, out: *mut battle_sync::FiendMove, cap: u32) -> i32 {
+    if g.is_null() || out.is_null() {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else { return -1 };
+            let Some(all) = battle_sync::fiend_moves(&mut crate::battle::Overlay::new(shared.arena()), actor) else { return -1 };
+            for (k, m) in all.iter().take(cap as usize).enumerate() {
+                // SAFETY: the caller passes `cap` writable moves, and `k < cap`.
+                out.add(k).write(*m);
+            }
+            all.len() as i32
+        })
+    }
+}

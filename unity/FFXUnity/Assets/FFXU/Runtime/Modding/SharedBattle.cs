@@ -42,6 +42,8 @@ namespace FFXU.Modding
         string BorrowEvents();
         /// <summary>The digest of the battle tables in memory, 0 before they are read.</summary>
         uint DataHash();
+        /// <summary>What the monster in that slot can do now, or null when none fights there.</summary>
+        FfxGame.BattleFiendMove[] Fiend(int actor);
     }
 
     /// <summary>One thing that happened, for the mod's <c>poll</c>.</summary>
@@ -301,6 +303,37 @@ namespace FFXU.Modding
         }
 
         private static int Id(byte[] block, int at) => block[at] | block[at + 1] << 8;
+
+        /// <summary>
+        /// The command for a monster's move <paramref name="id"/> at <paramref name="targets"/> (a bit for each slot): one of
+        /// the move's choices, a single slot of a choice, or 0 where there is only one. Null with why.
+        /// </summary>
+        public static byte[] FiendCommand(FfxGame.BattleFiendMove[] moves, int actor, int id, uint targets, out string why)
+        {
+            why = null;
+            var move = moves == null ? null : Array.Find(moves, m => m.Id == id);
+            if (moves == null) why = NoFiend;
+            else if (move == null) why = $"the monster has no move 0x{id:x4}";
+            else if (!move.Usable) why = "the move cannot be used now";
+            if (why != null) return null;
+            uint hit = 0;
+            bool found = false;
+            foreach (uint choice in move.Targets)
+            {
+                bool one = targets != 0 && (targets & (targets - 1)) == 0 && (choice & targets) != 0;
+                if (choice != targets && !one && !(targets == 0 && move.Targets.Length == 1)) continue;
+                hit = choice;
+                found = true;
+                break;
+            }
+            if (!found) { why = targets == 0 ? "the move needs a target" : "the move cannot be given those targets"; return null; }
+            var block = new byte[FfxGame.BattleSyncCommandBlock];
+            (block[0], block[3], block[8], block[9]) = ((byte)actor, 1, (byte)id, (byte)(id >> 8));
+            for (int i = 0; i < 4; i++) block[16 + i] = (byte)(hit >> 8 * i);
+            return block;
+        }
+
+        internal const string NoFiend = "no monster fights in that slot";
 
         /// <summary>The slots with a seat, as bits.</summary>
         internal const uint TargetBits = 0x0FF3FFFF;
