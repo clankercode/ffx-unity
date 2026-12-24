@@ -46,7 +46,7 @@ pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
 use gate::EVENT_POINT;
-pub use fiend::{MOVES as FIEND_MOVES, Move as FiendMove, moves as fiend_moves};
+pub use fiend::{Move as FiendMove, moves as fiend_moves};
 pub use gate::{SEATS, seats};
 pub use house::{enforce, enforced};
 pub use tables::data_hash;
