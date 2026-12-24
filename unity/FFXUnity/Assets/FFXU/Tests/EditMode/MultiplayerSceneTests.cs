@@ -681,6 +681,25 @@ end
                 Assert.That(Enumerable.Range(0, 48).Select(i => BitConverter.ToSingle(b, 11 + 9 + 39 * i + 3)).Distinct().Count(), Is.EqualTo(1));
         }
 
+        /// <summary>A crowd is written over several ticks: its tick is the moment it was looked at, by which the others play it.</summary>
+        [Test]
+        public void TheTickIsTheMomentTheActorsWereLookedAt()
+        {
+            var lua = Lua("for i = 1, 48 do put(i, 0x2000 + i) end local actors_of = deps.actors deps.actors = function() local out = actors_of() for _, a in ipairs(out) do a.x = now end return out end");
+            Join(lua);
+            lua.DoString("state.scene.bits = 4");
+            Run(lua, 1000);
+            var sentAt = lua.DoString("local out = {} for i, m in ipairs(sent) do out[i] = m.at end return out").Table.Values.Select(v => v.Number).ToArray();
+            var bodies = Sent(lua);
+            Assert.That(bodies.Length, Is.GreaterThan(5));
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                uint tick = BitConverter.ToUInt32(bodies[i], 12);
+                Assert.That((float)tick, Is.EqualTo(BitConverter.ToSingle(bodies[i], 11 + 9 + 3)), "frame " + i);
+                Assert.That(sentAt[i], Is.GreaterThan(tick), "and it took a few ticks");
+            }
+        }
+
         // ---- a friend's scene, in our room ---------------------------------------------------------------------------
 
         private const string People = "put(0, 1, { player = true }) put(3, 0x2017) put(4, 0x2018) put(5, 0x2019) ";
@@ -1007,6 +1026,65 @@ end
             Hear(lua, From(5, Scene(1, 7, 0, Three)), From(9, Scene(1, 7, 0, Three)), From(77, Scene(1, 7, 0, Three)));
             Run(lua, 500);
             Assert.That(Calls(lua), Is.Empty);
+        }
+
+        [Test]
+        public void WhoOnlyWatchesFromNowOnHasNoSceneToShow()
+        {
+            var lua = Lua(People);
+            Join(lua);
+            Hear(lua, From(7, Scene(1, 7, 0, Three)));
+            Run(lua, 16);
+            Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Yuna", spectator: 1)));
+            for (int i = 0; i < 10; i++) { Hear(lua, From(7, Scene(2, 7, 0, Three))); Run(lua, 100, 10); }
+            Assert.That((Calls(lua), Get(lua, "mirror:watching()")), Is.EqualTo(("b3, r3", "nil")), "at once, and not again");
+        }
+
+        /// <summary>Good frames between bad ones would else make our people jump in and out of a scene all the time.</summary>
+        [Test]
+        public void WhoSentNonsenseIsLeftAloneForAWhile()
+        {
+            var lua = Lua(People);
+            Join(lua);
+            var nan = Three;
+            nan.X = float.NaN;
+            Hear(lua, From(7, Scene(1, 7, 0, nan)));
+            Run(lua, 16);
+            for (int i = 0; i < 19; i++) { Hear(lua, From(7, Scene(2, 7, 0, Three))); Run(lua, 100, 10); }
+            Assert.That(Calls(lua), Is.Empty);
+            for (int i = 0; i < 2; i++) { Hear(lua, From(7, Scene(2, 7, 0, Three))); Run(lua, 100, 10); }
+            Assert.That(Calls(lua), Is.EqualTo("b3"));
+        }
+
+        /// <summary>What we knew of the last room is worth nothing in the next one: neither who stood where a moment ago (the
+        /// fake game stops the test at a borrow of somebody who is not there), nor who was not free there.</summary>
+        [Test]
+        public void ALookAndARefusalOfTheLastRoomAreForgotten()
+        {
+            var lua = Lua(People + "busy[4] = true");
+            Join(lua);
+            Hear(lua, From(7, Scene(1, 7, 0, Three, Four)));
+            Run(lua, 16);
+            Assert.That(Calls(lua), Is.EqualTo("b3, b4?"));
+            lua.DoString("state.room.id, busy = 8, {} put(3, 0x2099)");
+            Hear(lua, From(7, Scene(2, 8, 0, Three, Four)));
+            Run(lua, 16);
+            Assert.That(Calls(lua), Is.EqualTo("r3, b4"));
+        }
+
+        [Test]
+        public void TheLastSendersFigureIsItsOwnAgainWhenAnothersSceneIsShown()
+        {
+            var lua = Lua(People + "leads = {} deps.lead = function(id, row) leads[id] = row end");
+            Join(lua, 5);
+            var lead = Three;
+            lead.Flags = 4;
+            Hear(lua, From(5, Scene(1, 7, 0, lead)));
+            Run(lua, 16);
+            Assert.That(Get(lua, "whole(leads)"), Is.EqualTo("5"));
+            Hear(lua, From(5, Scene(2, 7, 1)), From(7, Scene(1, 7, 0, lead)));
+            Run(lua, 16);
+            Assert.That((Get(lua, "whole(leads)"), Get(lua, "mirror:watching()")), Is.EqualTo(("7", "7")));
         }
 
         /// <summary>Anything in any order: the fake game stops the test at a wrong call, and what the mirror believes to
@@ -1590,6 +1668,78 @@ end
             });
             Walk(lua, 16);
             Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r4", Ourselves)));
+        }
+
+        [Test]
+        public void WhoOnlyWatchesWalksAsNobody()
+        {
+            var lua = Village();
+            Join(lua);
+            Hear(lua, FakeRelay.MemberJoined(new FakeRelay.Member(5, "Wakka", spectator: 1)), Pose(5, 4, 0x2018));
+            Walk(lua, 1500);
+            Assert.That((Calls(lua), Get(lua, "possess.count")), Is.EqualTo(("", "0")));
+            Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(5, "Wakka")), Pose(5, 4, 0x2018));
+            Walk(lua, 100);
+            Assert.That(Calls(lua), Is.EqualTo("b4"), "they play now");
+            Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(5, "Wakka", spectator: 1)));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r4", Ourselves)), "and now they only watch, before any pose says so");
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 1500);
+            Assert.That((Calls(lua), Get(lua, "possess.count")), Is.EqualTo(("", "0")));
+        }
+
+        /// <summary>A lost link (2) or one that is away (3): their last pose would keep the person standing about for ten seconds.</summary>
+        [Test]
+        public void WhoIsCutOffWalksAsNobodyUntilTheyAreBack([Values((byte)2, (byte)3)] byte link)
+        {
+            var lua = Village();
+            Join(lua, 5);
+            byte[] Link(byte state) => FakeRelay.Body(0x93, w => { w.Write(5u); w.Write(state); w.Write(30000u); });
+            Hear(lua, Pose(5, 4, 0x2018));
+            Walk(lua, 100);
+            Hear(lua, Link(1));
+            Walk(lua, 100);
+            Assert.That(Calls(lua), Is.EqualTo("b4"), "a quiet link is only late");
+            Hear(lua, Link(link));
+            Walk(lua, 16);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("r4", Ourselves)));
+            Hear(lua, Link(0));
+            Walk(lua, 200);
+            Assert.That(Calls(lua), Is.EqualTo("b4"));
+        }
+
+        private const string CountLooks = "looks = 0 local actors_of = deps.actors deps.actors = function() looks = looks + 1 return actors_of() end ";
+
+        [Test]
+        public void ThePeopleOfTheRoomAreNotLookedThroughAllTheTime()
+        {
+            var lua = Village(CountLooks + "for i = 6, 40 do put(i, 0x2017 + i) end");
+            Join(lua, 5);
+            for (int i = 0; i < 100; i++) { Hear(lua, Pose(5), Pose(7, 3, 0x2017)); Walk(lua, 50, 10); }
+            Assert.That((Get(lua, "looks"), Calls(lua)), Is.EqualTo(("1", "b3")), "once for the one, and never for who walks as nobody");
+            lua.DoString("looks = 0");
+            for (int i = 0; i < 100; i++) { Hear(lua, Pose(5, 99, 0x2022)); Walk(lua, 50, 10); }
+            Assert.That(double.Parse(Get(lua, "looks")), Is.InRange(4, 6), "whom we do not have: once a second, for 5 s");
+            lua.DoString("looks = 0");
+            for (int i = 0; i < 500; i++) { byte slot = (byte)(6 + i % 30); Hear(lua, Pose(5, slot, (ushort)(0x2017 + slot))); Walk(lua, 10); }
+            Assert.That(double.Parse(Get(lua, "looks")), Is.InRange(10, 50), "another one every frame: ten times a second at most, for 5 s");
+            Assert.That(Calls(lua).Split(',').Length, Is.GreaterThan(100), "and they do change");
+        }
+
+        [Test]
+        public void WhatWeKnewOfTheLastRoomsPeopleIsForgotten()
+        {
+            var lua = Village("npc_busy[4] = true");
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018), Pose(7, 3, 0x2099));
+            Walk(lua, 100);
+            Assert.That(Calls(lua), Is.EqualTo("b4?"));
+            // a look of a moment ago says that slot 3 has 0x2017: the fake game stops the test at a borrow of them
+            lua.DoString("state.room.id, npc_busy = 8, {} put(3, 0x2099)");
+            Hear(lua, Pose(5, 4, 0x2018, room: 8), Pose(7, 3, 0x2099, room: 8));
+            Walk(lua, 32);
+            Assert.That(Calls(lua).Split(',').Select(c => c.Trim()).OrderBy(c => c), Is.EqualTo(new[] { "b3", "b4" }), "at once, neither refused nor missing any more");
         }
 
         [TestCase(4, 0x2099)] // somebody else is in that slot here
