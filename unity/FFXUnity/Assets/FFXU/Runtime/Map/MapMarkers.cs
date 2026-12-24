@@ -206,6 +206,10 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Player or MarkerKind.Destination or MarkerKind.OneWay or MarkerKind.OtherPlayer => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, MarkerKind.Mod => 8, MarkerKind.Waypoint => 9, _ => 0
         };
 
+        /// <summary>The shape the room map's legend shows for a kind: its own, but for a ping. Its dark outline sets it apart
+        /// from a creature's dot on the map and is lost on the legend's dark bar, so there it has its ring around it.</summary>
+        internal static int LegendShape(MarkerKind kind) => kind == MarkerKind.Ping ? RingedDotShape : Shape(kind);
+
         // ---- a mod's marks of players and spots (lane B602, mod API 62) ----
 
         /// <summary>Whether a mod's marker says "someone or something is right here" (another player, a ping, a waypoint).</summary>
@@ -232,9 +236,16 @@ namespace FFXU.Runtime.RoomMap
             return Mathf.Lerp(.7f, 1, Mathf.InverseLerp(6, 8, free));
         }
 
-        /// <summary>A mod ping's ring on the minimap: 1.5 times the dot with its outline (<paramref name="dot"/>: its radius in pixels),
+        /// <summary>A mod ping's ring, on the minimap and the room map alike: 1.5 times the dot with its outline (<paramref name="dot"/>: its radius in pixels),
         /// as the radius <see cref="PulseShape"/> takes (that shape's widest ring is 2.05 radii, half its line more).</summary>
         internal static float PingRing(float dot) => (dot * 1.26f + 1) * 1.5f / 2.25f;
+
+        /// <summary>Adds that ring around a ping whose dot is <paramref name="dot"/> pixels in radius, half as strong as the dot.</summary>
+        internal static void AddPingRing(MarkerMesh mesh, Vector2 at, float dot, Color32 colour, float alpha, float phase)
+        {
+            colour.a = (byte)(255 * alpha * .5f);
+            mesh.Add(at, Vector2.up, PulseShape, PingRing(dot), colour, 1, phase);
+        }
 
         /// <summary>Where in its spread (0..1) a mod ping's ring is: stepped at 30 a second, so the map's picture, which is drawn again
         /// when anything in it changes, is not drawn every frame for it.</summary>
@@ -274,7 +285,7 @@ namespace FFXU.Runtime.RoomMap
             return true;
         }
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
-        internal const int PointerShape = 5, PulseShape = 6, RingShape = 10;
+        internal const int PointerShape = 5, PulseShape = 6, RingShape = 10, RingedDotShape = 11;
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
         internal const float Pad = 2.2f;
 

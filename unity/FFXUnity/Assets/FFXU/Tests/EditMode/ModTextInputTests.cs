@@ -320,6 +320,135 @@ namespace FFXU.Tests
             Assert.That(s.GameHas(Key.W), Is.True, "pressed anew it walks");
         }
 
+        private const string ChatMod =
+            "ffxu.ui.window('w', { items = { { 'text_input', id = 'line', value = 'x', on_submit = function() ffxu.log('sent') end },\n" +
+            "  { 'text_input', id = 'to' } } })\n" +
+            "ffxu.on('key', function() ffxu.ui.focus('w', 'line') end)\n";
+
+        /// <summary>The mod's bound T goes down and opens its field, as the runtime raises it.</summary>
+        private static void OpenChat(TypeStage s, params Key[] held)
+        {
+            s.Hold(held);
+            s.Mods.BoundKey("chat", "open");
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("line"));
+        }
+
+        // Lane B610 (B597's follow-up b): the key that opened the field is still down, and the keyboard repeats it.
+        [Test]
+        public void ModTextInputTheKeyThatOpenedTheFieldTypesNothingUntilItIsUp()
+        {
+            Write("chat", ChatMod, Toml("chat", 58));
+            using var s = new TypeStage(Load());
+            OpenChat(s, Key.T);
+            for (int i = 0; i < 3; i++) { s.Key(KeyCode.T, 't'); s.Tick(); }
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("x"), "held, it repeats into nothing");
+
+            s.Hold(); // a repeat may come in the very frame the key goes up in
+            s.Key(KeyCode.T, 't');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("x"), "the last repeat");
+            s.Tick();
+            s.Hold(Key.T);
+            s.Key(KeyCode.T, 't');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("xt"), "pressed anew it is a letter");
+            s.Tick();
+            s.Key(KeyCode.T, 't');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("xtt"), "and held anew it repeats");
+        }
+
+        // Quick typing: the next letter is down before the key that opened the field is up.
+        [Test]
+        public void ModTextInputTheNextKeyTypesWhileTheOneThatOpenedTheFieldIsDown()
+        {
+            Write("chat", ChatMod, Toml("chat", 58));
+            using var s = new TypeStage(Load());
+            OpenChat(s, Key.LeftShift, Key.Slash);
+            s.Key(KeyCode.Slash, '?');
+            s.Tick();
+            s.Hold(Key.RightShift, Key.Slash);
+            s.Key(KeyCode.Slash, '?');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("x"), "Shift is no letter: the held key goes on repeating");
+            s.Hold(Key.H, Key.Slash);
+            s.Key(KeyCode.H, 'h');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("xh"));
+        }
+
+        [Test]
+        public void ModTextInputAKeyUpAndDownAgainInOneFrameTypes()
+        {
+            Write("chat", ChatMod, Toml("chat", 58));
+            using var s = new TypeStage(Load());
+            using var edges = new PlayerUpdates();
+            OpenChat(s, Key.T);
+            s.Tick();
+            s.Hold(Key.T);
+            s.Key(KeyCode.T, 't');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("x"));
+            s.Tick();
+            InputSystem.QueueStateEvent(s.Keys, new KeyboardState());
+            s.Hold(Key.T);
+            s.Key(KeyCode.T, 't');
+            Assert.That(s.Input("chat", "line").Text, Is.EqualTo("xt"));
+        }
+
+        // The other keys that do something in a field repeat too.
+        [TestCase(Key.Backspace, KeyCode.Backspace, '\b')]
+        [TestCase(Key.Enter, KeyCode.Return, '\n')]
+        [TestCase(Key.Tab, KeyCode.Tab, '\t')]
+        [TestCase(Key.Escape, KeyCode.Escape, '\u001b')]
+        public void ModTextInputAKeyHeldFromTheGameDoesNothingInTheField(Key key, KeyCode code, char c)
+        {
+            Write("chat", ChatMod, Toml("chat", 58));
+            using var s = new TypeStage(Load());
+            OpenChat(s, key);
+            s.Key(code, c);
+            s.Tick();
+            int Sent() => _services.Calls.Count(l => l.Contains("sent"));
+            Assert.That((s.FocusedId, s.Input("chat", "line").Text, Sent()), Is.EqualTo(("line", "x", 0)));
+            s.Hold();
+            s.Tick();
+            s.Hold(key);
+            s.Key(code, c);
+            s.Tick();
+            Assert.That((s.FocusedId, s.Input("chat", "line").Text, Sent()), Is.Not.EqualTo(("line", "x", 0)), "the control: pressed anew it acts");
+        }
+
+        // A click while the player walks, and Tab from one field to the next with the last letter still down.
+        [Test]
+        public void ModTextInputOnlyKeysHeldFromTheGameAreDropped()
+        {
+            using var s = Room();
+            s.Hold(Key.W);
+            s.Click(s.Box("room", "code"));
+            s.Key(KeyCode.W, 'w');
+            Assert.That(s.Input("room", "code").Text, Is.EqualTo(""), "W was pressed to walk, not to type");
+            s.Hold();
+            s.Tick();
+
+            s.Hold(Key.A);
+            s.Key(KeyCode.A, 'a');
+            s.Hold(Key.A, Key.Tab);
+            s.Key(KeyCode.Tab, '\t');
+            s.Tick();
+            Assert.That(s.FocusedId, Is.EqualTo("pass"));
+            s.Key(KeyCode.A, 'a');
+            Assert.That((s.Input("room", "code").Text, s.Input("room", "pass").Text), Is.EqualTo(("a", "a")), "typing goes on in the next field");
+        }
+
+        // What the held keys rest on: in a frame the keyboard is read, then the panel hands out its key events, then the mods'
+        // windows are drawn (LateUpdate).
+        [Test]
+        public void ModTextInputKeyEventsComeBetweenTheKeyboardAndTheWindows()
+        {
+            var order = UnityEngine.LowLevel.PlayerLoop.GetDefaultPlayerLoop().subSystemList.SelectMany(p => p.subSystemList).Select(p => p.type).ToList();
+            var steps = new[]
+            {
+                typeof(UnityEngine.PlayerLoop.PreUpdate.NewInputUpdate), typeof(UnityEngine.PlayerLoop.PreUpdate.InputForUIUpdate),
+                typeof(UnityEngine.PlayerLoop.PreLateUpdate.UIElementsUpdatePanels), typeof(UnityEngine.PlayerLoop.PreLateUpdate.ScriptRunBehaviourLateUpdate),
+            };
+            Assert.That(steps.Select(t => order.IndexOf(t)), Is.Ordered.Ascending.And.All.GreaterThanOrEqualTo(0));
+        }
+
         [Test]
         public void ModTextInputLetsGoWhenItsWindowGoes()
         {
@@ -1105,6 +1234,13 @@ namespace FFXU.Tests
             Still("an idle field");
             s.Click(s.Box("room", "code"));
             Still("a field with the keys");
+            texts.Leave();
+            s.Tick();
+            s.Hold(Key.W);
+            s.Click(s.Box("room", "code"));
+            Still("with a key held since before");
+            s.Key(KeyCode.W, 'w');
+            Assert.That(s.Input("room", "code").Text, Is.Empty, "the check itself: W is held still");
         }
 
         [Test]

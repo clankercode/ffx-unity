@@ -212,6 +212,8 @@ the title ask them first) lets the battle go by itself:
 - A developer save (`ffxu_request_devsave`) asked for in a battle waits until that battle is left, and asks for it
   itself. This holds only while the tap is armed. With the tap off it still loads its room under the running battle, as
   it always has, which can hang the game in any battle; the frontend leaves the battle first.
+- In game over it does not wait: only the player ends that screen, which may be never. It is refused at once ("err
+  developer save refused: the battle is in game over; dismiss its screen first"), and what was asked after it goes on.
 - Stopping the game never waited for the barrier.
 - At a waiting menu point the battle has begun, so a leave ends it as any other: no `ABANDONED`, only the `END`.
 
@@ -273,8 +275,13 @@ leaves the choice to the game.
 
 **Refused at once** (`FFXU_BATTLE_COMMAND_*`), by what needs no game: no shared battle or another battle's number; a
 menu point that is over; a block that is not the actor's or has more than 3 entries; a second one for the same menu
-point; more than 64 turns or menu points ahead; more than 256 waiting for turns to come. The running turn's command
-always has room, so nobody can fill the queue and lock the others out.
+point, but for the plain one (next); more than 64 turns or menu points ahead; more than 256 waiting for turns to come.
+The running turn's command always has room, so nobody can fill the queue and lock the others out.
+
+**The plain command may wait behind another** for the same menu point, one of them. It is used only when the other is
+refused there, at the same moment, with nobody asked again. A game that is behind needs this: it has both a bad command
+and the host's plain one before its own menu point, where the games ahead refused the first and played the second. When
+the other one is good, the plain one is never used, as in the games ahead, which refused it as late.
 
 **Refused at the menu point** (`src/battle_sync/allow.rs`). The game trusts its menu: a wrong ID or target can hang it,
 end it, or spend the party's gil. So the block is checked on the game's thread, against the battle as it is then, before
@@ -284,6 +291,9 @@ the game sees it. It is a list of what may be, taken from the menu's own steps; 
   opens its window), with the MP and the overdrive it takes. An item the party holds, a character in reserve, an aeon
   that can come, a weapon or armor of the actor's own. Gil only for the commands that ask for it, up to what the party
   has (Bribe up to 100,000, as its window).
+- What stands in the actor's first list, the first 20 u16 of its 0x478 bytes in `g_BtlItemMem2` (the pointer at
+  `0x02310cd8`), unless the battle took it away. A battle's script can write that list itself (natives `0x70f1` and
+  `0x70f2`), with commands the actor has not learned. The Magus Sisters' menus are made so, before each of their turns.
 - A monster: one entry with a move of its own record (its 16 moves, or the one it makes when berserk).
 - Targets: what the target cursor offers for that command, whole groups or sides where it takes them. So only slots that
   are in the battle.
@@ -291,8 +301,10 @@ the game sees it. It is a list of what may be, taken from the menu's own steps; 
 - **The same answer in every game.** Only the battle's state and its save block are read, never a setting, the language,
   this game's own menu or its debug switches.
 - **A refused command is not replaced.** An `UNFIT` event tells the turn, the actor, the menu point and why
-  (`FFXU_BATTLE_UNFIT_*`), in every game alike, and the turn goes on waiting. The host's plain command, which is always
-  accepted, then resolves it. Or another command does: the menu point has room again.
+  (`FFXU_BATTLE_UNFIT_*`), in every game alike, and the turn goes on waiting. The host's plain command, which always
+  fits, then resolves it, whether it comes after the `UNFIT` or waited behind the refused one. Or another command does:
+  the menu point has room again. But only the plain one may be sent before that game's own `UNFIT`: any other is refused
+  as a second one while the bad one still waits.
 - Who may command whom, and which of two came first, need the seats and the relay's order. The caller checks those.
 
 Limits:
@@ -302,6 +314,9 @@ Limits:
 - An overdrive's score (Tidus's timing, Auron's keys, the reels) is made while it plays and is not in its block. The
   desktop protocol sends it by itself (design 3.7). Nothing here takes or gives one yet, so such an overdrive can come
   out differently in another game.
+- **Scan (`0x3032`) stops the battle in each game** until someone at that game presses confirm: what it shows stays up
+  until it is dismissed. The press is no command, so nothing here tells it or sends it, and there is no time limit.
+  Whoever drives the battle must dismiss it in each game, or tell each player to.
 
 Tested on the real game:
 
@@ -312,6 +327,10 @@ Tested on the real game:
   in every turn: attack (also on a friend), item, Switch, summon, an aeon's attack, spell, shield, overdrive and
   leaving, Kimahri's and Rikku's overdrives, Yuna's with a summon, two spells, gil, weapon, armor, the skip command,
   escape.
+- The Magus Sisters, summoned and each commanded once in her own window, then replayed from another save: once with half
+  of the commands sent early, once with all of them. No command was refused and every turn was equal.
+- A bad command and the plain one behind it, both sent before the battle began: the plain one was played at the menu
+  point. A plain one behind every recorded command changed nothing.
 - Review 1's five blocks that ended or hung the game are refused, and the battle then comes out as recorded.
 - 2,690 random blocks and 2,690 of the menu's with one field changed, over 44 menu points of two battles (party, aeon
   and monsters). None of the random ones was used, 40 of the changed ones were. Both battles went on to their end.

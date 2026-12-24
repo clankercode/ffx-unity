@@ -147,6 +147,29 @@ namespace FFXU.Tests
             Assert.That(state.HasLeader, Is.False, "a place that is no number is no player");
         }
 
+        /// <summary>The Esc menu over a run: no update comes, so the last speed would stand as long as the menu does.</summary>
+        [Test]
+        public void ModFieldReadTheSpeedIsZeroWhileTheGameIsHeld()
+        {
+            Write("held", "local function say() ffxu.log(string.format('%.1f %.1f', ffxu.state.leader.speed, ffxu.state.leader.x)) end\nffxu.on('frame', say)", Toml("held", 59));
+            var host = Load();
+            var speed = new ModGroundSpeed();
+            for (int u = 0; u < 12; u++) ModLeader.Read(_state, Field(u, u * 1.9f, 0), 37.7f, speed);
+            ModLeader.Hold(_state);
+            host.Fire(ModEvent.Frame);
+            Assert.That(LastLine(_services, "held"), Is.EqualTo("57.0 20.9"), "running");
+            _state.Paused = true;
+            ModLeader.Hold(_state);
+            host.Fire(ModEvent.Frame);
+            Assert.That(LastLine(_services, "held"), Is.EqualTo("0.0 20.9"), "held: he stands where he is");
+            ModLeader.Read(_state, Field(11, 11 * 1.9f, 0), 37.7f, speed);
+            Assert.That(_state.LeaderSpeed, Is.Zero, "the held update read again");
+            _state.Paused = false;
+            ModLeader.Read(_state, Field(12, 12 * 1.9f, 0), 37.7f, speed);
+            Assert.That(_state.LeaderSpeed, Is.EqualTo(57).Within(0.05), "and he runs on at once, without a ramp");
+            host.UnloadAll();
+        }
+
         [Test]
         public void ModFieldReadTheGroundSpeedKeepsTheGamesClock()
         {
