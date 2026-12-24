@@ -139,6 +139,13 @@ unsafe extern "C" {
     fn ffxu_load_availability(g: *mut Game) -> i32;
     fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32;
+    fn ffxu_battle_sync_enforce(g: *mut Game, on: i32) -> i32;
+    fn ffxu_battle_sync_data_hash(g: *mut Game) -> u32;
+    fn ffxu_request_save_abort(g: *mut Game) -> i32;
+    fn ffxu_take_save_borrow_events(g: *mut Game, text: *mut c_char, cap: u32) -> i32;
+    fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64;
+    fn ffxu_speed(g: *mut Game) -> f64;
+    fn ffxu_speed_running(g: *mut Game) -> f64;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
 
@@ -1037,6 +1044,141 @@ fn play_left(folder: &Path, how: &str, point: bool) {
     p.stop();
 }
 
+/// The play clock, the only bytes of a save block that move by themselves.
+const PLAY_CLOCK: std::ops::Range<usize> = 0xbc..0xc0;
+
+impl Play {
+    /// The save block as it is now, without the play clock.
+    fn block(&self) -> Vec<u8> {
+        let mut block = self.memory(SAVE_BLOCK, BLOCK);
+        block[PLAY_CLOCK].fill(0);
+        block
+    }
+
+    fn borrow_events(&self) -> Vec<serde_json::Value> {
+        let mut text = vec![0; 1 << 16];
+        match unsafe { ffxu_take_save_borrow_events(self.g, text.as_mut_ptr(), 1 << 16) } {
+            0 => Vec::new(),
+            n if n > 0 => serde_json::from_str(&unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()).unwrap(),
+            n => panic!("ffxu_take_save_borrow_events: {n}"),
+        }
+    }
+}
+
+/// Lane B611: every way out of a shared battle that a guest's own game has, at the barrier or (`point`) at a turn that
+/// waits for another player. `how`: "stop" is what a stopped mod, a lost link and the Esc menu's way out all do
+/// (disarm, ask for the save back), and the battle is played on alone; "load" and "title" leave it as the frontend does.
+/// The guest's whole block is its own again after each.
+fn play_way_out(folder: &Path, how: &str, point: bool) {
+    let r = recording();
+    let p = Play::boot(folder, 109);
+    let own = p.block();
+    p.join(&r, seated(REMOTE, HOST));
+    let host = p.block();
+    let others = (0..BLOCK).filter(|&k| own[k] != host[k]).count();
+    assert!(others > 1000, "not the host's block: {others} bytes differ");
+    if point {
+        p.through_the_barrier(0);
+        p.step_until(3000, "a party turn", || p.told(POINT).is_some());
+    } else {
+        p.step_until(3000, "the barrier", || p.told(READY).is_some());
+    }
+    assert_eq!(unsafe { ffxu_save_borrow_state(p.g) }, 1);
+    p.borrow_events();
+    match how {
+        "stop" => {
+            assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+            assert_eq!(unsafe { ffxu_request_save_abort(p.g) }, 1);
+            // it begins by itself, and is the player's to finish
+            p.step_until(3000, "the player's window", || p.word(WINDOW_OPEN) != 0);
+            assert_eq!(unsafe { ffxu_save_borrow_state(p.g) }, 1, "given back under a battle");
+            p.f4_on();
+            p.to_the_battles_end();
+        }
+        _ => {
+            p.leave(false);
+        }
+    }
+    let mut events = Vec::new();
+    let mut presses = 0;
+    p.step_until(3000, "the player's own save", || {
+        events.extend(p.borrow_events());
+        // the results screen holds the restore until it is closed
+        presses += 1;
+        if presses % 30 == 0 && p.word(MENUS) & RESULTS != 0 {
+            p.press(CONFIRM);
+        }
+        let borrowed = unsafe { ffxu_save_borrow_state(p.g) };
+        borrowed == 0
+    });
+    let now = p.block();
+    let differ: Vec<_> = (0..BLOCK).filter(|&k| now[k] != own[k]).collect();
+    eprintln!("WAY OUT {how} point {point}: {others} bytes were the host's, {} differ after: {events:?}", differ.len());
+    assert!(differ.is_empty(), "not the guest's own block: {differ:x?}");
+    let back = events.iter().find(|e| e["kind"] == "restored").expect("restored");
+    assert_eq!((&back["differs"], &back["spoils"]["gil"]), (&0.into(), &0.into()));
+    if how == "title" {
+        assert_eq!(unsafe { ffxu_request_title(p.g) }, 1);
+        p.step_until(1800, "the title", || p.state()["map"] == 0x17);
+    } else if how == "load" {
+        p.close_menus();
+    }
+    p.stop();
+}
+
+/// Lane B611: with the rules of a shared battle on, the game runs at its own speed and by itself, whatever is asked of it.
+fn play_enforced(folder: &Path) {
+    /// `g_PauseOn` and `g_PauseRequest`.
+    const PAUSE: [u32; 2] = [0x0134_0828, 0x0134_0850];
+    const POWERUP: u32 = 0x012f_b7cc;
+    let r = recording();
+    let p = Play::boot(folder, 109);
+    assert!((unsafe { ffxu_set_speed(p.g, 4.0) } - 4.0).abs() < 1e-9);
+    assert_eq!(unsafe { ffxu_battle_sync_enforce(p.g, 1) }, 1);
+    // the tables two games compare: read with the game's start, and a battle changes nothing in them
+    let tables = unsafe { ffxu_battle_sync_data_hash(p.g) };
+    assert_ne!(tables, 0, "the battle tables");
+    // no battle is shared yet: a pause is the player's
+    (0..10).for_each(|_| p.step());
+    assert!((unsafe { ffxu_speed_running(p.g) } - 4.0).abs() < 1e-9);
+    p.arm();
+    p.seat(seated(REMOTE, HOST));
+    assert_eq!(p.drive(&r), 0);
+    // the pause that is held lets go by itself
+    p.free.set(true);
+    p.wait(60, "the barrier", || p.told(READY).is_some());
+    let runs = |what: &str| {
+        assert_eq!(unsafe { ffxu_set_paused(p.g, 1) }, 0, "{what}: paused");
+        assert_eq!((unsafe { ffxu_is_paused(p.g) }, PAUSE.map(|at| p.word(at)), p.word(POWERUP)), (0, [0; 2], 0), "{what}");
+        assert!((unsafe { ffxu_speed(p.g) } - 4.0).abs() < 1e-9, "{what}: what was asked for is kept");
+        assert!((unsafe { ffxu_speed_running(p.g) } - 1.0).abs() < 1e-9, "{what}: speed");
+        let from = p.update();
+        p.wait(20, what, || p.update() > from + 30);
+    };
+    runs("at the barrier");
+    assert_eq!(unsafe { ffxu_battle_sync_go(p.g) }, 1);
+    p.wait(120, "a party turn", || p.told(POINT).is_some());
+    // the PC port's keys: F1 its speed booster, F2 Supercharge, F3 encounters
+    for key in [0x3b, 0x3c] {
+        p.press(key);
+        runs("after a booster key");
+    }
+    for key in 1..0x3b {
+        p.press(key);
+    }
+    runs("after every other key");
+    assert_eq!(unsafe { ffxu_battle_sync_data_hash(p.g) }, tables);
+    // over: the player's pause and speed are back
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+    p.wait(20, "the pause that was held", || unsafe { ffxu_is_paused(p.g) } == 1);
+    p.free.set(false);
+    p.step();
+    p.step();
+    assert!((unsafe { ffxu_speed_running(p.g) } - 4.0).abs() < 1e-9);
+    eprintln!("ENFORCED: it ran at x1 by itself and is parked at x4 again");
+    p.stop();
+}
+
 /// Start A, disarm, arm, start B before the game's next update: B is played, and nothing of A is written.
 fn play_replaced_start(folder: &Path) {
     let a = recording();
@@ -1088,6 +1230,8 @@ fn run_test(test: &str, record: &str, kind: &str) {
         }
         Some((k, folder)) if k.starts_with("left-") => play_left(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
         Some((k, folder)) if k == "replaced" => play_replaced_start(&folder),
+        Some((k, folder)) if k.starts_with("out-") => play_way_out(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
+        Some((k, folder)) if k == "enforced" => play_enforced(&folder),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -1174,6 +1318,19 @@ fn a_battle_at_a_waiting_turn_can_be_left() {
         "a_battle_at_a_waiting_turn_can_be_left",
         &["left-point-load", "left-point-title", "left-point-devsave", "left-point-force", "left-point-stop"],
     );
+}
+
+#[test]
+fn every_way_out_gives_the_guest_its_whole_block_back() {
+    run_all(
+        "every_way_out_gives_the_guest_its_whole_block_back",
+        &["out-stop", "out-point-stop", "out-load", "out-point-load", "out-title", "out-point-title"],
+    );
+}
+
+#[test]
+fn a_shared_battle_is_never_paused_or_sped_up() {
+    run_test("a_shared_battle_is_never_paused_or_sped_up", "record-v1", "enforced");
 }
 
 #[test]

@@ -184,6 +184,8 @@ pub(super) fn change<R>(f: impl FnOnce(&mut Drive) -> R) -> R {
     let mut d = drive();
     let r = f(&mut d);
     ACTIVE.store(d.busy(), Ordering::Release);
+    let sharing = d.asked.is_some() || d.queued.is_some() || d.battle.is_some();
+    super::house::SHARING.store(sharing, Ordering::Release);
     r
 }
 
@@ -427,6 +429,7 @@ fn write_seed(e: &Exec, s: &Start) {
 pub(super) fn register(table: &mut Table) {
     gate::register(table);
     commands::register(table);
+    super::house::register(table);
     assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
     assert!(table.chain(READ_MANAGE, Link::Rust(on_read_manage)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));

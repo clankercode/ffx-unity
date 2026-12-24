@@ -321,6 +321,25 @@ all 13 turn hashes were equal, so there was no split and no field to name.
 `SeatBattleSync`, `SubmitBattleSync` and `TryBattleSyncCommand`. With an older native library they answer as without a
 game.
 
+## The rules of the house
+
+Lane B611 (mp-battle-api), `src/battle_sync/house.rs`. The other games of a shared battle wait for this one and play the
+same battle, so while one is shared this game may not run faster, stop or be stronger. `ffxu_battle_sync_enforce(g, 1)`
+switches that on. It holds from a shared battle's asking (for a held one of this game's own, from its start) to its end:
+
+- The clock runs at ×1. `ffxu_set_speed` still keeps what was asked for (`ffxu_speed`); `ffxu_speed_running` says 1.
+- `ffxu_set_paused(1)` is refused. A pause that is held already lets the game run and holds it again afterwards. The
+  game's own pause does not open; one that is open is left alone, as only the game can close it.
+- The PC port's speed booster and Supercharge are off, whatever key is pressed.
+
+The booster and Supercharge come back as they were before the battle, and the speed as it was last asked for. A disarm is
+enough for that. It is a switch because the tests here step their battles by the pause.
+
+`ffxu_battle_sync_data_hash(g)` is a digest of the tables a battle plays by: the commands, the monsters' moves, the items
+and the auto-abilities. Two games that have different ones (a file mod, another version) play different battles. The
+references to text at the start of each record are left out, since only they differ between languages. That was checked
+on two languages' command tables, not on the other four tables.
+
 ## Not done here
 
 - **Lua.** Lane mp-battle-api gives these to mods.
