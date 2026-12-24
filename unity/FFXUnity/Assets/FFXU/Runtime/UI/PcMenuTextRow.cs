@@ -133,7 +133,8 @@ namespace FFXU.Runtime.UI
             if (age >= FocusFrames) _focusFrom = -1;
         }
 
-        private bool Focused => _entry.panel?.focusController?.focusedElement is VisualElement f && (f == _entry || _entry.Contains(f));
+        /// <summary>What is typed goes into the field.</summary>
+        internal bool Focused => _entry.panel?.focusController?.focusedElement is VisualElement f && (f == _entry || _entry.Contains(f));
 
         internal void Refresh() => Ui.Text(_value, _show());
         internal void Select(bool selected) => Root.EnableInClassList("ui-row-selected", selected);
