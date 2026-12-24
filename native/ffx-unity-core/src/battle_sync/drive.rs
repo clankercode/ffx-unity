@@ -18,7 +18,7 @@
 //! and a battle was asked for: each hook reads one atomic and calls `next`.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ffx_battle::actor::bridge::ms_get_chr;
 use ffx_battle::battle_end::bridge::MESSAGE_WINDOW;
@@ -27,6 +27,7 @@ use ffx_battle::process::bridge::LABEL_LOCK;
 use ffx_battle::read::bridge::{DEBUG_READ_WAIT, READ_HOLD, READ_WAIT};
 use ffx_battle::state::bridge::{EXE, SEP_TRANS, STATUS};
 use ffx_bridge::Mem as _;
+use ffx_host::arena::{Arena, ArenaRef};
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
@@ -106,15 +107,25 @@ pub enum Refusal {
     Replaced = 10,
     /// Lane B611: the player's own save block is not kept: borrow it first (`crate::save_borrow`).
     NotBorrowed = 11,
+    /// Lane B611: the player is in a talk, a cutscene or an event's effect ([`begin_own`] only).
+    NoControl = 12,
 }
 
 /// A battle by the three numbers `MsBattleExe` gets.
 type Formation = (i16, i8, i8);
 
-/// A driven start the game has been asked for, until `MsBattleExe` takes it up.
+/// A battle the game has been asked for, until `MsBattleExe` takes it up.
 struct Queued {
-    start: Start,
+    /// A driven one's start; `None` for one of this game's own ([`begin_own`]).
+    start: Option<Start>,
     formation: Formation,
+}
+
+/// A battle that was accepted and whose boundary job has not run yet: its number, and whether it is driven.
+#[derive(Clone, Copy)]
+struct Asked {
+    number: u64,
+    driven: bool,
 }
 
 /// A battle this module holds or plays, from `MsBattleExe` to its end.
@@ -148,8 +159,7 @@ impl Battle {
 pub(super) struct Drive {
     /// This game's own battles are held too.
     hold: bool,
-    /// The number of the start that was accepted and whose boundary job has not run yet.
-    asked: Option<u64>,
+    asked: Option<Asked>,
     queued: Option<Queued>,
     /// Go came before the battle it is for.
     go: bool,
@@ -187,7 +197,10 @@ pub(super) fn change<R>(f: impl FnOnce(&mut Drive) -> R) -> R {
     let mut d = drive();
     let r = f(&mut d);
     ACTIVE.store(d.busy(), Ordering::Release);
-    let sharing = d.asked.is_some() || d.queued.is_some() || d.battle.is_some();
+    // one of this game's own counts from its start, if it is held then
+    let sharing = d.asked.is_some_and(|a| a.driven)
+        || d.queued.as_ref().is_some_and(|q| q.start.is_some())
+        || d.battle.is_some();
     super::house::SHARING.store(sharing, Ordering::Release);
     r
 }
@@ -283,12 +296,42 @@ pub fn check(start: &Start, block: Option<&[u8]>, keep: u32) -> Result<Request, 
 /// accepted (disarmed and armed again in one frame): the number tells them apart.
 static STARTS: AtomicU64 = AtomicU64::new(0);
 
+type Job = Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>;
+
 /// Takes `r` for the next frame boundary; `queue` hands the job over. One at a time.
-pub fn request(
-    r: Request,
-    queue: impl FnOnce(Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>) -> bool,
+pub fn request(r: Request, queue: impl FnOnce(Job) -> bool) -> Result<(), Refusal> {
+    hand_over(Wanted::Driven(r), queue)
+}
+
+/// Lane B611: a battle of this game's own by its label (`map << 16 | formation`), on the player's own save, at the next
+/// frame boundary; `first_strike` as in a [`Start`], where -1 leaves it to the game. From its start on it is any battle
+/// of this game's own: held under [`hold`], else played at once.
+///
+/// It is asked for on another player's doing, so the player here may be in the middle of anything: [`free`] says no then,
+/// now and again right before the game is asked.
+pub fn begin_own(
+    arena: &Arc<Arena>,
+    label: u32,
+    first_strike: i32,
+    queue: impl FnOnce(Job) -> bool,
 ) -> Result<(), Refusal> {
+    if !ARMED.load(Ordering::Acquire) {
+        return Err(Refusal::Disarmed);
+    }
+    let strike = i8::try_from(first_strike).ok().filter(|s| (-1..=2).contains(s)).ok_or(Refusal::BadStart)?;
+    free(arena, label)?;
+    hand_over(Wanted::Own(label, strike), queue)
+}
+
+/// What a boundary job starts: another game's battle, or one of this game's own by its label and first strike.
+enum Wanted {
+    Driven(Request),
+    Own(u32, i8),
+}
+
+fn hand_over(wanted: Wanted, queue: impl FnOnce(Job) -> bool) -> Result<(), Refusal> {
     let number = STARTS.fetch_add(1, Ordering::Relaxed) + 1;
+    let driven = matches!(wanted, Wanted::Driven(_));
     change(|d| {
         if !ARMED.load(Ordering::Acquire) {
             return Err(Refusal::Disarmed);
@@ -296,11 +339,11 @@ pub fn request(
         if d.asked.is_some() || d.queued.is_some() {
             return Err(Refusal::Pending);
         }
-        d.asked = Some(number);
+        d.asked = Some(Asked { number, driven });
         d.go = false;
         Ok(())
     })?;
-    let job = move |e: &mut Exec| match begin(e, r, number) {
+    let job = move |e: &mut Exec| match begin(e, wanted, number) {
         Ok(Some(scene)) => Ok(format!("battle drive: asked for {scene:#x}")),
         // whoever cancelled it has asked for another one: a refusal told now would be taken for that one's
         Ok(None) => Ok("battle drive: a cancelled start was dropped".into()),
@@ -312,7 +355,7 @@ pub fn request(
     if queue(Box::new(job)) {
         return Ok(());
     }
-    change(|d| d.asked.take_if(|n| *n == number));
+    change(|d| d.asked.take_if(|a| a.number == number));
     Err(Refusal::NoGame)
 }
 
@@ -322,20 +365,47 @@ fn refused(e: &Exec, why: Refusal) {
 }
 
 /// Whether the game can take a battle now.
-fn ready(e: &Exec) -> Result<(), Refusal> {
-    let mem = e.mem();
+fn ready(arena: &Arc<Arena>) -> Result<(), Refusal> {
+    let mem = ArenaRef(arena);
     if STATUS.get(&mem) != 0 || EXE.get(&mem) != 0 {
         return Err(Refusal::InBattle);
     }
     if LABEL_LOCK.get(&mem) == 1 {
         return Err(Refusal::Locked);
     }
-    let gate = crate::map_jump::read_gate(e.arena());
+    let gate = crate::map_jump::read_gate(arena);
     let no_field = [0, crate::map_jump::TITLE_MAP, crate::map_jump::OPENING_MAP, crate::map_jump::ATTRACT_MAP];
     if no_field.contains(&gate.current_map) || gate.room_change || gate.menu_open || gate.paused_or_movie {
         return Err(Refusal::Busy);
     }
     Ok(())
+}
+
+/// Lane B611: whether a battle no step of the player's leads to may begin now: the game can take one, the player is free
+/// to act, as for a mod's room jump (`map_jump::check_gate`), and the game's own tables have it.
+fn free(arena: &Arc<Arena>, label: u32) -> Result<(), Refusal> {
+    ready(arena)?;
+    let gate = crate::map_jump::read_gate(arena);
+    if gate.fade_active {
+        return Err(Refusal::Busy);
+    }
+    if gate.dialog_open || gate.effect_active || !gate.has_script_context || !gate.field_control {
+        return Err(Refusal::NoControl);
+    }
+    // another player's save is live: the battle it is there for comes first
+    if borrowed() {
+        return Err(Refusal::Pending);
+    }
+    // the game's own function takes an unknown one without a word
+    if crate::encounters::has_label(arena, label) == Some(true) { Ok(()) } else { Err(Refusal::Game) }
+}
+
+fn borrowed() -> bool {
+    #[cfg(test)]
+    if let Some(lent) = tests::LENT.get() {
+        return lent;
+    }
+    crate::save_borrow::borrowed()
 }
 
 /// Lane B611: whether the player's own save block is safe. Another game's battle is played on the host's block, and its
@@ -371,9 +441,9 @@ fn formation(mem: &impl ffx_bridge::Mem) -> Formation {
 
 /// The boundary job of start `number`: everything up to the game's own request for the battle. The label it asked for;
 /// `None`, with nothing done, when another start has taken its place.
-fn begin(e: &mut Exec, r: Request, number: u64) -> Result<Option<u32>, Refusal> {
+fn begin(e: &mut Exec, wanted: Wanted, number: u64) -> Result<Option<u32>, Refusal> {
     let asked = change(|d| match d.asked {
-        Some(n) if n != number => None,
+        Some(a) if a.number != number => None,
         now => {
             d.asked = None;
             Some(now.is_some())
@@ -386,15 +456,42 @@ fn begin(e: &mut Exec, r: Request, number: u64) -> Result<Option<u32>, Refusal> 
         Some(true) if !ARMED.load(Ordering::Acquire) => return Err(Refusal::Disarmed),
         Some(true) => {}
     }
-    let done = ready(e).and_then(|()| kept()).and_then(|()| ask(e, &r));
-    change(|d| match done {
-        Ok((formation, was)) => {
-            d.first_strike_was.get_or_insert(was);
-            d.queued = Some(Queued { start: r.start, formation });
-            Ok(Some(r.start.scene))
+    let (label, start, (formation, was)) = match wanted {
+        Wanted::Driven(r) => {
+            ready(e.arena())?;
+            kept()?;
+            let (formation, was) = ask(e, &r)?;
+            (r.start.scene, Some(r.start), (formation, Some(was)))
         }
-        Err(why) => Err(why),
-    })
+        Wanted::Own(label, strike) => {
+            free(e.arena(), label)?;
+            (label, None, ask_own(e, label, strike)?)
+        }
+    };
+    change(|d| {
+        if let Some(was) = was {
+            d.first_strike_was.get_or_insert(was);
+        }
+        d.queued = Some(Queued { start, formation });
+    });
+    Ok(Some(label))
+}
+
+/// First strike and label, with a random battle's type (0, 0), as the desktop mod asks for a touched fiend's battle. The
+/// strike as it was, when one was forced here. On a refusal the game's memory is as it was.
+fn ask_own(e: &mut Exec, label: u32, strike: i8) -> Result<(Formation, Option<i8>), Refusal> {
+    let was = (strike != -1).then(|| e.mem().read::<i8>(FIRST_ATTACK_SET));
+    if was.is_some() {
+        e.mem().write(FIRST_ATTACK_SET, strike);
+    }
+    let asked = e.call_cdecl(LABEL_EXE, &[label, 0, 0]);
+    if asked.is_ok() && EXE.get(&e.mem()) == 2 {
+        return Ok((formation(&e.mem()), was));
+    }
+    if let Some(was) = was {
+        e.mem().write(FIRST_ATTACK_SET, was);
+    }
+    Err(Refusal::Game)
 }
 
 /// Block, rebuild, block again, first strike, label. On a refusal the game's memory is as it was.
@@ -454,21 +551,31 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let asked = (args.arg(Conv::Cdecl, 1) as i16, args.arg(Conv::Cdecl, 2) as i8, args.arg(Conv::Cdecl, 3) as i8);
     // the battle that ran, if one did, is freed by this one
     drop_battle(e);
-    let Some(q) = change(|d| d.queued.take()) else { return own_battle(e, args, next) };
+    let Some(q) = change(|d| d.queued.take()) else { return own_battle(e, args, next, false) };
     if q.formation != asked {
         // the game starts a battle of its own instead
         change(|d| d.go = false);
         put_first_strike_back(e);
         refused(e, Refusal::Replaced);
-        return own_battle(e, args, next);
+        return own_battle(e, args, next, false);
     }
-    write_seed(e, &q.start);
-    change(|d| d.battle = Some(Battle::new(q.start, true, std::mem::take(&mut d.go))));
+    let Some(start) = q.start else {
+        let go = change(|d| std::mem::take(&mut d.go));
+        let ret = own_battle(e, args, next, go);
+        if STATUS.get(&e.mem()) == 0 {
+            // no file for it
+            put_first_strike_back(e);
+            refused(e, Refusal::Game);
+        }
+        return ret;
+    };
+    write_seed(e, &start);
+    change(|d| d.battle = Some(Battle::new(start, true, std::mem::take(&mut d.go))));
     // the tap hashes this battle under its own rules, and the ones after it under those it was armed with
     let (armed_rules, generation) = {
         let mut s = lock();
         #[allow(clippy::cast_possible_truncation)] // `check`: RULES
-        let rules = std::mem::replace(&mut s.rules, q.start.rules as u8);
+        let rules = std::mem::replace(&mut s.rules, start.rules as u8);
         (rules, s.generation)
     };
     let (ret, tapped) = tapped(e, args, next);
@@ -479,7 +586,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
             s.rules = armed_rules;
         }
     }
-    if tapped {
+    if tapped.is_some() {
         READ_HOLD.set(&mut e.mem(), HOLD);
     } else {
         // no file for it, or disarmed or armed anew while it started
@@ -492,26 +599,32 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
-/// The game's function, and whether the tap follows the battle it started.
-fn tapped(e: &mut Exec, args: &Args, next: Next) -> (Ret, bool) {
+/// The game's function, and, when the tap follows the battle it started, that battle's start and the arm it was tapped
+/// under (`State::generation`).
+fn tapped(e: &mut Exec, args: &Args, next: Next) -> (Ret, Option<(Start, u64)>) {
     let before = lock().battles;
     let ret = next.call(e, args);
     let s = lock();
     let tapped = s.running && s.battles != before;
-    (ret, tapped)
+    (ret, tapped.then_some((s.start, s.generation)))
 }
 
-/// A battle this game starts itself.
-fn own_battle(e: &mut Exec, args: &Args, next: Next) -> Ret {
+/// A battle this game starts itself. `go`: it was let go already, before it started.
+fn own_battle(e: &mut Exec, args: &Args, next: Next, go: bool) -> Ret {
     let (ret, tapped) = tapped(e, args, next);
-    if tapped {
-        let start = lock().start;
-        if change(|d| {
-            d.battle = d.hold.then(|| Battle::new(start, false, false));
-            d.hold
-        }) {
-            READ_HOLD.set(&mut e.mem(), HOLD);
-        }
+    #[cfg(test)]
+    super::tests::meanwhile(super::tests::Moment::Tapped);
+    let Some((start, generation)) = tapped else { return ret };
+    let held = change(|d| {
+        d.battle = d.hold.then(|| Battle::new(start, false, go));
+        d.hold
+    });
+    // Lane B611: the hold may be a later arm's by now, said on another thread. That host never heard of this battle (its
+    // start went with the disarm), and nobody would say Go. Looked at after the hold was read: a later one has bumped it.
+    if held && lock().generation == generation {
+        READ_HOLD.set(&mut e.mem(), HOLD);
+    } else if held {
+        change(|d| d.battle = None);
     }
     ret
 }
@@ -680,7 +793,7 @@ fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::tests::{FIELDS, fresh, game, told};
+    use super::super::tests::{FIELDS, Moment, do_at, fresh, game, told};
     use super::super::{EVENT_START, arm, disarm, start_into};
     use super::*;
     use ffx_battle::process::bridge::MS_BATTLE_PROCESS_INPUT_CUE;
@@ -1261,6 +1374,247 @@ pub(super) mod tests {
             assert_eq!(own(&mut e), next, "the one after it: held for a host only");
             disarm();
         }
+    }
+
+    /// The player stands free in room 0x46, whose map has the formations 0, 4 and 9; no save is borrowed.
+    fn free_to_act() -> Exec {
+        let e = in_field();
+        LENT.set(Some(false));
+        crate::encounters::tests::put_table(&e);
+        let mut mem = e.mem();
+        mem.write(CONTROL, crate::map_jump::CTRL_CONTROL);
+        mem.write(crate::map_jump::SCRIPT_CONTEXT, CONTROL);
+        mem.write(crate::map_jump::MAGIC_HANDLE, -1i32);
+        mem.write(crate::map_jump::MAGIC_PENDING, -1i32);
+        mem.write(super::super::ENCOUNT_TYPE, 1u8);
+        e
+    }
+    const CONTROL: u32 = FIELDS + 0xb00;
+    /// Formation 4 of the map.
+    const LABEL: u32 = 0x0046_0004;
+
+    type Job = Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>;
+
+    fn ask_own(e: &Exec, label: u32, strike: i32) -> Result<Job, Refusal> {
+        let mut job = None;
+        begin_own(e.arena(), label, strike, |j| {
+            job = Some(j);
+            true
+        })?;
+        Ok(job.unwrap())
+    }
+
+    fn begin_now(e: &mut Exec, label: u32, strike: i32) {
+        ask_own(e, label, strike).unwrap()(e).unwrap();
+    }
+
+    fn refusals(after: u64) -> Vec<u32> {
+        told(after).iter().filter(|t| t.0 == EVENT_REFUSED).map(|t| t.3[0]).collect()
+    }
+
+    #[test]
+    fn a_battle_begun_here_is_this_games_own_and_held_for_a_host() {
+        let _one = fresh();
+        let mut e = free_to_act();
+        let own = live(&e);
+        // a host's waits for Go and starts from its own seed; a guest's is its own affair and runs
+        for (host, strike) in [(true, 1i8), (false, 2), (true, 2), (false, 1)] {
+            crate::encounters::tests::put_table(&e);
+            assert!(arm(0x03) && hold(host));
+            e.mem().write(CACHED, 1u8);
+            ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+            begin_now(&mut e, LABEL, i32::from(strike));
+            assert_eq!((EXE.get(&e.mem()), SCENE_SLOT_INDEX.get(&e.mem())), (2, 4));
+            assert_eq!(e.mem().read::<u16>(super::super::ENCOUNT_TYPE), 0, "a random battle's type, not a story one's");
+            assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), strike);
+            assert!(live(&e) == own, "the player's own save is played on");
+            let before = super::super::status().battle;
+            process(&mut e);
+            assert_eq!(super::super::status().battle, before + 1, "tapped");
+            steps(&mut e, 3);
+            assert_eq!(STATUS.get(&e.mem()), if host { 0x16 } else { 1 }, "host {host}");
+            assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), -1, "the next battle is not forced");
+            if host {
+                assert!(go());
+                steps(&mut e, 2);
+                assert_eq!(STATUS.get(&e.mem()), 1);
+            }
+            end_battle(&mut e);
+            e.mem().write_bytes(SAVE_BLOCK, &own);
+            disarm();
+        }
+        assert_eq!(refusals(0), [0; 0]);
+        assert!(!ACTIVE.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn without_a_first_strike_the_games_own_word_stays() {
+        let _one = fresh();
+        let mut e = free_to_act();
+        assert!(arm(0));
+        for was in [-1i8, 1] {
+            e.mem().write(FIRST_ATTACK_SET, was);
+            begin_now(&mut e, LABEL, -1);
+            assert_eq!((EXE.get(&e.mem()), e.mem().read::<i8>(FIRST_ATTACK_SET)), (2, was));
+            EXE.set(&mut e.mem(), 0);
+            e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+            assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), was);
+        }
+    }
+
+    /// Each thing the player can be in the middle of, on the asking and again when the frame's boundary comes.
+    #[test]
+    fn no_battle_begins_while_the_player_is_in_the_middle_of_something() {
+        use crate::map_jump as at;
+        type Set = fn(&Exec, bool);
+        let _one = fresh();
+        let mut e = free_to_act();
+        assert!(arm(0));
+        let cases: [(&str, Refusal, Set); 14] = [
+            ("a battle", Refusal::InBattle, |e, on| STATUS.set(&mut e.mem(), i8::from(on))),
+            ("a battle asked for", Refusal::InBattle, |e, on| EXE.set(&mut e.mem(), i8::from(on))),
+            ("the game's lock", Refusal::Locked, |e, on| LABEL_LOCK.set(&mut e.mem(), on.into())),
+            ("the title", Refusal::Busy, |e, on| e.mem().write(at::CURRENT_MAP, if on { at::TITLE_MAP } else { 0x46 })),
+            ("no room", Refusal::Busy, |e, on| e.mem().write(at::CURRENT_MAP, if on { 0 } else { 0x46u32 })),
+            ("a menu", Refusal::Busy, |e, on| e.mem().write(at::MENU_ACTIVE_MASK, u32::from(on))),
+            ("a menu asked for", Refusal::Busy, |e, on| e.mem().write(at::MENU_RESERVE, if on { 1 } else { u32::MAX })),
+            ("a movie", Refusal::Busy, |e, on| e.mem().write(at::MOVIE_PLAYING, u32::from(on))),
+            ("the game's pause", Refusal::Busy, |e, on| e.mem().write(at::PAUSE_ON, u32::from(on))),
+            ("a room change", Refusal::Busy, |e, on| e.mem().write(at::JUMP_REQUEST, u32::from(on))),
+            ("a screen fade", Refusal::Busy, |e, on| e.mem().write(at::FADE_ACTIVE, if on { at::FADE_SLOT_MASK } else { 0 })),
+            ("a talk", Refusal::NoControl, |e, on| {
+                e.mem().write(CONTROL + 0x100, 1i16);
+                e.mem().write(CONTROL + 0x100 + at::TO_MSG_STATUS_OFF, 1i16);
+                e.mem().write(at::TO_MSG_WINDOWS, if on { CONTROL + 0x100 } else { 0 });
+            }),
+            ("a cutscene", Refusal::NoControl, |e, on| e.mem().write(CONTROL, if on { 0 } else { at::CTRL_CONTROL })),
+            ("an event's effect", Refusal::NoControl, |e, on| e.mem().write(at::MAGIC_HANDLE, if on { 3 } else { -1i32 })),
+        ];
+        let mut after = 0;
+        for (what, why, set) in cases {
+            set(&e, true);
+            assert_eq!(ask_own(&e, LABEL, 1).err(), Some(why), "{what}");
+            assert!(!ACTIVE.load(Ordering::Acquire), "{what}: something waits");
+            assert_eq!(refusals(after), [0; 0], "{what}: who asked was answered");
+            set(&e, false);
+            // free when it was asked for, and not any more when the boundary comes
+            let job = ask_own(&e, LABEL, 1).unwrap();
+            set(&e, true);
+            assert!(job(&mut e).is_err(), "{what}");
+            assert_eq!(refusals(after), [why as u32], "{what}");
+            after += 1;
+            assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), -1, "{what}");
+            assert!(!ACTIVE.load(Ordering::Acquire), "{what}");
+            set(&e, false);
+            assert_eq!(EXE.get(&e.mem()), 0, "{what}");
+        }
+        // and nothing was left behind that would stop the next one
+        begin_now(&mut e, LABEL, 1);
+        assert_eq!(EXE.get(&e.mem()), 2);
+    }
+
+    #[test]
+    fn a_battle_begins_only_armed_known_and_one_at_a_time() {
+        let _one = fresh();
+        let mut e = free_to_act();
+        assert_eq!(ask_own(&e, LABEL, -1).err(), Some(Refusal::Disarmed));
+        assert!(arm(0));
+        for strike in [-2, 3, i32::MIN] {
+            assert_eq!(ask_own(&e, LABEL, strike).err(), Some(Refusal::BadStart), "{strike}");
+        }
+        // the test game's own function takes any label of map 0x46, so it is the table that is asked
+        for label in [0, 4, 0x0046_0005, 0x0047_0004, 0x0046_0104, u32::MAX] {
+            assert_eq!(ask_own(&e, label, -1).err(), Some(Refusal::Game), "{label:#x}");
+        }
+        // on another player's save the battle would be nobody's
+        LENT.set(Some(true));
+        assert_eq!(ask_own(&e, LABEL, -1).err(), Some(Refusal::Pending));
+        LENT.set(Some(false));
+        let first = ask_own(&e, LABEL, -1).unwrap();
+        assert_eq!(ask_own(&e, LABEL, -1).err(), Some(Refusal::Pending));
+        let s = host_start();
+        assert_eq!(request(check(&s, None, 0).unwrap(), |_| unreachable!()), Err(Refusal::Pending));
+        // disarmed and armed anew: what was asked for before that is dropped
+        disarm();
+        assert!(arm(0));
+        assert!(first(&mut e).unwrap_err().contains("Disarmed"));
+        assert_eq!((EXE.get(&e.mem()), refusals(0)), (0, vec![2]));
+        // or, with another one asked for by then, without a word: it would be taken for that one's
+        let second = ask_own(&e, LABEL, -1).unwrap();
+        disarm();
+        assert!(arm(0) && hold(true));
+        let third = ask_own(&e, LABEL, 1).unwrap();
+        second(&mut e).unwrap();
+        assert_eq!((EXE.get(&e.mem()), refusals(1)), (0, vec![]));
+        // let go before it even started: it waits for nobody
+        assert!(go() && !go());
+        third(&mut e).unwrap();
+        e.mem().write(CACHED, 1u8);
+        ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+        process(&mut e);
+        steps(&mut e, 4);
+        assert_eq!(STATUS.get(&e.mem()), 1);
+        end_battle(&mut e);
+        crate::encounters::tests::put_table(&e);
+        // the game is gone: the next one is not "pending" for it
+        for _ in 0..2 {
+            assert_eq!(begin_own(e.arena(), LABEL, -1, |_| false), Err(Refusal::NoGame));
+        }
+        // a driven start that waits stops it too
+        assert_eq!(request(check(&s, None, 0).unwrap(), |_| true), Ok(()));
+        assert_eq!(ask_own(&e, LABEL, -1).err(), Some(Refusal::Pending));
+    }
+
+    #[test]
+    fn a_begun_battle_the_game_dropped_or_replaced_is_told() {
+        let _one = fresh();
+        let mut e = free_to_act();
+        assert!(arm(0) && hold(true));
+        // a room change takes the request back
+        begin_now(&mut e, LABEL, 2);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert_eq!(refusals(0), [0; 0], "it still waits");
+        EXE.set(&mut e.mem(), 0);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert_eq!((refusals(0), e.mem().read::<i8>(FIRST_ATTACK_SET)), (vec![10], -1));
+        // the game starts another one in its place, with a strike of its own
+        begin_now(&mut e, LABEL, 1);
+        e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 2]).unwrap();
+        assert_eq!(refusals(1), [10]);
+        assert_eq!(told(2).iter().map(|t| t.0).collect::<Vec<_>>(), [EVENT_START]);
+        // it has no file for it
+        end_battle(&mut e);
+        EXE.set(&mut e.mem(), 0);
+        e.mem().write(FIRST_ATTACK_SET, -1i8);
+        crate::encounters::tests::put_table(&e);
+        let n = told(0).len() as u64;
+        begin_now(&mut e, 0x0046_0009, 1);
+        process(&mut e);
+        assert_eq!((refusals(n), e.mem().read::<i8>(FIRST_ATTACK_SET)), (vec![9], -1));
+    }
+
+    /// Lane B611, review 2: a host's whole next arm between the tap's start and the hold. The battle's Start went with the
+    /// first arm, so nobody would ever say Go.
+    #[test]
+    fn a_battle_is_not_held_for_an_arm_that_came_after_its_start() {
+        let _one = fresh();
+        let mut e = in_field();
+        e.mem().write(CACHED, 1u8);
+        ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+        assert!(arm(0x01) && hold(true));
+        do_at(Moment::Tapped, || {
+            disarm();
+            assert!(arm(0x01) && hold(true));
+        });
+        e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+        assert!(drive().battle.is_none(), "held for nobody");
+        steps(&mut e, 3);
+        assert_eq!(STATUS.get(&e.mem()), 1, "the player's own");
+        // the next one is the new arm's
+        end_battle(&mut e);
+        e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+        steps(&mut e, 3);
+        assert_eq!(STATUS.get(&e.mem()), 0x16);
     }
 
     #[test]

@@ -3801,9 +3801,9 @@ still agree. FFXU starts, holds and restores; the mod decides who plays whom and
 2. The player turned on Settings › Mods › **Allow network mods**.
 3. The mod holds the battle: `acquire()`, which needs the first two only. One mod at a time does.
 
-Without them `acquire`, `arm`, `set_seats`, `apply_start`, `go`, `command`, `plain` and `abort` answer `false, why`, and
-`start_message`, `fiend` and `fiend_command`, which answer with a value, `nil, why`. `release` asks only whether the mod
-holds the battle (`false, why`).
+Without them `acquire`, `arm`, `set_seats`, `apply_start`, `begin`, `go`, `command`, `plain` and `abort` answer
+`false, why`, and `start_message`, `fiend` and `fiend_command`, which answer with a value, `nil, why`. `release` asks
+only whether the mod holds the battle (`false, why`).
 
 `supported`, `read_start`, `status` and `poll` only read, and ask for none of the three: any mod at `api = 61` or
 higher may call them. `read_start` reads the bytes it is given, and tells neither the save nor the random numbers in
@@ -3818,6 +3818,7 @@ them. `poll` gives a mod that does not hold the battle an empty list.
 | `bs.start_message{ battle =, flags =, seats = }` | host, after `starting`: the battle's Start as the protocol has it, or `nil, why`. `battle` is the number the players give it, `flags` the protocol's flag byte without the first strike, `seats[slot]` the player id of each actor. The random numbers and the save come from the game |
 | `bs.read_start(body)` | what a Start says, read-only: `{ battle, label, map, formation, flags, rules, first_strike, seats, playable, why }`, or `nil, why` when it is none. `playable` is false, with `why`, for rules this game does not know |
 | `bs.apply_start(body)` | guest: play it as soon as the game can. The player's own save is put away first; without that no battle starts |
+| `bs.begin(label [, first_strike])` | begin a battle of this game's own, on the player's own save: below |
 | `bs.go(battle)` | let the battle begin, once every game is `loaded`. It may come early. 0: whichever waits |
 | `bs.command(turn, actor, block [, gil [, options]])` | the command for an actor's turn, 72 bytes from another player |
 | `bs.plain(turn, actor [, options])` | the same with the choice left to the game: for a player whose time is up or who left |
@@ -3848,9 +3849,25 @@ Every event has `kind` and `battle` (0 while a host has not numbered it).
 | `ended` | `result` (`victory`, `escape`, `defeat`, `aborted`, `left`, `unknown`), `turn`, `hash` | the battle is over |
 | `restored` | `exit`, `spoils` (`gil`, `items[id]`, `ap[character]`) | a guest's own save is back, with what it won |
 | `fault` | `why` | the battle is shared no more. The player was told |
+| `refused` | `why` | the battle `begin` had answered `true` for did not begin after all |
 
 A `local` seat for a monster gives a `menu` event and no window, as the game has none for monsters: draw one from
 `bs.fiend`, then give the block to `bs.command` with `{ own = true }` and send it.
+
+**Beginning a battle.** `bs.begin(label, first_strike)` is for a battle that no step of the player's leads to: a fiend
+of the mod's own that touched somebody. `label` is `map * 65536 + formation`, as `ffxu.encounters.zone` gives it
+([API 63](#api-version-63)). `first_strike` is `"party"`, `"fiends"` or nil, where the game rolls for it as in any battle.
+It is a random battle to the game, and `ffxu.encounters.set` and `hold` do not touch it.
+
+- **Armed as `"host"`** the battle is shared as any other of this game's own: `starting` comes, and it waits for `go`.
+- **Armed as `"guest"`** it is this player's alone and no event tells of it, for rooms where everybody fights for
+  themselves.
+- `true` means that the game was asked. It answers `false, why` while nothing is armed, a battle is shared or on its
+  way, or the player is in a battle, a menu, a talk, a cutscene, a room load or a pause: another player's doing may
+  call for a battle at any moment of this one's. So it does for a label the game's tables do not have, and for a host
+  while `arm` would be refused.
+- The game looks once more in the moment the battle would begin. If the player opened a menu or left the room by then,
+  a `refused` event says so. Nothing is tried again.
 
 **What a player who commands a monster can do.** `bs.fiend(actor)` is `{ actor, moves, targets }`. Each of `moves` is
 `{ id, name, mp, usable, scope, targets }`: `scope` is `one`, `group`, `side`, `self` or `none`, and its `targets` are

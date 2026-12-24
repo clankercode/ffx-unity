@@ -27,7 +27,10 @@ namespace FFXU.Tests
         public Owner[] Seats = new Owner[FfxGame.BattleSyncSeats];
         /// <summary>Answers for the next calls, then the usual one again.</summary>
         public readonly Queue<string> BorrowRefusals = new Queue<string>();
-        public readonly Queue<Refusal> DriveRefusals = new Queue<Refusal>(), LateRefusals = new Queue<Refusal>();
+        public readonly Queue<Refusal> DriveRefusals = new Queue<Refusal>(), LateRefusals = new Queue<Refusal>(), BeginRefusals = new Queue<Refusal>();
+        /// <summary>The one battle this game knows by its label, and the battles of its own it was asked to begin.</summary>
+        public const uint KnownLabel = 0x00460004;
+        public readonly List<(uint Label, int Strike)> Begun = new List<(uint, int)>();
         public Reject SubmitAnswer;
         public readonly List<(uint Turn, uint Actor, uint Point, byte[] Block, int Gil)> Submitted = new List<(uint, uint, uint, byte[], int)>();
         /// <summary>Battles asked for without a borrow: none, ever.</summary>
@@ -89,9 +92,9 @@ namespace FFXU.Tests
             _taps.Add(new TapEvent { Seq = (ulong)_taps.Count + 1, Kind = kind, Battle = _battle, TurnNumber = _turn, A = a, B = b, C = c, MenuPoint = point });
 
         /// <summary>A battle of this game's own (a random one, say).</summary>
-        public void OwnBattle(uint scene = 0x00460005, uint rules = 1)
+        public void OwnBattle(uint scene = 0x00460005, uint rules = 1, int strike = -1)
         {
-            var s = new FfxGame.BattleSyncStart { Scene = scene, FirstStrike = -1, EncounterA = 1, EncounterB = 3, Rules = rules, Brnd = new uint[68], Rnd = 5, Rnd2 = 6, RandFixed = 7 };
+            var s = new FfxGame.BattleSyncStart { Scene = scene, FirstStrike = strike, EncounterA = 1, EncounterB = 3, Rules = rules, Brnd = new uint[68], Rnd = 5, Rnd2 = 6, RandFixed = 7 };
             for (uint i = 0; i < 68; i++) s.Brnd[i] = i * 3;
             Begin(s, (byte[])Save.Clone(), Held);
         }
@@ -222,6 +225,24 @@ namespace FFXU.Tests
                 if (!Borrowed) { Tell(TapEvent.Refused, (uint)Refusal.NotBorrowed); return; }
                 Save = block;
                 Begin(s, block, true);
+            });
+            return Refusal.None;
+        }
+
+        public Refusal Begin(uint label, int firstStrike)
+        {
+            Calls.Add("begin");
+            if (!Armed) return Refusal.Disarmed;
+            if (InBattle) return Refusal.InBattle;
+            if (BeginRefusals.Count > 0) return BeginRefusals.Dequeue();
+            if (label != KnownLabel) return Refusal.Game;
+            Begun.Add((label, firstStrike));
+            int armed = _disarms;
+            _jobs.Enqueue(() =>
+            {
+                if (!Armed || armed != _disarms) return;
+                if (LateRefusals.Count > 0) { Tell(TapEvent.Refused, (uint)LateRefusals.Dequeue()); return; }
+                OwnBattle(label, Rules, firstStrike);
             });
             return Refusal.None;
         }

@@ -181,6 +181,7 @@ It answers 0 when accepted, else why not. An accepted start can still fail, and 
 | 9 | the game did not take the battle |
 | 10 | the game cancelled it (a room change), or started another battle instead |
 | 11 | the player's own save block is not borrowed; nothing was written |
+| 12 | the player is in a talk, a cutscene or an event's effect ([begin](#beginning-a-battle-of-this-games-own) only) |
 
 Up to code 9 from the label call the live block and the first strike are as they were. After the game took the request
 (9 from `MsBattleExe`, and 10) the block stays: the save borrow puts the player's own back.
@@ -188,6 +189,23 @@ Up to code 9 from the label call the live block and the first strike are as they
 **Go/no-go 1: go** (2026-12-23). A recorded battle (developer save 7, battle 6, 13 turns) was started from its recording
 alone by a game on developer save 109, whose save differs in 5116 bytes, with other random streams. All 13 turn hashes
 were equal, on the virtual clock. Test: `tools/native.sh test linux --test battle_sync_drive -- --nocapture`.
+
+### Beginning a battle of this game's own
+
+`ffxu_battle_sync_begin(g, label, first_strike)` (lane mp-battle-api) asks the game for a battle by its label, on the
+player's own save and with the game's own random numbers. A host begins the battle of a visible fiend with it. To the game
+it is a random battle: `MsBattleLabelExe(label, 0, 0)`, as the desktop mod calls it for a touched fiend. From there on it is
+any battle of this game's own: tapped, held at the barrier under `ffxu_battle_sync_hold(g, 1)`, else played at once.
+
+- The label must be in the game's own encounter tables (`ffxu_battle_label_exists`).
+- `first_strike` 1 (the party), 2 (the monsters) or 0 (nobody) is forced as for a driven start, and what was set before is put back the
+  same way. With -1 nothing is written, and the game rolls for it.
+- **The player must be free to act**, since another player's touch can call for the battle at any moment: no battle, menu,
+  movie, pause, room change or screen fade (5, 6, 7), and the control in the player's hands: no message window, cutscene or
+  event effect (12). This is looked at when it is asked for, and again at the frame boundary right before the game is asked.
+- It is refused (8) while a driven start waits or another player's save is borrowed for one.
+- What goes wrong after a 0 is told by a `REFUSED` event, as for a driven start: 5 to 12 from the boundary, 9 when the game
+  has no file for the battle, 10 when the game dropped it or started another one.
 
 ### The load barrier
 

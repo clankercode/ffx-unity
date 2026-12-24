@@ -219,7 +219,8 @@ namespace FFXU.Tests
         public void AWrongArgumentIsAnErrorInTheMod()
         {
             foreach (string call in new[] { "bs.arm('boss')", "bs.set_seats{ [0] = 'mine' }", "bs.set_seats{ [31] = 'ai' }", "bs.set_seats{ x = 'ai' }", "bs.go(-1)", "bs.go(1.5)",
-                "bs.start_message{ save = 'x' }", "bs.start_message{ battle = -1 }", "bs.plain(1, 1, { mine = true })", "bs.command(1, 1, ('x'):rep(72), 0, { point = 0 })", "bs.poll(0)", "bs.command(1, 1)" })
+                "bs.start_message{ save = 'x' }", "bs.start_message{ battle = -1 }", "bs.plain(1, 1, { mine = true })", "bs.command(1, 1, ('x'):rep(72), 0, { point = 0 })", "bs.poll(0)", "bs.command(1, 1)",
+                "bs.begin()", "bs.begin('0x460004')", "bs.begin(1, 'ambush')", "bs.begin(1, 1)", "bs.begin(1, true)" })
             {
                 Clean();
                 Make();
@@ -241,6 +242,146 @@ namespace FFXU.Tests
             Update();
             Assert.That(Said("arm"), Is.EqualTo(new[] { "arm true" }));
             Assert.That((Game.Armed, Game.Rules, (uint)_host.Battle.Rules), Is.EqualTo((true, armed, armed)));
+        }
+
+        // ---- begin ------------------------------------------------------------------------------------------------------
+
+        /// <summary>A mod that arms as <paramref name="role"/>, then runs <paramref name="call"/> once, with the player free to
+        /// act unless <paramref name="scene"/> says else. Every update says what happened.</summary>
+        private void Begins(string call, string role = "host", int scene = 0, Action before = null)
+        {
+            Load("n = n + 1\nif n == 1 then say('arm', bs.arm(" + (role == null ? "nil" : "'" + role + "', 3") + ")) elseif n == 2 then say('begin', " + call + ") end\n"
+                + "for _, e in ipairs(bs.poll()) do say('event', e.kind, e.label, e.first_strike, e.rules, e.why) end", "n = 0");
+            Update();
+            _host.State.SceneBits = scene;
+            before?.Invoke();
+            Update();
+        }
+
+        [TestCase("", -1, "nil")]
+        [TestCase(", nil", -1, "nil")]
+        [TestCase(", 'party'", 1, "party")]
+        [TestCase(", 'fiends'", 2, "fiends")]
+        public void AHostBeginsABattleThatIsShared(string strike, int asked, string told)
+        {
+            Begins("bs.begin(0x460004" + strike + ")");
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin true" }));
+            Assert.That(Game.Begun, Is.EqualTo(new[] { (0x00460004u, asked) }));
+            Tick();
+            Update();
+            Assert.That(Said("event"), Is.EqualTo(new[] { "event starting 4587524 " + told + " 3 nil" }));
+            Assert.That((_host.Battle.Phase, Game.AtBarrier), Is.EqualTo((SharedBattle.Phases.Loading, true)), "it waits for the others");
+        }
+
+        /// <summary>In a room where everybody fights alone, whoever touches a fiend begins its battle, not only the host.</summary>
+        [Test]
+        public void AGuestBeginsABattleOfItsOwn()
+        {
+            Begins("bs.begin(0x460004, 'party')", "guest");
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin true" }));
+            Tick();
+            Game.Loaded();
+            Tick();
+            Update();
+            Assert.That((Game.InBattle, Game.AtBarrier, Game.Shared), Is.EqualTo((true, false, false)), "nobody is waited for");
+            Assert.That((_host.Battle.Phase, _host.Battle.Role), Is.EqualTo((SharedBattle.Phases.Armed, SharedBattle.Roles.Guest)));
+            Assert.That(Said("event"), Is.Empty);
+        }
+
+        [TestCase(ModScene.Battle, "in a battle")]
+        [TestCase(ModScene.Menu, "a menu is open")]
+        [TestCase(ModScene.Dialog, "somebody is talking")]
+        [TestCase(ModScene.Cutscene, "in a cutscene")]
+        [TestCase(ModScene.Loading, "a room is loading")]
+        [TestCase(ModScene.NoPlayer, "there is no player character")]
+        [TestCase(-1, "there is no player character")]
+        public void NoBattleBeginsWhileThePlayerIsInTheMiddleOfSomething(int scene, string why)
+        {
+            foreach (string role in new[] { "host", "guest" })
+            {
+                Begins("bs.begin(0x460004)", role, scene);
+                Assert.That(Said("begin"), Is.EqualTo(new[] { "begin false " + why }), role);
+                Assert.That(Game.Calls, Has.None.EqualTo("begin"), "the game is not even asked");
+                Clean();
+                Make();
+            }
+        }
+
+        [Test]
+        public void NoBattleBeginsInAPausedGame()
+        {
+            Begins("bs.begin(0x460004)", before: () => _host.State.Paused = true);
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin false the game is paused" }));
+            Assert.That(Game.Calls, Has.None.EqualTo("begin"));
+        }
+
+        [Test]
+        public void NoBattleBeginsWithoutBeingArmed()
+        {
+            Begins("bs.begin(0x460004)", null);
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin false " + SharedBattle.NotArmed }));
+            Assert.That(Game.Calls, Has.None.EqualTo("begin"));
+        }
+
+        /// <summary>A label is another player's word: none of these is an error in the mod.</summary>
+        [TestCase("0x460005", true)]
+        [TestCase("0", true)]
+        [TestCase("4294967295", true)]
+        [TestCase("-1", false)]
+        [TestCase("4587524.5", false)]
+        [TestCase("4294967296", false)]
+        [TestCase("4299554820", false)] // the known one and 2^32
+        [TestCase("1/0", false)]
+        [TestCase("0/0", false)]
+        public void ABattleNobodyKnowsIsRefused(string label, bool asked)
+        {
+            Begins("bs.begin(" + label + ")");
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin false this game does not know that battle" }));
+            Assert.That(Game.Calls.Contains("begin"), Is.EqualTo(asked), "only the game knows its tables");
+            Assert.That((Game.Begun.Count, _host.Battle.Phase), Is.EqualTo((0, SharedBattle.Phases.Armed)));
+        }
+
+        /// <summary>What the game itself says is what the mod hears.</summary>
+        [TestCase(FfxGame.BattleSyncRefusal.InBattle, "a battle runs")]
+        [TestCase(FfxGame.BattleSyncRefusal.Locked, "the game takes no battle now")]
+        [TestCase(FfxGame.BattleSyncRefusal.Busy, "a room change, a menu or a movie is in the way")]
+        [TestCase(FfxGame.BattleSyncRefusal.Pending, "another battle is on its way")]
+        [TestCase(FfxGame.BattleSyncRefusal.NoControl, "the player is in a talk or a cutscene")]
+        public void TheGamesOwnRefusalIsSaid(FfxGame.BattleSyncRefusal refusal, string why)
+        {
+            Begins("bs.begin(0x460004)", before: () => Game.BeginRefusals.Enqueue(refusal));
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin false " + why }));
+        }
+
+        /// <summary>The game looks again when it is about to begin: a menu may have opened in between.</summary>
+        [Test]
+        public void ABattleThatDoesNotBeginAfterAllIsTold([Values("host", "guest")] string role)
+        {
+            Begins("bs.begin(0x460004)", role, before: () => Game.LateRefusals.Enqueue(FfxGame.BattleSyncRefusal.Busy));
+            Assert.That(Said("begin"), Is.EqualTo(new[] { "begin true" }));
+            Tick();
+            Update();
+            Assert.That(Said("event"), Is.EqualTo(new[] { "event refused nil nil nil a room change, a menu or a movie is in the way" }));
+            Assert.That((_host.Battle.Phase, Game.Armed, Game.InBattle), Is.EqualTo((SharedBattle.Phases.Armed, true, false)));
+            Assert.That(_services.Toasts, Has.None.StartsWith("You play this battle alone now"));
+        }
+
+        [Test]
+        public void NoSecondBattleBeginsWhileOneIsShared()
+        {
+            Begins("bs.begin(0x460004)");
+            Tick();
+            Assert.That(_host.Battle.Begin(Game, 0x00460004, -1), Is.EqualTo("a shared battle runs"));
+            Assert.That(Game.Begun, Has.Count.EqualTo(1));
+        }
+
+        /// <summary>A host's battle would wait for a start that <c>start_message</c> then refuses. A guest's is its own affair.</summary>
+        [TestCase("host", "begin false the file mod Hard mode replaces game files")]
+        [TestCase("guest", "begin true")]
+        public void AConflictStopsAHostsBattleBeforeItWaits(string role, string said)
+        {
+            Begins("bs.begin(0x460004)", role, before: () => _services.Changer = "the file mod Hard mode replaces game files");
+            Assert.That(Said("begin"), Is.EqualTo(new[] { said }));
         }
 
         [Test]
@@ -689,7 +830,7 @@ namespace FFXU.Tests
             _host.LoadAll(_dir);
             Runs();
             Assert.That(Said("missing"), Is.EqualTo(new[] { "missing " }));
-            Assert.That(named, Is.EqualTo(new[] { "abort", "acquire", "apply_start", "arm", "command", "fiend", "fiend_command", "go", "plain", "poll", "read_start",
+            Assert.That(named, Is.EqualTo(new[] { "abort", "acquire", "apply_start", "arm", "begin", "command", "fiend", "fiend_command", "go", "plain", "poll", "read_start",
                 "release", "set_seats", "start_message", "status", "supported" }));
         }
     }
