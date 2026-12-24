@@ -29,10 +29,10 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
-        private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
+        internal static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>A copy of the mod under <paramref name="root"/> with <paramref name="main"/> for its main.lua.</summary>
-        private static string CopyMod(string root, string main)
+        internal static string CopyMod(string root, string main)
         {
             string folder = Path.Combine(root, "mods", Id);
             Directory.CreateDirectory(Path.Combine(folder, "lib"));
@@ -58,7 +58,7 @@ namespace FFXU.Tests
 
         private const uint Battle = 0x00070003;
 
-        private static byte[] Bytes(Action<BinaryWriter> write)
+        internal static byte[] Bytes(Action<BinaryWriter> write)
         {
             var stream = new MemoryStream();
             using (var w = new BinaryWriter(stream)) write(w);
@@ -66,20 +66,20 @@ namespace FFXU.Tests
         }
 
         /// <summary>The 13-byte message: kind, battle, A, B.</summary>
-        private static byte[] Small(byte kind, uint battle, uint a = 0, uint b = 0) =>
+        internal static byte[] Small(byte kind, uint battle, uint a = 0, uint b = 0) =>
             Bytes(w => { w.Write(kind); w.Write(battle); w.Write(a); w.Write(b); });
 
         /// <summary>A command: 86 bytes, its block's first byte the actor.</summary>
-        private static byte[] Cmd(uint battle, uint turn, byte actor, byte[] block = null, int gil = 0) => Bytes(w =>
+        internal static byte[] Cmd(uint battle, uint turn, byte actor, byte[] block = null, int gil = 0) => Bytes(w =>
         {
             w.Write((byte)4); w.Write(battle); w.Write(turn); w.Write(actor);
             w.Write(block ?? PlainBlock(actor)); w.Write(gil);
         });
 
-        private static byte[] PlainBlock(byte actor) { var b = new byte[0x48]; b[0] = actor; return b; }
+        internal static byte[] PlainBlock(byte actor) { var b = new byte[0x48]; b[0] = actor; return b; }
 
         /// <summary>An attack: one group, the command 0x3000 at the first monster.</summary>
-        private static byte[] AttackBlock(byte actor)
+        internal static byte[] AttackBlock(byte actor)
         {
             var b = PlainBlock(actor);
             b[3] = 1; b[9] = 0x30; b[0x12] = 0x10;
@@ -451,7 +451,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         /// A game as ffxu.battle_sync shows one, by the rules of API 61 (lane B611): a battle is a row of turns whose hash
         /// hangs on every command, so two games stay equal exactly as long as they play the same.
         /// </summary>
-        private sealed class Game
+        internal sealed class Game
         {
             public static readonly int[] Order = { 0, 1, 0x14, 2, 0, 1, 4, 0x15, 5 };
             /// <summary>What each call costs the mod's budget there.</summary>
@@ -465,7 +465,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public ModBudget Budget;
             /// <summary>FFXU's own word to the player: with every fault, whatever the mod says.</summary>
             public Action<string> Notice;
-            public bool Parity2 = true, Allowed = true, NoCues = true;
+            public bool Parity2 = true, Allowed = true, NoCues = true, FiendSeats = true;
             /// <summary>0: the game has not read its battle data yet.</summary>
             public uint DataHash = 0xFF0201;
             /// <summary>Why the game takes no battle now; why it cannot read a Start, or play one by its rules.</summary>
@@ -531,7 +531,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     // these four ask nobody whose the battle is
                     case "supported":
                         var t = new Table(Lua);
-                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = true; t["overdrives"] = false;
+                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = FiendSeats; t["overdrives"] = false;
                         if (DataHash != 0) t["data_hash"] = (double)DataHash;
                         return DynValue.NewTable(t);
                     case "status":
@@ -797,14 +797,14 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         }
 
         /// <summary>The mod's services with the toasts it raised.</summary>
-        private sealed class Services : ModNetServices, IModServices
+        internal sealed class Services : ModNetServices, IModServices
         {
             public readonly List<string> Toasts = new List<string>();
             void IModServices.Toast(string modId, string text, bool error) => Toasts.Add(text);
         }
 
         /// <summary>One player: a mod host over a link without a socket, and the game.</summary>
-        private sealed class Player : IDisposable
+        internal sealed class Player : IDisposable
         {
             public readonly uint Id;
             public readonly string Name;
@@ -890,7 +890,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         }
 
         /// <summary>A room on a relay that hands every message on in one order, the same for all.</summary>
-        private sealed class Table_ : IDisposable
+        internal sealed class Table_ : IDisposable
         {
             public readonly List<Player> Players = new List<Player>();
             public double Now = 1000;
@@ -904,9 +904,9 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             private ulong _seq;
 
             /// <summary>Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15.</summary>
-            public Table_(string dir, int count = 2, string settings = "{}", bool join = true, bool sync = true, Action<Player> before = null)
+            public Table_(string dir, int count = 2, string settings = "{}", bool join = true, bool sync = true, Action<Player> before = null, byte mode = CoopMode)
             {
-                Settings = settings;
+                (Settings, Mode) = (settings, mode);
                 _stores = Path.Combine(dir, "stores");
                 _mods = CopyMod(dir, (sync ? Prelude : "") + File.ReadAllText(Path.Combine(Bundled, Id, "main.lua")));
                 var names = new (uint, string)[] { (9, "Tidus"), (7, "Yuna"), (12, "Wakka"), (15, "Lulu") };
@@ -971,6 +971,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     var written = p.Dialer.All.SelectMany(c => c.Written).ToList();
                     foreach (byte[] b in written.Skip(p.Read))
                         if (b[0] == 0x06) Relay(p.Id, BitConverter.ToUInt32(b, 2), b[1], b.Skip(11).ToArray());
+                        else if (b[0] == 0x08) ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(p.Id, p.Name) { Ready = b[1], Role = b[2] }));
                         else if (b[0] == 0x17) Contexts.Add(Battle.Count + ":" + FakeRelay.Hex(b.Skip(7).ToArray()));
                         else if (b[0] == 0x05)
                         {
@@ -1018,7 +1019,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public void Dispose() { foreach (var p in Players) p.Dispose(); }
         }
 
-        private static uint U32(byte[] b, int at) => BitConverter.ToUInt32(b, at);
+        internal static uint U32(byte[] b, int at) => BitConverter.ToUInt32(b, at);
 
         [Test]
         public void ABattleIsSharedFromItsStartToItsEnd([Values(2, 3, 4)] int count, [Values(false, true)] bool takeTurns)
@@ -1471,7 +1472,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 
         // ---- the battle's window, and Co-op rooms in the lobby --------------------------------------------------------
 
-        private static string Shown(ModWindow w) => string.Join("\n", w.Items.Take(w.Count).Select(x => (x.Text + " | " + x.Value).TrimEnd(' ', '|')));
+        internal static string Shown(ModWindow w) => string.Join("\n", w.Items.Take(w.Count).Select(x => (x.Text + " | " + x.Value).TrimEnd(' ', '|')));
 
         [Test]
         public void TheBattlesWindowShowsWhoseTurnItIsAndGoesWithTheBattle()
@@ -1571,7 +1572,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         [Test]
         public void OnlyFfxusOwnCoopRoomsCanBeJoinedFromTheList()
         {
-            using var t = new Table_(_dir, 1, join: false);
+            using var t = new Table_(_dir, 1, join: false, before: p => p.Game.FiendSeats = false);
             var p = t["Tidus"];
             p.Coming.Enqueue(FakeRelay.RoomList(("BCDF", "Besaid", 4, 2, 8, false), ("GHJK", "Kilika", 1, 1, 4, false), ("LMNP", "Luca [FFXU]", 1, 1, 4, false),
                 ("QRST", "Zanarkand [FFXU]", 2, 1, 4, false)));
@@ -1617,7 +1618,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         // ---- floods, and everything going wrong at once --------------------------------------------------------------
 
         /// <summary>What a frame may take: a tenth of the steps a call is never stopped under stays for what no test thought of.</summary>
-        private const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
+        internal const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
 
         /// <summary>An announce with as many features as one may name, and another game's data each time.</summary>
         private static byte[] Announce_(int i) => Bytes(w =>
@@ -1628,7 +1629,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         });
 
         /// <summary>A Pose of 40 bytes in another room of the game.</summary>
-        private static byte[] PoseOf(int i) => Bytes(w =>
+        internal static byte[] PoseOf(int i) => Bytes(w =>
         {
             w.Write((byte)1); w.Write((uint)i); w.Write((ushort)300);
             foreach (float v in new[] { i % 1000, 0f, 0f, 0f, 30f }) w.Write(v);
