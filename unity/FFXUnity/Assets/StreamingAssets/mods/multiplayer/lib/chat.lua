@@ -425,11 +425,11 @@ end
 
 -- Another server, whose ids and numbers have nothing to do with the last one's. What was said can still be read.
 function talk:forget()
-  self.seen, self.order, self.next = {}, {}, 1
+  -- of each line seen, by its mid, its place in `order`; of a party's line there, in which of our rooms it was (their count)
+  self.seen, self.order, self.next, self.rooms, self.room = {}, {}, 1, {}, 0
   -- the last line held of World and of each region, by scope_key(); of which of them the relay has told us all up to there
   self.have, self.whole, self.catching = {}, {}, {}
   self.code, self.partner, self.partners, self.contacts = nil, nil, {}, {}
-  for _, line in ipairs(self.lines[PARTY]) do line.mid = nil end -- another line has that id there
 end
 
 -- World has one numbering of its lines, and so has each region.
@@ -459,12 +459,11 @@ function talk:closed()
   self.changed()
 end
 
--- We are in a room: its lines take the place of another one's. Theirs may come again when we go back.
+-- We are in a room: its lines take the place of another one's. Theirs may come again when we go back. (Nothing here goes
+-- by how many lines there are: a join takes most of a frame's work already.)
 function talk:joined(code)
   if code == self.code then return end
-  self.code = code
-  for _, line in ipairs(self.lines[PARTY]) do if line.mid then self.seen[line.mid] = nil end end
-  self.lines[PARTY] = {}
+  self.code, self.room, self.lines[PARTY] = code, self.room + 1, {}
   self.changed(PARTY)
 end
 
@@ -477,13 +476,15 @@ end
 -- A line of our own making, for this player alone.
 function talk:note(scope, text) add(self, scope, { text = text }) end
 
--- Did we see this line before? (Now we did.)
-local function known(self, mid)
-  if self.seen[mid] then return true end
-  local at = self.next
+-- Did we see this line before? (Now we did.) One of a party we have left since does not count: its lines are gone.
+local function known(self, mid, scope)
+  local room = scope == PARTY and self.room or nil
+  local at = self.seen[mid]
+  if at and self.rooms[at] == room then return true end
+  at = self.next
   local old = self.order[at]
   if old and self.seen[old] == at then self.seen[old] = nil end
-  self.order[at], self.seen[mid], self.next = mid, at, at % chat.SEEN + 1
+  self.order[at], self.seen[mid], self.rooms[at], self.next = mid, at, room, at % chat.SEEN + 1
   return false
 end
 
@@ -503,10 +504,10 @@ local take = {}
 function take.Said(self, m)
   local history = m.flags % 2 == 1
   if m.scope == WORLD or m.scope == REGION then follow(self, m.scope, m.region, m.seq, history) end
-  if known(self, m.mid) then return end
+  if known(self, m.mid, m.scope) then return end
   self:met(m.from, m.handle)
   if m.from ~= self.me and self:is_blocked(m.handle) then return end
-  local line = { text = m.text, mid = m.mid, from = m.from, to = m.to, mine = m.from == self.me, history = history }
+  local line = { text = m.text, from = m.from, to = m.to, mine = m.from == self.me, history = history }
   if m.from ~= 0 then line.handle, line.color = m.handle, m.color end
   if line.mine then
     local said = self.pending[m.cid]
