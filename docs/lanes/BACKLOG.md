@@ -60,6 +60,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.
   Fix: gate `classic()` singleton tests and `c_header_calls_the_library` with a lock/restore or test in a fresh process.
 
+## menu-instant-select (mod API 67): LANDED 0ac05e973 (lane 0e8c4b5ff)
+Owner request 2026-12-24: instant, zero-cursor-sound menu index selection and triggering, plus Lua API 67
+(`ffxu.game_menu.state/select/trigger`). Wires both the Airship destination list and top menu (`hiku2100` worker 9,
+table-driven in `native/ffx-unity-core/src/menu_select.rs`; `cursor_sound.rs` recognises airship SFX `0x47`), cutting
+Airship row-18 selection from 1.71 s to 0.04–0.08 s with 0 direction keys and 0 cursor-move sounds. One Opus 5.6 xhigh
+independent review round: pass (`land`, 0 blockers, 0 majors, 4 minors at `e16033b64`). Batch 281 POSTLAND OK: EditMode
+994/993/0/1.
+Follow-ups (in active lane `menu-instant-select-lists`): R1 minors 1–4 (`ModRuntime.SelectGameMenu` `AirshipList`-only
+board routing and pause/capture refusal; `AirshipMapBoardHost` `first`/`visible` overlay; `docs/modding.md` `api = 66`
+wording & quiet-walk comment) plus extending instant zero-sound selection to general engine `MenuList` / core game menus.
+
 ## B610 mod-ui-repairs: LANDED 138e3a63d (lane 8d55b9bdc)
 Fixes all 14 plugin UI review faults (R1–R14: blank chart redraws, `ui.set` on tabs/cards/charts, disabled sections, mouse
 wheel & pad input leaks to cameras/game, `on_key` double-fire, keypad digits in Auto-run search, drag under minimap, resize
