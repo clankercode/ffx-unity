@@ -1,7 +1,7 @@
 -- FFXU's own Lua mod (lanes B604 and B605, API 60): multiplayer over an ffx-multiplayer relay: the lobby and presence.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
--- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place)
--- and the window (lib/lobby). Nothing connects before the player presses Connect.
+-- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
+-- the marks on the map (lib/marks) and the window (lib/lobby). Nothing connects before the player presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
@@ -9,6 +9,7 @@ local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
 local Avatars = require("lib.avatars")
+local Marks = require("lib.marks")
 local Place = require("lib.place")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
@@ -26,7 +27,7 @@ local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- place's name if it still fits. What finds no room in a few frames running gets it: the next frame takes less from the
 -- link (`behind`).
 -- PRESENCE is what a frame in a room takes in any case: our own pose and place sent, and all the small things.
-local MOST_WORK, PRESENCE = 17650, 2300
+local MOST_WORK, PRESENCE = 17450, 2300
 -- To read a pose and move its figure, shown or hidden by it too; a place's name; to look for them, a member; to look at all
 -- the figures when any member changed or we are somewhere else, and that a member.
 local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
@@ -50,6 +51,7 @@ local put_off, owed, behind = 0, 0, 0
 local PATIENCE = 3
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
+local marks -- the arrows of the others on the map
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
@@ -123,6 +125,7 @@ function on.joined()
   announce:reset()
   sender:reset()
   avatars:reset()
+  marks:reset()
   whereabouts:reset(ffxu.state.room.id)
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
@@ -151,6 +154,7 @@ function on.left(why, name)
   handover:reset()
   announce:reset()
   avatars:reset()
+  marks:reset()
   whereabouts:reset()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
@@ -179,6 +183,7 @@ function on.member_joined(member)
 end
 function on.member_left(member, why)
   avatars:drop(member.id)
+  marks:drop(member.id)
   whereabouts:drop(member.id)
   ffxu.log(member.name .. " " .. why)
 end
@@ -197,6 +202,7 @@ announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
+marks = Marks.new(room, avatars)
 room:open(Place.CHANNEL, Place.KIND, Place.MOST)
 whereabouts = Place.new(room, send, function() lobby:changed() end)
 ffxu.on("room_enter", function(id)
@@ -459,8 +465,14 @@ local function presence(now, work, most_work)
   owed = 0
   if not room:joined() or room.replaying then return work end
   -- (`leaving` alone does not tell: any refusal of the relay's ends it, and the room may still be one of shared battles)
-  if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then avatars:reset() return work end
+  if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then
+    avatars:reset()
+    marks:hide()
+    return work
+  end
   local at = ffxu.state.room
+  local marking = marks:cost()
+  most_work = most_work - marking -- the poses leave the marks their part
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
   local pose = room:waits(Pose.CHANNEL) and seeking + POSE or 0
@@ -476,6 +488,10 @@ local function presence(now, work, most_work)
   end
   local n = room:waits(Place.CHANNEL) and work + seeking + PLACE <= most_work and 1 or 0
   work = work + (seeking + PLACE) * n
+  if marks.active or next(avatars.figures) then
+    work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking)
+    owed = owed + marks.owed
+  end
   whereabouts:tick(now, at, n)
   sender:tick(now, ffxu.state, lobby:typing(now), avatars:ours(lobby.avatar))
   return work
