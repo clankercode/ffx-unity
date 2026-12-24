@@ -299,7 +299,8 @@ function commands.dm(self, rest)
     return false -- the line stays until one is picked
   end
   self.talk:write_to(one.id, one.handle)
-  self:pick(DM)
+  -- not pick(), which draws: a line that took frames to tidy ends in a step of work() that has no room for that
+  self.scope, self.back, self.unread[DM], self.looking, self.dirty = DM, 0, nil, false, true
   if text ~= "" and not self.talk:say(DM, text, self.talk.partner) then return "The link takes nothing now: try again." end
 end
 function commands.block(self, rest)
@@ -535,7 +536,8 @@ function ui:act(id)
   end
   if id == "earlier" then
     local lines = self.talk.lines[self.scope]
-    self.back = math.min(#lines - self.first + 1, #lines - 1)
+    -- (the page on the screen may be another scope's, or lines that went: then this one's newest)
+    self.back = math.max(0, math.min(#lines - self.first + 1, #lines - 1))
   else self.back = 0 end
   self:draw(ffxu.clock.ms())
 end

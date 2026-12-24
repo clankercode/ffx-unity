@@ -1052,6 +1052,96 @@ namespace FFXU.Tests
             Assert.That(p.Chat().Count(h => h.StartsWith("12", StringComparison.Ordinal)), Is.EqualTo(16), "each of them went out");
         }
 
+        /// <summary>The most the relay lets a room say at once (its party and region bursts, 5 and 3 lines a member, and World's 10), everybody walking on.</summary>
+        private static byte[][] Burst(FakeRelay.Member[] more, ref ulong seq)
+        {
+            ulong q = seq;
+            byte[] Line(byte scope, int n) => Said(scope, q, "a line of words", more[n % more.Length].Id, more[n % more.Length].Name, region: scope == Region ? (byte)3 : (byte)0, seq: q++);
+            var all = Enumerable.Range(0, 5 * more.Length).Select(n => Line(Party, n)).Concat(Enumerable.Range(0, 10).Select(n => Line(World, n)))
+                .Concat(Enumerable.Range(0, 3 * more.Length).Select(n => Line(Region, n))).ToArray();
+            seq = q;
+            return all;
+        }
+
+        /// <summary>
+        /// A /dm that takes frames to tidy, to somebody met, drew the window in the step that finished it, which nothing
+        /// counted: 20,170 steps in a full room, and the mod was stopped. <paramref name="extra"/>: poses one member sends a frame besides.
+        /// </summary>
+        [Test]
+        public void ALongDmWrittenInAFullRoomsBurstsStaysUnderTheFreeSteps([Values(0, 9)] int extra, [Values(16, 33, 66)] int ms)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
+            p.Join("BCDF", more);
+            p.Place(20);
+            p.Frames(220);
+            ulong seq = 1;
+            for (int i = 0; i < 28; i++) p.Say(Enumerable.Range(0, 8).Select(n => Said(3, seq, "see you by the lake at noon", more[(i + n) % 6].Id, more[(i + n) % 6].Name, seq: seq++, to: 9)).ToArray());
+            p.Frames(40);
+            p.Key();
+            p.Chat();
+            p.MostSteps = 0;
+            var sent = new List<string>();
+            double walked = 0;
+            for (int i = 0; i < 40 * 16; i++)
+            {
+                var bodies = new List<byte[]>();
+                if ((walked += ms * 15 / 1000.0) >= 1) { walked--; bodies.AddRange(more.Select(m => PoseOf(m.Id, seq++))); }
+                bodies.AddRange(Enumerable.Range(0, extra).Select(_ => PoseOf(more[0].Id, seq++)));
+                if (i % 40 == 0) bodies.AddRange(Burst(more, ref seq));
+                int round = i / 40;
+                if (i % 40 == 1 + round % 8)
+                {
+                    var to = more[round % 6];
+                    string text = string.Concat(Enumerable.Repeat("\u00e9 ", 30 + 2 * round));
+                    p.Pick("scope", "0");
+                    p.Type("/dm " + to.Name + " " + text);
+                    p.Enter();
+                    sent.Add(SayHex(3, (uint)round + 1, text.TrimEnd(), to.Id));
+                }
+                p.Dialer.Say(p.Link, bodies.ToArray());
+                p.Frame(ms);
+            }
+            p.Frames(60);
+            TestContext.Out.WriteLine($"long /dm lines in bursts, 16 in the room, {extra} poses more, {ms} ms: most {p.MostSteps} steps");
+            Assert.That(p.Chat().Where(h => h.StartsWith("12", StringComparison.Ordinal)), Is.EqualTo(sent), "each went out, to the one it names");
+            Assert.That(p.Item("head").Text, Does.StartWith("With " + more[15 % 6].Name), "and the DM page is open");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+        }
+
+        /// <summary>
+        /// The window is drawn a moment after a queued /dm turned to the DM page, and after a join emptied the party's: a click on
+        /// Earlier in between counted from a line of the page still on the screen, and the mod stopped at a line that is not there.
+        /// </summary>
+        [Test]
+        public void EarlierOnAPageThatIsAboutToChangeTurnsNoFurtherThanItsLines([Values] bool join)
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            for (int i = 0; i < 60; i++) p.Say(Said(Party, (ulong)i + 1, "line " + i));
+            p.Frames(20);
+            if (join) p.Dialer.Say(p.Link, Player.Room("BCDG"), FakeRelay.ReplayDone(0));
+            else
+            {
+                p.Type("/dm Yuna " + string.Concat(Enumerable.Repeat("\u00e9 ", 30)));
+                p.Enter();
+            }
+            var tabs = p.Item("todo").Tabs;
+            Assert.That(tabs.Select(t => t.Id), Does.Contain("earlier"));
+            int frames = 0;
+            string Scope() => p.Mod.Script.DoString("local t = require('lib.chat').talk return (t.partner and 'dm' or '') .. (#t.lines[0] == 0 and 'empty' or '')").String;
+            while (Scope() == "" && frames++ < 60) p.Frame(1);
+            Assert.That(frames, Is.LessThan(60));
+            Assert.That(p.Item("todo").Tabs, Is.SameAs(tabs), "not drawn yet");
+            p.Pick("todo", "earlier");
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Does.Contain("Nothing said here yet."));
+        }
+
         /// <summary>Still being tidied when the session ends: it is not sent in the next one, where a DM's id may be somebody else's.</summary>
         [Test]
         public void ALineThatWaitsIsNotSentInAnotherSession()
