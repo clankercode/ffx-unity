@@ -1000,6 +1000,20 @@ end
             Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("", "3")), "the fake game stops the test at a borrow of either");
         }
 
+        /// <summary>A look that was begun, and then there was nothing to spare for a second: it is as old as its beginning.</summary>
+        [Test]
+        public void ALookThatWasLeftHalfDoneIsBegunAgain()
+        {
+            var lua = Lua(People + "for i = 6, 62 do put(i, 0x2100 + i) end");
+            Join(lua);
+            Hear(lua, From(7, Scene(1, 7, 0, Three, Four, Five)));
+            lua.DoString("for most = 3000, 6000, 20 do now = now + 1 mirror:tick(state, most) if mirror.view then break end end");
+            Assert.That((Get(lua, "mirror.view ~= nil"), Calls(lua)), Is.EqualTo(("true", "")), "half done");
+            lua.DoString("put(3, 0x2099) actors[1].player, actors[3].player = false, true for i = 1, 100 do now = now + 10 mirror:tick(state, 0) end");
+            Run(lua, 300);
+            Assert.That(Calls(lua), Is.EqualTo("b5"), "the fake game stops the test at a borrow of 3 or 4");
+        }
+
         [Test]
         public void OneSceneAtATime()
         {
@@ -1757,6 +1771,19 @@ end
             for (int i = 0; i < 500; i++) { byte slot = (byte)(6 + i % 30); Hear(lua, Pose(5, slot, (ushort)(0x2017 + slot))); Walk(lua, 10); }
             Assert.That(double.Parse(Get(lua, "looks")), Is.InRange(10, 50), "another one every frame: ten times a second at most, for 5 s");
             Assert.That(Calls(lua).Split(',').Length, Is.GreaterThan(100), "and they do change");
+        }
+
+        [Test]
+        public void ALookForAFriendThatWasLeftHalfDoneIsBegunAgain()
+        {
+            var lua = Village("for i = 6, 62 do put(i, 0x2100 + i) end");
+            Join(lua, 5);
+            Hear(lua, Pose(5, 4, 0x2018));
+            lua.DoString("room:newest(Pose.CHANNEL, heard) for most = 2000, 6000, 20 do now = now + 1 possess:tick(state, most) if possess.view then break end end");
+            Assert.That((Get(lua, "possess.view ~= nil"), Calls(lua)), Is.EqualTo(("true", "")), "half done");
+            lua.DoString("put(4, 0x2099) for i = 1, 80 do now = now + 10 possess:tick(state, 0) end");
+            Walk(lua, 300);
+            Assert.That((Calls(lua), Now(lua)), Is.EqualTo(("", Ourselves)), "the fake game stops the test at a borrow of 4");
         }
 
         [Test]

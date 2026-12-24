@@ -132,7 +132,7 @@ local LIST = LISTING + LISTING_EACH * LIST_MOST
 local CASTING, FINDING, CHOOSING = 36, 36, 50 -- to go through that list, for each of them
 local READING, WRITING, SENDING, PAYING = 270, 400, 1300, 620 -- an actor, an actor, a frame, an End
 -- API 69 charges 24 for a pose, 32 for a borrow and 8 for a release; the rest is ours and the adapter's.
-local POSING, BORROWING, GIVING, ENDING = 260, 170, 75, 750
+local POSING, BORROWING, GIVING, ENDING = 260, 170, 75, 800
 local BIGGEST = CHOOSING * LIST_MOST -- the most that is done in one piece
 
 -- room: a lib/room.lua room with the channel opened (CHANNEL, KIND, MOST). deps, the game's side (lane mp-scene-actors):
@@ -149,7 +149,7 @@ local BIGGEST = CHOOSING * LIST_MOST -- the most that is done in one piece
 --   lead(member id, row): the member's own character, which no person of ours plays: their figure does. nil: no more.
 --   clock_ms(), and send(message): true when the link took it.
 function mirror.new(room, deps)
-  local self = setmetatable({ room = room, deps = deps, sources = {}, borrowed = {}, wait = {} }, mirror)
+  local self = setmetatable({ room = room, deps = deps, sources = {}, borrowed = {}, wait = {}, ticks = 0 }, mirror)
   self.hear = function(member, body) self:heard(member, body) end
   return self
 end
@@ -277,6 +277,8 @@ local MENU_MS = 500
 -- Nobody is asked by an older look at the room than FRESH_MS (it may take a few ticks itself): they may be somebody else, or
 -- the player's, by now.
 local LATER_MS, MISSING_MS, FRESH_MS = 2000, 1000, 200
+-- A look that is not done by then is begun again, unless the game is so slow that this is fewer ticks than it may take.
+local LOOK_TICKS = 3
 
 local function give_back(self, slot)
   self.deps.release(slot)
@@ -333,10 +335,10 @@ end
 -- is what there is of it. Answers the work left: when it is done, enough to borrow somebody, however slow the game runs.
 local function look(self, now, work)
   local view = self.view
-  if not view or now - view.ms > LATER_MS then
+  if not view or now - view.ms > FRESH_MS and self.ticks > view.tick + LOOK_TICKS then
     self.view, self.cast = nil, nil -- (nobody is asked by the old one while there is no room for another)
     if work < LIST then return work end
-    view = { actors = self.deps.actors(), at = 0, cast = {}, ms = now }
+    view = { actors = self.deps.actors(), at = 0, cast = {}, ms = now, tick = self.ticks }
     self.view, work = view, work - LISTING - LISTING_EACH * #view.actors
   end
   local actors, cast, from = view.actors, view.cast, view.at
@@ -469,7 +471,7 @@ function mirror:tick(state, most)
     work = work - let_go(self)
     self.here, self.sources, self.cast, self.wait = here, {}, nil, {}
   end
-  self.now = now
+  self.now, self.ticks = now, self.ticks + 1
   if room:waits(mirror.CHANNEL) then
     work = work - SEEKING * room:count()
     work = work - HEARD * room:newest(mirror.CHANNEL, self.hear, work >= HEARING * HEARD + BIGGEST and HEARING or 1)
