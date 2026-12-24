@@ -132,6 +132,7 @@ local HEARD, BORROWING = 450, 70 -- one of the HEARING; to borrow somebody, besi
 --     has them) or not in that slot now.
 --   pose(slot, row): what they are to look like at row.t (ms, the relay's clock): true, or false when they are not ours any
 --     more, because their own script took them, or they are gone. FFXU plays the rows out and moves them every frame.
+--     row.loops: the rounds left, 0 for ever; 1 whenever row.held, so that the clip stands still where it ended.
 --   release(slot), release_all(): gives one or all of the scene's back, as they were. For somebody who is not borrowed: nothing.
 --   lead(member id, row): the member's own character, which no person of ours plays: their figure does. nil: no more.
 --   clock_ms(), and send(message): true when the link took it.
@@ -318,6 +319,8 @@ end
 -- { id, frame: the last one they were in }.
 local function play(self, now, id, row, frame)
   local slot, deps, borrowed = row.slot, self.deps, self.borrowed
+  -- A clip that is over comes with 0 loops, which is "for ever" to the game: with one round left it stops on its last frame.
+  if row.held then row.loops = 1 end
   if row.lead then
     if frame.lead then return end
     self.lead, frame.lead = id, true
