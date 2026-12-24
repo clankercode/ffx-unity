@@ -2271,6 +2271,69 @@ namespace FFXU.Tests
             Assert.That(p.Kept(Party).Last(), Is.EqualTo("* No longer blocked: yuna."));
         }
 
+        /// <summary>
+        /// The store's file can be edited by hand. What is no name in the list of blocks counts for nothing: a /block of such a one ended
+        /// in "attempt to index a boolean value", and the mod stopped. And how many there are is counted, not believed.
+        /// </summary>
+        [Test]
+        public void WhatIsNoNameInTheStoredBlockListIsIgnored([Values("true", "42", "{}", "{ 'Yuna' }")] string entry)
+        {
+            using (var p = new Player(_dir))
+            {
+                p.Mod.Script.DoString("ffxu.store.chat_blocked = { yuna = " + entry + ", auron = 'Auron', [1] = 'Wakka' } ffxu.store.chat_blocked_count = 99999");
+                p.Frames(5);
+            }
+            using (var p = new Player(_dir))
+            {
+                object Of(string lua) => p.Mod.Script.DoString("local t = require('lib.chat').talk return " + lua).ToObject();
+                Assert.That((Of("t:heard_of('Yuna')"), Of("t:is_blocked('Yuna')")), Is.EqualTo(((object)null, (object)false)));
+                Assert.That((Of("t:heard_of('AURON')"), Of("t:is_blocked('AURON')")), Is.EqualTo(((object)"Auron", (object)true)));
+                p.Frames(20);
+                p.Key();
+                p.Pick("scope", "0");
+                Submit(p, "/block yuna");
+                Assert.That(p.Mod.Running, Is.True, p.Mod.Error);
+                Assert.That(p.Kept(World).Concat(p.Kept(Party)).Last(), Is.EqualTo("* Nobody named yuna was met yet: nobody is blocked. Who lists the players."));
+                p.Join();
+                p.Say(Said(Party, 1, "hello"));
+                Assert.That(p.Kept(Party).Last(), Is.EqualTo("Yuna: hello"), "not blocked");
+                Submit(p, "/block yuna");
+                Assert.That(p.Kept(Party).Last(), Is.EqualTo("* Blocked Yuna."), "the list is not full");
+                Submit(p, "/unblock yuna");
+                Submit(p, "/unblock auron");
+                Assert.That(p.Kept(Party).Last(), Is.EqualTo("* No longer blocked: auron."));
+                // and the room that is left is the list's own
+                BlockMany(p, room: 1);
+                Submit(p, "/block yuna");
+                Assert.That(p.Kept(Party).Last(), Is.EqualTo("* Blocked Yuna."), "the 256th");
+                p.Say(Said(World, 2, "me", from: 30, handle: "Rikku"));
+                Submit(p, "/block rikku");
+                Assert.That(p.Kept(Party).Last(), Is.EqualTo("* Your block list is full."));
+            }
+        }
+
+        /// <summary>A stored list of any length is counted a part a frame, a block made in the meantime included.</summary>
+        [Test]
+        public void ALongStoredBlockListIsCountedOverFrames([Values(0, 1, 2)] int blockedAfter)
+        {
+            using (var p = new Player(_dir))
+            {
+                p.Mod.Script.DoString("local t = {} for i = 1, 1500 do t['n' .. i] = i % 6 == 0 and 'N' .. i or i % 2 == 0 end ffxu.store.chat_blocked, ffxu.store.chat_blocked_count = t, -5");
+                p.Frames(5);
+            }
+            using (var p = new Player(_dir))
+            {
+                var talk = "local t = require('lib.chat').talk ";
+                p.Mod.Script.DoString(talk + "for i = 1, " + blockedAfter + " do local why = t:block('Early ' .. i, true) if why then error(why) end end");
+                p.Join("BCDF", Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray());
+                p.Frames(80);
+                int left = 256 - 250 - blockedAfter;
+                Assert.That(p.Mod.Script.DoString(talk + "for i = 1, 300 do if t:block('Late ' .. i, true) then return i - 1 end end").Number, Is.EqualTo(left));
+                Assert.That(p.Mod.Script.DoString(talk + "local n = 0 for _, name in pairs(t.blocked) do n = n + (type(name) == 'string' and 1 or 1000) end return n").Number, Is.EqualTo(256));
+                Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            }
+        }
+
         /// <summary>All four scopes full: what a block looks through is over 800 lines.</summary>
         [Test]
         public void ABlockWithAllScopesFullStaysUnderTheFreeSteps()

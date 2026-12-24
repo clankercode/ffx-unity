@@ -356,10 +356,10 @@ function chat.new(send, changed)
   chat.talk = setmetatable({ send = send, changed = changed or function() end, on = false, asked = false, able = false, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
   chat.talk.unswept, chat.talk.names, chat.talk.named = {}, {}, 0
-  -- The names blocked, across restarts: the handle by the name in lower case. The store keeps the table as it is used, and how
-  -- many there are, so that loading the mod, a block and its end walk no list, however long it is.
-  if type(ffxu.store.chat_blocked) ~= "table" then ffxu.store.chat_blocked, ffxu.store.chat_blocked_count = {}, 0 end
-  chat.talk.blocked = ffxu.store.chat_blocked
+  -- The names blocked, across restarts: the handle by the name in lower case. The store keeps the table as it is used, so that
+  -- loading the mod, a block and its end walk no list, however long it is: count_blocks() does, over the first frames.
+  if type(ffxu.store.chat_blocked) ~= "table" then ffxu.store.chat_blocked = {} end
+  chat.talk.blocked, chat.talk.uncounted, chat.talk.block_count = ffxu.store.chat_blocked, true, 0
   chat.talk:strangers()
   chat.talk:forget()
   return chat.talk
@@ -418,25 +418,37 @@ function talk:write_to(id, handle)
   self.partners[#self.partners + 1] = self.partner
 end
 
-function talk:is_blocked(handle) return self.blocked[handle:lower()] ~= nil end
+-- (The store is a file that can be edited: what is no text in it is no name.)
+function talk:is_blocked(handle) return type(self.blocked[handle:lower()]) == "string" end
 
 -- The handle of a name in any case, when we met it, in an earlier session too: its lines may still be there to be read.
-function talk:heard_of(name) return self.names[name:lower()] or self.blocked[name:lower()] end
+function talk:heard_of(name) return self.names[name:lower()] or self:is_blocked(name) and self.blocked[name:lower()] or nil end
+
+-- Counts the names blocked, `most` more of them, and takes out what is none; `uncounted` until all are.
+function talk:count_blocks(most)
+  local blocked, key, name = self.blocked, self.counted_to, nil
+  for _ = 1, most do
+    key, name = next(blocked, key)
+    if key == nil then self.uncounted = false return end
+    if type(key) == "string" and type(name) == "string" then self.block_count = self.block_count + 1 else blocked[key] = nil end
+  end
+  self.counted_to = key
+end
 
 -- Blocks a name or lifts its block, here and across restarts. Nil, or why not.
 function talk:block(handle, on)
   local name = handle:lower()
-  local was, count = self.blocked[name] ~= nil, tonumber(ffxu.store.chat_blocked_count) or 0
+  local was = self:is_blocked(name)
+  if on and not was and self.block_count >= BLOCKS then return "Your block list is full." end
+  if not on and not was then return handle .. " is not blocked." end
+  self.blocked[name], self.block_count = on and handle or nil, self.block_count + (on and 1 or 0) - (was and 1 or 0)
+  if self.uncounted then self.counted_to, self.block_count = nil, 0 end -- the list is another one: from its start again
   if on then
-    if not was and count >= BLOCKS then return "Your block list is full." end
-    self.blocked[name], ffxu.store.chat_blocked_count = handle, was and count or count + 1
     for scope in pairs(self.lines) do self.unswept[scope] = true end
     if self.known[name] then self:met(self.known[name].id, handle) end
     for i = #self.partners, 1, -1 do if self.partners[i].handle:lower() == name then table.remove(self.partners, i) end end
     if self.partner and self.partner.handle:lower() == name then self.partner = nil end
   else
-    if not was then return handle .. " is not blocked." end
-    self.blocked[name], ffxu.store.chat_blocked_count = nil, count - 1
     local ids = self.told[name] or {}
     for i = #ids, 1, -1 do
       if self.send({ type = "Block", id = ids[i], on = 0 }) then self.blocks[table.remove(ids, i)] = nil end
