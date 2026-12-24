@@ -3,8 +3,14 @@
 //
 // Header block: native/include/ffx_unity_core.h.
 
-//! Random battles as a mod may steer them.
-use super::with_game;
+//! Random battles as a mod may steer them, and a room's formations.
+use std::ffi::c_char;
+
+use serde_json::json;
+
+use super::classic::boundary;
+use super::{with_game, write_json};
+use crate::classic::classic;
 use crate::encounter_gate::{self, Status};
 use crate::game::Game;
 
@@ -30,4 +36,32 @@ pub unsafe extern "C" fn ffxu_encounters_status(g: *mut Game, out: *mut Status) 
             1
         })
     }
+}
+
+/// Room `room`'s random battles as the game's own tables have them now, as JSON: `{"ready":false}` before they are read
+/// or without the archive, else `ready`, `map` (0: the room has none) and `groups`: each `map`, `rate`, `level` and
+/// `formations` (`id`, `weight`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_encounter_zone(g: *mut Game, room: i32, buf: *mut c_char, cap: u32) -> i32 {
+    let shared = unsafe { with_game(g, |g| g.shared()) };
+    boundary(-1, || {
+        let entrances = u16::try_from(room).ok().and_then(|r| classic().room_entrances(r));
+        let value = match (shared, entrances) {
+            (Some(s), Some(entrances)) if crate::encounters::ready(s.arena()) => {
+                let (map, groups) = crate::encounters::zone_of(s.arena(), &entrances).unwrap_or_default();
+                let groups: Vec<_> = groups
+                    .iter()
+                    .map(|g| {
+                        let formations: Vec<_> =
+                            g.formations.iter().map(|(id, weight)| json!({"id": id, "weight": weight})).collect();
+                        let level = crate::encounters::level_of(&g.file).unwrap_or_default();
+                        json!({"map": g.map, "rate": g.rate, "level": level, "formations": formations})
+                    })
+                    .collect();
+                json!({"ready": true, "map": map, "groups": groups})
+            }
+            _ => json!({"ready": false}),
+        };
+        unsafe { write_json(buf, cap, &value) }
+    })
 }

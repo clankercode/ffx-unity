@@ -32,6 +32,9 @@ namespace FFXU.Tests
                 if (!Hold) { Started++; return; }
                 Now.Held++; Now.Label = label; Now.Left = 8;
             }
+            public FfxGame.EncounterZone Zone;
+            public int Asked = -1;
+            public FfxGame.EncounterZone EncounterZone(int room) { Asked = room; return Zone; }
             public void Release()
             {
                 if (Now.Left > 0) Started++;
@@ -383,6 +386,60 @@ namespace FFXU.Tests
             Assert.That(_services.Started, Is.Zero);
             _host.PollEncounters();
             Assert.That((_services.Off, _services.Hold, _services.Started), Is.EqualTo((false, true, 0)));
+        }
+
+        // ---- zone ------------------------------------------------------------------------------------------------------
+
+        private const string Zone = "local z, why = ffxu.encounters.zone(ROOM)\n"
+            + "say('zone', z and z.room, z and z.map, z and #z.groups, why)\n"
+            + "for _, g in ipairs(z and z.groups or {}) do say('group', g.rate, g.level, #g.formations)\n"
+            + "  for _, f in ipairs(g.formations) do say('formation', f.id, f.weight, f.label) end end\n";
+
+        [Test]
+        public void AZoneGivesItsGroupsFormationsAndWeightsWithoutAPermission()
+        {
+            _services.Allowed = false;
+            _services.Zone = UnityEngine.JsonUtility.FromJson<FfxGame.EncounterZone>("{\"ready\":true,\"map\":261,\"groups\":["
+                + "{\"map\":1025,\"rate\":5,\"level\":\"/btlmap/genk/genk16_a/\",\"formations\":[{\"id\":4,\"weight\":3},{\"id\":9,\"weight\":7}]},"
+                + "{\"map\":1026,\"rate\":0,\"level\":\"\",\"formations\":[{\"id\":77,\"weight\":0}]}]}");
+            Load(Zone.Replace("ROOM", "97") + "say(pcall(function() z.map = 1 end))\nsay(pcall(function() z.groups[1].formations[1].id = 1 end))", 63, "");
+            Assert.That(_services.Asked, Is.EqualTo(97));
+            Assert.That(_services.Logs.GetRange(0, 6), Is.EqualTo(new[]
+            {
+                "zone 97 261 2 nil",
+                "group 5 /btlmap/genk/genk16_a/ 2", "formation 4 3 " + (261 << 16 | 4), "formation 9 7 " + (261 << 16 | 9),
+                "group 0  1", "formation 77 0 " + (261 << 16 | 77),
+            }));
+            Assert.That(_services.Logs.FindAll(l => l.StartsWith("false ")), Has.Count.EqualTo(2), "read-only");
+        }
+
+        [Test]
+        public void ARoomWithoutRandomBattlesHasNoMapAndNoGroups()
+        {
+            _services.Zone = new FfxGame.EncounterZone { ready = true };
+            Load(Zone.Replace("ROOM", ""));
+            Assert.That(_services.Asked, Is.EqualTo(7), "the room the player is in");
+            Assert.That(_services.Logs, Does.Contain("zone 7 nil 0 nil"));
+        }
+
+        [TestCase("97", "the game's tables cannot be read now")]
+        [TestCase("-1", ModHost.NoSuchRoom)]
+        [TestCase("1.5", ModHost.NoSuchRoom)]
+        [TestCase("402", ModHost.NoSuchRoom)]
+        [TestCase("0/0", ModHost.NoSuchRoom)]
+        [TestCase("1/0", ModHost.NoSuchRoom)]
+        public void AZoneThatCannotBeToldSaysWhy(string room, string why)
+        {
+            Load(Zone.Replace("ROOM", room));
+            Assert.That(_services.Logs, Does.Contain("zone nil nil nil " + why));
+        }
+
+        [Test]
+        public void AZoneTakesANumberOnly()
+        {
+            Load("say(pcall(ffxu.encounters.zone, '97')) say(pcall(ffxu.encounters.zone, {}))");
+            Assert.That(_services.Logs.FindAll(l => l.StartsWith("false ")), Has.Count.EqualTo(2));
+            Assert.That(_services.Asked, Is.EqualTo(-1));
         }
 
         // ---- the native side ---------------------------------------------------------------------------------------------

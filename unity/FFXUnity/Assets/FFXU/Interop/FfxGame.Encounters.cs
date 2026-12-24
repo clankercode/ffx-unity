@@ -40,6 +40,32 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_encounters_status(IntPtr g, out EncountersState state);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_encounter_zone(IntPtr g, int room, [Out] byte[] buf, uint cap);
+
+        /// <summary>A room's random battles (<c>ffxu_encounter_zone</c>).</summary>
+        [Serializable]
+        public sealed class EncounterZone
+        {
+            /// <summary>False before the game has read its tables, or without the archive.</summary>
+            public bool ready;
+            /// <summary>The map number the room's encounters roll by (not the room's own); 0: the room has none.</summary>
+            public int map;
+            public EncounterZoneGroup[] groups = Array.Empty<EncounterZoneGroup>();
+        }
+
+        [Serializable]
+        public sealed class EncounterZoneGroup
+        {
+            /// <summary>The battle map word, its level, and the rate (0: only scripts start these).</summary>
+            public int map, rate;
+            public string level = "";
+            public EncounterZoneFormation[] formations = Array.Empty<EncounterZoneFormation>();
+        }
+
+        [Serializable]
+        public sealed class EncounterZoneFormation { public int id, weight; }
+
         private bool _noEncounters;
 
         /// <summary>
@@ -51,6 +77,15 @@ namespace FFXU.Interop
             if (_game == IntPtr.Zero || _noEncounters) return false;
             try { return ffxu_encounters_want(_game, flags) == 1; }
             catch (EntryPointNotFoundException) { _noEncounters = true; return false; }
+        }
+
+        /// <summary>The random battles of room <paramref name="room"/> (an event map number), from the game's own tables;
+        /// null while they cannot be read.</summary>
+        public EncounterZone? EncounterZoneOf(int room)
+        {
+            if (_game == IntPtr.Zero || _noEncounters) return null;
+            try { return Parse<EncounterZone>(ReadText((b, n) => ffxu_encounter_zone(_game, room, b, n))) is { ready: true } z ? z : null; }
+            catch (EntryPointNotFoundException) { _noEncounters = true; return null; }
         }
 
         /// <summary>The game's switches as they stand, and the wish. False without a running game or with an older native
