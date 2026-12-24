@@ -30,7 +30,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModEncounters,
         IModFieldActors, IModGameMenu
 {
         public static ModRuntime Instance { get; private set; }
@@ -501,6 +501,7 @@ namespace FFXU.Modding
             var go = new GameObject("FFXU mods");
             DontDestroyOnLoad(go);
             go.AddComponent<ModRuntime>();
+            go.AddComponent<ModWorldLabelsCover>();
         }
 
         private void Awake()
@@ -581,6 +582,7 @@ namespace FFXU.Modding
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
+            _host.PollEncounters(); // lane B614: what the mods want of random battles, said again every frame
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -622,6 +624,7 @@ namespace FFXU.Modding
             bool passwordChanged = passwordOpen != _wasPasswordEntry;
             _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
+            ModLeader.Hold(_state);
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = SceneHold.ModMenu(pcMenu, escMenu, mainScreen, results);
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
@@ -2539,9 +2542,43 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): Settings › Mods › Allow network mods, or <c>--allow-network-mods</c> for this run.</summary>
         public bool NetworkModsAllowed => UserSettings.Current.AllowNetworkMods || GameSettings.Flag("allow-network-mods");
 
+        /// <summary>Whether nobody plays this run, so that it may reach no relay but one of its own on this machine: a run
+        /// that ends itself, a developer save, a batch run, a run that takes pictures or times something. Wider than
+        /// <see cref="UserSettings.Automated"/>, because a relay is built in.</summary>
+        internal static bool NetRunAutomated(bool batch, string[] args, int devsave) =>
+            batch || Runtime.Setup.LoadingScreen.IsAutomated(args, devsave);
+        private static bool NetAutomated => _netAutomated ??= NetRunAutomated(Application.isBatchMode, Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0));
+        private static bool? _netAutomated;
+
         /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
         public Net.NetAddress NetRelay(out string why) =>
-            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
+            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, NetAutomated, out why);
+
+        /// <summary>API 63 (lane B614): the game's own switches for random battles, as they stand now.</summary>
+        public ModEncounterSwitches Encounters()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } || !game.TryEncounters(out var s)) return default;
+            return new ModEncounterSwitches
+            {
+                Valid = true, Game = s.GameOn != 0, Gear = s.GearOn != 0, Mode = (int)s.Mode,
+                Held = s.Held, Label = s.Label, Left = s.LeftMs / 1000.0,
+            };
+        }
+
+        /// <summary>API 63 (lane B614): a room's random battles, from the game's own tables.</summary>
+        public FfxGame.EncounterZone EncounterZone(int room, out string why)
+        {
+            why = null;
+            return GameHost.Instance is { Started: true, Game: { } game } ? game.EncounterZoneOf(room, out why) : null;
+        }
+
+        /// <summary>API 63 (lane B614): takes the player to a room, natively checked. Null when asked for, else why not.</summary>
+        public string FieldWarp(int room, int entrance) =>
+            GameHost.Instance is { Started: true, Game: { } game } ? game.FieldWarp(room, entrance) : "the game is not running";
+
+        /// <summary>API 63 (lane B614): what the running mods want of random battles, for the next frames.</summary>
+        public void WantEncounters(bool off, bool hold) =>
+            GameHost.Instance?.Game?.WantEncounters((off ? FfxGame.EncountersOff : 0) | (hold ? FfxGame.EncountersHold : 0));
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
@@ -3018,12 +3055,32 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } host) return "the game is not running";
             if (game.SaveBorrowed) return "Not during a shared multiplayer battle.";
-            // FFXU's airship screen stands for the game's list: the selection is made there, as the player's is.
-            if (FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance is { } board
-                && board.Flow.Phase is FFXU.Runtime.AirshipMap.BoardPhase.Board or FFXU.Runtime.AirshipMap.BoardPhase.Driving)
-                return board.SelectMenuRow(row, trigger);
-            if (host.Captured || host.PcCaptured) return "another screen has the input";
+            var board = FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance;
+            string refused = RouteGameMenu(kind, board != null ? board.Flow.Phase : FFXU.Runtime.AirshipMap.BoardPhase.Off,
+                game.IsPaused || host.PauseHolds.Held, host.Captured || host.PcCaptured,
+                host.PcCaptured || board != null && host.CapturedBesides(board), out bool onBoard);
+            if (refused != null) return refused;
+            if (onBoard) return board.SelectMenuRow(row, trigger);
             return game.SelectGameMenu(kind, row, trigger, out string why) > 0 ? null : why;
+        }
+
+        /// <summary>
+        /// Where a mod's selection in menu <paramref name="kind"/> goes: FFXU's airship screen
+        /// (<paramref name="onBoard"/>) or the game; or the reason it goes nowhere. <paramref name="captured"/>: any screen
+        /// holds the input; <paramref name="capturedByOther"/>: one other than the airship screen does.
+        /// </summary>
+        internal static string RouteGameMenu(FFXU.Interop.GameMenuKind kind, FFXU.Runtime.AirshipMap.BoardPhase phase,
+            bool paused, bool captured, bool capturedByOther, out bool onBoard)
+        {
+            onBoard = false;
+            if (paused) return "the game is paused";
+            // the board stands for the game's list alone: as it closes, the game's first menu is up already, and a call
+            // for that one is not the list's
+            bool board = kind == FFXU.Interop.GameMenuKind.AirshipList
+                && phase is FFXU.Runtime.AirshipMap.BoardPhase.Board or FFXU.Runtime.AirshipMap.BoardPhase.Driving;
+            if (board ? capturedByOther : captured) return "another screen has the input";
+            onBoard = board;
+            return null;
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------

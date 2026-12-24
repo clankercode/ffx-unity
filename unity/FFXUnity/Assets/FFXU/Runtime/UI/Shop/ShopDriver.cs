@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Interop;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 
@@ -70,6 +71,9 @@ namespace FFXU.Runtime.UI.Shop
         private bool _commitDialog;
         private double _commitAt;
 
+        /// <summary>Lane menu-instant-select-lists: a click's way to its entry; the keys are what is left when it cannot be had.</summary>
+        internal readonly ClickJump Jump = new ClickJump();
+
         public bool Busy => _goal != GoalKind.None;
         public bool SellingBatch => _goal == GoalKind.SellBatch;
         public int BatchSoldCount => _batchSoldCount;
@@ -108,6 +112,7 @@ namespace FFXU.Runtime.UI.Shop
                 || !state.IsWeaponShop || state.Page != ShopPage.SellList)
                 return false;
             StartGoal(GoalKind.SellBatch, -1, state, now);
+            Jump.Begin(PagesEnabled);
             _batchPicker = pickNextTarget;
             _batchValidator = isTargetValid;
             _batchTargetGameIdx = -1;
@@ -123,6 +128,7 @@ namespace FFXU.Runtime.UI.Shop
             if (tab != 0 && tab != 1) return;
             if (!state.Open || !state.Ready) return;
             StartGoal(GoalKind.SwitchTab, tab, state, now);
+            Jump.Begin(true);
         }
 
         /// <summary>Backs out of any sub-window and closes the shop via Cancel.</summary>
@@ -135,14 +141,17 @@ namespace FFXU.Runtime.UI.Shop
         /// <summary>
         /// B85 click rule on a list row: if not currently selected (or still on the Command bar), walks the game's
         /// cursor to <paramref name="gameIndex"/> without confirming; if already selected on the active list and
-        /// <paramref name="allowConfirm"/> is true, confirms it.
+        /// <paramref name="allowConfirm"/> is true, confirms it. <paramref name="jump"/>: a real click, whose cursor goes
+        /// there in one step (<see cref="ClickJump"/>); not the player's keys or wheel in a list FFXU shows in another
+        /// order, whose every move keeps its cursor sound.
         /// </summary>
-        public void ClickRow(int gameIndex, bool allowConfirm, ShopState state, double now)
+        public void ClickRow(int gameIndex, bool allowConfirm, ShopState state, double now, bool jump = false)
         {
             if (gameIndex < 0 || !state.Open || !state.Ready) return;
             if (state.Page == ShopPage.Command)
             {
                 StartGoal(GoalKind.SelectRow, gameIndex, state, now);
+                Jump.Begin(jump);
                 _targetTab = state.ActiveTab == 1 ? 1 : 0;
                 return;
             }
@@ -150,7 +159,10 @@ namespace FFXU.Runtime.UI.Shop
             if (state.ListCursor == gameIndex && allowConfirm)
                 StartGoal(GoalKind.ConfirmRow, gameIndex, state, now);
             else
+            {
                 StartGoal(GoalKind.SelectRow, gameIndex, state, now);
+                Jump.Begin(jump);
+            }
         }
 
         /// <summary>Confirms the currently selected list row (explicit Buy/Sell button).</summary>
@@ -182,6 +194,7 @@ namespace FFXU.Runtime.UI.Shop
         {
             _goal = kind;
             _walk.Begin(); // lane B476: a new walk, for one move of the player's
+            Jump.Begin(false);
             _target = target;
             _originPage = state.Page;
             _originCtrlState = state.CtrlState;
@@ -248,6 +261,7 @@ namespace FFXU.Runtime.UI.Shop
             if (_waiting && unchecked(state.Update - _sentAt) < 5) return 0;
             _waiting = false;
 
+            if (Jump.Answering(state.Update)) return 0;
             // Never send taps while a window is fading in, transitioning states, or mid-scroll animation.
             if (!state.InputReady || state.ListScrolling) return 0;
 
@@ -327,6 +341,7 @@ namespace FFXU.Runtime.UI.Shop
                     if (s.Page != ShopPage.Command) return ScanCancel;
                     if (s.CmdCursor != _target)
                     {
+                        if (Jump.Carries(GameMenuKind.MenuTabs, _target, s.CmdCursor)) return 0;
                         int diff = (_target - s.CmdCursor + 3) % 3;
                         return diff == 1 ? ScanRight : ScanLeft;
                     }
@@ -338,6 +353,7 @@ namespace FFXU.Runtime.UI.Shop
                     {
                         if (s.CmdCursor != _targetTab)
                         {
+                            if (Jump.Carries(GameMenuKind.MenuTabs, _targetTab, s.CmdCursor)) return 0;
                             int diff = (_targetTab - s.CmdCursor + 3) % 3;
                             return diff == 1 ? ScanRight : ScanLeft;
                         }
@@ -346,6 +362,7 @@ namespace FFXU.Runtime.UI.Shop
                     if (s.Page != ShopPage.BuyList && s.Page != ShopPage.SellList) { Clear(); return 0; }
                     if (s.ListCursor < 0) { Clear(); return 0; }
                     if (s.ListCursor == _target) { Clear(); return 0; }
+                    if (Jump.Carries(ListMenu(s), _target, s.ListCursor)) return 0;
                     return s.ListColumns == 1
                         ? Walk(s.ListCursor, _target, s)
                         : StepList(s.ListCursor, _target, s.ListColumns, s.ListCount);
@@ -394,6 +411,7 @@ namespace FFXU.Runtime.UI.Shop
                         _batchSawSellConfirm = false;
                         _batchTargetGameIdx = -1;
                         _batchSoldCount++;
+                        Jump.Begin(PagesEnabled); // the next piece may have the last one's row
                         _pager = default; // lane B509: the sale changed the list; the next walk trusts the page keys anew
                         _startedAt = now;
                         _attempts = 0;
@@ -413,6 +431,7 @@ namespace FFXU.Runtime.UI.Shop
                     if (s.ListCursor != nextTarget)
                     {
                         _batchTargetGameIdx = -1;
+                        if (Jump.Carries(ListMenu(s), nextTarget, s.ListCursor)) return 0;
                         return s.ListColumns == 1
                             ? Walk(s.ListCursor, nextTarget, s)
                             : StepList(s.ListCursor, nextTarget, s.ListColumns, s.ListCount);
@@ -432,7 +451,7 @@ namespace FFXU.Runtime.UI.Shop
         }
 
         /// <summary>
-        /// Lane B509: false walks a list the old way, one Up / Down tap per row (the self-test's <c>lists-steps</c>,
+        /// Lane B509: false walks a list the old way, one Up / Down tap per row and no jump (the self-test's <c>lists-steps</c>,
         /// for the before number of a batch).
         /// </summary>
         internal static bool PagesEnabled = true;
@@ -457,6 +476,16 @@ namespace FFXU.Runtime.UI.Shop
             if (!pager.Begun || pager.Target != target || pager.Done) pager.Begin(target);
             return pager.Step(cursor, top, rows, count);
         }
+
+        /// <summary>The game's menu the open list is.</summary>
+        private static GameMenuKind ListMenu(ShopState s) => (s.IsWeaponShop, s.Page) switch
+        {
+            (true, ShopPage.BuyList) => GameMenuKind.GearShopBuy,
+            (true, ShopPage.SellList) => GameMenuKind.GearShopSell,
+            (false, ShopPage.BuyList) => GameMenuKind.ItemShopBuy,
+            (false, ShopPage.SellList) => GameMenuKind.ItemShopSell,
+            _ => GameMenuKind.None,
+        };
 
         private static int StepList(int current, int target, int columns, int count)
         {

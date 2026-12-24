@@ -762,6 +762,7 @@ impl Game {
         crate::mix::reset();
         crate::save_borrow::stopped(shared_before_stop.as_ref().map(|s| &**s.arena())); // lane B601: only once the game's thread is gone
         crate::battle_sync::reset();
+        crate::encounter_gate::reset();
         crate::host_cost::set_telemetry_enabled(false);
         true
     }
@@ -1079,6 +1080,26 @@ impl Game {
         })
     }
 
+    /// Lane B614: takes the player to (`room`, `entrance`) for a mod, at the next frame boundary, or why not. The target
+    /// is checked against the room's own entrance table, and the field's state as it stands now: a mod asks once, on its
+    /// player's choice, so there is no gate read ahead for it (`map_jump::cached_gate`). The job checks both again.
+    pub(crate) fn field_warp(&mut self, room: i32, entrance: i32) -> Result<(), String> {
+        let entrances = u16::try_from(room).ok().and_then(|r| crate::classic::classic().room_entrances(r));
+        let (map, entrance) = crate::map_jump::check_mod_target(room, entrance, entrances.as_deref().map(Vec::as_slice))?;
+        let Some(shared) = self.shared().filter(|_| self.running()) else {
+            return Err(self.not_running_reason().into());
+        };
+        if self.is_paused() {
+            return Err("cannot warp while the game is paused".into());
+        }
+        crate::map_jump::check_gate(&crate::map_jump::read_gate(shared.arena()))?;
+        if self.enqueue_boundary_job(move |exec| crate::map_jump::execute_on_game_thread(exec, map, entrance)) {
+            Ok(())
+        } else {
+            Err(self.error.clone())
+        }
+    }
+
     /// Live save-file fields for the room graph's visited, current, and airship-unlock indicators
     /// (lane B137). Read on demand from `g_SaveData`; zero per-frame cost when the graph is closed.
     pub(crate) fn room_graph_save_state(&self) -> Option<String> {
@@ -1340,6 +1361,9 @@ fn ended_report(outcome: &str, notes: &[String]) -> String {
 }
 const ENDED_NOTES: usize = 6;
 
+/// Lane B606: the answer to a developer save asked for in game over while the battle tap is armed.
+const DEVSAVE_IN_GAME_OVER: &str = "developer save refused: the battle is in game over; dismiss its screen first";
+
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
@@ -1362,13 +1386,34 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .extend(later);
         }
-        for job in jobs {
+        let mut jobs = jobs.into_iter();
+        while let Some(job) = jobs.next() {
             // Lane B601: asked for before the borrow.
             if job.refused() {
                 if let Ok(mut v) = results.lock() {
                     v.push(format!("err {}", crate::save_borrow::NOT_WHILE_BORROWED));
                 }
                 continue;
+            }
+            // lane B606: a developer save asked for in a battle waits until it is left (the tap armed), and what was
+            // asked for after it waits with it; in game over it is refused, since nothing here ends that
+            if matches!(job, Job::Request(Request::DevSave(_))) {
+                use crate::battle_sync::LeaveFirst;
+                match crate::battle_sync::leave_first(&shared) {
+                    LeaveFirst::Go => {}
+                    LeaveFirst::Wait => {
+                        let mut inbox = inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        inbox.splice(0..0, std::iter::once(job).chain(jobs));
+                        break;
+                    }
+                    LeaveFirst::GameOver => {
+                        eprintln!("ffx: {DEVSAVE_IN_GAME_OVER}");
+                        if let Ok(mut v) = results.lock() {
+                            v.push(format!("err {DEVSAVE_IN_GAME_OVER}"));
+                        }
+                        continue;
+                    }
+                }
             }
             match job {
                 Job::FullGauge(actor, tries) => {
@@ -1501,7 +1546,8 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle_sync::leaving(&mut mem, crate::battle::leave_battle) {
+                    let now = shared.clock.frame();
+                    let line = match crate::battle_sync::leaving(&mut mem, now, crate::battle::leave_battle) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };
@@ -1588,6 +1634,7 @@ fn run_game(
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
     census.track("battle_sync", &mut table, crate::battle_sync::register); // lane B603: the battle tap (before entry: its forced kind first)
     census.track("entry", &mut table, crate::entry::register); // lane B512: the story battles' entry effect (the swirl)
+    census.track("encounter_gate", &mut table, crate::encounter_gate::register); // lane B614: after battle_sync and entry, so it runs before them
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
     crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot
     crate::devboot::reset(); // lane B490: no developer save's rebuild waits at a new run
@@ -1760,7 +1807,7 @@ fn run_game(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Lane B601: in a process of its own, the guard is the whole library's.
@@ -1795,7 +1842,7 @@ mod tests {
 
     /// A game without a host (nothing started): `set_speed` then only stores the request and publishes it to a movie's
     /// cap and the mix's stretch.
-    fn unstarted_game() -> Game {
+    pub(crate) fn unstarted_game() -> Game {
         Game {
             bridge: Arc::new(Bridge::default()),
             shared: Arc::default(),

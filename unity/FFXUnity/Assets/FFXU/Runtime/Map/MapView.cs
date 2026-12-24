@@ -1493,9 +1493,7 @@ namespace FFXU.Runtime.RoomMap
                 }
                 if (!m.Pulses) continue;
                 float dot = _radius[i] * ((_how[i] & MapMarkers.OnRim) != 0 ? .82f : 1);
-                var ring = m.Colour;
-                ring.a = (byte)(255 * _alpha[i] * Mathf.Lerp(.5f, 1, e));
-                mesh.Add(_at[i], Vector2.up, MapMarkers.PulseShape, Mathf.Lerp(MapMarkers.PingRing(dot), MapMarkers.Radius(MarkerKind.Player) * size * 1.7f, e), ring, 1 - e, pingPhase);
+                MapMarkers.AddPingRing(mesh, _at[i], dot, m.Colour, _alpha[i], pingPhase);
             }
             for (int layer = 0; layer <= 4; layer++)
                 for (int i = 0; i < _list.Count; i++)

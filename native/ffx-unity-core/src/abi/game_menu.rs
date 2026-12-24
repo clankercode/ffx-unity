@@ -42,7 +42,7 @@ pub unsafe extern "C" fn ffxu_game_menu_select(g: *mut Game, kind: u32, row: i32
             }
             let req = Request { kind, row, trigger: trigger != 0 };
             let asked = menu_select::check_request(shared.arena(), &req)
-                .and_then(|()| menu_select::ask(req, shared.clock.frame()));
+                .and_then(|req| menu_select::ask(req, shared.clock.frame()));
             asked.unwrap_or_else(|why| {
                 g.fail(&why);
                 0
@@ -82,7 +82,7 @@ mod tests {
     fn without_a_game_there_is_no_menu_and_nothing_is_selected() {
         assert_eq!(std::mem::size_of::<Menu>(), 28, "ffxu_game_menu");
         unsafe {
-            let mut menu = Menu { kind: 9, row: 9, count: 9, top: 9, visible: 9, picked: 9, selectable: 9 };
+            let mut menu = Menu { kind: 9, row: 9, count: 9, top: 9, visible: 9, picked: 9, can: 9 };
             assert_eq!(ffxu_game_menu_state(ptr::null_mut(), &raw mut menu), 0);
             assert_eq!(menu, Menu::default(), "cleared, not left as it was");
             assert_eq!(ffxu_game_menu_state(ptr::null_mut(), ptr::null_mut()), 0);

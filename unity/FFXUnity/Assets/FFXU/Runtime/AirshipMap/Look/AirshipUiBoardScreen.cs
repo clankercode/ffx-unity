@@ -255,7 +255,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_screen == null) { AirshipMapSelection.Clear(); return; }
             int row = _screen.Cursor.Index;
             var rows = _screen.Rows;
-            AirshipMapSelection.Publish(row, rows.Length, row >= 0 && row < rows.Length ? rows[row].DestId : 0);
+            AirshipMapSelection.Publish(row, rows.Length, row >= 0 && row < rows.Length ? rows[row].DestId : 0,
+                _screen.Cursor.Top, _screen.Cursor.Visible);
         }
 
         /// <summary>The board's phase and the room, each frame: a flight lands in the recent destinations.</summary>
