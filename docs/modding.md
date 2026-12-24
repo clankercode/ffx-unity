@@ -3221,15 +3221,17 @@ protocol document says what is in each; FFXU does not look inside the mod's mess
 1. `mod.toml` says `net = true`.
 2. The player turned on Settings › Mods › **Allow network mods** (off by default; `--allow-network-mods` turns it on for
    one run). Turning it off closes every link at once.
-3. The run has a relay: `--net-relay=URL`, or the player's saved address. There is no built-in one. `URL` is
-   `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or `wss://host[:port]/path`. A bad `--net-relay` is an error,
-   never a fall back to the saved one; so is one without a value (`--net-relay=`, or `--net-relay URL` with a space).
-4. An automated run (`--selftest-*`, `--devsave=`, a benchmark) ignores the saved address and takes only a `--net-relay`
-   on this machine (`127.x.x.x`, `::1`, `localhost`).
+3. The run has a relay it can use: `--net-relay=URL`, else the player's own address (Settings › Mods › **Multiplayer
+   relay**), else the public relay. `URL` is `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or
+   `wss://host[:port]/path`. A bad address is an error, never a fall back to the next one; so is a `--net-relay` without a
+   value (`--net-relay=`, or `--net-relay URL` with a space).
+4. A run nobody plays (`--selftest-*`, `--devsave=`, a benchmark, a picture run, `-batchmode`) ignores the player's address
+   and the public relay, and takes only a `--net-relay` on this machine (`127.x.x.x`, `::1`, `localhost`).
 
 | Name | What it does |
 | --- | --- |
 | `ffxu.net.allowed()` | `true`, or `false, why`: whether `connect` would be let through now |
+| `ffxu.net.relay()` | The relay's name to show, `host[:port]` (the port only when it is not the scheme's own): the one the mod's link was made to, or without a link the one `connect` would take now. `false, why` when `connect` would be refused. It opens nothing. The path of the address is never told, since it can hold a secret, and a mod cannot change the relay. Added after the rest of API 56: a mod that must also run on an older FFXU asks `ffxu.net.relay and ffxu.net.relay()` |
 | `ffxu.net.connect{ name =, color =, features = }` | starts a link and returns it at once, or `false, why`. `name`: 1 to 24 characters, no control characters. `color`: `0xRRGGBBAA`. `features`: what to ask the relay for, a sum of 1 (chat), 2 (boot id, the default) and 4 (host handover). Any other key is an error. One link a mod; one `connect` a second |
 | `link:send(body)` | `true` when queued, else `false` and one word (below) |
 | `link:poll([max])` | the received bodies, oldest first: a list of up to `max` (64 at most, the default), empty when there are none. It stops early after 1 MiB. A closed link still gives what came before its end |
