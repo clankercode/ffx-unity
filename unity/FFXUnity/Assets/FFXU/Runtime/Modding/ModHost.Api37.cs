@@ -190,14 +190,15 @@ namespace FFXU.Modding
 
         private static uint RgbOf(Color32 c) => (uint)(c.r << 16 | c.g << 8 | c.b);
 
-        /// <summary>A required finite coordinate of a spec, in the game's field space.</summary>
+        /// <summary>A required coordinate of a spec, in the game's field space: finite as the float it becomes too (1e39 is
+        /// finite in Lua and infinite in a float, and a coordinate can come from a peer).</summary>
         private static float MarkerCoordinate(Table spec, string key, string fn)
         {
             var v = spec.Get(key);
             if (v.IsNil()) throw new ScriptRuntimeException($"{fn}: '{key}' is missing (where the marker stands, in the game's field space)");
-            if (v.Type != DataType.Number || double.IsNaN(v.Number) || double.IsInfinity(v.Number))
-                throw new ScriptRuntimeException($"{fn}: '{key}' must be a finite number");
-            return (float)v.Number;
+            float at = v.Type == DataType.Number ? (float)v.Number : float.NaN;
+            if (!float.IsFinite(at)) throw new ScriptRuntimeException($"{fn}: '{key}' must be a finite number");
+            return at;
         }
 
         // ---- the Jecht Spheres ------------------------------------------------------------------------------------

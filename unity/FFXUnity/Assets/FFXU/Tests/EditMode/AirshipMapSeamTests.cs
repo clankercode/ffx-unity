@@ -5,6 +5,8 @@
 #nullable enable
 using System;
 using System.IO;
+using FFXU.Interop;
+using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.AirshipMap;
 using FFXU.Runtime.UI;
@@ -288,6 +290,14 @@ namespace FFXU.Tests
                 IsOpen = false;
             }
 
+            public int Selected = -1;
+            public bool SelectPlace(int index)
+            {
+                if (!IsOpen || World == null || (uint)index >= (uint)World.Places.Length) return false;
+                Selected = index;
+                return true;
+            }
+
             /// <summary>The player confirmed place <paramref name="index"/>.</summary>
             public void Confirm(int index) => PlaceConfirmed?.Invoke(index);
 
@@ -300,6 +310,135 @@ namespace FFXU.Tests
 
         private static FakeScreen ScreenWithPlaces() =>
             new FakeScreen { World = new AirshipMapWorld { Places = AirshipMapData.BuildPlaces(0x07f5, null) } };
+
+        [Test]
+        public void AModsSelectionIsMadeOnOurScreen()
+        {
+            // Lane menu-instant-select (mod API 67): under the board the game's own cursor is held still, so a mod reads
+            // and moves the one the player sees, and its trigger is the pick a player makes.
+            var flow = new NavMapBoardFlow();
+            var link = new BoardScreenLink(flow);
+            var screen = ScreenWithPlaces();
+            var places = screen.World!.Places;
+            var ids = new byte[] { (byte)places[4].DestId, (byte)places[1].DestId, (byte)places[7].DestId };
+            BoardFacts list = new BoardFacts(true, true, false, new NavMapRead(true, 0, 2, ids[0]), true, ids, 3, MenuJumpState.Free);
+            Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, 1, false), Does.Contain("busy"), "not up yet");
+            link.Step(screen, flow.Tick(list, 0));
+
+            Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, 2, false), Is.Null);
+            Assert.That((screen.Selected, flow.Phase), Is.EqualTo((7, BoardPhase.Board)), "the row's place, and nothing picked");
+            foreach (int row in new[] { -1, 3, 99 })
+                Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, row, true), Is.Not.Null, "row " + row);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+
+            var menu = new GameMenuState { Kind = GameMenuKind.AirshipList, Row = 0, Count = 3, Selectable = true, Triggerable = true };
+            try
+            {
+                AirshipMapSelection.Publish(2, 3, ids[2]);
+                AirshipMapBoardHost.OverlayMenu(flow, ref menu);
+                Assert.That((menu.Row, menu.Selectable, menu.Triggerable), Is.EqualTo((2, true, true)), "the row the player sees");
+                Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, 1, true), Is.Null);
+                Assert.That((screen.Selected, flow.Phase, flow.TargetDest), Is.EqualTo((1, BoardPhase.Driving, (int)ids[1])));
+                AirshipMapBoardHost.OverlayMenu(flow, ref menu);
+                Assert.That((menu.Selectable, menu.Triggerable), Is.EqualTo((false, false)), "one pick at a time");
+                Assert.That(AirshipMapBoardHost.SelectMenuRow(flow, link.Bound, 0, true), Does.Contain("busy"));
+                var top = new GameMenuState { Kind = GameMenuKind.AirshipMenu, Row = 1, Count = 3, Selectable = true };
+                AirshipMapBoardHost.OverlayMenu(flow, ref top);
+                Assert.That((top.Row, top.Selectable), Is.EqualTo((1, true)), "another menu is left as the game has it");
+            }
+            finally { AirshipMapSelection.Clear(); }
+        }
+
+        // ---- lane menu-instant-select-lists: where a mod's selection goes (review 1, findings 1 to 3) ----
+
+        [Test]
+        public void ACallForTheFirstMenuNeverGoesToTheClosingList()
+        {
+            // After Cancel on the list the game's first menu is up a few frames before the board leaves Board: a call for
+            // it was applied to the list there, and lost.
+            foreach (var phase in new[] { BoardPhase.Board, BoardPhase.Driving })
+            {
+                string why = ModRuntime.RouteGameMenu(GameMenuKind.AirshipMenu, phase, false, true, false, out bool onBoard);
+                Assert.That((why, onBoard), Is.EqualTo(("another screen has the input", false)), phase + ": refused, and said so");
+                why = ModRuntime.RouteGameMenu(GameMenuKind.AirshipList, phase, false, true, false, out onBoard);
+                Assert.That((why, onBoard), Is.EqualTo(((string?)null, true)), phase + ": the list is the board's");
+            }
+            // the board let go of the input: the game's
+            foreach (var kind in new[] { GameMenuKind.AirshipMenu, GameMenuKind.AirshipList })
+                foreach (var phase in new[] { BoardPhase.Off, BoardPhase.GameAsks })
+                {
+                    string why = ModRuntime.RouteGameMenu(kind, phase, false, false, false, out bool onBoard);
+                    Assert.That((why, onBoard), Is.EqualTo(((string?)null, false)), kind + " in " + phase);
+                }
+        }
+
+        [Test]
+        public void APausedGameOrAnotherScreenRefusesUnderTheBoardToo()
+        {
+            foreach (var phase in new[] { BoardPhase.Board, BoardPhase.Driving, BoardPhase.Off })
+            {
+                bool board = phase != BoardPhase.Off;
+                string why = ModRuntime.RouteGameMenu(GameMenuKind.AirshipList, phase, true, board, false, out bool onBoard);
+                Assert.That((why, onBoard), Is.EqualTo(("the game is paused", false)), phase + ", paused");
+                why = ModRuntime.RouteGameMenu(GameMenuKind.AirshipList, phase, false, true, true, out onBoard);
+                Assert.That((why, onBoard), Is.EqualTo(("another screen has the input", false)), phase + ", the bug report box");
+            }
+        }
+
+        [Test]
+        public void TheHostTellsTheBoardsCaptureFromAnothers()
+        {
+            var go = new GameObject("host");
+            try
+            {
+                var host = go.AddComponent<GameHost>();
+                object board = new object(), box = new object();
+                Assert.That((host.Captured, host.CapturedBesides(board)), Is.EqualTo((false, false)));
+                host.Capture(board, true);
+                Assert.That((host.Captured, host.CapturedBesides(board), host.CapturedBesides(box)), Is.EqualTo((true, false, true)));
+                host.Capture(box, true);
+                Assert.That(host.CapturedBesides(board), Is.True, "the box over the board");
+                host.Capture(board, false);
+                Assert.That(host.CapturedBesides(board), Is.True, "the box alone");
+                host.Capture(box, false);
+                Assert.That(host.CapturedBesides(board), Is.False);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void UnderTheBoardTheRowsShownAreTheBoardsOwn()
+        {
+            var ids = new byte[24];
+            for (int i = 0; i < ids.Length; i++) ids[i] = (byte)(i + 1);
+            var flow = new NavMapBoardFlow();
+            var link = new BoardScreenLink(flow);
+            link.Step(ScreenWithPlaces(),
+                flow.Tick(new BoardFacts(true, true, false, new NavMapRead(true, 0, 23, 1), true, ids, 24, MenuJumpState.Free), 0));
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            GameMenuState Seen(int row, int top, int visible)
+            {
+                AirshipMapSelection.Publish(row, 24, ids[row], top, visible);
+                // the game's hidden list, held where it opened
+                var menu = new GameMenuState { Kind = GameMenuKind.AirshipList, Row = 0, Count = 24, Top = 0, Visible = 15, Selectable = true };
+                AirshipMapBoardHost.OverlayMenu(flow, ref menu);
+                return menu;
+            }
+            try
+            {
+                var m = Seen(19, 9, 12);
+                Assert.That((m.Row, m.Top, m.Visible), Is.EqualTo((19, 9, 12)), "the board's own window");
+                // the wheel scrolled the cursor out of the window, or the screen said no window: the one that shows the cursor
+                foreach (var (row, top, visible) in new[] { (0, 9, 12), (23, 0, 12), (19, 0, 0), (0, 0, 0), (5, 99, 12) })
+                {
+                    m = Seen(row, top, visible);
+                    Assert.That(m.Row, Is.EqualTo(row));
+                    Assert.That(m.Row, Is.InRange(m.Top, m.Top + m.Visible - 1), $"row {row}, top {top}, {visible} shown: {m.Top} {m.Visible}");
+                    Assert.That((m.Top >= 0, m.Top + m.Visible <= m.Count), Is.EqualTo((true, true)), $"row {row}: inside the list");
+                }
+            }
+            finally { AirshipMapSelection.Clear(); }
+        }
 
         private static BoardFacts TheList(int destId) =>
             new BoardFacts(true, true, false, new NavMapRead(true, 0, 5, destId));

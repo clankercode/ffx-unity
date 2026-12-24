@@ -15,6 +15,11 @@
 //! IDs (0xff none) and at `+8` the targets, a bit for each slot. An entry is a command alone, or the command that opened
 //! the last window and what was picked in it. The entries past the count are not looked at, as the game reads none; but in
 //! the plain command, which has none, all are zero: there the game still reads the first one's IDs (Mimic, the turn order).
+//!
+//! **The first list.** Most menus list what the actor has learned. A battle's script can write an actor's first list
+//! itself (natives `0x70f1` and `0x70f2` clear and fill it): the Magus Sisters' menus are made so before each of their
+//! turns, of commands their records say nothing of. So what stands in that list now is the actor's too ([`listed`]). The
+//! script runs in every game of the battle, so the list is the same in all.
 
 use ffx_battle::ability::bridge::{PARTY_EXTRA, ms_get_chr_command_flag};
 use ffx_battle::actor::bridge::{
@@ -23,8 +28,9 @@ use ffx_battle::actor::bridge::{
 };
 use ffx_battle::command::bridge::{ms_get_command_mp, record};
 use ffx_battle::damage::bridge::ms_get_ram_chr_summon;
-use ffx_battle::menu::bridge::SKIP_ON;
+use ffx_battle::menu::bridge::{CHR_LISTS_SIZE, SKIP_ON};
 use ffx_battle::minor::bridge::ms_chr_unable_to_act;
+use ffx_battle::misc::bridge::ITEM_MEM2;
 use ffx_battle::save::bridge::{EQUIPMENT, ITEM_COUNTS, ITEM_IDS, ms_get_gil};
 use ffx_battle::save::{ITEM_SLOTS, item_count};
 use ffx_bridge::Mem;
@@ -62,6 +68,8 @@ const DOUBLECAST: u16 = 0x3029;
 const MIX: u16 = 0x311e;
 /// The three sisters, summoned as one.
 const SISTERS: u16 = 0x30ff;
+/// The slots of an actor's first list, at the head of its [`CHR_LISTS_SIZE`] bytes.
+const FIRST_LIST: u32 = 0x14;
 
 // A command's record: how it opens a window (u8: 8 and 0x10 do; bits 0-2 set: it stands in the first list), the window
 // it opens, the list it stands in, what it targets (u16), its flags (u32), the overdrive it takes (u8).
@@ -169,7 +177,7 @@ fn menu_choice(mem: &mut impl Mem, actor: u32, first: &Entry, rest: &[Entry]) ->
         if SKIP_ON.get(mem) != 0 && skip == id {
             return if first.targets == 1 << actor { Ok(0) } else { Err(Unfit::Target) };
         }
-        if opens(mem, r) || !offered(mem, actor, id, r) || byte(mem, r, CLASS) & 7 == 0 && !added(mem, actor, id) {
+        if opens(mem, r) || !at_hand(mem, actor, id, r) {
             return Err(Unfit::Command);
         }
         pay(mem, actor, r, 0)?;
@@ -243,22 +251,33 @@ fn added(mem: &impl Mem, actor: u32, id: u16) -> bool {
     (0..u32::from(byte(mem, a, 0x6cb)).min(4)).any(|k| mem.read::<u16>(a.wrapping_add(0x71a + 2 * k)) == id)
 }
 
-/// The command can be reached in the actor's menu: it stands in the first list, or a window that lists it can be opened.
+/// The command stands in the actor's first list, where a script may have put one the actor has not learned.
+fn listed(mem: &impl Mem, actor: u32, id: u16) -> bool {
+    let lists = ITEM_MEM2.get(mem);
+    let own = lists.wrapping_add(CHR_LISTS_SIZE * actor);
+    lists != 0 && (0..FIRST_LIST).any(|k| mem.read::<u16>(own.wrapping_add(2 * k)) == id)
+}
+
+/// The command can be picked without opening a window first, and this battle has not taken it away.
+fn at_hand(mem: &impl Mem, actor: u32, id: u16, record: u32) -> bool {
+    let learned = byte(mem, record, CLASS) & 7 != 0 && usable(mem, actor, id);
+    let given = added(mem, actor, id) || listed(mem, actor, id);
+    learned || given && ms_get_chr_command_flag(mem, actor, id.into()) & 2 == 0
+}
+
+/// The command can be reached in the actor's menu: it is at hand, or a window that lists it can be opened.
 fn offered(mem: &mut impl Mem, actor: u32, id: u16, record: u32) -> bool {
     if id == SWITCH {
         // a button of its own, for all but aeons
         return ms_get_ram_chr_summon(mem, actor) == 0 && ms_get_chr_command_flag(mem, actor, id.into()) & 2 == 0;
     }
-    if !usable(mem, actor, id) {
-        return false;
+    if at_hand(mem, actor, id, record) {
+        return true;
     }
     let list = byte(mem, record, LIST);
-    byte(mem, record, CLASS) & 7 != 0
-        || added(mem, actor, id)
-        || (0x3000..0x3140).any(|by| {
-            known(mem, by).is_some_and(|r| {
-                opens(mem, r) && byte(mem, r, CLASS) & 7 != 0 && byte(mem, r, WINDOW) == list && usable(mem, actor, by)
-            })
+    usable(mem, actor, id)
+        && (0x3000..0x3140).any(|by| {
+            known(mem, by).is_some_and(|r| opens(mem, r) && byte(mem, r, WINDOW) == list && at_hand(mem, actor, by, r))
         })
 }
 
@@ -376,13 +395,15 @@ pub(super) mod tests {
     use super::super::tests::{fresh, game};
     use super::*;
     use ffx_battle::actor::bridge::CHR_TOP;
+    use ffx_battle::misc::bridge::ITEM_MEM2;
     use ffx_battle::save::bridge::GIL;
     use ffx_host::exec::Exec;
 
-    /// Spare mapped places in the image, for the actors, the command tables and a monster's record.
+    /// Spare mapped places in the image, for the actors, the command tables, a monster's record and the menu lists.
     const ACTORS: u32 = 0x0220_0000;
     const TABLES: u32 = 0x0222_0000;
     const MOVES: u32 = 0x0224_0000;
+    const LISTS: u32 = 0x0225_0000;
 
     fn put(e: &Exec, actor: u32, o: u32, v: impl ffx_bridge::Value) {
         e.mem().write(ACTORS + 0xf90 * actor + o, v);
@@ -394,11 +415,18 @@ pub(super) mod tests {
         e.mem().write(at + 2 * (k >> 4), was | 1 << (k & 0xf));
     }
 
+    /// The actor's first list, as a battle's script fills it: these, and the rest of its 20 slots free.
+    fn list(e: &Exec, actor: u32, ids: &[u16]) {
+        for k in 0..20 {
+            e.mem().write(LISTS + 0x478 * actor + 2 * k, ids.get(k as usize).copied().unwrap_or(NONE));
+        }
+    }
+
     /// (ID, class, window, list, targets, flags, MP, overdrive)
     type Record = (u16, u8, u8, u8, u16, u32, u8, u8);
 
     /// The real tables' records of the commands used here.
-    const RECORDS: [Record; 36] = [
+    const RECORDS: [Record; 39] = [
         (0x2000, 0, 2, 0, 0x431, 0x105, 0, 0),
         (0x2001, 0, 2, 0, 0x431, 0x2, 0, 0),
         (0x2002, 0, 2, 0, 0x427, 0x2, 0, 0),
@@ -419,6 +447,7 @@ pub(super) mod tests {
         (0x302b, 0, 2, 2, 0x5b1, 0x1513_0087, 4, 0),
         (0x3041, 0, 1, 1, 0xdb3, 0x1513_0086, 4, 0),
         (0x3052, 0, 1, 1, 0x5bb, 0x1523_0086, 54, 0),
+        (0x3056, 1, 0, 0, 0x589, 0x806, 0, 0),
         (0x3060, 0, 4, 4, 0x413, 0x401_1006, 0, 100),
         (0x30cc, 1, 0, 0, 0x4593, 0x501_2006, 0, 0),
         (0x30cd, 1, 0, 0, 0x517, 0x4401_1006, 0, 20),
@@ -433,12 +462,15 @@ pub(super) mod tests {
         (0x3121, 0, 0x15, 0x15, 0x593, 0, 0, 0),
         (0x3123, 0x11, 0x16, 0x16, 0x580, 2, 0, 0),
         (0x3122, 0, 0x16, 0x16, 0x58d, 0, 0, 0),
+        (0x3124, 0, 0, 0, 0x58d, 2, 0, 0),
+        (0x312a, 0, 0, 0, 0x58d, 2, 0, 0),
         (0x4000, 0, 0, 0, 0x423, 0, 0, 0),
         (0x6001, 0, 0, 0, 0x42b, 0, 0, 0),
     ];
 
     /// A battle: 3 to 6 fight, 1 waits; aeon 8 and the sisters can come; monsters 0x14 to 0x16, the last in a group of
-    /// its own. Actor 3 has every command of the party's, 8 its own.
+    /// its own. Actor 3 has every command of the party's, 8 its own. The sisters have learned nothing: their first lists
+    /// are as their script leaves them on the real game.
     pub(in super::super) fn stage(e: &Exec) {
         let mut mem = e.mem();
         mem.write_bytes(ACTORS, &vec![0; 0xf90 * 0x1f]);
@@ -474,7 +506,7 @@ pub(super) mod tests {
                 mem.write(r + TARGETS, targets);
                 mem.write(r + FLAGS, flags);
                 mem.write(r + 0x25, [mp, overdrive]);
-                if kind == 3 && class & 7 | list & 0xf != 0 && !(0x30cb..=0x30ff).contains(&id) && id != 0x3101 {
+                if kind == 3 && class & 7 | list & 0xf != 0 && !(0x30cb..=0x30ff).contains(&id) && ![0x3056, 0x3101].contains(&id) {
                     give(e, 3, id);
                 }
             }
@@ -482,6 +514,11 @@ pub(super) mod tests {
         [0x30cc, 0x30cd, 0x3123].into_iter().for_each(|id| give(e, 8, id));
         give(e, 4, 0x3000);
         give(e, 5, 0x3000);
+        ITEM_MEM2.set(&mut mem, LISTS);
+        (0..0x1f).for_each(|i| list(e, i, &[]));
+        list(e, 0xf, &[0x3124, 0x3056]);
+        list(e, 0x10, &[0x3124, 0x312a, 0x3056]);
+        list(e, 0x11, &[0x3124, 0x3056]);
         for k in 0..ITEM_SLOTS {
             let (id, n) = [(0x2001u16, 3u8), (0x2003, 1), (0x2002, 1), (0x206a, 9)].get(k as usize).copied().unwrap_or((0xff, 0));
             mem.write(ITEM_IDS.ptr(&mem).addr + 2 * k, id);
@@ -517,6 +554,7 @@ pub(super) mod tests {
     const PARTY: u32 = 0x78;
     const FOES: u32 = 0x70_0000;
     const FOE: u32 = 0x10_0000;
+    const SISTERS_SLOTS: u32 = 7 << 0xf;
 
     fn asked(e: &Exec, actor: u8, entries: &[(u16, u16, u32)], gil: i32) -> Result<(), Unfit> {
         check(&mut e.mem(), &block(actor, entries), gil)
@@ -546,6 +584,7 @@ pub(super) mod tests {
             ("the sisters", 3, vec![(0x3117, SISTERS, 0)], 0),
             ("an aeon's own", 8, vec![(0x30cc, NONE, FOE)], 0),
             ("an aeon's pay", 8, vec![(0x3123, 0x3122, 1 << 8)], 100),
+            ("a sister's own", 0xf, vec![(0x3124, NONE, 1 << 0xf)], 0),
             ("a monster's own", 0x14, vec![(0x4000, 0, 1 << 3)], 0),
             ("a monster's spell", 0x14, vec![(0x3041, NONE, 1 << 4)], 0),
             ("a berserk monster's", 0x15, vec![(0x6001, 0, PARTY)], 0),
@@ -587,6 +626,66 @@ pub(super) mod tests {
         put(&e, 0x14, 0xdde, 0x3101u16);
         assert_eq!(asked(&e, 3, &talk, 0), Ok(()));
         assert_eq!(asked(&e, 4, &talk, 0), Err(Unfit::Command), "another actor");
+    }
+
+    /// The sisters learn nothing: a script writes their first list before each of their turns, and that is their menu.
+    #[test]
+    fn what_a_script_put_in_the_first_list_is_accepted() {
+        use Unfit::{Command, Gil, Shape, Target};
+        let _one = fresh();
+        let e = game();
+        stage(&e);
+        (3..7).for_each(|i| put(&e, i, 0xdc8, 0u8));
+        (0xf..0x12).for_each(|i| put(&e, i, 0xdc8, 1u8));
+        let own = |actor: u8, id: u16, targets: u32| asked(&e, actor, &[(id, NONE, targets)], 0);
+        for actor in [0xf, 0x10, 0x11] {
+            let own_slot = 1 << actor;
+            assert_eq!(own(actor, 0x3124, own_slot), Ok(()), "{actor:#x}");
+            assert_eq!(own(actor, 0x3056, SISTERS_SLOTS), Ok(()), "{actor:#x} leaves");
+            assert_eq!(own(actor, 0x312a, own_slot), if actor == 0x10 { Ok(()) } else { Err(Command) }, "{actor:#x}");
+            // its targets and all else are checked as any command's
+            for targets in [0, SISTERS_SLOTS, FOE, 1 << 3, 1 << (actor ^ 0x1f), 0x0fff_ffff, u32::MAX] {
+                assert_eq!(own(actor, 0x3124, targets), Err(Target), "{actor:#x} {targets:#x}");
+            }
+            assert_eq!(own(actor, 0x3056, own_slot), Err(Target), "{actor:#x} alone");
+            assert_eq!(asked(&e, actor, &[(0x3124, NONE, own_slot)], 1), Err(Gil));
+            assert_eq!(asked(&e, actor, &[(0x3124, 0x3124, own_slot)], 0), Err(Command), "it opens no window");
+            assert_eq!(asked(&e, actor, &[(0x3124, NONE, own_slot), (0x3124, NONE, own_slot)], 0), Err(Shape));
+            // review 1's blocks are still none of hers
+            for id in [0x206a, 0x3000, 0x301f] {
+                for targets in [FOE, 0x0fff_ffff, u32::MAX] {
+                    assert_eq!(own(actor, id, targets), Err(Command), "{actor:#x} {id:#x} {targets:#x}");
+                }
+            }
+        }
+        for actor in [3, 4, 8] {
+            assert_eq!(own(actor, 0x3124, 1 << actor), Err(Command), "{actor:#x} has it in no list");
+        }
+        // one that opens a window opens it from there, on what the actor has learned; and only what stands in a window
+        // comes out of it
+        list(&e, 4, &[0x3115, 0x3052]);
+        give(&e, 4, 0x3041);
+        assert_eq!(asked(&e, 4, &[(0x3115, 0x3041, FOE)], 0), Ok(()));
+        assert_eq!(own(4, 0x3052, FOES), Ok(()));
+        for wrong in [(0x3115, NONE, FOE), (0x3115, 0x3052, FOES), (0x3041, NONE, FOE), (0x3113, 0x3006, FOE)] {
+            assert_eq!(asked(&e, 4, &[wrong], 0), Err(Command), "{wrong:x?}");
+        }
+        // what the battle took away stays away, in the list or not
+        put(&e, 0xf, 0x690 + 2 * 0x12, 1u16 << 4);
+        assert_eq!(own(0xf, 0x3124, 1 << 0xf), Err(Command), "taken away");
+        // the list as it is now, its 20 slots and no more
+        list(&e, 0x10, &[]);
+        assert_eq!(own(0x10, 0x3124, 1 << 0x10), Err(Command), "the script cleared it");
+        e.mem().write(LISTS + 0x478 * 0x10 + 2 * 20, 0x3124u16);
+        assert_eq!(own(0x10, 0x3124, 1 << 0x10), Err(Command), "past the first list");
+        // an ID in it that is no command of the menu's
+        let others = [0x206a, 0x4000, 0x6001, 0x3fff, 0];
+        list(&e, 0x10, &others);
+        for id in others {
+            assert_eq!(own(0x10, id, 1 << 0x10), Err(Command), "{id:#x}");
+        }
+        ITEM_MEM2.set(&mut e.mem(), 0);
+        assert_eq!(own(0x11, 0x3124, 1 << 0x11), Err(Command), "no lists");
     }
 
     #[test]
@@ -769,7 +868,7 @@ pub(super) mod tests {
             assert!((0..=5000).contains(&gil) && b[3] <= 2);
             for at in (8..).step_by(0x10).take(b[3].into()) {
                 let targets = u32::from_le_bytes(b[at + 8..at + 12].try_into().unwrap());
-                assert_eq!(targets & !(PARTY | FOES | 1 << 8), 0, "{b:02x?}");
+                assert_eq!(targets & !(PARTY | FOES | 1 << 8 | SISTERS_SLOTS), 0, "{b:02x?}");
                 let id = u16::from_le_bytes([b[at], b[at + 1]]);
                 assert!(RECORDS.iter().any(|r| r.0 == id), "{b:02x?}");
             }

@@ -683,14 +683,29 @@ pub fn leaving<M: ffx_bridge::Mem, R>(mem: &mut M, update: u32, f: impl FnOnce(&
     ret
 }
 
+/// What a developer save asked for now gets ([`leave_first`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveFirst {
+    /// Nothing is in its way.
+    Go,
+    /// A battle has to end first; it was asked to.
+    Wait,
+    /// The Game Over screen is up, or on its way: only the player ends that.
+    GameOver,
+}
+
 /// Lane B606: whether a developer save must wait because a battle runs while the tap is armed; it is asked to end, at
 /// every call. The developers' loader changes the room under a battle, whose motions can then hang the game (in any
 /// battle, tapped or not), so this does what the frontend does before each load. A battle that stays busy is ended by
-/// force once it has stood still for long enough (`battle::force_end_rule`).
-pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> bool {
+/// force once it has stood still for long enough (`battle::force_end_rule`). A battle in game over takes no leave: it
+/// ends when the player dismisses the screen, which may be never. A lost battle that is no game over ends by itself.
+pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> LeaveFirst {
     let mut mem = ffx_host::arena::ArenaMem { arena: std::sync::Arc::clone(shared.arena()) };
     if !ARMED.load(Ordering::Acquire) || STATUS.get(&mem) == 0 {
-        return false;
+        return LeaveFirst::Go;
+    }
+    if END_GAME_OVER.get(&mem) != 0 {
+        return LeaveFirst::GameOver;
     }
     let still = crate::summon_trace::still_updates();
     let _ = leaving(&mut mem, shared.clock.frame(), |m| {
@@ -698,7 +713,7 @@ pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> bool {
         // refused while the battle is at work, or ends already
         crate::battle::force_end_battle(m, still).or(left)
     });
-    true
+    LeaveFirst::Wait
 }
 
 /// The game stopped: the next one in this process starts with the tap off.

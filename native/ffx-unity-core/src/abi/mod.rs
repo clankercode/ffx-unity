@@ -16,6 +16,7 @@ mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_comple
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod editors; // lane B138 (kernel-text-editor)
+mod encounters; // lane B614 (mp-encounters)
 mod enemy_editor; // lane B134 (enemy-editor)
 mod mods; // lane B134 (enemy-editor)
 mod shatter; // lane B23 (screen-passes)
@@ -60,6 +61,7 @@ mod shop; // lane B102 (shop)
 pub(crate) mod message_text;
 mod msg_skip; // lane B98 (msg-skip)
 mod cursor_sound; // lane B476 (menu-cursor-sound)
+mod game_menu; // lane menu-instant-select: the game menu that is up, its cursor put on a row
 pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;

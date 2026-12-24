@@ -35,7 +35,9 @@ namespace FFXU.Modding
         // may land out of order; on a merge CurrentApi is the larger side.
         // 61 B611 (mp-battle-api: ffxu.battle_sync, battles shared with other players' games; shared_battle = true in mod.toml),
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
-        public const int CurrentApi = 65;
+        // 63 B614 (mp-encounters: shared_battle in mod.toml, ffxu.encounters, encounter_roll, ffxu.field.warp).
+        // 66 reserved (ui-api66-foundations: ffxu.ui), 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
+        public const int CurrentApi = 67;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
@@ -55,8 +57,10 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): the mod asks for the network (<c>ffxu.net</c>). It gets it only while
         /// Settings › Mods › "Allow network mods" is on.</summary>
         public bool Net;
-        /// <summary>API 61 (lane B611): the mod asks to share battles with other players' games (<c>ffxu.battle_sync</c>),
-        /// where a guest plays on the host's save. Refused without <see cref="Net"/>, and under the same player's switch.</summary>
+        /// <summary>API 61 (lane B611) and API 63 (lane B614): the mod asks to share battles with other players' games
+        /// (<c>ffxu.battle_sync</c>, where a guest plays on the host's save) and to steer the game's battles together with
+        /// them (<c>ffxu.encounters</c>, <c>ffxu.field.warp</c>). Only with <see cref="Net"/>, and it gets them only while
+        /// Settings › Mods › "Allow network mods" is on.</summary>
         public bool SharedBattle;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 
@@ -112,7 +116,7 @@ namespace FFXU.Modding
                 if (net is not bool netOn) { error = "mod.toml: 'net' must be true or false"; return null; }
                 m.Net = netOn;
             }
-            if (toml.TryGetValue("shared_battle", out var shared)) // lane B611
+            if (toml.TryGetValue("shared_battle", out var shared))
             {
                 if (shared is not bool sharedOn) { error = "mod.toml: 'shared_battle' must be true or false"; return null; }
                 if (sharedOn && !m.Net) { error = "mod.toml: 'shared_battle' needs net = true"; return null; }

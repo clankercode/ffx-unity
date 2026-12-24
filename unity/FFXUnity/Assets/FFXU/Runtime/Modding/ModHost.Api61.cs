@@ -21,7 +21,6 @@ namespace FFXU.Modding
 
     public sealed partial class ModHost
     {
-        public const string BattleNotAsked = "the mod's mod.toml does not say shared_battle = true";
         public const string BattleMissing = "shared battles are not available here";
         public const string BattleNotHeld = "this mod does not hold the shared battle";
 
@@ -36,14 +35,10 @@ namespace FFXU.Modding
         /// <summary>The mod that holds the shared battle, or null.</summary>
         public string BattleOwner => _battleOwner?.Id;
 
-        /// <summary>Why <paramref name="m"/> may not share battles now, or null.</summary>
-        internal string BattleRefusal(Mod m)
-        {
-            if (!m.Running || m.Script == null) return NetStopped;
-            if (!m.Manifest.SharedBattle) return BattleNotAsked;
-            if (_services is not IModBattleSync || _services is not IModNet net) return BattleMissing;
-            return net.NetworkModsAllowed ? null : NetOff;
-        }
+        /// <summary>Why <paramref name="m"/> may not share battles now, or null: the gate it has in common with API 63
+        /// (<see cref="SharedBattleRefusal"/>), and a runtime that has them.</summary>
+        internal string BattleRefusal(Mod m) =>
+            SharedBattleRefusal(m) ?? (_services is IModBattleSync ? null : BattleMissing);
 
         /// <summary>The same for a call only the owner may make.</summary>
         private string BattleOwnerRefusal(Mod m) =>

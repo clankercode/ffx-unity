@@ -1,0 +1,7 @@
+The filter and guards of the report, on b408caf20:
+test exit 0
+unity-EditMode.dVUjJAVq.xml {'result': 'Skipped:Ignored', 'total': '1493', 'passed': '1492', 'failed': '0', 'skipped': '1', 'inconclusive': '0'}
+
+tools/unity.sh check, on b408caf20:
+check exit 0
+FFXU compile ok

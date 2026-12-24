@@ -1094,27 +1094,43 @@ pub(super) mod tests {
 
     #[test]
     fn a_developer_save_waits_until_the_battle_is_left() {
+        use super::super::LeaveFirst::{GameOver, Go, Wait};
         use super::super::leave_first;
+        use ffx_battle::battle_end::bridge::END_GAME_OVER;
+        use ffx_battle::menu::bridge::END_FORCED;
         let _one = fresh();
         let mut e = in_field();
         let shared = std::sync::Arc::clone(e.shared());
-        assert!(arm(0) && !leave_first(&shared), "no battle");
+        assert!(arm(0));
+        assert_eq!(leave_first(&shared), Go, "no battle");
         loading(&mut e, 0x01);
         steps(&mut e, 100);
         assert_eq!(STATUS.get(&e.mem()), 0x16);
-        assert!(leave_first(&shared));
+        assert_eq!(leave_first(&shared), Wait);
         steps(&mut e, 3);
         assert_eq!((STATUS.get(&e.mem()), kinds(0).last()), (1, Some(&(EVENT_ABANDONED, [0; 3]))));
         // it runs now, and is asked to end as an escape
-        assert!(leave_first(&shared));
-        assert_eq!((STATUS.get(&e.mem()), ffx_battle::menu::bridge::END_FORCED.get(&e.mem())), (2, 3));
+        assert_eq!(leave_first(&shared), Wait);
+        assert_eq!((STATUS.get(&e.mem()), END_FORCED.get(&e.mem())), (2, 3));
+        // the party fell: until the game says it is a game over, the battle ends by itself
+        END_FORCED.set(&mut e.mem(), 1);
+        STATUS.set(&mut e.mem(), 0x18);
+        assert_eq!(leave_first(&shared), Wait);
+        // the Game Over screen ends when the player says so, and nothing here touches it
+        END_GAME_OVER.set(&mut e.mem(), 1);
+        for status in [0x19, 0x1e] {
+            STATUS.set(&mut e.mem(), status);
+            assert_eq!(leave_first(&shared), GameOver);
+            assert_eq!((STATUS.get(&e.mem()), END_FORCED.get(&e.mem())), (status, 1));
+        }
         end_battle(&mut e);
         STATUS.set(&mut e.mem(), 0);
-        assert!(!leave_first(&shared), "over");
+        assert_eq!(leave_first(&shared), Go, "over, whatever the flag still says");
+        END_GAME_OVER.set(&mut e.mem(), 0);
         // with the tap off nothing is changed
         disarm();
         STATUS.set(&mut e.mem(), 1);
-        assert!(!leave_first(&shared));
+        assert_eq!(leave_first(&shared), Go);
         assert_eq!(STATUS.get(&e.mem()), 1);
     }
 

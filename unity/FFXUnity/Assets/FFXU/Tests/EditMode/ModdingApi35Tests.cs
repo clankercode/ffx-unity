@@ -108,7 +108,8 @@ namespace FFXU.Tests
             "ffxu.menu.action('same', 'Same', function() win() end)\n" +
             "ffxu.menu.action('fewer', 'Fewer', function() ffxu.ui.set('w', 'party', { { 'Rikku', 1, 1, '10 / 900' } }) end)\n" +
             "ffxu.menu.action('wide', 'Wide', function() ffxu.ui.set('w', 'party', { { 'a', 'b', 'c', 'd', 'e' } }) end)\n" +
-            "ffxu.menu.action('bad', 'Bad', function() ffxu.ui.set('w', 'party', 'nope') end)\n";
+            "ffxu.menu.action('bad', 'Bad', function() ffxu.log('word ' .. tostring(ffxu.ui.set('w', 'party', 'nope'))) end)\n" +
+            "ffxu.menu.action('row', 'Row', function() ffxu.ui.set('w', 'party', { 'nope' }) end)\n";
 
         // A table item reads its columns (a string is a left column; a table sets align and width) and its rows (a string or
         // number a cell; a table a cell with text, color and bar; color, muted and highlight a row). Registered again with
@@ -175,8 +176,11 @@ namespace FFXU.Tests
                 Assert.That(host.RunAction("tbl35", "wide"), Is.Null);
                 Assert.That(item.Table[0].Cells.Count, Is.EqualTo(4), "a row with more cells than columns loses the rest");
 
-                string why = host.RunAction("tbl35", "bad");
-                Assert.That(why, Does.Contain("ffxu.ui.set('w', 'party'): a table's rows must be a table of rows"), "the reason");
+                Assert.That(host.RunAction("tbl35", "bad"), Is.Null, "a word for the rows is answered, and stops nothing (lane B610)");
+                Assert.That(_services.Calls, Does.Contain("log tbl35: word false"));
+                Assert.That(item.Table.Count, Is.EqualTo(1), "and the rows stay");
+                string why = host.RunAction("tbl35", "row");
+                Assert.That(why, Does.Contain("ffxu.ui.set('w', 'party'): row 1 must be a table"), "a wrong row among them: the reason");
             }
         }
 
