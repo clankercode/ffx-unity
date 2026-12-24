@@ -453,5 +453,9 @@ typedef struct ffxu_encounters_state {
 } ffxu_encounters_state;
 /* Returns 1, or 0 without a running game or for a null out. */
 int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
+/* Room `room`'s random battles as the game's own tables have them now, as JSON: {"ready":false} before they are read
+ * or without the archive, else "ready", "map" (the encounter map, 0 for a room without random battles) and "groups",
+ * each "map" (its battle map word), "rate", "level" and "formations" ("id", "weight" of the roll's pick now). */
+int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
 
 #endif

@@ -6,6 +6,8 @@
 // (native/ffx-unity-core/src/encounter_gate.rs) answers the game's roll with it. So nothing has to be put back when a mod
 // goes, whatever way it goes: its wish is a field of the mod, and a stopped mod's is no longer said. A held battle is the
 // same: the native side starts it as soon as no hold is said, and after 8 s in any case.
+using System;
+using FFXU.Interop;
 using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
@@ -33,11 +35,14 @@ namespace FFXU.Modding
         /// <summary>What the running mods want until the next call: no random battles, and to hold those that come. A call
         /// without <paramref name="hold"/> lets the one held now start.</summary>
         void WantEncounters(bool off, bool hold);
+        /// <summary>A room's random battles from the game's own tables, or null while they cannot be read.</summary>
+        FfxGame.EncounterZone EncounterZone(int room);
     }
 
     public sealed partial class ModHost
     {
         public const string SharedNotAsked = "the mod's mod.toml does not say shared_battle = true";
+        public const string NoSuchRoom = "there is no such room";
         public const string EncountersMissing = "random battles cannot be steered here";
         private const string NoGame = "the game is not running";
 
@@ -72,6 +77,7 @@ namespace FFXU.Modding
             t.Set("enabled", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return EncountersEnabled(m); }, "enabled"));
             t.Set("set", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return EncountersSet(m, OnOff(a, "set")); }, "set"));
             t.Set("hold", DynValue.NewCallback((c, a) => { m.Budget.Charge(8); return EncountersHold(m, OnOff(a, "hold")); }, "hold"));
+            t.Set("zone", DynValue.NewCallback((c, a) => { m.Budget.Charge(ZoneSteps); return EncounterZone(m, a); }, "zone"));
             ffxu.Set("encounters", ReadOnly(m, t, "ffxu.encounters"));
         }
 
@@ -84,9 +90,9 @@ namespace FFXU.Modding
         /// <summary>true, or false and who says no, or nil and why nobody can tell.</summary>
         private DynValue EncountersEnabled(Mod m)
         {
-            if (_services is not IModEncounters game) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(EncountersMissing));
+            if (_services is not IModEncounters game) return Unknown(EncountersMissing);
             var s = game.Encounters();
-            if (!s.Valid) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(NoGame));
+            if (!s.Valid) return Unknown(NoGame);
             string no = !s.Game ? "game" : s.Mode == 0 ? "player" : s.Mode == 1 && !s.Gear ? "gear" : EncountersOffBy();
             return no == null ? DynValue.True : DynValue.NewTuple(DynValue.False, DynValue.NewString(no));
         }
@@ -118,6 +124,61 @@ namespace FFXU.Modding
             SayEncounters();
             return DynValue.True;
         }
+
+        /// <summary>What <c>ffxu.encounters.zone()</c> charges: once, and for each formation it gives.</summary>
+        public const int ZoneSteps = 64, ZoneFormationSteps = 16;
+        /// <summary>The game's event table ends here (map_jump.rs <c>ROOM_COUNT</c>).</summary>
+        private const int RoomCount = 402;
+
+        /// <summary><c>zone([room])</c>: the random battles of a room (the player's without one), or nil and why.</summary>
+        private DynValue EncounterZone(Mod m, CallbackArguments a)
+        {
+            double room = _state.Map;
+            if (a.Count > 0 && !a[0].IsNil())
+                room = a[0].Type == DataType.Number ? a[0].Number
+                    : throw new ScriptRuntimeException("ffxu.encounters.zone: takes a room number");
+            if (!(room >= 0 && room < RoomCount) || Math.Floor(room) != room) return Unknown(NoSuchRoom);
+            if (_services is not IModEncounters game) return Unknown(EncountersMissing);
+            // reading the game's tables and making Lua's of them is the host's work; what it charges counts only outside it
+            FfxGame.EncounterZone zone;
+            m.Budget.BeginHost();
+            try { zone = game.EncounterZone((int)room); }
+            finally { m.Budget.EndHost(); }
+            if (zone == null) return Unknown("the game's tables cannot be read now");
+            int count = 0;
+            foreach (var g in zone.groups) count += g.formations.Length;
+            m.Budget.Charge((long)count * ZoneFormationSteps);
+            m.Budget.BeginHost();
+            try
+            {
+                var groups = new Table(m.Script);
+                foreach (var g in zone.groups)
+                {
+                    var formations = new Table(m.Script);
+                    foreach (var f in g.formations)
+                    {
+                        var one = new Table(m.Script);
+                        one.Set("id", DynValue.NewNumber(f.id));
+                        one.Set("weight", DynValue.NewNumber(f.weight));
+                        one.Set("label", DynValue.NewNumber((uint)zone.map << 16 | (uint)f.id));
+                        formations.Append(ReadOnly(m, one, "a formation"));
+                    }
+                    var group = new Table(m.Script);
+                    group.Set("rate", DynValue.NewNumber(g.rate));
+                    group.Set("level", DynValue.NewString(g.level));
+                    group.Set("formations", ReadOnly(m, formations, "formations"));
+                    groups.Append(ReadOnly(m, group, "a group"));
+                }
+                var t = new Table(m.Script);
+                t.Set("room", DynValue.NewNumber(room));
+                if (zone.map > 0) t.Set("map", DynValue.NewNumber(zone.map));
+                t.Set("groups", ReadOnly(m, groups, "groups"));
+                return ReadOnly(m, t, "a zone");
+            }
+            finally { m.Budget.EndHost(); }
+        }
+
+        private static DynValue Unknown(string why) => DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
 
         /// <summary>The mod that holds random battles, or null.</summary>
         private Mod EncountersHolder()

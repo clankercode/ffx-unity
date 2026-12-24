@@ -68,6 +68,14 @@ pub fn current(shared: &Shared) -> Option<(u16, Vec<Group>)> {
     Some((map, groups(&mem, map)?))
 }
 
+/// Lane B614: the game has read its encounter table.
+#[must_use]
+pub fn ready(arena: &Arc<Arena>) -> bool {
+    let mem = Mem::new(arena);
+    let set = |at: u32| mem.get::<u32>(at).is_some_and(|v| v != 0);
+    set(FIELDS) && set(BLOCKS) && mem.get::<u16>(FIELD_COUNT).is_some_and(|n| n != 0)
+}
+
 /// Lane B614: the groups of encounter map `map` in the game's own table; `None` for a map without a field, or
 /// before the table is read. Map 0 is no map (`MsBtlListFieldNum`).
 #[must_use]
@@ -76,6 +84,14 @@ pub fn of_map(arena: &Arc<Arena>, map: u16) -> Option<Vec<Group>> {
         return None;
     }
     groups(&Mem::new(arena), map)
+}
+
+/// Lane B614: the encounter map a room's random battles roll by, and its groups, from the room's entrance table
+/// (`Classic::room_entrances`): the first entrance's map the game's own table has. No room of the game leads to two (a
+/// test on the player's archive says so). `None` for a room without random battles, or before the table is read.
+#[must_use]
+pub fn zone_of(arena: &Arc<Arena>, entrances: &[u16]) -> Option<(u16, Vec<Group>)> {
+    entrances.iter().find_map(|&map| Some((map, of_map(arena, map)?)))
 }
 
 /// Lane B614: whether the game's own table has formation `label & 0xffff` on encounter map `label >> 16`, as
@@ -247,7 +263,9 @@ pub(crate) mod tests {
         let arena = e.arena();
         assert!(!has_label(arena, 70 << 16 | 9), "before the table is read");
         assert_eq!(label_of(arena, 0, 0, 0), None);
+        assert!(!ready(arena));
         put_table(&e);
+        assert!(ready(arena));
         let g = of_map(arena, 70).expect("map 70");
         assert_eq!(g.iter().map(|g| g.rate).collect::<Vec<_>>(), [0, 5]);
         assert_eq!(g[1].formations, [(4, 3), (9, 7)]);
@@ -266,6 +284,9 @@ pub(crate) mod tests {
         ] {
             assert_eq!(has_label(arena, label), there, "{label:#x}");
         }
+        assert_eq!(zone_of(arena, &[71, 71, 70]).map(|(map, g)| (map, g.len())), Some((70, 2)));
+        assert_eq!(zone_of(arena, &[71, 0]), None);
+        assert_eq!(zone_of(arena, &[]), None);
         assert_eq!(label_of(arena, 1, 1, 1), Some(70 << 16 | 9));
         assert_eq!(label_of(arena, 0, 0, 0), Some(50 << 16 | 77));
         for (field, group, slot) in [(-1, 0, 0), (2, 0, 0), (1, 2, 0), (1, 1, 2)] {
