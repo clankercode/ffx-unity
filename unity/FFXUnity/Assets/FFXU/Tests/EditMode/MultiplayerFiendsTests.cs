@@ -1418,8 +1418,6 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
             // nobody hosts: it is held, never sent to 0, which would be everybody
             lua.DoString("room.host, room.pending = 0, { epoch = 1, reason = 2 } hunt:carry(9) run(600)");
             Assert.That(Carried(), Is.Empty);
-            lua.DoString("room.pending = nil hunt:carry(3) run(100) hunt:carry(9) run(300)");
-            Assert.That(Carried(), Is.Empty, "also when nothing is pending");
             lua.DoString("room.host, room.pending = 5, nil run(800)");
             Assert.That(Carried().Select(m => (m.To, m.Message.Get("formation").Number)), Is.EqualTo(new[] { (5u, 9.0) }), "the new host hears it");
             // a refused send is owed
@@ -1429,6 +1427,10 @@ function hunter() return body() and body().spec.visible ~= false and body().spec
             lua.DoString("zones[8] = { map = 0x300, formations = { { formation = 3, weight = 1, monsters = { 0x1001 } } } } state.room.id = 8 run(800)");
             Assert.That(Lua(lua, "hunt.picked"), Is.EqualTo("255"));
             Assert.That(Carried().Last().Message.Get("formation").Number, Is.EqualTo(255));
+            // it is settled that nobody hosts: nothing goes to 0 then either, and the hunt is over
+            lua.DoString("room.host = 0 hunt:carry(3) run(2000)");
+            Assert.That(Carried(), Is.Empty);
+            Assert.That(Hunter(lua), Is.EqualTo("nil"));
         }
 
         [Test]
