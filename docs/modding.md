@@ -3515,7 +3515,9 @@ window takes no `text_input`, as it takes no button.
 
 **The keys.** While a field has the keys, nothing else acts on them: not the game, not FFXU's shortcuts (F-keys
 included), not a menu or tool of FFXU's that is open beside the window, not a key any mod has bound, not the window's
-own `on_key`. A key still down when the field lets go stays from the game until it is released.
+own `on_key`. A key still down when the field lets go stays from the game until it is released. It is the same the other
+way: a key that was down already when the field got the keys (the bound key that opened a chat) does nothing in it until
+it is released, or until another key is pressed.
 
 | Input | What it does |
 | --- | --- |
@@ -3530,8 +3532,8 @@ own `on_key`. A key still down when the field lets go stays from the game until 
 The typing comes from a keyboard: this version has no on-screen keyboard, and the mods' windows have no pad cursor, so
 a player with only a pad cannot fill in a field. A field also lets go when its window closes, folds or is hidden (the
 Esc menu, a movie, a save screen), and when its mod stops. When the game itself stops, its recovery screen covers the
-windows: a field that has the keys then keeps them until nothing was typed for one second, so the rest of a chat line
-does not press that screen's buttons.
+windows: a field that has the keys then keeps them until no key but Esc, Enter or Tab came for one second, so the rest
+of a chat line, or a held Backspace, does not press that screen's buttons.
 
 Over the airship's password screen (`show` with `"password"`) a field works the same way. When it lets go, the screen's
 own box has the keys again.
