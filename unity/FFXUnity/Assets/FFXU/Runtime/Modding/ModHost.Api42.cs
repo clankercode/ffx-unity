@@ -92,6 +92,7 @@ namespace FFXU.Modding
             var t = rows.Table;
             int n = Math.Min(t.Length, MaxModListRows);
             answer.Rows = new ModsPage.ModSettingRow[n];
+            if (t.Length > n) answer.Note = CutNote(t.Length - n, "row", "a list here keeps its first " + MaxModListRows); // lane B610
             for (int i = 1; i <= n; i++)
             {
                 var r = t.Get(i);

@@ -62,7 +62,8 @@ struct Event {
     a: u32,
     b: u32,
     c: u32,
-    reserved: u32,
+    /// A menu point's number.
+    point: u32,
 }
 /// `ffxu_battle_command`.
 #[repr(C)]
@@ -71,12 +72,16 @@ struct Told {
     seq: u64,
     battle: u32,
     turn: u32,
+    point: u32,
     actor: u32,
     gil: i32,
     from: u32,
     taken: u32,
+    reserved: u32,
     block: [u8; 0x48],
 }
+/// (turn, actor, block, gil, the menu point's number)
+type Chosen = (u32, u32, Vec<u8>, i32, u32);
 /// `ffxu_buf`.
 #[repr(C)]
 struct Buf {
@@ -93,6 +98,7 @@ const BEGAN: u32 = 7;
 const POINT: u32 = 8;
 const COMMAND: u32 = 9;
 const ABANDONED: u32 = 10;
+const UNFIT: u32 = 11;
 const LOCAL: u8 = 1;
 const REMOTE: u8 = 2;
 const HOST: u8 = 3;
@@ -123,7 +129,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
-    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
+    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, point: u32, block: *const u8, len: u32, gil: i32) -> i32;
     fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *mut Told) -> i32;
     fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
     fn ffxu_request_battle_leave(g: *mut Game) -> i32;
@@ -370,8 +376,8 @@ struct Recorded {
     block: Vec<u8>,
     /// (turn, actor, hash)
     turns: Vec<(u32, u32, u32)>,
-    /// What the player chose: (turn, actor, block, gil).
-    commands: Vec<(u32, u32, Vec<u8>, i32)>,
+    /// What the player chose.
+    commands: Vec<Chosen>,
 }
 
 fn unhex(s: &serde_json::Value) -> Vec<u8> {
@@ -412,7 +418,7 @@ impl Recorded {
         let turns = lines.iter().filter(|l| l["kind"] == "turn").map(|l| (n(&l["turn"]), n(&l["actor"]), hash(l)));
         let commands = lines.iter().filter(|l| l["kind"] == "command").map(|l| {
             assert_eq!((&l["from"], &l["taken"]), (&"menu".into(), &true.into()));
-            (n(&l["turn"]), n(&l["actor"]), unhex(&l["block"]), l["gil"].as_i64().unwrap() as i32)
+            (n(&l["turn"]), n(&l["actor"]), unhex(&l["block"]), l["gil"].as_i64().unwrap() as i32, n(&l["point"]))
         });
         Self { start, block, turns: turns.collect(), commands: commands.collect() }
     }
@@ -591,8 +597,14 @@ fn play_waiting(folder: &Path) {
 }
 
 impl Play {
-    fn submit(&self, battle: u32, (turn, actor, block, gil): &(u32, u32, Vec<u8>, i32)) -> i32 {
-        unsafe { ffxu_battle_sync_submit(self.g, battle, *turn, *actor, block.as_ptr(), block.len() as u32, *gil) }
+    fn submit(&self, battle: u32, (turn, actor, block, gil, point): &Chosen) -> i32 {
+        let (at, len) = (block.as_ptr(), block.len() as u32);
+        unsafe { ffxu_battle_sync_submit(self.g, battle, *turn, *actor, *point, at, len, *gil) }
+    }
+
+    /// The plain command for the menu point `at`.
+    fn plain(&self, battle: u32, at: &Event) -> i32 {
+        unsafe { ffxu_battle_sync_submit(self.g, battle, at.turn, at.a, at.point, std::ptr::null(), 0, 0) }
     }
 
     /// The commands told so far.
@@ -601,18 +613,24 @@ impl Play {
             let mut c = std::mem::MaybeUninit::<Told>::zeroed();
             assert_eq!(unsafe { ffxu_battle_sync_command(self.g, e.seq, c.as_mut_ptr()) }, 1);
             let c = unsafe { c.assume_init() };
-            assert_eq!((c.battle, c.turn, c.actor, c.from, c.taken), (e.battle, e.turn, e.a, e.b, e.c));
+            assert_eq!((c.battle, c.turn, c.actor, c.from, c.taken, c.point), (e.battle, e.turn, e.a, e.b, e.c, e.point));
             c
         });
         told.collect()
     }
 }
 
-/// The guest of [`play_started`] with its party played elsewhere: every command comes from the recording.
-fn play_commanded(folder: &Path, free: bool) {
+/// The command was chosen at the menu point `at`.
+fn is_for(c: &Chosen, at: &Event) -> bool {
+    (c.0, c.1, c.4) == (at.turn, at.a, at.point)
+}
+
+/// The guest of [`play_started`] with its party played elsewhere: every command comes from the recording, half of them
+/// before the battle begins, or (`early`) all.
+fn play_commanded(folder: &Path, save: i64, free: bool, early: bool) {
     let r = recording();
     assert!(!r.commands.is_empty(), "the recording has no commands");
-    let p = Play::boot(folder, 109);
+    let p = Play::boot(folder, save);
     if free {
         p.run_free();
     }
@@ -625,21 +643,25 @@ fn play_commanded(folder: &Path, free: bool) {
     let battle = p.status().battle;
     // a wrong battle, a wrong size, another actor's
     assert_eq!(p.submit(battle + 1, &r.commands[0]), 1);
-    let (turn, actor, block, gil) = r.commands[0].clone();
-    assert_eq!(p.submit(battle, &(turn, actor, block[1..].to_vec(), gil)), 2);
-    assert_eq!(p.submit(battle, &(turn, actor + 1, block, gil)), 2);
-    // half of them long before their turns, the rest when their turn waits
-    let (early, late) = r.commands.split_at(r.commands.len() / 2);
+    let (turn, actor, block, gil, point) = r.commands[0].clone();
+    assert_eq!(p.submit(battle, &(turn, actor, block[1..].to_vec(), gil, point)), 2);
+    assert_eq!(p.submit(battle, &(turn, actor + 1, block, gil, point)), 2);
+    // long before their turns, the rest when their turn waits
+    let (early, late) = r.commands.split_at(if early { r.commands.len() } else { r.commands.len() / 2 });
     early.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
     p.through_the_barrier(0);
-    let mut late = late.iter().peekable();
+    let mut answered = 0;
     let from = (p.update(), Instant::now());
     p.step_until(9000, "the battle's end", || {
-        let s = p.status();
-        if late.peek().is_some_and(|c| (c.0, c.1) == (s.turn, s.actor)) {
-            assert_eq!(p.submit(battle, late.next().unwrap()), 0);
+        for at in p.points(false).into_iter().skip(answered) {
+            answered += 1;
+            late.iter().filter(|c| is_for(c, &at)).for_each(|c| assert_eq!(p.submit(battle, c), 0));
         }
-        s.running == 0
+        if let Some(e) = p.told(UNFIT) {
+            let c = r.commands.iter().find(|c| is_for(c, &e)).map(|c| &c.2[..0x18]);
+            panic!("UNFIT {}: turn {} actor {:#x}, though its own menu gave it: {c:02x?}", e.b, e.turn, e.a);
+        }
+        p.status().running == 0
     });
     p.speed(from);
     let turns = p.turns();
@@ -652,7 +674,7 @@ fn play_commanded(folder: &Path, free: bool) {
     assert_eq!(p.told(MENU), None, "no menu was opened here");
     assert!(!p.auto_battle());
     assert!(given.iter().all(|c| (c.from, c.taken) == (1, 1)), "{given:?}");
-    let given: Vec<_> = given.iter().map(|c| (c.turn, c.actor, c.block.to_vec(), c.gil)).collect();
+    let given: Vec<_> = given.iter().map(|c| (c.turn, c.actor, c.block.to_vec(), c.gil, c.point)).collect();
     // on the real clock the parent compares, which knows what was hashed
     if !free {
         assert_eq!(given, r.commands);
@@ -699,7 +721,6 @@ fn play_fiends(folder: &Path, inject: bool) {
     r.commands.iter().for_each(|c| assert_eq!(p.submit(battle, c), 0));
     p.through_the_barrier(0);
     let points = || p.events().into_iter().filter(|e| e.kind == POINT && e.a >= 0x14).collect::<Vec<_>>();
-    let plain = |turn, actor| unsafe { ffxu_battle_sync_submit(p.g, battle, turn, actor, std::ptr::null(), 0, 0) };
     p.step_until(3000, "a monster's menu point", || !points().is_empty());
     let first = points()[0];
     assert_eq!(first.b, u32::from(HOST));
@@ -726,7 +747,7 @@ fn play_fiends(folder: &Path, inject: bool) {
         for point in points().into_iter().skip(answered) {
             answered += 1;
             let Some(own) = own.as_ref().filter(|_| inject && injected.is_none() && point.a == first.a) else {
-                assert_eq!(plain(point.turn, point.a), 0);
+                assert_eq!(p.plain(battle, &point), 0);
                 continue;
             };
             let mut block = own.clone();
@@ -737,7 +758,7 @@ fn play_fiends(folder: &Path, inject: bool) {
             let target = 0;
             block[0x10..0x14].copy_from_slice(&(1u32 << target).to_le_bytes());
             eprintln!("FIEND: its own move in turn {} for actor {target}: {:02x?}", point.turn, &block[..0x14]);
-            assert_eq!(p.submit(battle, &(point.turn, point.a, block, 0)), 0);
+            assert_eq!(p.submit(battle, &(point.turn, point.a, block, 0, point.point)), 0);
             injected = Some((point, target, p.hp(target)));
         }
         p.status().running == 0
@@ -759,6 +780,451 @@ fn play_fiends(folder: &Path, inject: bool) {
         assert_eq!(turns, r.turns);
     }
     p.stop();
+}
+
+/// The battle windows' levels (0xf0 bytes each, the open one's number in an i8), and the target cursor's slots and side.
+const LEVELS: u32 = 0x0133_c950;
+const DEPTH: u32 = 0x023c_c092;
+const AIMED: u32 = 0x0133_d178;
+const AIMED_SIDE: u32 = 0x0133_d200;
+const UP: i64 = 0xc8;
+const DOWN: i64 = 0xd0;
+const LEFT: i64 = 0xcb;
+const RIGHT: i64 = 0xcd;
+/// The skip command's key, and Switch's.
+const SKIP: i64 = 0x2f;
+const SWITCH: i64 = 0x1e;
+
+/// What the player does in the battle's windows.
+#[derive(Clone, Copy)]
+enum Press {
+    Key(i64),
+    /// The cursor goes to this entry of the open list, and confirms.
+    Pick(u16),
+    /// The target cursor goes to this slot, and confirms.
+    Aim(u32),
+}
+use Press::{Aim, Key, Pick};
+
+/// One menu point: what it is, the IDs of the command it must make, and how the player makes it.
+type Step = (&'static str, (u16, u16), &'static [Press]);
+
+/// Battles of developer save 109 against two monsters, played in the game's own windows. The first turn is actor 6's,
+/// with 0 and 4 beside it. Between them every window a command can come from.
+const TOURS: [(&str, &[Step]); 3] = [
+    (
+        "menu-party",
+        &[
+            ("item", (0x3001, 0x2001), &[Pick(0x3001), Pick(0x2001), Aim(6)]),
+            ("weapon", (0x3004, 0x5067), &[Key(RIGHT), Pick(0x3004), Pick(0x5067)]),
+            ("armor", (0x3005, 0x50a7), &[Key(RIGHT), Pick(0x3005), Pick(0x50a7)]),
+            ("switch", (0x3002, 1), &[Key(SWITCH), Pick(1)]),
+            ("summon", (0x3117, 8), &[Pick(0x3117), Pick(8)]),
+            ("an aeon's spell", (0x3115, 0x3042), &[Pick(0x3115), Pick(0x3042), Aim(0x14)]),
+            ("an aeon's shield", (0x3054, 0xff), &[Key(RIGHT), Pick(0x3054), Key(CONFIRM)]),
+            ("an aeon leaves", (0x3056, 0xff), &[Key(RIGHT), Pick(0x3056), Key(CONFIRM)]),
+            ("skip", (0x3021, 0xff), &[Key(SKIP)]),
+            ("escape", (0x3003, 0xff), &[Key(RIGHT), Pick(0x3003), Key(CONFIRM)]),
+        ],
+    ),
+    (
+        "menu-gil",
+        &[
+            ("gil", (0x302a, 0x3121), &[Pick(0x3114), Pick(0x302a), Key(UP), Key(UP), Key(CONFIRM), Aim(0x15)]),
+            ("attack on a friend", (0x3000, 0xff), &[Pick(0x3000), Aim(4)]),
+            ("switch", (0x3002, 5), &[Key(SWITCH), Pick(5)]),
+            (
+                "two spells",
+                (0x3029, 0x3042),
+                &[Pick(0x3114), Pick(0x3029), Pick(0x3042), Aim(0x14), Pick(0x3041), Aim(0x14)],
+            ),
+            ("switch", (0x3002, 3), &[Key(SWITCH), Pick(3)]),
+            ("overdrive", (0x311a, 0x3068), &[Key(LEFT), Pick(0x311a), Pick(0x3068), Aim(0x15)]),
+        ],
+    ),
+    (
+        "menu-aeon",
+        &[
+            ("two items", (0x311e, 0x2001), &[Key(LEFT), Pick(0x311e), Pick(0x2001), Pick(0x2004), Key(CONFIRM)]),
+            ("switch", (0x3002, 1), &[Key(SWITCH), Pick(1)]),
+            ("overdrive and summon", (0x3118, 8), &[Key(LEFT), Pick(0x3118), Pick(8)]),
+            ("an aeon's attack", (0x30cb, 0xff), &[Pick(0x30cb), Aim(0x14)]),
+            ("an aeon's overdrive", (0x30cd, 0xff), &[Key(LEFT), Pick(0x30cd), Key(CONFIRM)]),
+        ],
+    ),
+];
+
+/// Battle 20's three monsters outlast a turn of each sister. Their commands stand in no actor's record: the battle's
+/// script writes their menu's list.
+const SISTERS: (&str, &[Step]) = (
+    "menu-sisters",
+    &[
+        ("switch", (0x3002, 1), &[Key(SWITCH), Pick(1)]),
+        ("summon the sisters", (0x3117, 0x30ff), &[Pick(0x3117), Pick(0x30ff)]),
+        ("a sister's first", (0x3124, 0xff), &[Pick(0x3124), Key(CONFIRM)]),
+        ("a sister's first", (0x3124, 0xff), &[Pick(0x3124), Key(CONFIRM)]),
+        ("a sister's first", (0x3124, 0xff), &[Pick(0x3124), Key(CONFIRM)]),
+    ],
+);
+
+fn tour(name: &str) -> &'static [Step] {
+    TOURS.iter().chain([&SISTERS]).find(|t| t.0 == name).expect("a tour").1
+}
+
+impl Play {
+    fn u16(&self, addr: u32) -> u16 {
+        u16::from_le_bytes(self.memory(addr, 2).try_into().unwrap())
+    }
+
+    /// The open list: where its cursor is, how many entries a row has, and the entries.
+    fn list(&self) -> (usize, usize, Vec<u16>) {
+        let w = LEVELS + 0xf0 * u32::from(self.memory(DEPTH, 1)[0]);
+        let [at, n, step, cursor] = [0x20, 0x44, 0x38, 0x42].map(|o| w + o);
+        let bytes = self.memory(self.word(at), 2 * usize::from(self.u16(n)));
+        let entries = bytes.chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        (self.u16(cursor).into(), self.u16(step).into(), entries)
+    }
+
+    fn act(&self, press: Press) {
+        match press {
+            Key(k) => self.press(k),
+            Pick(id) => {
+                for _ in 0..80 {
+                    let (at, step, list) = self.list();
+                    let to = list.iter().position(|&e| e == id).unwrap_or_else(|| panic!("no {id:#x} in {list:x?}"));
+                    if at == to {
+                        break;
+                    }
+                    let row = at.abs_diff(to) >= step;
+                    self.press(if to > at { if row { DOWN } else { RIGHT } } else if row { UP } else { LEFT });
+                }
+                self.press(CONFIRM);
+            }
+            Aim(slot) => {
+                let there = || self.word(AIMED) == 1 << slot;
+                // which keys go along a side and which across depends on where the camera stands
+                let (mut along, mut across) = (DOWN, LEFT);
+                for _ in 0..16 {
+                    if there() {
+                        break;
+                    }
+                    let now = || (self.u16(AIMED_SIDE), self.word(AIMED));
+                    let was = now();
+                    let crosses = (was.0 != 0) != (slot >= 0x14);
+                    self.press(if crosses { across } else { along });
+                    let is = now();
+                    if is == was || (is.0 != was.0) != crosses {
+                        (along, across) = (across, along);
+                    }
+                }
+                assert!(there(), "cannot aim at {slot:#x}: {:#x}", self.word(AIMED));
+                self.press(CONFIRM);
+            }
+        }
+        // the windows open and close
+        (0..15).for_each(|_| self.step());
+    }
+}
+
+/// A battle the player plays in the game's own windows, recorded as a host records it: `steps`, and then the last of
+/// them again until it ends, or the auto-battle when that was no escape.
+fn play_menu(folder: &Path, steps: &[Step], battle: i64) {
+    let p = Play::boot(folder, 109);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x01) }, 1);
+    assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 1) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, battle, 0, 0) }, 1);
+    p.through_the_barrier(20);
+    let over = || p.status().running == 0;
+    let last = steps.last().unwrap();
+    let flees = last.1.0 == 0x3003;
+    let again = std::iter::repeat_n(last, if flees { 20 } else { 0 });
+    for (k, (what, ids, how)) in steps.iter().chain(again).enumerate() {
+        p.step_until(3000, "a window", || over() || p.word(WINDOW_OPEN) != 0);
+        if over() {
+            assert!(k >= steps.len(), "the battle was over before: {what}");
+            break;
+        }
+        (0..30).for_each(|_| p.step());
+        how.iter().for_each(|&press| p.act(press));
+        p.step_until(60, what, || p.commands().len() > k);
+        let c = p.commands()[k];
+        let id = |o: usize| u16::from_le_bytes([c.block[o], c.block[o + 1]]);
+        eprintln!("MENU: turn {} actor {} {what}: {:x?} gil {}", c.turn, c.actor, &c.block[..0x28], c.gil);
+        assert_eq!((c.from, c.taken, id(8), id(0xa)), (0, 1, ids.0, ids.1), "{what}");
+    }
+    if !over() {
+        p.f4_on();
+        p.step_until(9000, "the battle's end", over);
+    }
+    p.stop();
+}
+
+/// The next number of a fixed row of random ones.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) as u32
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        self.next() as usize % n
+    }
+}
+
+/// `actor`'s block with these entries, each a command's IDs and its targets.
+fn block_of(actor: u32, entries: &[(u16, u16, u32)]) -> Vec<u8> {
+    let mut b = vec![0u8; 0x48];
+    (b[0], b[3]) = (actor as u8, entries.len() as u8);
+    for k in 0..3 {
+        let (first, second, targets) = entries.get(k).copied().unwrap_or((0xff, 0xff, 0));
+        let at = 8 + 0x10 * k;
+        b[at..at + 2].copy_from_slice(&first.to_le_bytes());
+        b[at + 2..at + 4].copy_from_slice(&second.to_le_bytes());
+        b[at + 8..at + 12].copy_from_slice(&targets.to_le_bytes());
+    }
+    b
+}
+
+impl Play {
+    /// The events after `seen`, which moves on: for more of them than are kept.
+    fn since(&self, seen: &mut u64) -> Vec<Event> {
+        let (mut out, mut lost) = ([Event::default(); 64], 0);
+        let n = unsafe { ffxu_battle_sync_events(self.g, *seen, out.as_mut_ptr(), 64, &mut lost) };
+        assert_eq!(lost, 0);
+        let told = out[..usize::try_from(n).unwrap()].to_vec();
+        *seen = told.last().map_or(*seen, |e| e.seq);
+        told
+    }
+
+    /// Gives a command for the menu point `at`, which waits, and steps until the game's side answers: why not, or none
+    /// when it was used.
+    fn offer(&self, battle: u32, at: &Event, block: &[u8], gil: i32, seen: &mut u64) -> Option<u32> {
+        assert_eq!(self.submit(battle, &(at.turn, at.a, block.to_vec(), gil, at.point)), 0, "{block:02x?}");
+        for _ in 0..30 {
+            self.step();
+            for e in self.since(seen) {
+                match e.kind {
+                    UNFIT => {
+                        assert_eq!((e.turn, e.a, e.point, e.c), (at.turn, at.a, at.point, 0));
+                        assert_eq!((self.status().turn, self.word(WINDOW_OPEN)), (at.turn, 0), "the turn waits on");
+                        return Some(e.b);
+                    }
+                    COMMAND if (e.turn, e.a, e.point) == (at.turn, at.a, at.point) => return None,
+                    _ => {}
+                }
+            }
+        }
+        panic!("no answer to {block:02x?} gil {gil}");
+    }
+}
+
+/// Review 1's five blocks that ended or hung the game, and the same mistakes in a menu's own form: each is told as
+/// unfit and changes nothing, so the recorded battle still comes out of the recorded commands.
+fn play_unfit(folder: &Path) {
+    const SHAPE: u32 = 1;
+    const COMMAND_ID: u32 = 2;
+    const TARGET: u32 = 5;
+    const GIL: u32 = 6;
+    let r = recording();
+    let p = Play::guest(folder, &r, seated(REMOTE, HOST));
+    let battle = p.status().battle;
+    p.through_the_barrier(0);
+    let party = [
+        (COMMAND_ID, 0x206a, 0x206a, 0x10_0000, 0),
+        (COMMAND_ID, 0x3000, 0x3000, u32::MAX, 0),
+        (COMMAND_ID, 0x3000, 0x3000, 0x0fff_ffff, 0),
+        (COMMAND_ID, 0x301f, 0x301f, u32::MAX, 0),
+        (COMMAND_ID, 0x206a, 0xff, 0x10_0000, 0),
+        (TARGET, 0x3000, 0xff, u32::MAX, 0),
+        (TARGET, 0x3000, 0xff, 0x0fff_ffff, 0),
+        (TARGET, 0x3000, 0xff, 0, 0),
+        (GIL, 0x3000, 0xff, 0x10_0000, i32::MIN),
+    ];
+    // what a random run of review 1 gave the first monster
+    let fiend = unhex(
+        &"140000020000000082308230382c7b34330a5d76356f0cede89ec26c6bded90a1ad65c30f5bb093cbb94be9d09d333359c6508e71ed2f8ed6a2502910cbe9c2770fb623bbfc8ed47"
+            .into(),
+    );
+    let (mut answered, mut refused, mut seen) = (0, 0, p.events().last().unwrap().seq);
+    p.step_until(9000, "the battle's end", || {
+        let points: Vec<_> = p.events().into_iter().filter(|e| e.kind == POINT).collect();
+        for at in points.into_iter().skip(answered) {
+            answered += 1;
+            let first = !p.events().iter().any(|e| e.kind == UNFIT && (e.a >= 0x14) == (at.a >= 0x14));
+            if first && at.a >= 0x14 {
+                let mut block = fiend.clone();
+                block[0] = at.a as u8;
+                assert_eq!(p.offer(battle, &at, &block, -1_624_485_047, &mut seen), Some(SHAPE));
+                refused += 1;
+            } else if first {
+                for (why, id, second, targets, gil) in party {
+                    let mut block = block_of(at.a, &[(id, second, targets)]);
+                    if id == second {
+                        // review 1's form: the other entries all 0
+                        block[0x18..].fill(0);
+                    }
+                    assert_eq!(p.offer(battle, &at, &block, gil, &mut seen), Some(why), "{id:#x} {second:#x} {targets:#x}");
+                    refused += 1;
+                }
+            }
+            match r.commands.iter().find(|c| is_for(c, &at)) {
+                Some(c) => assert_eq!(p.submit(battle, c), 0),
+                None => assert_eq!(p.plain(battle, &at), 0),
+            }
+        }
+        p.status().running == 0
+    });
+    eprintln!("UNFIT: {refused} blocks refused at 2 menu points; {} turns, recorded {}", p.turns().len(), r.turns.len());
+    assert_eq!(refused, party.len() + 1);
+    assert_eq!(p.turns(), r.turns);
+    assert_eq!(p.told(MENU), None, "no menu was opened here");
+    p.stop();
+}
+
+/// Random blocks, and the menu's own with one field changed, tried at each menu point of a battle: each is refused or
+/// used, and the battle comes to its end. The dice come from [`WILD_SEED`]; what was tried goes to `tried.txt`.
+fn play_wild(folder: &Path) {
+    const EACH: usize = 200;
+    let mut r = recording();
+    // a lost battle is no game over
+    r.start.rules |= 0x40;
+    let seed: u64 = std::env::var(WILD_SEED).unwrap().parse().unwrap();
+    let mut dice = Dice(0x9e37_79b9_7f4a_7c15 ^ seed << 32);
+    let p = Play::guest(folder, &r, seated(REMOTE, HOST));
+    let battle = p.status().battle;
+    p.through_the_barrier(0);
+    let mut seen = 0;
+    // random and changed ones: tried, used
+    let mut count = [[0usize; 2]; 2];
+    let mut why = [0usize; 7];
+    let mut points = 0;
+    loop {
+        let mut at = None;
+        p.step_until(4000, "the next menu point, or the battle's end", || {
+            at = p.since(&mut seen).into_iter().rfind(|e| e.kind == POINT).or(at);
+            at.is_some() || p.status().running == 0
+        });
+        let Some(at) = at else { break };
+        points += 1;
+        let menus = p.menus_own(&r, &at);
+        let mut used = false;
+        for n in 0..2 * EACH {
+            let changed = n % 2;
+            let (mut block, mut gil) = menus[dice.below(menus.len())].clone();
+            if changed == 0 {
+                wild(&mut dice, &mut block, &mut gil);
+            } else {
+                change_one(&mut dice, &mut block, &mut gil);
+            }
+            count[changed][0] += 1;
+            if let Some(w) = p.offer(battle, &at, &block, gil, &mut seen) {
+                why[w as usize] += 1;
+            } else {
+                eprintln!("WILD: turn {} actor {:#x} used {:02x?} gil {gil}", at.turn, at.a, &block[..0x28]);
+                count[changed][1] += 1;
+                used = true;
+                break;
+            }
+        }
+        if !used {
+            assert_eq!(p.plain(battle, &at), 0);
+        }
+    }
+    let end = p.told_after_all(seen);
+    eprintln!("WILD: seed {seed}: {points} menu points, random {:?}, changed {:?} (tried, used); refused by reason {why:?}", count[0], count[1]);
+    eprintln!("WILD: seed {seed}: ended {end}, turn {}", p.status().turn);
+    assert_eq!(p.word(WINDOW_OPEN), 0, "no menu was opened here");
+    // the game goes on
+    p.step_until(1800, "the field", || p.memory(STATUS, 1) == [0]);
+    (0..120).for_each(|_| p.step());
+    std::fs::write(folder.join("tried.txt"), format!("{} {}", count[0][0], count[1][0])).unwrap();
+    p.stop();
+}
+/// The seed of [`play_wild`], and the least there must be of each of its two kinds.
+const WILD_SEED: &str = "FFXU_BATTLE_DRIVE_WILD_SEED";
+const WILD_LEAST: usize = 2000;
+
+impl Play {
+    /// The END event's result, for a reader that kept up to `seen`.
+    fn told_after_all(&self, seen: u64) -> u32 {
+        let mut after = seen.saturating_sub(64);
+        self.since(&mut after).into_iter().rfind(|e| e.kind == END).expect("an END event").a
+    }
+
+    /// Commands of the menu's for the menu point's actor: what the recording has for its kind; a monster's own moves.
+    fn menus_own(&self, r: &Recorded, at: &Event) -> Vec<(Vec<u8>, i32)> {
+        if at.a >= 0x14 {
+            let moves = self.word(self.word(CHR_TOP) + 0xf90 * at.a + 0xf80) + 0x50;
+            let ids = (0..16).map(|k| self.u16(moves + 2 * k)).filter(|&id| id != 0);
+            return ids.flat_map(|id| [0, 4, 6].map(|t| (block_of(at.a, &[(id, 0, 1 << t)]), 0))).collect();
+        }
+        let aeon = |a: u32| a >= 8;
+        let of_kind = r.commands.iter().filter(|c| aeon(c.1) == aeon(at.a));
+        let own = of_kind.map(|c| {
+            let mut block = c.2.clone();
+            block[0] = at.a as u8;
+            (block, c.3)
+        });
+        // an attack for a kind the recording has nothing of
+        own.chain([(block_of(at.a, &[(if aeon(at.a) { 0x30cb } else { 0x3000 }, 0xff, 1 << 0x14)]), 0)]).collect()
+    }
+}
+
+/// An ID of one of the game's tables, or none of any.
+fn some_id(dice: &mut Dice) -> [u8; 2] {
+    let table = [0x2000, 0x3000, 0x3100, 0x4000, 0x5000, 0x6000, 0][dice.below(7)];
+    (table + dice.below(0x140) as u16).to_le_bytes()
+}
+
+fn some_targets(dice: &mut Dice) -> [u8; 4] {
+    match dice.below(4) {
+        0 => dice.next(),
+        1 => dice.next() & 0x0fff_ffff,
+        2 => dice.next() & dice.next() & 0x0070_007f,
+        _ => 1 << dice.below(32),
+    }
+    .to_le_bytes()
+}
+
+/// A random block for the same actor: every byte, or in the menu's form with random IDs and targets.
+fn wild(dice: &mut Dice, block: &mut [u8], gil: &mut i32) {
+    if dice.below(2) == 0 {
+        block[1..].iter_mut().for_each(|b| *b = dice.next() as u8);
+        block[3] = dice.below(4) as u8;
+        *gil = dice.next().cast_signed();
+        return;
+    }
+    let entries: Vec<_> = (0..=dice.below(2))
+        .map(|_| {
+            let (first, second) = (some_id(dice), if dice.below(2) == 0 { [0xff, 0] } else { some_id(dice) });
+            (u16::from_le_bytes(first), u16::from_le_bytes(second), u32::from_le_bytes(some_targets(dice)))
+        })
+        .collect();
+    *gil = [0, 0, 0, dice.next().cast_signed()][dice.below(4)];
+    block.copy_from_slice(&block_of(block[0].into(), &entries));
+}
+
+/// One field of a menu's command becomes another.
+fn change_one(dice: &mut Dice, block: &mut [u8], gil: &mut i32) {
+    let at = 8 + 0x10 * dice.below(usize::from(block[3].max(1)));
+    match dice.below(6) {
+        0 => block[at..at + 2].copy_from_slice(&some_id(dice)),
+        1 => block[at + 2..at + 4].copy_from_slice(&some_id(dice)),
+        2 | 3 => block[at + 8..at + 12].copy_from_slice(&some_targets(dice)),
+        4 => *gil = dice.next().cast_signed(),
+        // the count, or any other byte but the actor's
+        _ => match dice.below(4) {
+            0 => block[3] = (block[3] + 1 + dice.below(3) as u8) % 4,
+            _ => {
+                let k = 1 + dice.below(0x47);
+                block[k] ^= if k == 3 { 1 } else { 1 + dice.below(0xff) as u8 };
+            }
+        },
+    }
 }
 
 /// The party's slots and the monsters', each with one owner.
@@ -1022,6 +1488,119 @@ fn play_left(folder: &Path, how: &str, point: bool) {
     p.stop();
 }
 
+/// Start A, disarm, arm, start B before the game's next update: B is played, and nothing of A is written.
+fn play_replaced_start(folder: &Path) {
+    let a = recording();
+    let p = Play::boot(folder, 109);
+    let mut b = Recorded { start: a.start.clone(), block: a.block.clone(), turns: Vec::new(), commands: Vec::new() };
+    b.start.brnd[0] ^= 0xffff;
+    b.start.rnd ^= 0xffff;
+    // the play time's byte above the ones that move by themselves
+    b.block[0xbf] ^= 1;
+    p.arm();
+    assert_eq!(p.drive(&a), 0);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+    p.arm();
+    assert_eq!(p.drive(&b), 0);
+    p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+    let (s, block) = p.start().unwrap();
+    assert_eq!((s.brnd, s.rnd), (b.start.brnd, b.start.rnd), "another start's seed");
+    assert_eq!(block[0xbf], b.block[0xbf], "another start's block");
+    p.step_until(3000, "the barrier", || p.told(READY).is_some());
+    assert_eq!(p.told(5), None, "the start that is played was told as refused");
+    eprintln!("REPLACED START: the second one is played");
+    p.stop();
+}
+
+/// A game that is behind gets each command, and the plain one after it, before the battle begins. A game that was there
+/// in time played the command and refused the plain one as late, so here too the recorded battle comes out. `bad`: the
+/// first command cannot be used, and the plain one behind it takes its place with nobody asked again.
+fn play_behind(folder: &Path, bad: bool) {
+    let r = recording();
+    let p = Play::guest(folder, &r, seated(REMOTE, 0));
+    let battle = p.status().battle;
+    let mut commands = r.commands.clone();
+    if bad {
+        commands.truncate(1);
+        commands[0].2[0x10..0x14].fill(0xff);
+    }
+    for c in &commands {
+        let at = Event { turn: c.0, a: c.1, point: c.4, ..Event::default() };
+        assert_eq!((p.submit(battle, c), p.plain(battle, &at)), (0, 0), "a command, and the plain one behind it");
+    }
+    p.through_the_barrier(0);
+    if !bad {
+        p.step_until(9000, "the battle's end", || p.status().running == 0);
+        let given: Vec<_> = p.commands().iter().map(|c| (c.turn, c.actor, c.block.to_vec(), c.gil, c.point)).collect();
+        assert_eq!((given, p.turns(), p.told(UNFIT)), (r.commands, r.turns, None));
+        eprintln!("BEHIND: every command with a plain one behind it: the recorded battle");
+        return p.stop();
+    }
+    let c = &commands[0];
+    p.step_until(3000, "the menu point", || p.told(POINT).is_some());
+    let from = p.update();
+    p.step_until(600, "the turn after the bad command", || p.status().turn > c.0);
+    let e = p.told(UNFIT).expect("the bad command is told");
+    assert_eq!((e.turn, e.a, e.b, e.point), (c.0, c.1, 5, c.4));
+    let given = p.commands()[0];
+    assert_eq!((given.turn, given.actor, given.point, given.from, given.taken), (c.0, c.1, c.4, 1, 1));
+    assert_eq!((given.block[3], given.gil), (0, 0), "the plain one");
+    eprintln!("BEHIND: bad and plain before the menu point: the next turn came {} updates after it", p.update() - from);
+    p.stop();
+}
+
+/// How the battle ends once that is decided (u8, 1: the party fell), and whether that is a game over (u8).
+const END_FORCED: u32 = 0x0112_c9f1;
+const GAME_OVER: u32 = 0x0112_c9f4;
+
+/// The Game Over screen of a lost battle, which waits for the player: a developer save asked for there is refused with
+/// the reason, and what was asked after it is answered. Once the screen is dismissed one is taken as ever.
+fn play_game_over(folder: &Path) {
+    let r = recording();
+    assert_eq!(r.start.rules & 0x40, 0, "a lost battle is a game over");
+    let p = Play::guest(folder, &r, seated(REMOTE, 0));
+    p.through_the_barrier(0);
+    p.step_until(3000, "a party turn", || p.told(POINT).is_some());
+    // the party falls by the game's own end of a battle, at a turn that waits: no command is on its way
+    assert_eq!(p.memory(STATUS, 1), [1]);
+    for (at, value) in [(END_FORCED, 1u8), (STATUS, 2)] {
+        assert_eq!(unsafe { ffxu_eval_write(p.g, at, &value, 1) }, 1);
+    }
+    p.step_until(1800, "the Game Over screen", || p.memory(STATUS, 1) == [0x1e] && p.memory(GAME_OVER, 1) != [0]);
+    (0..120).for_each(|_| p.step());
+    assert_eq!(unsafe { ffxu_load_availability(p.g) }, 11);
+    p.results();
+    assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle_leave(p.g) }, 1);
+    let mut said = String::new();
+    p.step_until(30, "an answer to a developer save asked for in game over", || {
+        said += &p.results();
+        said.contains("battle leave refused")
+    });
+    eprintln!("GAME OVER: {said}");
+    assert!(said.contains("err developer save refused: "), "{said}");
+    assert_eq!((p.memory(STATUS, 1), p.status().running), (vec![0x1e], 1), "the screen stays");
+    // it does not come back later either
+    (0..120).for_each(|_| p.step());
+    assert_eq!((p.memory(STATUS, 1), p.results().contains("developer save")), (vec![0x1e], false));
+    for _ in 0..10 {
+        if p.memory(STATUS, 1) == [0] {
+            break;
+        }
+        p.press(CONFIRM);
+        (0..60).for_each(|_| p.step());
+    }
+    assert_eq!(p.memory(STATUS, 1), [0], "the player dismissed it");
+    assert_eq!(unsafe { ffxu_request_devsave(p.g, 7) }, 1);
+    let mut said = String::new();
+    p.step_until(1800, "the developer save", || {
+        said += &p.results();
+        said.contains("developer save 7 map 70")
+    });
+    (0..120).for_each(|_| p.step());
+    p.stop();
+}
+
 /// Records the battle once by the child `record` and plays `kind` from it.
 fn from_recording(test: &str, record: &str, kind: &str) {
     // named by both: tests run side by side, and two that record alike must not share a file
@@ -1038,16 +1617,24 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "record" => play_recorded(&folder, false, false),
         Some((k, folder)) if k == "record-v1" => play_recorded(&folder, true, false),
         Some((k, folder)) if k == "record-real" => play_recorded(&folder, true, true),
-        Some((k, folder)) if k == "commanded-real" => play_commanded(&folder, true),
+        Some((k, folder)) if k == "commanded-real" => play_commanded(&folder, 109, true, false),
         Some((k, folder)) if k == "started" => play_started(&folder),
         Some((k, folder)) if k == "waiting" => play_waiting(&folder),
-        Some((k, folder)) if k == "commanded" => play_commanded(&folder, false),
+        Some((k, folder)) if k == "commanded" => play_commanded(&folder, 109, false, false),
+        Some((k, folder)) if k == "commanded-7" => play_commanded(&folder, 7, false, false),
+        Some((k, folder)) if k == "commanded-early-7" => play_commanded(&folder, 7, false, true),
+        Some((k, folder)) if k.starts_with("menu-") => play_menu(&folder, tour(&k), if k == SISTERS.0 { 20 } else { 6 }),
+        Some((k, folder)) if k.starts_with("behind") => play_behind(&folder, k.contains("bad")),
+        Some((k, folder)) if k == "game-over" => play_game_over(&folder),
+        Some((k, folder)) if k == "unfit" => play_unfit(&folder),
+        Some((k, folder)) if k == "wild" => play_wild(&folder),
         Some((k, folder)) if k == "fiends" => play_fiends(&folder, false),
         Some((k, folder)) if k == "fiend-move" => play_fiends(&folder, true),
         Some((k, folder)) if k.starts_with("back") => {
             play_handed_back(&folder, k.contains("fiend"), k.contains("rearm"), k.contains("auto"));
         }
         Some((k, folder)) if k.starts_with("left-") => play_left(&folder, k.rsplit('-').next().unwrap(), k.contains("point")),
+        Some((k, folder)) if k == "replaced" => play_replaced_start(&folder),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => from_recording(test, record, kind),
         None => {}
@@ -1134,6 +1721,94 @@ fn a_battle_at_a_waiting_turn_can_be_left() {
         "a_battle_at_a_waiting_turn_can_be_left",
         &["left-point-load", "left-point-title", "left-point-devsave", "left-point-force", "left-point-stop"],
     );
+}
+
+#[test]
+fn a_cancelled_start_writes_nothing() {
+    run_test("a_cancelled_start_writes_nothing", "record-v1", "replaced");
+}
+
+#[test]
+fn commands_made_in_the_games_own_windows_are_accepted() {
+    let test = "commands_made_in_the_games_own_windows_are_accepted";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    // each tour is played before the first failure is told
+    let failed: Vec<_> = TOURS
+        .iter()
+        .filter(|(name, _)| std::panic::catch_unwind(|| from_recording(test, name, "commanded-7")).is_err())
+        .map(|t| t.0)
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// Review 2: each sister's command as her own menu gives it, then replayed on another save, sent while her turn waits
+/// and sent before the battle begins: none is refused, and every turn is equal.
+#[test]
+fn the_sisters_own_commands_are_accepted() {
+    let test = "the_sisters_own_commands_are_accepted";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    let recordings = Recordings::new("sisters");
+    let path = recordings.0.join("battle.jsonl");
+    let folder = child_with(test, SISTERS.0, SISTERS.0, &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+    let _ = std::fs::remove_dir_all(folder);
+    let r = Recorded::read(&path);
+    let own = |a: u32| r.commands.iter().any(|c| c.1 == a && c.2[8..10] == 0x3124u16.to_le_bytes());
+    assert!([0xf, 0x10, 0x11].into_iter().all(own), "a sister was never commanded: {:x?}", r.commands);
+    let failed: Vec<_> = ["commanded-7", "commanded-early-7"]
+        .into_iter()
+        .filter(|kind| {
+            let play = || child_with(test, kind, &format!("sisters-{kind}"), &[(RECORDING, &path)]);
+            let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(play));
+            played.map(std::fs::remove_dir_all).is_err()
+        })
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+#[test]
+fn a_plain_command_behind_a_queued_one_is_used_only_when_that_is_unfit() {
+    run_all("a_plain_command_behind_a_queued_one_is_used_only_when_that_is_unfit", &["behind-bad", "behind-good"]);
+}
+
+#[test]
+fn a_developer_save_asked_for_in_game_over_is_refused_at_once() {
+    run_test("a_developer_save_asked_for_in_game_over_is_refused_at_once", "record-v1", "game-over");
+}
+
+#[test]
+fn commands_no_menu_gives_are_refused_and_change_nothing() {
+    run_test("commands_no_menu_gives_are_refused_and_change_nothing", "record-v1", "unfit");
+}
+
+/// At least [`WILD_LEAST`] random blocks and as many with one field changed, over as many battles as that takes.
+#[test]
+fn a_battle_outlives_random_commands() {
+    let test = "a_battle_outlives_random_commands";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    let recordings = Recordings::new("wild");
+    let path = recordings.0.join("battle.jsonl");
+    let folder = child_with(test, "menu-party", "wild-record", &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+    let _ = std::fs::remove_dir_all(folder);
+    let mut tried = [0; 2];
+    for seed in 1..=12 {
+        let number = seed.to_string();
+        let env = [(RECORDING, path.as_path()), (WILD_SEED, Path::new(&number))];
+        let folder = child_with(test, "wild", &format!("wild-{seed}"), &env);
+        let text = std::fs::read_to_string(folder.join("tried.txt")).unwrap();
+        tried.iter_mut().zip(text.split(' ')).for_each(|(n, s)| *n += s.parse::<usize>().unwrap());
+        let _ = std::fs::remove_dir_all(folder);
+        eprintln!("WILD: after {seed} battles: {} random, {} changed", tried[0], tried[1]);
+        if tried.iter().all(|&n| n >= WILD_LEAST) {
+            return;
+        }
+    }
+    panic!("too few were tried: {tried:?}");
 }
 
 /// The hashed bytes of an actor in a recording's `state`, after its slot number, in their order.

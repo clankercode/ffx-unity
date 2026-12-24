@@ -16,7 +16,7 @@ namespace FFXU.Modding
 
         private sealed class Slot
         {
-            public readonly VisualElement Root = new VisualElement { pickingMode = PickingMode.Ignore };
+            public readonly VisualElement Root = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
             public readonly WorldIcon Icon = new WorldIcon();
             public readonly Label Text = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
             public ModWorldLabel? Of;
@@ -88,6 +88,7 @@ namespace FFXU.Modding
         private VisualElement? _layer;
         private int _version = -1;
         private float _alpha, _drawnAlpha = -1;
+        private float _shownAlpha, _cover; // the last Draw's alpha; the last frame's cover until this one's is known
 
         public ModWorldLabelsView(ModHost host)
         {
@@ -122,6 +123,21 @@ namespace FFXU.Modding
             Draw(room, _alpha, _cameraPoint, _layer!.layout.size, _keepOutArray, keep);
         }
 
+        /// <summary>How much of the picture is covered this frame (<see cref="ModWorldLabelsCover"/>, after the labels were placed).</summary>
+        internal void Cover(float cover)
+        {
+            _cover = cover;
+            Fade();
+        }
+
+        private void Fade()
+        {
+            float now = ModWorldLabelRules.DrawnAlpha(_shownAlpha, _cover);
+            if (_layer == null || now == _drawnAlpha) return;
+            _drawnAlpha = now;
+            _layer.style.opacity = now;
+        }
+
         /// <summary>What a label may not lie on: the game's HUD, the mods' anchored windows and their HUD groups. How many.</summary>
         internal int CollectKeepOuts(VisualElement layer, ModWindows? windows, ModHudView? hud)
         {
@@ -141,7 +157,8 @@ namespace FFXU.Modding
             _layer ??= NewLayer();
             Sync();
             bool any = alpha > 0 && layer.x > 1 && layer.y > 1;
-            if (alpha != _drawnAlpha) { _drawnAlpha = alpha; _layer.style.opacity = alpha; }
+            _shownAlpha = alpha;
+            Fade();
             int shown = 0;
             for (int i = 0; i < _slots.Count; i++)
             {

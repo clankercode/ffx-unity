@@ -26,6 +26,12 @@ namespace FFXU.Runtime.AirshipMap
         /// <summary>Raised when the player confirms a place (index into <see cref="AirshipMapWorld.Places"/>).</summary>
         event Action<int>? PlaceConfirmed;
         /// <summary>
+        /// Lane menu-instant-select: puts the screen's cursor on place <paramref name="index"/> (into
+        /// <see cref="AirshipMapWorld.Places"/>) in one step, without a cursor sound; a choice not flown yet is let go.
+        /// False when it cannot now (shut, a pick in flight, no such place).
+        /// </summary>
+        bool SelectPlace(int index);
+        /// <summary>
         /// Called when the player backs out of the open screen. Null: the screen closes itself (previews, the self-test).
         /// The board host sets it, so backing out goes through the game's own Cancel.
         /// </summary>

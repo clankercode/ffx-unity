@@ -44,6 +44,8 @@ namespace FFXU.Modding
             internal WindowDrag.Controller Drag;
             /// <summary>Lane B506 (API 50): the resize grip of a resizable window and its controller.</summary>
             internal VisualElement Grip;
+            /// <summary>Lane B610: the corner the grip was last put in (<see cref="PlaceGrip"/>; 0 none yet).</summary>
+            internal int GripCorner;
             internal WindowResize.Controller Resize;
             /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
             internal Button Close;
@@ -333,7 +335,8 @@ namespace FFXU.Modding
                     for (int ti = 0; ti < w.Items.Count; ti++)
                         if (w.Items[ti].Kind == ModItemKind.Table) { w.Items[ti].Dirty = true; w.Dirty = true; }
                 }
-                if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
+                if (want && w.Anchor == ModAnchor.UnderMinimap && !w.HasDragPos) UnderMinimap(v); // lane B610: a dragged one is the player's
+                if (want && w.Resizable) PlaceGrip(v);
                 if (want != v.Shown)
                 {
                     v.Shown = want;
@@ -572,8 +575,9 @@ namespace FFXU.Modding
         /// Lane B464: a newly opened window must not land on one that already holds its anchor. The first window
         /// keeps the anchor. Each later one steps toward the free side of the screen (right and down, or inward
         /// from a right or bottom edge), and the step is clamped so the window stays in the layer. A window the
-        /// player has dragged is left where they put it, and does not count as holding the anchor. Not the
-        /// <c>avoid_hud</c> opt-in: every anchored window does this.
+        /// player has dragged is left where they put it, and does not count as holding the anchor. Lane B610: neither does
+        /// one that <c>x</c> and <c>y</c> put beside this one: only a window this one would lie on, at that one's own place or
+        /// where its step took it. Not the <c>avoid_hud</c> opt-in: every anchored window does this.
         /// Review: when that step, clamped, would cover the title bar of a window it steps from, the window walks
         /// along x instead (<see cref="ClearOfTitleBars"/>).
         /// </summary>
@@ -583,18 +587,18 @@ namespace FFXU.Modding
             var w = v.Window;
             if (w.HasDragPos) return false;
             int taken = 0, holders = 0;
+            var own = AnchoredBaseRect(w.Anchor, v.Root.layout);
             var windows = _host.Windows;
             for (int j = 0; j < index; j++)
             {
                 var o = windows[j];
                 if (o.Follow >= 0 || o.HasDragPos || o.Anchor != w.Anchor) continue;
                 if (!_views.TryGetValue(o, out var ov) || !ov.Shown) continue;
-                if (taken < CascadeMaxHolders)
-                {
-                    var held = HeldRect(o, ov);
-                    if (held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
-                }
-                taken++;
+                var held = HeldRect(o, ov);
+                if (holders < CascadeMaxHolders && held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
+                // where it stands, and where it would without its own step: windows lower than a step that share one place
+                // each go a step further than the one before
+                if (HudAvoidance.Intersects(own, held) || HudAvoidance.Intersects(own, AnchoredBaseRect(o.Anchor, ov.Root.layout))) taken++;
             }
             if (taken == 0)
             {
@@ -1013,6 +1017,9 @@ namespace FFXU.Modding
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
                     root.RegisterCallback<PointerDownEvent>(_ => { if (v.Window != null) _texts.WindowPressed(v.Window); }, TrickleDown.TrickleDown);
                     root.RegisterCallback<PointerUpEvent>(_ => KeepNameEntryKeys());
+                    // lane B610: what takes the pointer for a press (the title, the grip, the [×], a scrollbar, a chart's node) keeps
+                    // its release from the root, which hears it let the pointer go
+                    root.RegisterCallback<PointerCaptureOutEvent>(_ => KeepNameEntryKeys(), TrickleDown.TrickleDown);
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
@@ -1256,6 +1263,7 @@ namespace FFXU.Modding
                 }
             }
             else if (v.Grip != null && v.Grip.parent != null) v.Grip.RemoveFromHierarchy();
+            PlaceBodyBar(v);
             // After the body swap: a window that opens folded (the mod's ask, or a remembered fold on a reopen) gets its
             // scroll body here, and the fold hides it (lane B538). The title's gap over the body, the frame under the title
             // and the height are all the fold's.
@@ -1265,9 +1273,11 @@ namespace FFXU.Modding
             {
                 var kind = w.Items[i].Kind;
                 if (i < v.Items.Count && v.Kinds[i] == kind) continue;
-                var e = Make(v, i, kind);
-                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; v.FlowViews[i] = null; }
-                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); v.FlowViews.Add(null); }
+                while (v.FlowViews.Count <= i) v.FlowViews.Add(null);
+                v.FlowViews[i] = null;
+                var e = Make(v, i, kind); // a chart's view goes in FlowViews[i] here (lane B610: it was cleared again after)
+                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; }
+                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); }
                 w.Items[i].Dirty = true;
                 w.Dirty = true;
             }
@@ -1402,10 +1412,8 @@ namespace FFXU.Modding
                     sec.Add(head);
                     sec.Add(hint);
                     var w = v.Window;
-                    sec.RegisterCallback<PointerDownEvent>(e =>
+                    OnClick(sec, () =>
                     {
-                        if (e.button != 0) return;
-                        e.StopPropagation();
                         int idx = v.Items.IndexOf(sec);
                         if (idx >= 0) _host.ToggleSection(w, idx);
                     });
@@ -1419,7 +1427,7 @@ namespace FFXU.Modding
                     scroll.mouseWheelScrollSize = 28f;
                     scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
                     scroll.style.flexShrink = 1;
-                    scroll.contentContainer.style.paddingRight = 4;
+                    scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(ListGeometry); // lane B610: as wide as the other items
                     // Lane B537: given room like a list (FitRoomItems), so its viewport may be shorter than its cards and is
                     // what clips them — it takes the space the ScrollView has, as a list's does
                     scroll.contentViewport.style.flexShrink = 1;
@@ -1447,8 +1455,7 @@ namespace FFXU.Modding
                     var w = v.Window;
                     int idx = index;
                     var flow = new FlowView(nodeId => _host.ClickNode(w, idx, nodeId));
-                    if (idx >= 0 && idx < v.FlowViews.Count) v.FlowViews[idx] = flow;
-                    else { while (v.FlowViews.Count <= idx) v.FlowViews.Add(null); v.FlowViews[idx] = flow; }
+                    v.FlowViews[idx] = flow; // Layout made its place
                     return scroll;
                 }
                 case ModItemKind.TextInput:
@@ -1461,6 +1468,58 @@ namespace FFXU.Modding
                     return place;
                 }
                 default: return TextLabel(15, TextColor);
+            }
+        }
+
+        /// <summary>
+        /// Lane B610: <paramref name="act"/> runs when the left button, pressed on <paramref name="e"/>, is let go on it again, as
+        /// a button's does; sections and cards acted on the press. A press that was dragged (as far as moves a window by its
+        /// title: <see cref="WindowDrag.DefaultThreshold"/>) or let go elsewhere does nothing. With another button down as well
+        /// UI Toolkit sends the left one's release as a move (PointerUp is for the last button up only), so a move without
+        /// the left button is that release. The window's root hears neither while <paramref name="e"/> has the pointer, so the
+        /// password screen's box gets its keys back here.
+        /// </summary>
+        private void OnClick(VisualElement e, Action act)
+        {
+            int pointer = -1;
+            Vector2 start = default;
+            bool dragged = false;
+            e.RegisterCallback<PointerDownEvent>(d =>
+            {
+                if (d.button != 0) return;
+                d.StopPropagation();
+                if (pointer >= 0) return;
+                pointer = d.pointerId;
+                start = d.position;
+                dragged = false;
+                e.CapturePointer(pointer);
+            });
+            e.RegisterCallback<PointerMoveEvent>(m =>
+            {
+                if (m.pointerId != pointer) return;
+                if ((m.pressedButtons & 1) == 0) { LetGo(m.position, true); return; }
+                if (!dragged) dragged = WindowDrag.MovedPastThreshold(start, m.position);
+            });
+            e.RegisterCallback<PointerUpEvent>(u =>
+            {
+                if (u.pointerId == pointer) LetGo(u.position, u.button == 0);
+            });
+            e.RegisterCallback<PointerCancelEvent>(c =>
+            {
+                if (c.pointerId != pointer) return;
+                pointer = -1;
+                if (e.HasPointerCapture(c.pointerId)) e.ReleasePointer(c.pointerId);
+            });
+            e.RegisterCallback<PointerCaptureOutEvent>(c => { if (c.pointerId == pointer) pointer = -1; });
+
+            void LetGo(Vector2 at, bool left)
+            {
+                bool click = left && !dragged && !WindowDrag.MovedPastThreshold(start, at) && e.worldBound.Contains(at);
+                int held = pointer;
+                pointer = -1;
+                if (e.HasPointerCapture(held)) e.ReleasePointer(held);
+                if (click) act();
+                KeepNameEntryKeys();
             }
         }
 
@@ -1552,6 +1611,28 @@ namespace FFXU.Modding
             return scroll;
         }
 
+        /// <summary>
+        /// Lane B610: the body's scrollbar stands in the frame's right padding (14 px, a blitz card's 10; the bar is 10), so the
+        /// content keeps its width when it comes and goes: it took its room from the content, which jumped sideways. A bare
+        /// window has no padding: its bar stays beside its content.
+        /// </summary>
+        private static void PlaceBodyBar(View v)
+        {
+            if (!(BodyScrollOf(v) is { } scroll)) return;
+            var w = v.Window;
+            var st = scroll.verticalScroller.style;
+            if (w.Bare)
+            {
+                st.position = new StyleEnum<Position>(StyleKeyword.Null);
+                st.top = st.bottom = st.right = new StyleLength(StyleKeyword.Null);
+                return;
+            }
+            st.position = Position.Absolute;
+            st.top = 0;
+            st.bottom = w.Resizable ? 6 : 0; // above the grip
+            st.right = w.Style == ModWindowStyle.Blitz ? -10 : -12;
+        }
+
         /// <summary>Swaps the body container, keeping every element in its order (a resize is mouse-only, so a swap
         /// happens at most once a spec change; the items come with it).</summary>
         private void SwapBody(View v, bool scroll)
@@ -1571,19 +1652,46 @@ namespace FFXU.Modding
             if (v.Window != null) v.Window.Dirty = true;
         }
 
-        /// <summary>The grip at the window's lower right corner; its drag is the title's, with sizes in place of positions.</summary>
+        /// <summary>The edges a window keeps while its size changes: its anchor's (<see cref="WindowResize.Grow(int, int)"/>'s
+        /// column and row), or its top left corner once it was dragged and under the minimap.</summary>
+        private static void Pinned(ModWindow w, out int col, out int row)
+        {
+            bool corner = w == null || w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap;
+            col = corner ? 0 : (int)w.Anchor % 3;
+            row = corner ? 0 : (int)w.Anchor / 3;
+        }
+
+        /// <summary>
+        /// Lane B610: the grip sits in the corner that moves. It was always the lower right one, which a window on a right or
+        /// bottom anchor keeps still: pulled outwards the window shrank from its other side, away from the pointer. Beside
+        /// a [×] in the same corner it stands left of it. Written when the corner changes (a layout, a drag), not each frame.
+        /// </summary>
+        private static void PlaceGrip(View v)
+        {
+            if (v.Grip == null) return;
+            var w = v.Window;
+            Pinned(w, out int col, out int row);
+            bool left = col == 2, top = row == 2, beside = top && !left && w.Closable;
+            int corner = 1 + (left ? 1 : 0) + (top ? 2 : 0) + (beside ? 4 : 0);
+            if (corner == v.GripCorner) return;
+            v.GripCorner = corner;
+            var auto = new StyleLength(StyleKeyword.Auto);
+            var st = v.Grip.style;
+            st.left = left ? 2 : auto; st.right = left ? auto : beside ? CloseSize + 8f : 2f;
+            st.top = top ? 2 : auto; st.bottom = top ? auto : 2;
+            st.borderLeftWidth = left ? 0 : 7; st.borderRightWidth = left ? 7 : 0;
+            st.borderTopWidth = top ? 0 : 7; st.borderBottomWidth = top ? 7 : 0;
+        }
+
+        /// <summary>The grip at the window's free corner (<see cref="PlaceGrip"/>); its drag is the title's, with sizes in place of positions.</summary>
         private void MakeGrip(View v)
         {
             var grip = new VisualElement { name = "mod-window-resize", pickingMode = PickingMode.Position };
             grip.style.position = Position.Absolute;
-            grip.style.right = 2;
-            grip.style.bottom = 2;
             grip.style.width = 14;
             grip.style.height = 14;
-            grip.style.borderTopWidth = 7;
-            grip.style.borderLeftWidth = 7;
-            grip.style.borderTopColor = GripEdge;
-            grip.style.borderLeftColor = GripEdge;
+            grip.style.borderTopColor = GripEdge; grip.style.borderBottomColor = GripEdge;
+            grip.style.borderLeftColor = GripEdge; grip.style.borderRightColor = GripEdge;
             v.Grip = grip;
             v.Resize = WindowResize.Attach(
                 grip,
@@ -1609,7 +1717,10 @@ namespace FFXU.Modding
                 {
                     ApplyResized(v, size);
                     if (v.Window != null) _host.WindowResized(v.Window, size.x, size.y);
-                });
+                },
+                grow: () => { Pinned(v.Window, out int col, out int row); return WindowResize.Grow(col, row); });
+            v.GripCorner = 0;
+            PlaceGrip(v);
         }
 
         /// <summary>Lane B538: the grip's drag (or a test's resize) on a collapsed window unfolds it first, as the player's
@@ -1654,9 +1765,7 @@ namespace FFXU.Modding
             var layer = LayerFor(w);
             Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
             const float m = 8f;
-            bool freeTopLeft = w == null || w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap;
-            int col = freeTopLeft ? 0 : (int)w.Anchor % 3;
-            int row = freeTopLeft ? 0 : (int)w.Anchor / 3;
+            Pinned(w, out int col, out int row);
             var wb = v.Root.worldBound;
             if (layer != null && !float.IsNaN(wb.x) && !float.IsNaN(wb.y) && !float.IsNaN(wb.xMax) && !float.IsNaN(wb.yMax) && wb.width > 1f)
             {
@@ -1924,6 +2033,7 @@ namespace FFXU.Modding
         private void RenderTabs(View v, VisualElement host, ModItem item)
         {
             var w = v.Window;
+            DropCut(host);
             while (host.childCount > item.Tabs.Count) host.RemoveAt(host.childCount - 1);
             while (host.childCount < item.Tabs.Count)
             {
@@ -1940,6 +2050,7 @@ namespace FFXU.Modding
                         int idx = v.Items.IndexOf(host);
                         if (idx >= 0) _host.ClickTab(w, idx, tabId);
                     }
+                    KeepNameEntryKeys();
                 };
                 host.Add(b);
             }
@@ -1979,6 +2090,28 @@ namespace FFXU.Modding
                     b.style.unityFontStyleAndWeight = FontStyle.Normal;
                 }
             }
+            if (item.Cut > 0) SayCut(host, "+" + item.Cut);
+        }
+
+        private const string CutName = "mod-cut";
+
+        /// <summary>Lane B610: takes the note of an earlier draw (<see cref="SayCut"/>) off the end of an item's rows, before the
+        /// rows are counted.</summary>
+        private static void DropCut(VisualElement rows)
+        {
+            int last = rows.childCount - 1;
+            if (last >= 0 && rows[last].name == CutName) rows.RemoveAt(last);
+        }
+
+        /// <summary>Lane B610: the last line of an item's rows says what its cap left out (it went without a word).</summary>
+        private static void SayCut(VisualElement rows, string text)
+        {
+            var note = TextLabel(12, Muted);
+            note.name = CutName;
+            note.text = text;
+            note.style.unityTextAlign = TextAnchor.MiddleLeft;
+            note.style.marginTop = 2;
+            rows.Add(note);
         }
 
         private static void RenderSection(VisualElement sec, ModItem item)
@@ -2041,6 +2174,7 @@ namespace FFXU.Modding
             int cols = item.Columns.Count, rows = item.Table.Count;
             int size = item.Size > 0 ? item.Size : 13;
             var content = scroll.contentContainer;
+            DropCut(content);
             bool fresh = content.childCount == 0;
             while (content.childCount < rows + 1)
             {
@@ -2159,6 +2293,13 @@ namespace FFXU.Modding
                     else track.style.display = DisplayStyle.None;
                 }
             }
+            if (item.Cut > 0 || item.CutColumns > 0)
+            {
+                string note = item.Cut > 0 ? ModHost.CutNote(item.Cut, "row", "a table keeps its first " + ModHost.MaxTableRows) : "";
+                if (item.CutColumns > 0)
+                    note += (note.Length > 0 ? " " : "") + ModHost.CutNote(item.CutColumns, "column", "a table keeps its first " + ModHost.MaxTableColumns);
+                SayCut(content, note);
+            }
             if (fresh) v.Remeasure = true;
         }
 
@@ -2215,6 +2356,7 @@ namespace FFXU.Modding
             else scroll.style.maxHeight = new StyleLength(StyleKeyword.None);
 
             var content = scroll.contentContainer;
+            DropCut(content);
             while (content.childCount > item.Cards.Count) content.RemoveAt(content.childCount - 1);
             while (content.childCount < item.Cards.Count)
             {
@@ -2278,10 +2420,8 @@ namespace FFXU.Modding
                 card.Add(chips);
                 card.Add(sub);
 
-                card.RegisterCallback<PointerDownEvent>(e =>
+                OnClick(card, () =>
                 {
-                    if (e.button != 0) return;
-                    e.StopPropagation();
                     int idx = v.Items.IndexOf(scroll);
                     if (idx >= 0) _host.ClickCard(w, idx, rowNum);
                 });
@@ -2332,6 +2472,7 @@ namespace FFXU.Modding
 
                 bool hasChips = data.Chips.Count > 0;
                 chips.style.display = hasChips ? DisplayStyle.Flex : DisplayStyle.None;
+                DropCut(chips);
                 while (chips.childCount > data.Chips.Count) chips.RemoveAt(chips.childCount - 1);
                 while (chips.childCount < data.Chips.Count)
                 {
@@ -2356,11 +2497,13 @@ namespace FFXU.Modding
                     cl.style.borderTopColor = bc; cl.style.borderBottomColor = bc;
                     cl.style.color = cd.Muted ? Muted : (cd.Color != 0 ? Rgba(cd.Color) : TextColor);
                 }
+                if (data.CutChips > 0) SayCut(chips, "+" + data.CutChips);
 
                 bool hasSub = data.Sub.Length > 0;
                 sub.style.display = hasSub ? DisplayStyle.Flex : DisplayStyle.None;
                 if (hasSub) sub.text = data.Sub;
             }
+            if (item.Cut > 0) SayCut(content, ModHost.CutNote(item.Cut, "card", "cards keep their first " + ModHost.MaxCards));
 
             if (itemIndex < v.CardScrollVersions.Count && v.CardScrollVersions[itemIndex] != item.ScrollVersion)
             {
@@ -2390,17 +2533,19 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list (B464 review: or a <c>list</c>
         /// or <c>flow</c> with more to show than the window's body) without touching D-pad,
-        /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
-        /// Zero allocations when no gamepad is active or no scrollable window is shown.
+        /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window, R2 pages.
+        /// Lane B610: what the window would take is said each frame (<see cref="ModWindowInput"/>), so the game and the cameras
+        /// leave it alone from the first frame of a push. Zero allocations.
         /// </summary>
         private void GamepadScroll()
         {
+            ModWindowInput.SetWheel(_hover != null && _hover.Shown && Scrolls(_hover));
             // Lane B400 (review): over FFXU's Esc menu alone the overlays count as hidden and a "pc_menu" window is up
             // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
             bool overMenu = _hidden && _pcActive;
-            if (_nameEntryOpen || (_hidden && !overMenu)) return;
+            if (_nameEntryOpen || (_hidden && !overMenu)) { ModWindowInput.SetPad(false, false, false); return; }
             var pad = FfxuKeys.ScreenPad();
-            if (pad == null) { _padL2Held = _padR2Held = false; return; }
+            if (pad == null) { _padL2Held = _padR2Held = false; ModWindowInput.SetPad(false, false, false); return; }
             float rsy = pad.rightStick.y.ReadValue();
             bool l2 = pad.leftTrigger.ReadValue() > 0.5f;
             bool r2 = pad.rightTrigger.ReadValue() > 0.5f;
@@ -2409,49 +2554,69 @@ namespace FFXU.Modding
             _padL2Held = l2;
             _padR2Held = r2;
             if (overMenu) l2Edge = r2Edge = false;
-            if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
+            if (DeveloperScreenHasPad) { ModWindowInput.SetPad(false, false, false); return; }
 
-            // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
-            View target = null;
-            ScrollView targetScroll = null;
+            var target = PadTarget(out var scroll);
+            bool folds = target != null && target.Window.Collapsible && !overMenu;
+            bool scrolls = target != null && !target.Window.Collapsed && MoreToShow(scroll) > 0.5f;
+            ModWindowInput.SetPad(scrolls, folds, scrolls && !overMenu);
+            if (l2Edge && folds)
+            {
+                _host.ToggleFold(target.Window);
+                ApplyFold(target);
+            }
+            if (!scrolls || target.Window.Collapsed) return;
+            if (r2Edge) ScrollCardsBy(scroll, 140f);
+            else if (Mathf.Abs(rsy) >= 0.2f)
+            {
+                float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
+                ScrollCardsBy(scroll, -rsy * 360f * dt);
+            }
+        }
+
+        /// <summary>Lane B610: the Room graph and the ATEL view cover the windows, which are not hidden under them, and work with the
+        /// right stick and the triggers themselves. Not every screen that holds the game's input
+        /// (<see cref="GameHost.Captured"/>): the airship map does, and gives a window over it the pad.</summary>
+        private static bool DeveloperScreenHasPad => FFXU.Runtime.DebugTools.RoomGraphView.Open || FFXU.Runtime.DebugTools.AtelView.Open;
+
+        /// <summary>The top-most shown window the pad works (null for none), and what of it scrolls: a cards list, a list or a
+        /// chart with more than fits, or its body.</summary>
+        private View PadTarget(out ScrollView scroll)
+        {
             var windows = _host.Windows;
             for (int i = windows.Count - 1; i >= 0; i--)
             {
                 var w = windows[i];
                 if (!_views.TryGetValue(w, out var v) || !v.Shown) continue;
+                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded rows), so the
+                // stick scrolls it too when the window has no Cards list; lane B610: a resizable window's as well.
+                var body = BodyScrollOf(v);
                 for (int k = 0; k < v.Kinds.Count; k++)
                 {
-                    if (v.Items[k] is ScrollView sv && (v.Kinds[k] == ModItemKind.Cards
+                    if (v.Items[k] is ScrollView sv && ((v.Kinds[k] == ModItemKind.Cards && (body == null || MoreToShow(sv) > 0.5f || !(MoreToShow(body) > 0.5f)))
                         // B464 review: a list or a chart with more than fits takes the stick as a cards list does, unless the
                         // window's body has more to show than it does (a list cut a little, over a long text); one that fits
                         // leaves the stick to the body
-                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (v.BodyScroll == null || MoreToShow(sv) >= MoreToShow(v.BodyScroll)))))
+                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (body == null || MoreToShow(sv) >= MoreToShow(body)))))
                     {
-                        target = v;
-                        targetScroll = sv;
-                        break;
+                        scroll = sv;
+                        return v;
                     }
                 }
-                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded
-                // rows), so the pad's right stick scrolls it too when the window has no Cards list.
-                if (target == null && v.BodyScroll != null) { target = v; targetScroll = v.BodyScroll; }
-                if (target != null) break;
+                if (body != null && (w.Collapsible || MoreToShow(body) > 0.5f)) { scroll = body; return v; }
             }
-            if (target == null) return;
-            if (l2Edge && target.Window.Collapsible)
-            {
-                _host.ToggleFold(target.Window);
-                ApplyFold(target);
-            }
-            if (!target.Window.Collapsed && targetScroll != null)
-            {
-                if (r2Edge) ScrollCardsBy(targetScroll, 140f);
-                else if (Mathf.Abs(rsy) >= 0.2f)
-                {
-                    float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
-                    ScrollCardsBy(targetScroll, -rsy * 360f * dt);
-                }
-            }
+            scroll = null;
+            return null;
+        }
+
+        /// <summary>Lane B610: something in the window has more than it shows, so the wheel over it scrolls.</summary>
+        private static bool Scrolls(View v)
+        {
+            if (v.Window.Collapsed) return false;
+            if (BodyScrollOf(v) is { } body && MoreToShow(body) > 0.5f) return true;
+            for (int k = 0; k < v.Items.Count; k++)
+                if (v.Items[k] is ScrollView sv && MoreToShow(sv) > 0.5f) return true;
+            return false;
         }
 
         /// <summary>B464 review: the least a list keeps of its rows when the window it is in runs out of room (about three).</summary>
@@ -2461,6 +2626,7 @@ namespace FFXU.Modding
         {
             var w = v.Window;
             var list = scroll.contentContainer;
+            DropCut(list);
             while (list.childCount > item.Rows.Count) list.RemoveAt(list.childCount - 1);
             while (list.childCount < item.Rows.Count)
             {
@@ -2501,6 +2667,7 @@ namespace FFXU.Modding
                 b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
                 b.style.color = selected ? SelectedText : TextColor;
             }
+            if (item.Cut > 0) SayCut(list, ModHost.CutNote(item.Cut, "row", "a list keeps its first " + ModHost.MaxListRows));
             // B464 review: once this is laid out, a selected row that is new to the list is brought into view (it may be under
             // the fold); one the list had before is left where the player scrolled to
             if (item.Selected != v.RevealRow || index != v.RevealRowList)
@@ -2527,11 +2694,12 @@ namespace FFXU.Modding
             else if (row.layout.yMax > bottom) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMax - scroll.contentViewport.layout.height);
         }
 
-        /// <summary>B464 review: a list that scrolls keeps the last 4 px of its rows clear of its scrollbar, as cards do; one
+        /// <summary>B464 review: a list (or cards) that scrolls keeps the last 4 px of its rows clear of its scrollbar; one
         /// that fits keeps the width it always had. Runs when the list's own boxes change, not each frame.</summary>
         private static void ListGeometry(GeometryChangedEvent e)
         {
-            if (!(e.target is VisualElement target) || !(target.parent is { } viewport) || !(viewport.parent is ScrollView scroll)) return;
+            // (the scroll view is further up than the viewport's parent: a box for the viewport and the scrollbar is between)
+            if (!(e.target is VisualElement target) || !(target.GetFirstAncestorOfType<ScrollView>() is { } scroll)) return;
             float want = scroll.contentContainer.layout.height > scroll.contentViewport.layout.height + 0.5f ? 4f : 0f;
             if (Mathf.Abs(scroll.contentContainer.resolvedStyle.paddingRight - want) > 0.01f) scroll.contentContainer.style.paddingRight = want;
         }
@@ -2826,10 +2994,17 @@ namespace FFXU.Modding
 
         // ---- keys ---------------------------------------------------------------------------------------------------
 
+        /// <summary>The pointer is over a window whose <c>on_key</c> hears the keys now (over the Esc menu they stay the menu's:
+        /// lane B422).</summary>
+        private bool HoverHearsKeys => !_nameEntryOpen && !_pcOpen && _hover != null && _hover.Shown && _hover.Window.WantsKeys;
+
+        /// <summary>Lane B610: a key pressed now goes to a window of <paramref name="modId"/> (its <c>on_key</c>), so the
+        /// mod's own bound key is not raised for it as well.</summary>
+        internal bool TakesKeysOf(string modId) => HoverHearsKeys && string.Equals(_hover.Window.ModId, modId, StringComparison.Ordinal);
+
         private void Keys()
         {
-            if (_nameEntryOpen || _pcOpen) return; // over the Esc menu its keys stay the menu's (lane B422)
-            if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || FfxuKeys.ScreenKeyboard() is not { } k) return;
+            if (!HoverHearsKeys || FfxuKeys.ScreenKeyboard() is not { } k) return;
             if (!k.anyKey.wasPressedThisFrame) return;
             var w = _hover.Window;
             foreach (var control in k.allKeys)
@@ -2916,7 +3091,7 @@ namespace FFXU.Modding
             for (int i = 0; i < content.childCount; i++)
             {
                 var b = content[i].worldBound;
-                if (b.width < 1f || b.height < 1f) continue;
+                if (b.width < 1f || b.height < 1f || content[i].name == CutName) continue;
                 if (b.yMin >= clip.yMin - 0.5f && b.yMax <= clip.yMax + 0.5f)
                 {
                     n++;
@@ -3000,6 +3175,16 @@ namespace FFXU.Modding
 
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
+        /// <summary>For the self-tests (lane B610): a shown resizable window's grip, in panel coordinates.</summary>
+        internal Rect? GripBound(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown && v.Grip?.parent != null ? v.Grip.worldBound : (Rect?)null;
+        /// <summary>For the self-tests: how far a window's body is scrolled, in panel pixels (0 for one that does not).</summary>
+        internal float BodyScrolled(ModWindow w) => _views.TryGetValue(w, out var v) && BodyScrollOf(v) is { } body ? body.scrollOffset.y : 0f;
+        /// <summary>For the self-tests: a point of the windows' panel in the Input System's screen pixels (from the bottom left).</summary>
+        internal Vector2 ScreenOf(Vector2 panel)
+        {
+            var root = _safe.panel.visualTree.worldBound;
+            return new Vector2(panel.x * Screen.width / root.width, Screen.height - panel.y * Screen.height / root.height);
+        }
         /// <summary>The visible area a shown window's UI panel draws into, in the same panel coordinates as
         /// WorldBoundOf (NOT screen pixels — the panel maps onto the screen with a scale factor; the self-test's
         /// off-screen checks compare a drawn bound against this, never against Screen.width/height).</summary>
@@ -3042,7 +3227,7 @@ namespace FFXU.Modding
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver =>
             (_draggingView != null && _draggingView.Shown && _draggingView.Drag is { IsDragging: true })
-            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable || _hover.Window.Closable));
+            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable || _hover.Window.Closable || _hover.Window.Resizable));
 
         private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
 
@@ -3061,6 +3246,7 @@ namespace FFXU.Modding
             _full = _safe = _overPassword = _overSphere = _overPc = _overHud = _overHudFull = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
+            ModWindowInput.Clear();
             _hover = null;
             _draggingView = null;
             ModKeys.PointerOverWindow = false;

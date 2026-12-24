@@ -295,8 +295,9 @@ namespace FFXU.Runtime
 
         // lane B595 (mp-net): Settings › Mods › "Allow network mods". False (the default): no mod may open a network
         // link (mod API 56 `ffxu.net`), even one whose mod.toml says `net = true`. Command line: --allow-network-mods
-        // for one run. NetworkRelay: the relay those mods reach (tcp://, ws:// or wss://); "" is none, and none is built
-        // in. --net-relay=URL replaces it for one run. Only the player sets either; a mod cannot name an address.
+        // for one run. NetworkRelay (Settings › Mods › "Multiplayer relay"): the relay those mods reach (tcp://, ws:// or
+        // wss://); "" is the public one (NetAddress.PublicRelay). --net-relay=URL replaces it for one run. Only the player
+        // sets either; a mod cannot name an address.
         public bool AllowNetworkMods;
         public string NetworkRelay = "";
 

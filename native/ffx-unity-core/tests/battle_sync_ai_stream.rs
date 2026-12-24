@@ -66,7 +66,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
-    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
+    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, point: u32, block: *const u8, len: u32, gil: i32) -> i32;
 }
 
 /// Which child this process is: its words, joined by `-`. And the host's recording, for a guest.
@@ -255,7 +255,7 @@ struct Recorded {
     block: Vec<u8>,
     turns: Vec<Turn>,
     /// What the party did: (turn, actor, block, gil).
-    commands: Vec<(u32, u32, Vec<u8>, i32)>,
+    commands: Vec<(u32, u32, u32, Vec<u8>, i32)>,
     result: Option<u32>,
 }
 
@@ -297,7 +297,7 @@ impl Recorded {
         });
         let commands = of("command").map(|l| {
             let gil = l["gil"].as_i64().unwrap() as i32;
-            (number(&l["turn"]), number(&l["actor"]), unhex(&l["block"]), gil)
+            (number(&l["turn"]), number(&l["actor"]), number(&l["point"]), unhex(&l["block"]), gil)
         });
         Self {
             start,
@@ -382,9 +382,9 @@ fn play_guest(p: &Play, kind: &str) {
     p.step_until(3000, "the driven battle's start", || p.status().running == 1);
     let battle = p.status().battle;
     if has("commanded") {
-        for (turn, actor, block, gil) in &r.commands {
+        for (turn, actor, point, block, gil) in &r.commands {
             let len = block.len() as u32;
-            assert_eq!(unsafe { ffxu_battle_sync_submit(p.b.g, battle, *turn, *actor, block.as_ptr(), len, *gil) }, 0);
+            assert_eq!(unsafe { ffxu_battle_sync_submit(p.b.g, battle, *turn, *actor, *point, block.as_ptr(), len, *gil) }, 0);
         }
     }
     p.through_the_barrier(300);
