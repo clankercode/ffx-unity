@@ -386,9 +386,10 @@ and the auto-abilities. Two games that have different ones (a file mod, another 
 references to text at the start of each record are left out, since only they differ between languages. That was checked
 on two languages' command tables, not on the other four tables.
 
+Mods reach all of this through `ffxu.battle_sync` ([modding.md](modding.md), "API version 61").
+
 ## Not done here
 
-- **Lua.** Lane mp-battle-api gives these to mods.
 - **A live battle between two games.** Every test here replays a recording: nothing has gone over a network, and no
   player has sat at either side.
 - **The picture of a held battle or a waiting turn.** Not looked at in a real player.
