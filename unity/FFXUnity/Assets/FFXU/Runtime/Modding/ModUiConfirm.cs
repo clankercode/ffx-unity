@@ -20,13 +20,17 @@ namespace FFXU.Modding
         public DynValue OnOk, OnCancel;
     }
 
-    /// <summary>A mod's words as the host draws or copies them: no control characters, no unseen marks, no half characters.</summary>
+    /// <summary>
+    /// A mod's words as the host draws or copies them: no control characters, no half characters, and nothing that draws
+    /// nothing (what <see cref="ModTextInput.Clean"/> leaves of that goes here: tags, fillers, variation selectors). The two
+    /// joiners and the two emoji selectors stay, one at a time, where scripts and emoji are written with them.
+    /// </summary>
     internal static class ModPlainText
     {
         internal static string OneLine(string s, int most)
         {
             s = Head(s, most);
-            return ModTextInput.Clean(s.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' '), most);
+            return Drawn(ModTextInput.Clean(s.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' '), most));
         }
 
         /// <summary>With its line ends, each as one <c>\n</c>.</summary>
@@ -43,8 +47,77 @@ namespace FFXU.Modding
                 b.Append(ModTextInput.Clean(s.Substring(at, end - at), most - b.Length));
                 at = end;
             }
+            return Drawn(b.ToString());
+        }
+
+        private static string Drawn(string s)
+        {
+            int plain = 0;
+            while (plain < s.Length && s[plain] < '\u00ad') plain++; // nothing under it goes: most texts are done here
+            if (plain == s.Length) return s;
+            var b = new StringBuilder(s.Length);
+            int before = 0; // the character a joiner or a selector would belong to; 0 for none, or a blank
+            char joiner = '\0';
+            bool selected = false;
+            for (int i = 0; i < s.Length;)
+            {
+                int c = char.IsHighSurrogate(s[i]) && i + 1 < s.Length ? char.ConvertToUtf32(s[i], s[i + 1]) : s[i], units = c > 0xFFFF ? 2 : 1;
+                int at = i;
+                i += units;
+                if (c == 0x200C || c == 0x200D)
+                {
+                    if (joiner == '\0' && Joins(before)) joiner = (char)c; // kept once what it joins to is there
+                }
+                else if (c == 0xFE0E || c == 0xFE0F)
+                {
+                    bool keycap = before != 0 && i < s.Length && s[i] == '\u20e3';
+                    if (selected || joiner != '\0' || !(keycap || Pictured(before))) continue;
+                    b.Append((char)c);
+                    selected = true;
+                }
+                else if (!DrawsNothing(c))
+                {
+                    if (joiner != '\0' && Joins(c)) b.Append(joiner);
+                    b.Append(s, at, units);
+                    joiner = '\0';
+                    selected = false;
+                    before = units == 1 && char.IsWhiteSpace((char)c) ? 0 : c;
+                }
+            }
             return b.ToString();
         }
+
+        /// <summary>A character of a script that is written with joiners (Arabic, those of India, ...), or a picture.</summary>
+        private static bool Joins(int c) => c >= 0x0600 && c < 0x1E00 || c >= 0xA800 && c < 0xAC00 || c >= 0x10A00 && c < 0x12000 || Pictured(c);
+
+        /// <summary>A sign that is drawn as a letter or as an emoji, by the selector after it.</summary>
+        private static bool Pictured(int c) => c switch
+        {
+            0xA9 or 0xAE or 0x3297 or 0x3299 => true,
+            >= 0x203C and <= 0x303D => true,
+            >= 0x1F000 and <= 0x1FAFF => true,
+            _ => false,
+        };
+
+        /// <summary>Unicode's Default_Ignorable_Code_Point and its other format marks that draw nothing, less what is
+        /// looked at above, and the letters and signs that are blank.</summary>
+        private static bool DrawsNothing(int c) => c switch
+        {
+            0x00AD or 0x034F or 0x061C or 0x17B4 or 0x17B5 or 0xFEFF => true,
+            0x115F or 0x1160 or 0x2800 or 0x3164 or 0xFFA0 => true, // Hangul's fillers and Braille's blank
+            >= 0x180B and <= 0x180F => true,
+            >= 0x200B and <= 0x200F => true,
+            >= 0x202A and <= 0x202E => true,
+            >= 0x2060 and <= 0x206F => true,
+            >= 0xFE00 and <= 0xFE0F => true,
+            >= 0xFFF0 and <= 0xFFFB => true,
+            >= 0x13430 and <= 0x1343F => true, // how hieroglyphs are stacked
+            >= 0x1BCA0 and <= 0x1BCA3 => true,
+            0x1D159 => true, // a note with no head
+            >= 0x1D173 and <= 0x1D17A => true,
+            >= 0xE0000 and <= 0xE0FFF => true, // tags, and variation selectors with a byte each
+            _ => false,
+        };
 
         /// <summary>A mod's string may be a megabyte: the part that can matter.</summary>
         private static string Head(string s, int most) => s == null ? "" : s.Length > most * 4L ? s.Substring(0, most * 4) : s;
