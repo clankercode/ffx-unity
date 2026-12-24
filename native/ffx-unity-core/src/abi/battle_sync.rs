@@ -139,15 +139,16 @@ pub unsafe extern "C" fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8,
     unsafe { with_game(g, |_| i32::from(battle_sync::seats(std::slice::from_raw_parts(owners, battle_sync::SEATS)))) }
 }
 
-/// Lane B606: queues a command for `actor`'s menu point in turn `turn` of the shared battle `battle`: `block`
-/// (`block_len` exactly `COMMAND_BLOCK`) with `gil`, or for a null `block` the plain one. 0 when queued, else why not
-/// (`FFXU_BATTLE_COMMAND_*`).
+/// Lane B606: queues a command for `actor`'s menu point `point` (from 1) in turn `turn` of the shared battle `battle`:
+/// `block` (`block_len` exactly `COMMAND_BLOCK`) with `gil`, or for a null `block` the plain one. 0 when queued, else why
+/// not (`FFXU_BATTLE_COMMAND_*`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battle_sync_submit(
     g: *mut Game,
     battle: u32,
     turn: u32,
     actor: u32,
+    point: u32,
     block: *const u8,
     block_len: u32,
     gil: i32,
@@ -161,7 +162,7 @@ pub unsafe extern "C" fn ffxu_battle_sync_submit(
     }
     // SAFETY: the caller passes `block_len` readable bytes, or null.
     let block = (!block.is_null()).then(|| unsafe { block.cast::<[u8; COMMAND_BLOCK]>().read() });
-    let submit = || battle_sync::submit(battle, turn, actor, block.as_ref(), gil);
+    let submit = || battle_sync::submit(battle, turn, actor, point, block.as_ref(), gil);
     unsafe { with_game(g, |_| submit().map_or_else(|why| why as i32, |()| 0)) }
 }
 

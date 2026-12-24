@@ -1477,6 +1477,10 @@ pub fn record() -> Record {
 
 /// Starts a cloister skip on the game thread at the current update boundary.
 pub fn start_on_boundary(exec: &Exec, take_prize: bool) -> Result<String, String> {
+    // A skip moves the story on in the live block, and takes the player out of the shared battle's room.
+    if crate::save_borrow::borrowed() {
+        return Err(format!("cloister skip refused: {}", crate::save_borrow::NOT_WHILE_BORROWED));
+    }
     let arena = exec.arena();
     let update = exec.shared().clock.frame();
     let live = read_live(arena, update, true);
@@ -1537,6 +1541,12 @@ pub fn observe(exec: &mut Exec) {
 }
 
 fn observe_inner(exec: &mut Exec) {
+    if crate::save_borrow::borrowed() {
+        let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
+        if g.machine.cancel(STOP_UNSAFE) {
+            eprintln!("ffxu cloister: stopped, the save block is borrowed");
+        }
+    }
     let update = exec.shared().clock.frame();
     let needs_workers = {
         let g = global().lock().unwrap_or_else(PoisonError::into_inner);

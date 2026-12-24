@@ -4,8 +4,10 @@
 // drawn 100 ms behind the newest; past the newest pose the figure goes on along its facing at its own speed for at most
 // 250 ms, and not at all when it stands; a jump over 60 units is a teleport (it snaps); between two poses a Hermite
 // curve whose tangents are at most 1.5 times the chord, with the height linear; the facing is the direction (cos, sin)
-// in the game's (X, Z). Two rules of our own: a sender's clock put back by 1 to 5 s is seen after four poses, and a
-// figure that stood sets off at most 100 ms before the pose it goes to.
+// in the game's (X, Z). Three rules of our own: a sender's clock put back by 1 to 5 s is seen after four poses; a
+// figure that stood sets off at most 100 ms before the pose it goes to; and when a late pose shows that the figure was
+// carried on to a wrong place, the way back is eased over 100 ms (lane mp-figures-polish), not made in one frame; after a
+// time in which it was not drawn it is at the true place at once.
 #nullable enable
 using System;
 using UnityEngine;
@@ -49,6 +51,8 @@ namespace FFXU.Runtime.Field
     {
         public const int Capacity = 32;
         public const double DelayMs = 100, MaxExtrapolationMs = 250;
+        /// <summary>How long the way from a guessed place to the true one takes, once a late pose told it.</summary>
+        public const double CorrectionMs = 100;
         public const float TeleportDistance = 60f, TangentCap = 1.5f;
         public const float MaxPosition = 1e5f, MaxFacing = 4f * Mathf.PI, MaxSpeed = 2000f, MaxGait = 200f;
         /// <summary>The game's own run threshold for the party (<c>+0x170</c>): a gait above it runs.</summary>
@@ -63,7 +67,8 @@ namespace FFXU.Runtime.Field
         public const int BehindPoses = 4;
         /// <summary>The drawn time is moved at most this share faster or slower to follow the arrivals.</summary>
         private const double MaxSlew = 0.1;
-        /// <summary>A drawn time this far off is set, not slewed (a gap, a paused game).</summary>
+        /// <summary>A drawn time this far off is set, not slewed (a gap, a paused game); a figure not sampled for longer was not
+        /// drawn, and its last place counts for nothing.</summary>
         private const double SnapClockMs = 400;
 
         private readonly RemotePose[] _ring = new RemotePose[Capacity];
@@ -79,6 +84,13 @@ namespace FFXU.Runtime.Field
         private double _behindT;
         /// <summary>The start of the segment last drawn, to see a teleport passed between two samples.</summary>
         private double _snappedUpTo = double.NegativeInfinity;
+        /// <summary>The last sample was drawn past the newest pose, and that pose.</summary>
+        private bool _ahead;
+        private RemotePose _aheadOf;
+        /// <summary>From the true place and facing to the drawn one when a late pose came, and the host's time then.</summary>
+        private Vector3 _off;
+        private float _offTurn;
+        private double _offAt = double.NegativeInfinity;
 
         /// <summary>Poses held.</summary>
         public int Count => _count;
@@ -110,6 +122,8 @@ namespace FFXU.Runtime.Field
             _started = false;
             _behind = 0;
             _snappedUpTo = double.NegativeInfinity;
+            _ahead = false;
+            _offAt = double.NegativeInfinity;
         }
 
         /// <summary>
@@ -198,14 +212,23 @@ namespace FFXU.Runtime.Field
                 double slew = Math.Abs(off) > SnapClockMs ? off : Math.Max(-dt * MaxSlew, Math.Min(dt * MaxSlew, off));
                 _drawn = Math.Max(_drawn, _drawn + dt + slew);
             }
+            // not drawn for a while (a menu, a battle, hidden by its mod): nobody saw the guess, so there is no way back from it
+            if (!first && nowMs - _sampledAt > SnapClockMs) { _ahead = false; _offAt = double.NegativeInfinity; }
             _started = true;
             _sampledAt = nowMs;
+            s.Snapped = first;
+            Place(ref s);
+            Correct(nowMs, ref s);
+            return true;
+        }
 
+        /// <summary>Where the poses held put the figure at the drawn moment.</summary>
+        private void Place(ref RemoteFigureState s)
+        {
             // the pose at or before the drawn moment
             int k = _count - 1;
             while (k > 0 && _ring[k].T > _drawn) k--;
             var a = _ring[k];
-            s.Snapped = first;
             // a teleport passed since the last sample (between any two poses up to this one)
             for (int i = k; i > 0 && _ring[i].T > _snappedUpTo; i--)
                 if (Teleports(_ring[i - 1], _ring[i])) { s.Snapped = true; break; }
@@ -215,27 +238,22 @@ namespace FFXU.Runtime.Field
             s.Speed = a.Speed;
             s.Gait = GaitOf(a);
             s.Position = new Vector3(a.X, a.Y, a.Z);
-            if (_drawn <= a.T) return true; // before the first pose: it waits there
+            if (_drawn <= a.T) return; // before the first pose: it waits there
 
             if (k == _count - 1)
             {
-                double ahead = Math.Min(_drawn - a.T, MaxExtrapolationMs);
-                if (!Moves(a)) return true;
+                if (!Moves(a)) return;
                 s.Extrapolated = true;
-                // its own speed along its facing, never the way between the last two poses over their time: packets that
-                // came in a bunch are stamped a millisecond or less apart, and that quotient has no limit
-                float way = (float)(a.Speed * ahead / 1000.0);
-                float x = a.X + Mathf.Cos(a.Facing) * way, z = a.Z + Mathf.Sin(a.Facing) * way;
-                if (Mathf.Abs(x) <= MaxPosition && Mathf.Abs(z) <= MaxPosition) { s.Position.x = x; s.Position.z = z; }
+                s.Position = CarriedOn(a);
                 // the time is over and no news came: it stands, not walks on the spot
                 if (_drawn - a.T > MaxExtrapolationMs) { s.Speed = 0f; s.Gait = 0f; }
-                return true;
+                return;
             }
 
             var b = _ring[k + 1];
-            if (Teleports(a, b)) return true; // it stays at the old place until the new pose's time
+            if (Teleports(a, b)) return; // it stays at the old place until the new pose's time
             double from = Leaves(k), span = b.T - from;
-            if (_drawn <= from) return true; // it stands yet
+            if (_drawn <= from) return; // it stands yet
             float u = (float)((_drawn - from) / span);
             float dx = b.X - a.X, dz = b.Z - a.Z;
             float chord = Mathf.Sqrt(dx * dx + dz * dz);
@@ -251,8 +269,58 @@ namespace FFXU.Runtime.Field
             s.Speed = a.Speed + (b.Speed - a.Speed) * u;
             // which move is played changes at the pose that says so, never at a number between two gaits
             s.Gait = GaitOf(u < 0.5f ? a : b);
-            return true;
         }
+
+        /// <summary>
+        /// Where a moving figure is at the drawn moment when <paramref name="a"/> is the last that is known of it: on along
+        /// its facing at its own speed, for <see cref="MaxExtrapolationMs"/> at most. Never the way between the last two
+        /// poses over their time: packets that came in a bunch are stamped a millisecond or less apart, and that quotient
+        /// has no limit.
+        /// </summary>
+        private Vector3 CarriedOn(in RemotePose a)
+        {
+            float way = (float)(a.Speed * Math.Min(_drawn - a.T, MaxExtrapolationMs) / 1000.0);
+            float x = a.X + Mathf.Cos(a.Facing) * way, z = a.Z + Mathf.Sin(a.Facing) * way;
+            return Mathf.Abs(x) <= MaxPosition && Mathf.Abs(z) <= MaxPosition ? new Vector3(x, a.Y, z) : new Vector3(a.X, a.Y, a.Z);
+        }
+
+        /// <summary>
+        /// A figure carried on past its newest pose is at a guessed place. When a later pose tells the true one, the
+        /// difference is kept and let go over <see cref="CorrectionMs"/>; one as long as a teleport is not walked back.
+        /// </summary>
+        private void Correct(double nowMs, ref RemoteFigureState s)
+        {
+            var newest = _ring[_count - 1];
+            if (s.Snapped) _offAt = double.NegativeInfinity;
+            else if (_ahead && !Same(newest, _aheadOf))
+            {
+                // against where the guess would be now, not where it was a frame ago: a guess that was right costs no step
+                float rest = Left(nowMs);
+                _off = CarriedOn(_aheadOf) + _off * rest - s.Position;
+                _offTurn = Turn(s.Facing, _aheadOf.Facing + _offTurn * rest);
+                _offAt = nowMs;
+                if (_off.sqrMagnitude >= TeleportDistance * TeleportDistance) { _offAt = double.NegativeInfinity; s.Snapped = true; }
+            }
+            _ahead = s.Extrapolated;
+            _aheadOf = newest;
+            float left = Left(nowMs);
+            if (left <= 0f) return;
+            s.Position += _off * left;
+            s.Facing += _offTurn * left;
+        }
+
+        /// <summary>The share of the correction still to go: 1 when it begins, 0 when its time is over, without a jerk at either end.</summary>
+        private float Left(double nowMs)
+        {
+            double t = (nowMs - _offAt) / CorrectionMs;
+            if (!(t < 1.0)) return 0f;
+            float u = (float)Math.Max(0.0, t);
+            return (1f - u) * (1f - u) * (1f + 2f * u);
+        }
+
+        /// <summary>Whether two poses carry a figure on in the same way.</summary>
+        private static bool Same(in RemotePose a, in RemotePose b) =>
+            a.T == b.T && a.X == b.X && a.Y == b.Y && a.Z == b.Z && a.Facing == b.Facing && a.Speed == b.Speed && a.Gait == b.Gait;
 
         private static bool Teleports(in RemotePose a, in RemotePose b)
         {

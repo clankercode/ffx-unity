@@ -713,6 +713,9 @@ fn apply_char_rename_on_game_thread(
     if target >= CHR_COUNT {
         return Err(format!("invalid character target {target}"));
     }
+    if crate::save_borrow::borrowed() {
+        return Err(crate::save_borrow::NOT_WHILE_BORROWED.into());
+    }
     if exec.call_cdecl(SCENARIO_FLAG, &[]).unwrap_or(0) & 0xffff == 0 {
         return Err("cannot rename characters before loading a save".into());
     }
@@ -1179,6 +1182,10 @@ pub unsafe extern "C" fn ffxu_char_rename_apply(
     }
     if g.is_null() {
         return unsafe { write_error(err, err_cap, "game is not running") };
+    }
+    // The names are a part of the save block.
+    if crate::save_borrow::borrowed() {
+        return unsafe { write_error(err, err_cap, crate::save_borrow::NOT_WHILE_BORROWED) };
     }
     let idx = target as usize;
     unsafe {
