@@ -364,5 +364,153 @@ namespace FFXU.Tests
             Assert.That(Said("mark"), Is.EqualTo(new[] { "mark false " + ModHost.BattleSharing }));
             Assert.That((_services.Grants, _services.EquipMarks.Version), Is.EqualTo(before));
         }
+
+        // ---- the documentation --------------------------------------------------------------------------------------
+
+        private static string Doc()
+        {
+            for (var dir = new DirectoryInfo(UnityEngine.Application.dataPath); dir != null; dir = dir.Parent)
+            {
+                string at = Path.Combine(dir.FullName, "docs", "modding.md");
+                if (File.Exists(at)) return File.ReadAllText(at).Replace("\r\n", "\n");
+            }
+            throw new AssertionException("docs/modding.md not found above the project");
+        }
+
+        /// <summary>One player's game with the documentation's mod in it.</summary>
+        private sealed class Side
+        {
+            public readonly ModBattleSyncServices Services = new ModBattleSyncServices();
+            public readonly ModNetFakeDialer Dialer = new ModNetFakeDialer();
+            public ModHost Host;
+            public NetLink Link;
+            public int Carried;
+            public BattleSyncFakeGame Game => Services.Game;
+            public string[] Said => Services.Said.Where(l => !l.StartsWith("net: ", StringComparison.Ordinal)).ToArray();
+        }
+
+        private Side Player(string lua, bool host, Func<double> clock)
+        {
+            var side = new Side();
+            string root = Path.Combine(_dir, host ? "host" : "guest"), folder = Path.Combine(root, "co-op");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "mod.toml"), "id = \"co-op\"\nname = \"Co-op\"\nversion = \"1.0\"\napi = 61\nnet = true\nshared_battle = true\n"
+                + "[settings]\nhost = " + (host ? "true" : "false") + "\n");
+            File.WriteAllText(Path.Combine(folder, "main.lua"), lua);
+            side.Host = new ModHost(side.Services, new ModState { Map = 7, Update = 1 }, null, clock)
+            {
+                NetOpen = (address, hello) => side.Link = new NetLink(side.Dialer, hello, () => 1000, () => 0.5, false),
+            };
+            side.Host.LoadAll(root);
+            Assert.That(side.Host.Find("co-op").Running, Is.True, side.Host.Find("co-op").Error);
+            side.Dialer.Welcome(side.Link, host ? 1u : 2u);
+            return side;
+        }
+
+        /// <summary>What the relay does: a Relay (0x06) of one is a Relayed (0x89) for the other.</summary>
+        private static void Carry(Side from, Side to, uint id)
+        {
+            from.Link.Pump();
+            var written = from.Dialer.Last.Written;
+            for (; from.Carried < written.Count; from.Carried++)
+            {
+                byte[] b = written[from.Carried];
+                if (b[0] != 0x06) continue;
+                var relayed = new byte[23 + b.Length - 7];
+                (relayed[0], relayed[1], relayed[5]) = (0x89, (byte)id, b[1]);
+                Array.Copy(b, 7, relayed, 23, b.Length - 7);
+                to.Dialer.Say(to.Link, relayed);
+            }
+        }
+
+        /// <summary>The worked example of docs/modding.md, as it stands there, in two games with a relay between them.</summary>
+        [Test]
+        public void TheDocsExampleSharesABattle()
+        {
+            string doc = Doc();
+            const string open = "<!-- ModBattleSyncApiTests runs this block with two games: keep it whole. -->\n```lua\n";
+            int at = doc.IndexOf(open, StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThan(0), "the example's marker is gone");
+            at += open.Length;
+            string lua = doc.Substring(at, doc.IndexOf("```", at, StringComparison.Ordinal) - at);
+            Side host = Player(lua, true, () => _clock), guest = Player(lua, false, () => _clock);
+            var both = new[] { host, guest };
+            try
+            {
+                void Frames(int n)
+                {
+                    for (; n > 0; n--)
+                    {
+                        _clock += 1 / 30d;
+                        foreach (var p in both)
+                        {
+                            p.Game.Step();
+                            p.Host.PollNet();
+                            p.Host.PollBattle();
+                            p.Host.Fire(ModEvent.Frame);
+                            Assert.That(p.Host.Find("co-op").Running, Is.True, p.Host.Find("co-op").Error);
+                        }
+                        Carry(host, guest, 1);
+                        Carry(guest, host, 2);
+                    }
+                }
+                void Begin()
+                {
+                    host.Game.OwnBattle();
+                    Frames(8);
+                    Assert.That(both.Select(p => p.Host.Battle.Phase), Is.All.EqualTo(SharedBattle.Phases.Loading), string.Join("\n", guest.Said));
+                    foreach (var p in both) p.Game.Loaded();
+                    Frames(6);
+                    Assert.That(both.Select(p => p.Host.Battle.Phase), Is.All.EqualTo(SharedBattle.Phases.Running));
+                }
+                Frames(2); // the links come up, and both arm
+                Begin();
+                Assert.That(guest.Game.Save, Is.EqualTo(host.Game.Save), "the guest plays on the host's save");
+                Assert.That(both.Select(p => p.Game.Seats[1]), Is.EqualTo(new[] { Owner.Remote, Owner.Local }));
+
+                byte[] attack = SharedBattleTests.Block(1, (0x3000, 0xFF, 1u << 0x14));
+                foreach (var p in both) { p.Game.Turn(1, 0xAA); p.Game.Point(1); }
+                Frames(2);
+                guest.Game.Choose(1, attack, 25);
+                Frames(3);
+                Assert.That(host.Game.Submitted.Select(c => (c.Turn, c.Actor, c.Gil)), Is.EqualTo(new[] { (1u, 1u, 25) }));
+                Assert.That(host.Game.Submitted[0].Block, Is.EqualTo(attack));
+                Assert.That(guest.Game.Submitted, Is.Empty);
+
+                foreach (var p in both) p.Game.Over();
+                Frames(3);
+                Assert.That(host.Said.Last(), Is.EqualTo("battle 1: victory"));
+                Assert.That(guest.Said, Does.Contain("battle 1: victory").And.Contain("my own save is back, and 120 gil"));
+                Assert.That(guest.Game.Save, Is.EqualTo(guest.Game.Own));
+
+                Begin();
+                host.Game.Turn(0, 1);
+                guest.Game.Turn(0, 2);
+                Frames(4);
+                Assert.That(both.Select(p => p.Said.Last()), Is.All.EqualTo("shared no more: the games came apart in turn 1"));
+                Assert.That(both.Select(p => p.Host.Battle.Shared), Is.All.False);
+                foreach (var p in both) p.Game.Over();
+                Frames(3);
+                Assert.That(guest.Game.Save, Is.EqualTo(guest.Game.Own));
+            }
+            finally { foreach (var p in both) p.Host.UnloadAll(); }
+        }
+
+        /// <summary>Every call is in the documentation's section, and nothing it names is missing.</summary>
+        [Test]
+        public void TheDocsNameEveryCall()
+        {
+            string doc = Doc();
+            int from = doc.IndexOf("\n## API version 61\n", StringComparison.Ordinal), to = doc.IndexOf("\n## API version 62\n", StringComparison.Ordinal);
+            Assert.That(from > doc.IndexOf("\n## API version 60\n", StringComparison.Ordinal) && to > from, Is.True, "between 60 and 62");
+            var named = System.Text.RegularExpressions.Regex.Matches(doc.Substring(from, to - from), @"`bs\.(\w+)").Cast<System.Text.RegularExpressions.Match>()
+                .Select(m => m.Groups[1].Value).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            Write("a", "local n = {} for _, k in ipairs{ '" + string.Join("', '", named) + "' } do if type(ffxu.battle_sync[k]) ~= 'function' then n[#n + 1] = k end end ffxu.log('missing ' .. table.concat(n, ' '))");
+            _host.LoadAll(_dir);
+            Runs();
+            Assert.That(Said("missing"), Is.EqualTo(new[] { "missing " }));
+            Assert.That(named, Is.EqualTo(new[] { "abort", "acquire", "apply_start", "arm", "command", "fiend", "fiend_command", "go", "plain", "poll", "read_start",
+                "release", "set_seats", "start_message", "status", "supported" }));
+        }
     }
 }
