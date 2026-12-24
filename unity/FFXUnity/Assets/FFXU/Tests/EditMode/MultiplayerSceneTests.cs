@@ -689,16 +689,38 @@ end
             var lua = Lua(People);
             Join(lua);
             var clip = Three;
-            clip.Facing = 1; clip.Motion = 77; clip.Frame = 640; clip.Flags = 11; clip.ClipStart = 256; clip.ClipEnd = 1024; clip.Loops = 3; clip.Serial = 9;
+            clip.Facing = 1; clip.Motion = 77; clip.Frame = 640; clip.Flags = 3; clip.ClipStart = 256; clip.ClipEnd = 1024; clip.Loops = 3; clip.Serial = 9;
             Hear(lua, From(7, Scene(1, 7, 0, clip, new Row(4, 0x2099), new Row(0, 1), new Row(9, 0x2020))));
             Run(lua, 16);
             Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("b3", "3")), "not another in slot 4, not our player, not one we do not have");
             Assert.That(Get(lua, "table.concat({ posed[3].x, posed[3].y, posed[3].z, posed[3].yaw, posed[3].motion, posed[3].frame, posed[3].clip_start, posed[3].clip_end, posed[3].loops, posed[3].serial }, ' ')"),
                 Is.EqualTo("10 -1 20 1 77 2.5 1 4 3 9"));
-            Assert.That(Get(lua, "tostring(posed[3].hidden) .. tostring(posed[3].clip) .. tostring(posed[3].held) .. tostring(posed[3].lead)"), Is.EqualTo("truetruetruefalse"));
+            Assert.That(Get(lua, "tostring(posed[3].hidden) .. tostring(posed[3].clip) .. tostring(posed[3].held) .. tostring(posed[3].lead)"), Is.EqualTo("truetruefalsefalse"));
             Assert.That(Get(lua, "posed[3].t"), Is.EqualTo((1000 + _seq - 1).ToString()), "the relay's clock, to play it out by");
             Assert.That(Get(lua, "mirror:watching()"), Is.EqualTo("7"));
             Assert.That(Get(lua, "tostring(mirror:has(3)) .. tostring(mirror:has(4))"), Is.EqualTo("truefalse"));
+        }
+
+        /// <summary>A desktop sends a clip that is over as held with 0 loops. For the game 0 is "for ever" (API 69), and a
+        /// stopped clip that is given loops runs again: only with one round left does it stand still on its last frame.</summary>
+        [TestCase(10, 0, 1)]
+        [TestCase(10, 5, 1)]
+        [TestCase(2, 0, 0)]
+        [TestCase(2, 1, 1)]
+        [TestCase(2, 5, 5)]
+        public void AClipThatIsOverHasOneRoundLeftAndNotForEver(int flags, int loops, int played)
+        {
+            var lua = Lua(People);
+            Join(lua);
+            var clip = Three;
+            clip.Motion = 77; clip.Frame = 768; clip.Flags = (byte)flags; clip.ClipStart = 256; clip.ClipEnd = 1024; clip.Loops = (short)loops;
+            for (uint i = 0; i < 3; i++)
+            {
+                Hear(lua, From(7, Scene(i, 7, 0, clip)));
+                Run(lua, 64);
+                Assert.That(Get(lua, "posed[3].loops .. ' ' .. posed[3].frame .. ' ' .. posed[3].clip_start .. ' ' .. posed[3].clip_end .. ' ' .. tostring(posed[3].held)"),
+                    Is.EqualTo($"{played} 3 1 4 {(flags == 10 ? "true" : "false")}"));
+            }
         }
 
         [Test]
