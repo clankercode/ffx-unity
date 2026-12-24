@@ -131,6 +131,9 @@ namespace FFXU.Runtime.UI
             inputRow.Add(inputWrap);
 
             _input = new TextField { name = "name-entry-input", isDelayed = false };
+            // Lane B610: given the keys back inside a click (FocusInputEnd), the box hears of its focus after its caret was
+            // put at the end, and selected all: the next letter replaced the password typed so far
+            _input.selectAllOnFocus = false;
             _input.AddToClassList("name-entry-input");
             _input.RegisterValueChangedCallback(OnTextChanged);
             _input.RegisterCallback<KeyDownEvent>(OnInputKeyDown, TrickleDown.TrickleDown);
