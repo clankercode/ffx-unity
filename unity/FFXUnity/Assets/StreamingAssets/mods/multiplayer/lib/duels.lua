@@ -53,6 +53,8 @@ local SIZES = {
 -- sixteen weapons and sixteen pieces of armour each).
 local RECORDS_HEAD, MOST_PACKED, MOST_TEAM = 10, 4096, 3211
 local LAST_CHARACTER, MOST_IN_TEAM = 6, 3
+-- The longest message that is no Records.
+local MOST_SHORT = SIZES[duels.CHALLENGE]
 
 local function u32(a, b, c, d) return a + b * 0x100 + c * 0x10000 + d * 0x1000000 end
 
@@ -62,7 +64,7 @@ local function u32(a, b, c, d) return a + b * 0x100 + c * 0x10000 + d * 0x100000
 function duels.decode(payload)
   local size = #payload
   if size > RECORDS_HEAD + MOST_PACKED then return nil, "it is too long" end
-  local kind, i0, i1, i2, i3, a, b, c, d, e, f, g, h, i, j = payload:unicode(1, SIZES[duels.CHALLENGE])
+  local kind, i0, i1, i2, i3, a, b, c, d, e, f, g, h, i, j = payload:unicode(1, MOST_SHORT)
   if kind == duels.RECORDS then
     if size <= RECORDS_HEAD then return nil, "it is cut short" end
   elseif not SIZES[kind] then return nil, "no such kind of message"
@@ -314,9 +316,11 @@ function duels.silence_ms(seconds) return seconds == 0 and 90000 or math.max(200
 
 -- What a frame reads at most: HEARD messages of a duelist (in a whole duel each sends seven), STRANGER of anybody else (a
 -- challenge, taken back, and another) and STRANGERS of all of those together, so that no crowd drowns the two. The rest of a
--- flood is lost unread. One challenge a frame is looked into, and none in a frame that worked on the records; the others wait.
--- After more than CALM messages of a duelist the work on the records waits too.
-local HEARD, STRANGER, STRANGERS, CALM = 12, 3, 8, 6
+-- flood is lost unread. One challenge a frame is looked into, and none in a frame that did a piece of dear work (WORK below).
+-- Dear work waits for a light frame: at most CALM messages of the opponent, and fewer than STRANGERS of the others. When it
+-- was the others who made it wait, the next frame reads none of theirs: a crowd that never stops holds a duel up by a frame a
+-- piece, and an opponent who never stops only their own duel, until its time is up.
+local HEARD, STRANGER, STRANGERS, CALM = 8, 3, 8, 2
 -- The time between two noes to the same player, one no a frame. (Only the last challenge of a player is answered.)
 local AGAIN_MS = 500
 
@@ -356,8 +360,9 @@ function duels.new(deps)
   -- the last challenge of each member that is not looked into yet (false: taken back), and the members in the order they came
   self.callers, self.line = {}, {}
   self.noes = {} -- by player: the no they are owed ({ id, reason, after }), `after` the time it may go out
-  -- since the last tick: the messages read, by player; those of strangers; and whose are not read any more
-  self.counts, self.strange, self.deaf = {}, 0, {}
+  -- since the last tick: the messages read, by player; how many were strangers'; and whose are not read any more. `hushed`: no
+  -- stranger is read in this frame, for the work the last one put off.
+  self.counts, self.strange, self.deaf, self.hushed = {}, 0, {}, false
   self.seq = math.floor(deps.clock()) % 0xFFFF
   return self
 end
@@ -504,7 +509,7 @@ function duels:authority()
 end
 
 -- The opponent block of the Start, from what both players have seen: the challenger's game sends it, the other's looks
--- whether it is that one. Made once, as soon as both said Ready.
+-- whether it is that one. Made once, soon after both said Ready.
 local function agreed(duel)
   if duel.block then return duel.block end
   local sums = {}
@@ -516,6 +521,8 @@ local function agreed(duel)
   })
   return duel.block
 end
+
+local function make_block(_, duel) agreed(duel) end
 
 -- A Start came whose rules have the duel's bit. Its opponent block when we are to play it (raw: the block's bytes alone), else
 -- nil and the reason to drop out with. A Start without that bit is none of a duel's: nil alone.
@@ -624,6 +631,7 @@ end
 
 -- (After a frame that stood still their Ready may come right behind their records, which wait to be unpacked.)
 hear[duels.READY] = function(self, duel, from)
+  if duel.ready[from] then return end
   if duel.phase == "records" and not (duel.arrived and duel.teams[duel.mine]) then return end
   duel.ready[from] = true
   if duel.ready[duel.other] and duel.ready[self.room.me] then enter(self, "armed")
@@ -667,22 +675,22 @@ open = function(self, id, challenger, accepter, bracket)
   enter(self, challenged and "asked" or "offered")
 end
 
--- One relay of channel 9, in the order they came and our own too. A flood ends in the first line. (Nothing long is even glanced
+-- One relay of channel 9, in the order they came and our own too. A flood ends in the first lines. (Nothing long is even glanced
 -- at unless it is what we wait for: a look at a string costs by its length.)
 function duels:on_wire(from, payload)
   if self.deaf[from] or self.deps.duels_supported ~= true then return end
-  local duel, count = self.duel, (self.counts[from] or 0) + 1
+  local duel = self.duel
+  local two = duel and (from == duel.other or from == duel.me)
+  if not two and self.strange >= STRANGERS then self.deaf[from] = true return end
+  local count = (self.counts[from] or 0) + 1
   self.counts[from] = count
-  if duel and (from == duel.other or from == duel.me) then self.deaf[from] = count == HEARD or nil
-  else
-    self.strange = self.strange + 1
-    if count == STRANGER or self.strange >= STRANGERS then self.deaf[from] = true end
-    if self.strange > STRANGERS then return end
-  end
-  local long = #payload > SIZES[duels.CHALLENGE]
-  local kind = long and duels.RECORDS or duel and duel.heads[payload:sub(1, 5)]
+  if not two then self.strange = self.strange + 1 end
+  if count == (two and HEARD or STRANGER) then self.deaf[from] = true end
+  local kind
+  if #payload > MOST_SHORT then kind = duels.RECORDS
+  elseif two then kind = duel.heads[payload:sub(1, 5)] end
   if kind == duels.RECORDS then
-    if duel and duel.phase == "records" and from == duel.other and not duel.teams[duel.theirs] then
+    if two and duel.phase == "records" and from == duel.other and not duel.teams[duel.theirs] then
       duel.arrived = duel.arrived or payload
     end
     return
@@ -698,7 +706,7 @@ function duels:on_wire(from, payload)
     end
     return
   end
-  if from ~= duel.other and from ~= duel.me or not WHEN[kind][duel.phase] then return end
+  if not WHEN[kind][duel.phase] then return end
   local m = duels.decode(payload)
   -- a no is a no, whatever a later version gives as its reason
   if not m and kind == duels.DECLINE and #payload == SIZES[kind] then m = { reason = duels.DECLINED } end
@@ -741,8 +749,7 @@ end
 
 -- ---- what time does ------------------------------------------------------------------------------------------------------
 
--- run[phase](self, duel, now, waited, calm): `waited` milliseconds in this phase, or in this turn of the draft; `calm`: the
--- other player sent few messages in this frame.
+-- run[phase](self, duel, now, waited): `waited` milliseconds in this phase, or in this turn of the draft.
 local run = {}
 
 function run.offered(self, _, _, waited)
@@ -761,36 +768,17 @@ function run.draft(self, duel, _, waited)
   if chr == duels.PASS or waited >= duels.PICK_MS then send_pick(self, chr) end
 end
 
--- One piece of work a frame: theirs unpacked, read; ours made, written, read back, packed; and sent, again until the link takes them. True for
--- a frame that worked.
-function run.records(self, duel, _, waited, calm)
+-- Our records go out as soon as they are packed, again until the link takes them.
+local function send_records(self, duel)
+  if not duel.packed or duel.teams[duel.mine] or not self.deps.relay(duels.CHANNEL, EVERYONE, 0, duel.packed) then return end
+  duel.teams[duel.mine] = duel.checked
+  if duel.teams[duel.theirs] then enter(self, "preview") end
+end
+
+function run.records(self, duel, _, waited)
   if duel.mine == "a" and waited >= duels.RECORDS_MS then return call_off(self, duels.BAD_RECORDS) end
   if waited >= duels.RECORDS_MS + duels.STALL_MS then return call_off(self, duels.WITHDRAWN) end
-  if not calm then return end
-  if duel.arrived then take_records(self, duel) return true end
-  if duel.teams[duel.mine] then return end
-  local chars = duel.draft[duel.mine]
-  if not duel.team then
-    duel.team = self.deps.team(chars, duel.bracket)
-    if not duel.team then call_off(self, duels.WITHDRAWN) end
-    return true
-  elseif not duel.raw then
-    duel.raw = built(build_team, duel.team)
-    if not duel.raw then call_off(self, duels.WITHDRAWN) end
-    return true
-  elseif not duel.checked then
-    duel.checked = duels.decode_team(duel.raw)
-    if not duel.checked or not are(duel.checked.records, chars) then call_off(self, duels.WITHDRAWN) end
-    return true
-  elseif not duel.packed then
-    duel.packed = duels.encode({ kind = duels.RECORDS, id = duel.id, n = #chars, team = duel.raw })
-    if not duel.packed then call_off(self, duels.WITHDRAWN) end
-    return true
-  end
-  if self.deps.relay(duels.CHANNEL, EVERYONE, 0, duel.packed) then
-    duel.teams[duel.mine] = duel.checked
-    if duel.teams[duel.theirs] then enter(self, "preview") end
-  end
+  send_records(self, duel)
 end
 
 function run.preview(self, _, _, waited)
@@ -800,8 +788,7 @@ end
 function run.armed(self, duel, _, waited)
   local deps = self.deps
   if waited >= (duel.mine == "a" and duels.START_MS or duels.NO_START_MS) then return call_off(self, duels.WITHDRAWN) end
-  if not duel.block then agreed(duel) return true end
-  if duel.mine == "b" or waited < duels.COUNTDOWN_MS or deps.busy() then return end
+  if duel.mine == "b" or not duel.block or waited < duels.COUNTDOWN_MS or deps.busy() then return end
   local seats, both = {}, bit32.band(deps.caps(duel.challenger) or 0, deps.caps(duel.accepter) or 0)
   for _, chr in ipairs(duel.draft.a) do seats[chr] = duel.challenger end
   for _, chr in ipairs(duel.draft.b) do seats[chr] = duel.accepter end
@@ -827,17 +814,42 @@ function run.fighting(self, duel, now)
   duel.reported = self.deps.drop(duels.DROP_SILENT, 0)
 end
 
+-- Our records, a piece of the work a frame: made, written, read back, packed.
+local function make_records(self, duel)
+  local chars = duel.draft[duel.mine]
+  local step = not duel.team and "team" or not duel.raw and "raw" or not duel.checked and "checked" or "packed"
+  if step == "team" then duel.team = self.deps.team(chars, duel.bracket)
+  elseif step == "raw" then duel.raw = built(build_team, duel.team)
+  elseif step == "checked" then
+    local team = duels.decode_team(duel.raw)
+    duel.checked = team and are(team.records, chars) and team or nil
+  else duel.packed = duels.encode({ kind = duels.RECORDS, id = duel.id, n = #chars, team = duel.raw }) end
+  if not duel[step] then return call_off(self, duels.WITHDRAWN) end
+  send_records(self, duel)
+end
+
+-- WORK[phase](duel): the next piece of dear work there is to do, a function of (self, duel), or nil. One a frame.
+local WORK = {
+  records = function(duel) return duel.arrived and take_records or not duel.packed and make_records or nil end,
+  armed = function(duel) return not duel.block and make_block or nil end,
+}
+
 -- Once a frame, after the frame's messages.
 function duels:tick()
-  local counts = self.counts
-  if next(counts) then self.counts, self.strange, self.deaf = {}, 0, {} end
+  local counts, crowded, hushed = self.counts, self.strange >= STRANGERS, self.hushed
+  if crowded or next(counts) then self.counts, self.strange, self.deaf, self.hushed = {}, 0, {}, false end
   if not (self.duel or self.line[1] or self.owing) or self.deps.duels_supported ~= true then return end
-  local now, duel, worked = self.deps.clock(), self.duel, false
+  local now, duel = self.deps.clock(), self.duel
   if duel and BEFORE[duel.phase] and self.deps.shared_save() then
     -- the party is a host's now: it can't fight for its player
     call_off(self, duel.phase == "asked" and duels.SHARED_SAVE or duels.WITHDRAWN)
-  elseif duel then worked = run[duel.phase](self, duel, now, now - duel.since, (counts[duel.other] or 0) <= CALM) end
-  if worked then return end
+  elseif duel then run[duel.phase](self, duel, now, now - duel.since) end
+  duel = self.duel
+  local work = duel and WORK[duel.phase] and WORK[duel.phase](duel)
+  if work then
+    if (counts[duel.other] or 0) <= CALM and (hushed or not crowded) then return work(self, duel) end
+    if crowded and not hushed then self.strange, self.hushed = STRANGERS, true end
+  end
   local from = self.line[1]
   if from then
     table.remove(self.line, 1)

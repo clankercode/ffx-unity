@@ -229,12 +229,7 @@ namespace FFXU.Tests
                      })
                 Assert.That(Take(payload).Refused, Is.True, what);
             Assert.That(Take(Packed(Duel, 3, Stored(4096))).Refused, Is.False, "4,096 is the most");
-            // the dearest stream that fits: empty blocks with the fixed codes, ten bits each
-            var blocks = new List<bool>();
-            while (blocks.Count + 10 <= 4096 * 8) blocks.AddRange(new[] { false, true, false, false, false, false, false, false, false, false });
-            var hollow = new byte[4096];
-            for (int i = 0; i < blocks.Count; i++) if (blocks[i]) hollow[i / 8] |= (byte)(1 << (i % 8));
-            var worst = Take(Packed(Duel, 3, hollow));
+            var worst = Take(Packed(Duel, 3, Hollow()));
             foreach (var (name, payload, _) in Messages) Assert.That(Take(payload).Steps, Is.LessThan(200), name);
             TestContext.Out.WriteLine($"records: {most.Steps} steps for the longest team, {burst.Steps} for a bomb, {worst.Steps} for empty blocks");
             Assert.That(worst.Refused, Is.True);
@@ -620,11 +615,11 @@ namespace FFXU.Tests
             public readonly List<(uint From, byte[] Payload)> Log = new List<(uint, byte[])>();
             public double Now;
 
-            public Duelists(string dir, uint host = 7, byte mode = 4, uint[] ids = null, int more = 0)
+            public Duelists(string dir, uint host = 7, byte mode = 4, uint[] ids = null, int more = 0, int watching = 0)
             {
                 ids ??= new uint[] { 7, 9 };
                 All = ids.Select(id => new Client(dir, id)).ToArray();
-                string members = string.Join(", ", ids.Concat(Enumerable.Range(20, more).Select(i => (uint)i)).Select(id => "{ id = " + id + ", name = 'P" + id + "', color = 0, ready = 0, role = 0, spectator = false, ping_ms = 5 }"));
+                string members = string.Join(", ", ids.Concat(Enumerable.Range(20, more).Select(i => (uint)i)).Select(id => "{ id = " + id + ", name = 'P" + id + "', color = 0, ready = 0, role = 0, spectator = " + (id >= 20 + more - watching ? "true" : "false") + ", ping_ms = 5 }"));
                 foreach (var c in All)
                 {
                     c.Do("JOIN(" + c.Me + ", " + host + ", " + mode + ", { " + members + " })");
@@ -1631,8 +1626,7 @@ namespace FFXU.Tests
                 Assert.That(me.Phase, Is.EqualTo("records"));
             }
             var random = new System.Random(5);
-            var hollow = new byte[4096];
-            for (int bit = 0; bit + 10 <= 4096 * 8; bit += 10) hollow[(bit + 1) / 8] |= (byte)(1 << ((bit + 1) % 8));
+            byte[] hollow = Hollow();
             long most = 0;
             for (int frame = 0; frame < 6; frame++)
             {
@@ -1662,6 +1656,87 @@ namespace FFXU.Tests
             if (phase == "records" && flood == "records") Assert.That(me.Closed, Is.EqualTo("6 by 7 winner nil"));
         }
 
+        /// <summary>4,096 bytes of deflate that hold nothing: empty blocks with the fixed codes, ten bits each. The dearest stream there is.</summary>
+        private static byte[] Hollow()
+        {
+            var hollow = new byte[4096];
+            for (int bit = 0; bit + 10 <= 4096 * 8; bit += 10) hollow[(bit + 1) / 8] |= (byte)(1 << ((bit + 1) % 8));
+            return hollow;
+        }
+
+        /// <summary>Review 1's dearest frame: we wait for the records, 16 are in the room (8 of them watch), and one frame brings the
+        /// opponent's hollow stream, five picks of theirs, and challenges of everybody else: 100 messages.</summary>
+        [Test]
+        public void AHollowStreamAFewPicksAndACrowdOfChallengesStayUnderTheFramesBudget([Values(64, 100)] int total, [Values(true, false)] bool theirsFirst)
+        {
+            var d = new Duelists(_dir, more: 14, watching: 8);
+            d.Agree();
+            var me = d[7];
+            uint id = uint.Parse(me.Say(Duelists.Id));
+            byte seq = 0;
+            foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) me.Give(who, Pick(id, seq, seq++));
+            me.Frame();
+            Assert.That((me.Phase, me.Say("(function() local n = 0 for _, m in pairs(room.members) do if m.spectator then n = n + 1 end end return n end)()")), Is.EqualTo(("records", "8")));
+            var theirs = new List<(uint From, byte[] Payload)> { (9, Packed(id, 3, Hollow())) };
+            for (int i = 0; i < 5; i++) theirs.Add((9, Pick(id, (byte)i, 3)));
+            var crowd = Enumerable.Range(0, total - theirs.Count).Select(i => (From: 20u + (uint)(i % 14), i)).Select(c => (c.From, Payload: Challenge((c.From << 16) + (uint)c.i + 1, 7)));
+            foreach (var (from, m) in theirsFirst ? theirs.Concat(crowd) : crowd.Concat(theirs)) me.Give(from, m);
+            me.Most = 0;
+            for (int i = 0; i < 6; i++) me.Frame(); // whenever it does the work
+            TestContext.Out.WriteLine($"a hollow stream, five picks and a crowd: most {me.Most} steps for {total} messages");
+            Assert.That(me.Closed, Is.EqualTo("6 by 7 winner nil"), "it was read, and refused");
+            Assert.That(me.Most, Is.LessThan(FloodSteps));
+        }
+
+        /// <summary>The same crowd in every frame, and the opponent with a few messages in each, so that work cannot wait for a quiet
+        /// one. In each of the frames with dear work: a hollow stream, the longest teams, the last pick, the second Ready.</summary>
+        [Test]
+        public void DearWorkInACrowdThatNeverStopsStaysUnderTheFramesBudget([Values("hollow", "longest", "last pick", "second ready")] string work,
+            [Values("pick", "ready", "challenge")] string kind)
+        {
+            long most = 0;
+            string how = "";
+            foreach (int few in new[] { 1, 2, 3, 6, 7, 8, 12 })
+            {
+                var d = new Duelists(Path.Combine(_dir, "few" + few), more: 14, watching: 8);
+                LongestTeams(d);
+                uint us = work == "last pick" ? 9u : 7u, them = 16 - us;
+                var me = d[us];
+                d.Agree();
+                uint id = uint.Parse(me.Say(Duelists.Id));
+                byte[] dear = null;
+                if (work == "second ready")
+                {
+                    d.Draft();
+                    Assert.That(me.Say("duels:ready(" + id + ")"), Is.EqualTo("true"));
+                    d.Carry();
+                    d.Frame();
+                    dear = Ready(id);
+                }
+                else
+                {
+                    byte seq = 0;
+                    foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }.Take(work == "last pick" ? 5 : 6)) me.Give(who, Pick(id, seq, seq++));
+                    me.Frame();
+                    dear = work == "last pick" ? Pick(id, 5, 5) : work == "hollow" ? Packed(id, 3, Hollow()) : Records(Team(Record(0, 16, 16), Record(3, 16, 16), Record(4, 16, 16)), id);
+                }
+                me.Most = 0;
+                for (int frame = 0; frame < 14; frame++)
+                {
+                    long before = me.Most;
+                    if (frame == 0) me.Give(them, dear);
+                    for (int i = frame == 0 ? 1 : 0; i < few; i++)
+                        me.Give(them, kind == "pick" ? Pick(id, (byte)(i % 6), 3) : kind == "ready" ? Ready(id) : Challenge((them << 16) + (uint)(frame * 20 + i + 1), us));
+                    for (int i = 0; i < 100 - few; i++) { uint from = 20u + (uint)(i % 14); me.Give(from, Challenge((from << 16) + (uint)(frame * 200 + i + 1), us)); }
+                    me.Do("NOW = NOW + 16");
+                    me.Frame();
+                    if (me.Most > before && me.Most > most) { most = me.Most; how = $"frame {frame}, {few} of the opponent's, then {me.Phase}"; }
+                }
+            }
+            TestContext.Out.WriteLine($"{work} and {kind}s in a crowd: most {most} steps for 100 messages ({how})");
+            Assert.That(most, Is.LessThan(FloodSteps), how);
+        }
+
         private static void LongestTeams(Duelists d)
         {
             foreach (var c in d.All)
@@ -1689,7 +1764,7 @@ namespace FFXU.Tests
             Step("duels:accept(" + Duelists.Id + ")", 7);
             int chr = 0;
             foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) Step("duels:pick(" + chr++ + ")", who);
-            for (int i = 0; i < 8; i++) Step();
+            for (int i = 0; i < 12; i++) Step(); // six pieces of work, each at most a frame late for the crowd
             d.Phase("preview");
             foreach (var c in d.All) Step("duels:ready(" + Duelists.Id + ")", c.Me);
             d.Phase("armed");
