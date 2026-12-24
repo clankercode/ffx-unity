@@ -3823,8 +3823,10 @@ starts this one and holds the next.
 **A zone** is `{ room, map, groups }`. `map` is the number the game's encounters go by, which is not the room's (`nil`, with
 no groups, for a room without random battles). Each group is a part of the room: `rate` (0: only scripts start its
 battles), `level` (the battle map) and `formations`, each `{ id, weight, label }`. A formation's chance is its `weight`
-against the group's sum. Where the player is it is the weight now, which the room's script may have changed; for any other
-room it is the one the game sets when the room is entered.
+against the group's sum; no battle comes while the sum is 0. Where the player is it is the weight now, which the room's
+script may have changed; for any other room it is the default, which the game sets when the room is entered. In a few rooms
+every default is 0 (86 to 88, 267, 268 and 335), and room 223's script moves its battles to other maps, which `zone` does
+not tell.
 
 **`warp` answers the player's choice and nothing else.** Call it from the mod's own key or button, never from a message or a
 timer: another player must not be able to move this one. It is refused in a battle, a menu, a cutscene, a talk, a room

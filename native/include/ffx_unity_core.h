@@ -455,7 +455,8 @@ typedef struct ffxu_encounters_state {
 int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
 /* Room `room`'s random battles as the game's own tables have them now, as JSON: {"ready":false} before they are read
  * or without the archive, else "ready", "map" (the encounter map, 0 for a room without random battles) and "groups",
- * each "map" (its battle map word), "rate", "level" and "formations" ("id", "weight" of the roll's pick now). */
+ * each "map" (its battle map word), "rate", "level" and "formations" ("id", "weight": the one in use on the map the game
+ * rolls by now, else the shipped default). */
 int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
 /* Whether the game's own tables have the battle `label` (map << 16 | formation): 1 yes, 0 no, -1 when nobody can tell
  * (no running game, or its tables are not read yet). Ask it for every label another player sent, before

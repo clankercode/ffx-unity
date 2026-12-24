@@ -54,7 +54,10 @@ pub struct Group {
     pub rate: u8,
     /// The map's first file's name in `cdrom.fnd` (empty without one).
     pub file: String,
-    /// Lane B614: its formations: each one's number and the weight the roll gives it now (the high nibble).
+    /// Lane B614: its formations: each one's number and weight. The table keeps two (ffx-rust's battle.md): the default
+    /// in the low nibble, and in the high one the weight in use, which is 0 until the game enters the map
+    /// (`Enc_ResetWeights`) and which scripts change. It is the one in use on the map the game rolls by now
+    /// (`g_SaveData + 4`), else the default.
     pub formations: Vec<(u8, u8)>,
 }
 
@@ -141,6 +144,7 @@ fn groups(mem: &Mem, map: u16) -> Option<Vec<Group>> {
         .map(|i| fields + i * FIELD_SIZE)
         .find(|&f| mem.get::<i16>(f) == Some(map.cast_signed()))?;
     let block = blocks.wrapping_add(u32::from(mem.get::<i16>(field + 2)?.cast_unsigned()));
+    let entered = mem.get::<u16>(JUMP_MAP) == Some(map);
     let n_groups: u8 = mem.get(block + 1)?;
     let mut at = block + 2;
     let mut out = Vec::new();
@@ -151,7 +155,10 @@ fn groups(mem: &Mem, map: u16) -> Option<Vec<Group>> {
         let word = u16::from_le_bytes([lo, hi]);
         let rate: u8 = mem.get(at + 3)?;
         let formations = (0..u32::from(n))
-            .map(|k| Some((mem.get(at + 5 + 2 * k)?, mem.get::<u8>(at + 6 + 2 * k)? >> 4)))
+            .map(|k| {
+                let weights: u8 = mem.get(at + 6 + 2 * k)?;
+                Some((mem.get(at + 5 + 2 * k)?, if entered { weights >> 4 } else { weights & 0xf }))
+            })
             .collect::<Option<Vec<_>>>()?;
         out.push(Group {
             map: word,
@@ -244,11 +251,12 @@ pub(crate) mod tests {
     use super::*;
     use ffx_host::exec::Exec;
 
+    const TABLE: u32 = 0x0200_1000;
+    const BLOCK: u32 = 0x0200_1100;
+
     /// Puts an encounter table into `e`'s memory: map 50 (one group, event only) and map 70 (two groups; the second:
-    /// rate 5, formations 4 and 9 at weights 3 and 7).
+    /// rate 5, formations 4 and 9 at default weights 3 and 7). As shipped, no weight is in use (the high nibble).
     pub(crate) fn put_table(e: &Exec) {
-        const TABLE: u32 = 0x0200_1000;
-        const BLOCK: u32 = 0x0200_1100;
         let mut mem = e.mem();
         for (i, (map, offset)) in [(50i16, 0i16), (70, 0x20)].into_iter().enumerate() {
             mem.write(TABLE + i as u32 * FIELD_SIZE, map);
@@ -256,7 +264,7 @@ pub(crate) mod tests {
         }
         for (at, bytes) in [
             (0, &[1u8, 1, /**/ 1, 0x02, 0x04, 0, 0, /**/ 77, 0x00][..]),
-            (0x20, &[3, 2, /**/ 1, 0x01, 0x04, 0, 1, /**/ 0, 0x11, /**/ 2, 0x03, 0x04, 5, 10, /**/ 4, 0x33, 9, 0x77]),
+            (0x20, &[3, 2, /**/ 1, 0x01, 0x04, 0, 1, /**/ 0, 0x01, /**/ 2, 0x03, 0x04, 5, 10, /**/ 4, 0x03, 9, 0x07]),
         ] {
             for (k, b) in bytes.iter().enumerate() {
                 mem.write(BLOCK + at + k as u32, *b);
@@ -302,6 +310,69 @@ pub(crate) mod tests {
         for (field, group, slot) in [(-1, 0, 0), (2, 0, 0), (1, 2, 0), (1, 1, 2)] {
             assert_eq!(label_of(arena, field, group, slot), None, "{field} {group} {slot}");
         }
+    }
+
+    #[test]
+    fn a_weight_is_the_default_except_on_the_map_the_game_rolls_by() {
+        let e = crate::test_support::test_exec(ffx_host::table::Table::new());
+        put_table(&e);
+        let weights = || of_map(e.arena(), 70).expect("map 70")[1].formations.clone();
+        e.mem().write(JUMP_MAP, 50u16);
+        assert_eq!(weights(), [(4, 3), (9, 7)], "not entered: nothing is in use there yet");
+        // entered, and a script changed both weights
+        e.mem().write(JUMP_MAP, 70u16);
+        e.mem().write(BLOCK + 0x20 + 15, 0x23u8);
+        e.mem().write(BLOCK + 0x20 + 17, 0x07u8);
+        assert_eq!(weights(), [(4, 2), (9, 0)], "the weights the roll uses");
+        assert_eq!(current(e.shared()), Some((70, of_map(e.arena(), 70).unwrap())));
+        // left: what was in use there says nothing about the next visit
+        e.mem().write(JUMP_MAP, 50u16);
+        assert_eq!(weights(), [(4, 3), (9, 7)]);
+    }
+
+    /// The player's own `btl.bin`, set up, entered and changed by the game's own functions.
+    #[test]
+    fn a_room_not_entered_has_its_default_weights_in_the_players_table() {
+        const LIST_INIT: u32 = 0x0079_d250; // MsBtlListInit()
+        const INIT_AT_EVENT: u32 = 0x0078_1c50; // MsBattleInitAtEvent(map)
+        const SET_WEIGHT: u32 = 0x0078_2ba0; // Enc_SetGroupWeight(scene, weight)
+        let Some(dir) = crate::test_support::game_dir(
+            "encounters::a_room_not_entered_has_its_default_weights_in_the_players_table",
+        ) else {
+            return;
+        };
+        let imp = ffx_import::Importer::open(&dir).expect("open archive");
+        let btl = imp.read("ffx_ps2/ffx/master/jppc/battle/kernel/btl.bin").expect("btl.bin");
+        let mut e = crate::test_support::test_exec(ffx_host::ports::table());
+        e.mem().write_bytes(TABLE, &btl);
+        e.mem().write(0x0112_a9c4, TABLE);
+        e.call_cdecl(LIST_INIT, &[]).unwrap();
+        let enter = |e: &mut Exec, map: u16| {
+            e.call_cdecl(INIT_AT_EVENT, &[u32::from(map)]).unwrap();
+            e.mem().write(JUMP_MAP, map);
+        };
+        let zone = |e: &Exec, room: u16| zone_of(e.arena(), &imp.room_entrances(room));
+        let weights = |e: &Exec, room: u16| -> Vec<u8> {
+            zone(e, room).expect("a zone").1[0].formations.iter().map(|f| f.1).collect()
+        };
+        enter(&mut e, 352); // room 137's
+        assert_eq!(weights(&e, 97), [1, 1, 1, 1, 1, 0]);
+        assert_eq!(weights(&e, 137), [4, 3, 3, 1, 1, 1, 0]);
+        e.call_cdecl(SET_WEIGHT, &[352 << 16, 9]).unwrap();
+        assert_eq!(weights(&e, 137), [9, 3, 3, 1, 1, 1, 0], "a script's change counts where the player is");
+        enter(&mut e, 261); // room 97's
+        assert_eq!(weights(&e, 137), [4, 3, 3, 1, 1, 1, 0]);
+        assert_eq!(weights(&e, 97), [1, 1, 1, 1, 1, 0]);
+        // a census: the table's own defaults are 0 in these rooms (no battle until a script sets a weight), in no other
+        let (mut rolling, mut without) = (0, Vec::new());
+        for room in 0..402 {
+            let groups = zone(&e, room).map_or_else(Vec::new, |z| z.1);
+            rolling += usize::from(groups.iter().any(|g| g.rate > 0));
+            if groups.iter().any(|g| g.rate > 0 && g.formations.iter().all(|f| f.1 == 0)) {
+                without.push(room);
+            }
+        }
+        assert_eq!((rolling, without), (69, vec![86, 87, 88, 267, 268, 335, 344]));
     }
 
     #[test]
