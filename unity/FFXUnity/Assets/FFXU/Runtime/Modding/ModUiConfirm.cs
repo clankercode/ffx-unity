@@ -210,6 +210,8 @@ namespace FFXU.Modding
             if (_cancelling) return "the player just cancelled a question";
             if (Open) return "a question is already open";
             if (_layer?.panel == null) return "there is no screen to ask on yet";
+            string title = TitleOf(question.Title);
+            if (title.Length == 0) return "the question has no title";
             _question = question;
             _mod = modId;
             _askedAt = Clock();
@@ -218,7 +220,7 @@ namespace FFXU.Modding
             _hover = null;
             Open = true;
             _from.text = "Mod: " + ModPlainText.OneLine(modName, ModHost.TitleLength);
-            _title.text = ModPlainText.OneLine(question.Title, MostOf("title"));
+            _title.text = title;
             _text.text = ModPlainText.Lines(question.Text, MostOf("text"));
             _text.style.display = _scroll.style.display = _text.text.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _scroll.scrollOffset = Vector2.zero;
@@ -235,6 +237,8 @@ namespace FFXU.Modding
             return null;
         }
 
+        /// <summary>A title as it is drawn; "" for one with nothing in it to read.</summary>
+        internal static string TitleOf(string title) => Or(ModPlainText.OneLine(title, MostOf("title")), "");
         private static int MostOf(string field) => (int)ModUiSchema.Question.Named(field).Hi;
         private static string Or(string words, string none) => string.IsNullOrWhiteSpace(words) ? none : words;
 

@@ -497,7 +497,7 @@ namespace FFXU.Modding
             Begin(null, unknown);
             if (spec == null) return Fail("its spec must be a table");
             if (!CheckFields(spec, ModUiSchema.Question, first: 0)) return false;
-            return HasText(spec.Get("title")) || Fail("'title' is missing");
+            return ModUiConfirm.TitleOf(TextOf(spec.Get("title"))).Length > 0 || Fail("'title' is blank");
         }
 
         private void Begin(string window, ModUiUnknownFields unknown)

@@ -209,6 +209,16 @@ namespace FFXU.Tests
             Assert.That(box.Open, Is.False);
         }
 
+        [Test]
+        public void AQuestionWithNoTitleToReadDoesNotOpen()
+        {
+            using var s = new Stage();
+            foreach (string blank in new[] { null, "", " ", "\0", "\u200b", "\u200d", "\u3164", "\U000E0044\U000E0045" })
+                using (s.Player.Enter("rules"))
+                    Assert.That(s.Box.Ask("rules", "Rule Editor", new ModUiQuestion { Title = blank, Text = "Sure?" }), Is.EqualTo("the question has no title"));
+            Assert.That((s.Box.Open, s.Log.Count), Is.EqualTo((false, 0)), "and nothing was held");
+        }
+
         // ---- what it shows ---------------------------------------------------------------------------------------------------
 
         [Test]
