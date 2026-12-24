@@ -49,7 +49,7 @@ local MOST_OUT, MOST_IN, MOST_HELD = 128, 512, 48
 local NEAR = 2
 -- What a frame takes here, measured as main.lua's costs are: in a room of battles, a look at it (and for each member), the
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
-local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 900, 160, 120, 550, 600
+local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 900, 140, 120, 550, 600
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
 local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 700 }
@@ -1160,10 +1160,13 @@ function battle:tick(now, work, most)
     local why = "too much waits to be sent or read"
     if self.now then self:quit(self.now, Proto.LEFT, why) elseif self.next then self:alone(why) end
   end
-  -- (what finds no room in this frame does in the next: needs() asks for it)
+  -- (what finds no room in this frame does in the next: needs() asks for it. What our own game told keeps the room that was
+  -- set aside for it: taking turns, the seats have to change between our player's choice and the next turn)
+  local told = self.events[self.event_at]
+  local kept = told and self:price(TAKE, TAKING, told.kind) + POLLING or 0
   while self.inbox[1] and not (self.now and not self.now.seats) do
     local cost = self:price(JUDGE, JUDGING, self.inbox[1][2].kind)
-    if work + cost > most then break end
+    if work + cost + kept > most then break end
     work = work + cost
     local said = table.remove(self.inbox, 1)
     self:judge(said[1], said[2])

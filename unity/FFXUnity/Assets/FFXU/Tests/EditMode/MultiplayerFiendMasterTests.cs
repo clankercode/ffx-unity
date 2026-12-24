@@ -873,6 +873,34 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
 
         // ---- the whole way, strangers' bytes, floods, and everything at once ---------------------------------------------
 
+        /// <summary>However much the others say in a frame, what our own game tells is taken in that frame: taking turns, the seats
+        /// have to change between our player's choice and the next turn.</summary>
+        [Test]
+        public void OurOwnChoiceIsTakenInTheFrameItComesHoweverMuchTheOthersSay()
+        {
+            using var t = Room(4, "{\"take_turns\":true}");
+            Want(t, "Yuna");
+            var tidus = t["Tidus"];
+            tidus.Idle = true;
+            t.Fight();
+            t.Until(() => tidus.Game.Menu == 0, "his menu");
+            t.Frames(20);
+            // (a table of pings is the dearest thing to read: with it three hashes just fit, and to judge them takes more)
+            int seen = 0;
+            for (int k = 1; k <= 6 && seen == 0; k++)
+            {
+                t.ToAll(FakeRelay.Body(0x94, w => w.Write((byte)0)));
+                for (int i = 0; i < k; i++) t.Relay(i % 2 == 0 ? 12u : 15u, 9, 3, Small(5, First, (uint)(100 * k + i), 1));
+                if (k == 3) { tidus.Game.Choose(0x3A); seen = k; }
+                t.Frame();
+            }
+            Assert.That(tidus.Game.Seats.Take(18), Is.All.EqualTo("remote"), "no second menu of his can open now");
+            t.Frames(10);
+            tidus.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends for all");
+            t.Same();
+        }
+
         [Test]
         public void TheModIsStillOffByDefault()
         {
