@@ -119,12 +119,14 @@ namespace FFXU.Modding
         private string WarpBusy()
         {
             int bits = _state.SceneBits;
-            if (bits < 0 || (bits & ModScene.NoPlayer) != 0) return "there is no player character";
+            const string nobody = "there is no player character";
+            if (bits < 0) return nobody;
             if ((bits & ModScene.Battle) != 0) return "in a battle";
             if ((bits & ModScene.Loading) != 0) return "a room is loading";
             if ((bits & ModScene.Menu) != 0) return "a menu is open";
             if ((bits & ModScene.Dialog) != 0) return "somebody is talking";
             if ((bits & ModScene.Cutscene) != 0) return "in a cutscene";
+            if ((bits & ModScene.NoPlayer) != 0) return nobody; // last: a battle or a room load has no leader either
             return _state.Paused ? "the game is paused" : null;
         }
 
