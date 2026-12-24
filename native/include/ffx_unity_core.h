@@ -201,7 +201,8 @@ int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t le
 int32_t ffxu_save_borrow_commanded(ffxu_game *g, uint32_t characters);
 /* The player's own block back without spoils: at the next boundary, or once a
  * running battle is over and every game menu is closed (the guard stays on
- * until then). 1 queued, 0 no game. */
+ * until then). After the battle's end it changes nothing: the block goes back
+ * by itself, with what was won. 1 queued, 0 no game. */
 int32_t ffxu_request_save_abort(ffxu_game *g);
 /* The same, paying these spoils instead of the measured ones: count items of
  * two words (id, amount 1..99), ap seven words (NULL: none). 1 queued, 0 refused. */

@@ -13,7 +13,7 @@ There is no Lua API here. A later lane (`mp-battle-api`) exposes it.
 |---|---|---|
 | `request_save_borrow(block, len, keep)` | `RequestSaveBorrow` | Keeps the player's block natively, writes the host's over it, sets the guard |
 | `save_borrow_commanded(mask)` | `SaveBorrowCommanded` | Which characters this player commands (bit 0 Tidus to bit 6 Rikku). Calls add up. Queued behind the borrow, so it may follow it at once |
-| `request_save_abort()` | `RequestSaveAbort` | The player's block back, no spoils |
+| `request_save_abort()` | `RequestSaveAbort` | The player's block back, no spoils. After the battle's end it changes nothing: the block goes back by itself, with what was won |
 | `request_save_restore(gil, items, count, ap)` | `RequestSaveRestore` | The player's block back, with these spoils in place of the measured ones |
 | `save_borrow_state()` | `SaveBorrowed` | 1 while the block is borrowed |
 | `take_save_borrow_events(text, cap)` | `TakeSaveBorrowEvents` | What happened, as JSON; `SaveBorrowState` reads it |
@@ -112,7 +112,8 @@ The native side restores by itself; C# need not ask.
 | win | after the results screen has paid | yes (no AP if that screen never came) | `a_win_restores_after_the_results_have_paid` |
 | flee | after its results screen is closed | none | `a_flee_restores` |
 | game over | before the jump to the title | none | `a_game_over_restores_before_the_title` |
-| abort (lost link, mod off or reloaded) | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
+| abort (lost link, mod off or reloaded) before the battle's end | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
+| abort after a win | as the win | as the win | `an_abort_under_the_results_keeps_the_win` |
 | a save load | before the loaded save replaces the block | none | `a_save_load_restores_first`, `a_load_from_the_sphere_grid_restores_at_once`, `a_load_before_the_results_brings_nothing`, `a_load_under_the_results_brings_nothing` |
 | return to title | before the jump | none | `the_way_to_the_title_restores`, `the_title_from_the_sphere_grid_restores_at_once`, `the_title_before_the_results_leaves_no_reward` |
 | developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow`, `a_developer_save_before_the_results_brings_nothing`, `a_developer_save_under_the_results_brings_nothing` |
@@ -121,9 +122,11 @@ The native side restores by itself; C# need not ask.
 | no battle came | after 900 updates of free roam | none | unit test `a_borrow_nobody_uses_ends_by_itself` |
 
 An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
-write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
-queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
-free roam, or 600 updates at most.
+write it over the guest's. The guard stays on until then. An abort that comes after the battle's end
+(`AtelBattleEndCallback`) is not kept: the block goes back by itself then, and what was won while the battle was
+shared is the guest's, whatever ends the sharing under the results. Who left before the end gets nothing. After a
+battle the block goes back when no map change is queued and the results are done. If gains are unpaid and no results
+screen comes, it goes back after 30 updates of free roam, or 600 updates at most.
 
 What a shared battle earned lies in the game's reward record (`0x02310ea0`: who counts, AP, gil, items, gear) until
 the results pay it. Every exit after a battle empties that record, or the results would pay it into the player's own
