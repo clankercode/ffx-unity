@@ -27,7 +27,7 @@ local abs = math.abs
 
 -- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them): any tick; to work out
 -- the hunter, and that a member; to look at the distances, and that a member; the hunter's figure; a message; a battle.
-local TICK, RESOLVE, RESOLVE_EACH, CHECK, CHECK_EACH, GHOST, SAY, FIGHT = 420, 120, 60, 320, 130, 420, 420, 900
+local TICK, RESOLVE, RESOLVE_EACH, CHECK, CHECK_EACH, GHOST, SAY, FIGHT = 450, 150, 60, 350, 130, 420, 420, 900
 
 -- opts.room, opts.send(message), opts.pose(id), opts.log(text): as Fiends.new has them. opts.fiends: what that gave.
 -- opts.pin(id): writes the hunter into the room's settings (`fiend_master`), when we host.
