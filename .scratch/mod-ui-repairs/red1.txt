@@ -1,0 +1,15 @@
+unity-EditMode.KKpmpDDk.xml {'result': 'Failed(Child)', 'total': '29', 'passed': '22', 'failed': '7', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.EditMode.AutoRunItemStopTests.TypedDigitsSetTheGoal 
+     Expected: (Stop at, 3) But was: (Stop at, 1)
+FAIL FFXU.Tests.EditMode.AutoRunItemStopTests.TypedLettersFilterThePickerAndACardPicks 
+     the keypad's hyphen too Expected is <System.String[1]>, actual is <System.String[5]> Values differ at index [0] Expected string length 9 but was 8. Strings differ at index 0. Expected: "Hi-Remedy" But was: "Antidote" -----------^
+FAIL FFXU.Tests.ModWindowInputTests.TheStickThatScrollsAModWindowDoesNotTurnTheCamera 
+     the stick is the window's Expected: 0.0f But was: 1.76776707f
+FAIL FFXU.Tests.ModWindowInputTests.TheTriggerThatWorksAModWindowDoesNotMoveTheFreeCamera 
+     R2 is the window's Expected: 0.0f But was: 1.0f
+FAIL FFXU.Tests.ModWindowInputTests.TheWheelOverAModWindowLeavesTheCameraAlone 
+     over the window the Free camera's view stays as wide as it was Expected: 60.0f But was: 55.2000008f
+FAIL FFXU.Tests.WindowResizeAnchorTests.AWindowPinnedAtTheBottomRightStillStopsAtItsBounds 
+     pulled away from its corner it grows to the room it has Expected: (700.00, 500.00) But was: (100.00, 80.00)
+FAIL FFXU.Tests.WindowResizeAnchorTests.TheFreeEdgeFollowsThePointerOnEveryAnchor 
+     column 1, row 0: across Expected: 30.0f +/- 0.00999999978f But was: 15.0f

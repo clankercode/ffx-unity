@@ -1,0 +1,59 @@
+FFXU compile ok
+test exit 8
+unity-EditMode.UitPmN5L.xml {'result': 'Failed(Child)', 'total': '64', 'passed': '36', 'failed': '28', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.B610ReviewADeveloperScreenHasThePadAlone(FFXU.Runtime.DebugTools.RoomGraphView) 
+     open: the window takes nothing of the pad Expected: (False, False, False) But was: (False, True, False)
+FAIL FFXU.Tests.ModdingTests.B610ReviewADeveloperScreenHasThePadAlone(FFXU.Runtime.DebugTools.AtelView) 
+     open: the window takes nothing of the pad Expected: (False, False, False) But was: (False, True, False)
+FAIL FFXU.Tests.ModdingTests.B610ReviewAPanelPastItsLinesSaysSo 
+     Expected string length 176 but was 120. Strings differ at index 120. Expected: "...ne 16|4 more lines are not shown: a panel keeps its first 16." But was: "...ne 16" -------------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("section") 
+     the left button is up: it acts Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("card") 
+     the left button is up: it acts Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("button") 
+     the left button is up: it acts Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("list") 
+     the left button is up: it acts Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610ReviewAWindowBesideTheFirstLeavesASteppedOnesTitleAndCrossOnShow 
+     the second's [x] is free: (x:56.00, y:56.00, width:200.00, height:150.00) (x:226.00, y:16.00, width:200.00, height:150.00) Expected: False But was: True
+FAIL FFXU.Tests.ModdingTests.B610ReviewLowWindowsOnOnePlaceStepPastEachOther 
+     lower than one step Expected: less than 40.0f But was: 54.0f
+FAIL FFXU.Tests.ModdingTests.B610ReviewMoreThanSixteenWindowsOnOneAnchor(16,2) 
+     System.IndexOutOfRangeException : Index was outside the bounds of the array.
+FAIL FFXU.Tests.ModdingTests.B610ReviewMoreThanSixteenWindowsOnOneAnchor(16,8) 
+     System.IndexOutOfRangeException : Index was outside the bounds of the array.
+FAIL FFXU.Tests.ModdingTests.B610ReviewSetAnswersFalseToAWordWhereRowsGo("flow","{'flow', { nodes = { { id = 'a', label = 'A' } } }, id = 'x'}") 
+     flow: menu action 'go': word/main.lua:(2,88-139): ffxu.ui.set('w', 'x'): a flow's second value must be its graph, a table Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610ReviewSetAnswersFalseToAWordWhereRowsGo("list","{'list', { 'A' }, id = 'x'}") 
+     list: menu action 'go': word/main.lua:(2,88-139): ffxu.ui.set('w', 'x'): a list's second value must be a table of rows Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610ReviewSetAnswersFalseToAWordWhereRowsGo("table","{'table', { 'H' }, { { 'A' } }, id = 'x'}") 
+     table: menu action 'go': word/main.lua:(2,88-139): ffxu.ui.set('w', 'x'): a table's rows must be a table of rows Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610ReviewSetOnAChartKeepsTheHeightItsModAskedFor 
+     asked for: kept, as its width is Expected: 333 But was: 98
+FAIL FFXU.Tests.ModdingTests.B610ReviewTheNoteUnderASettingsListHasNoBox 
+     the note is no entry to tick off Expected: (True, True, False) But was: (True, True, True)
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("button") 
+     Expected string length 2 but was 1. Strings differ at index 0. Expected: "AB" But was: "B" -----------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("list") 
+     Expected string length 2 but was 1. Strings differ at index 0. Expected: "AB" But was: "B" -----------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("section") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("card") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("tab") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("flow") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("title") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewThePasswordBoxKeepsTheKeysAfterAClick("section let go elsewhere") 
+     Expected string length 2 but was 1. Strings differ at index 1. Expected: "AB" But was: "A" ------------^
+FAIL FFXU.Tests.ModdingTests.B610ReviewTheToastsAreBackAtTheirPlaceForTheNextOne("the last one went") 
+     Expected: (0.00, 0.00) But was: (0.00, -197.00)
+FAIL FFXU.Tests.ModdingTests.B610ReviewTheToastsAreBackAtTheirPlaceForTheNextOne("mods off") 
+     Expected: (0.00, 0.00) But was: (0.00, -197.00)
+FAIL FFXU.Tests.SaveEditorStatsTests.ASecondStepDuringTheRedrawIsAStepOfItsOwn(1) 
+     String lengths are both 50. Strings differ at index 48. Expected: "{"op":"set_stat","chr":0,"stat":"hp","value":7118}" But was: "{"op":"set_stat","chr":0,"stat":"hp","value":7119}" -----------------------------------------------------------^
+FAIL FFXU.Tests.SaveEditorStatsTests.ASecondStepDuringTheRedrawIsAStepOfItsOwn(2) 
+     String lengths are both 50. Strings differ at index 48. Expected: "{"op":"set_stat","chr":0,"stat":"hp","value":7118}" But was: "{"op":"set_stat","chr":0,"stat":"hp","value":7119}" -----------------------------------------------------------^

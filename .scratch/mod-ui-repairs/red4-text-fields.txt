@@ -1,0 +1,31 @@
+# The new text field tests on the unfixed ModTextFields.cs (0fa1cb012), filter ModdingTests.ModTextInput + guards
+unity-EditMode.DyTP4QYr.xml {'result': 'Failed(Child)', 'total': '133', 'passed': '120', 'failed': '13', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.ModTextInputAKeyHeldFromTheGameDoesNothingInTheField(Backspace,Backspace,'\b') 
+     Expected: (line, x, 0) But was: (line, , 0)
+FAIL FFXU.Tests.ModdingTests.ModTextInputAKeyHeldFromTheGameDoesNothingInTheField(Enter,Return,'\n') 
+     Expected: (line, x, 0) But was: (line, x, 1)
+FAIL FFXU.Tests.ModdingTests.ModTextInputAKeyHeldFromTheGameDoesNothingInTheField(Tab,Tab,'\t') 
+     Expected: (line, x, 0) But was: (to, x, 0)
+FAIL FFXU.Tests.ModdingTests.ModTextInputAKeyHeldFromTheGameDoesNothingInTheField(Escape,Escape,'\u001b') 
+     Expected: (line, x, 0) But was: (, x, 0)
+FAIL FFXU.Tests.ModdingTests.ModTextInputAKeyUpAndDownAgainInOneFrameTypes 
+     Expected string length 1 but was 2. Strings differ at index 1. Expected: "x" But was: "xt" ------------^
+FAIL FFXU.Tests.ModdingTests.ModTextInputAPasteKeepsTheFieldWhenTheGameStops 
+     Expected: (code, zzz) But was: (, zz)
+FAIL FFXU.Tests.ModdingTests.ModTextInputEveryEditingKeyKeepsTheFieldWhenTheGameStops(Backspace,'\b',True) 
+     while it is held Expected: "code" But was: null
+FAIL FFXU.Tests.ModdingTests.ModTextInputEveryEditingKeyKeepsTheFieldWhenTheGameStops(Delete,'',True) 
+     while it is held Expected: "code" But was: null
+FAIL FFXU.Tests.ModdingTests.ModTextInputEveryEditingKeyKeepsTheFieldWhenTheGameStops(LeftArrow,'\0',True) 
+     while it is held Expected: "code" But was: null
+FAIL FFXU.Tests.ModdingTests.ModTextInputEveryEditingKeyKeepsTheFieldWhenTheGameStops(Home,'\0',True) 
+     while it is held Expected: "code" But was: null
+FAIL FFXU.Tests.ModdingTests.ModTextInputOnlyKeysHeldFromTheGameAreDropped 
+     W still walks, it does not type Expected string length 0 but was 1. Strings differ at index 0. Expected: <string.Empty> But was: "w" -----------^
+FAIL FFXU.Tests.ModdingTests.ModTextInputTheKeyThatOpenedTheFieldTypesNothingUntilItIsUp 
+     held, it repeats into nothing Expected string length 1 but was 4. Strings differ at index 1. Expected: "x" But was: "xttt" ------------^
+FAIL FFXU.Tests.ModdingTests.ModTextInputTheNextKeyTypesWhileTheOneThatOpenedTheFieldIsDown 
+     Shift is no letter: the held key goes on repeating Expected string length 1 but was 3. Strings differ at index 1. Expected: "x" But was: "x??" ------------^
+
+# With the fixes: the same filter plus TextInput
+unity-EditMode.U9FX7Ynh.xml {'result': 'Passed', 'total': '136', 'passed': '136', 'failed': '0', 'skipped': '0', 'inconclusive': '0'}

@@ -1,0 +1,17 @@
+FFXU compile ok
+test exit 8
+unity-EditMode.pvMmBkF8.xml {'result': 'Failed(Child)', 'total': '78', 'passed': '71', 'failed': '7', 'skipped': '0', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.B610AKeyOverAWindowWithOnKeyIsHeardOnce 
+     over it: the window's alone Expected: (1, 1) But was: (1, 2)
+FAIL FFXU.Tests.ModdingTests.B610SetOnAChartKeepsItsClickAndItsWidth 
+     Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610TheCapsOutsideWindowsSaySoToo 
+     log caps2: loaded Mod caps2 1.0 (mod API 65) Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610TheWheelOverAReadOnlyWindowThatScrollsIsItsOwn 
+     the wheel scrolls it, and nothing else Expected: True But was: False
+FAIL FFXU.Tests.ModdingTests.B610ToastsStandClearOfTheModsWindows 
+     (x:526.50, y:555.00, width:227.00, height:38.00) over (x:440.00, y:404.00, width:400.00, height:300.00) Expected: False But was: True
+FAIL FFXU.Tests.ModdingTests.B610WhatSetSaysItChangedIsOnTheScreenForEveryKind 
+     Flow = { nodes = { { id = 'b', label = 'B' } } }: the item lost its handler Expected: <empty> But was: < "Flow = { nodes = { { id = 'b', label = 'B' } } }: the item lost its handler" >
+FAIL FFXU.Tests.SaveEditorStatsTests.AnItemStepBeforeARedrawIsTheDrawnItems 
+     Expected is <System.Collections.Generic.List`1[System.String]> with 1 elements, actual is <System.Collections.Generic.List`1[System.String]> with 0 elements Values differ at index [0] Missing: < "{"op":"set_item_count","item":8192,"count":6}" >
