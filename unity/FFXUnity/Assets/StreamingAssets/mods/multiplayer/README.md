@@ -63,8 +63,8 @@ What is sent, in a Wander room only and while the link is up:
 - It drops channels 3, 9 and 10 (battles, duels, blitzball duels) unread and sends nothing on them.
 - FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
   n feature names, u8 length and a data hash; no features and no hash yet). Other clients ignore it.
-- It answers every host offer "decline, unable" (why 3). It answers the relay's probes while it hosts, from the game's
-  own frames only, so a game that hangs looks like one.
+- It takes the host's role when the relay offers it in a Wander room, and declines ("unable", why 3) on its way out of a
+  room. Offers and the relay's probes are answered from the game's own frames only, so a game that hangs looks like one.
 - A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
