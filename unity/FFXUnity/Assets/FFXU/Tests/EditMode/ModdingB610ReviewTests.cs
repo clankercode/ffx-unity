@@ -120,10 +120,11 @@ namespace FFXU.Tests
         public void B610ReviewThePasswordBoxKeepsTheKeysAfterAClick(
             [Values("button", "list", "section", "card", "tab", "flow", "title", "close", "grip", "scrollbar", "section let go elsewhere")] string which)
         {
-            Write("air", "ffxu.ui.window('w', { title = 'Air', width = 320, height = 160, resizable = true, closable = true, collapsible = true, draggable = true, show = { 'field', 'password' }, items = {\n" +
-                "  { 'button', 'Go', on_click = function() end }, { 'section', 'S', on_toggle = function() end },\n" +
-                "  { 'cards', { { title = 'A' } }, on_select = function() end }, { 'tabs', { { id = 'a', label = 'A' } }, on_click = function() end },\n" +
-                "  { 'list', { 'L' }, on_select = function() end }, { 'flow', { nodes = { { id = 'a' } }, on_click = function() end } } } })", Toml("air", 58));
+            // all of it shows, so that each is truly clicked; but for the scrollbar, which needs more than fits
+            Write("air", "local function act() ffxu.log('acted') end\nffxu.ui.window('w', { title = 'Air', width = 320, height = " + (which == "scrollbar" ? 160 : 460) + ", resizable = true, closable = true, collapsible = true, draggable = true, show = { 'field', 'password' }, items = {\n" +
+                "  { 'button', 'Go', on_click = act }, { 'section', 'S', on_toggle = act },\n" +
+                "  { 'cards', { { title = 'A' } }, on_select = act }, { 'tabs', { { id = 'a', label = 'A' } }, on_click = act },\n" +
+                "  { 'list', { 'L' }, on_select = act }, { 'flow', { nodes = { { id = 'a' } }, on_click = act } } } })", Toml("air", 58));
             using var s = new TypeStage(Load());
             var screen = new NameEntryView(s.Panel.Root);
             screen.Layer.style.height = 200;
@@ -159,6 +160,8 @@ namespace FFXU.Tests
             Vector2 at = which == "section let go elsewhere" ? new Vector2(900, 600) : e.worldBound.center;
             Pointer(e, EventType.MouseDown, e.worldBound.center);
             Pointer(e, EventType.MouseUp, at);
+            bool acts = which is "button" or "list" or "section" or "card" or "tab" or "flow";
+            Assert.That(B610Said("air", "acted"), Is.EqualTo(acts ? 1 : 0), "the click did what it is for");
             s.MouseAt(at);
             s.Tick();
             s.Type("B");
