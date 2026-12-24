@@ -410,6 +410,7 @@ namespace FFXU.Runtime
                     SettleFocus();
                     FfxuKeys.TickBlocked();
                     ModKeys.ReadTextInputPad(this); // lane B597: a mod window's text field takes its pad press before anything else
+                    ModKeys.ReadWindowKeys(this); // lane ui-api66-wire: and so does the control under the pointer
                     UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                     UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                     bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);

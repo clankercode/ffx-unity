@@ -318,7 +318,7 @@ namespace FFXU.Tests
         {
             using var s = B610("padask", B610TallRows +
                 "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, max_height = 200, collapsible = true, on_fold = function() ffxu.log('fold') end, items = rows })\n" +
-                "ffxu.menu.action('ask', 'Ask', function() ffxu.ui.confirm({ title = 'Sure?', on_ok = print }) end)");
+                "ffxu.menu.action('ask', 'Ask', function() ffxu.ui.confirm({ title = 'Sure?', on_ok = print }) end)", 66);
             var scroll = s.Root().Q<ScrollView>(name: "mod-body-scroll");
             send(new GamepadState());
             s.Pad();
@@ -385,7 +385,9 @@ namespace FFXU.Tests
                 seq = 1, target = -1, max_chars = 10, max_bytes = 31, language = "us", prompt = "Please enter password.", default_name = "", current_name = "",
                 pages = new[] { new NameEntryPage { label = "ABC", chars = "ABCDEFGHIJ".Select(c => c.ToString()).ToArray() } },
             }, Submit);
-            FrameCall.Set(screen, "_openedFrame", -1); // EditMode stays in the frame it opened in, whose keys it drops
+            // EditMode stays in the frame it opened in, whose keys (and whose Enter, by a mark of its own) it drops
+            FrameCall.Set(screen, "_openedFrame", -1);
+            FrameCall.Set(screen, "_enterHandledFrame", -1);
             void Screen() => screen.Tick(s.On.Game, s.On.Native, Ui.NameEntryBlocked(pauseBlocking: false, manual: false), s.Now); // as Ui does each frame
             using var edges = new PlayerUpdates();
             Screen();

@@ -82,23 +82,26 @@ namespace FFXU.Tests
             }
         }
 
-        private B610Stage B610(string id, string lua, int api = 0)
+        /// <summary>The newest API whose windows are read as these tests were written for; 66 has its own (ModdingApi66WindowTests.cs).</summary>
+        private const int BeforeApi66 = 65;
+
+        private B610Stage B610(string id, string lua, int api = BeforeApi66)
         {
-            Write(id, lua, Toml(id, api == 0 ? ModManifest.CurrentApi : api));
+            Write(id, lua, Toml(id, api));
             return new B610Stage(Load(), id);
         }
 
         private int B610Said(string mod, string text) => _services.Calls.Count(c => c == "log " + mod + ": " + text);
 
-        /// <summary>All an element shows: its texts, sizes and colours, and its children's.</summary>
+        /// <summary>All an element shows: its texts, places, sizes and colours, and its children's.</summary>
         private static string B610Look(VisualElement e)
         {
             var b = new StringBuilder();
             void Walk(VisualElement x)
             {
-                if (x.resolvedStyle.display == DisplayStyle.None) return;
+                if (x.resolvedStyle.display == DisplayStyle.None || x.resolvedStyle.visibility == Visibility.Hidden) return;
                 b.Append(x.GetType().Name).Append(' ').Append(x.name).Append(' ')
-                    .Append(x.layout.width.ToString("0")).Append('x').Append(x.layout.height.ToString("0"))
+                    .Append(x.layout.x.ToString("0")).Append(": ").Append(x.layout.width.ToString("0")).Append('x').Append(x.layout.height.ToString("0"))
                     .Append(' ').Append(x.resolvedStyle.backgroundColor);
                 if (x is TextElement t) b.Append(" '").Append(t.text).Append('\'');
                 b.Append('\n');
@@ -124,8 +127,9 @@ namespace FFXU.Tests
 
         // ---- R2, R3: ffxu.ui.set -------------------------------------------------------------------------------------
 
-        [Test]
-        public void B610WhatSetSaysItChangedIsOnTheScreenForEveryKind()
+        [TestCase(BeforeApi66)]
+        [TestCase(66)]
+        public void B610WhatSetSaysItChangedIsOnTheScreenForEveryKind(int api)
         {
             var cases = new (ModItemKind Kind, string Item, string Value)[]
             {
@@ -147,12 +151,18 @@ namespace FFXU.Tests
                 (ModItemKind.Table, "{'table', {'Head'}, { {'A'} }, id = 'x'}", "{ {'B'} }"),
                 (ModItemKind.Flow, "{'flow', { nodes = { { id = 'a', label = 'A' } }, on_click = act }, id = 'x'}", "{ nodes = { { id = 'b', label = 'B' } } }"),
                 (ModItemKind.TextInput, "{'text_input', id = 'x', value = 'A', on_change = act}", "'B'"),
+                (ModItemKind.Checkbox, "{'checkbox', 'A', id = 'x', on_change = act}", "true"),
+                (ModItemKind.Choice, "{'choice', 'A', id = 'x', options = {'a', 'b'}, value = 'a', on_change = act}", "'b'"),
+                (ModItemKind.Number, "{'number', 'A', id = 'x', on_change = act}", "7"),
+                (ModItemKind.Line, "{'line', id = 'x', items = { {'button', 'A'} }}", "{ align = 'right' }"),
+                (ModItemKind.Columns, "{'columns', id = 'x', items = { {'section', items = { {'button', 'A'} }} }}", "{ disabled = true }"),
             };
             foreach (ModItemKind kind in Enum.GetValues(typeof(ModItemKind)))
                 Assert.That(cases.Any(c => c.Kind == kind), Is.True, "a case for " + kind);
             var wrong = new List<string>();
             for (int i = 0; i < cases.Length; i++)
             {
+                if (api < 66 && cases[i].Kind > ModItemKind.TextInput) continue;
                 string id = "set" + i, name = cases[i].Kind + " = " + cases[i].Value;
                 Directory.CreateDirectory(Path.Combine(_dir, id));
                 foreach (var (file, side) in new[] { ("a.png", 8), ("b.png", 24) })
@@ -163,7 +173,7 @@ namespace FFXU.Tests
                 }
                 using var s = B610(id, "local function act() ffxu.log('acted') end\n" +
                     "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, items = { " + cases[i].Item + " } })\n" +
-                    "ffxu.menu.action('go', 'Go', function() ffxu.log(tostring(ffxu.ui.set('w', 'x', " + cases[i].Value + "))) end)\n");
+                    "ffxu.menu.action('go', 'Go', function() ffxu.log(tostring((ffxu.ui.set('w', 'x', " + cases[i].Value + ")))) end)\n", api);
                 string before = B610Look(s.Item(0));
                 var handler = s.Window().Items[0].Handler;
                 s.Run("go");
@@ -362,7 +372,7 @@ namespace FFXU.Tests
             try
             {
                 focus.SetValue(null, true); cached.SetValue(null, true);
-                Write("other", "ffxu.on('key', function(name) ffxu.log('bound ' .. name) end)", Toml("other", ModManifest.CurrentApi));
+                Write("other", "ffxu.on('key', function(name) ffxu.log('bound ' .. name) end)", Toml("other", BeforeApi66));
                 using var s = B610("keys", @"
                     ffxu.ui.window('w', { title = 'W', show = 'always', items = { {'text', 'one'} }, on_key = function(k) ffxu.log('window ' .. k) end })
                     ffxu.on('key', function(name) ffxu.log('bound ' .. name) end)");
@@ -442,7 +452,7 @@ namespace FFXU.Tests
                 for i = 1, 18 do rows[i] = { text = 'r' .. i } end
                 local defs = { { key = 'l', label = 'L', kind = 'list', rows = function() return rows end } }
                 for i = 1, 33 do defs[#defs + 1] = { key = 'b' .. i, label = 'B' } end
-                ffxu.ui.settings(defs)", Toml("caps2", ModManifest.CurrentApi));
+                ffxu.ui.settings(defs)", Toml("caps2", BeforeApi66));
             var host = Load();
             Assert.That(host.Find("caps2").Running, Is.True, host.Find("caps2").Error);
             Assert.That(_services.Calls.Any(c => c.Contains("ffxu.ui.settings: 2 more rows are not shown")), Is.True, string.Join("\n", _services.Calls));

@@ -37,6 +37,16 @@ namespace FFXU.Modding
         private void Api66(Mod m, Table ffxu, Table ui)
         {
             m.Unknown = new ModUiUnknownFields(line => _services.Log(m.Id, line, true));
+            m.Format = m.Script.Globals.Get("string").Table.Get("format");
+            m.Try = m.Script.Call(m.Script.LoadString("local pcall = pcall return function(build) return pcall(build) end", null, "ffxu/build"));
+            m.RefusedPicture = file =>
+            {
+                // one found good is not opened again for each redraw; the view reads an edited file by itself
+                if (m.Pictures.ContainsKey(file)) return null;
+                string refused = ImageRefused(m, file, out string path);
+                if (refused == null) m.Pictures[file] = path;
+                return refused;
+            };
             ui.Set("confirm", DynValue.NewCallback((c, a) =>
             {
                 UiCall(m, "confirm");
@@ -50,6 +60,7 @@ namespace FFXU.Modding
         private ModUiSpecCheck CheckFor(Mod m)
         {
             _check.Budget = m.Budget;
+            _check.ImageRefused = m.RefusedPicture;
             return _check;
         }
 
@@ -58,6 +69,10 @@ namespace FFXU.Modding
         {
             Question.ModStopped(m.Id);
             m.Unknown = null;
+            m.RefusedPicture = null;
+            m.Pictures.Clear();
+            m.Format = null;
+            m.Try = null;
         }
 
         /// <summary>The player answered: <c>on_ok()</c> or <c>on_cancel()</c>, under the event budget.</summary>

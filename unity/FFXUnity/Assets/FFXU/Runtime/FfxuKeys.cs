@@ -856,7 +856,12 @@ namespace FFXU.Runtime
 
         /// <summary>True while no visible text field has the keys and the bug report box is not up. Allocation 0.</summary>
         internal static bool ScreenInputFree() =>
-            ScreenInputFree(TextFieldFocused(), BugReportUp);
+            ScreenInputFree(TextFieldFocused() || ModKeys.ControlHasKeys, BugReportUp);
+
+        /// <summary>The same for a mod's ask to type: the press on a control that made it is no reason to refuse it.</summary>
+        internal static bool TypingFree() => ScreenInputFree(TextFieldFocused(), BugReportUp);
+        /// <summary>The pad for the mod windows' own scrolling: a control that took the d-pad has not taken the right stick.</summary>
+        internal static Gamepad? WindowPad() => TypingFree() ? Gamepad.current : null;
 
         private static bool BugReportUp => BugReportUpOverrideForTest != null ? BugReportUpOverrideForTest() : BugReports.Active;
 
@@ -936,7 +941,7 @@ namespace FFXU.Runtime
             bool pcBlocked = host != null && host.PcCaptured && (!allowPcMenu || BindingKey());
             bool captured = host != null && (host.Captured || pcBlocked
                 || (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0));
-            return HotkeysFree(focused, captured, TextFieldFocused());
+            return HotkeysFree(focused, captured, TextFieldFocused() || ModKeys.ControlHasKeys);
         }
 
         internal static void ClearBlocked()

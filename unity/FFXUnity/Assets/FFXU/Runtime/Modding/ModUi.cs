@@ -10,7 +10,8 @@ namespace FFXU.Modding
     public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
-    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table, Flow, TextInput }
+    /// <summary>The last five are mod API 66's (lane ui-api66-wire).</summary>
+    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table, Flow, TextInput, Checkbox, Choice, Number, Line, Columns }
 
     /// <summary>API 28 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
     public struct ModTabEntry
@@ -52,8 +53,10 @@ namespace FFXU.Modding
         public int Align;
         /// <summary>Its width in px; 0: as wide as its widest text, or what the table has left for its first column.</summary>
         public int Width;
+        /// <summary>API 66: its share of the width the table has left; 0 with none of its own.</summary>
+        public float Grow;
 
-        public bool SameAs(ModTableColumn o) => Label == o.Label && Align == o.Align && Width == o.Width;
+        public bool SameAs(ModTableColumn o) => Label == o.Label && Align == o.Align && Width == o.Width && Grow == o.Grow;
     }
 
     /// <summary>API 35 (lane B422): one cell of a <see cref="ModItemKind.Table"/> row.</summary>
@@ -152,14 +155,66 @@ namespace FFXU.Modding
         /// <summary>Changed since the view last drew it.</summary>
         public bool Dirty = true;
 
+        // ---- mod API 66 (lane ui-api66-wire): such an item goes with its id, not with its place, so what the player changed is in it ----
+
+        /// <summary>The place in <see cref="ModWindow.Items"/> of the section, line or columns that holds it; -1 for none.</summary>
+        public int Parent = -1;
+        /// <summary><see cref="Disabled"/>, or in something that is.</summary>
+        public bool Dim;
+        public string Help = "";
+        public ModUiRole Role;
+        /// <summary>Text: one line, and an ellipsis where it ends too early.</summary>
+        public bool NoWrap;
+        /// <summary>Tabs: drawn as chips.</summary>
+        public bool Chips;
+        /// <summary>Tabs: the mod marks them itself (<c>active</c>), so a press moves no highlight.</summary>
+        public bool ByFlags;
+        /// <summary>Section: it stays at its end while the player is there; its share of the width beside the others of its columns.</summary>
+        public bool StickToEnd;
+        public float Grow;
+        /// <summary>The ids of the rows (cards, options, a table's rows), null for one without; and which of them are no press.</summary>
+        public readonly List<string> RowIds = new List<string>();
+        public readonly List<bool> RowOff = new List<bool>();
+        public bool Checked;
+        /// <summary>Choice: its options are on show.</summary>
+        public bool Open;
+        /// <summary>Number: its ends (infinite for none) and its step. <see cref="Number"/> is what it shows, <see cref="Value"/> that in words.</summary>
+        public double Min = double.NegativeInfinity, Max = double.PositiveInfinity, Step = 1;
+        public bool Slider;
+        public string Format = "";
+        /// <summary>Number: the player has hold of it, and what it was before.</summary>
+        internal bool Editing;
+        internal double EditFrom;
+        /// <summary>Number: it has one value to take, so there is nothing to press.</summary>
+        internal bool Fixed => Min >= Max;
+        internal ModUiAskState<bool> FlagState;
+        internal ModUiAskState<double> NumberState;
+        internal ModUiAskState<ModUiPick> PickState;
+
         internal void Reset(ModItemKind kind)
         {
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
             ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Columns.Clear(); Table.Clear(); Handler = null; Dirty = true;
+            Parent = -1;
             Input = null; Cut = 0; CutColumns = 0; Flow = null; FlowWidth = 0; FlowHeight = 0; FlowAskedHeight = 0; FlowPath = Array.Empty<string>();
         }
     }
+
+    /// <summary>API 66: a picked row: by its id, or by its number where it has none (0: no row).</summary>
+    public readonly struct ModUiPick : IEquatable<ModUiPick>
+    {
+        public readonly string Id;
+        public readonly int Row;
+        public ModUiPick(string id) { Id = id; Row = 0; }
+        public ModUiPick(int row) { Id = null; Row = row; }
+        public bool Equals(ModUiPick o) => Row == o.Row && string.Equals(Id, o.Id, StringComparison.Ordinal);
+        public override bool Equals(object o) => o is ModUiPick p && Equals(p);
+        public override int GetHashCode() => Id != null ? Id.GetHashCode() : Row;
+    }
+
+    /// <summary>API 66: whether a window is under the battle's HUD or over it (<c>layer</c>); without the word the host says.</summary>
+    public enum ModWindowLayer { Host, Under, Over }
 
     /// <summary>One window of a mod (<c>ffxu.ui.window(id, spec)</c>).</summary>
     public sealed class ModWindow
@@ -251,11 +306,20 @@ namespace FFXU.Modding
         public bool LayoutDirty = true;
         /// <summary>Some element's content changed (each says which with <see cref="ModItem.Dirty"/>).</summary>
         public bool Dirty = true;
+        /// <summary>API 66: its mod is at that API, so its items go with their ids and it is drawn from the theme table.</summary>
+        public bool Modern;
+        public ModWindowLayer Layer;
+        /// <summary>API 66: the stamp its spec was built for (<c>ffxu.ui.window(id, stamp, build)</c>): a text, or a number, or none.</summary>
+        internal bool Stamped;
+        internal string StampText;
+        internal double StampNumber;
+        /// <summary>API 66: the keys the window names (<c>keys</c>), each with its handler.</summary>
+        internal readonly Dictionary<UnityEngine.InputSystem.Key, DynValue> NamedKeys = new Dictionary<UnityEngine.InputSystem.Key, DynValue>();
         internal DynValue OnKey;
         /// <summary>API 27: called with the new state when the player folds or unfolds the window by its title.</summary>
         internal DynValue OnFold;
         /// <summary>The window wants on_key (the view watches the keyboard while the pointer is over it).</summary>
-        public bool WantsKeys => OnKey != null;
+        public bool WantsKeys => OnKey != null || NamedKeys.Count > 0;
         /// <summary>Whether a button or list makes it take the pointer.</summary>
         public bool Interactive;
     }

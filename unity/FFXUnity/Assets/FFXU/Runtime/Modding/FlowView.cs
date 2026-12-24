@@ -25,6 +25,13 @@ namespace FFXU.Modding
         private static readonly Color LabelColor = new Color32(163, 173, 174, 255);
         private static readonly Color TextColor = new Color32(244, 245, 236, 255);
 
+        /// <summary>API 66: the look to draw in; null for an older mod's chart, in the colours above.</summary>
+        internal ModUiLook Look;
+        private ModUiLook _drawnLook;
+        private Color Of(ModUiColor token, Color older) => Look != null ? Look[token] : older;
+        private Color Own(uint c) => Look != null ? Look.Paint(c) : Rgba(c);
+        private int TextUnits => Look != null ? ModUiTheme.MinText : 11;
+
         private readonly Action<string> _clicked;
         private VisualElement _canvas;
         private readonly List<Button> _boxes = new List<Button>(8);
@@ -43,8 +50,11 @@ namespace FFXU.Modding
             if (_canvas == null || _drawnGraph == null || item.Flow == null || !ReferenceEquals(_drawnGraph, item.Flow)
                 || _drawnGraph.Nodes.Count != _boxes.Count)
                 Build(item);
-            else if (!SamePath(_drawnPath, item.FlowPath))
+            else if (!SamePath(_drawnPath, item.FlowPath) || !ReferenceEquals(_drawnLook, Look))
+            {
+                if (!ReferenceEquals(_drawnLook, Look)) _canvas.MarkDirtyRepaint(); // its lines are in the look too
                 Restyle(item);
+            }
             return _canvas;
         }
 
@@ -70,6 +80,7 @@ namespace FFXU.Modding
             _canvas.style.height = item.FlowHeight + (cut ? CutNoteHeight : 0);
             _canvas.MarkDirtyRepaint();
             _boxes.Clear();
+            _note = null;
             _drawnGraph = item.Flow;
             if (item.Flow == null) { _drawnPath = Array.Empty<string>(); return; }
             foreach (var node in item.Flow.Nodes)
@@ -81,7 +92,7 @@ namespace FFXU.Modding
                 box.style.top = node.Cy - node.H * 0.5f;
                 box.style.width = node.W;
                 box.style.height = node.H;
-                box.style.fontSize = 11;
+                box.style.fontSize = TextUnits;
                 box.style.unityTextAlign = TextAnchor.MiddleCenter;
                 box.style.whiteSpace = WhiteSpace.Normal;
                 box.style.marginLeft = 0; box.style.marginRight = 0; box.style.marginTop = 0; box.style.marginBottom = 0;
@@ -103,11 +114,13 @@ namespace FFXU.Modding
                 _canvas.Add(box);
                 _boxes.Add(box);
             }
-            if (cut) _canvas.Add(CutNote(item.Flow));
+            if (cut) _canvas.Add(_note = CutNote(item.Flow));
             _drawnPath = Array.Empty<string>();
             Restyle(item);
             Redraws = 0;
         }
+
+        private Label _note;
 
         /// <summary>Room under the last row for <see cref="CutNote"/>, whose text may wrap in a narrow chart.</summary>
         private const int CutNoteHeight = 96;
@@ -136,6 +149,9 @@ namespace FFXU.Modding
 
         private void Restyle(ModItem item)
         {
+            _drawnLook = Look;
+            if (_note != null) { _note.style.color = Of(ModUiColor.Muted, LabelColor); _note.style.fontSize = TextUnits; }
+            Color path = Of(ModUiColor.Gold, PathColor), border = Of(ModUiColor.CardOutline, BoxBorder);
             _pathSet.Clear();
             foreach (var id in item.FlowPath) _pathSet.Add(id);
             var graph = item.Flow;
@@ -144,16 +160,16 @@ namespace FFXU.Modding
                 var node = graph.Nodes[i];
                 var box = _boxes[i];
                 bool onPath = _pathSet.Contains(node.Id);
-                box.style.backgroundColor = node.Color != 0 ? Rgba(node.Color) : onPath ? BoxPathBack : BoxBack;
-                box.style.borderLeftColor = onPath ? PathColor : BoxBorder;
-                box.style.borderRightColor = onPath ? PathColor : BoxBorder;
-                box.style.borderTopColor = onPath ? PathColor : BoxBorder;
-                box.style.borderBottomColor = onPath ? PathColor : BoxBorder;
+                box.style.backgroundColor = node.Color != 0 ? Own(node.Color) : onPath ? Of(ModUiColor.CardSelected, BoxPathBack) : Of(ModUiColor.Card, BoxBack);
+                box.style.borderLeftColor = onPath ? path : border;
+                box.style.borderRightColor = onPath ? path : border;
+                box.style.borderTopColor = onPath ? path : border;
+                box.style.borderBottomColor = onPath ? path : border;
                 box.style.borderLeftWidth = onPath ? 2 : 1;
                 box.style.borderRightWidth = onPath ? 2 : 1;
                 box.style.borderTopWidth = onPath ? 2 : 1;
                 box.style.borderBottomWidth = onPath ? 2 : 1;
-                box.style.color = node.Muted ? LabelColor : TextColor;
+                box.style.color = node.Muted ? Of(ModUiColor.Muted, LabelColor) : Of(ModUiColor.Text, TextColor);
                 box.style.opacity = node.Muted && !onPath ? 0.62f : 1f;
                 box.style.unityFontStyleAndWeight = onPath ? FontStyle.Bold : FontStyle.Normal;
             }
@@ -187,10 +203,10 @@ namespace FFXU.Modding
                     var b = Graph.Nodes[e.To];
                     painter.strokeColor = e.Tone switch
                     {
-                        FlowTone.Good => EdgeGood,
-                        FlowTone.Bad => EdgeBad,
-                        FlowTone.Gold => EdgeGold,
-                        _ => EdgeColor,
+                        FlowTone.Good => Of(ModUiColor.Good, EdgeGood),
+                        FlowTone.Bad => Of(ModUiColor.Bad, EdgeBad),
+                        FlowTone.Gold => Of(ModUiColor.Gold, EdgeGold),
+                        _ => Of(ModUiColor.ChipOutline, EdgeColor),
                     };
                     float x0 = a.Cx, y0 = a.Cy + a.H * 0.5f;
                     float x1 = b.Cx, y1 = b.Cy - b.H * 0.5f;

@@ -1816,7 +1816,7 @@ namespace FFXU.Modding
                 if (!k[e.Key].wasPressedThisFrame || FfxuKeys.IsKeyBlocked(k, e.Key)) continue;
                 // lane B610: over a window of the same mod with on_key the press goes there, once (Smarter Autobattle's panel
                 // paused in both and so in neither)
-                if (_windows != null && _windows.TakesKeysOf(e.ModId)) continue;
+                if (_windows != null && _windows.TakesKeysOf(e.ModId, e.Key)) continue;
                 _host.BoundKey(e.ModId, e.Name);
                 if (keys.Count <= i || keys[i] != e || ModKeys.QuestionHasKeys) break; // the handler reloaded or released keys, or asked
             }
