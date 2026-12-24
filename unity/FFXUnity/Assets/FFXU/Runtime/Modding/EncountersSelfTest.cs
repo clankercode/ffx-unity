@@ -14,13 +14,14 @@ namespace FFXU.Modding
     /// <c>--selftest-encounters --devsave=64 --mods --allow-network-mods --assume-focus [--encounters-warp=ROOM,ENTRANCE]</c>
     /// (developer save 64: Bikanel, room 137). A throwaway mod, written into the run's own mods folder, walks the leader in a
     /// circle (<c>ffxu.loop</c>) and does what the check asks by the <c>key</c> event. The F3 booster is set to its "ten times"
-    /// step, so that a walk of <see cref="WalkUnits"/> without a battle says something. Steps, each with an
-    /// <c>ffx encounters:</c> line:
+    /// step, so that a walk of <see cref="WalkUnits"/> without a battle says something. The room's own weights and
+    /// those of a room not entered are read first. Steps, each with an <c>ffx encounters:</c> line:
     /// <list type="number">
     /// <item>off: the walk meets no battle, and the game's own switch still says on;</item>
     /// <item>the mod is stopped: the next walk, by a second mod that switches nothing, meets one;</item>
     /// <item>hold: the roll's battle is told and waits about 8 s, then starts by itself;</item>
-    /// <item>warp: refused in that battle, to room 23 and to an entrance the room lacks; then one that arrives.</item>
+    /// <item>warp: refused in that battle, to rooms no mod may name (title, reset, Eternal Calm, 0 to 2, game over) and to an
+    /// entrance the room lacks; then one that arrives.</item>
     /// </list>
     /// </summary>
     internal sealed class EncountersSelfTest : MonoBehaviour
@@ -29,6 +30,7 @@ namespace FFXU.Modding
         private const int EncounterBooster = 0x3d; // F3
         private const float WalkUnits = 600, MostWalkUnits = 6000;
         private const double StuckSeconds = 5;
+        private const int NotEntered = 97; // a room with random battles that this run never enters
         private bool _started, _done;
         private string _said = "";
         private float _walked, _x, _z;
@@ -87,7 +89,17 @@ local orders = {
     return z.room, z.map, #z.groups, n
   end,
 }
+-- the weights of a room's first group
+local function weights(room)
+  local z, why = ffxu.encounters.zone(room)
+  if not z or not z.groups[1] then return nil, why end
+  local t = {}
+  for i, f in ipairs(z.groups[1].formations) do t[i] = f.weight end
+  return table.concat(t, ' ')
+end
 ffxu.on('key', function(order)
+  local of = order:match('^weights (%d+)$')
+  if of then return answer(order, weights(tonumber(of))) end
   local room, entrance = order:match('^warp (%d+) (%d+)$')
   if room then return answer(order, ffxu.field.warp(tonumber(room), tonumber(entrance))) end
   answer(order, orders[order]())
@@ -186,6 +198,12 @@ end)
             if (!host.Game.TryEncounters(out var s) || s.Mode != 2) { Finish(false, $"the encounter booster is at {s.Mode}, wanted 2"); yield break; }
             Order(Off, "zone");
             Say($"room {room}, {_said} (room, encounter map, groups, formations); game {s.GameOn}, booster {s.Mode}, gear {s.GearOn}");
+            foreach (int of in new[] { room, NotEntered })
+            {
+                Order(Off, FormattableString.Invariant($"weights {of}"));
+                Say($"in room {room}: {_said}");
+                if (_said.IndexOfAny("123456789".ToCharArray(), FormattableString.Invariant($"weights {of} ").Length) < 0) { Finish(false, "no weight above 0: " + _said); yield break; }
+            }
 
             // 1. off for a walk
             if (!Order(Off, "off")) { Finish(false, _said); yield break; }
@@ -240,7 +258,7 @@ end)
             }
             yield return Leave(host);
             yield return Until(() => Field(host), 30);
-            foreach (string to in new[] { "23 0", "399 0", FormattableString.Invariant($"{room} 200") })
+            foreach (string to in new[] { "23 0", "399 0", "393 0", "398 0", "0 0", "1 0", "2 0", "292 0", FormattableString.Invariant($"{room} 200") })
             {
                 Order(Hold, "warp " + to);
                 Say($"in the field: {_said}");
