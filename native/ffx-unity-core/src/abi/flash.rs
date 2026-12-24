@@ -26,6 +26,11 @@ pub unsafe extern "C" fn ffxu_parameters_enabled(g: *mut Game) -> i32 {
 pub unsafe extern "C" fn ffxu_parameters_request(g: *mut Game, action: i32) -> i64 {
     unsafe {
         with_game(g, |g| {
+            // Lane B601: the boosters write the save block, which is another player's now.
+            if crate::save_borrow::refuses(crate::save_borrow::Writer::Boosters) {
+                g.fail(crate::save_borrow::NOT_WHILE_BORROWED);
+                return 0;
+            }
             if !g.is_paused() {
                 return 0;
             }
