@@ -4,9 +4,18 @@
 //! The tests of [`super`]. The published answers are the multiplayer project's `parity-v2-vectors.json`, read where
 //! it is: `FFXU_MP_VECTORS` is its folder, as for the tap's hash vectors. Without it those tests are skipped.
 
+use ffx_battle::actor::bridge::CHR_TOP;
+use ffx_battle::state::bridge::STATUS;
+use ffx_host::exec::Exec;
+use ffx_host::table::Table;
+use ffx_script::vm::{bridge::run, stack};
 use serde_json::Value;
 
+use super::super::drive::tests::{end_battle, in_field, loading, steps};
+use super::super::tests::{FIELDS, fresh};
+use super::super::{BATTLE_END_CALLBACK, BATTLE_EXE, BRND, Start, arm, disarm, drive, go, reset};
 use super::*;
+use crate::battle_routes::{NATIVE_RANDOM, NATIVE_RANDOM16};
 
 /// The published vectors, or `None` with the reason told.
 fn vectors(what: &str) -> Option<Value> {
@@ -177,4 +186,212 @@ fn who_draws_agrees_with_the_published_vectors() {
     }
     eprintln!("published workers: {blocks} blocks and {draws} draws equal");
     assert_eq!((blocks, draws), (15, 18));
+}
+
+// ---- the hooks, on the test game with the game's own natives
+
+/// `brnd(index)` and its tables' entries for generator 2.
+const GAME_BRND: u32 = 0x0079_88f0;
+const GAME_MULTIPLIER: u32 = 0x00c4_2210;
+const GAME_XOR: u32 = 0x00c4_231c;
+/// The test game's native table, script stack, workers and monster files.
+const NATIVES: u32 = FIELDS + 0x5_0000;
+const STACK: u32 = FIELDS + 0x5_4000;
+const WORKER: u32 = FIELDS + 0x5_5000;
+const FILES: u32 = FIELDS + 0x5_6000;
+
+/// The game's own two natives, what runs them and what they draw with.
+pub(in super::super) fn register_game(table: &mut Table) {
+    let ported = ffx_host::ports::ported();
+    for at in [run::FINISH_NATIVE, NATIVE_RANDOM, NATIVE_RANDOM16, GAME_BRND] {
+        table.register(at, *ported.get(at).unwrap_or_else(|| panic!("no port at {at:#x}")));
+    }
+}
+
+fn actor_at(e: &Exec, slot: u32) -> u32 {
+    CHR_TOP.get(&e.mem()) + slot * ffx_battle::actor::ACTOR_SIZE
+}
+
+/// Monster `k` gets a file of `workers` workers, of which `action` takes its turns.
+fn put_monster(e: &Exec, k: u32, action: Option<u8>, workers: u8) {
+    let (a, file) = (actor_at(e, 0x14 + k), FILES + 0x100 * k);
+    let mut mem = e.mem();
+    mem.write(a + 0x48, file);
+    mem.write(a + 0xf7c, file);
+    mem.write(a + 0xdf6, workers);
+    // the handlers: a count of workers and of signals, a record's number for each signal, and the records
+    let signals = 0x3eu8;
+    mem.write(file, [workers, signals]);
+    mem.write_bytes(file + 2, &[0xff; 0x3e]);
+    if let Some(action) = action {
+        mem.write(file + 2 + 0x3d, 0u8);
+        mem.write(file + 0x40, [action, 0]);
+        // where its entries are: none
+        mem.write(file + 0x42, 0x60u16);
+        mem.write(file + 0x60, 0u16);
+    }
+}
+
+/// Red Element, Raptor and Lamashtu as the desktop game loads them for kino01_00, behind a party whose weapons are in.
+fn put_monsters(e: &Exec) {
+    for party in 0..3 {
+        e.mem().write(actor_at(e, party) + 0x48, 0x1234_5670u32);
+    }
+    put_monster(e, 0, Some(1), 4);
+    put_monster(e, 1, Some(0), 2);
+    put_monster(e, 2, Some(1), 3);
+    ffx_battle::atel::bridge::CHR_SCRIPTS.set(&mut e.mem(), 1);
+}
+
+/// A worker (its `+0xae`, its index) runs a script's random: its answer, once the native's argument is off the stack.
+fn ask(e: &mut Exec, (ae, index): (u8, u16), native: u32, n: u32) -> u32 {
+    const ID: u32 = 0xa6;
+    let mut mem = e.mem();
+    run::NATIVE_TABLES.set(&mut mem, NATIVES);
+    mem.write(NATIVES + (ID << 4) + 0xc, native);
+    mem.write(GAME_MULTIPLIER, MULTIPLIER);
+    mem.write(GAME_XOR, XOR);
+    mem.write(WORKER + 0xae, ae);
+    mem.write(WORKER + 0x2e, index);
+    let words = u32::from(native == NATIVE_RANDOM);
+    // one more word below, which no native may take
+    mem.write(STACK + stack::DEPTH, 1 + words);
+    mem.write(STACK + stack::VALUES, [0x5a5a_5a5a, n]);
+    mem.write(STACK + stack::KINDS, [stack::INT; 2]);
+    e.call_cdecl(run::FINISH_NATIVE, &[ID, WORKER, WORKER + 0x100, STACK]).unwrap();
+    let mem = e.mem();
+    assert_eq!((mem.read::<u32>(STACK + stack::DEPTH), mem.read::<u32>(STACK + stack::VALUES)), (2, 0x5a5a_5a5a));
+    mem.read(STACK + stack::VALUES + 4)
+}
+
+fn game_word(e: &Exec) -> u32 {
+    e.mem().read(BRND + 8)
+}
+
+/// Lamashtu's turn, its idle motions, and a worker of the battle's own script.
+const TURN: (u8, u16) = (0x23, 7);
+const IDLE: (u8, u16) = (0x23, 8);
+const CAMERA: (u8, u16) = (0x22, 7);
+
+/// A driven battle under `rules`, begun; its Start.
+fn begun(e: &mut Exec, rules: u32) -> Start {
+    let s = loading(e, rules);
+    put_monsters(e);
+    e.mem().write(BRND + 8, 0x0bad_0badu32);
+    assert!(go());
+    steps(e, 3);
+    assert_eq!(STATUS.get(&e.mem()), 1);
+    s
+}
+
+/// Whether Lamashtu's turn draws from the private word; the game's own then stands still.
+fn private(e: &mut Exec) -> bool {
+    let before = game_word(e);
+    ask(e, TURN, NATIVE_RANDOM16, 0);
+    game_word(e) == before
+}
+
+#[test]
+fn a_driven_battles_monsters_draw_from_its_starts_word() {
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    let s = begun(&mut e, BOTH);
+    // the game's word and the monsters' begin alike and go their own ways
+    let (mut ours, mut games) = (Stream::new(s.brnd[2]), Stream::new(s.brnd[2]));
+    assert_eq!(game_word(&e), games.state(), "the restore");
+    for round in 0..40 {
+        assert_eq!(ask(&mut e, TURN, NATIVE_RANDOM16, 0), ours.random16(), "{round}");
+        // a picture that draws more or less here than in another game
+        for _ in 0..round % 3 {
+            assert_eq!(ask(&mut e, IDLE, NATIVE_RANDOM16, 0), games.random16());
+            assert_eq!(ask(&mut e, CAMERA, NATIVE_RANDOM, 9), games.random(9));
+        }
+        assert_eq!(ask(&mut e, TURN, NATIVE_RANDOM, round), ours.random(round));
+        assert_eq!(game_word(&e), games.state());
+    }
+    assert_ne!(ours.state(), games.state());
+}
+
+#[test]
+fn without_the_rule_every_draw_is_the_games() {
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    for rules in [0, 0x01, 0x81] {
+        begun(&mut e, rules);
+        let mut games = Stream::new(game_word(&e));
+        for n in 0..5 {
+            assert_eq!(ask(&mut e, TURN, NATIVE_RANDOM16, 0), games.random16(), "rules {rules:#x}");
+            assert_eq!(ask(&mut e, TURN, NATIVE_RANDOM, n * 50), games.random(n * 50));
+        }
+        assert_eq!(game_word(&e), games.state());
+        end_battle(&mut e);
+    }
+}
+
+#[test]
+fn the_private_word_is_there_from_the_restore_to_the_end() {
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    // the load, and the wait for Go
+    loading(&mut e, BOTH);
+    put_monsters(&e);
+    steps(&mut e, 5);
+    assert!(!private(&mut e), "before Go");
+    drive::let_go(1);
+    steps(&mut e, 3);
+    assert_eq!(STATUS.get(&e.mem()), 1);
+    assert!(!private(&mut e), "a held battle that was left is the game's own");
+    end_battle(&mut e);
+    type Way = fn(&mut Exec);
+    let ways: [(&str, Way); 6] = [
+        ("the game's end", |e| {
+            e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, 2]).unwrap();
+        }),
+        ("freed with no callback", end_battle),
+        ("a battle started over it", |e| {
+            e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+        }),
+        ("disarmed", |_| disarm()),
+        ("disarmed and armed", |_| {
+            disarm();
+            assert!(arm(0));
+        }),
+        ("the game stopped", |_| reset()),
+    ];
+    for (how, leave) in ways {
+        assert!(arm(0));
+        begun(&mut e, BOTH);
+        assert!(private(&mut e), "{how}");
+        leave(&mut e);
+        assert!(!private(&mut e), "{how}: the stream outlived its battle");
+        assert!(arm(0));
+        end_battle(&mut e);
+        // the next one starts from its own Start, and has the word only when its own rules say so
+        begun(&mut e, 0x01);
+        assert!(!private(&mut e), "{how}: the next battle's rules");
+        end_battle(&mut e);
+        let s = begun(&mut e, BOTH);
+        assert_eq!(ask(&mut e, TURN, NATIVE_RANDOM16, 0), Stream::new(s.brnd[2]).random16(), "{how}: the next stream");
+        end_battle(&mut e);
+    }
+}
+
+#[test]
+fn a_monster_that_fell_does_not_move_the_others() {
+    let _one = fresh();
+    let mut e = in_field();
+    assert!(arm(0));
+    begun(&mut e, BOTH);
+    e.mem().write(actor_at(&e, 0x14) + 0x48, 0u32);
+    assert!(private(&mut e));
+}
+
+#[test]
+fn a_driven_start_takes_the_rule_only_with_parity_v1() {
+    let _one = fresh();
+    let with = |rules| drive::check(&Start { scene: 1, rules, ..Start::default() }, None, 0).is_ok();
+    assert_eq!([0x01, 0x03, 0x83, 0xc3, 0x02, 0x82].map(with), [true, true, true, true, false, false]);
 }
