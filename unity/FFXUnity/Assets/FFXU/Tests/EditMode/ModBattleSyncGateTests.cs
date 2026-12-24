@@ -10,14 +10,18 @@ using NUnit.Framework;
 namespace FFXU.Tests
 {
     /// <summary>A mod host's services with a shared battle behind them.</summary>
-    internal class ModBattleSyncServices : ModNetServices, IModBattleSync
+    internal class ModBattleSyncServices : ModNetServices, IModBattleSync, IModServices
     {
+        public readonly List<string> Toasts = new List<string>();
+        void IModServices.Toast(string modId, string text, bool error) => Toasts.Add(text);
         public string Changer;
         /// <summary>What the mods logged, without the host's own lines about loading them.</summary>
         public string[] Said => Logs.Where(l => !l.StartsWith("loaded ", StringComparison.Ordinal)).ToArray();
-        public int Ended;
+        public readonly BattleSyncFakeGame Game = new BattleSyncFakeGame();
+        /// <summary>How often the sharing was ended.</summary>
+        public int Ended => Game.Calls.Count(c => c == "arm off");
         public string BattleChanger() => Changer;
-        public void EndSharedBattle() => Ended++;
+        public IBattleSyncGame BattleGame => Game;
     }
 
     public sealed class ModBattleSyncGateTests

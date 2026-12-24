@@ -27,7 +27,8 @@ no game is loaded. It is also refused until the last shared battle's
 block has gone back. A second borrow before the battle starts is allowed. It keeps the first one's facts: the
 player's own block, the room it was taken in and the characters commanded so far. If the player has gone to
 another room since, the place in it is kept too, because the host's new block overwrites it. A borrow that was refused
-at its boundary sends a `not_borrowed` event with the reason (`SaveBorrowState.NotBorrowed`).
+at its boundary, or that failed there, sends a `not_borrowed` event with the reason (`SaveBorrowState.NotBorrowed`). So
+every borrow that was queued gets one answer, `borrowed` or `not_borrowed`, in the order they were asked for.
 
 **Wait for the borrow before asking for the battle.** The game's thread serves requests of other kinds before the boundary
 jobs, so a battle or a battle party (`ffxu_set_battle_party`) asked for right after a borrow can be served first. Wait
@@ -94,8 +95,7 @@ auto-sale watch forgets its table over a borrow and starts again from the player
 restore counts as gear arriving. Reading marks and loading another save's marks work as always. Tests:
 `TheHostsGearChangesNoMarkOfThePlayers`, `TheAutoSaleWatchForgetsTheTableOverABorrow`.
 
-`ffxu.equip_marks.set` still returns the name it was given while nothing is set. The lane that exposes the borrow to
-Lua should make it say so.
+`ffxu.equip_marks.set` answers `false` and "Not during a shared multiplayer battle." then.
 
 ## Loading a save while borrowed
 

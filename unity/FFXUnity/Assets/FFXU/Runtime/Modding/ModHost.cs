@@ -293,6 +293,7 @@ end";
             _choice = choice ?? (_ => null);
             _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
             _markers.Clock = () => _clock(); // lane B602: a marker's ttl
+            _battle.Notice = BattleNotice; // lane B611
         }
 
         public Mod Find(string id)

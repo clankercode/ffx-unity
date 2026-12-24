@@ -511,6 +511,8 @@ namespace FFXU.Modding
                 DataFolder = StoreOverride != null ? Path.Combine(StoreOverride, "mod-data") : Path.Combine(Paths.Data, "mod-data"),
             };
             if (WordTrace) _host.EventFired = OnEventFired;
+            FFXU.Runtime.UI.PauseView.SharedBattleRuns = () => _host.Battle.Shared; // lane B611: the Esc menu's way out
+            FFXU.Runtime.UI.PauseView.LeaveSharedBattle = _host.LeaveBattle;
             BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
         }
@@ -1049,6 +1051,7 @@ namespace FFXU.Modding
             StopWatching();
             if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
             if (_host != null) { _host.UnloadAll(); _host.WaitNetEnd(500); } // lane B595: a link's Bye goes out before the process does
+            FFXU.Runtime.UI.PauseView.SharedBattleRuns = FFXU.Runtime.UI.PauseView.LeaveSharedBattle = null; // lane B611
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();
@@ -2527,21 +2530,21 @@ namespace FFXU.Modding
         /// <summary>API 61 (lane B611): what of FFXU itself changes battles now, or null.</summary>
         public string BattleChanger()
         {
-            if (GameHost.Instance?.View?.Current is { } s)
-            {
-                if (s.Boosters.Powerup) return "Supercharge is on";
-                if (s.Boosters.AutoBattle) return "the auto-battle is on";
-            }
+            // the game's own auto-battle (F4) is none: it chooses in the menu, as the player does, and is told as they are
+            if (GameHost.Instance?.View?.Current is { Boosters: { Powerup: true } }) return "Supercharge is on";
             return ModHost.FileModConflict(FfxGame.FileModsSummary());
         }
 
-        /// <summary>API 61 (lane B611): the sharing ends here; a guest's own save comes back once the battle is over.</summary>
-        public void EndSharedBattle()
+        /// <summary>API 61 (lane B611): the game as a shared battle needs it, or null while none runs.</summary>
+        public IBattleSyncGame BattleGame
         {
-            if (GameHost.Instance?.Game is not { } game) return;
-            game.ArmBattleSync(false);
-            if (game.SaveBorrowed) game.RequestSaveAbort();
+            get
+            {
+                if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+                return _battleGame = _battleGame is { } known && ReferenceEquals(known.Game, game) ? known : new BattleSyncGame(game);
+            }
         }
+        private BattleSyncGame _battleGame;
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
