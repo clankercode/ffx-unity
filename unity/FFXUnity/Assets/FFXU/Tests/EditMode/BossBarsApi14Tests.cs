@@ -795,7 +795,7 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
         public void BattlerPushGatesUnchangedFieldsOnScreenCoordJitter()
         {
             WriteMod("reader", 14, @"
-local last = ''
+last = ''
 ffxu.on('update', function()
   local b = ffxu.state.battlers[1]
   if b then last = tostring(b.hp) .. '|' .. tostring(b.x) end
@@ -810,24 +810,49 @@ end)
             // Warm up tables & handler
             for (int i = 0; i < 4; i++) host.Fire(ModEvent.Update);
 
-            // Sub-threshold jitter (rounds to same 4-decimal X/Y, depth delta < 0.05) should not trigger any Table.Set
-            var b0 = _state.Battlers[0]; b0.X = 0.50001f; b0.Y = 0.40001f; b0.Depth = 10.01f; _state.Battlers[0] = b0;
-            long jitterAlloc = 0;
-            if (AllocCounter.Available)
-                jitterAlloc = Allocations.LeastBytes(() =>
-                {
-                    long beforeJitter = AllocCounter.TotalBytes();
-                    host.Fire(ModEvent.Update);
-                    return AllocCounter.Since(beforeJitter);
-                });
-
-            // Real X/Y movement still reaches Lua, and HP change still propagates
-            b0.X = 0.625f; b0.Hp = 2500; _state.Battlers[0] = b0;
-            host.Fire(ModEvent.Update);
             var mod = host.Find("reader");
             Assert.That(mod.Running, Is.True, mod.Error);
+            string Last() => mod.Script.Globals.Get("last").String;
+            Assert.That(Last(), Is.EqualTo("3000|0.5"));
+
+            // Sub-threshold jitter (rounds to the same 4-decimal X/Y, depth delta < 0.05) must write no field: the push
+            // alone, as an update makes it, with every battler moved before each one. The event around it allocates on this
+            // thread (its dispatch and the handler's strings), and a window in which this thread allocates is answered with
+            // the whole process's bytes, so another thread's burst failed the old bound of 4096 B; and as the push takes
+            // the moved place, only the first of the windows asked had any jitter in it.
+            var push = FrameCall.Of<Action<ModHost.Mod>>(host, "PushState");
+            const int Pushes = 60;
+            int at = 0;
+            void Push(float x, float depth)
+            {
+                float sign = (at++ & 1) == 0 ? 1f : -1f;
+                for (int i = 0; i < _state.Battlers.Count; i++)
+                {
+                    var b = _state.Battlers[i];
+                    b.X += sign * x; b.Y += sign * x; b.Depth += sign * depth;
+                    _state.Battlers[i] = b;
+                }
+                push(mod);
+            }
+            long Window(float x, float depth) => Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int n = 0; n < Pushes; n++) Push(x, depth);
+                return AllocCounter.Since(before);
+            });
             if (AllocCounter.Available)
-                Assert.That(jitterAlloc, Is.LessThan(4096), $"sub-threshold battler jitter must avoid full 18-field rewrite (allocated {jitterAlloc} B)");
+            {
+                long jitter = Window(0.00001f, 0.01f), moved = Window(0.01f, 0.01f);
+                TestContext.WriteLine($"{Pushes} pushes of 3 battlers: {jitter} B with jitter, {moved} B with a move each");
+                Assert.That(jitter, Is.EqualTo(0), "sub-threshold battler jitter writes no field");
+                Assert.That(moved, Is.GreaterThan(0), "the window sees the fields a real move writes");
+            }
+
+            // Real X/Y movement still reaches Lua, and an HP change still propagates
+            var b0 = _state.Battlers[0]; b0.X = 0.625f; b0.Hp = 2500; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(Last(), Is.EqualTo("2500|0.625"));
         }
 
         // ---- 9. Herald text style table & fill-over-outline / gradient rules ----------------------------------------
