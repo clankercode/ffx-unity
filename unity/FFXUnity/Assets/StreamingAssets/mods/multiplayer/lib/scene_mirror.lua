@@ -113,7 +113,7 @@ end
 mirror.WORK = 4500
 local HEARING = 3 -- new messages looked at a tick: the first bytes, not the actors
 local READING, POSING, WRITING, LOOKING, LOOKING_EACH, FINDING, CHOOSING = 265, 130, 370, 60, 75, 32, 47
-local HEARD = 450 -- one of the HEARING
+local HEARD, BORROWING = 450, 70 -- one of the HEARING; to borrow somebody, besides POSING
 
 -- room: a lib/room.lua room with the channel opened (CHANNEL, KIND, MOST). deps, the game's side (lane mp-scene-actors):
 --   actors(): who is in our room, rows as above (`player`: the player's own).
@@ -239,8 +239,9 @@ end
 mirror.STALE_MS = 2000
 -- One of our menus holds the scene as it is for this long; anything more of ours gives everybody back.
 local MENU_MS = 500
--- Who was refused or taken back is asked again after this long, and who else came into the room is looked up as often.
-local LATER_MS, LOOK_MS = 2000, 1000
+-- Who was refused or taken back is asked again after LATER_MS, and who is not here is looked for again after MISSING_MS.
+-- Nobody is asked by an older look at the room than FRESH_MS: they may be somebody else, or the player's, by now.
+local LATER_MS, MISSING_MS, FRESH_MS = 2000, 1000, 200
 
 -- Everybody goes back to their own scripts.
 local function let_go(self)
@@ -298,11 +299,12 @@ local function look(self, now)
     local a = actors[i]
     if not a.player then cast[a.slot] = a.id end
   end
-  self.cast, self.looked_ms, self.missed = cast, now, false
+  self.cast, self.looked_ms = cast, now
   return LOOKING + LOOKING_EACH * #actors
 end
 
--- One row of the scene, played by whoever is the same person in the same slot here, if anybody is.
+-- One row of the scene, played by whoever is the same person in the same slot here, if anybody is. borrowed[slot] is
+-- { id, frame: the last one they were in }.
 local function play(self, now, id, row, frame)
   local slot, deps, borrowed = row.slot, self.deps, self.borrowed
   if row.lead then
@@ -311,12 +313,15 @@ local function play(self, now, id, row, frame)
     deps.lead(id, row)
     return
   end
-  if self.cast[slot] ~= row.id then self.missed = true return end
-  if not borrowed[slot] then
+  local who = borrowed[slot]
+  if not who then
     if now < (self.wait[slot] or 0) then return end
+    if self.cast[slot] ~= row.id then self.wait[slot] = now + MISSING_MS return end
     if not deps.borrow(slot, row.id) then self.wait[slot] = now + LATER_MS return end
-  end
-  borrowed[slot] = frame
+    who = { id = row.id }
+    borrowed[slot] = who
+  elseif who.id ~= row.id then return end
+  who.frame = frame
   if not deps.pose(slot, row) then
     self.wait[slot] = now + LATER_MS
     give_back(self, slot)
@@ -338,7 +343,7 @@ local function show_scene(self, now, bits, work)
     self.from, self.frame = id, nil
   end
   if self.menu_ms then return end
-  local frame = self.frame
+  local frame, all = self.frame, work
   if not frame then
     frame, source.new = source.new, nil
     if not frame then return end
@@ -355,15 +360,21 @@ local function show_scene(self, now, bits, work)
       return
     end
   end
-  if work <= 0 then return end
-  if not self.cast or self.missed and now - self.looked_ms >= LOOK_MS then work = work - look(self, now) end
   while frame.shown < frame.n do
     if work <= 0 then return end
+    local row = rows[frame.shown + 1]
+    if not row.lead and not self.borrowed[row.slot] and now >= (self.wait[row.slot] or 0) then
+      if not self.cast or now - self.looked_ms > FRESH_MS then
+        if work < all * 2 / 3 then return end -- a look at a full room is most of a tick's work: it waits for the next one
+        work = work - look(self, now)
+      end
+      work = work - BORROWING
+    end
     work, frame.shown = work - POSING, frame.shown + 1
-    play(self, now, id, rows[frame.shown], frame)
+    play(self, now, id, row, frame)
   end
   -- who is not in it has no part any more
-  for slot, last in pairs(self.borrowed) do if last ~= frame then give_back(self, slot) end end
+  for slot, who in pairs(self.borrowed) do if who.frame ~= frame then give_back(self, slot) end end
   if self.lead and not frame.lead then
     self.deps.lead(self.lead, nil)
     self.lead = nil
