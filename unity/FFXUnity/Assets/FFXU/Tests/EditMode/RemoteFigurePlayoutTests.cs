@@ -216,6 +216,129 @@ public sealed class RemoteFigurePlayoutTests
         Assert.That(s.Position.z, Is.EqualTo(4f).Within(0.05f));
     }
 
+    /// <summary>
+    /// A runner at 40 units a second along x, drawn at 60 frames a second. The packet at one second and those behind it come
+    /// <paramref name="late"/> ms late, and from it on the player does what <paramref name="then"/> says. Gives the longest
+    /// step in one frame, the frames that snapped, and the last sample 100 ms after the late packet came.
+    /// </summary>
+    private static (float Step, float Turn, int Snaps, RemoteFigureState After) LatePacket(double late, Func<double, RemotePose> then)
+    {
+        var p = new RemoteFigurePlayout();
+        const double at = 15 * Step, frame = 1000.0 / 60.0;
+        int sent = 0, snaps = 0;
+        float step = 0f, turn = 0f;
+        RemoteFigureState last = default, after = default;
+        bool told = false;
+        for (double now = 0; now < 2000; now += frame)
+        {
+            while (sent * Step + (sent >= 15 ? Math.Max(0, late - (sent - 15) * Step) : 0) <= now)
+            {
+                double t = sent * Step;
+                Push(p, t < at - 1e-6 ? At(t, (float)(t * 0.04), speed: 40f) : then(t - at), now);
+                sent++;
+            }
+            var s = Sample(p, now);
+            if (now > 200)
+            {
+                step = Mathf.Max(step, Vector3.Distance(s.Position, last.Position));
+                turn = Mathf.Max(turn, Mathf.Abs(RemoteFigurePlayout.Turn(last.Facing, s.Facing)));
+                if (s.Snapped) snaps++;
+            }
+            if (!told && now >= at + late + 100 + frame) { told = true; after = s; }
+            last = s;
+        }
+        return (step, turn, snaps, after);
+    }
+
+    [TestCase(150)]
+    [TestCase(200)]
+    [TestCase(300)]
+    public void AStopThatIsToldLateIsEasedBackNotJumped(double late)
+    {
+        // an even step is 0.67; without the ease the frame the stop came in went 2.7, 4.7 and 8.7 units back
+        var (step, _, snaps, after) = LatePacket(late, t => At(15 * Step + t, 40f, gait: 0f, speed: 0f));
+        Assert.That(step, Is.LessThan(late < 250 ? 1.4f : 2.7f), "the longest step in one frame");
+        Assert.That(snaps, Is.Zero);
+        Assert.That(after.Position.x, Is.EqualTo(40f).Within(0.01f), "100 ms later it is where the player stopped");
+    }
+
+    [TestCase(5000, false)]
+    [TestCase(10000, false)]
+    [TestCase(5000, true)]
+    public void AFigureNotDrawnForAWhileComesBackAtItsTruePlace(double pause, bool runs)
+    {
+        // last drawn carried on past its newest pose, at x = 47; then a menu, a battle or the mod hides it: no samples
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 15; i++) Push(p, At(i * Step, (float)(i * Step * 0.04), speed: 40f), i * Step);
+        double now = 14 * Step;
+        RemoteFigureState s = default;
+        for (; now < 14 * Step + 340; now += 10) s = Sample(p, now);
+        Assert.That(s.Extrapolated, Is.True);
+        Assert.That(s.Position.x, Is.GreaterThan(45f));
+
+        // the player is 57 units from there by now (no teleport), standing or running along z
+        now += pause;
+        double from = now - 6 * Step;
+        for (int i = 0; i <= 6; i++)
+        {
+            double t = from + i * Step;
+            Push(p, At(t, -10f, runs ? (float)((t - from) * 0.04) : 0f, gait: runs ? 30f : 0f, speed: runs ? 40f : 0f,
+                facing: runs ? Mathf.PI / 2f : 0f), t);
+        }
+        for (int i = 0; i < 10; i++, now += 10)
+        {
+            s = Sample(p, now);
+            Assert.That(s.Position.x, Is.EqualTo(-10f).Within(1e-3f), "sample " + i);
+            Assert.That(s.Position.z, Is.EqualTo(runs ? (float)((now - 100 - from) * 0.04) : 0f).Within(0.02f), "sample " + i);
+            Assert.That(s.Facing, Is.EqualTo(runs ? Mathf.PI / 2f : 0f).Within(1e-3f), "sample " + i);
+        }
+    }
+
+    [Test]
+    public void ATurnThatIsToldLateIsEasedInPlaceAndFacing()
+    {
+        // round to +z at the late packet; without the ease 7 units and a quarter turn in one frame
+        var (step, turn, snaps, after) = LatePacket(200,
+            t => At(15 * Step + t, 40f, (float)(t * 0.04), speed: 40f, facing: Mathf.PI / 2f));
+        Assert.That(step, Is.LessThan(2.5f), "the longest step in one frame");
+        Assert.That(turn * Mathf.Rad2Deg, Is.LessThan(35f), "the most it turned in one frame");
+        Assert.That(snaps, Is.Zero);
+        Assert.That(after.Position.x, Is.EqualTo(40f).Within(0.05f), "100 ms later it is on the player's way");
+        Assert.That(after.Facing, Is.EqualTo(Mathf.PI / 2f).Within(1e-3f));
+    }
+
+    [TestCase(150)]
+    [TestCase(250)]
+    public void AStraightRunStaysEvenThroughALatePacket(double late)
+    {
+        var (step, _, snaps, _) = LatePacket(late, t => At(15 * Step + t, 40f + (float)(t * 0.04), speed: 40f));
+        Assert.That(step, Is.LessThan(0.7f), "the guess was right: no step to make good");
+        Assert.That(snaps, Is.Zero);
+    }
+
+    [TestCase(-70f, 43, TestName = "ATeleportToldLateSnaps(over 60 units)")]
+    [TestCase(-52f, 43, TestName = "ATeleportToldLateSnaps(52 units from its last pose, over 60 from where it is drawn)")]
+    [TestCase(-10f, 44, TestName = "ATeleportToldLateSnaps(another room)")]
+    public void ATeleportToldLateSnaps(float jump, int room)
+    {
+        // the runner's last pose is at x = 37.3; it is drawn up to 10 units further when the late packet comes
+        var p = new RemoteFigurePlayout();
+        for (int i = 0; i < 15; i++) Push(p, At(i * Step, (float)(i * Step * 0.04), speed: 40f), i * Step);
+        double now = 14 * Step;
+        for (; now < 14 * Step + 340; now += 10) Sample(p, now);
+        float place = (float)(14 * Step * 0.04) + jump;
+        Push(p, At(15 * Step, place, gait: 0f, speed: 0f, room: room), now);
+        var s = Sample(p, now);
+        Assert.That(s.Snapped, Is.True);
+        Assert.That(s.Position.x, Is.EqualTo(place).Within(1e-3f), "there at once");
+        for (int i = 0; i < 20; i++)
+        {
+            s = Sample(p, now += 10);
+            Assert.That(s.Snapped, Is.False, "told once");
+            Assert.That(s.Position.x, Is.EqualTo(place).Within(1e-3f), "and nothing is let go after it");
+        }
+    }
+
     [Test]
     public void AFigureIsNeverCarriedOutOfTheValidRange()
     {
