@@ -182,6 +182,49 @@ namespace FFXU.Tests
             Assert.That(Api66Log("beside"), Is.EqualTo(new[] { "n(2,n)" }));
         }
 
+        // The same fault in the other control with buttons: its box can be no narrower than its frame.
+        [TestCase(300, "Side"), TestCase(240, "Side"), TestCase(300, "Side of the screen"), TestCase(480, "Side")]
+        public void Api66AChoiceInAColumnIsNotUnderItsNeighbour(int width, string label)
+        {
+            using var s = Api66Items("beside2", $"{{ 'columns', items = {{ {{ 'section', id = 'l', items = {{ {{ 'choice', '{label}', id = 'o', options = {{ 'left', 'right' }}, value = 'left', on_change = said('o') }} }} }}, "
+                + "{ 'section', id = 'r', items = { { 'button', 'Beside', id = 'b', on_click = said('beside') } } } } }, { 'text', 'below', id = 'below' }", "", "width = " + width);
+            s.Tick(8);
+            var parts = new[] { "prev", "box", "next" }.Select(p => Api66Part(s, "o", "mod-choice-" + p)).ToList();
+            var within = Api66Drawn(s, "l");
+            string said = width + " wide: " + string.Join(", ", parts.Select(Api66Place)) + " in " + Api66Place(within);
+            var seen = parts.Where(Api66Seen).ToList();
+            Assert.That(seen.Count, Is.EqualTo(width == 240 ? 1 : 3), said + ": the step buttons go last, its box stays");
+            foreach (var p in seen) Assert.That(p.worldBound.xMin >= within.worldBound.xMin - 0.6f && p.worldBound.xMax <= within.worldBound.xMax + 0.6f, Is.True, said);
+            for (int i = 1; i < seen.Count; i++) Assert.That(seen[i].worldBound.xMin, Is.GreaterThanOrEqualTo(seen[i - 1].worldBound.xMax - 0.6f), said);
+            foreach (var p in seen) Assert.That(p.worldBound.Overlaps(Api66Part(s, "o", "mod-label").worldBound), Is.False, said);
+            Api66WordsFit((TextElement)parts[1], said);
+            if (seen.Count == 3) Api66PressAt(s, parts[2], said);
+            Api66PressAt(s, parts[1], said);
+            s.Tick(4);
+            if (seen.Count == 1)
+            {
+                Api66PressAt(s, Api66Drawn(s, "o").Query("mod-option").ToList()[1], said);
+                Api66PressAt(s, parts[1], said);
+                s.Tick(4);
+            }
+            Assert.That(Api66Log("beside2"), Is.EqualTo(new[] { "o(right,o)" }));
+            var list = Api66Part(s, "o", "mod-choice-list");
+            Assert.That(list.worldBound.xMin >= within.worldBound.xMin - 0.6f && list.worldBound.xMax <= within.worldBound.xMax + 0.6f && list.layout.width > 60f, Is.True, said + ": " + Api66Place(list));
+            Assert.That(Api66Drawn(s, "below").worldBound.yMin, Is.GreaterThanOrEqualTo(list.worldBound.yMax - 0.6f));
+        }
+
+        [TestCase(2), TestCase(6)]
+        public void Api66SlidersInTheColumnsOfAWindowWithoutAWidthStayApart(int columns)
+        {
+            using var s = Api66Items("many", $"{{ 'columns', items = many({columns}, function(i) return {{ 'section', id = 's' .. i, items = {{ {{ 'number', 'Size', id = 'n' .. i, value = 1, min = 0, max = 9, slider = true }} }} }} end) }}", "", "width = 0");
+            s.Tick(10);
+            for (int i = 1; i <= columns; i++)
+            {
+                Api66NumberIsWhole(s, "n" + i, Api66Drawn(s, "s" + i), columns + " columns, " + i);
+                Api66IsInside(Api66Drawn(s, "n" + i), s.Root(), "number " + i);
+            }
+        }
+
         [Test]
         public void Api66ASliderHasItsPlaceBackWhenTheWindowIsWiderAgain()
         {

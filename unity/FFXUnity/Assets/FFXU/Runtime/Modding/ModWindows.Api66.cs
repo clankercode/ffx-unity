@@ -37,7 +37,8 @@ namespace FFXU.Modding
             internal int Revealed = -1;
             /// <summary>How far down a section's scroll area went when it was last laid out.</summary>
             internal float End;
-            /// <summary>A number's buttons, track and value; whether they stand under its label, and whether the track has no room.</summary>
+            /// <summary>What a number or a choice has beside its label; whether that stands under the label, and whether not all of it
+            /// has room: a number's track goes then, a choice's two step buttons.</summary>
             internal VisualElement Group;
             internal bool Over, Tight;
             /// <summary>What the value's words need, its box counted.</summary>
@@ -46,10 +47,10 @@ namespace FFXU.Modding
         }
 
         private static readonly Vector2 NoPlace = new Vector2(float.NaN, float.NaN);
-        private const float LineGap = 8f, ColumnGap = 12f, OptionsHeight = 214f, TipWidth = 320f;
-        /// <summary>A number's value and its slider's track: as wide as they like to be, and the least they are of use at. Beside its
-        /// label a slider has at least <see cref="TrackShort"/>; with less it goes under it.</summary>
-        private const float NumberWidth = 72f, NumberLeast = 56f, NumberGap = 4f, TrackWidth = 60f, TrackShort = 40f, TrackLeast = 30f, TrackGap = 6f;
+        private const float LineGap = 8f, ColumnGap = 12f, SectionInset = 8f, OptionsHeight = 214f, TipWidth = 320f;
+        /// <summary>A number's value, its slider's track and a choice's box: as wide as they like to be, and the least they are of use at.
+        /// Beside its label a slider has at least <see cref="TrackShort"/>; with less it goes under it.</summary>
+        private const float NumberWidth = 72f, NumberLeast = 56f, StepGap = 4f, TrackWidth = 60f, TrackShort = 40f, TrackLeast = 30f, TrackGap = 6f, ChoiceLeast = 64f;
 
         /// <summary>The colour of a part every window has: the theme's at API 66, <paramref name="older"/> below.</summary>
         private static Color Of(View v, ModUiColor token, Color older) => v.Look != null ? v.Look[token] : older;
@@ -87,7 +88,7 @@ namespace FFXU.Modding
         {
             var w = v.Window;
             if (w.LayoutDirty || w.Dirty) return;
-            if (v.MeasureLabels > 0) { v.MeasureLabels--; Labels66(v); Numbers66(v); }
+            if (v.MeasureLabels > 0) { v.MeasureLabels--; Labels66(v); Fit66(v); }
             if (v.Reveals.Count == 0 || v.RevealIn-- > 0) return;
             foreach (var part in v.Reveals) RevealRow(part.Item.Kind == ModItemKind.Choice ? (ScrollView)part.E : (ScrollView)part.Root, part.Item.Selected);
             v.Reveals.Clear();
@@ -222,6 +223,20 @@ namespace FFXU.Modding
             return part.Label;
         }
 
+        /// <summary>What a control has beside its label, as one: it may go under it (<see cref="Arrange"/>).</summary>
+        private static VisualElement Group(string name, VisualElement row)
+        {
+            var group = Box(name, FlexDirection.Row);
+            group.style.alignItems = Align.Center;
+            group.style.flexShrink = 1;
+            row.Add(group);
+            return group;
+        }
+
+        /// <summary>A control whose width changed is fitted into it again (<see cref="Fit66"/>).</summary>
+        private static void FitsAgain(View v, VisualElement root) =>
+            root.RegisterCallback<GeometryChangedEvent>(e => { if (e.oldRect.width != e.newRect.width && v.MeasureLabels == 0) v.MeasureLabels = 1; });
+
         private Part Make66(View v, ModItem item)
         {
             var w = v.Window;
@@ -334,7 +349,8 @@ namespace FFXU.Modding
                     on.clicked += () => Pressed(() => _host.StepChoice(w, Index(), 1));
                     box.clicked += () => Pressed(() => _host.OpenChoice(w, Index(), !item.Open));
                     FoldMark.Attach(box, ListFoldBox);
-                    row.Add(back); row.Add(box); row.Add(on);
+                    part.Group = Group("mod-choice-parts", row);
+                    part.Group.Add(back); part.Group.Add(box); part.Group.Add(on);
                     Hot(v, part, back); Hot(v, part, box); Hot(v, part, on);
                     var list = MakeScroll();
                     list.name = "mod-choice-list";
@@ -346,6 +362,7 @@ namespace FFXU.Modding
                     root.Add(list);
                     part.Root = root;
                     part.A = box; part.B = back; part.C = on; part.D = row; part.E = list;
+                    FitsAgain(v, root);
                     break;
                 }
                 case ModItemKind.Number:
@@ -368,12 +385,9 @@ namespace FFXU.Modding
                     part.E = Box("mod-number-fill");
                     track.Add(part.E);
                     part.D.Add(track);
-                    part.Group = Box("mod-number-parts", FlexDirection.Row);
-                    part.Group.style.alignItems = Align.Center;
-                    part.Group.style.flexShrink = 1;
+                    part.Group = Group("mod-number-parts", row);
                     part.Group.Add(minus); part.Group.Add(part.D); part.Group.Add(value); part.Group.Add(plus);
-                    row.Add(part.Group);
-                    row.RegisterCallback<GeometryChangedEvent>(e => { if (e.oldRect.width != e.newRect.width && v.MeasureLabels == 0) v.MeasureLabels = 1; });
+                    FitsAgain(v, row);
                     part.A = value; part.B = minus; part.C = plus;
                     // the drawn state first: the step's own handler keeps the press from everything after it
                     Hot(v, part, minus); Hot(v, part, plus); Hot(v, part, part.D);
@@ -632,7 +646,8 @@ namespace FFXU.Modding
                     var part = v.Parts[k];
                     if (!InColumn(part) || part.In != first.In || Mathf.Abs(part.Column - column) < 0.5f && (part.Over || Mathf.Abs(part.Label.style.width.value.value - column) < 0.5f)) continue;
                     part.Column = column;
-                    if (!part.Over) part.Label.style.width = column;
+                    if (part.Over) continue;
+                    part.Label.style.width = column;
                     if (part.Item.Kind == ModItemKind.Choice) part.E.style.marginLeft = column;
                 }
             }
@@ -645,12 +660,17 @@ namespace FFXU.Modding
             return px > 0f ? Mathf.Max(2f, 1f / px + 0.5f) : 2f;
         }
 
-        /// <summary>The width of what holds an item, where a mod or the player gave one: 0 in a window (and a column) as wide as what it
-        /// holds, where taking a share of it would change it again, and before the first layout.</summary>
+        /// <summary>The width of what holds an item, where a mod or the player gave one, or the most its column gets where they did not.
+        /// 0 in a window as wide as what it holds, where taking a share of it would change it again, and before the first layout.</summary>
         private static float RoomOf(View v, Part part)
         {
             bool given = v.Window.CurrentWidth > 0f;
-            for (var at = part.In; at != null && !given; at = v.PartOf[at].In) given = at.Kind == ModItemKind.Section && at.Width > 0;
+            for (var at = part.In; at != null && !given; at = v.PartOf[at].In)
+            {
+                if (at.Kind != ModItemKind.Section) continue;
+                given = at.Width > 0;
+                if (!given && v.FreeRoom > 0f && v.PartOf[at].In != null) return FreeShare(v, at) - (at.Text.Length > 0 ? SectionInset : 0f);
+            }
             float width = given && part.Root.parent is { } holder ? holder.contentRect.width : 0f;
             return width > 1f ? width : 0f; // (NaN is not)
         }
@@ -785,7 +805,7 @@ namespace FFXU.Modding
             Round(head, look.Corner);
             var area = (VisualElement)part.Scroll ?? part.Holder;
             area.style.display = item.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
-            area.style.marginLeft = labelled ? 8f : 0f;
+            area.style.marginLeft = labelled ? SectionInset : 0f;
             if (part.Scroll != null) part.Scroll.style.maxHeight = item.MaxHeight;
             Stand(v, part, false);
         }
@@ -886,13 +906,12 @@ namespace FFXU.Modding
             ModUiTheme.StyleControl(box, look, BoxState(part, box));
             box.style.flexGrow = 1; box.style.flexShrink = 1;
             box.style.whiteSpace = WhiteSpace.Normal;
-            box.style.marginLeft = 4; box.style.marginRight = 4;
             FoldMark.Set(FoldMark.Of(box), true, item.Open);
             ModUiTheme.StyleStep(part.B, look, StateOf(part, part.B));
             ModUiTheme.StyleStep(part.C, look, StateOf(part, part.C));
             var list = (ScrollView)part.E;
             list.style.display = item.Open ? DisplayStyle.Flex : DisplayStyle.None;
-            list.style.marginLeft = part.InLine || item.Text.Length == 0 ? 0f : part.Column;
+            Arrange(part);
             ModUiTheme.Border(list, 1f, look[ModUiColor.ControlOutline], look.Corner);
             list.style.backgroundColor = look[ModUiColor.Control];
             if (item.Open)
@@ -915,8 +934,8 @@ namespace FFXU.Modding
             value.style.unityTextAlign = TextAnchor.MiddleCenter;
             value.style.whiteSpace = WhiteSpace.NoWrap;
             bool presses = !item.Fixed;
-            value.style.marginLeft = presses ? NumberGap : 0f; // alone it starts where the other controls do
-            value.style.marginRight = NumberGap;
+            value.style.marginLeft = presses ? StepGap : 0f; // alone it starts where the other controls do
+            value.style.marginRight = StepGap;
             part.B.style.display = part.C.style.display = presses ? DisplayStyle.Flex : DisplayStyle.None;
             Arrange(part);
             ModUiTheme.StyleStep(part.B, look, item.Number <= item.Min ? ModUiState.Disabled : StateOf(part, part.B));
@@ -925,16 +944,24 @@ namespace FFXU.Modding
             ModUiTheme.StyleTrack(part.D[0], part.E, look, at, BoxState(part, part.D));
         }
 
-        /// <summary>A number where it has room: beside its label, else under it, and without its track where even that is too narrow for
-        /// one. Its buttons and its value always show.</summary>
+        /// <summary>A number or a choice where it has room: beside its label, else under it. Where even that is too narrow a number goes
+        /// without its track and a choice without its two step buttons; what is left still sets every value.</summary>
         private static void Arrange(Part part)
         {
             var item = part.Item;
-            var row = part.Root.style;
+            bool choice = item.Kind == ModItemKind.Choice;
+            var row = (choice ? part.D : part.Root).style;
             row.flexDirection = part.Over ? FlexDirection.Column : FlexDirection.Row;
             row.alignItems = part.Over ? Align.Stretch : Align.Center;
             part.Label.style.width = part.Over || part.InLine ? new StyleLength(StyleKeyword.Auto) : new StyleLength(part.Column);
             part.Group.style.flexGrow = part.Over ? 0f : 1f;
+            if (choice)
+            {
+                part.B.style.display = part.C.style.display = part.Tight ? DisplayStyle.None : DisplayStyle.Flex;
+                part.A.style.marginLeft = part.A.style.marginRight = part.Tight ? 0f : StepGap;
+                part.E.style.marginLeft = part.Over || part.InLine || item.Text.Length == 0 ? 0f : part.Column;
+                return;
+            }
             part.D.style.display = item.Slider && !item.Fixed && !part.Tight ? DisplayStyle.Flex : DisplayStyle.None;
             var value = part.A.style;
             value.width = Mathf.Max(NumberWidth, part.Words);
@@ -942,25 +969,28 @@ namespace FFXU.Modding
             value.flexShrink = 1;
         }
 
-        /// <summary>With the label columns: how each number stands (<see cref="Arrange"/>), from the width of what holds it. That width
-        /// is never the number's own doing, so the answer does not change it.</summary>
-        private static void Numbers66(View v)
+        /// <summary>With the label columns: how each number and choice stands (<see cref="Arrange"/>), from the width of what holds it.
+        /// That width is never the control's own doing, so the answer does not change it.</summary>
+        private static void Fit66(View v)
         {
             for (int i = 0; i < v.Parts.Count; i++)
             {
                 var part = v.Parts[i];
                 var item = part.Item;
-                if (item.Kind != ModItemKind.Number) continue;
-                float words = TextWidth((Label)part.A, item.Value);
+                bool choice = item.Kind == ModItemKind.Choice;
+                if (!choice && item.Kind != ModItemKind.Number) continue;
+                float words = choice ? 0f : TextWidth((Label)part.A, item.Value);
                 if (words > 0f) words = Mathf.Ceil(words + Slack(part.A)) + 18f; // its padding and its frame
                 bool over = part.Over, tight = part.Tight;
                 if (!item.Editing) // the track does not go from under the player's hand
                 {
                     float room = RoomOf(v, part);
-                    float buttons = item.Fixed ? 0f : 2f * ModUiTheme.ControlHeight, value = Mathf.Max(NumberLeast, words) + 2f * NumberGap;
-                    bool track = item.Slider && !item.Fixed;
-                    tight = room > 0f && buttons + value + (track ? TrackLeast + 2f * TrackGap : 0f) > room + 1f;
-                    float whole = buttons + (track && !tight ? Mathf.Max(NumberWidth, words) + 2f * NumberGap + TrackShort + 2f * TrackGap : value);
+                    float buttons = item.Fixed && !choice ? 0f : 2f * ModUiTheme.ControlHeight;
+                    float least = (choice ? ChoiceLeast : Mathf.Max(NumberLeast, words)) + 2f * StepGap;
+                    bool track = !choice && item.Slider && !item.Fixed;
+                    tight = room > 0f && buttons + least + (track ? TrackLeast + 2f * TrackGap : 0f) > room + 1f;
+                    float whole = track && !tight ? buttons + Mathf.Max(NumberWidth, words) + 2f * StepGap + TrackShort + 2f * TrackGap
+                        : choice && tight ? ChoiceLeast : buttons + least;
                     float label = item.Text.Length == 0 ? 0f : part.InLine ? TextWidth(part.Label, item.Text) + ModUiTheme.LabelGap : part.Column;
                     over = room > 0f && label > 0f && label + whole > room + 1f;
                 }

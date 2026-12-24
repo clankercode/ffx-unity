@@ -3929,8 +3929,9 @@ of it.
 - **Number.** `−` and `+` step, and repeat while held at the menus' own speed. `slider = true` adds a track and needs
   `min` and `max`. `on_change` comes once, when the player lets go, and not when the number is what it was. `format` is
   Lua's own for one number, as `"%d%%"` or `"%.1f s"`. With `min` equal to `max` the number is shown without its
-  buttons. Where a window or a column is too narrow for all of it beside the label it stands under the label, and
-  under about 160 units of room the track goes; the buttons and the value always show.
+  buttons.
+- **Narrow windows and columns.** A choice or a number with too little room beside its label stands under it. With less
+  still a number's track goes (its buttons and value stay), and so do a choice's `‹` and `›` (its box still opens).
 - **Keyboard and pad.** While the mouse is in use and the pointer is on a control, the player's Confirm presses it
   (a checkbox, a choice, an open choice's option) and Left and Right step it (a choice, a number; held, a number
   repeats). Its label and its value are parts of it. A mouse that has lain still for 2.5 s is not in use. Neither the game nor FFXU gets that press. The control has a gold frame meanwhile. Over the Esc menu and
