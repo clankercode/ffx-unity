@@ -6,6 +6,8 @@
 -- (map * 65536 + formation), f32 x y z facing, u8 mood, u32 hunter, u8 hidden. A targeted Set (6): the same with u8 6, and
 -- after the last fiend one u32, the player they all chase. Spawn (3): u16 id. Zone (4, sticky): u16 room, u16 map, u8 n,
 -- n of u8 formation, u8 weight. Carry (5, a Hunt's hunter to the host): u8 formation. Kind 2 is retired.
+-- A facing on the wire is 0 along +z and a quarter turn along +x. Everywhere else here, as in a Pose and for a figure, it is
+-- the game's: 0 along +x, a quarter turn along +z. Only set:read and row, which read and write a fiend, know of the wire's.
 local bytes = ffxu.bytes
 local fiends = {}
 
@@ -25,11 +27,13 @@ fiends.MOST = 27 + fiends.LONGEST
 -- No game has a place or an angle beyond this.
 local FAR = 1000000
 local abs = math.abs
+-- The wire's facing is this less the game's, and the other way round.
+local QUARTER = math.pi / 2
 local CHASE = fiends.CHASE
 
 -- ---- the messages ----------------------------------------------------------------------------------------------------
 
--- A Set that is read a few fiends at a time: { kind, room, fiends, target }, whole once read() has answered true.
+-- A Set that is read a few fiends at a time: { kind, room, fiends, ids, target }, whole once read() has answered true.
 local set = {}
 set.__index = set
 
@@ -44,7 +48,7 @@ function fiends.open(payload)
   r:skip(1)
   local room = r:u16()
   r:skip(1)
-  return setmetatable({ kind = kind, room = room, fiends = {}, n = n, reader = r }, set)
+  return setmetatable({ kind = kind, room = room, fiends = {}, ids = {}, n = n, reader = r }, set)
 end
 
 -- Reads up to `most` fiends more. True when that was all, false when there are more, nil and why when one cannot be: then
@@ -57,9 +61,9 @@ function set:read(most)
     -- (a NaN fails every comparison)
     if not (abs(f.x) <= FAR and abs(f.y) <= FAR and abs(f.z) <= FAR and abs(f.facing) <= FAR) then return nil, "a fiend is nowhere" end
     if f.mood > 4 or hidden > 1 then return nil, "a fiend has a mood or a mark that is none" end
-    f.hidden = hidden == 1
+    f.hidden, f.facing = hidden == 1, QUARTER - f.facing
     if f.mood == CHASE then self.chase = true end
-    list[i] = f
+    list[i], self.ids[f.id] = f, true
   end
   if #list < self.n then return false end
   if self.kind == TARGETED then self.target = r:u32() end
@@ -69,6 +73,7 @@ end
 
 local function whole(v, most) return type(v) == "number" and v >= 0 and v <= most and v % 1 == 0 end
 local function place(v) return type(v) == "number" and abs(v) <= FAR end
+local function turned(v) return type(v) == "number" and abs(QUARTER - v) <= FAR end
 
 local read, write = {}, {}
 
@@ -118,7 +123,7 @@ end
 
 -- One fiend of a Set as it goes out.
 local function row(w, f)
-  w:u16(f.id):u32(f.label):f32(f.x):f32(f.y):f32(f.z):f32(f.facing):u8(f.mood):u32(f.hunter or 0):u8(f.hidden and 1 or 0)
+  w:u16(f.id):u32(f.label):f32(f.x):f32(f.y):f32(f.z):f32(QUARTER - f.facing):u8(f.mood):u32(f.hunter or 0):u8(f.hidden and 1 or 0)
 end
 
 write[SET] = function(m)
@@ -128,7 +133,7 @@ write[SET] = function(m)
   local w = bytes.writer():u8(m.kind):u16(m.room):u8(#list)
   for i = 1, #list do
     local f = list[i]
-    if not (whole(f.id, 0xFFFF) and whole(f.label, 0xFFFFFFFF) and place(f.x) and place(f.y) and place(f.z) and place(f.facing)
+    if not (whole(f.id, 0xFFFF) and whole(f.label, 0xFFFFFFFF) and place(f.x) and place(f.y) and place(f.z) and turned(f.facing)
       and whole(f.mood, 4) and whole(f.hunter or 0, 0xFFFFFFFF)) then return nil end
     row(w, f)
   end
@@ -171,11 +176,16 @@ fiends.NEAREST, fiends.FARTHEST, fiends.CLEAR = 200, 480, 90
 -- After an overkill they keep away this long; after any other battle they stand still for a moment, so that the way back
 -- into the field is no ambush (ms).
 fiends.AWAY_MS, fiends.CALM_MS = 8000, 2500
+-- One that has caught another player in a Wander room stays with them so long at most (ms): their own game begins the battle,
+-- and only once it has heard that the fiend is beside them.
+fiends.CAUGHT_MS = 1000
 
 local CONTACT2, SIGHT2, LOSE2, CLEAR2 = 26 * 26, 240 * 240, 420 * 420, 90 * 90
 local IDLE, WANDER, STUNNED, GONE = 0, 1, 3, 4
 -- A touch across this much height is none: one of the two is on a bridge.
 local STOREY = 24
+-- One that stays with a player it caught comes no nearer than this, so that it still is on one side of them.
+local BEHIND = 2
 -- A step longer than this is a door or a script, not a walk.
 local JUMP = 60
 -- How far the players walk until the next fiend comes, and how far from them it does: after a battle that was won, one that
@@ -185,6 +195,8 @@ local FLED = { 60, 150, 200, 300 }
 local OVERKILL = { 400, 700, 380, 480 }
 -- Places tried in one step; how far from a try the ground may be.
 local TRIES, GROUND = 3, 60
+-- How far from a fiend the floor it stands on may be.
+local FEET = 5
 -- One that is this far from everybody for so long goes, or the room would fill with fiends nobody meets.
 local LOST2, LOST_MS = 960 * 960, 10000
 -- The way round a corner: these turns off the straight way are tried (cos, sin), first the side that went last.
@@ -253,6 +265,33 @@ function field:remove(f)
   for i, one in ipairs(self.list) do if one == f then table.remove(self.list, i) return end end
 end
 
+-- It has caught a player who begins the battle themselves: it stays with them for a while and is nobody else's.
+function field:keep(f, id) f.kept, f.left, f.gap = id, fiends.CAUGHT_MS, math.huge end
+
+-- One of those in a round; true when it goes: their battle is on, or did not come.
+function field:follow(f)
+  local players, ms = self.players, self.ms
+  f.left = f.left - ms
+  if f.left <= 0 then return true end
+  for i = 1, #players do
+    local p = players[i]
+    if p.id == f.kept then
+      if p.fights then return true end
+      local dx, dz = p.x - f.x, p.z - f.z
+      local d = math.sqrt(dx * dx + dz * dz)
+      -- It stands and looks as it did, for that says who strikes first, but goes after who gets away from it: right behind
+      -- them and by their own way, whether there is a floor to ask or not.
+      if d > BEHIND and (f.mood == CHASE or d > f.gap + 1) then
+        local part = math.min(fiends.RUN * ms / 1000, d - BEHIND) / d
+        f.x, f.y, f.z, f.facing = f.x + dx * part, f.y + (p.y - f.y) * part, f.z + dz * part, math.atan2(dz, dx)
+        if f.mood == CHASE then self.after = self.after or p.id end -- (whom others still run at comes first)
+      else f.gap = math.min(f.gap, d) end
+      return false
+    end
+  end
+  return false
+end
+
 -- The battle with one of them (nil: another battle) is over and the players are back in the field: "won", "fled", "lost"
 -- or nil, and whether one was overkilled.
 function field:over(f, result, overkill)
@@ -278,10 +317,19 @@ function field:go(f, cx, cz, far)
   return true
 end
 
--- The same, and round what is in the way as far as that goes on in about the direction.
+-- After go() has said no: is something in the way? Not when there is no floor to ask at all, as while the player here is in a
+-- battle or the room's floor is not read yet: then there is none under its own feet either, and it stands where it is.
+function field:blocked(f)
+  if not self.floored then
+    self.asked, self.floored = true, not self.nearest or self.nearest(f.x, f.y, f.z, FEET) ~= nil
+  end
+  return self.floored
+end
+
+-- The same as go(), and round what is in the way as far as that goes on in about the direction.
 function field:go_round(f, cx, cz, far)
   if self:go(f, cx, cz, far) then return true end
-  if not self.ground then return false end
+  if not self.ground or not self:blocked(f) then return false end
   for i = 0, 3 do
     local c, s, side = i < 2 and C45 or C75, i < 2 and C45 or S75, i % 2 == 0 and f.side or -f.side
     s = s * side
@@ -298,9 +346,14 @@ function field:wander(f, ms)
     return
   end
   f.mood = WANDER
+  local looked = f.facing
   if f.leg <= 0 then f.leg, f.facing = self:between(2000, 6000), self:between(-math.pi, math.pi) end
   local far = fiends.WALK * ms / 1000
   if not self:go(f, math.cos(f.facing), math.sin(f.facing), far) then
+    if not self:blocked(f) then
+      f.mood, f.facing, f.leg = IDLE, looked, 0
+      return
+    end
     -- back from the wall, more or less
     f.facing = (f.facing + math.pi + self:between(-1.2, 1.2) + math.pi) % TURN - math.pi
     self:go(f, math.cos(f.facing), math.sin(f.facing), far)
@@ -333,8 +386,8 @@ function field:appear(players, by)
 end
 
 -- `ms` go by, in three parts, so that a round of many fiends can take several frames: round(), then move() until it answers
--- true, then grow(). players: { id, x, y, z, facing, out } of everybody who is in the room; out: who is in a menu, a talk or
--- a battle, is neither chased nor touched, but no fiend appears beside them.
+-- true, then grow(). players: { id, x, y, z, facing, out, fights } of everybody who is in the room; out: who is in a menu, a
+-- talk or a battle (fights), is neither chased nor touched, but no fiend appears beside them.
 function field:round(ms, players)
   local was, free, xs, zs, n, by, far = self.was, {}, {}, {}, 0, nil, 0
   local aim, chased = nil, self.aim and self.aim.id
@@ -358,6 +411,7 @@ function field:round(ms, players)
   self.resting, self.leaving, self.harmless = calm, away, calm or away or self.still
   self.aim = not self.harmless and self.chasing and aim or nil
   self.at, self.after, self.best, self.best_aim, self.nearest_one = #self.list, nil, math.huge, math.huge, nil
+  self.floored = false -- (asked when a way is refused, until the answer is yes: once a round where there is a floor)
   self.calm, self.away = math.max(self.calm - ms, 0), math.max(self.away - ms, 0)
   if by and not self.still then self.walked, self.by = self.walked + math.sqrt(far), by end
 end
@@ -372,7 +426,7 @@ function field:move(most)
     local i = self.at
     local f = list[i]
     local x, z, near, who = f.x, f.z, math.huge, nil
-    for j = 1, n do
+    for j = 1, f.kept and 0 or n do
       local dx, dz = xs[j] - x, zs[j] - z
       local d2 = dx * dx + dz * dz
       if d2 < near then near, who = d2, j end
@@ -385,7 +439,8 @@ function field:move(most)
     self.at, most = i - 1, most - 1
     if near < self.best then self.best, self.nearest_one = near, who end
     f.far = who and near > LOST2 and f.far + ms or 0
-    if f.far >= LOST_MS then table.remove(list, i)
+    if f.kept then if self:follow(f) then table.remove(list, i) end
+    elseif f.far >= LOST_MS then table.remove(list, i)
     elseif self.resting then f.mood = STUNNED
     elseif self.leaving and who then
       local d = math.max(math.sqrt(near), 0.01)
@@ -458,6 +513,9 @@ local STICKY, OTHERS = 1, 0
 -- The bits of ffxu.state.scene in which no fiend is drawn, and the one of a battle.
 local BATTLE, LOADING, NO_PLAYER = 1, 16, 32
 local HIDDEN = BATTLE + LOADING + NO_PLAYER
+-- The bits of a Pose's state with which a player is out of reach: all but Typing (64), for the chat is no place to hide.
+fiends.OUT = 0xFF - 64
+local OUT = fiends.OUT
 local REVEAL2, KEPT2 = 110 * 110, 140 * 140
 
 -- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them).
@@ -472,6 +530,8 @@ local ROUND, ROUND_EACH, MOVE, MOVE_EACH, TRY, GROW = 350, 270, 860, 30, 230, 18
 local ROW, SAY, OPEN, READ = 190, 350, 820, 190
 local SCAN, PICK, PICK_EACH, PICK_SHOWN, DRAW, ERASE, FIGHT, CHANGE = 120, 420, 50, 25, 480, 130, 700, 420
 local BEGIN, OFFER = 150, 45
+-- ASK: whether there is a floor. FOUGHT: one looked up that we have fought.
+local ASK, FOUGHT = 150, 20
 -- What a tick may take when its caller does not say. It is also the least that some frame must give it now and then: settings
 -- of 4 KiB are read in one go, and so is a zone (`owed` asks for it).
 fiends.WORK = 5500
@@ -533,6 +593,7 @@ end
 function visible:forget()
   self.inbox, self.taken, self.strangers, self.big, self.behind = {}, 0, 0, 0, 0
   self.absent, self.rules, self.settings_ms, self.fought, self.mine, self.draws = {}, nil, 0, {}, {}, false
+  self.rests = {} -- until when a player of a Wander room is not touched, by their id
   self.broken, self.refused_why, self.look_ms, self.looked_ms, self.ask_ms, self.owes, self.here = nil, nil, 0, -math.huge, 0, nil, nil
 end
 
@@ -584,10 +645,14 @@ local NONE = {}
 -- The highest number a model has (API 68).
 local MODELS = 999
 
+-- Takes a figure or a label (or nil) away. One that cannot be taken away stops nothing: the others go all the same.
+function fiends.take_away(handle) if handle then pcall(handle.remove, handle) end end
+local take_away = fiends.take_away
+
 local function erase(self, id, v)
-  if v.figure then v.figure:remove() end
-  if v.label then v.label:remove() end
-  if v.marked then self.api.map_markers.remove(v.marker) end
+  take_away(v.figure)
+  take_away(v.label)
+  if v.marked then pcall(self.api.map_markers.remove, v.marker) end
   self.views[id], self.shown = nil, self.shown - 1
 end
 
@@ -756,15 +821,20 @@ local function give_up(self)
   self.owes, self.field, self.said_zone, self.touched = fiends.empty(self.said_room or self.here or 0), nil, nil, nil
 end
 
--- No fiends (any more): the game has its random battles back.
+-- The game has its random battles back. When the call raises they are still off, and it is made again (tick).
+local function give_back(self)
+  if not self.quiet then return end
+  self.quiet, self.ask_ms = not pcall(self.api.encounters.set, true), 0
+  if self.quiet then self.back_ms = (self.now or 0) + LOOK_MS end
+end
+
+-- No fiends (any more). The random battles come first: whatever goes wrong after it, the game has them.
 local function off(self)
-  self:hide()
+  give_back(self)
+  self.on, self.host, self.set, self.reading, self.target = false, nil, nil, nil, nil
   give_up(self)
-  self.on, self.host, self.set, self.reading, self.target, self.touched = false, nil, nil, nil, nil, nil
-  if self.quiet then
-    self.quiet, self.ask_ms = false, 0
-    self.api.encounters.set(true)
-  end
+  self.touched = nil
+  self:hide()
 end
 
 -- The mod stops, or this part of it.
@@ -781,8 +851,7 @@ function visible:event(name, id)
     self:forget()
   elseif name == "member_left" then
     if self.inbox[id] and self.inbox[id].stranger then self.strangers = self.strangers - 1 end
-    self.inbox[id] = nil
-    self.absent[id] = nil
+    self.inbox[id], self.absent[id], self.rests[id] = nil, nil, nil
   elseif name == "member_joined" then self.said_zone = nil end -- (the relay kept our last Set for them, not the zone)
   -- (soon, but not on every frame of a flood)
   self.look_ms = math.min(self.look_ms, self.looked_ms + SOON_MS)
@@ -860,13 +929,14 @@ local function look(self)
   end
   if not self.quiet then return end
   self.on = true
-  local field = self.field
-  if not field then return end
-  field.max, field.chasing, field.hidden, field.pacing = rules.max_fiends, rules.chasing_fiends, rules.hidden_fiends, rules.flee_and_overkill_pacing
   -- (nobody's fiends where the game or the player would have no battles; our own "off" is why it says no otherwise)
   local enabled, who = true, nil
   if encounters.enabled then enabled, who = encounters.enabled() end
-  field.still = not enabled and who ~= ffxu.id
+  self.still = not enabled and who ~= ffxu.id
+  local field = self.field
+  if not field then return end
+  field.max, field.chasing, field.hidden, field.pacing = rules.max_fiends, rules.chasing_fiends, rules.hidden_fiends, rules.flee_and_overkill_pacing
+  field.still = self.still
 end
 
 -- ---- each frame -------------------------------------------------------------------------------------------------------
@@ -890,7 +960,11 @@ local function here_now(self)
       local p = not m.gone and self.pose(id)
       -- (who has no character just now, as in a battle, says where they last stood: that place is kept clear)
       if p and p.room == self.here then
-        out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, facing = p.facing, out = p.state ~= 0 or id == self.hunter }
+        local busy, fights, rests = bit32.band(p.state, OUT) ~= 0, bit32.band(p.state, BATTLE) ~= 0, self.rests[id]
+        rests = rests ~= nil and rests > self.now
+        -- (who fights alone has a rest once they are back from it and its results, as we do: their game begins no battle then)
+        if alone and (fights or busy and rests) then self.rests[id] = self.now + fiends.CALM_MS end
+        out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, facing = p.facing, fights = fights, out = busy or rests or id == self.hunter }
       end
     end
   end
@@ -930,17 +1004,20 @@ local function round(self, alone)
     field.tries = 0
     done, touch = field:move(1)
     left = left - 1
-    -- (one is in the price; who stands at a wall tries more)
+    -- (one is in the price; who stands at a wall tries more, and asks for the floor)
     self.work = self.work + TRY * math.max(field.tries - 1, 0)
+    if field.asked then self.work, field.asked = self.work + ASK, false end
   end
   if left == 0 and not touch then done = field:move(0) end
   if touch then
     self.moving = false
     self.work = self.work + FIGHT
     if not alone then self:fight(touch.fiend.label, touch.strike, touch.fiend, touch.player)
-    elseif touch.player ~= room.me or self:fight(touch.fiend.label, touch.strike, nil, touch.player) then
-      field:remove(touch.fiend) -- who touched it has it for themselves
-    end
+    -- who touched it has it for themselves
+    elseif touch.player ~= room.me then
+      field:keep(touch.fiend, touch.player)
+      self.rests[touch.player] = now + fiends.CAUGHT_MS + fiends.CALM_MS
+    elseif self:fight(touch.fiend.label, touch.strike, nil, touch.player) then field:remove(touch.fiend) end
   elseif not done then return false
   else
     if field:grows() and not fits(self, GROW) then return false end
@@ -982,7 +1059,10 @@ local function tell(self)
   end
   -- (one a time: they seldom come together)
   for i = 1, #list do
-    if not list[i].told then list[i].told = say(self, fiends.encode{ kind = SPAWN, id = list[i].id }, 0) break end
+    if not list[i].told then
+      list[i].told, self.work = say(self, fiends.encode{ kind = SPAWN, id = list[i].id }, 0), self.work + SAY
+      break
+    end
   end
   return true
 end
@@ -1008,7 +1088,7 @@ function jobs.draw(self)
       x = me.x or 0, y = me.y or 0, z = me.z or 0, all = self.hunter ~= nil and self.hunter == self.room.me,
       -- in a Wander room a guest has the battle of the fiend they touch themselves; the host takes it out of the field
       alone = not field and me.x ~= nil and self.room.mode == fiends.WANDER_ROOM and self.state.scene.bits == 0 and self:plays()
-        and not self:busy_alone() }
+        and not self.still and not self:busy_alone() }
     self.fresh, self.pass = false, p
   end
   if not p.kept then
@@ -1050,9 +1130,10 @@ end
 -- The kind of a Relayed on this channel by its length, for the lengths no other kind has: a look at the text costs by it.
 local KINDS = {}
 for n = 2, fiends.FIENDS do KINDS[27 + HEAD + EACH * n], KINDS[27 + HEAD + EACH * n + 4] = SET, TARGETED end
--- The lengths at which the text must be looked at, and the kinds somebody waits for.
-local SHORT, HEARD = {}, { [SET] = SET, [TARGETED] = TARGETED, [ZONE] = ZONE, [CARRY] = CARRY }
-for size = 28, 65 do SHORT[size] = true end
+-- The lengths at which the text must be looked at, and the kinds somebody waits for. (Not a Zone: it tells what the host's
+-- fiends may be, and every game reads the random battles of its place itself.)
+local SHORT, HEARD = {}, { [SET] = SET, [TARGETED] = TARGETED, [CARRY] = CARRY }
+for size = 28, 27 + HEAD + EACH + 4 do SHORT[size] = true end
 
 -- A message on channel 4 as it comes: the whole Relayed and whom it is from. The newest of each kind and member waits to be
 -- read, and the older one is gone, so a flood costs no more than this look.
@@ -1106,13 +1187,9 @@ local function listen(self)
       if not of then return end
       local kind = of[SET] and SET
       if of[TARGETED] and (not kind or of.last == SET) then kind = TARGETED end
-      if of[ZONE] then kind = ZONE end
       if not kind or not fits(self, OPEN) then return end
       local payload, t = self:take(host, kind)
-      if kind == ZONE then
-        local zone = payload and fiends.decode(payload)
-        if zone and zone.kind == ZONE then self.host_zone = zone end
-      elseif payload and #payload > 0 then
+      if payload and #payload > 0 then
         local first = payload:unicode(1)
         got = (first == SET or first == TARGETED) and fiends.open(payload) or nil
         if got then
@@ -1131,6 +1208,11 @@ local function listen(self)
       self.reading = nil
       if all then
         got.at, self.set, self.fresh = self.now, got, true
+        -- (the host counts from 1 again whenever it comes into a room: who is not in this Set is gone for good)
+        for id in pairs(self.fought) do
+          self.work = self.work + FOUGHT
+          if not got.ids[id] then self.fought[id] = nil end
+        end
         if got.kind == TARGETED and got.target then self.target, self.target_ms = got.target, self.now + HOLD_MS
         elseif not got.chase then self.target = nil
         elseif self.target then self.target_ms = self.now + HOLD_MS end
@@ -1168,7 +1250,7 @@ local function frame(self)
     -- somebody else moves them now
     if not fits(self, CHANGE + ERASE * self.shown) then return end
     self:hide()
-    self.host, self.set, self.reading, self.target, self.fought, self.host_zone = room.host, nil, nil, nil, {}, nil
+    self.host, self.set, self.reading, self.target, self.fought = room.host, nil, nil, nil, {}
     give_up(self)
     if room:is_host() then
       self.owes = nil
@@ -1196,7 +1278,13 @@ local function frame(self)
   end
   if self.target and now >= self.target_ms then self.target, self.fresh = nil, true end
   if self.set and now - self.set.at >= SILENT_MS then self.set, self.fresh = nil, true end
-  if hidden then return end -- (what comes meanwhile waits: the newest of it is read when we are back)
+  if hidden then
+    -- (nothing is drawn and nobody runs at us, but who is gone meanwhile must be known when we are back. While a room loads
+    -- it waits: the newest may be of the room we come to.)
+    if bit32.band(bits, LOADING) == 0 then listen(self) end
+    self.target = nil
+    return
+  end
   if self.draws then
     self.draws = false
     if jobs.draw(self) then listen(self) end
@@ -1226,6 +1314,7 @@ function visible:tick(now, state, most)
     if self.behind > PATIENCE then most, self.behind = needs, 0 end
   end
   self.now, self.state, self.most, self.work, self.owed, self.taken, self.big = now, state, most, TICK, 0, 0, 0
+  if self.quiet and not self.on and now >= self.back_ms then give_back(self) end
   if self.stopped or not self.room:joined() or self.room.replaying then return self.work end
   if self.broken then
     if self.owes and say(self, self.owes, STICKY) then self.owes = nil end
