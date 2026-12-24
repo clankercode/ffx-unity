@@ -100,7 +100,7 @@ again on the same connection, it goes on at once.
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
-  after (at most 17,915 in the tests: floods in rooms of 8 and of 16, a whole room walking through a door
+  after (at most 17,942 in the tests: floods in rooms of 8 and of 16, a whole room walking through a door
   together, and a full room left and joined again). Of what waits to be read, only a member's newest update, link state
   and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes
   comes back to its room.
