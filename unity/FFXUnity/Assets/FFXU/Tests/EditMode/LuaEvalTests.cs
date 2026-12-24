@@ -750,7 +750,7 @@ namespace FFXU.Tests
         public void AnInstructionLimitStopSaysWhichLimitStoppedIt()
         {
             // Lane B545: an eval budget could run out of its instruction limit first (a tight loop reaches a mod's
-            // limit in about 0.7 s) and then said it had run out of time. The stop names its limit now.
+            // limit in about half a second) and then said it had run out of time. The stop names its limit now.
             var budget = new ModBudget();
             var script = new Script();
             script.AttachDebugger(budget);
