@@ -107,6 +107,7 @@ namespace FFXU.Interop
         {
             if (_game == IntPtr.Zero) return "game is not running";
             try { return ReadText((b, n) => ffxu_field_warp(_game, room, entrance, b, n)) is { Length: > 0 } why ? why : null; }
+            catch (InvalidOperationException e) { return e.Message; } // -1: the native side failed
             catch (EntryPointNotFoundException) { return "this FFXU's native library is older"; }
         }
 

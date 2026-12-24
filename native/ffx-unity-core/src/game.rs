@@ -1747,12 +1747,12 @@ fn run_game(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A game without a host (nothing started): `set_speed` then only stores the request and publishes it to a movie's
     /// cap and the mix's stretch.
-    fn unstarted_game() -> Game {
+    pub(crate) fn unstarted_game() -> Game {
         Game {
             bridge: Arc::new(Bridge::default()),
             shared: Arc::default(),
