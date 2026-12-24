@@ -21,6 +21,8 @@ namespace FFXU.Tests
             ModUiColor.Window, ModUiColor.Section, ModUiColor.Control, ModUiColor.ControlHover, ModUiColor.Button,
             ModUiColor.ButtonHover, ModUiColor.ButtonPressed, ModUiColor.Primary, ModUiColor.PrimaryHover, ModUiColor.PrimaryPressed,
             ModUiColor.Danger, ModUiColor.DangerHover, ModUiColor.DangerPressed, ModUiColor.Selected, ModUiColor.Track,
+            ModUiColor.Card, ModUiColor.CardHighlight, ModUiColor.CardSelected, ModUiColor.Chip, ModUiColor.ChipMuted,
+            ModUiColor.Tab, ModUiColor.TabActive, ModUiColor.TabDisabled, ModUiColor.TableHead, ModUiColor.TableStripe,
         };
         private static readonly ModUiColor[] Words =
         {
@@ -127,6 +129,55 @@ namespace FFXU.Tests
                     Assert.That(dim, Is.LessThan(Contrast(look[ModUiColor.Text], look[on])), "dimmer than what works");
                 }
             }
+        }
+
+        // Item 1 of lane ui-api66-wire: cards, chips, tabs and a table's stripes had the Remastered colours in both looks.
+        [Test]
+        public void CardsChipsTabsAndTablesHaveAColumnForEachLook()
+        {
+            foreach (var part in new[] { ModUiColor.Card, ModUiColor.CardHighlight, ModUiColor.CardSelected, ModUiColor.CardOutline, ModUiColor.Chip,
+                ModUiColor.ChipMuted, ModUiColor.ChipOutline, ModUiColor.ChipMutedOutline, ModUiColor.Tab, ModUiColor.TabActive, ModUiColor.TabDisabled,
+                ModUiColor.TableHead, ModUiColor.TableStripe, ModUiColor.RowLine })
+                Assert.That((Color32)ModUiTheme.Classic[part], Is.Not.EqualTo((Color32)ModUiTheme.Remastered[part]), part.ToString());
+            foreach (var look in Looks)
+            {
+                foreach (var word in new[] { ModUiColor.Text, ModUiColor.Muted, ModUiColor.Accent, ModUiColor.Gold })
+                    foreach (var on in new[] { ModUiColor.Card, ModUiColor.CardHighlight, ModUiColor.CardSelected, ModUiColor.Chip, ModUiColor.ChipMuted,
+                        ModUiColor.Tab, ModUiColor.TabActive, ModUiColor.TableStripe, ModUiColor.TableHead })
+                        Assert.That(Contrast(look[word], look[on]), Is.GreaterThanOrEqualTo(4.5), $"{Name(look)}: {word} on {on}");
+                Assert.That((Color32)look[ModUiColor.CardSelected], Is.Not.EqualTo((Color32)look[ModUiColor.Card]), Name(look));
+                Assert.That((Color32)look[ModUiColor.TabActive], Is.Not.EqualTo((Color32)look[ModUiColor.Tab]), Name(look));
+                Assert.That((Color32)look[ModUiColor.TableStripe], Is.Not.EqualTo((Color32)look[ModUiColor.Window]), Name(look) + ": a stripe is seen");
+            }
+        }
+
+        // A colour a mod named is kept as its name, so the same window has the other look's when the player presses F7.
+        [Test]
+        public void ANamedColourIsKeptAsItsNameAndAHexColourAsItIs()
+        {
+            foreach (string name in ModColors.Names.Split(new[] { ", " }, StringSplitOptions.None))
+            {
+                Assert.That(ModUiTheme.TryPaint(name, out uint kept), Is.True, name);
+                Assert.That(kept, Is.Not.EqualTo(0u), name + ": 0 is no colour at all");
+                foreach (var look in Looks)
+                {
+                    Assert.That(look.TryColor(name, out var named), Is.True);
+                    Assert.That(look.Paint(kept), Is.EqualTo(named), Name(look) + ": " + name);
+                }
+            }
+            foreach (var (hex, color) in new[] { ("#f3c787", new Color32(0xf3, 0xc7, 0x87, 0xff)), ("#12345678", new Color32(0x12, 0x34, 0x56, 0x78)) })
+            {
+                Assert.That(ModUiTheme.TryPaint(hex, out uint kept), Is.True);
+                foreach (var look in Looks) Assert.That((Color32)look.Paint(kept), Is.EqualTo(color), hex);
+            }
+            // a hex colour nobody can see is still no name
+            foreach (string clear in new[] { "#00000000", "#00000100", "#00000200", "#00000c00", "#ffffff00" })
+            {
+                Assert.That(ModUiTheme.TryPaint(clear, out uint kept), Is.True, clear);
+                Assert.That(kept, Is.Not.EqualTo(0u), clear);
+                foreach (var look in Looks) Assert.That(look.Paint(kept).a, Is.EqualTo(0f), clear);
+            }
+            foreach (string bad in new[] { "purple", "#12", "", null }) Assert.That(ModUiTheme.TryPaint(bad, out _), Is.False, bad ?? "null");
         }
 
         [Test]
