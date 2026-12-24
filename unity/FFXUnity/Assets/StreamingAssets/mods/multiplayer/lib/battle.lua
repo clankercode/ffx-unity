@@ -368,7 +368,7 @@ end
 
 local function new_battle(self, id, host)
   return { id = id, host = host, turn = 0, since = self.ms, gone = {}, names = {}, given = {}, held = {}, near = {}, row = {},
-    watching = {}, ledger = Turns.ledger() }
+    watching = {}, told = {}, ledger = Turns.ledger() } -- told: which splits were said
 end
 
 -- The seats are known: who takes part, and the turn's limit.
@@ -672,7 +672,9 @@ function event.ended(self, b, e)
     -- (a save was loaded here, or the title: the others play on, and how theirs ends is nothing to compare with)
     self:tell(EVERYONE, { kind = "dropped", battle = b.id, reason = Proto.LEFT, detail = 0 })
     hash = 0
-  elseif b.over and b.over_hash ~= 0 and hash ~= 0 and b.over_hash ~= hash then self:split(b, true) end
+  elseif b.over and b.over_hash ~= 0 and hash ~= 0 and b.over_hash ~= hash and not next(b.told) then
+    self:ended_apart(b.id)
+  end
   self.last = { id = b.id, host = b.host, hash = hash, result = result }
   self.now = nil
   self:follow()
@@ -755,6 +757,7 @@ function hear.seat(self, b, from, m)
   b.watching[m.from], b.watching[m.to] = true, nil
   local n = b.seats:move(m.from, m.to)
   b.gone[m.from], b.rows = nil, nil
+  if m.from ~= me then b.ledger:forget(m.from) end
   if n == 0 then return end
   self.log(string.format("battle %08x: %s plays for %s", b.id, b.names[m.to], b.names[m.from] or m.from))
   if m.from == me then self.say("You were too late: the host plays for you, and you watch.") end
@@ -774,7 +777,7 @@ end
 function battle:afterwards(from, m)
   local last = self.last
   if not last or m.battle ~= last.id or from ~= last.host or m.kind ~= "end" then return end
-  if m.hash ~= 0 and last.hash ~= 0 and m.hash ~= last.hash then self:split(last, true) end
+  if m.hash ~= 0 and last.hash ~= 0 and m.hash ~= last.hash then self:ended_apart(last.id) end
   self.last = nil
 end
 
@@ -793,15 +796,26 @@ function battle:departed(b, id, why)
   self.changed()
 end
 
--- The games are not the same any more. Nothing can mend that, so it is said, once, and played on.
-function battle:split(b, after)
-  if b.told then return end
-  b.told = true
-  local s = b.ledger and b.ledger.split
-  local where = after and "in the save after it" or "at turn " .. s.turn .. " with " .. (b.names[s.id] or s.id)
-  self.log(string.format("battle %08x: DESYNC %s", b.id, where))
-  self.say(after and "The games ended this battle differently: the host's result counts."
-    or "Out of step since turn " .. s.turn .. ": the games no longer show the same battle. The host's result counts.")
+-- The games are not the same any more. Nothing can mend that, so it is said, once for each player and turn, and played on.
+function battle:split(b)
+  local told, l = b.told, b.ledger
+  for _, id in ipairs(l.news) do
+    if not told[id] then
+      local turn = l.splits[id]
+      told[id] = true
+      self.log(string.format("battle %08x: DESYNC at turn %d with %s", b.id, turn, b.names[id] or id))
+      if not told["turn " .. turn] then
+        told["turn " .. turn] = true
+        self.say("Out of step since turn " .. turn .. ": the games no longer show the same battle. The host's result counts.")
+      end
+    end
+  end
+  l.news = {}
+end
+
+function battle:ended_apart(id)
+  self.log(string.format("battle %08x: DESYNC in the save after it", id))
+  self.say("The games ended this battle differently: the host's result counts.")
 end
 
 -- The shared battle is over for this game; FFXU plays it to its end with every seat ours, and a guest gets its save back.

@@ -1875,5 +1875,24 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t.Players.All(p => p.Game.Role != null), "both are armed", 200);
             t.Until(() => t["Tidus"].Text.Contains("Battles are shared."), "and he sees it", 60);
         }
+
+        /// <summary>Made-up hashes use up no warning: when two honest games drift apart later, both say so (A4).</summary>
+        [Test]
+        public void MadeUpHashesDoNotHideARealSplit()
+        {
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => { p.Game.TurnFrames = 20; if (p.Name == "Wakka") p.Game.SplitAt = 7; });
+            t.Fight();
+            t.Until(() => t["Tidus"].Game.Turn == 3 && t["Wakka"].Game.Turn == 3, "the third turn");
+            t.Relay(7, 0, 3, Small(5, (9u << 16) + 1, 2, 0xBAD));
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends", 8000);
+            t.Frames(20);
+            foreach (string name in new[] { "Tidus", "Wakka" })
+            {
+                Assert.That(t[name].Services.Toasts.Count(x => x.Contains("Out of step since turn 2")), Is.EqualTo(1), t[name].Said);
+                Assert.That(t[name].Services.Toasts.Count(x => x.Contains("Out of step since turn 7")), Is.EqualTo(1), name + ": " + t[name].Said);
+            }
+            Assert.That(t["Tidus"].Log, Does.Contain("DESYNC at turn 7 with Wakka"));
+            Assert.That(t["Wakka"].Log, Does.Contain("DESYNC at turn 7 with Tidus"));
+        }
     }
 }

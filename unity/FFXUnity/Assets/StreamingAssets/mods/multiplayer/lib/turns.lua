@@ -89,20 +89,35 @@ end
 -- ---- are the games still the same? -----------------------------------------------------------------------------------
 
 -- Every game tells the hash of its battle after each turn. Some are ahead, so what comes early waits for our own; nobody
--- can be further ahead than AHEAD turns (which is also as far ahead as a command may be).
+-- can be further ahead than AHEAD turns, nor a command. Each player is compared for themselves: made-up hashes of one hide no split from
+-- another. `split`: the earliest known, { turn, id }; `news`: the ids whose first or an earlier one was just found.
 turns.AHEAD = 1024
 local ledger = {}
 ledger.__index = ledger
 
-function turns.ledger() return setmetatable({ own = {}, early = {}, last = 0, compared = 0, equal = 0 }, ledger) end
+function turns.ledger()
+  return setmetatable({ own = {}, early = {}, splits = {}, news = {}, last = 0, compared = 0, equal = 0 }, ledger)
+end
 
 local function compare(self, id, turn, mine, theirs)
   self.compared = self.compared + 1
   if mine == theirs then self.equal = self.equal + 1 return end
-  if not self.split or turn < self.split.turn then self.split = { turn = turn, id = id } return true end
+  local known = self.splits[id]
+  if known and turn >= known then return false end
+  self.splits[id], self.news[#self.news + 1] = turn, id
+  if not self.split or turn < self.split.turn then self.split = { turn = turn, id = id } end
+  return true
 end
 
--- Our own turn was counted. True when a hash that waited for it shows an earlier split than was known.
+-- A player is out of the battle: what their game shows is no trouble of it any more.
+function ledger:forget(id)
+  self.splits[id], self.early[id], self.split = nil, nil, nil
+  for other, turn in pairs(self.splits) do
+    if not self.split or turn < self.split.turn then self.split = { turn = turn, id = other } end
+  end
+end
+
+-- Our own turn was counted. True when a hash that waited for it shows an earlier split from its player than was known.
 function ledger:mine(turn, hash)
   self.own[turn], self.own[turn - turns.AHEAD], self.last = hash, nil, turn
   local news = false
