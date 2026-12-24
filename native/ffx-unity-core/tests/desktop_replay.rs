@@ -18,6 +18,15 @@
 //! The desktop sends only a hash a turn. Its mod's log, when the battle was recorded with the hash trace on, has the
 //! hashed fields too: named in `FFXU_DESKTOP_REPLAY_TRACE`, its rows are used where they hash to what was sent.
 //!
+//! A proxy that kept no Start's bytes leaves a battle without a beginning. It can be rebuilt from what else is there:
+//! the seed, the rules and the label from the same log, and a dump of the host's save block from before the battle,
+//! named in `FFXU_DESKTOP_REPLAY_BLOCK` as `battle=path`. That is no recording: turn 1's hash must show that it is the
+//! same battle.
+//!
+//! `FFXU_DESKTOP_REPLAY_PROBE=1` asks one question of a battle under ParityV2 that is played without it: is the
+//! monsters' private stream all that is missing? Until a turn is accepted, `brnd[2]`, which their draws come from here,
+//! is what that stream was in the desktop's turn (from the trace). It is no replay, and its table says so.
+//!
 //! Cheats that were on in the desktop game are in no message. `FFXU_DESKTOP_REPLAY_CHEATS` names them, with commas:
 //! `party-invincible`, `always-crit`, `damage-99999`. Each is on for the whole battle; or `name@A-B`, from the update
 //! turn A was accepted in (0: from the start) to the one turn B was (nothing after the dash: to the end).
@@ -33,6 +42,8 @@ use std::time::{Duration, Instant};
 const RECORDING: &str = "FFXU_DESKTOP_REPLAY";
 const TRACE: &str = "FFXU_DESKTOP_REPLAY_TRACE";
 const CHEATS: &str = "FFXU_DESKTOP_REPLAY_CHEATS";
+const DUMP: &str = "FFXU_DESKTOP_REPLAY_BLOCK";
+const PROBE: &str = "FFXU_DESKTOP_REPLAY_PROBE";
 
 const BLOCK: usize = 0x68c0;
 /// The protocol's SeedBlock: 68 words of `brnd`, `rnd`, `rnd2`, `rand_fixed` (u16).
@@ -51,6 +62,7 @@ const RULE_RALLY_CALL: u8 = 0x04;
 const RULE_PURSUERS: u8 = 0x08;
 const RULE_FULL_PARTY: u8 = 0x10;
 const RULE_PVP: u8 = 0x20;
+const RULE_HASH_NO_CUES: u8 = 0x80;
 
 /// Reads a payload from its front; `None` once it is too short.
 struct Reader<'a>(&'a [u8]);
@@ -516,23 +528,25 @@ fn fnv1a(h: u32, bytes: &[u8]) -> u32 {
 }
 
 impl Hashed {
-    /// The tap's own `state` of a turn (`docs/multiplayer-battle-tap.md`).
+    /// The tap's own `state` of a turn (`docs/multiplayer-battle-tap.md`). Under ParityV2 its stream follows: 4 bytes.
     fn of_tap(state: &[u8]) -> Self {
-        let (actors, tail) = state.split_at(state.len() - 3);
+        let tail = if (state.len() - 3).is_multiple_of(1 + FIELDS_LEN) { 3 } else { 7 };
+        let (actors, tail) = state.split_at(state.len() - tail);
         let actors = actors.chunks(1 + FIELDS_LEN).map(|a| (a[0], a[1..].to_vec())).collect();
         Self { actors, rand_fixed: [tail[0], tail[1]], cues: tail[2] }
     }
 
-    /// The per-turn hash without ParityV2's stream.
-    fn hash(&self, no_cues: bool) -> u32 {
+    /// The per-turn hash; `ai`: ParityV2's stream, where the battle has it.
+    fn hash(&self, no_cues: bool, ai: Option<u32>) -> u32 {
         let h = self.actors.iter().fold(2_166_136_261, |h, (_, a)| fnv1a(h, a));
         let h = fnv1a(h, &self.rand_fixed);
-        if no_cues { h } else { fnv1a(h, &[self.cues]) }
+        let h = if no_cues { h } else { fnv1a(h, &[self.cues]) };
+        ai.map_or(h, |ai| fnv1a(h, &ai.to_le_bytes()))
     }
 
     /// The cue count that alone makes this state's hash `hash`, if one does: one in 2^24 by chance.
     fn cues_for(&self, hash: u32) -> Option<u8> {
-        (0..=u8::MAX).find(|&cues| Self { cues, ..self.clone() }.hash(false) == hash)
+        (0..=u8::MAX).find(|&cues| Self { cues, ..self.clone() }.hash(false, None) == hash)
     }
 
     fn differs(&self, other: &Self) -> Vec<String> {
@@ -571,6 +585,15 @@ struct Traced {
     hashed: Hashed,
     /// The random streams when it was hashed.
     brnd: Vec<u32>,
+    /// ParityV2's stream; newer logs have it whatever the rules.
+    ai: Option<u32>,
+}
+
+impl Traced {
+    /// Whether the row is what was hashed to `hash`, under any rules.
+    fn hashes_to(&self, hash: u32) -> bool {
+        [true, false].iter().any(|&n| [None, self.ai].iter().any(|&ai| self.hashed.hash(n, ai) == hash))
+    }
 }
 
 /// `hash trace turn N actor A: [00 E=0000 594=.. ...] [01 ..] brnd= [..] cues=0 fixed=0000`; `fixed` is newer than the
@@ -583,7 +606,7 @@ fn traced(line: &str) -> Option<Traced> {
     let (actors, tail) = rest.split_once("brnd= [")?;
     let (brnd, tail) = tail.split_once(']')?;
     let brnd = brnd.split_whitespace().map(|w| u32::from_str_radix(w, 16).ok()).collect::<Option<Vec<_>>>()?;
-    let mut hashed = Hashed::default();
+    let (mut hashed, mut ai) = (Hashed::default(), None);
     for part in actors.split('[').skip(1) {
         let mut words = part.split(']').next()?.split_whitespace();
         let slot = u8::from_str_radix(words.next()?, 16).ok()?;
@@ -594,11 +617,12 @@ fn traced(line: &str) -> Option<Traced> {
     for word in tail.split_whitespace() {
         match word.split_once('=') {
             Some(("cues", n)) => hashed.cues = n.parse().ok()?,
+            Some(("ai", n)) => ai = Some(u32::from_str_radix(n, 16).ok()?),
             Some(("fixed", n)) => hashed.rand_fixed = u16::from_str_radix(n, 16).ok()?.to_le_bytes(),
             _ => {}
         }
     }
-    Some(Traced { turn, actor, hashed, brnd })
+    Some(Traced { turn, actor, hashed, brnd, ai })
 }
 
 #[test]
@@ -609,14 +633,18 @@ fn a_trace_row_is_what_was_hashed() {
         let fields = [("E", 2), ("594", 8), ("5BC", 2), ("5D0", 8), ("606", 18), ("65C", 8), ("DC8", 1), ("DCC", 3)];
         format!("[{slot:02X}{}] ", fields.map(|(name, n)| f(name, n)).concat())
     };
-    let row = format!("x: hash trace turn 12 actor 20:  {}{}brnd= [0000000a ffffffff] cues=3", actor(0, 1), actor(0x15, 2));
+    let actors = actor(0, 1) + &actor(0x15, 2);
+    let row = format!("x: hash trace turn 12 actor 20:  {actors}brnd= [0000000a ffffffff] cues=3");
     let t = traced(&row).unwrap();
     assert_eq!((t.turn, t.actor, &t.brnd, t.hashed.cues), (12, 20, &vec![10, u32::MAX], 3));
     let bytes = [vec![1; FIELDS_LEN], vec![2; FIELDS_LEN], vec![0, 0]].concat();
     let h = fnv1a(2_166_136_261, &bytes);
-    assert_eq!((t.hashed.hash(true), t.hashed.hash(false)), (h, fnv1a(h, &[3])));
+    assert_eq!((t.hashed.hash(true, None), t.hashed.hash(false, None)), (h, fnv1a(h, &[3])));
+    let ai = traced(&format!("{row} fixed=0000 ai=0a0b0c0d w2=00000001 h=00000002")).unwrap();
+    assert!(ai.hashes_to(fnv1a(h, &[0x0d, 0x0c, 0x0b, 0x0a])) && ai.hashes_to(h) && !t.hashes_to(h ^ 1));
     let tap = [vec![0], vec![1; FIELDS_LEN], vec![0x15], vec![2; FIELDS_LEN], vec![0, 0, 3]].concat();
     assert!(Hashed::of_tap(&tap) == t.hashed);
+    assert!(Hashed::of_tap(&[tap.clone(), vec![9; 4]].concat()) == t.hashed, "with ParityV2's stream");
     assert_eq!(t.hashed.cues_for(fnv1a(h, &[7])), Some(7));
     assert_eq!(t.hashed.cues_for(h ^ 0x100), None);
     let mut other = t.hashed.clone();
@@ -685,6 +713,8 @@ const REFUSED: u32 = 5;
 const READY: u32 = 6;
 const BEGAN: u32 = 7;
 const COMMAND_GIVEN: u32 = 9;
+/// `FFXU_BATTLE_REFUSED_*`: rules this build cannot play by.
+const REFUSED_RULES: i32 = 4;
 /// A seat's owner: another game's player.
 const REMOTE: u8 = 2;
 
@@ -711,7 +741,15 @@ unsafe extern "C" {
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
-    fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
+    fn ffxu_battle_sync_submit(
+        g: *mut Game,
+        battle: u32,
+        turn: u32,
+        actor: u32,
+        block: *const u8,
+        len: u32,
+        gil: i32,
+    ) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut Event, max: u32, lost: *mut u64) -> i32;
 }
 
@@ -865,6 +903,13 @@ impl Play {
         now[0]
     }
 
+    /// Puts `word` into the stream the monsters' draws come from here, before the next update.
+    fn put_stream(&self, word: u32) {
+        let addr = BRND + 4 * COSMETIC as u32;
+        assert_eq!(unsafe { ffxu_eval_write(self.0, addr, word.to_le_bytes().as_ptr(), 4) }, 1);
+        self.wait(20, "the probe's write", || self.brnd()[COSMETIC] == word);
+    }
+
     /// Turns the cheats of turn `turn` on or off, before the next update.
     fn cheat(&self, cheats: &[Cheat], turn: u32) {
         for c in cheats {
@@ -917,13 +962,22 @@ fn streams(a: &[u32], b: &[u32]) -> Vec<usize> {
 impl Play {
     /// Drives the battle up to its first update, with every party seat played elsewhere and every command of the
     /// recording waiting for its turn.
-    fn begin(&self, s: &DesktopStart, commands: &[DesktopCommand]) {
+    /// The rules it is played by: a build without ParityV2 plays without it, and says so.
+    fn begin(&self, s: &DesktopStart, commands: &[DesktopCommand]) -> u8 {
         assert_eq!(unsafe { ffxu_battle_sync_arm(self.0, 1, 0) }, 1);
         let mut seats = [0u8; 0x1c];
         seats[..0x12].fill(REMOTE);
         assert_eq!(unsafe { ffxu_battle_sync_seats(self.0, seats.as_ptr(), 0x1c) }, 1);
-        let start = driven(s);
-        let said = unsafe { ffxu_battle_sync_drive_start(self.0, &start, s.block.as_ptr(), BLOCK as u32, 0) };
+        let mut start = driven(s);
+        let ask = |start: &Start| unsafe {
+            ffxu_battle_sync_drive_start(self.0, start, s.block.as_ptr(), BLOCK as u32, 0)
+        };
+        let mut said = ask(&start);
+        if said == REFUSED_RULES && s.rules & RULE_PARITY_V2 != 0 {
+            start.rules &= !u32::from(RULE_PARITY_V2);
+            eprintln!("  no ParityV2 in this build (lane B612): played under rules {:#04x}", start.rules);
+            said = ask(&start);
+        }
         assert_eq!(said, 0, "the drive refused the Start (rules {:#04x})", s.rules);
         self.step_until(3000, "the driven battle's start", || {
             let refused = self.told(REFUSED);
@@ -948,6 +1002,7 @@ impl Play {
         }
         assert_eq!(unsafe { ffxu_battle_sync_go(self.0) }, 1);
         self.step_until(600, "the battle after Go", || !self.told(BEGAN).is_empty());
+        start.rules as u8
     }
 }
 
@@ -965,12 +1020,73 @@ fn tapped(path: &Path) -> Vec<(u32, u32, u32, Hashed)> {
 
 /// The desktop's own state in turn `turn`, where the trace has a row that hashes to what the desktop sent.
 fn desktop_state(trace: &[Traced], turn: u32, hash: u32) -> Option<&Traced> {
-    trace.iter().find(|t| t.turn == turn && [true, false].iter().any(|&n| t.hashed.hash(n) == hash))
+    trace.iter().find(|t| t.turn == turn && t.hashes_to(hash))
 }
 
-fn read_trace() -> Vec<Traced> {
-    let Some(path) = std::env::var_os(TRACE).filter(|p| !p.is_empty()) else { return Vec::new() };
-    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{TRACE}: {e}")).lines().filter_map(traced).collect()
+fn trace_text() -> String {
+    let Some(path) = std::env::var_os(TRACE).filter(|p| !p.is_empty()) else { return String::new() };
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{TRACE}: {e}"))
+}
+
+/// The seed a host's log has of battle `id`'s Start, as its SeedBlock, with the label and the rules:
+/// `host starts 0xLABEL (..` and then `battle seed trace battle=N start host-snapshot rules=R brnd=[..] rnd=.. rnd2=..
+/// fixed=..`.
+fn logged_start(log: &str, id: u32) -> Option<(u32, u8, Vec<u8>)> {
+    let hex = |s: &str| u32::from_str_radix(s, 16).ok();
+    let head = format!("battle seed trace battle={id} start host-snapshot rules=");
+    let mut label = None;
+    for line in log.lines() {
+        if let Some((_, rest)) = line.split_once("host starts 0x") {
+            // `LABEL (Scripted, rules=3) ..`: any other flag says there is more in the Start than the log tells
+            let (at, flags) = rest.split_once(" (")?;
+            let known = flags.split(')').next()?.split(", ").all(|f| f == "Scripted" || f.starts_with("rules="));
+            label = hex(at).filter(|_| known);
+        }
+        let Some((_, rest)) = line.split_once(&head) else { continue };
+        let (rules, rest) = rest.split_once(" brnd=[")?;
+        let (words, tail) = rest.split_once(']')?;
+        let mut seed = Vec::new();
+        for w in words.split_whitespace() {
+            seed.extend(hex(w)?.to_le_bytes());
+        }
+        let of = |name: &str| tail.split_whitespace().find_map(|w| w.strip_prefix(name)).and_then(hex);
+        seed.extend(of("rnd=")?.to_le_bytes());
+        seed.extend(of("rnd2=")?.to_le_bytes());
+        seed.extend(&of("fixed=")?.to_le_bytes()[..2]);
+        return (seed.len() == SEED).then_some((label?, rules.parse().ok()?, seed));
+    }
+    None
+}
+
+/// Battle `id`'s Start put together from the log and a dump ([`DUMP`]). What neither tells is as in every Start of the
+/// recordings that kept theirs: no forced first strike, the encounter's bytes 0.
+fn rebuilt(id: u32) -> Option<DesktopStart> {
+    let named = std::env::var(DUMP).ok().filter(|v| !v.is_empty())?;
+    let (battle, path) = named.split_once('=').unwrap_or_else(|| panic!("{DUMP}: battle=path"));
+    if u32::from_str_radix(battle, 16) != Ok(id) {
+        return None;
+    }
+    let block = std::fs::read(path).unwrap_or_else(|e| panic!("{DUMP}: {e}"));
+    assert_eq!(block.len(), BLOCK, "{DUMP}: no save block");
+    let logged = logged_start(&trace_text(), id);
+    let (label, rules, seed) = logged.unwrap_or_else(|| panic!("{TRACE}: no Start of {id:08x} that can be rebuilt"));
+    Some(DesktopStart { label, flags: 0x02, rules, seed, block, encounter: [0, 0] })
+}
+
+#[test]
+fn a_logged_start_is_read() {
+    let words = |from: u32| (from..from + 68).map(|w| format!("{w:08x}")).collect::<Vec<_>>().join(" ");
+    let start = |id: u32, from| {
+        let seed = format!("brnd=[{}] rnd=0000000a rnd2=0000000b fixed=1234", words(from));
+        format!("x: host starts 0x00DD000{id} (Scripted) seed 0 for 1 guest(s)\n")
+            + &format!("x: battle seed trace battle={id} start host-snapshot rules=131 {seed}\n")
+    };
+    let log = start(1, 100) + &start(2, 200);
+    let (label, rules, seed) = logged_start(&log, 2).unwrap();
+    assert_eq!((label, rules, seed.len()), (0x00dd_0002, 0x83, SEED));
+    assert_eq!((&seed[..4], &seed[272..]), (&[200, 0, 0, 0][..], &[10, 0, 0, 0, 11, 0, 0, 0, 0x34, 0x12][..]));
+    assert!(logged_start(&log, 3).is_none());
+    assert!(logged_start(&log.replace("(Scripted)", "(Scripted, Rally, rules=7)"), 2).is_none());
 }
 
 /// The battle's turns as its host hashed them: the player who sent the Start's battle number (its high half).
@@ -984,8 +1100,14 @@ const QUIET: u32 = 3000;
 
 impl Play {
     /// Plays on until `turns` turns were accepted, the battle ends or nothing happens any more; why it stopped.
-    /// `streams` gets the random streams after each turn's update.
-    fn play_on(&self, turns: u32, cheats: &[Cheat], streams: &mut BTreeMap<u32, Vec<u32>>) -> &'static str {
+    /// `streams` gets the random streams after each turn's update; `probe`: the desktop's private stream by turn.
+    fn play_on(
+        &self,
+        turns: u32,
+        cheats: &[Cheat],
+        probe: &BTreeMap<u32, u32>,
+        streams: &mut BTreeMap<u32, Vec<u32>>,
+    ) -> &'static str {
         let (mut last, mut quiet) = (0, 0);
         self.cheat(cheats, 0);
         loop {
@@ -1003,6 +1125,9 @@ impl Play {
             }
             quiet = if s.turn == last { quiet + 1 } else { 0 };
             last = s.turn;
+            if let Some(&word) = probe.get(&(s.turn + 1)) {
+                self.put_stream(word);
+            }
             self.step();
         }
     }
@@ -1016,14 +1141,24 @@ struct Pair<'a> {
     desktop: Option<&'a Traced>,
     /// The random streams that differ after its update.
     streams: Option<Vec<usize>>,
+    /// The desktop's rules, where they have ParityV2 and this game played without it.
+    without_v2: Option<u8>,
 }
 
 impl Pair<'_> {
     /// Equal; or equal but for the command cue count, with the desktop's.
     fn verdict(&self) -> Result<Option<u8>, &'static str> {
-        let (Some(expected), Some((_, _, got, state))) = (self.expected, self.here) else { return Err("one side only") };
+        let (Some(expected), Some((_, _, got, state))) = (self.expected, self.here) else {
+            return Err("one side only");
+        };
         if expected == *got {
             return Ok(None);
+        }
+        // its stream is hashed and is not here: with the desktop's own the rest of the hash is still compared
+        if let Some(rules) = self.without_v2 {
+            let ai = self.desktop.and_then(|d| d.ai).ok_or("no stream to compare with")?;
+            let same = state.hash(rules & RULE_HASH_NO_CUES != 0, Some(ai)) == expected;
+            return if same { Ok(None) } else { Err("DIFFERS") };
         }
         state.cues_for(expected).map(Some).ok_or("DIFFERS")
     }
@@ -1038,6 +1173,7 @@ impl Pair<'_> {
             or(self.expected.map(|h| format!("{h:08x}"))),
             or(self.here.map(|h| format!("{:08x}", h.2))),
             match self.verdict() {
+                Ok(None) if self.without_v2.is_some() => "equal, with the desktop's stream".to_owned(),
                 Ok(None) => "equal".to_owned(),
                 Ok(Some(n)) => format!("cue count only: {n}, here {}", self.here.unwrap().3.cues),
                 Err(why) => why.to_owned(),
@@ -1053,34 +1189,56 @@ fn play(id: u32, folder: &Path) {
     let b = &r.battles[&id];
     let hashes = host_hashes(id, b);
     let p = Play::boot(folder);
-    p.begin(b.start.as_ref().unwrap(), &b.commands);
+    let start = b.start.clone().or_else(|| rebuilt(id)).unwrap();
+    if b.start.is_none() {
+        let (label, rules) = (start.label, start.rules);
+        eprintln!("  REBUILT Start of {id:08x}: label {label:08x}, rules {rules:#04x}: from a log and a dump");
+    }
+    let rules = p.begin(&start, &b.commands);
+    let without_v2 = (rules != start.rules).then_some(start.rules);
     let cheats = Cheat::read(&std::env::var(CHEATS).unwrap_or_default());
     let mut brnd = BTreeMap::new();
-    let why = p.play_on(hashes.last().unwrap().0, &cheats, &mut brnd);
+    let trace: Vec<_> = trace_text().lines().filter_map(traced).collect();
+    let probed = without_v2.is_some() && std::env::var(PROBE).is_ok_and(|v| v == "1");
+    let asked = hashes.iter().filter(|_| probed);
+    let probe = asked.filter_map(|&(turn, hash)| Some((turn, desktop_state(&trace, turn, hash)?.ai?))).collect();
+    let why = p.play_on(hashes.last().unwrap().0, &cheats, &probe, &mut brnd);
     // a cheat that is on to the end took, and nothing of the game's put it out
     assert!(cheats.iter().all(|c| p.byte(c.addr) == u8::from(c.off.is_none())), "a cheat did not take");
     let given = p.told(COMMAND_GIVEN).iter().filter(|e| e.c == 1).count();
     p.stop();
     let own = tapped(Path::new(&std::env::var_os("FFXU_BATTLE_TAP_RECORD").unwrap()));
-    let trace = read_trace();
     let last = own.len().max(hashes.last().unwrap().0 as usize) as u32;
     let pairs = (1..=last).map(|turn| {
         let expected = hashes.iter().find(|h| h.0 == turn).map(|h| h.1);
         let desktop = expected.and_then(|h| desktop_state(&trace, turn, h));
         let streams = desktop.zip(brnd.get(&turn)).map(|(d, here)| streams(&d.brnd, here));
-        Pair { turn, expected, here: own.iter().find(|t| t.0 == turn), desktop, streams }
+        Pair { turn, expected, here: own.iter().find(|t| t.0 == turn), desktop, streams, without_v2 }
     });
     let pairs: Vec<_> = pairs.collect();
+    if probed {
+        eprintln!("PROBE, no replay: brnd[{COSMETIC}] is the desktop's private stream before {} turns", probe.len());
+    }
     eprintln!("BATTLE {id:08x}: {why}; {given} of {} commands given", b.commands.len());
-    eprintln!("| turn | actor, desktop | actor, here | expected | got | | streams apart |\n|---|---|---|---|---|---|---|");
+    eprintln!("| turn | actor, desktop | actor, here | expected | got | | streams apart |");
+    eprintln!("|---|---|---|---|---|---|---|");
     pairs.iter().for_each(Pair::tell);
     let hashes_equal = pairs.iter().take_while(|p| p.verdict() == Ok(None)).count();
     let states_equal = pairs.iter().take_while(|p| p.verdict().is_ok()).count();
-    eprintln!(
-        "VERDICT {id:08x}: {} recorded turns; the first {hashes_equal} hashes are equal, and the first {states_equal} \
-         turns but for the command cue count",
-        hashes.len()
-    );
+    if b.start.is_none() && hashes_equal == 0 {
+        eprintln!("VERDICT {id:08x}: not comparable: the rebuilt Start is not this battle's");
+        return;
+    }
+    let how = match (probed, without_v2) {
+        (true, _) => " (PROBE; the hash is compared with the desktop's stream in it)",
+        (_, Some(_)) => " (without ParityV2; the hash is compared with the desktop's stream in it)",
+        _ => "",
+    };
+    let all = hashes.len();
+    eprintln!("VERDICT {id:08x}: the first {hashes_equal} of {all} turns are equal{how}");
+    if states_equal != hashes_equal {
+        eprintln!("  the first {states_equal} but for the command cue count");
+    }
     // read after the turn's update here, at the hash there: what the rest of that update draws is apart for one turn
     let apart = |p: &Pair| p.streams.as_ref().is_some_and(|s| s.iter().any(|&k| k != COSMETIC));
     let seen = pairs[..states_equal].iter().filter(|p| p.streams.is_some()).count();
@@ -1116,12 +1274,11 @@ impl Drop for Private {
 }
 
 /// Why a battle cannot be played here, if it cannot.
-fn not_comparable(b: &Shared) -> Option<&'static str> {
-    match &b.start {
+fn not_comparable(b: &Shared, start: Option<&DesktopStart>) -> Option<&'static str> {
+    match start {
         None => Some("its Start's bytes were not recorded"),
         Some(s) if s.rules & RULE_PVP != 0 => Some("a duel"),
-        Some(s) if s.rules & RULE_PARITY_V2 != 0 => Some("ParityV2, which this build does not have (lane B612)"),
-        Some(s) if s.rules & (RULE_RALLY_CALL | RULE_PURSUERS | RULE_FULL_PARTY) != 0 => Some("late members or pursuers"),
+        Some(s) if s.rules & (RULE_RALLY_CALL | RULE_PURSUERS | RULE_FULL_PARTY) != 0 => Some("late members"),
         Some(s) if s.flags & FLAG_RALLY != 0 => Some("late members"),
         Some(_) if b.hashes.is_empty() => Some("no hashes"),
         Some(_) => None,
@@ -1140,7 +1297,8 @@ fn a_desktop_battle_is_played_again() {
         return;
     }
     for (id, b) in &read_recording(&path).battles {
-        if let Some(why) = not_comparable(b) {
+        let rebuilt = rebuilt(*id).filter(|_| b.start.is_none());
+        if let Some(why) = not_comparable(b, b.start.as_ref().or(rebuilt.as_ref())) {
             eprintln!("VERDICT {id:08x}: not comparable: {why}");
             continue;
         }
