@@ -30,7 +30,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModBattleSync,
         IModFieldActors
 {
         public static ModRuntime Instance { get; private set; }
@@ -579,6 +579,7 @@ namespace FFXU.Modding
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
+            _host.PollBattle(); // lane B611: the shared battle, likewise
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -2522,6 +2523,25 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
         public Net.NetAddress NetRelay(out string why) =>
             Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
+
+        /// <summary>API 61 (lane B611): what of FFXU itself changes battles now, or null.</summary>
+        public string BattleChanger()
+        {
+            if (GameHost.Instance?.View?.Current is { } s)
+            {
+                if (s.Boosters.Powerup) return "Supercharge is on";
+                if (s.Boosters.AutoBattle) return "the auto-battle is on";
+            }
+            return ModHost.FileModConflict(FfxGame.FileModsSummary());
+        }
+
+        /// <summary>API 61 (lane B611): the sharing ends here; a guest's own save comes back once the battle is over.</summary>
+        public void EndSharedBattle()
+        {
+            if (GameHost.Instance?.Game is not { } game) return;
+            game.ArmBattleSync(false);
+            if (game.SaveBorrowed) game.RequestSaveAbort();
+        }
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)

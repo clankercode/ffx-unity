@@ -33,6 +33,7 @@ namespace FFXU.Modding
         // 60 B600 mp-figures (ffxu.field.figure), 61 mp-battle-api, 62 mp-world-marks, 63 mp-encounters, 64 mp-overdrive,
         // 65 B609 mp-place (ffxu.state.place, place_changed). Tests pin CurrentApi with >=, so lanes
         // may land out of order; on a merge CurrentApi is the larger side.
+        // 61 B611 (mp-battle-api: ffxu.battle_sync, battles shared with other players' games; shared_battle = true in mod.toml),
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
         public const int CurrentApi = 65;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
@@ -54,6 +55,9 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): the mod asks for the network (<c>ffxu.net</c>). It gets it only while
         /// Settings › Mods › "Allow network mods" is on.</summary>
         public bool Net;
+        /// <summary>API 61 (lane B611): the mod asks to share battles with other players' games (<c>ffxu.battle_sync</c>),
+        /// where a guest plays on the host's save. Refused without <see cref="Net"/>, and under the same player's switch.</summary>
+        public bool SharedBattle;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 
         /// <summary>Whether <paramref name="id"/> is a valid mod id (lowercase letters, digits, - and _; 64 at most).</summary>
@@ -107,6 +111,12 @@ namespace FFXU.Modding
             {
                 if (net is not bool netOn) { error = "mod.toml: 'net' must be true or false"; return null; }
                 m.Net = netOn;
+            }
+            if (toml.TryGetValue("shared_battle", out var shared)) // lane B611
+            {
+                if (shared is not bool sharedOn) { error = "mod.toml: 'shared_battle' must be true or false"; return null; }
+                if (sharedOn && !m.Net) { error = "mod.toml: 'shared_battle' needs net = true"; return null; }
+                m.SharedBattle = sharedOn;
             }
             m.Authors = ReadAuthors(toml, strict: true, out error);
             if (error != null) return null;
