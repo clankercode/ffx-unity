@@ -456,7 +456,7 @@ int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
 /* Room `room`'s random battles as the game's own tables have them now, as JSON: {"ready":false} before they are read
  * or without the archive, else "ready", "map" (the encounter map, 0 for a room without random battles) and "groups",
  * each "map" (its battle map word), "rate", "level" and "formations" ("id", "weight": the one in use on the map the game
- * rolls by now, else the shipped default). */
+ * rolls by now, else the shipped default). Returns the UTF-8 length, -1 on an error. */
 int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
 /* Whether the game's own tables have the battle `label` (map << 16 | formation): 1 yes, 0 no, -1 when nobody can tell
  * (no running game, or its tables are not read yet). Ask it for every label another player sent, before a
@@ -464,7 +464,8 @@ int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap)
  * one yet: this is for the battle drive to come, lane B611.) */
 int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
 /* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title,
- * opening or game over screen, none of the leftover rooms 0 to 2, and only an entrance the room's own event script has.
+ * opening or game over screen, none of the leftover rooms (0 to 2, 230, 240, 321, 352), not the dead end 365, and only an
+ * entrance the room's own event script has.
  * 0 (empty text) when asked for, else the UTF-8 length of the reason why not, -1 on an error. */
 int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf, uint32_t cap);
 
