@@ -449,6 +449,8 @@ local LOOK_MS, SOON_MS, SETTINGS_MS, AGAIN_MS, ZONE_MS = 500, 100, 250, 2000, 50
 local GRACE_MS = 5000
 -- A battle that was asked for and does not begin in this time will not.
 local BEGIN_MS = 10000
+-- The messages of so many who are no members (yet) are kept.
+local STRANGERS = 8
 -- A model or a map that had no room is asked again after this long.
 local REFUSED_MS = 10000
 local STICKY, OTHERS = 1, 0
@@ -460,17 +462,20 @@ local REVEAL2, KEPT2 = 110 * 110, 140 * 140
 -- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them). TICK: any tick. LOOK: at
 -- the rules, and that a member; SETTINGS: read anew, and that a byte. ZONING: the zone read. ROUND: a round begun, and that a
 -- member; MOVE: a fiend moved, and that a player; GROW: a new one. ROW: a fiend written; SAY: a message sent. OPEN: one
--- opened; READ: a fiend read. SCAN: a fiend looked at for drawing; PICK: who of them is drawn, and that each; DRAW: one
+-- opened; READ: a fiend read. SCAN: a fiend looked at for drawing; PICK: who of them is drawn, and that each chosen and each shown; DRAW: one
 -- drawn; ERASE: one taken away. FIGHT: a battle asked for. CHANGE: another room of the game or another host.
--- BEGIN: a Set to write or a look at whom to draw begun.
+-- BEGIN: a Set to write or a look at whom to draw begun. OFFER: a message taken in.
 local TICK, LOOK, LOOK_EACH, SETTINGS, SETTINGS_BYTE, ZONING = 720, 420, 100, 1100, 0.8, 4000
-local ROUND, ROUND_EACH, MOVE, MOVE_EACH, GROW = 350, 270, 620, 40, 1000
+local ROUND, ROUND_EACH, MOVE, MOVE_EACH, GROW = 350, 270, 600, 30, 1000
 local ROW, SAY, OPEN, READ = 190, 350, 820, 190
-local SCAN, PICK, PICK_EACH, DRAW, ERASE, FIGHT, CHANGE = 120, 360, 60, 420, 130, 700, 420
-local BEGIN = 120
+local SCAN, PICK, PICK_EACH, PICK_SHOWN, DRAW, ERASE, FIGHT, CHANGE = 120, 420, 50, 25, 420, 130, 700, 420
+local BEGIN, OFFER = 150, 45
 -- What a tick may take when its caller does not say. It is also the least that some frame must give it now and then: settings
 -- of 4 KiB are read in one go, and so is a zone (`owed` asks for it).
 fiends.WORK = 5500
+-- Then what was taken in since the last tick counts too, all over FEW, but so much is always left, and what is done at once and found no
+-- room gets it after so many ticks at the latest.
+local LEAST, PATIENCE, FEW = 1500, 3, 30
 
 -- So many formations of a room are looked at, over all its groups.
 local MOST_LOOKED = 32
@@ -523,7 +528,7 @@ end
 
 -- Nothing of a room of players is known.
 function visible:forget()
-  self.inbox, self.orders, self.taken, self.senders = {}, {}, 0, 0
+  self.inbox, self.taken, self.strangers, self.big, self.behind = {}, 0, 0, 0, 0
   self.absent, self.rules, self.settings_ms, self.fought, self.mine, self.draws = {}, nil, 0, {}, {}, false
   self.broken, self.refused_why, self.look_ms, self.looked_ms, self.ask_ms, self.owes, self.here = nil, nil, 0, -math.huge, 0, nil, nil
 end
@@ -768,16 +773,19 @@ function visible:event(name, id)
     off(self)
     self:forget()
   elseif name == "member_left" then
-    if self.inbox[id] then self.inbox[id], self.orders[id], self.senders = nil, nil, self.senders - 1 end
+    if self.inbox[id] and self.inbox[id].stranger then self.strangers = self.strangers - 1 end
+    self.inbox[id] = nil
     self.absent[id] = nil
   elseif name == "member_joined" then self.said_zone = nil end -- (the relay kept our last Set for them, not the zone)
   -- (soon, but not on every frame of a flood)
   self.look_ms = math.min(self.look_ms, self.looked_ms + SOON_MS)
 end
 
+-- Is there room for something that is done at once? If not, one of the next ticks makes it (`big`), or a flood could
+-- keep it out for ever.
 local function fits(self, price)
   if self.work + price > self.most then
-    self.owed = self.owed + price
+    self.owed, self.big = self.owed + price, math.max(self.big, price)
     return false
   end
   self.work = self.work + price
@@ -991,7 +999,7 @@ function jobs.draw(self)
     local left = #p.list - p.i
     local n = share(self, SCAN, left)
     if n > 0 then scan(self, p, n) end
-    if n < left or not fits(self, PICK + PICK_EACH * (#p.chosen + self.shown)) then return false end
+    if n < left or not fits(self, PICK + PICK_EACH * #p.chosen + PICK_SHOWN * self.shown) then return false end
     pick(self, p)
     p.i = 0
   end
@@ -1023,29 +1031,39 @@ function jobs.draw(self)
   return true
 end
 
+-- The kind of a Relayed on this channel by its length, for the lengths no other kind has: a look at the text costs by it.
+local KINDS = {}
+for n = 2, fiends.FIENDS do KINDS[27 + HEAD + EACH * n], KINDS[27 + HEAD + EACH * n + 4] = SET, TARGETED end
+-- The lengths at which the text must be looked at, and the kinds somebody waits for.
+local SHORT, HEARD = {}, { [SET] = SET, [TARGETED] = TARGETED, [ZONE] = ZONE, [CARRY] = CARRY }
+for size = 28, 65 do SHORT[size] = true end
+
 -- A message on channel 4 as it comes: the whole Relayed and whom it is from. The newest of each kind and member waits to be
--- read, and the older one is gone, so a flood costs no more than this look: by the length where that alone tells the kind,
--- since a look at the text costs by its length.
+-- read, and the older one is gone, so a flood costs no more than this look.
 function visible:offer(from, body)
-  local size, kind = #body, nil
-  if size > 65 then
-    local rest = size % EACH
-    if size > fiends.MOST then return
-    elseif rest == 3 then kind = SET
-    elseif rest == 7 then kind = TARGETED
-    else return end
-  else
-    kind = size > 27 and body:unicode(28)
-    if not kind or kind == 0 or kind == RETIRED or kind == SPAWN or kind > TARGETED then return end
+  local kind, of = KINDS[#body], self.inbox[from]
+  if kind and of then -- (what a flood is made of: as short as can be)
+    of[kind], of.last, self.taken = body, kind, self.taken + 1
+    return
   end
-  local of = self.inbox[from]
+  if not kind then
+    kind = SHORT[#body] and HEARD[body:unicode(28)]
+    if not kind then return end
+  end
+  self.taken = self.taken + 1
   if not of then
-    if self.senders >= 32 then return end
-    of, self.senders = {}, self.senders + 1
-    self.inbox[from], self.orders[from] = of, {}
+    -- (who is no member yet may be one whose arrival was not read; so many of those, and no more)
+    local stranger = not (self.room.members and self.room.members[from])
+    if stranger then
+      if self.strangers >= STRANGERS then return end
+      self.strangers = self.strangers + 1
+    end
+    of = { stranger = stranger }
+    self.inbox[from] = of
   end
-  of[kind], self.taken = body, self.taken + 1
-  self.orders[from][kind] = self.taken
+  of[kind] = body
+  -- (which of the two came last)
+  if kind == SET or kind == TARGETED then of.last = kind end
 end
 
 -- The payload of a member's newest message of a kind, once, and the relay's time of it; nil without one.
@@ -1065,13 +1083,13 @@ end
 -- long one in the next frame.
 local function listen(self)
   local host = self.room.host
-  local of, orders = self.inbox[host], self.orders[host]
+  local of = self.inbox[host]
   while true do
     local got = self.reading
     if not got then
       if not of then return end
       local kind = of[SET] and SET
-      if of[TARGETED] and (not kind or orders[TARGETED] < orders[SET]) then kind = TARGETED end
+      if of[TARGETED] and (not kind or of.last == SET) then kind = TARGETED end
       if of[ZONE] then kind = ZONE end
       if not kind or not fits(self, OPEN) then return end
       local payload, t = self:take(host, kind)
@@ -1148,7 +1166,8 @@ local function frame(self)
     end
     self.hidden, self.fresh = hidden, true
   end
-  if now >= self.zone_ms and bit32.band(bits, LOADING) == 0 and fits(self, ZONING) then
+  -- (a room's script may change the weights, which only the host goes by)
+  if now >= self.zone_ms and (self.field or not self.zone) and bit32.band(bits, LOADING) == 0 and fits(self, ZONING) then
     local before = self.zone
     read_zone(self)
     if not same(before, self.zone) then self.said_zone = nil end
@@ -1184,7 +1203,13 @@ end
 -- Answers what it took by its own count; `owed` is what found no room. Whatever goes wrong in here ends the fiends until the
 -- next room of players, not the mod, and the game has its random battles back.
 function visible:tick(now, state, most)
-  self.now, self.state, self.most, self.work, self.owed = now, state, most or fiends.WORK, TICK, 0
+  if not most then
+    most = math.min(math.max(fiends.WORK - OFFER * (self.taken - FEW), LEAST), fiends.WORK)
+    local needs = self.big > 0 and math.min(TICK + self.big, fiends.WORK) or 0
+    self.behind = needs > most and self.behind + 1 or 0
+    if self.behind > PATIENCE then most, self.behind = needs, 0 end
+  end
+  self.now, self.state, self.most, self.work, self.owed, self.taken, self.big = now, state, most, TICK, 0, 0, 0
   if self.stopped or not self.room:joined() or self.room.replaying then return self.work end
   if self.broken then
     if self.owes and say(self, self.owes, STICKY) then self.owes = nil end

@@ -1682,5 +1682,173 @@ ffxu.on('frame', function() hunt:tick(clock, state, most) if not only then fiend
             TestContext.Out.WriteLine("nearest: " + worst);
             Assert.That(close, Is.GreaterThanOrEqualTo(0), worst);
         }
+
+        // ---- floods -------------------------------------------------------------------------------------------------------
+
+        /// <summary>What everything here may take of one frame, the messages taken in and both ticks: half of what a call may always do.</summary>
+        private const long MostInAFlood = ModBudget.FreeSteps / 2;
+
+        /// <summary>
+        /// The bench whose frame takes `inbox` in as main.lua takes the link's messages, and then runs the hunt and the fiends.
+        /// </summary>
+        private const string Flooded = HuntBench + @"
+local yes = function() return true end
+local light = { pose = yes, set = yes, remove = yes }
+api.field.figure, api.world.label = function() return light end, function() return light end
+api.map_markers.set, api.map_markers.remove = yes, yes
+inbox = {}
+function got(from, body) inbox[#inbox + 1] = { from, body } end
+ffxu.on('frame', function()
+  local list, them = inbox, fiends
+  for i = 1, #list do local m = list[i] them:offer(m[1], m[2]) end
+  inbox = {}
+  hunt:tick(clock, state)
+  fiends:tick(clock, state)
+end)
+";
+
+        private static void Got(Script lua, uint from, byte[] payload, ulong seq = 1) =>
+            lua.Call(lua.Globals.Get("got"), DynValue.NewNumber(from), DynValue.NewString(FakeRelay.Text(FakeRelay.Relayed(from, 4, 1, seq, payload))));
+
+        /// <summary>
+        /// Sets of 32 fiends, plain and targeted, zones, carries and noise: 120 messages at once from the host and from others,
+        /// and then what the relay lets one member send, 30 a frame at 10 frames a second, for 20 seconds. No frame takes more
+        /// than half its free steps, the newest Set is what is drawn, and nothing breaks.
+        /// </summary>
+        [Test]
+        public void AFloodOfSetsStaysFarUnderTheFramesBudget([Values("host", "prey", "all")] string from, [Values(3, 1)] int mode)
+        {
+            var lua = Libraries(Flooded);
+            var ids = new uint[] { 7, 9, 2, 3, 4, 5, 6, 8 };
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "", (byte)mode, 8, 7, 9, On, ids.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
+            foreach (uint id in ids) if (id != 9) lua.DoString($"pose({id}, {id * 200}, 900)");
+            for (int i = 0; i < 40; i++) Steps(_host, lua);
+            var random = new System.Random(1);
+            var senders = from == "host" ? new uint[] { 7 } : from == "prey" ? new uint[] { 5 } : ids.Where(i => i != 9).ToArray();
+            long burst = 0, most = 0;
+            float x = 0;
+            void Send(int count)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    uint who = senders[random.Next(senders.Length)];
+                    x = random.Next(-300, 300);
+                    var all = Enumerable.Range(1, 32).Select(n => At((ushort)n, x + n, 40 + n, (byte)random.Next(3), y: 5)).ToArray();
+                    switch (random.Next(10))
+                    {
+                        case 0: Got(lua, who, Zone(7, 0x263, Enumerable.Range(0, 16).Select(n => ((byte)n, (byte)1)).ToArray())); break;
+                        case 1: Got(lua, who, new byte[] { 5, (byte)random.Next(256) }); break;
+                        case 2: var noise = new byte[random.Next(0, 950)]; random.NextBytes(noise); Got(lua, who, noise); break;
+                        case 3: case 4: case 5: Got(lua, who, Set(7, 9, all)); break;
+                        default: Got(lua, who, Set(7, null, all)); break;
+                    }
+                }
+            }
+            for (int round = 0; round < 20; round++)
+            {
+                Send(120);
+                burst = Math.Max(burst, Steps(_host, lua, 100));
+                for (int i = 0; i < 5; i++) most = Math.Max(most, Steps(_host, lua));
+            }
+            for (int frame = 0; frame < 200; frame++) { Send(30); most = Math.Max(most, Steps(_host, lua, 100)); }
+            TestContext.Out.WriteLine($"{from}, mode {mode}: 120 at once {burst} steps, 30 a frame {most} steps, of {ModBudget.FreeSteps}");
+            Assert.That(most, Is.LessThan(MostInAFlood));
+            Assert.That(Lua(lua, "tostring(hunt.broken) .. tostring(fiends.broken)"), Is.EqualTo("nilnil"));
+            Assert.That(burst, Is.LessThan(ModBudget.FreeSteps * 6 / 10), "four times what a member may send in a tenth of a second, short ones and noise among them");
+            // and the last word counts
+            Got(lua, 7, Set(7, null, At(500, 77, 0)));
+            for (int i = 0; i < 12; i++) Steps(_host, lua);
+            Assert.That(Lua(lua, "#fiends.set.fiends .. ' ' .. fiends.set.fiends[1].x .. ' ' .. fiends.shown"), Is.EqualTo("1 77 1"));
+        }
+
+        /// <summary>What the host's game sends, 120 of it in one frame, in a Hunt of eight: both ticks and the taking in.</summary>
+        [Test]
+        public void AHundredAndTwentySetsInOneFrameTakeUnderTenThousandSteps()
+        {
+            var lua = Libraries(Flooded);
+            var ids = new uint[] { 7, 9, 2, 3, 4, 5, 6, 8 };
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "", 3, 8, 7, 9, On, ids.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
+            foreach (uint id in ids) if (id != 9) lua.DoString($"pose({id}, {id * 200}, 900)");
+            for (int i = 0; i < 40; i++) Steps(_host, lua);
+            long most = 0;
+            for (int round = 0; round < 30; round++)
+            {
+                var all = Enumerable.Range(1, 32).Select(n => At((ushort)n, round + n, 40 + n, 2, y: 5)).ToArray();
+                for (int i = 0; i < 120; i++) Got(lua, 7, Set(7, i % 3 == 0 ? (uint?)9 : null, all));
+                most = Math.Max(most, Steps(_host, lua, 100));
+            }
+            TestContext.Out.WriteLine("120 Sets of 32 fiends in every frame: most " + most + " steps");
+            Assert.That(most, Is.LessThan(MostInAFlood));
+            for (int i = 0; i < 20; i++) Steps(_host, lua);
+            Assert.That(Lua(lua, "fiends.shown .. ' ' .. fiends.target .. ' ' .. fiends.set.fiends[1].x .. tostring(fiends.broken)"), Is.EqualTo("16 9 30nil"), "all of it is there, the newest");
+        }
+
+        /// <summary>
+        /// We host a Hunt of eight, and two members flood us with what the relay lets one send: the fiends are moved and told of
+        /// as often as without it. (How often that is depends on the frames there are: the work of a round is shared out.)
+        /// </summary>
+        [Test]
+        public void AFloodedHostTellsOfItsFiendsAsOftenAsOneThatIsLeftAlone([Values(4, 12)] int fiends, [Values(10, 30, 60)] int fps)
+        {
+            var all = Enumerable.Range(1, 32).Select(n => At((ushort)n, n, 40)).ToArray();
+            (long Most, int Told) Run(int flood)
+            {
+                var lua = Libraries(Flooded);
+                var ids = new uint[] { 9, 7, 2, 3, 4, 5, 6, 8 };
+                Feed(lua, FakeRelay.RoomJoined("BCDF", "", 3, 8, 9, 9, "{\"chasing_fiends\":false,\"max_fiends\":" + fiends + "}", ids.Select(i => new FakeRelay.Member(i, "P" + i)).ToArray()), FakeRelay.ReplayDone(0));
+                foreach (uint id in ids) if (id != 9) lua.DoString($"pose({id}, {id * 200}, 900)");
+                for (int i = 0; i < 40; i++) Steps(_host, lua);
+                lua.DoString($"for i = 1, {fiends} do fiends.field:add(9, 300 + i * 20, 5, 500, 0) end sent = {{}}");
+                long most = 0;
+                for (int frame = 0; frame < 20 * fps; frame++)
+                {
+                    for (int i = 0; i < flood / fps; i++) Got(lua, i % 2 == 0 ? 7u : 5u, Set(7, i % 3 == 0 ? (uint?)9 : null, all));
+                    most = Math.Max(most, Steps(_host, lua, 1000 / fps));
+                }
+                Assert.That(Lua(lua, "tostring(hunt.broken) .. tostring(fiends.broken)"), Is.EqualTo("nilnil"));
+                Assert.That(Num(lua, "return #begun"), Is.Zero, "(a battle would hold the fiends)");
+                return (most, Sent(lua).Count(m => Kind(m) == 1));
+            }
+            var alone = Run(0);
+            var flooded = Run(300);
+            TestContext.Out.WriteLine($"host of {fiends} fiends at {fps} fps, 20 s: {alone.Told / 20.0:0.0} Sets a second and most {alone.Most} steps; flooded {flooded.Told / 20.0:0.0} and {flooded.Most}");
+            Assert.That(flooded.Most, Is.LessThan(MostInAFlood));
+            Assert.That(flooded.Told, Is.GreaterThanOrEqualTo(alone.Told * 0.9));
+            // 10 times a second with the four a room has by default; more fiends, or fewer frames, and it is less often
+            Assert.That(alone.Told / 20.0, Is.GreaterThanOrEqualTo(fps == 10 ? 1.8 : fiends == 4 ? 9 : 5));
+        }
+
+        /// <summary>A flood never keeps the rules from being read: the host switches the fiends off in the middle of one.</summary>
+        [Test]
+        public void ARuleThatChangesInAFloodIsReadAllTheSame()
+        {
+            var lua = Libraries(Flooded);
+            Join(lua, 7);
+            var all = Enumerable.Range(1, 32).Select(n => At((ushort)n, n, 40)).ToArray();
+            for (int i = 0; i < 100; i++)
+            {
+                for (int n = 0; n < 60; n++) Got(lua, 7, Set(7, n % 2 == 0 ? (uint?)null : 9, all));
+                if (i == 50)
+                {
+                    Assert.That(Lua(lua, "tostring(fiends.on) .. ' ' .. fiends.shown"), Is.EqualTo("true 16"));
+                    Feed(lua, FakeRelay.RoomUpdated(1, "{\"x\":\"" + new string('x', 4080) + "\"}"));
+                }
+                Steps(_host, lua, 100);
+            }
+            Assert.That(Lua(lua, "tostring(fiends.on) .. ' ' .. fiends.shown .. ' ' .. tostring(off)"), Is.EqualTo("false 0 false"));
+        }
+
+        [Test]
+        public void ManySendersWhoAreNoMembersFillNothing()
+        {
+            var lua = Libraries(Flooded);
+            Join(lua, 7);
+            for (uint i = 100; i < 1100; i++) Got(lua, i, Set(7, null, At(1, 0, 0)));
+            lua.DoString("for i = 1, #inbox do fiends:offer(inbox[i][1], inbox[i][2]) end inbox = {}");
+            Assert.That(Num(lua, "return count(fiends.inbox)"), Is.LessThanOrEqualTo(8));
+            Got(lua, 7, Set(7, null, At(1, 100, 0)));
+            for (int i = 0; i < 12; i++) Steps(_host, lua);
+            Assert.That(Num(lua, "return fiends.shown"), Is.EqualTo(1), "the host is heard all the same");
+        }
     }
 }
