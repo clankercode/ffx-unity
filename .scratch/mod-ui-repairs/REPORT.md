@@ -1,9 +1,10 @@
-ready d9743b8e5
+ready e870f0e87
 
 # B610 mod-ui-repairs
 
 All 14 faults were real and are fixed, with the smaller ones, the six doc errors and the two plugin faults. No API number,
-call or field was added. `d9743b8e5` is the last code commit; it has ffxu-dev at `34592fe48` merged in.
+call or field was added. The two follow-ups of B597's text fields are fixed too. `e870f0e87` is the last code commit; the
+branch has ffxu-dev at `34592fe48` merged in.
 
 ## Faults
 
@@ -41,6 +42,24 @@ Tests named `B610...` are in `ModdingB610WindowTests.cs`. "Red" says where the t
 `ModdingFoldViewTests` dragged a `top_right` window's grip to the right and expected growth. It pinned R10, so its two
 drags now go left.
 
+## Text fields (B597's follow-ups a and b), `1942dbd99`
+
+`red4-text-fields.txt` has both runs: 13 of the new cases fail on the old `ModTextFields.cs`, and all pass with the fixes.
+
+| Fault | What was done | Tests (`ModTextInput...`) | Red |
+|---|---|---|---|
+| (a) after the game stops, a field let go under a held Backspace | every key but Esc, Enter and Tab counts as typing, and so does a paste | `EveryEditingKeyKeepsTheField...` (9 keys), `APasteKeepsTheField...` | 5 cases |
+| (b) the bound key that opened a field typed into it ("ttt") | keys down when a field gets the keys from the game do nothing in it until they are up | `TheKeyThatOpenedTheField...`, `TheNextKeyTypes...`, `AKeyUpAndDownAgain...`, `AKeyHeldFromTheGame...` (4 keys), `OnlyKeysHeldFromTheGame...` | 8 cases |
+
+- (b) ends early when another key goes down (Shift and its like do not count), since a keyboard repeats only the last one.
+  So quick typing over a key still held loses nothing. Going from field to field drops nothing either.
+- (b) holds for Backspace, Enter, Tab and Esc too, and for a field opened by a click while a key is held.
+- My first version of (b) compared frame numbers and dropped a key released and pressed again within one frame. It now
+  compares the Input System's update count; `AKeyUpAndDownAgain...` caught it.
+- (b) needs the keyboard to be read before the panel hands out its key events, and those before the mods' windows are
+  drawn. `KeyEventsComeBetweenTheKeyboardAndTheWindows` pins that order in Unity's player loop.
+- `CostsNoAllocationsWhileNothingIsTyped` now also covers a field with a key held since before: 0 bytes.
+
 ## Who reads the wheel, right stick and L2/R2
 
 - Ask `ModWindowInput`: `GameInput` (mouse poll, pad poll, page keys), `CameraModes` (wheel, look, Free's up and down),
@@ -60,16 +79,24 @@ drags now go left.
 ## Checks
 
 - `tools/unity.sh check`: `FFXU compile ok`.
-- `python3 -I tools/check-test-filter.py "<filter>"`: ok, selects all 7 changed classes.
+- `python3 -I tools/check-test-filter.py "<filter>"`: ok, selects all 10 changed files' classes.
 - `tools/unity.sh test EditMode "<filter.txt>|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`:
-  1438 total, 1437 passed, 0 failed, 1 skipped (`Api41EveryFieldResolves...`, needs `FFX_GAME_DIR`). See `full.txt`. It ran on
-  the merged tree with the last test file not yet committed; that file was then committed unchanged.
+  1457 total, 1456 passed, 0 failed, 1 skipped (`Api41EveryFieldResolves...`, needs `FFX_GAME_DIR`). See `full.txt`. All 103
+  `ModTextInput` cases pass. It ran with the one line of `e870f0e87` not yet committed; that was then committed unchanged.
+- The full run before it had one failure (`full-first-fail.txt`): the census of files that read the keyboard themselves did
+  not list `ModTextFields.cs`. `e870f0e87` lists it with its reason. That commit changes a test file only, so the live runs
+  below, on `1942dbd99`, are of the final code.
 - 0 bytes a frame: `B610AFrameWithWindowsAndAToastAllocatesNothing`, and the older zero-allocation tests pass.
-- Live, hidden on x-left, muted: `--selftest-mod-window-input --devsave=7 --mods --assume-focus`: PASS, `live/live-pass.txt`.
-  Over the window the wheel moved it 672 px, the view 0 degrees and sent the game 0 messages. Beside it the game got 8,
-  or the Free view turned 29 and 44 degrees. The grip ended 0.0 px from the pointer.
-- Two runs before that failed (`live/live-first-two-fails.txt`): the check's own steps were wrong about the locked cursor
-  and the wheel's direction. No game code changed between them and the pass.
+- Native plug-in rebuilt and installed (`tools/native.sh build linux`, `install-unity linux`), then the player
+  (`tools/unity.sh build linux64`), both at `1942dbd99`. The installed plug-in and the player's have the same sha256
+  (`f469208d149d...`). The build stamp says `dirty yes`: Unity re-saved three `Settings` assets while it built.
+- Live on that player, hidden on x-left, muted: `--selftest-mod-window-input --devsave=7 --mods --assume-focus`: PASS,
+  `live/live-pass-current-native.txt`. Every number is the same as on the older plug-in (`live/live-pass.txt`). Over the
+  window the wheel moved it 672 px, the view 0 degrees and sent the game 0 messages. Beside it the game got 8, or the Free
+  view turned 29 and 44 degrees. The grip ended 0.0 px from the pointer.
+- The same player, `--selftest-text-input`: PASS, 27 checks, `live/live-text-input-pass.txt`. It has no step for (a) or (b).
+- Two runs before the first pass failed (`live/live-first-two-fails.txt`): the check's own steps were wrong about the
+  locked cursor and the wheel's direction. No game code changed between them and that pass.
 - Two pictures are in `live/` in the worktree. They show the game, so they are not in git.
 
 ## Not run, not verified
@@ -78,9 +105,15 @@ drags now go left.
   mouse can still be over a window there. Whether a real locked mouse can be, I do not know. At a choice it can.
 - Live: the pad, toasts, Completionist, Save Editor and the other bundled plugins' windows.
 - The commits were split from one tested tree. The commits between were not compiled one by one.
+- (a) and (b) are proven in EditMode only, with a virtual keyboard and key events sent to the panel. Nobody held a real
+  key; B597's owner check on a real keyboard should include "hold T to open the chat".
 - No IL2CPP build, no Windows.
 
 ## For the lead
+
+- B597's follow-ups (a) and (b) in `docs/lanes/BACKLOG.md` are done here; I left that file to you. (c), the owner's check on a
+  real keyboard, stays open.
+- The synced player is still on x-left (`/data/shared/ffxu-runs/mod-ui-repairs/player`); its run folders are deleted.
 
 While a window that folds is up, L2 is that window's and neither the game nor a camera gets it; the same for the right
 stick and R2 while one has more than it shows. That is what R6 asks, but Smarter Autobattle's and Mix Tracker's windows
