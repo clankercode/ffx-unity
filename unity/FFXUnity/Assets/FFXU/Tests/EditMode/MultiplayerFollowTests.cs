@@ -118,7 +118,15 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
         private static void Join(Script lua, byte mode, string settings = "{}", uint host = 7) => Hear(lua, Joined(mode, settings, host), FakeRelay.ReplayDone(0));
 
         // the relay's own vectors: the host left (nobody hosts, epoch 3), and we (9) got the room
-        private const string PendingLeft = "9b000003000000020700000000000000204e0000", Handed = "9d000003000000010900000000050000000103000700";
+        private const string PendingLeft = "9b000003000000020700000000000000204e0000", Handed = "9d000003000000010900000000050000000103000700",
+            // nobody took it over (epoch 3), and the room goes on without a host (epoch 4)
+            Fallback = "9d00000300000002000000000b00000000", NoHost = "9b00000400000006000000000000000000000000";
+
+        private static byte[] Pending(uint epoch, byte reason) => FakeRelay.Body(0x9B, w =>
+        { w.Write((ushort)0); w.Write(epoch); w.Write(reason); w.Write(7u); w.Write(0u); w.Write(8000u); });
+        /// <summary>The end of a handover: outcome 0 the host stays, 1 a new one.</summary>
+        private static byte[] Settled(uint epoch, byte outcome, uint host) => FakeRelay.Body(0x9D, w =>
+        { w.Write((ushort)0); w.Write(epoch); w.Write(outcome); w.Write(host); w.Write((byte)0); FakeRelay.Blob(w, new byte[0]); });
 
         // ---- a guest's random battles --------------------------------------------------------------------------------
 
@@ -182,6 +190,28 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             Assert.That(Sets(lua), Is.Empty);
         }
 
+        /// <summary>While it is being settled who hosts, a guest stays one. When nobody takes it over, each game's battles are its
+        /// own until somebody does, in a room with visible fiends too: nobody runs those then.</summary>
+        [Test]
+        public void ARoomLeftWithoutAHostGivesThemBack([Values(Coop, FiendMaster, Hunt)] byte mode)
+        {
+            var lua = Lua();
+            Join(lua, mode);
+            Hear(lua, FakeRelay.MemberJoined(new FakeRelay.Member(8, "Rikku")));
+            Run(lua, 100);
+            Assert.That(Asked(lua), Is.EqualTo("false"));
+            Hear(lua, FakeRelay.MemberLeft(7, 0), FakeRelay.FromHex(PendingLeft));
+            Run(lua, 20000);
+            Assert.That((Sets(lua), Get(lua, "follow:status().suppressing")), Is.EqualTo(("", "true")), "the host left: it is being settled");
+            Hear(lua, FakeRelay.FromHex(Fallback), FakeRelay.FromHex(NoHost));
+            Run(lua, 16);
+            Assert.That((Get(lua, "room.host .. ' ' .. room.pending.reason"), Asked(lua), Status(lua)), Is.EqualTo(("0 6", "true", "false nil nil")));
+            Run(lua, 600000, 100);
+            Assert.That(Sets(lua), Is.Empty, "ten minutes without a host");
+            Hear(lua, Settled(4, 1, 8));
+            Assert.That(Asked(lua), Is.EqualTo("false"), "Rikku hosts now");
+        }
+
         [Test]
         public void EveryWayOutOfTheRoomGivesThemBack()
         {
@@ -196,9 +226,9 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
                     case "left": Hear(lua, FakeRelay.RoomLeft(0)); break;
                     case "lost": lua.DoString("room:lost('the link closed')"); break;
                     case "reset": lua.DoString("follow:reset()"); break;
-                    default: Hear(lua, FakeRelay.MemberLeft(7, 0)); Run(lua, 16); break;
+                    default: Hear(lua, FakeRelay.MemberLeft(7, 0)); break;
                 }
-                Assert.That(Asked(lua), Is.EqualTo("true"), way);
+                Assert.That(Asked(lua), Is.EqualTo("true"), way + ": at once, not a frame later");
                 if (way == "reset") Hear(lua, FakeRelay.RoomLeft(0));
                 Run(lua, 3000);
                 Assert.That((Sets(lua), Status(lua)), Is.EqualTo(("", "false nil nil")), way);
@@ -593,6 +623,41 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             Assert.That((Offer(lua), Warps(lua)), Is.EqualTo(("nil", "")), "the last room's host");
         }
 
+        [Test]
+        public void NothingIsOfferedWhileTheJoinIsStillBeingTold()
+        {
+            var lua = Lua();
+            Hear(lua, Joined(Wander));
+            HostIn(lua, There);
+            Run(lua, 5000);
+            Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")));
+            Hear(lua, FakeRelay.ReplayDone(0));
+            Run(lua, 1900);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "the time before does not count");
+            Run(lua, 200);
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+        }
+
+        /// <summary>For every reason the relay has: most of them leave the host in place until it is settled.</summary>
+        [Test]
+        public void NothingIsOfferedWhileItIsBeingSettledWhoHosts([Values(1, 2, 3, 4, 5, 6, 7)] byte reason)
+        {
+            var lua = Offered();
+            Hear(lua, Pending(4, reason));
+            Run(lua, 16);
+            Assert.That((Offer(lua), Get(lua, "follow:banner()")), Is.EqualTo(("nil", "nil")));
+            Run(lua, 5000);
+            Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")));
+            Hear(lua, Settled(4, 1, 7));
+            HostIn(lua, There);
+            Run(lua, 1900);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "the time before does not count");
+            Run(lua, 200);
+            Assert.That(Offer(lua), Is.EqualTo("97"), "Yuna hosts");
+            Hear(lua, Pending(5, reason));
+            Assert.That((Accept(lua), Warps(lua)), Is.EqualTo(("false there is nowhere to follow to", "")), "a press before the next frame");
+        }
+
         /// <summary>The relay says that the host left before it says who hosts now.</summary>
         [Test]
         public void AHostWhoIsNoMemberIsNotFollowed([Values(100, 3000)] int before)
@@ -630,6 +695,8 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
                          ("pinned", "{\"fiend_master\":9}", new[] { Player(7), Player(8), Player(9) }, true),
                          ("another one is pinned", "{\"fiend_master\":8}", new[] { Player(7), Player(9), Player(8) }, false),
                          ("the pinned one is gone", "{\"fiend_master\":44}", new[] { Player(7), Player(9), Player(8) }, true),
+                         ("the pin names the host, who never hunts", "{\"fiend_master\":7}", new[] { Player(7), Player(9), Player(8) }, true),
+                         ("the same, and another one is first", "{\"fiend_master\":7}", new[] { Player(7), Player(8), Player(9) }, false),
                          ("the role", "{\"fiend_master\":8}", new[] { Player(7), Player(8), Player(9, role: 1) }, true),
                          ("another one's role", "{\"fiend_master\":9}", new[] { Player(7), Player(9), Player(8, role: 1) }, false),
                      })
@@ -646,6 +713,13 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             Assert.That(Offer(lua), Is.EqualTo("97"));
             Hear(lua, FakeRelay.RoomUpdated(Hunt, "{\"fiend_master\":9}"));
             Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")));
+            // the pinned hunter gets the room, and the settings stay as they are: the next player hunts, and that is us
+            In(lua, "{\"fiend_master\":8}", Player(8), Player(9), Player(7));
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+            Hear(lua, FakeRelay.HostChanged(8));
+            HostIn(lua, There, id: 8);
+            Run(lua, 3000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
         }
 
         // ---- the jump: only ever the player's own press --------------------------------------------------------------
@@ -673,6 +747,25 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             lua.DoString("state.scene.free = true");
             Run(lua, 10000);
             Assert.That((Offer(lua), Warps(lua), Get(lua, "#toasts")), Is.EqualTo(("nil", "", "0")));
+        }
+
+        /// <summary>With a shorter time before an offer than after a jump, to tell the two apart.</summary>
+        [Test]
+        public void TheWaitAfterAJumpEndsWithTheRoom()
+        {
+            var lua = Lua("Follow.DWELL_MS = 100");
+            Join(lua, Wander);
+            HostIn(lua, There);
+            Run(lua, 200);
+            Assert.That((Accept(lua), Warps(lua)), Is.EqualTo(("true nil", "97 0")));
+            Run(lua, 1000);
+            Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false on the way already")), "no offer either");
+            Hear(lua, FakeRelay.RoomLeft(0));
+            Assert.That(Accept(lua), Is.EqualTo("false there is nowhere to follow to"));
+            Join(lua, Wander);
+            HostIn(lua, There);
+            Run(lua, 200);
+            Assert.That((Offer(lua), Accept(lua), Warps(lua)), Is.EqualTo(("97", "true nil", "97 0")), "another room of players");
         }
 
         [Test]
@@ -710,7 +803,7 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
         {
             var lua = Offered("warp_no = 'a screen fade is in progress'");
             Assert.That(Accept(lua), Is.EqualTo("false a screen fade is in progress"));
-            Assert.That((Warps(lua), Get(lua, "take(toasts)")), Is.EqualTo(("97 0", "Cannot follow Yuna: a screen fade is in progress.")));
+            Assert.That((Warps(lua), Get(lua, "take(toasts)")), Is.EqualTo(("97 0", "Multiplayer: a screen fade is in progress.")));
             Assert.That(Get(lua, "follow:status().jump_refusal"), Is.EqualTo("a screen fade is in progress"));
             Run(lua, 60000);
             Assert.That((Warps(lua), Get(lua, "take(toasts)"), Offer(lua)), Is.EqualTo(("", "", "97")), "nothing is tried again by itself");
@@ -718,12 +811,40 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             Assert.That((Accept(lua), Warps(lua), Get(lua, "follow:status().jump_refusal")), Is.EqualTo(("true nil", "97 0", "nil")), "a refusal is no jump to wait for");
         }
 
+        /// <summary>A toast is one row, and FFXU cuts its end: whoever hosts, the row must say why. FFXU keeps the reason
+        /// whole when the mod's name comes first; only one too wide for any row loses its own end.</summary>
+        [Test]
+        public void ARefusedJumpsReasonIsOnTheOneRowOfAToast([Values("Yuna", "WWWWWWWWWWWWWWWWWWWWWWWW")] string name)
+        {
+            var mod = Load(World).Find(Id);
+            var lua = mod.Script;
+            Join(lua, Wander);
+            Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(7, name)));
+            HostIn(lua, There);
+            Run(lua, 2100);
+            Assert.That(Get(lua, "follow.offer.host_name"), Is.EqualTo(name));
+            string Row(string why)
+            {
+                lua.Globals["warp_no"] = why;
+                Assert.That(Accept(lua), Is.EqualTo("false " + why));
+                return ModHost.ModToast(mod.Name, Get(lua, "take(toasts)"));
+            }
+            // what FFXU answers while the player is in the middle of something, and some of the game's own
+            foreach (string why in new[]
+                     {
+                         "in a battle", "a room is loading", "a menu is open", "somebody is talking", "in a cutscene", "there is no player character",
+                         "the game is paused", "a screen fade is in progress", "cannot warp during a battle", "game has not loaded a field yet",
+                     })
+                Assert.That(Row(why), Is.EqualTo("Multiplayer: " + why + "."), "whole");
+            Assert.That(Row("cannot warp while a dialog or message window is open"), Is.EqualTo("Multiplayer: cannot warp while a dialog\u2026"));
+        }
+
         [Test]
         public void AnFfxuWithoutJumpsSaysSo()
         {
             var lua = Offered("deps.field = nil follow = Follow.new(room, deps)");
             Assert.That(Get(lua, "ffxu.field.warp"), Is.EqualTo("nil"), "this test is of an FFXU without it");
-            Assert.That((Accept(lua), Get(lua, "take(toasts)")), Is.EqualTo(("false this FFXU cannot jump", "Cannot follow Yuna: this FFXU cannot jump.")));
+            Assert.That((Accept(lua), Get(lua, "take(toasts)")), Is.EqualTo(("false this FFXU cannot jump", "Multiplayer: this FFXU cannot jump.")));
         }
 
         // ---- the banner, and its key --------------------------------------------------------------------------------
@@ -867,14 +988,27 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             TestContext.Out.WriteLine($"50 other rooms a frame: most {most} steps, mean {mean}");
             Assert.That(most, Is.LessThan(5000));
 
-            // the settings are read when somebody asks, and this does as soon as they come: 4 KiB is what the relay takes
-            string settings = "{\"guest_encounters_off\":true,\"x\":\"" + new string('y', 4040) + "\"}";
-            host = Crowd("if again then room:take(again) end follow:tick()", settings);
-            host.Find(Id).Script.Globals["body"] = FakeRelay.Text(FakeRelay.RoomUpdated(Hunt, settings));
-            host.Find(Id).Script.DoString("again = proto.decode(body)");
-            (most, mean) = Steps(host, 300);
-            TestContext.Out.WriteLine($"4 KiB of settings a frame: most {most} steps, mean {mean}");
-            Assert.That(most, Is.LessThan(5000));
+            // the settings are read when somebody asks, and this does as soon as they come: 4 KiB is what the relay takes. A
+            // step for each value and one for every four characters: a list of digits is the dearest text there is
+            string Filled(string start, string with, string end) =>
+                start + string.Concat(Enumerable.Repeat(with, (4096 - start.Length - end.Length) / with.Length)) + end;
+            foreach (var (what, settings) in new[]
+                     {
+                         ("one long string", Filled("{\"guest_encounters_off\":true,\"x\":\"", "y", "\"}")),
+                         ("a list of digits", Filled("{\"guest_encounters_off\":true,\"x\":[1", ",1", "]}")),
+                         ("nothing but a list", Filled("[1", ",1", "]")),
+                         ("empty lists", Filled("{\"x\":[[]", ",[]", "]}")),
+                     })
+            {
+                Assert.That(settings.Length, Is.InRange(4090, 4096), what);
+                host = Crowd("if again then room:take(again) end follow:tick()", settings);
+                Assert.That(Get(host.Find(Id).Script, "ffxu.json.decode(room.settings_text) ~= nil"), Is.EqualTo("true"), what + " is JSON");
+                host.Find(Id).Script.Globals["body"] = FakeRelay.Text(FakeRelay.RoomUpdated(Hunt, settings));
+                host.Find(Id).Script.DoString("again = proto.decode(body)");
+                (most, mean) = Steps(host, 300);
+                TestContext.Out.WriteLine($"4 KiB of settings a frame, {what}: most {most} steps, mean {mean}");
+                Assert.That(most, Is.LessThan(5000), what);
+            }
 
             // the members' records change all the time: who hunts is found again each frame
             host = Crowd("follow:on_host_pose(7, 97) room.version = room.version + 1 follow:tick()");
