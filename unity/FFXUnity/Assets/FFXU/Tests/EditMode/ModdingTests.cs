@@ -444,13 +444,12 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
         /// Lane B592: a runaway mod was stopped by its budget, by its time or by the instruction cap, and a Lua loop
         /// (counted one instruction at a time) never ran past the cap: a limit stop comes at exactly
         /// <see cref="ModBudget.MostInstructions"/>, a time stop before it. Why no step count below the cap is asserted:
-        /// every EditMode test starts with a 500 ms load budget (<see cref="RealDataIsolation.TestLoadBudgetMs"/>), and a
-        /// tight Lua loop runs about 100 million instructions a second in the editor, so a runaway's first call reaches
-        /// the cap at about the same moment as its time budget. Which of the two stops it is the machine's speed (the
-        /// CPU's clock, 4.96 GHz quiet against 4.2 GHz with other cores busy here; JIT warmth; load), not a property of
-        /// the code. The old <c>Is.LessThan(MostInstructions)</c> failed releases 277, 283 and 284, and 2 of 4 quiet runs
-        /// before this lane, with exactly 50,000,000. The clock's own stop, far from the cap, is pinned by
-        /// <see cref="TheClockAloneStopsAnEndlessLoop"/>.
+        /// a tight Lua loop runs about 100 million instructions a second in the editor, half a second for the cap, and
+        /// which of the two stops a runaway is then the machine's speed (the CPU's clock, JIT warmth, load), not a
+        /// property of the code. While a test's load budget was 500 ms, <c>Is.LessThan(MostInstructions)</c> failed
+        /// releases 277, 283 and 284 with exactly 50,000,000. Under today's
+        /// (<see cref="RealDataIsolation.TestLoadBudgetMs"/>) it is the cap. The clock's own stop, far from the cap, is
+        /// pinned by <see cref="TheClockAloneStopsAnEndlessLoop"/>.
         /// </summary>
         private static void AssertStoppedByBudgetOrCap(ModHost.Mod mod)
         {
@@ -465,9 +464,9 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
         [Test]
         public void TheClockAloneStopsAnEndlessLoop()
         {
-            // lane B592: the time budget's own stop, pinned where the cap cannot be the one that stops the call. With the
-            // test assembly's 500 ms load budget a tight Lua loop reaches ModBudget.MostInstructions at about the same
-            // moment (AnEndlessLoopIsStoppedWithinItsBudget), so these mods get a budget that has already run out: a call
+            // lane B592: the time budget's own stop, pinned where the cap cannot be the one that stops the call. Under the
+            // test assembly's load budget a tight Lua loop reaches ModBudget.MostInstructions first
+            // (AnEndlessLoopIsStoppedWithinItsBudget), so these mods get a budget that has already run out: a call
             // may always do FreeSteps of work, and the next read of the clock (one every ClockEvery instructions) stops
             // it. So it ends a few hundred instructions past FreeSteps, 2,500x under the cap, by the clock, pcall or not.
             double loadBudget = ModHost.LoadBudgetMs, eventBudget = ModHost.EventBudgetMs;
@@ -623,23 +622,35 @@ ffxu.on('update', function() for i = 1, 200 do ffxu.ui.window('w', { items = ite
         [Test]
         public void NativeCapsStopPatternDos()
         {
-            Write("pattern", "local s = string.rep('(', 15000); ffxu.on('update', function() string.find(s, '%b()') end)");
+            Write("pattern", "local s = string.rep('(', 15000); ffxu.on('frame', function() string.find(s, '%b()') end)");
             Write("recurse", "ffxu.on('update', function() local function f(n) return f(n + 1) + 1 end; f(1) end)");
             Write("coro", "ffxu.on('update', function() local co = coroutine.create(function() while true do end end); coroutine.resume(co) end)");
             Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
             var host = Load();
+            // The pattern runs on a budget that has already run out, so whatever the machine's speed it is the clock that
+            // stops it: read by the native checks inside string.find, at the first one past the work a call may always
+            // do. Without those checks the one call would walk all 112 million steps of the match and stop nowhere.
+            double loadBudget = ModHost.LoadBudgetMs, frameBudget = ModHost.FrameBudgetMs;
+            ModHost.LoadBudgetMs = 0;
+            ModHost.FrameBudgetMs = 0;
+            try { host.Fire(ModEvent.Frame); }
+            finally { ModHost.LoadBudgetMs = loadBudget; ModHost.FrameBudgetMs = frameBudget; }
+            var pattern = host.Find("pattern");
+            Assert.That(pattern.Running, Is.False);
+            Assert.That(pattern.Error, Does.Contain("budget"));
+            Assert.That(pattern.Budget.Tripped, Is.True);
+            Assert.That(pattern.Budget.TrippedByLimit, Is.False, "stopped by its clock, not by the cap");
+            Assert.That(pattern.Budget.Steps, Is.InRange(ModBudget.FreeSteps, ModBudget.FreeSteps + ModBudget.ClockEvery));
+
             host.Fire(ModEvent.Update);
-            Assert.That(host.Find("pattern").Running, Is.False);
-            Assert.That(host.Find("pattern").Error, Does.Contain("budget"));
             Assert.That(host.Find("recurse").Running, Is.False);
             Assert.That(host.Find("coro").Running, Is.False);
             Assert.That(host.Find("coro").Error, Does.Contain("budget"));
             Assert.That(host.Find("zz-ok").Running, Is.True);
             Assert.That(_services.Logs("zz-ok"), Does.Contain("still alive"));
             // lane B91: the work each runaway did, counted in steps (Lua instructions + native checks × 256), not wall-clock
-            // time, so a loaded machine can't fail it. lane B592: `coro`'s tight loop meets the cap at about the same moment
-            // as its time budget under the test assembly's 500 ms load budget, so only what the budget guarantees is
-            // asserted (AssertStoppedByBudgetOrCap); `pattern` is stopped by its native checks and `recurse` by its depth
+            // time, so a loaded machine can't fail it. lane B592: of `coro`'s tight loop only what the budget guarantees is
+            // asserted (AssertStoppedByBudgetOrCap); `recurse` is stopped by its depth
             AssertStoppedByBudgetOrCap(host.Find("coro"));
         }
 

@@ -60,7 +60,7 @@ namespace FFXU.Tests.EditMode
                 SettingsFolder = _settingsDir,
             };
             host.LoadAll(_modsDir, includeBundled ? BundledModRoot : null);
-            return host;
+            return host.BundledRunning();
         }
 
         private void WriteMod(string id, int api, string lua)
