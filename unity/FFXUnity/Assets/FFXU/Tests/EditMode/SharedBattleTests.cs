@@ -807,7 +807,7 @@ namespace FFXU.Tests
             Assert.That(_battle.Apply(Start(), _now), Is.EqualTo("only a guest applies a start"));
             Assert.That(_battle.Go(_game, 0), Is.EqualTo(SharedBattle.NoBattle));
             Assert.That(_battle.Abort(_game, "x"), Is.EqualTo(SharedBattle.NoBattle));
-            foreach (uint rules in new uint[] { 2, 4, 0x20, 0x40, 0x100 })
+            foreach (uint rules in new uint[] { 4, 8, 0x10, 0x20, 0x40, 0x100 })
                 Assert.That(_battle.Arm(_game, SharedBattle.Roles.Host, rules), Does.StartWith("this game does not play by the rules"));
             _game.ArmRefused = true;
             Assert.That(_battle.Arm(_game, SharedBattle.Roles.Host, 0), Is.EqualTo("the game cannot share battles"));
@@ -840,7 +840,7 @@ namespace FFXU.Tests
         {
             var s = Start();
             Assert.That(SharedBattle.Unplayable(s), Is.Null);
-            foreach (byte rule in new[] { BattleStart.ParityV2, BattleStart.RallyCall, BattleStart.Pursuers, BattleStart.FullParty, BattleStart.Pvp })
+            foreach (byte rule in new[] { BattleStart.RallyCall, BattleStart.Pursuers, BattleStart.FullParty, BattleStart.Pvp })
             {
                 s.Rules = rule;
                 Assert.That(SharedBattle.Unplayable(s), Does.StartWith("this game does not play by the rules"));

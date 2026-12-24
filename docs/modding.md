@@ -3811,9 +3811,9 @@ them. `poll` gives a mod that does not hold the battle an empty list.
 
 | Name | What it does |
 | --- | --- |
-| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
+| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `parity1` and `parity2` are the rules 1 and 2 of `arm`: use one only when every player's game has it. `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
 | `bs.acquire()`, `bs.release()` | take and give back the shared battle. Releasing it ends the sharing |
-| `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte: a sum of 1 (ParityV1) and 128 (HashNoCues). Needs an open link. A mod that is armed may arm again with another role or other rules, without `nil` in between; the seats stay. A battle of the player's own that waits then, before its `starting` was polled, is let go and played alone. Refused while a battle is shared |
+| `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte, a sum of 1 (ParityV1: every game begins the battle from the same random numbers), 2 (ParityV2: the monsters choose from random numbers of their own, which nothing on the screen can change; 1 comes with it) and 128 (HashNoCues). Between FFXU games use 3. Needs an open link. A mod that is armed may arm again with another role or other rules, without `nil` in between; the seats stay. A battle of the player's own that waits then, before its `starting` was polled, is let go and played alone. Refused while a battle is shared |
 | `bs.set_seats(t)` | who commands each actor: `t[slot]` is `"local"` (this player), `"remote"` (another one), `"host"` (nobody is left for it, the host decides) or `"ai"` (the game itself, as for a slot left out). Slots: party and aeons 0 to 17, monsters 20 to 27. It may change at any time |
 | `bs.start_message{ battle =, flags =, seats = }` | host, after `starting`: the battle's Start as the protocol has it, or `nil, why`. `battle` is the number the players give it, `flags` the protocol's flag byte without the first strike, `seats[slot]` the player id of each actor. The random numbers and the save come from the game |
 | `bs.read_start(body)` | what a Start says, read-only: `{ battle, label, map, formation, flags, rules, first_strike, seats, playable, why }`, or `nil, why` when it is none. `playable` is false, with `why`, for rules this game does not know |
@@ -3886,9 +3886,9 @@ ahead. When its menu point comes, the command is held against the running battle
 aim at. One that does not fit becomes the game's own choice, with an `unfit` event. The mod checks what only it knows: that the sender is the one who has the seat, and that a Start came from the
 host.
 
-**Not here yet:** the second parity rule (ParityV2), members who join a running battle, duels, and overdrive input: an
-overdrive whose score is made while it plays (Tidus's timing, the reels) can come out differently in another game. Then
-the hashes differ, and the mod should `abort`.
+**Not here yet:** members who join a running battle, duels, and overdrive input: an overdrive whose score is made while it
+plays (Tidus's timing, the reels) can come out differently in another game. Then the hashes differ, and the mod should
+`abort`.
 
 ### Example
 
@@ -3914,7 +3914,7 @@ end
 ffxu.on("net_state", function(state)
   if state ~= "up" or bs.status().role then return end
   assert(bs.acquire())
-  local ok, why = bs.arm(host and "host" or "guest", host and 1 or nil)
+  local ok, why = bs.arm(host and "host" or "guest", host and 3 or nil)
   if not ok then ffxu.ui.toast("Not sharing battles: " .. why) return end
   local mine, theirs = host and "local" or "remote", host and "remote" or "local"
   bs.set_seats{ [0] = mine, [1] = theirs, [2] = theirs }
