@@ -430,7 +430,38 @@ namespace FFXU.Tests
         [TestCase("%999d", false)]
         [TestCase("%s", false)]
         [TestCase("", false)]
+        [TestCase("%-+ #0d", true)]
+        [TestCase("%05d", true)]
+        [TestCase("%12.10f", true)]
+        [TestCase("%------d", false)] // Lua takes five flags at most
+        [TestCase("%0000000005d", false)]
+        [TestCase("%\u0663d", false)] // an Arabic three: a digit to .NET, none to Lua
+        [TestCase("%.\u0663f", false)]
+        [TestCase("%5.d", false)] // these three are printed as they stand
+        [TestCase("%.f", false)]
+        [TestCase("%0-5d", false)]
         public void ANumbersFormatHoldsOneNumber(string format, bool good) => Assert.That(ModUiSchema.NumberFormat(format), Is.EqualTo(good));
+
+        [Test]
+        public void WhatTheCheckTakesLuasOwnFormatTakesAndShowsTheNumber()
+        {
+            var script = new Script(CoreModules.Preset_HardSandbox);
+            var format = script.Globals.Get("string").Table.Get("format");
+            int taken = 0;
+            foreach (string flags in new[] { "", "-", "+", " ", "#", "0", "-+ #0", "-+ #+", "00000", "0-", "0+", "------", "000000" })
+                foreach (string width in new[] { "", "5", "12", "123" })
+                    foreach (string precision in new[] { "", ".", ".0", ".12", ".123" })
+                        foreach (char type in "difeEgGsxq")
+                        {
+                            string f = "%" + flags + width + precision + type;
+                            if (!ModUiSchema.NumberFormat(f)) continue;
+                            taken++;
+                            string shown = null;
+                            Assert.DoesNotThrow(() => shown = script.Call(format, f, 3).String, f);
+                            Assert.That(shown, Does.Contain("3").And.Not.Contain("%"), f);
+                        }
+            Assert.That(taken, Is.GreaterThan(300), "the formats a mod would write are among them");
+        }
 
         [Test]
         public void APictureTheHostRefusesIsRefusedBeforeAnythingIsDrawn()
