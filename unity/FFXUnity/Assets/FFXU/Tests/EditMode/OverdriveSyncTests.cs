@@ -28,6 +28,20 @@ namespace FFXU.Tests
             };
         }
 
+        /// <summary>What the game gives for each of Wakka's reels: 0 Element, 1 Attack, 2 Status, 3 Aurochs. Each has a spin of
+        /// its own among the four; the others did not run.</summary>
+        private static readonly byte[][] FourReels =
+        {
+            Spins(0, 2, 2, 0), Spins(1, 6, 6, 5), Spins(2, 9, 8, 8), Spins(3, 9, 8, 9),
+        };
+
+        private static byte[] Spins(int kind, params byte[] spin)
+        {
+            byte[] all = Enumerable.Repeat((byte)255, 12).ToArray();
+            spin.CopyTo(all, 3 * kind);
+            return all;
+        }
+
         private static byte[] Bytes(in OverdriveLimit l) => OverdriveSyncCodec.Write(l, out string why) ?? throw new AssertionException(why);
         private static byte[] Bytes(in OverdriveReel r) => OverdriveSyncCodec.Write(r, out string why) ?? throw new AssertionException(why);
 
@@ -113,11 +127,26 @@ namespace FFXU.Tests
         {
             byte[] good = Bytes(Reel());
             for (int chr = 0; chr < 256; chr++) if (chr != 4) Refused(With(good, 5, (byte)chr), "chr " + chr);
+            // one symbol changed: a spin runs whole or not at all
             for (int k = 0; k < 12; k++)
                 for (int symbol = 0; symbol < 256; symbol++)
                     Assert.That(OverdriveSyncCodec.TryRead(With(good, 10 + k, (byte)symbol), out OverdriveReel _, out _),
-                        Is.EqualTo(symbol <= 10 || symbol == 255 && k >= 3), $"symbol {symbol} at {k}");
+                        Is.EqualTo(k < 3 ? symbol <= 10 : symbol == 255), $"symbol {symbol} at {k}");
+            Refused(With(good, 10, Spins(0)), "no spin at all");
+            Refused(With(good, 10, Spins(1, 1, 255, 2)), "half a spin");
+            Refused(With(good, 10, Spins(3, 9, 11, 9)), "symbol 11");
             foreach (byte[] f in NotNumbers) { Refused(With(good, 22, f), "time"); Refused(With(good, 26, f), "start"); }
+        }
+
+        [Test]
+        public void EveryKindOfReelsIsAccepted()
+        {
+            foreach (byte[] symbols in FourReels.Append(new byte[] { 1, 1, 1, 255, 255, 255, 5, 5, 5, 255, 255, 255 }).Append(new byte[12]))
+            {
+                var r = Reel(); r.Symbols = symbols;
+                Assert.That(OverdriveSyncCodec.TryRead(Bytes(r), out OverdriveReel back, out string why), Is.True, why);
+                Assert.That(back.Symbols, Is.EqualTo(symbols));
+            }
         }
 
         [Test]
@@ -311,6 +340,22 @@ namespace FFXU.Tests
             Assert.That(Last, Is.EqualTo("overdrive_result 77 4 3 false player 0 7.5 20 true 302"));
             _host.Fire(ModEvent.Frame);
             Assert.That(Last, Is.EqualTo($"77 3 2 255 7.5 20 {reel.Brnd[67]} 68"));
+        }
+
+        [Test]
+        public void EveryKindOfReelsIsSentAndApplied()
+        {
+            Load(Armed + "ffxu.on('frame', function() say(od.apply_result(last.body)) end)");
+            Game.Battle();
+            foreach (byte[] symbols in FourReels)
+            {
+                Game.Tell(new FfxGame.OverdriveSyncEvent { Kind = 2, Chr = 4, Seq = 1, From = 1, X = 17.8f, Y = 20, Symbols = symbols });
+                Update();
+                Assert.That(Last, Does.EndWith(" true 302"), string.Join(",", symbols));
+                _host.Fire(ModEvent.Frame);
+                Assert.That(Last, Is.EqualTo("true"));
+                Assert.That(Game.Calls.Last(), Is.EqualTo($"reel 1 1 {string.Join(",", symbols)} 17.8 20 0"));
+            }
         }
 
         [Test]

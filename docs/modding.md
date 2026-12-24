@@ -3802,7 +3802,7 @@ a time holds the Overdrives.
 | --- | --- |
 | `od.arm{ actors =, battle =, timeout = }` | holds the Overdrives for this mod: `true`, or `false, why`. `actors`: the characters played **here**, a list of 0 (Tidus) to 6 (Rikku), empty for none. `battle`: the room's number for the battle that runs shared, else for the next one. `timeout`: seconds a held Overdrive waits for its result, 1 to 600 (default 60). Call it again when the seats change or a new battle gets its number. It takes effect at the next battle's start: a battle that runs already when the first `arm` comes is not shared |
 | `od.disarm()` | lets go of them |
-| `od.apply_result(body)` | gives this game another player's result, as it came: `true`, or `false, why`. It may come before this game's Overdrive has begun. The first one for an Overdrive counts |
+| `od.apply_result(body)` | gives this game another player's result, as it came: `true`, or `false, why`. It may come before this game's Overdrive has begun, and then counts even if the character's seat moves to this game first. The first one for an Overdrive counts |
 | `od.poll([max])` | what happened since the last call, oldest first (below) |
 | `od.status()` | `{ armed, owner, queued, battle, chr, seq, remote, open }`: `chr` to `open` only while a mini-game is up (`open` in seconds), `queued` the results that wait for their Overdrive |
 | `od.encode_limit(t)`, `od.decode_limit(body)` | a **Limit** body (22 bytes) from and to `{ battle, chr, seq, count, x, y }`; `nil, why` for one no mini-game gives |
@@ -3822,10 +3822,21 @@ while it was held: a miss this game decides for all, so `send` is true).
 
 **The messages** are the desktop multiplayer mod's, on its battle channel, little-endian. Limit: `u8 11`, `u32 battle`,
 `u8 chr` (0, 2 or 5), `i32 seq`, `i32 count` (0 a miss, 1 a hit, Lulu's hits up to 16), `f32 x`, `f32 y`. Reel: `u8 12`,
-`u32 battle`, `u8 4`, `i32 seq`, 12 symbols (0 to 10, or 255 for a spin that did not run, never in the first three),
-`f32 time`, `f32 start`, 68 `u32` random words. Any other length, a number that is not finite or a symbol out of range is
-refused, here and once more by the native side before the game sees it. Whether the **sender** may play that character is
-for the mod to check.
+`u32 battle`, `u8 4`, `i32 seq`, 12 symbols, `f32 time`, `f32 start`, 68 `u32` random words. Any other length, a number that
+is not finite or symbols that break the rule below are refused, here and once more by the native side before the game sees
+them. Whether the **sender** may play that character is for the mod to check.
+
+**The 12 symbols** are four spins of three, one for each of Wakka's reels: Element (symbols 1 to 3), Attack (4 to 6), Status
+(7 to 9) and Aurochs (10 to 12). A spin that ran has three symbols of 0 to 10, one that did not has 255 three times. A mix of
+the two in one spin is refused, and so are reels where no spin ran. The game fills only the spin of the reels that were
+chosen, so Attack Reels begin with `255, 255, 255`. A result without the spin of the reels that are up in this game is no
+result: `apply_result` answers `false, why`, one that came early is dropped, and the reels go on waiting.
+
+**A miss** has `count` 0. Another host may send one with `x` and `y` both 0. It is applied unchanged, so all games that apply
+it stay the same, but it is not harmless: the game divides Tidus's and Auron's damage by twice the limit, and with a limit
+of 0 the hit comes out as -9999, which heals the foe. A miss FFXU decides has the mini-game's own limit as `y` and does a
+miss's damage. Only the one at a `"handover"` is sent; after a `"timeout"` or a `"release"` it is this game's alone, and the
+battles may differ from there on. In a room with other hosts, use a long `timeout` and let the host decide.
 
 **A battle never waits for good.** Without a result in time a held Overdrive is a miss, and Wakka's reels stop by
 themselves. So it is when the mod disarms, stops, fails, reloads or is switched off, when **Allow network mods** goes off,
@@ -3945,11 +3956,12 @@ end)
 
 ## Checks
 
-- EditMode `OverdriveSyncTests` (API 64, lane mp-overdrive): Limit and Reel against bytes spelled out by hand; every other
-  length, kind, character, count and symbol, NaN and the infinities refused, 20,000 bodies of noise read or refused
-  without an error; the gate's refusals, one mod at a time, the battle's number; every way a mod stops lets go; the API
-  64 section's example, run as it is written. Native: `overdrive_sync` unit tests, and `tests/overdrive_sync.rs` on the
-  real game: an owner's battle, the same without the sync, and a watcher's have equal state hashes.
+- EditMode `OverdriveSyncTests` (API 64, lane mp-overdrive): Limit and Reel against bytes spelled out by hand; all four of
+  Wakka's reels sent and applied; every other length, kind, character, count and symbol, half a spin, no spin, NaN and the
+  infinities refused, 20,000 bodies of noise read or refused without an error; the gate's refusals, one mod at a time, the
+  battle's number; every way a mod stops lets go; the API 64 section's example, run as it is written. Native:
+  `overdrive_sync` unit tests, and `tests/overdrive_sync.rs` on the real game: an owner's battle, the same without the
+  sync, and a watcher's have equal state hashes (Swordplay, Bushido, Fury, Element Reels and Attack Reels).
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for

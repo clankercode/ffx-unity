@@ -96,6 +96,7 @@ unsafe extern "C" {
     fn ffxu_request_battle(g: *mut Game, field: i64, group: i64, formation: i64) -> i32;
     fn ffxu_set_battle_party(g: *mut Game, party: *const u8, len: u32) -> i32;
     fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> i32;
+    fn ffxu_selfcheck_unlock_wakka_reels(g: *mut Game) -> i32;
     fn ffxu_request_battle_leave(g: *mut Game) -> i32;
     fn ffxu_set_paused(g: *mut Game, on: i32) -> i32;
     fn ffxu_is_paused(g: *mut Game) -> i32;
@@ -119,7 +120,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-/// Which child this process is: `kind=chr=folder`.
+/// Which child this process is: `kind=chr=reels=folder`.
 const CHILD: &str = "FFXU_OVERDRIVE_SYNC_CHILD";
 const CHR_TOP: u32 = 0x0113_34d4;
 const BATTLE_STATUS: u32 = 0x0112_a8e0;
@@ -133,6 +134,9 @@ const TIDUS: u32 = 0;
 const AURON: u32 = 2;
 const WAKKA: u32 = 4;
 const LULU: u32 = 5;
+/// Which of Wakka's reels (his command less 0x3074): each writes its symbols to a spin of its own.
+const ELEMENT: u32 = 0;
+const ATTACK: u32 = 1;
 /// The level the test plays Lulu's turns to. Not as far as the time allows: played like that, the last turn sometimes
 /// counted and sometimes did not (5 or 6 hits), with the sync off too.
 const FURY: u8 = 4;
@@ -167,6 +171,8 @@ fn window(chr: u32) -> u32 {
 /// The game under test, parked.
 struct Play {
     g: *mut Game,
+    /// The reels Wakka chooses.
+    reels: u32,
 }
 
 impl Play {
@@ -274,7 +280,7 @@ impl Play {
     }
 
     /// The game booted in `scratch`, parked in the room where `chr`'s Overdrive is played.
-    fn boot(scratch: &Path, chr: u32) -> Self {
+    fn boot(scratch: &Path, chr: u32, reels: u32) -> Self {
         let (save, map, ..) = stage(chr);
         let dir = std::env::var("FFX_GAME_DIR").unwrap();
         let docs = scratch.join("documents");
@@ -288,7 +294,7 @@ impl Play {
         unsafe { ffxu_enable_dev_eval() };
         let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
-        let p = Self { g };
+        let p = Self { g, reels };
         unsafe { ffxu_set_focus(g, 1) };
         p.wait(120, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
         assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
@@ -304,6 +310,10 @@ impl Play {
                 && s["event_frame"].as_u64().is_some_and(|n| n > 45)
         });
         p.steps(30);
+        if reels != ELEMENT {
+            assert_eq!(unsafe { ffxu_selfcheck_unlock_wakka_reels(g) }, 1);
+            p.steps(5);
+        }
         assert_eq!(unsafe { ffxu_battle_sync_arm(g, 1, 0) }, 1);
         p
     }
@@ -315,8 +325,13 @@ impl Play {
         assert_eq!(unsafe { ffxu_request_battle(self.g, field, group, formation) }, 1);
         assert_eq!(unsafe { ffxu_selfcheck_full_gauge(self.g, chr) }, 1);
         self.step_until(3000, "the battle", || self.in_battle());
+        let mut moved = self.reels == ELEMENT;
         for _ in 0..600 {
             if self.waiting(chr) || self.window(chr) != 0 {
+                if chr == WAKKA {
+                    let command = self.half(self.word(CHR_TOP) + 0xf90 * WAKKA + 0xf5c);
+                    assert_eq!(command as u32, 0x3074 + self.reels, "the reels chosen");
+                }
                 return;
             }
             if self.word(WINDOW_OPEN) == 0 {
@@ -324,9 +339,12 @@ impl Play {
                 continue;
             }
             let mine = i32::from(self.half(WINDOW_CHR)) == chr as i32;
-            let top = self.memory::<1>(DEPTH) == [0];
+            let depth = self.memory::<1>(DEPTH);
             self.steps(10);
-            self.tap(if mine && top { LEFT } else { CONFIRM });
+            // the Slots list, once: Attack Reels stand right of Element Reels
+            let list = mine && depth == [2] && !moved;
+            moved |= list;
+            self.tap(if mine && depth == [0] { LEFT } else if list { RIGHT } else { CONFIRM });
             self.steps(10);
         }
         panic!("no Overdrive: window {} {}", self.half(WINDOW_CHR), self.state());
@@ -445,14 +463,20 @@ fn root() -> PathBuf {
 
 /// Runs `test` again as the child `kind` for `chr`. `input` is what a watcher is given; what it left is returned.
 fn child(test: &str, kind: &str, chr: u32, input: &Value) -> Value {
-    let folder = root().join(".scratch/native").join(format!("overdrive-{kind}-{chr}-{}", std::process::id()));
+    child_with(test, kind, chr, ELEMENT, input)
+}
+
+/// The same with `reels` for Wakka.
+fn child_with(test: &str, kind: &str, chr: u32, reels: u32, input: &Value) -> Value {
+    let name = format!("overdrive-{kind}-{chr}-{reels}-{}", std::process::id());
+    let folder = root().join(".scratch/native").join(name);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("in.json"), input.to_string()).unwrap();
     let status = Command::new(std::env::current_exe().unwrap())
         // the last argument lets the native library fill the gauge (`overdrive::self_check_running`); libtest takes it
         // for one more name
         .args(["--exact", "--nocapture", "--test-threads=1", "--", test, "--selftest-overdrive"])
-        .env(CHILD, format!("{kind}={chr}={}", folder.display()))
+        .env(CHILD, format!("{kind}={chr}={reels}={}", folder.display()))
         .env("FFXU_VIRTUAL_CLOCK", "1")
         .env_remove("FFXU_FAST_VERIFY")
         .env_remove("FFXU_BATTLE_TAP_RECORD")
@@ -467,10 +491,11 @@ fn child(test: &str, kind: &str, chr: u32, input: &Value) -> Value {
 /// Whether this process is the child: it plays, and leaves what it saw.
 fn as_child() -> bool {
     let Ok(v) = std::env::var(CHILD) else { return false };
-    let mut parts = v.splitn(3, '=');
-    let (kind, chr, folder) = (parts.next().unwrap(), parts.next().unwrap(), Path::new(parts.next().unwrap()));
+    let parts: Vec<_> = v.splitn(4, '=').collect();
+    let [kind, chr, reels, folder] = parts[..] else { panic!("{v}") };
+    let folder = Path::new(folder);
     let input = serde_json::from_str(&std::fs::read_to_string(folder.join("in.json")).unwrap()).unwrap();
-    let out = play(kind, chr.parse().unwrap(), &input, folder);
+    let out = play(kind, chr.parse().unwrap(), reels.parse().unwrap(), &input, folder);
     std::fs::write(folder.join("out.json"), out.to_string()).unwrap();
     true
 }
@@ -483,8 +508,8 @@ fn has_game(test: &str) -> bool {
     there
 }
 
-fn play(kind: &str, chr: u32, input: &Value, folder: &Path) -> Value {
-    let p = Play::boot(folder, chr);
+fn play(kind: &str, chr: u32, reels: u32, input: &Value, folder: &Path) -> Value {
+    let p = Play::boot(folder, chr, reels);
     let arm = |timeout| assert_eq!(unsafe { ffxu_overdrive_sync_arm(p.g, 1, timeout) }, 1);
     match kind {
         "off" => {}
@@ -509,6 +534,10 @@ fn play(kind: &str, chr: u32, input: &Value, folder: &Path) -> Value {
             assert_eq!((open.kind, open.chr, open.seq, open.remote), (OPEN, chr, 1, 0));
             assert_eq!((r.kind, r.chr, r.seq, r.remote, r.from), (RESULT, chr, 1, 0, FROM_PLAYER));
             eprintln!("the owner's result: count {} x {} y {} symbols {:x?}", r.count, r.x, r.y, r.symbols);
+            if chr == WAKKA {
+                let ran: Vec<_> = (0..4).filter(|&k| r.symbols[3 * k] != 0xff).collect();
+                assert_eq!(ran, [reels as usize], "the spin of these reels alone");
+            }
             out["result"] = json!({
                 "count": r.count, "x": r.x.to_bits(), "y": r.y.to_bits(), "symbols": r.symbols, "brnd": r.brnd.to_vec(),
             });
@@ -546,12 +575,21 @@ fn play(kind: &str, chr: u32, input: &Value, folder: &Path) -> Value {
                 let list = |k: &str| r[k].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
                 let (symbols, brnd): (Vec<u32>, Vec<u32>) = (list("symbols"), list("brnd"));
                 let symbols: Vec<u8> = symbols.iter().map(|&v| v as u8).collect();
-                unsafe { ffxu_overdrive_sync_inject_reel(p.g, s.battle, 4, 1, symbols.as_ptr(), x, y, brnd.as_ptr()) }
+                let inject = |symbols: &[u8]| unsafe {
+                    ffxu_overdrive_sync_inject_reel(p.g, s.battle, 4, 1, symbols.as_ptr(), x, y, brnd.as_ptr())
+                };
+                // the same for the next kind of reels: not what is up here
+                let mut others = symbols.clone();
+                others.rotate_right(3);
+                assert_eq!(inject(&others), -1, "{others:x?}");
+                p.steps(30);
+                assert_eq!((p.window(chr), p.told().len()), (1, 1), "still held");
+                inject(&symbols)
             } else {
                 let count = r["count"].as_i64().unwrap() as i32;
                 unsafe { ffxu_overdrive_sync_inject_limit(p.g, s.battle, chr, 1, count, x, y) }
             };
-            assert_eq!(taken, 1);
+            assert_eq!(taken, 1, "the owner's real result: {r}");
         }
         "disarm" => assert_eq!(unsafe { ffxu_overdrive_sync_arm(p.g, 0, 0) }, 1),
         "seat" => assert_eq!(unsafe { ffxu_overdrive_sync_set_role(p.g, 1) }, 1),
@@ -592,15 +630,16 @@ fn play(kind: &str, chr: u32, input: &Value, folder: &Path) -> Value {
 }
 
 /// The owner's battle, the same without the sync, and a watcher's: one battle, turn by turn.
-fn one_battle(test: &str, chr: u32) {
+fn one_battle(test: &str, chr: u32, reels: u32) {
     if as_child() || !has_game(test) {
         return;
     }
-    let owner = child(test, "owner", chr, &json!({}));
-    let off = child(test, "off", chr, &json!({}));
+    let child = |kind: &str, input: &Value| child_with(test, kind, chr, reels, input);
+    let owner = child("owner", &json!({}));
+    let off = child("off", &json!({}));
     assert_eq!((&owner["turns"], &owner["hp"]), (&off["turns"], &off["hp"]), "watching the owner changes nothing");
-    let watcher = child(test, "watcher", chr, &owner);
-    let miss = child(test, "timeout", chr, &json!({}));
+    let watcher = child("watcher", &owner);
+    let miss = child("timeout", &json!({}));
     assert_eq!(miss["from"], FROM_TIMEOUT);
     assert_ne!((&miss["turns"], &miss["hp"]), (&owner["turns"], &owner["hp"]), "another result is another battle");
     let (before, turns) = (owner["before"].as_u64().unwrap() as usize, owner["turns"].as_array().unwrap());
@@ -612,22 +651,28 @@ fn one_battle(test: &str, chr: u32) {
 
 #[test]
 fn a_watchers_battle_is_the_owners_with_swordplay() {
-    one_battle("a_watchers_battle_is_the_owners_with_swordplay", TIDUS);
+    one_battle("a_watchers_battle_is_the_owners_with_swordplay", TIDUS, ELEMENT);
 }
 
 #[test]
 fn a_watchers_battle_is_the_owners_with_bushido() {
-    one_battle("a_watchers_battle_is_the_owners_with_bushido", AURON);
+    one_battle("a_watchers_battle_is_the_owners_with_bushido", AURON, ELEMENT);
 }
 
 #[test]
 fn a_watchers_battle_is_the_owners_with_fury() {
-    one_battle("a_watchers_battle_is_the_owners_with_fury", LULU);
+    one_battle("a_watchers_battle_is_the_owners_with_fury", LULU, ELEMENT);
 }
 
 #[test]
 fn a_watchers_battle_is_the_owners_with_slots() {
-    one_battle("a_watchers_battle_is_the_owners_with_slots", WAKKA);
+    one_battle("a_watchers_battle_is_the_owners_with_slots", WAKKA, ELEMENT);
+}
+
+/// Attack Reels (0x3075), whose symbols are the second spin's: the first is 0xff.
+#[test]
+fn a_watchers_battle_is_the_owners_with_attack_reels() {
+    one_battle("a_watchers_battle_is_the_owners_with_attack_reels", WAKKA, ATTACK);
 }
 
 /// Every way a hold ends without the owner's result: the battle plays on.
