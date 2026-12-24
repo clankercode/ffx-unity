@@ -3972,7 +3972,8 @@ of [API 60](#api-version-60), and so is everything it says about poses, playout,
   `false, "this figure is a fiend"`, and the other way round. Giving both `model` and `fiend` is an error, and so is a `fiend`
   that is not a number; a number that cannot be one is refused with `"fiend must be 1 to 999"`.
 - **Motion.** A fiend plays the motion it stands in, also while it moves: the game's files name no walk for them. The few
-  models without a stance that fits them (parts, props, `m248` to `m250`) keep their rest pose.
+  models without a stance that fits them (parts, props, `m248` to `m250`) keep their rest pose,
+  set on the ground.
 - **Flyers** beat their wings where their feet would be. To let one hover, pose it more than 4 units over the floor (a smaller
   `y`); nearer than that a figure is set on the ground.
 - **A number the game has no monster for**, or a model that cannot be made, is drawn as a ring on the ground where the fiend

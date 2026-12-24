@@ -295,6 +295,32 @@ public sealed class RemoteFigureFiendTests
     }
 
     [Test]
+    public void AFiendAtRestStandsOnTheGroundAndNotInIt()
+    {
+        var root = new GameObject("m249");
+        try
+        {
+            var clip = new ReserveIdle.Clip(1, 1, 30f, new float[ReserveIdle.Clip.Stride]);
+            // its origin is at its hips: 8 of its 14 are under it
+            var made = new ClassicLibrary.Instance(root) { HasLocalBounds = true, LocalBounds = new Bounds(new Vector3(0f, -1f, 0f), new Vector3(6f, 14f, 4f)) };
+            Assert.That(RemoteFigureStage.SetDown(made, null), Is.EqualTo(8f).Within(1e-4f));
+            Assert.That(root.transform.localPosition, Is.EqualTo(new Vector3(0f, 8f, 0f)));
+
+            root.transform.localPosition = Vector3.zero;
+            Assert.That(RemoteFigureStage.SetDown(made, clip), Is.Zero, "a stance has the feet where they belong");
+            made.LocalBounds = new Bounds(new Vector3(0f, 9f, 0f), new Vector3(6f, 14f, 4f));
+            Assert.That(RemoteFigureStage.SetDown(made, null), Is.Zero, "one that hangs in the air is left there");
+            made.LocalBounds = new Bounds(new Vector3(0f, float.NaN, 0f), Vector3.one);
+            Assert.That(RemoteFigureStage.SetDown(made, null), Is.Zero);
+            made.LocalBounds = new Bounds(new Vector3(0f, -1f, 0f), Vector3.one);
+            made.HasLocalBounds = false;
+            Assert.That(RemoteFigureStage.SetDown(made, null), Is.Zero, "its size is not known");
+            Assert.That(root.transform.localPosition, Is.EqualTo(Vector3.zero));
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
     public void ALargeFiendIsDrawnWhileAnyOfItIsInThePicture()
     {
         var go = new GameObject("camera");
