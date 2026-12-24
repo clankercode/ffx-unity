@@ -1,4 +1,102 @@
-ready 96f29cd3c75f84e0a418a79f5979c3003e2fe226
+ready 590f2db7ad71aabd22e22a2d0a61b20747a4b85f
+
+# Fix round 1 (review 1)
+
+| Commit | What |
+| --- | --- |
+| `62b50a3cd` | the ground, the tags, the cap on models, the code comments, tests |
+| `590f2db7a` | `docs/modding.md` |
+
+**1. Ground (major).** `Field/FiendSeat.cs` finds the lowest drawn point over the stance, or of the rest pose, with a skin or
+without, and raises the model by it. One that is over the ground is left there. No list of models. It looks at 24 poses, not 3:
+three miss the lowest point of `m035` to `m038` by 4.5 units, 24 miss no model's by more than 0.24.
+
+Measured in Unity over every frame of all 340 monsters that have a mesh (313 in a stance, 46 without a skin):
+
+| | Round 1 | Now |
+| --- | --- | --- |
+| More than 0.5 units in the ground | 136 | **0** (deepest: `m035`, 0.22) |
+| Over the ground of themselves, left alone | 14 | 14 |
+
+Before any raising it is 154, 114 of them more than 3 units. Review 1 counted 76 because it left out models without a skin
+and those not in the cache.
+
+| Model | Lowest, round 1 | Lowest now | Tag, round 1 | Tag now |
+| --- | --- | --- | --- | --- |
+| `m028` | -18.8 | 0.0 | 8.7 | 32.6 |
+| `m035` | -18.4 | -0.2 | 16.4 | 40.0 |
+| `m006` | -9.7 | 0.0 | 10.6 | 24.9 |
+| `m031` | -10.4 | -0.1 | 6.8 | 23.4 |
+| `m044` | -10.0 | 0.0 | 15.5 | 25.6 |
+| `m115`, `m123` | -3.7, -3.8 | 0.0 | 5.4, 5.1 | 12.0, 11.4 |
+| `m130` | -65.4 | 0.0 | 26.5 | 91.9 |
+| `m001`, `m009`, `m016`, `m112` | -0.1 | 0.0 | 12.6, 10.9, 12.3, 20.5 | 12.7, 11.0, 16.8, 20.5 |
+| `m248`, `m249` (rest) | 0.0 | 0.0 | 18.7, 17.3 | 18.7, 17.3 |
+| `m257`, `m260` (no skin) | 0.0 | 0.0 | 2.2 | 4.4 |
+| `m191` (no skin) | 0.7 | 0.7 | 1.0 | 45.9 |
+| `m050` (flyer) | 13.6 | 13.6 | 42.4 | 43.7 |
+
+**2. Tags.** The same look gives the height, parts without a skin included; `HeightOf` counts them too. A mesh 27 tall is 27.
+
+**3. Imports.** `Field/FiendModels.cs`: 4 models read at once, 32 kept (those being read included), the longest unused dropped
+first, never one a figure shows. All are given back when the last figure goes. They are copies of their own (`ClassicLibrary.LoadOwn`): the
+library's are shared with battles and previews, so unloading those would break them. A monster in a battle and shown by a mod
+is therefore in memory twice.
+
+**4. Docs and comments.** Findings 2, 5 and 6 corrected, and the old claim about feet at the root is gone.
+
+## Checks, on the content of `590f2db7a`
+
+| Check | Result |
+| --- | --- |
+| New tests against stubs with round 1's behaviour | 32 run, 16 failed as expected |
+| `tools/unity.sh check` | "FFXU compile ok", exit 0 |
+| `tools/unity.sh test EditMode "<filter>"`, with the game and the monster models | **242 total, 242 passed, 0 failed, 0 skipped** |
+| `tools/check-test-filter.py`, the brief's filter | **fails**: it leaves out `ModdingTests` (`ModFiendsHost*Tests.cs`) |
+| The same with `ModFiendsHost` added, which is the filter I ran | ok, all 8 selected |
+| `tools/check-privacy.py` | clean |
+| `tools/unity.sh build linux64` (Mono) | Succeeded (0 errors) |
+| `git merge-tree` with `ffxu-dev` `d2199ceb3` | clean (not compiled merged) |
+
+Changed in the tests after the red run: `MakingAndRemovingAFiendInTurnReadsNoMoreAtATime` was added (never seen red), and the
+census got more leeway for floating (0.01 to 0.5 units) and for the tag (0.75 to 2 under the top, 0.01 to 0.5 over it), because
+the seat's poses lie between the whole frames the census reads. Its limit for the ground stayed at 0.5.
+
+The census needs `FFXU_HD_CENSUS_DIR` with `mNNN.glb` files and the game. **Without them it is skipped**, so an ordinary run does
+not repeat it. The synthetic tests of the same rules always run.
+
+## Live
+
+Hidden on x-boss, save 7, Besaid beach, Remastered. No exception in the log. Pictures in `fix1/`, each looked at:
+
+- `seat1.png`: `m028`, `m035`, `m006`, `m031` are whole and out of the sand; `m112`, `m009` and `m248` stand as before. `m257`'s tag
+  is over it, moved up with its line. The tags of `m035` and `m009` are not in the picture: their heads are at or past its edge.
+- `seat2.png`: `m044`, `m058`, `m001`, `m250` stand on the ground, and `m260`'s tag is over its head. `m130` and `m053` are too close to
+  the camera to judge, and `m123` is not in the picture; the census covers them.
+- `hover.png`: posed 12 units up, `m009` hovers.
+- `all.png`: one fiend was sent through all 346 numbers, a new one each frame, and then every fifth. The last, `m028`, came.
+
+## To know
+
+- **A model is raised once, by the lowest point of the whole loop.** One that reaches down only for a moment is over the ground the
+  rest of the time: `m035` by up to 15 units (its wings), `m053` 8, `m278` 43.
+- **Cost of the look**, once a model: 0.25 ms a pose at the median, single poses up to 15.6 ms (in the editor, on a loaded machine).
+  The stage stops for the frame after 2 ms, but one slow pose is not split.
+
+## Not verified
+
+- Frame cost of 16 to 24 fiends, and memory in a player: the caps are proven by tests, not by a live figure.
+- Classic was not looked at again. No IL2CPP or Windows build.
+- One test run's `unity` CLI did not exit after its results were written, and the watchdog of `tools/unity.sh` was stuck in a pipe
+  read. I ended both, my own, by PID; the slot was held about 8 minutes too long. Worth a look by the script's owner.
+
+Left in `.scratch/mp-fiends-host/fix1/`: the pictures, Lua scripts, tables before and after, results and logs cited here. The
+imported models and the live run's folder are deleted.
+
+---
+
+The report of round 1 follows. Where it speaks of flyers at ground height, tags over the body of `m257`, `m260` and `m261`, files
+that name no walk, or blank models of unknown cause, the above replaces it.
 
 # Lane mp-fiends-host: walkable floor and fiend figures (mod API 68)
 
