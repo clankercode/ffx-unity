@@ -1954,7 +1954,9 @@ unity-host.lock` line per take and a `released` one per give-back and at the end
 ## Progress builds (`tools/release.sh`)
 
 `tools/release.sh NNN SLUG` builds and checks a progress build from the checkout's HEAD; `tools/release.sh --publish
-NNN SLUG` then writes `/data/progress/ffxu/NNN-SLUG/` (`FFXU_PROGRESS_ROOT` moves it). `--dry-run` prints the plan,
+NNN SLUG` then writes `/data/progress/ffxu/NNN-SLUG/` (`FFXU_PROGRESS_ROOT` moves it), reflinking unchanged `linux64/`
+files from the newest previous progress build (and changed files from `.build/release-NNN/linux64`) via `FICLONE` when
+the filesystem supports reflinks (falling back to regular copies otherwise). `--dry-run` prints the plan,
 with what will be skipped and why, without building; `--full` runs every step. The lead writes the README text
 (`.scratch/release-NNN-README.md`, with `COMMIT`, `CHECKED_BLOCK` and `CHECKS_OPEN` to fill), the checked block
 (`.scratch/release-NNN-checked.md`) and the new entry of `.scratch/progress-CHANGES.md` (with `commit \`COMMIT\``).
