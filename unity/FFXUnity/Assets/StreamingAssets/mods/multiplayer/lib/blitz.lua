@@ -535,8 +535,8 @@ function blitz:on_decision(d)
   for tick in pairs(match.early) do
     if tick <= d.tick then match.early[tick], match.waiting = nil, match.waiting - 1 end
   end
-  if early and early.from == owner then
-    local m = blitz.decode(early.payload)
+  if early and owner == match.other then
+    local m = blitz.decode(early)
     if m and take_decide(self, m) then return end
   end
   self.deps.on("hold", match)
@@ -657,7 +657,7 @@ open = function(self, id, challenger, accepter, levels)
   self.match = {
     id = id, challenger = challenger, accepter = accepter, me = me, other = me == accepter and challenger or accepter,
     levels = levels, heads = heads, play = {}, ready = {}, crowded = 0,
-    -- decisions ahead of our game by tick, how many, and the last tick decided; hashes nobody compared yet
+    -- the other player's decisions ahead of our game by tick, how many, and the last tick decided; hashes nobody compared yet
     early = {}, waiting = 0, done = -1, hashes = { first = 1, last = 0 }, last_hash = { ours = -1, theirs = -1 },
   }
   enter(self, me == accepter and "asked" or "offered")
@@ -673,7 +673,7 @@ local function hear_decide(self, match, from, payload)
     if m then take_decide(self, m) end
   elseif tick > match.done and not (held and tick < held.tick) and from == match.other and not match.early[tick]
     and match.waiting < MOST_EARLY then
-    match.early[tick], match.waiting = { from = from, payload = payload }, match.waiting + 1
+    match.early[tick], match.waiting = payload, match.waiting + 1
   end
 end
 
