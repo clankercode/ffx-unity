@@ -156,7 +156,11 @@ to play it on. At the next frame boundary, in this order:
 Disarming cancels a start whose frame boundary has not come. If the tap is armed again and another battle is asked for
 before that boundary, only the newer one is played: the cancelled one writes nothing and no `REFUSED` is told for it.
 
-**The player's own save block is not kept here.** That is the save borrow's business.
+**The player's own save block is not kept here.** That is the save borrow's business, and no start gets past its frame
+boundary without one (lane mp-battle-api): the borrow must be held, have had no battle yet and not be asked to end. The
+check is on the game's thread, right before the first write, so no caller can go around it. Ask for the borrow, wait until
+`ffxu_save_borrow_state` is 1, then ask for the start. A start without a block plays on the live one, which is then the
+borrowed one.
 
 It answers 0 when accepted, else why not. An accepted start can still fail, and then a `REFUSED` event says why:
 
@@ -172,6 +176,7 @@ It answers 0 when accepted, else why not. An accepted start can still fail, and 
 | 8 | another driven start waits |
 | 9 | the game did not take the battle |
 | 10 | the game cancelled it (a room change), or started another battle instead |
+| 11 | the player's own save block is not borrowed; nothing was written |
 
 Up to code 9 from the label call the live block and the first strike are as they were. After the game took the request
 (9 from `MsBattleExe`, and 10) the block stays: the save borrow puts the player's own back.
