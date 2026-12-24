@@ -222,6 +222,7 @@ namespace FFXU.Tests
             // the host's place is not among the poses, and need not be; Seymour has no seat among the seven and is the host's
             Assert.That(Plan(lua(Planned("", "0, 2, 7", "4"))), Is.EqualTo("000207 / 000207 / 04 / "));
             Assert.That(Plan(lua(Planned("", "0, 2, 4", "6", "[0] = 0, 7, 9, 7, 9, 7, 9"))), Is.EqualTo("000204 / 000204 / 06 / "));
+            Assert.That(Plan(lua(Planned("", "0, 2, 7", "4", "[0] = 9, 7, 9, 7, 9, 7, 9, 7"))), Is.EqualTo("000207 / 000207 / 04 / "), "whoever has his seat: no Start can bring him late");
         }
 
         [Test]
@@ -722,6 +723,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ACryForOneWhoIsThereDoesNotSpendTheOneForWhoIsNot()
+        {
+            var lua = Cries();
+            lua("seats[3] = 7 begin(true) a:on_turn(2)");
+            Assert.That(Hear(lua, 7, Call(chr: 3)), Does.StartWith("false: "), "it was under way when Kimahri walked in");
+            Assert.That(Hear(lua, 7, Call()), Is.EqualTo("true"));
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("5"));
+        }
+
+        [Test]
         public void WhoTakesTheSeatsOverDoesNotTakeTheCry()
         {
             var lua = Cries();
@@ -812,6 +823,97 @@ namespace FFXU.Tests
             string queued = mod.Script.DoString("local n = 0 for _ = 1, 9 do if c:carry(4) then n = n + 1 end end return tostring(n)").String;
             Assert.That(queued, Is.EqualTo(kind is "said again" or "of every sort" ? "1" : "0"));
             Assert.That(mod.Script.DoString("return c:on_wire(7, " + Text(Call()) + ")").CastToBool(), Is.True, "a true one is still heard");
+        }
+
+        // ---- a whole room -----------------------------------------------------------------------------------------------
+
+        /// <summary>One game of a room: it begins from the bytes of the host's plan, and plays turn after turn.</summary>
+        private const string Player = @"
+            local proto = require('lib.proto')
+            function start(me, plan, seats)
+              id, turn, held, log, out, party = me, 0, {}, {}, {}, { [0] = 0, [1] = 0, [2] = 0 }
+              here = { [2] = true }
+              local function bring_in(slot, chr) here[slot] = true log[#log + 1] = turn .. ' in ' .. chr end
+              a = rally.arrivals.new{ bring_in = bring_in }
+              c = rally.calls.new{ arrivals = a, send = function(m) out[#out + 1] = assert(proto.encode(m)) return true end,
+                party = function() local list = {} for slot = 0, 2 do list[slot + 1] = { slot = slot, cheer = party[slot], exists = true, in_battle = here[slot] } end return list end,
+                cheer = function(slot, stacks) party[slot] = stacks log[#log + 1] = turn .. ' cheer ' .. slot end }
+              a:begin(plan, seats) c:begin(0x90001, true, plan, seats)
+            end
+            function hear(from, body, command_turn)
+              if command_turn == 0 then c:on_wire(from, body) return end
+              local command, caller = rally.take_caller(body, true)
+              held[command_turn] = held[command_turn] or { command, caller }
+              if caller then c:carried(caller) end
+            end
+            function seat(from, to) a:on_seat(from, to) c:on_left(from) end
+            function menu(t) turn = t a:on_turn(t) end
+            function fall() if a:should_veto_wipe() then a:rescue() end end
+            function choose(actor) local body = rally.add_caller(string.char(actor) .. ('x'):rep(85), c:carry(actor)) hear(id, body, turn) return body end
+            function play() if not held[turn] then return false end c:apply(held[turn][2]) return true end";
+
+        [Test]
+        public void EveryGameOfARoomHasTheSameBattle()
+        {
+            // the host (9) with Wakka, 7 with Lulu, 8 with Kimahri, and 6 who watches; each reads the relay's one stream at its own pace
+            uint[] ids = { 9, 7, 8, 6 };
+            var games = ids.Select(id => Load(Path.Combine(_dir, "game" + id), "rally = require('lib.rally') " + Player).Find(Id).Script).ToArray();
+            var random = new System.Random(3);
+            int cheered = 0, left = 0, rescued = 0, both = 0;
+            for (int round = 0; round < 150; round++)
+            {
+                int far7 = random.Next(301, 3000), far8 = random.Next(301, 3000), fallsAt = random.Next(0, 9), leavesAt = random.Next(0, 9);
+                string seats = "{ [0] = 9, 7, 9, 8, 9, 7, 9 }";
+                string block = games[0].DoString("return assert(rally.encode_plan(assert(" + Planned(At(far7) + At(0, 0, far8, id: 8), seats: seats.Trim('{', '}', ' ')).Substring(7) + ")))").String;
+                for (int g = 0; g < 4; g++) games[g].DoString($"start({ids[g]}, assert(rally.decode_plan({Text(block.Select(c => (byte)c).ToArray())})), {seats})");
+                // (who, to whom: null for all, what each game does with it)
+                var stream = new List<(int From, bool Echo, Action<Script> Read)>();
+                int[] read = new int[4], turn = { 1, 1, 1, 1 };
+                bool gone = false;
+                var menus = new bool[4];
+                const int turns = 8;
+                void Post(int from, bool echo, Action<Script> what) => stream.Add((from, echo, what));
+                while (turn.Where((t, g) => !(gone && g == 1)).Any(t => t <= turns))
+                {
+                    int g = random.Next(4);
+                    if (gone && g == 1) continue;
+                    if (random.Next(3) > 0 && read[g] < stream.Count)
+                    {
+                        var (from, echo, what) = stream[read[g]++];
+                        if (echo || from != g) what(games[g]);
+                        continue;
+                    }
+                    if (random.Next(4) == 0 && g is 1 or 2 && games[g].DoString("return c:cry(id)").ToScalar().CastToBool())
+                    {
+                        byte[] body = FakeRelay.FromHex(FakeRelay.Hex(games[g].DoString("return table.remove(out)").String)).Skip(11).ToArray();
+                        uint from = ids[g];
+                        Post(g, true, lua => lua.DoString($"hear({from}, {Text(body)}, 0)"));
+                    }
+                    int t = turn[g];
+                    if (t > turns) continue;
+                    if (g == 0 && t == leavesAt && !gone)
+                    {
+                        // 7 is gone, and the host has said who plays for them: it is read in its place of the stream
+                        gone = true; left++;
+                        Post(0, true, lua => lua.DoString("seat(7, 9)"));
+                    }
+                    if (!menus[g]) { menus[g] = true; games[g].DoString($"menu({t})" + (t == fallsAt ? " fall()" : "")); }
+                    if (g == 0 && !games[0].DoString("return held[turn] ~= nil").Boolean)
+                    {
+                        string body = games[0].DoString($"return choose({(t % 3 == 0 ? 8 : 4)})").String;
+                        Post(0, false, lua => lua.DoString($"hear(9, {Text(body.Select(c => (byte)c).ToArray())}, {t})"));
+                    }
+                    if (games[g].DoString("return play()").Boolean) { turn[g]++; menus[g] = false; }
+                }
+                var logs = games.Where((_, g) => !(gone && g == 1)).Select(lua => lua.DoString("return table.concat(log, ', ') .. ' | ' .. party[0] .. party[1] .. party[2]").String).ToArray();
+                Assert.That(logs.Distinct().Count(), Is.EqualTo(1), $"round {round}:\n" + string.Join("\n", logs));
+                Assert.That((logs[0].Split(new[] { "in 5" }, StringSplitOptions.None).Length, logs[0].Split(new[] { "in 3" }, StringSplitOptions.None).Length), Is.EqualTo((2, 2)), "each came once: " + logs[0]);
+                if (logs[0].Contains("cheer")) cheered++;
+                if (logs[0].EndsWith("2")) both++;
+                if (fallsAt > 0) rescued++;
+            }
+            TestContext.WriteLine($"150 battles: {cheered} with a cry, {both} with two, {left} with a player gone, {rescued} with a party that fell");
+            Assert.That((cheered > 40, both > 5, left > 40, rescued > 40), Is.EqualTo((true, true, true, true)), "all of it happened");
         }
     }
 }
