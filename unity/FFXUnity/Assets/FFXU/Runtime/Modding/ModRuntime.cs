@@ -3018,12 +3018,32 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } host) return "the game is not running";
             if (game.SaveBorrowed) return "Not during a shared multiplayer battle.";
-            // FFXU's airship screen stands for the game's list: the selection is made there, as the player's is.
-            if (FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance is { } board
-                && board.Flow.Phase is FFXU.Runtime.AirshipMap.BoardPhase.Board or FFXU.Runtime.AirshipMap.BoardPhase.Driving)
-                return board.SelectMenuRow(row, trigger);
-            if (host.Captured || host.PcCaptured) return "another screen has the input";
+            var board = FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance;
+            string refused = RouteGameMenu(kind, board != null ? board.Flow.Phase : FFXU.Runtime.AirshipMap.BoardPhase.Off,
+                game.IsPaused || host.PauseHolds.Held, host.Captured || host.PcCaptured,
+                host.PcCaptured || board != null && host.CapturedBesides(board), out bool onBoard);
+            if (refused != null) return refused;
+            if (onBoard) return board.SelectMenuRow(row, trigger);
             return game.SelectGameMenu(kind, row, trigger, out string why) > 0 ? null : why;
+        }
+
+        /// <summary>
+        /// Where a mod's selection in menu <paramref name="kind"/> goes: FFXU's airship screen
+        /// (<paramref name="onBoard"/>) or the game; or the reason it goes nowhere. <paramref name="captured"/>: any screen
+        /// holds the input; <paramref name="capturedByOther"/>: one other than the airship screen does.
+        /// </summary>
+        internal static string RouteGameMenu(FFXU.Interop.GameMenuKind kind, FFXU.Runtime.AirshipMap.BoardPhase phase,
+            bool paused, bool captured, bool capturedByOther, out bool onBoard)
+        {
+            onBoard = false;
+            if (paused) return "the game is paused";
+            // the board stands for the game's list alone: as it closes, the game's first menu is up already, and a call
+            // for that one is not the list's
+            bool board = kind == FFXU.Interop.GameMenuKind.AirshipList
+                && phase is FFXU.Runtime.AirshipMap.BoardPhase.Board or FFXU.Runtime.AirshipMap.BoardPhase.Driving;
+            if (board ? capturedByOther : captured) return "another screen has the input";
+            onBoard = board;
+            return null;
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------

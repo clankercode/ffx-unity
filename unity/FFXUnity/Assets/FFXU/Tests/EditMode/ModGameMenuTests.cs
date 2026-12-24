@@ -71,14 +71,14 @@ namespace FFXU.Tests
         {
             GameMenus();
             Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(67));
-            Write("old65", "ffxu.on('update', function() ffxu.log(tostring(ffxu.game_menu)) end)", Toml("old65", 65));
+            Write("old66", "ffxu.on('update', function() ffxu.log(tostring(ffxu.game_menu)) end)", Toml("old66", 66));
             Write("new67", @"ffxu.on('update', function()
                 local g = ffxu.game_menu
                 ffxu.log(type(g.state) .. type(g.select) .. type(g.trigger) .. tostring((pcall(function() g.state = 1 end))))
             end)", Toml("new67", 67));
             var host = Load();
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "old65"), Is.EqualTo("nil"));
+            Assert.That(LastLine(_services, "old66"), Is.EqualTo("nil"));
             Assert.That(LastLine(_services, "new67"), Is.EqualTo("functionfunctionfunctionfalse"));
             host.UnloadAll();
         }
