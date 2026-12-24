@@ -64,7 +64,8 @@ struct Event {
     a: u32,
     b: u32,
     c: u32,
-    reserved: u32,
+    /// A menu point's number (lane B606).
+    point: u32,
 }
 const START: u32 = 1;
 const TURN: u32 = 2;
@@ -396,7 +397,7 @@ fn play_turns(folder: &Path) {
     let end = events[events.len() - 1];
     eprintln!("menu points: {menus:?}; end {end:?}");
     assert_eq!(events.iter().filter(|e| e.kind == END).count(), 1, "one end");
-    assert_eq!((end.kind, end.turn, end.reserved), (END, told.len() as u32, 0));
+    assert_eq!((end.kind, end.turn, end.point), (END, told.len() as u32, 0));
     assert!((1..=3).contains(&end.a), "won, fled or fell, as the game told it: {end:?}");
     p.stop();
 }

@@ -5,7 +5,7 @@
 
 //! The battle tap.
 use super::with_game;
-use crate::battle_sync::{self, EVENTS, Event, SAVE_BLOCK_LEN, Start, Status};
+use crate::battle_sync::{self, COMMAND_BLOCK, Command, EVENTS, Event, Refusal, SAVE_BLOCK_LEN, Start, Status};
 use crate::game::Game;
 
 /// Arms the tap (`on` not 0) for battles that start from now on, under the Start rules byte `rules`, or
@@ -81,6 +81,103 @@ pub unsafe extern "C" fn ffxu_battle_sync_events(
                 lost.write(gone);
             }
             n as i32
+        })
+    }
+}
+
+/// Lane B606 (mp-battle-drive): starts the battle `start` describes, on the save block `block` (null: the live
+/// one), at the next frame boundary. 0 when accepted, else why not (`FFXU_BATTLE_REFUSED_*`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_drive_start(
+    g: *mut Game,
+    start: *const Start,
+    block: *const u8,
+    block_len: u32,
+    keep: u32,
+) -> i32 {
+    let refused = |why: Refusal| why as i32;
+    // the length before the bytes: a wrong one is never read
+    if start.is_null() || (!block.is_null() && block_len as usize != SAVE_BLOCK_LEN) {
+        return refused(Refusal::BadStart);
+    }
+    if g.is_null() {
+        return refused(Refusal::NoGame);
+    }
+    unsafe {
+        with_game(g, |g| {
+            // SAFETY: the caller passes one readable `Start`, and `block_len` readable bytes or null.
+            let block = (!block.is_null()).then(|| std::slice::from_raw_parts(block, SAVE_BLOCK_LEN));
+            battle_sync::check_drive(&start.read(), block, keep)
+                .and_then(|r| battle_sync::request_drive(r, |job| g.enqueue_boundary_job(job)))
+                .map_or_else(refused, |()| 0)
+        })
+    }
+}
+
+/// Lane B606: holds the battles this game starts itself at the load barrier too (`on` not 0), or no longer. 1 when
+/// done, 0 while disarmed or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_hold(g: *mut Game, on: i32) -> i32 {
+    unsafe { with_game(g, |_| i32::from(battle_sync::hold(on != 0))) }
+}
+
+/// Lane B606: lets the held battle begin, or the one asked for as soon as it is loaded. 1 when taken, 0 when there is
+/// none or it was let go already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_go(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |_| i32::from(battle_sync::go())) }
+}
+
+/// Lane B606: seats the 0x1C actor slots of shared battles, one owner byte (`FFXU_BATTLE_OWNER_*`) each. 1 when done, 0
+/// (nothing changed) for a null `owners`, another count, an unknown owner, while disarmed or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32 {
+    if owners.is_null() || count as usize != battle_sync::SEATS {
+        return 0;
+    }
+    // SAFETY: the caller passes `count` readable bytes.
+    unsafe { with_game(g, |_| i32::from(battle_sync::seats(std::slice::from_raw_parts(owners, battle_sync::SEATS)))) }
+}
+
+/// Lane B606: queues a command for `actor`'s menu point `point` (from 1) in turn `turn` of the shared battle `battle`:
+/// `block` (`block_len` exactly `COMMAND_BLOCK`) with `gil`, or for a null `block` the plain one. 0 when queued, else why
+/// not (`FFXU_BATTLE_COMMAND_*`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_submit(
+    g: *mut Game,
+    battle: u32,
+    turn: u32,
+    actor: u32,
+    point: u32,
+    block: *const u8,
+    block_len: u32,
+    gil: i32,
+) -> i32 {
+    // the length before the bytes: a wrong one is never read
+    if !block.is_null() && block_len as usize != COMMAND_BLOCK {
+        return battle_sync::Reject::Bad as i32;
+    }
+    if g.is_null() {
+        return battle_sync::Reject::NoBattle as i32;
+    }
+    // SAFETY: the caller passes `block_len` readable bytes, or null.
+    let block = (!block.is_null()).then(|| unsafe { block.cast::<[u8; COMMAND_BLOCK]>().read() });
+    let submit = || battle_sync::submit(battle, turn, actor, point, block.as_ref(), gil);
+    unsafe { with_game(g, |_| submit().map_or_else(|why| why as i32, |()| 0)) }
+}
+
+/// Lane B606: the command the event `seq` told. 1 when written, 0 when it is not kept any more, is no command's, for a
+/// null `out` or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *mut Command) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |_| {
+            let Some(c) = battle_sync::command(seq) else { return 0 };
+            out.write(c);
+            1
         })
     }
 }
