@@ -743,6 +743,7 @@ namespace FFXU.Tests
         [TestCase("room.replaying = true", "still joining")]
         [TestCase("room:clear()", "no room")]
         [TestCase("deps.blitz_supported = false", "a game that can't hold a tick")]
+        [TestCase("deps.blitz_supported = nil", "a game that does not say")]
         public void NoInviteGoesOutTo(string state, string what)
         {
             var p = new Players(_dir);
@@ -765,6 +766,9 @@ namespace FFXU.Tests
             p[7].Give(9, Invite(0x00090005, 7));
             for (int i = 0; i < 3; i++) p[7].Frame();
             Assert.That((p[7].Phase, p[7].Sent().Count, p[7].Events), Is.EqualTo(("nil", 0, "")));
+            p[7].Do("deps.blitz_supported = true");
+            for (int i = 0; i < 3; i++) p[7].Frame();
+            Assert.That(p[7].Phase, Is.EqualTo("nil"), "what came before was not kept");
         }
 
         private static readonly string[] Everywhere = { "asked", "preview", "armed", "loading", "seeded", "playing", "held", "held b" };
@@ -1011,6 +1015,7 @@ namespace FFXU.Tests
             p.Play("PLAN = { [200] = ROW(2, 258, 3, 1) }");
             uint id = p.MatchId;
             var she = p[7];
+            she.Give(7, Decide(id, 200, (2, 258, 1))); // in her own name: not hers to say, and no reason to lose his
             she.Give(9, Decide(id, 200, (2, 258, 2)));
             she.Give(9, Decide(id, 200, (2, 258, 0))); // the first counts
             she.Frame();
@@ -1097,7 +1102,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AStartThatIsNotWhatWasAgreedIsNotLoaded([Values("team", "event", "source", "Movement", "broken", "too long", "hollow", "hollow and long", "from her")] string what)
+        public void AStartThatIsNotWhatWasAgreedIsNotLoaded([Values("team", "event", "source", "another match", "Movement", "broken", "too long", "hollow", "hollow and long", "from her")] string what)
         {
             var p = new Players(_dir);
             p.Arm(); // she picked team 3
@@ -1106,7 +1111,7 @@ namespace FFXU.Tests
             bad[Movement] = 1;
             byte[] m = what switch
             {
-                "team" => Start(id, Deflate(Save()), team: 2), "event" => Start(id, Deflate(Save()), ev: 1), "source" => Start(id, Deflate(Save()), source: 1),
+                "another match" => Start(id + 1, Deflate(Save())), "team" => Start(id, Deflate(Save()), team: 2), "event" => Start(id, Deflate(Save()), ev: 1), "source" => Start(id, Deflate(Save()), source: 1),
                 "Movement" => Start(id, Deflate(bad)), "broken" => Start(id, Deflate(Save()).Skip(1).ToArray()), "too long" => Start(id, new byte[MostPacked]),
                 "hollow" => Start(id, Hollow(0x2800)), "hollow and long" => Start(id, Hollow(MostPacked)), _ => Start(id, Deflate(Save())),
             };
@@ -1177,6 +1182,291 @@ namespace FFXU.Tests
             she.Give(9, Decide(id, 200, (2, 258, 2)));
             for (int i = 0; i < 100; i++) she.Frame();
             Assert.That((she.Phase, she.Say("WROTE"), she.Frozen), Is.EqualTo(("playing", "2:258=2", "false")));
+        }
+
+        // ---- what small breaks of the library got past ------------------------------------------------------------------
+
+        [Test]
+        public void HeCannotDecideHerTickInAdvance()
+        {
+            var p = new Players(_dir);
+            p.Play("PLAN = { [200] = AI(10, 2, 0, 0, 8) }");
+            uint id = p.MatchId;
+            var she = p[7];
+            she.Give(9, Decide(id, 200, (1, 257, 1), (2, 258, 0), (3, 202, 9)));
+            // nor can anybody in her own name, before she has decided
+            she.Frame();
+            she.Do("SPEED = 200");
+            she.Frame();
+            she.Give(7, Decide(id, 200, (1, 257, 1), (2, 258, 0), (3, 202, 9)));
+            she.Frame();
+            Assert.That((she.Frozen, she.Say("WROTE"), she.Say("blitz.match.hold.mine")), Is.EqualTo(("true", "", "true")));
+        }
+
+        [Test]
+        public void DecisionsForTicksThatAreOverTakeNoRoom()
+        {
+            var p = new Players(_dir);
+            p.To("held"); // at 20
+            uint id = p.MatchId;
+            var she = p[7];
+            const string kept = "blitz.match.waiting";
+            for (uint t = 1; t < 9; t++) { she.Give(9, Decide(id, t, (2, 258, 0))); if (t % 4 == 0) she.Frame(); }
+            Assert.That(she.Say(kept), Is.EqualTo("0"), "behind the hold");
+            she.Give(9, Decide(id, 20, (2, 258, 0)));
+            she.Frame();
+            for (uint t = 1; t < 9; t++) { she.Give(9, Decide(id, t + 10, (2, 258, 0))); if (t % 4 == 0) she.Frame(); }
+            Assert.That(she.Say(kept), Is.EqualTo("0"), "decided");
+            she.Do("PLAN = { [500] = ROW(2, 258, 3, 1) }");
+            she.Give(9, Decide(id, 400, (2, 258, 0)));
+            she.Give(9, Decide(id, 600, (2, 258, 0)));
+            she.Frame();
+            Assert.That(she.Say(kept), Is.EqualTo("2"));
+            she.Do("SPEED = 500");
+            she.Frame();
+            Assert.That((she.Frozen, she.Say(kept)), Is.EqualTo(("true", "1")), "400 never came to be one");
+        }
+
+        [Test]
+        public void OnlyTheChallengersGoAfterBothReadiesStartsTheMatch()
+        {
+            var p = new Players(_dir);
+            p.Arm();
+            uint id = p.MatchId;
+            var she = p[7];
+            she.Do("LOADING = 1");
+            she.Give(9, Ready(id)); // before there is a Start to be ready with
+            she.Give(9, Go(id));
+            she.Frame();
+            she.Give(9, Start(id, Deflate(Save())));
+            for (int i = 0; i < 6; i++) she.Frame();
+            Assert.That((she.Phase, she.Say("blitz.match.seeded")), Is.EqualTo(("loading", "true")));
+            she.Give(7, she.Sent().Last());
+            she.Give(9, Go(id));
+            she.Give(9, End(id, 5, 0, 0)); // full time of a match that never began
+            she.Frame();
+            Assert.That(she.Phase, Is.EqualTo("loading"), "he is not ready");
+            she.Give(9, Ready(id));
+            she.Give(7, Go(id));
+            she.Frame();
+            Assert.That((she.Phase, she.Say("GAME.hold")), Is.EqualTo(("loading", "0")), "it is his to say");
+            she.Do("TICK = false blitz:on_full_time(9, 9)");
+            she.Give(9, Go(id));
+            she.Frame();
+            Assert.That((she.Phase, she.Say("GAME.hold"), she.Say("blitz.match.full")), Is.EqualTo(("playing", "nil", "nil")), "and lets go at once");
+        }
+
+        [Test]
+        public void TheFirstStartCounts()
+        {
+            var p = new Players(_dir);
+            p.Arm();
+            uint id = p.MatchId;
+            p[7].Give(9, Start(id, Deflate(Save())));
+            p[7].Give(9, Start(id, Deflate(Save()), team: 1));
+            for (int i = 0; i < 6; i++) p[7].Frame();
+            Assert.That(p[7].Say("LOADS"), Is.EqualTo("1"));
+        }
+
+        [TestCase(2, 3, 6)]
+        [TestCase(1, 5, 4)]
+        public void AnAcceptWeCannotPlayIsANo(int version, int team, int reason)
+        {
+            var p = new Players(_dir);
+            p.Invite();
+            p[9].Give(7, Accept(p.MatchId, (byte)version, (byte)team));
+            p[9].Frame();
+            Assert.That((p[9].Phase, Hex(p[9].Sent().Last().Skip(5).ToArray())), Is.EqualTo(("nil", "0" + reason)));
+        }
+
+        [Test]
+        public void AYesIsForTheTermsThePlayerSaw()
+        {
+            var p = new Players(_dir);
+            var she = p[7];
+            she.Give(9, Invite(0x00090005, 7));
+            she.Frame();
+            Assert.That(she.Phase, Is.EqualTo("asked"));
+            she.Give(9, Decline(0x00090005, 5));
+            she.Give(9, Invite(0x00090005, 7, levels: new byte[] { 99, 1, 1, 1, 1, 1 }));
+            she.Frame();
+            Assert.That((she.Phase, she.Say("blitz:accept(0x90005)")), Is.EqualTo(("nil", "no: That match is over.")));
+            // and one taken back before it was looked at is never asked
+            she.Give(9, Invite(0x00090006, 7));
+            she.Give(9, Decline(0x00090006, 5));
+            she.Frame();
+            she.Frame();
+            Assert.That((she.Phase, she.Sent().Count), Is.EqualTo(("nil", 0)));
+        }
+
+        [Test]
+        public void AYesInTheLastMomentIsGivenItsWayBack()
+        {
+            var p = new Players(_dir);
+            p.Invite();
+            uint id = p.MatchId;
+            p[7].Do("NOW = NOW + 19990");
+            Assert.That(p[7].Say("blitz:accept(" + id + ")"), Is.EqualTo("true"));
+            p[7].Do("NOW = NOW + 1000");
+            p[7].Frame();
+            Assert.That(p[7].Phase, Is.EqualTo("asked"));
+            p[7].Do("NOW = NOW + 9010");
+            p[7].Frame();
+            Assert.That(p[7].Phase, Is.EqualTo("nil"));
+        }
+
+        [Test]
+        public void WhoAsksWithoutEndIsHeldInOnePlaceAndToldNoNowAndThen()
+        {
+            var p = new Players(_dir);
+            p[7].Do("blitz.blitz_off = true");
+            for (uint i = 0; i < 100; i++)
+            {
+                p[7].Give(9, Invite(0x00090001 + 2 * i, 7));
+                p[7].Give(9, Invite(0x00090002 + 2 * i, 7));
+                p[7].Do("NOW = NOW + 16");
+                p[7].Frame();
+                Assert.That(p[7].Say("#blitz.line"), Is.EqualTo("0"));
+            }
+            Assert.That(p[7].Sent().Count, Is.InRange(2, 4), "in 1.6 s");
+        }
+
+        [Test]
+        public void HashesNobodyComparesDoNotPileUp()
+        {
+            var p = new Players(_dir);
+            p.To("playing");
+            p[7].Do("SPEED = 0");
+            for (uint i = 0; i < 200; i++) { p[7].Give(9, HashOf(p.MatchId, 1000 + 30 * i, i)); if (i % 5 == 4) p[7].Frame(); }
+            Assert.That(p[7].Say("blitz.match.hashes.last - blitz.match.hashes.first + 1"), Is.EqualTo("64"));
+            string last = p[7].Say("blitz.match.last_hash.theirs");
+            p[7].Give(9, HashOf(p.MatchId, 60, 1));
+            p[7].Frame();
+            Assert.That(p[7].Say("blitz.match.last_hash.theirs"), Is.EqualTo(last), "an old one again says nothing of where he is");
+        }
+
+        [Test]
+        public void TheOwnersOwnWaitBeginsAtOnce()
+        {
+            // her decision, a link that takes nothing, and he is far behind: she is not held for his sake
+            var p = new Players(_dir);
+            p.Play("PLAN = { [200] = AI(10, 2, 0, 0, 8) }");
+            uint id = p.MatchId;
+            var she = p[7];
+            p[9].Do("TICK, SPEED = false, 0");
+            she.Do("SPEED, REFUSE = 200, true");
+            she.Frame();
+            Assert.That(she.Frozen, Is.EqualTo("true"));
+            int seconds = 0;
+            while (she.Phase == "playing" && seconds < 200) { she.Give(9, HashOf(id, 90 + (uint)seconds, 1)); she.Do("NOW = NOW + 1000"); she.Frame(); seconds++; }
+            Assert.That(seconds, Is.InRange(30, 32));
+        }
+
+        [Test]
+        public void TheGamesOwnPickIsSaidOnce()
+        {
+            var p = new Players(_dir);
+            p.To("held");
+            p[9].Do("NOW = NOW + 20000");
+            for (int i = 0; i < 5; i++) p[9].Frame();
+            Assert.That(p[9].Sent().Count(m => m[0] == 7), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ADecisionThatDoesNotGoTogetherIsNotSent()
+        {
+            var p = new Players(_dir);
+            p.To("held b");
+            foreach (string picks in new[] { "[2] = 0, [3] = 8, [4] = 1", "[2] = 1, [3] = 100, [4] = 9", "[1] = 2, [2] = 2, [3] = 8", "[7] = 1", "[1] = 0.5", "[2] = 1", "[1] = 3" })
+                Assert.That(p[7].Say("blitz:decide(20, { " + picks + " })"), Does.StartWith("no: "), picks);
+            Assert.That(p[7].Sent().Count, Is.EqualTo(0));
+            Assert.That(p[7].Say("blitz:decide(19, { [2] = 0 })"), Does.StartWith("no: "), "another moment");
+        }
+
+        [Test]
+        public void AGameThatCannotHoldAtADecisionGivesUp()
+        {
+            var p = new Players(_dir);
+            p.Play("PLAN = { [40] = ROW(2, 258, 3, 1) }");
+            p[7].Do("NO_HOLD = true");
+            p.Frames(20);
+            foreach (var c in p.All) Assert.That((c.Phase, c.Frozen, c.Closed), Is.EqualTo(("nil", "false", "1 by 7 winner 9")));
+        }
+
+        [Test]
+        public void ALoadThatEndsAfterTheMatchDoesNotStandStill()
+        {
+            var p = new Players(_dir);
+            p.To("loading");
+            p.Say(7, "blitz:decline(" + Id_ + ")");
+            p[7].Do("GAME.hold = 0 blitz:on_seeded()");
+            Assert.That((p[7].Say("GAME.hold"), p[7].Sent().Count), Is.EqualTo(("nil", 0)));
+        }
+
+        [Test]
+        public void ARoomThatTurnsToSharedBattlesCallsItOff([Values("asked", "preview", "armed")] string phase)
+        {
+            var p = new Players(_dir);
+            p.To(phase);
+            p[7].Do("room:take{ type = 'RoomUpdated', mode = 1, settings = '{}' }");
+            p[7].Frame();
+            Assert.That((p[7].Phase, Hex(p[7].Sent().Single().Skip(5).ToArray())), Is.EqualTo(("nil", "04")));
+        }
+
+        [Test]
+        public void AnotherNumberInTheRoomIsAnotherPlayer()
+        {
+            var p = new Players(_dir);
+            p.To("held");
+            p[7].Do("room.on = function() end JOIN(8, 9, 4, { { id = 8, name = 'P8' }, { id = 9, name = 'P9' } })");
+            p[7].Frame();
+            Assert.That((p[7].Phase, p[7].Frozen), Is.EqualTo(("nil", "false")));
+        }
+
+        [Test]
+        public void WhoLeavesTheRoomSaysSo([Values("asked", "preview", "armed", "loading", "playing", "held")] string phase)
+        {
+            var p = new Players(_dir);
+            p.To(phase);
+            uint id = p.MatchId;
+            p[7].Sent();
+            p[7].Do("blitz:leave()");
+            Assert.That(Hex(p[7].Sent().Single()), Is.EqualTo(Hex(phase == "playing" || phase == "held" ? End(id, 0, 0, 1) : Decline(id, 3))));
+        }
+
+        [Test]
+        public void NobodyIsTakenOutOfABattleForAMatch()
+        {
+            var p = new Players(_dir);
+            p.Arm();
+            foreach (var c in p.All) c.Do("BUSY = true");
+            p.Frame(3000);
+            p.Frames(5);
+            Assert.That((p[9].Say("MADE"), p.Log.Any(l => l.Payload[0] == 4)), Is.EqualTo(("nil", false)));
+            p[9].Do("BUSY = false");
+            p.Frames(10);
+            Assert.That((p[9].Say("LOADS"), p[7].Say("LOADS"), p[7].Phase), Is.EqualTo(("1", "0", "armed")));
+            p[7].Do("BUSY = false");
+            p.Frames(10);
+            p.Phase("playing");
+        }
+
+        [Test]
+        public void PlayIsPressedOnceAndHerGameSaysNoFullTime()
+        {
+            var p = new Players(_dir);
+            p.Agree();
+            p.Say(7, "blitz:confirm(" + Id_ + ")");
+            Assert.That(p[7].Say("blitz:confirm(" + Id_ + ")"), Is.EqualTo("no: You said yes."));
+            p.Say(9, "blitz:confirm(" + Id_ + ")");
+            p.Frame();
+            p.Frame(3000);
+            for (int i = 0; i < 30 && p[7].Phase != "playing"; i++) p.Frame();
+            p.Log.Clear();
+            p[7].Do("blitz:on_full_time(1, 0)");
+            p.Frames(5);
+            Assert.That(p.Log.Any(l => l.Payload[0] == 10), Is.False);
+            p.Phase("playing");
         }
 
         // ---- the bundled mod, as long as the game cannot hold a tick ------------------------------------------------------
