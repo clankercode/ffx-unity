@@ -771,4 +771,33 @@ mod tests {
         let last = c["areas"].as_array().unwrap().last().unwrap();
         assert_eq!(last["code"], "other");
     }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`), lane B614: what `zone(room)` and a mod's warp rest on. Every
+    /// room's entrances lead to one encounter map at most, and a room's own table says which entrances there are.
+    #[test]
+    fn room_entrances_from_the_players_archive() {
+        let Some(dir) = crate::test_support::game_dir("ffx_import::maps::room_entrances_from_the_players_archive")
+        else {
+            return;
+        };
+        let imp = Importer::open(&dir).unwrap();
+        let btl = imp.read("ffx_ps2/ffx/master/jppc/battle/kernel/btl.bin").unwrap();
+        let fields = (u32_at(&btl, 8).unwrap() as usize - 16) / 14;
+        let fields: std::collections::HashSet<u16> =
+            (0..fields).map(|i| u16_at(&btl, 16 + 14 * i).unwrap()).collect();
+        assert_eq!(fields.len(), 96);
+        let mut with = 0;
+        for room in 0..402 {
+            let zones: std::collections::HashSet<u16> =
+                imp.room_entrances(room).into_iter().filter(|m| fields.contains(m)).collect();
+            assert!(zones.len() <= 1, "room {room}: {zones:?}");
+            with += zones.len();
+        }
+        assert_eq!(with, 123, "rooms with random battles");
+        assert_eq!(imp.room_entrances(97), [261; 3], "Moonflow - North Bank Road");
+        assert_eq!(imp.room_entrances(137), [352; 7]);
+        assert_eq!(imp.room_entrances(323), [0u16; 0], "a script without an entrance");
+        assert_eq!(imp.room_entrances(402), [0u16; 0], "past the table");
+        assert_eq!(imp.room_entrances(186), [0u16; 0], "no script");
+    }
 }
