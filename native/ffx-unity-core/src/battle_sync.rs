@@ -35,7 +35,6 @@
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
-#[allow(dead_code)] // until its hooks are in
 mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
 mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
@@ -1350,6 +1349,7 @@ mod tests {
         }
         drive::tests::register_game(&mut table);
         commands::tests::register_game(&mut table);
+        ai_stream::tests::register_game(&mut table);
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();

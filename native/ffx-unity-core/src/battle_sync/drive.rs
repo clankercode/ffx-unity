@@ -30,11 +30,12 @@ use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
+use super::ai_stream::{self, AiStream}; // lane B612
 use super::commands;
 use super::gate::{self, Gate};
 use super::{
     ARMED, BATTLE_END_CALLBACK, BATTLE_EXE, BRND, FIRST_ATTACK_SET, FNV_OFFSET, RAND_FIXED, RND, RND2,
-    RULE_HASH_NO_CUES, RULE_PARITY_V1, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock, tell,
+    RULE_HASH_NO_CUES, RULE_PARITY_V1, RULE_PARITY_V2, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock, tell,
 };
 use crate::devboot::EI_ABM_PARA_GET;
 
@@ -68,8 +69,8 @@ pub const KEEP_NAMES: u32 = 2;
 /// The rule that a lost battle is no game over.
 pub const RULE_NO_GAME_OVER: u8 = 0x40;
 /// The rules this module can play by. The others change the battle itself (late members, pursuers, a full
-/// party, a duel) or need what this build does not have (`ParityV2`).
-const RULES: u8 = RULE_PARITY_V1 | RULE_NO_GAME_OVER | RULE_HASH_NO_CUES;
+/// party, a duel).
+const RULES: u8 = RULE_PARITY_V1 | RULE_PARITY_V2 | RULE_NO_GAME_OVER | RULE_HASH_NO_CUES;
 
 /// An event: a driven start that did not become a battle; `a` says why ([`Refusal`]).
 pub const EVENT_REFUSED: u32 = 5;
@@ -128,11 +129,13 @@ pub(super) struct Battle {
     began: bool,
     /// The no-game-over bit was set here.
     bit_set: bool,
+    /// The monsters' private random stream, from the seed's restore on (lane B612).
+    pub(super) ai: Option<AiStream>,
 }
 
 impl Battle {
     fn new(start: Start, driven: bool, go: bool) -> Self {
-        Self { start, driven, go, gone: false, ready: false, began: false, bit_set: false }
+        Self { start, driven, go, gone: false, ready: false, began: false, bit_set: false, ai: None }
     }
 
     fn rule(&self, rule: u8) -> bool {
@@ -260,7 +263,7 @@ pub fn check(start: &Start, block: Option<&[u8]>, keep: u32) -> Result<Request, 
     {
         return Err(Refusal::BadStart);
     }
-    if start.rules & !u32::from(RULES) != 0 {
+    if start.rules & !u32::from(RULES) != 0 || ai_stream::lacks_v1(start.rules) {
         return Err(Refusal::Rules);
     }
     Ok(Request { start: *start, block: block.map(Into::into), keep })
@@ -396,6 +399,7 @@ fn write_seed(e: &Exec, s: &Start) {
 pub(super) fn register(table: &mut Table) {
     gate::register(table);
     commands::register(table);
+    ai_stream::register(table);
     assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
     assert!(table.chain(READ_MANAGE, Link::Rust(on_read_manage)));
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
@@ -527,6 +531,8 @@ fn before_step(e: &Exec) -> Option<Step> {
     }
     if let Some(s) = &seed {
         write_seed(e, s);
+        let ai = AiStream::begin(&mut mem, s.rules, s.brnd[2]);
+        change(|d| d.battle.as_mut().map(|b| b.ai = ai));
     }
     Some(Step { seed, digest: live_seed_digest(&mem) })
 }
@@ -827,7 +833,7 @@ pub(super) mod tests {
         assert_eq!(bad(&|s| s.first_strike = 3), Refusal::BadStart);
         assert_eq!(bad(&|s| s.encounter_a = 256), Refusal::BadStart);
         assert_eq!(bad(&|s| s.rand_fixed = 0x1_0000), Refusal::BadStart);
-        for rules in [0x02, 0x03, 0x04, 0x08, 0x10, 0x20, 0x100] {
+        for rules in [0x02, 0x82, 0x04, 0x08, 0x10, 0x20, 0x100] {
             assert_eq!(bad(&|s| s.rules = rules), Refusal::Rules, "{rules:#x}");
         }
         // disarmed: refused, and no job is handed over
@@ -916,7 +922,7 @@ pub(super) mod tests {
     }
 
     /// The host's battle asked for and brought up to its first load step, with every file cached.
-    fn loading(e: &mut Exec, rules: u32) -> Start {
+    pub(in super::super) fn loading(e: &mut Exec, rules: u32) -> Start {
         let s = Start { rules, ..host_start() };
         e.mem().write(CACHED, 1u8);
         ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
@@ -925,7 +931,7 @@ pub(super) mod tests {
         s
     }
 
-    fn steps(e: &mut Exec, n: u32) {
+    pub(in super::super) fn steps(e: &mut Exec, n: u32) {
         (0..n).for_each(|_| assert_eq!(e.call_cdecl(READ_MANAGE, &[]).unwrap(), 0));
     }
 
