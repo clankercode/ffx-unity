@@ -1,10 +1,51 @@
-ready 4859cc294
+ready 77390fe08 (after it only the README and this report)
 
 # B608 mp-plugin-chat
 
 Chat for the bundled multiplayer mod. Review 1 failed it (code: 1 blocker, 6 major, 6 minor; pictures: 2 major, 3 minor).
-All of them are fixed but C11, which stays as it is by the lead's ruling. Review 2 found 1 major and 4 minor: see the next section.
+All of them are fixed but C11, which stays as it is by the lead's ruling. Review 2 found 1 major and 4 minor, review 3 1 major and
+3 minor: see the next two sections.
 Each finding with its test, its numbers before and after and its commit: `fix-1.txt`. Before this round: `sync-1.txt`.
+
+## After Review 3
+
+R3-1 and R3-2 are fixed. R3-3 and R3-4 were not in the brief and are untouched. Not reviewed again yet.
+Steps: old Lua (143a477af) against the new, same tests, outside Unity on Unity's Mono. Limit in the tests 18,000; stopped from 20,000 on.
+
+| Finding | Commit | Test | Before | After |
+|---|---|---|---|---|
+| R3-1, one member floods, the room chats | f586ccbb7 | `OneSenderAtTheRelaysLimitsWithChat...` (32 cases: 4 floods, 10 and 30 fps, rooms of 8 and 16) | 25 fail, in 13 the link closed; most 20,173 | 32 pass, 17,645 at most |
+| R3-1, one to three long `/dm` in a row | f586ccbb7 | `ALongDmWritten...` (now 24 cases, with 100 ms) | 5 fail, 18,528 | 24 pass, 17,401 at most |
+| R3-1, more lines than can be read | f586ccbb7 | `LinesThatFindNoRoom...`, `AFullRoomThatSays...` (5 cases) | 1 fails, 4 hold what must stay | 5 pass |
+| R3-2, stored list | 77390fe08 | `WhatIsNoName...`, `ALongStoredBlockList...` (7 cases) | 7 fail | 7 pass |
+
+- Red: 38 of these 68 cases fail on the old Lua. Green: 68 of 68. The R3-2 cases fail there at `heard_of` already, one step before
+  the stop the review saw. After the first red run the flood test was made longer at 10 fps (55 s) and the test for too many lines
+  was rewritten to fit the fix; the red run above is of the final tests.
+- Unity on 77390fe08, loopback relay and TLS peer: **423 passed, 0 failed, 0 skipped**, exit 0 (MultiplayerChat 169, MultiplayerPresence
+  77, MultiplayerMod 146, the five guards 31). Most steps printed: 17,980, a flood of poses without chat. The chat and proto2 vector
+  files were set besides the brief's variables, since the chat vector test skips itself without them.
+- `check-privacy.py` and `check-test-filter.py`: exit 0. `unity.sh check`: "FFXU compile ok", exit 0
+  (68 minutes in the build queue; the code is that of 77390fe08, the README alone changed meanwhile).
+
+**What changed for R3-1.** It is more than a price, since the brief also asks that the link holds. With the prices and the hold-back
+alone no frame went over, but the link still closed at 10 fps: unread chat lines kept everything else from being taken.
+- Each kind of message is counted at what it takes (they were up to 46 steps too cheap), and taking holds back half of `CHATTING`.
+- Long relays that nobody reads are looked at once. Who leaves and joins over and over keeps the same places in the queue.
+- **New for the player:** at most 256 chat lines wait. More are let go, and their scope says once "Earlier messages were missed."
+  Our own lines are always read. At 30 and 60 fps a full room that says all it may loses none (tested).
+
+**R3-2.** Only text counts as a blocked name. The stored count is not read any more: the names are counted after loading, 64 a frame,
+and what is no name is taken out of the list.
+
+**Still open, for the lead:**
+- **The link still closes in one case with one flooding member**: 10 fps, a full room of 16 that talks, and this player writing long
+  `/dm` lines. With one every 4 s in 2 of 24 probe runs of 40 s, with three every 4 s in 24 of 24, after 11 s at the soonest. The old
+  Lua closed in all 48, after 5 s at the soonest. Not in a room of 8, nor at 33 or 66 ms. The mod was never stopped. The README says so.
+- Two members or more who flood at 10 fps still close it, as before, and so do four with relays of 3,000 bytes at 30 fps.
+- In probes of 5 minutes the leave-and-join flood reached 18,112 steps in a few frames (room of 16, 10 fps); the rest stayed under 18,000.
+- Loading takes 17,966 steps now, 34 under the limit of its test.
+- No player was built or started this round.
 
 ## After Review 2
 
@@ -31,8 +72,7 @@ Steps in the table: old Lua (d7980b70a) against the new, same tests, outside Uni
 - The block list is stored in another form. Names blocked with an earlier build of this lane are forgotten; no landed build has any.
 - 256 blocked names of 128 plain letters each are over the store's 64 KiB, and the mod's whole store is then lost. The relay lets a
   name have 24 characters, so only one that breaks its own rule can bring that about. The old form held them.
-- One of review 2's probes still takes 18,109 steps, as on the old Lua: Chat switched off and on in a flood heavier than the relay
-  allows. The review did not count it as a finding, and it was not looked into.
+- One of review 2's probes took 18,109 steps: Chat switched off and on in a flood heavier than the relay allows. Since round 3: 16,726.
 
 ## What changed in round 1
 
@@ -74,10 +114,11 @@ Pictures (not in git): `.scratch/mp-plugin-chat/live/fix1/`.
 
 - DMs closed by default: who writes to somebody gets no answer by DM until they open theirs. The README says so
 - The window is away in every talk without control too, not in cutscenes alone: the cutscene bit goes off with each subtitle
-- Little room is left under 18,000: 58 steps in the worst flood, which has no chat in it, and about 100 when the mod loads
+- Little room is left under 18,000: 20 steps in the worst flood, which has no chat in it, and 34 when the mod loads
 - Not this lane's: in run 2 FFXU stopped the bundled smart-autobattle mod as it loaded ("over its 100 ms budget")
 - API gaps: `on_key` does not keep the key from the game; a mod is not told that its field lost the keys; no language getter;
   no tag over the own leader; a crash loses the blocks of that session, since a store is written when the mod stops
 
 Left in `.scratch/mp-plugin-chat/`: notes, scripts, test logs, the cited pictures. Of this round: `fix2-*.log`, `fx2/` (scripts, `red.log`,
-`green.log`, `probes.log`).
+`green.log`, `probes.log`). Of round 3: `fix3-*.log`, `fx3/` (the rig, its probes in `Probe.inc`, `red.log`, `green.log`, `seeds2.log`,
+`dm-head.log`, `dm-fin.log`).
