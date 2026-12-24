@@ -363,17 +363,17 @@ function marks:tick(now, here, bits, work, most_work)
   local avatars, version = self.avatars, self.room.version
   self.now, self.owed, work = now, 0, work + marks.TICK
   local hidden = bit32.band(bits, HIDDEN) ~= 0
-  if hidden or here ~= self.here then
-    if self.active then
-      -- (it can wait: FFXU draws no mark of another room, and none in a battle)
-      local hiding = marks.TAKING * (1 + #self.standing)
-      if work + hiding > most_work then self.owed = hiding return work end
-      self:hide()
-      work = work + hiding
-    end
-    self.here, self.wake = here, 0
+  if self.active and (hidden or here ~= self.here) then
+    -- (it can wait: FFXU draws no mark of another room, and none in a battle)
+    local hiding = marks.TAKING * (1 + #self.standing)
+    if work + hiding > most_work then self.owed = hiding return work end
+    self:hide()
+    work = work + hiding
   end
-  if self.seen ~= version then self.seen, self.wake = version, 0 end
+  -- (only when one of them changed: a look that is due on every frame of a battle would keep main.lua from reading the link)
+  if here ~= self.here or hidden ~= self.hidden or version ~= self.seen then
+    self.here, self.hidden, self.seen, self.wake = here, hidden, version, 0
+  end
   if hears(self) then
     local hearing = marks.HEARING + marks.SEEKING * self.room:count()
     if work + hearing > most_work then self.owed = hearing

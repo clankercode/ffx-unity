@@ -941,6 +941,60 @@ end)
             Assert.That(host.Markers.Markers.Select(m => m.Id), Is.EqualTo(new[] { "waypoint-2" }), "and who stayed is seen");
         }
 
+        /// <summary>The others in a full room: seven players, and the eight who watch (the relay's limit).</summary>
+        private static readonly uint[] Everybody = new uint[] { 7, 20, 21, 22, 23, 24, 25 }.Concat(Enumerable.Range(40, 8).Select(i => (uint)i)).ToArray();
+        private static FakeRelay.Member Of(uint id, int n = 0) =>
+            new FakeRelay.Member(id, "Player number " + id, 0x4FC3F7FF, (byte)(id >= 40 ? 1 : 0)) { Ready = (byte)(n % 2) };
+
+        /// <summary>
+        /// The host sends settings at the relay's limits while a full room walks: what waits in the link after each half minute, and
+        /// at the end, which it must not reach by closing.
+        /// </summary>
+        private List<int> Flooded(bool battle, int fps, int offset, int seconds)
+        {
+            using var p = new Player(_dir, join: false);
+            p.Join(Everybody.Skip(1).Select(id => Of(id)).ToArray());
+            p.Frames(offset);
+            byte[] settings = FakeRelay.RoomUpdated(4, "{\"x\":\"" + new string('x', 4080) + "\"}");
+            double messages = 600, bytes = 2 << 20, poses = 0;
+            var waiting = new List<int>();
+            p.MostSteps = 0;
+            for (int i = 0, n = 0; i < seconds * fps; i++)
+            {
+                for (; messages >= 1 && bytes >= settings.Length; messages--, bytes -= settings.Length) p.Dialer.Say(p.Link, settings);
+                messages = Math.Min(600, messages + 300.0 / fps);
+                bytes = Math.Min(2 << 20, bytes + (double)(1 << 20) / fps);
+                for (poses += 15.0 / fps; poses >= 1; poses--) { n++; p.Dialer.Say(p.Link, Everybody.Select(id => p.Walk(id, n, 0, 1)).ToArray()); }
+                p.Leader(i * 0.5f);
+                p.State.SceneBits = battle ? 1 : 0;
+                p.Frame(1000.0 / fps);
+                Assert.That(p.Link.Over, Is.False, $"the link closed after {i / fps} s, in a battle: {battle}");
+                if (i % (30 * fps) == 5 * fps) waiting.Add(p.Link.Stats().Waiting);
+            }
+            waiting.Add(p.Link.Stats().Waiting);
+            TestContext.Out.WriteLine($"settings at the limits, {(battle ? "in a battle" : "outside one")}, {fps} fps, offset {offset}: most {p.MostSteps} steps, waiting {string.Join(" ", waiting)}");
+            Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            return waiting;
+        }
+
+        /// <summary>
+        /// Nothing is marked in a battle, so the marks may not take anything from the reading there: the inbox empties as it does
+        /// outside of one (review 1: it grew until the link closed). The offset turns the window's drawing against the flood.
+        /// </summary>
+        [TestCase(10, 0)]
+        [TestCase(10, 7)]
+        [TestCase(10, 14)]
+        [TestCase(10, 21)]
+        [TestCase(10, 28)]
+        [TestCase(10, 35)]
+        [TestCase(30, 0)]
+        public void SettingsAtTheRelaysLimitsDoNotFillTheInboxInABattleEither(int fps, int offset)
+        {
+            List<int> outside = Flooded(false, fps, offset, 70), inside = Flooded(true, fps, offset, 70);
+            Assert.That(inside[inside.Count - 1], Is.LessThanOrEqualTo(Math.Max(inside[0], 60)), "what waits does not grow");
+            for (int i = 0; i < inside.Count; i++) Assert.That(inside[i], Is.LessThanOrEqualTo(outside[i] + 30), "no more waits than outside of a battle, look " + i);
+        }
+
         /// <summary>
         /// A full room of sixteen, all walking, while everybody sends marks as fast as the relay lets them (300 messages a second
         /// each), at 10 and 30 frames a second: the window open, records changing, us going through doors.
@@ -949,8 +1003,7 @@ end)
         public void AFloodOfMarksNeverStopsTheMod([Values(10, 30)] int fps, [Values(1, 15)] int senders, [Values] bool leaving)
         {
             using var p = new Player(_dir, join: false);
-            uint[] ids = new uint[] { 7, 20, 21, 22, 23, 24, 25 }.Concat(Enumerable.Range(40, 8).Select(i => (uint)i)).ToArray();
-            FakeRelay.Member Of(uint id, int n = 0) => new FakeRelay.Member(id, "Player number " + id, 0x4FC3F7FF, (byte)(id >= 40 ? 1 : 0)) { Ready = (byte)(n % 2) };
+            uint[] ids = Everybody;
             p.Join(ids.Skip(1).Select(id => Of(id)).ToArray());
             p.Frames(20);
             p.MostSteps = 0;
