@@ -356,7 +356,9 @@ int32_t ffxu_hook_census_dump(void);
  *
  * ffxu_battle_sync_arm: on != 0 taps every battle that starts from now on (one already running is not
  * tapped, nor is one the tap was armed or disarmed in the start of); rules is the protocol's Start rules
- * byte (0: no parity rule, the hash with the cue count).
+ * byte (0: no parity rule, the hash with the cue count). Turns are always counted as under ParityV1 (0x01), whatever
+ * the rules: only cues the game accepted. Without ParityV1 the desktop mod counts every call, so after a refused cue
+ * (a full input queue, rare) its later turn numbers are one higher than these.
  * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x02 ParityV2, 0x20 Pvp),
  * leaving the tap as it was. on == 0 disarms it (always 1); what was captured stays readable. */
 int32_t ffxu_battle_sync_arm(ffxu_game *g, int32_t on, uint32_t rules);
@@ -436,7 +438,9 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
  * ffxu_battle_sync_drive_start: starts the battle start describes (scene, first_strike, encounter_a and _b,
  * rules, brnd, rnd, rnd2, rand_fixed; its other fields are ignored) at the next frame boundary. block
  * (block_len exactly FFXU_BATTLE_SYNC_BLOCK) is written over the live save block first, but for what keep
- * names; null plays on the live one. The player's own block is not kept here: ffxu_save_borrow's business.
+ * names; null plays on the live one. The player's own block is not kept here: ffxu_save_borrow's business. Nor is a
+ * block refused while nothing is borrowed: lane B611 (mp-battle-api), which has both, does that. Until then the caller
+ * borrows first.
  * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. An accepted start can still fail: then a REFUSED event
  * says why (a), and the live block is as it was unless the game had already been asked (GAME after a START
  * request, REPLACED). */

@@ -743,6 +743,14 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ARMED.load(Ordering::Acquire) || !e.is_main() || args.arg(Conv::Cdecl, 0) != 0 {
         return next.call(e, args);
     }
+    #[cfg(test)]
+    tests::meanwhile(tests::Moment::Checked);
+    // both under the lock: a disarm from here on is seen as another generation below
+    let generation = {
+        let s = lock();
+        ARMED.load(Ordering::Acquire).then_some(s.generation)
+    };
+    let Some(generation) = generation else { return next.call(e, args) };
     let mut start = Start { block_len: SAVE_BLOCK_LEN as u32, ..Start::default() };
     let mut block = [0u8; SAVE_BLOCK_LEN];
     {
@@ -757,7 +765,8 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         start.encounter_b = u32::from(mem.read::<u8>(ENCOUNT_TYPE + 1));
         mem.read_bytes(SAVE_BLOCK, &mut block);
     }
-    let generation = lock().generation;
+    #[cfg(test)]
+    tests::meanwhile(tests::Moment::Copied);
     let ret = next.call(e, args);
     let mem = e.mem();
     // no file for the formation: nothing started
@@ -1414,6 +1423,46 @@ mod tests {
         STATUS.set(&mut e.mem(), 0);
         assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 9]).unwrap(), 0);
         assert_eq!(start_into(None), None);
+    }
+
+    /// Where another thread can come between in [`on_battle_exe`], before the game's own function.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Moment {
+        /// The tap was found armed.
+        Checked,
+        /// The seed and the save block are copied.
+        Copied,
+    }
+    type Act = (Moment, fn());
+    static MEANWHILE: Mutex<Option<Act>> = Mutex::new(None);
+
+    /// What the test has another thread do at `at`, once.
+    pub(super) fn meanwhile(at: Moment) {
+        let due = MEANWHILE.lock().unwrap().take_if(|m| m.0 == at);
+        if let Some((_, act)) = due {
+            std::thread::spawn(act).join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_disarm_before_the_games_own_start_leaves_that_battle_alone() {
+        let _one = fresh();
+        let mut e = game();
+        for at in [Moment::Checked, Moment::Copied] {
+            assert!(arm(0));
+            let seen = told(0).len();
+            *MEANWHILE.lock().unwrap() = Some((at, disarm as fn()));
+            assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap(), 0x1234);
+            assert!(MEANWHILE.lock().unwrap().is_none(), "{at:?}: never came to it");
+            assert_eq!((status().armed, status().running, told(0).len()), (0, 0, seen), "{at:?}: disarmed, and tapped");
+            // armed again in that battle: it is not taken up in the middle
+            assert!(arm(0));
+            e.call_cdecl(REGIST_INPUT_CUE, &[3, 0, 1, 0]).unwrap();
+            assert_eq!((status().turn, told(0).len()), (0, seen), "{at:?}: taken up in the middle");
+        }
+        // the next one is tapped whole
+        e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+        assert_eq!(status().running, 1);
     }
 
     #[test]
