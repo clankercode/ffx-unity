@@ -57,7 +57,7 @@ end
 -- read, and SEEKING it, a member. CHECKING: a look at the pings and waypoints, for each and one more. DRAWING: one of them.
 -- TAKING: a mark or an arrow taken away.
 marks.TICK, marks.LOOKING, marks.LOOKING_EACH, marks.ARROW = 530, 280, 50, 290
-marks.SORTING, marks.HEARING, marks.SEEKING, marks.CHECKING, marks.DRAWING, marks.TAKING = 90, 560, 42, 110, 330, 150
+marks.SORTING, marks.HEARING, marks.SEEKING, marks.CHECKING, marks.DRAWING, marks.TAKING = 110, 560, 42, 110, 330, 150
 -- So many arrows move a frame, in turn: with all seven others in sight each still moves on every second frame.
 marks.ARROWS = 4
 -- A member has a ping and a waypoint at most. With so many more standing, which are then of members who left, no mark is
