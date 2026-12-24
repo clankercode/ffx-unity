@@ -6,6 +6,12 @@ local lobby = {}
 lobby.__index = lobby
 
 local WINDOW = "lobby"
+-- Can this game share battles (main.lua says so with each connection)? Then there are Co-op rooms too: FFXU's own, which a
+-- tag in their name tells from other mods', since the room list says nothing of who is in one.
+lobby.coop = false
+lobby.TAG = " [FFXU]"
+-- The relay's limit for a room's name.
+local NAME_MOST = 32
 -- The relay's palette (its document, 7.4), RRGGBBAA, with a name for the button, and a lighter shade for the name where the
 -- colour itself is hard to read on a button.
 lobby.PALETTE = {
@@ -39,6 +45,7 @@ local function hex(color)
   local r, g, b = math.floor(color / 0x1000000) % 256, math.floor(color / 0x10000) % 256, math.floor(color / 0x100) % 256
   return string.format("#%02x%02x%02x", r, g, b)
 end
+lobby.hex = hex
 
 function lobby.new(app)
   local store = ffxu.store
@@ -46,7 +53,7 @@ function lobby.new(app)
     app = app, open = false, dirty = true, drawn_ms = -DRAW_MS, cards = {}, set = {},
     -- what is typed; the passwords live here only, never in the store or a log
     form = { name = type(store.name) == "string" and store.name or "Player",
-      code = "", password = "", room_name = "", room_password = "", max = 8 },
+      code = "", password = "", room_name = "", room_password = "", max = 8, mode = Room.WANDER, take_turns = false },
     color = lobby.PALETTE[store.color] and store.color or 1,
     avatar = MODELS[store.avatar] and store.avatar or 0, -- 0: Auto
   }, lobby)
@@ -67,7 +74,19 @@ end
 
 function lobby:changed() self.dirty = true end
 
-local function plays(room) return room.mode == Room.WANDER end
+-- Is a room of the list one this version can play in?
+local function plays(room)
+  return room.mode == Room.WANDER or lobby.coop and room.mode == Room.COOP and room.name:sub(-#lobby.TAG) == lobby.TAG
+end
+lobby.plays = plays
+
+-- A Co-op room's name: the tag at its end, whatever of the name has room before it.
+function lobby.tagged(name)
+  name = name:sub(1, NAME_MOST - #lobby.TAG)
+  local last = name:unicode(#name) -- half of a letter beyond the 16 bits would be none at all
+  if last and last >= 0xD800 and last <= 0xDBFF then name = name:sub(1, -2) end
+  return name .. lobby.TAG
+end
 
 -- One room's card: main.lua makes them a slice at a time, as it reads the list, and each once.
 function lobby.room_card(r)
@@ -201,7 +220,8 @@ function lobby:list_items(items)
   end
   for _, r in ipairs(app.rooms) do
     if not plays(r) then
-      items[#items + 1] = { "text", "Grey rooms need a later version of this mod.", color = "muted" }
+      items[#items + 1] = { "text", lobby.coop and "Grey rooms are for other games, or need a later version of this mod."
+        or "Grey rooms need a later version of this mod.", color = "muted" }
       break
     end
   end
@@ -217,7 +237,8 @@ function lobby:list_items(items)
     if not app.busy() and app.join(form.code, form.password) then self:put("password", "password", "") end
   end }
 
-  heading(items, "Create a Wander room")
+  heading(items, lobby.coop and "Create a room" or "Create a Wander room")
+  if lobby.coop then self:mode_items(items) end
   items[#items + 1] = field(self, "room_name", "room_name", "Room name", 32)
   items[#items + 1] = field(self, "room_password", "room_password", "Password, or none", 32, true)
   local sizes = {}
@@ -226,10 +247,29 @@ function lobby:list_items(items)
   items[#items + 1] = { "tabs", sizes, id = "max", on_click = function(id) form.max = tonumber(id) self:changed() end }
   items[#items + 1] = { "button", "Create", on_click = function()
     local name = form.room_name ~= "" and form.room_name or form.name .. "'s room"
-    if not app.busy() and app.create(name, form.room_password, form.max) then
+    local mode = lobby.coop and form.mode or Room.WANDER
+    if not app.busy() and app.create(name, form.room_password, form.max, mode, form.take_turns) then
       self:put("room_password", "room_password", "")
     end
   end }
+end
+
+-- What kind of room to make, for a game that can share battles.
+function lobby:mode_items(items)
+  local form = self.form
+  local function choice(id, key, options)
+    for _, o in ipairs(options) do o.active = o.value == form[key] end
+    items[#items + 1] = { "tabs", options, id = id, on_click = function(picked)
+      for _, o in ipairs(options) do if o.id == picked then form[key] = o.value end end
+      self:changed()
+    end }
+  end
+  choice("mode", "mode", { { id = "wander", label = "Wander", value = Room.WANDER },
+    { id = "coop", label = "Co-op", value = Room.COOP } })
+  if form.mode ~= Room.COOP then return end
+  items[#items + 1] = { "text", "You fight the host's battles together, FFXU players only.", color = "muted" }
+  choice("turns", "take_turns", { { id = "own", label = "Own characters", value = false },
+    { id = "turns", label = "Take turns", value = true } })
 end
 
 local function member_card(app, m, place)
@@ -256,6 +296,15 @@ function lobby:room_items(items)
   heading(items, room.name ~= "" and room.name or "(no name)")
   items[#items + 1] = { "row", "Code", room.code, color = "gold" }
   items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
+  if room.mode == Room.COOP then
+    local values = room:settings().values
+    local limit = values.turn_timeout_s
+    items[#items + 1] = { "row", "Turns", (values.take_turns and "taken in turn" or "own characters")
+      .. (limit > 0 and ", " .. limit .. " s each" or ", no limit") }
+    local shared, why = self.app.shares()
+    items[#items + 1] = { "text", shared and "Battles are shared." or why or "Looking who can share battles...", id = "shares",
+      color = shared and "good" or "gold" }
+  end
   items[#items + 1] = { "row", "Players", room:players() .. " of " .. room.max_players }
   items[#items + 1] = { "cards", cards, id = "members", max_height = 320 }
   self:avatar_items(items)

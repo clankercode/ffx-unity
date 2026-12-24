@@ -41,13 +41,18 @@ local NEAR = 2
 local IDLE, LOOKING, LOOKING_EACH, EVENT, WAITED, SENDING, READING_BYTE, SENDING_BYTE = 260, 500, 60, 1300, 700, 700, 0.2, 0.3
 -- An event looks through the commands that wait for their turn, each.
 local HELD_EACH = 14
+-- Who sits in the party's slots, as the window names them.
+local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku", "Seymour", "Valefor", "Ifrit", "Ixion",
+  "Shiva", "Bahamut", "Anima", "Yojimbo", "Cindy", "Sandy", "Mindy" }
+-- Why no battle is shared is said aloud once it has been so for this long: who has just come has not introduced themselves.
+local TELL_MS = 5000
 -- What a battle has set aside for it in any case, and the most a Start may ask for.
 local PLAYING, MOST = 3300, 12000
 
 -- o.room: a lib/room.lua room. o.sync: ffxu.battle_sync, or nil. o.send(message): true when the link took it. o.clock():
 -- milliseconds that only go up. o.up(): is the relay heard, now? o.say(text): tells the player. o.log(text).
--- o.pulse(id): any value that is another whenever something new came of a member. o.changed(): something the window shows is
--- another now.
+-- o.pulse(id): any value that is another whenever something new came of a member. o.changed(room): something the battle's
+-- window shows is another now; `room`: whether the room shares battles at all.
 function battle.new(o)
   local self = setmetatable({ room = o.room, sync = o.sync, send = o.send, now_ms = o.clock, up = o.up, say = o.say, log = o.log,
     pulse = o.pulse or function() end, changed = o.changed or function() end, counter = 0 }, battle)
@@ -59,6 +64,7 @@ end
 function battle:reset()
   self.open, self.now, self.next, self.armed, self.why = false, nil, nil, nil, nil
   self.out, self.buckets, self.aside, self.asides, self.late, self.choked = {}, {}, {}, 0, {}, false
+  self.why_ms, self.barred = nil, false
   self.alive, self.pulses, self.last = {}, {}, nil -- when somebody was last heard of, and by what
   self.clock, self.ms, self.look_ms = Turns.clock(), 0, 0
 end
@@ -121,7 +127,7 @@ function battle:role()
   for _, id in ipairs(room.order) do
     if id ~= room.me then
       local bar = Proto.bars(self.can, room.members[id])
-      if bar then return nil, "Battles are not shared: " .. bar .. "." end
+      if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
     end
   end
   local mine = room.members[room.me]
@@ -145,7 +151,7 @@ function battle:look_around()
     if not self.out[1] then self:close() end
     return
   end
-  local role, why = self:role()
+  local role, why, barred = self:role()
   if role ~= self.armed then
     local ok, no = true, nil
     if role and not self.held then
@@ -153,7 +159,9 @@ function battle:look_around()
       self.held = ok == true
     end
     if ok and self.held then ok, no = self.sync.arm(role) end
-    if ok then self.armed = role
+    if ok then
+      self.armed = role
+      self.changed(true)
     else
       why = "Battles are not shared: " .. tostring(no) .. "."
       if self.held then self.sync.release() end
@@ -161,8 +169,11 @@ function battle:look_around()
     end
   end
   if why ~= self.why then
-    self.why = why
-    self.changed()
+    self.why, self.why_ms = why, barred and self.ms or nil
+    self.changed(true)
+  elseif self.why_ms and self.ms - self.why_ms >= TELL_MS then
+    self.why_ms = nil
+    self.say(why)
   end
 end
 
@@ -648,7 +659,7 @@ function hear.seat(self, b, from, m)
     return self:quit(b, Proto.LEFT, "the host took your characters over")
   end
   local n = b.seats:move(m.from, m.to)
-  b.gone[m.from] = nil
+  b.gone[m.from], b.rows = nil, nil
   if n == 0 then return end
   self.log(string.format("battle %08x: %s plays for %s", b.id, b.names[m.to], b.names[m.from] or m.from))
   if m.from == me then self.say("You were too late: the host plays for you, and you watch.") end
@@ -728,6 +739,65 @@ end
 
 -- The battle that waited behind the last one.
 function battle:follow() self.now, self.next = self.next, nil end
+
+-- ---- what the window shows (lib/battle_hud.lua) ----------------------------------------------------------------------
+
+-- Is there a shared battle, or one on its way?
+function battle:shows() return self.now ~= nil end
+
+-- The whole seconds left to whoever's turn it is, or nil when there is no limit or nobody is waited for.
+function battle:seconds()
+  local b = self.now
+  local wait = b and b.wait
+  if not wait or b.limit == 0 then return nil end
+  local left
+  if wait.who == self.room.me then left = b.timer:left(self.ms) else left = b.limit - (self.ms - wait.since) end
+  return left and math.max(0, math.ceil(left / 1000))
+end
+
+-- Who takes part, and whom they play: made once, and again when a seat has moved.
+local function rows(self, b)
+  local plays, out = {}, {}
+  if b.seats.take_turns then
+    for i, id in ipairs(b.seats.rotation) do plays[id] = plays[id] and plays[id] .. ", " .. i or "turn " .. i end
+  else
+    for slot = 0, 6 do
+      local id = b.seats.owners[slot]
+      plays[id] = plays[id] and plays[id] .. ", " .. NAMES[slot] or NAMES[slot]
+    end
+  end
+  for _, id in ipairs(self.room.order) do
+    if b.players[id] then
+      out[#out + 1] = { id = id, name = b.names[id], color = self.room.members[id].color, plays = plays[id] or "watching" }
+    end
+  end
+  return out
+end
+
+-- { text, mine: it is our own turn, seconds, players = { { name, color, plays, up: their turn } }, step, split, host: we are }
+function battle:view()
+  local b, me = self.now, self.room.me
+  if not b then return nil end
+  local v = { host = b.host == me, mine = false, seconds = self:seconds(), players = {}, step = "turn " .. b.turn }
+  if b.seats then
+    b.rows = b.rows or rows(self, b)
+    v.players = b.rows
+  end
+  local wait, split = b.wait, b.ledger.split
+  if not b.applied then v.text = "Joining the battle..."
+  elseif not b.loaded then v.text = "Loading the battle..."
+  elseif not b.go then
+    local first = b.barrier and b.barrier.missing[1]
+    v.text = "Waiting for " .. (first and b.names[first] or "the others") .. "..."
+  elseif wait then
+    v.mine = wait.who == me
+    v.text = (v.mine and "Your turn: " or b.names[wait.who] .. "'s turn: ") .. NAMES[wait.actor]
+  else v.text = "The battle goes on" end
+  for _, p in ipairs(v.players) do p.up = wait ~= nil and wait.who == p.id end
+  if split then v.step, v.split = "out of step since turn " .. split.turn, true
+  elseif b.ledger.compared > 0 then v.step = "in step, " .. v.step end
+  return v
+end
 
 -- ---- deadlines -------------------------------------------------------------------------------------------------------
 
