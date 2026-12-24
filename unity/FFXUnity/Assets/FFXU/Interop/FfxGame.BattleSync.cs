@@ -202,7 +202,8 @@ namespace FFXU.Interop
 
         /// <summary>
         /// Taps every battle that starts from now on, under the protocol's Start rules byte, or stops doing so. False
-        /// without a game, for rules the tap cannot hash (ParityV2 0x02, Pvp 0x20), or with an older native library.
+        /// without a game, for rules the tap cannot hash (Pvp 0x20, ParityV2 0x02 without ParityV1 0x01), or with an
+        /// older native library.
         /// </summary>
         public bool ArmBattleSync(bool on, uint rules = 0)
         {

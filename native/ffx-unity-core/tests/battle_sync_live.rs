@@ -303,7 +303,7 @@ fn has_game(test: &str) -> bool {
 fn play_capture(folder: &Path) {
     let p = Play::boot(folder);
     assert!(p.start().is_none(), "nothing tapped before a battle");
-    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x02) }, 0, "ParityV2 is refused");
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x02) }, 0, "ParityV2 alone is refused");
     assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
     assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
     // the game's own memory as it stood before the update the battle started in
