@@ -6,7 +6,8 @@
 // curve whose tangents are at most 1.5 times the chord, with the height linear; the facing is the direction (cos, sin)
 // in the game's (X, Z). Three rules of our own: a sender's clock put back by 1 to 5 s is seen after four poses; a
 // figure that stood sets off at most 100 ms before the pose it goes to; and when a late pose shows that the figure was
-// carried on to a wrong place, the way back is eased over 100 ms (lane mp-figures-polish), not made in one frame.
+// carried on to a wrong place, the way back is eased over 100 ms (lane mp-figures-polish), not made in one frame; after a
+// time in which it was not drawn it is at the true place at once.
 #nullable enable
 using System;
 using UnityEngine;
@@ -66,7 +67,8 @@ namespace FFXU.Runtime.Field
         public const int BehindPoses = 4;
         /// <summary>The drawn time is moved at most this share faster or slower to follow the arrivals.</summary>
         private const double MaxSlew = 0.1;
-        /// <summary>A drawn time this far off is set, not slewed (a gap, a paused game).</summary>
+        /// <summary>A drawn time this far off is set, not slewed (a gap, a paused game); a figure not sampled for longer was not
+        /// drawn, and its last place counts for nothing.</summary>
         private const double SnapClockMs = 400;
 
         private readonly RemotePose[] _ring = new RemotePose[Capacity];
@@ -210,6 +212,8 @@ namespace FFXU.Runtime.Field
                 double slew = Math.Abs(off) > SnapClockMs ? off : Math.Max(-dt * MaxSlew, Math.Min(dt * MaxSlew, off));
                 _drawn = Math.Max(_drawn, _drawn + dt + slew);
             }
+            // not drawn for a while (a menu, a battle, hidden by its mod): nobody saw the guess, so there is no way back from it
+            if (!first && nowMs - _sampledAt > SnapClockMs) { _ahead = false; _offAt = double.NegativeInfinity; }
             _started = true;
             _sampledAt = nowMs;
             s.Snapped = first;
